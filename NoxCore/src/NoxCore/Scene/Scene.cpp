@@ -39,6 +39,7 @@
 #include "NoxCore/Project/Project.h"
 #include "NoxCore/Renderer/DynamicMesh.h"
 #include "NoxCore/Scripting/ScriptEngine.h"
+#include "NoxCore/Voxel/VoxelSceneWorld.h"
 #include <NoxTasks/JobSystem.h>
 
 namespace Nox
@@ -285,6 +286,7 @@ namespace Nox
         struct Renderer2DSubmission {};
         struct ParticleSubmission {};
         struct PostProcessSubmission {};
+        struct VoxelWorldSubmission {};
 
         // Identifies the scene that owns the renderer's GPU scene (a scene address can be reused by the next scene). Atomic: scenes are
         // made on workers too (a world cell cooked on save).
@@ -370,6 +372,8 @@ namespace Nox
 
         // Copy components (except IDComponent and TagComponent)
         CopyComponent(AllComponents{}, dstSceneRegistry, srcSceneRegistry, enttMap);
+        // The voxel world is built from the components alone: Play keeps drawing the editor's instead of building it again.
+        newScene->m_VoxelWorld = other->m_VoxelWorld;
         newScene->m_Folders = other->m_Folders;
         newScene->m_CollapsedFolders = other->m_CollapsedFolders;
         // A world: its settings and index, and the cells the editor has fully loaded (their entities are in the copy; Play / Simulate
@@ -1407,6 +1411,9 @@ namespace Nox
         m_SubmitSystems.AddSystem("Submit Post Process",
             ComponentAccess().Read<WorldTransformComponent, PostProcessVolumeComponent>().Write<PostProcessSubmission>(),
             [this]() { SubmitPostProcess(); });
+        m_SubmitSystems.AddSystem("Submit Voxel World",
+            ComponentAccess().Read<VoxelWorldComponent>().Write<VoxelWorldSubmission>(),
+            [this]() { SubmitVoxelWorld(); });
     }
 
     void Scene::RunUpdateSystems(Timestep ts, bool stepPhysics, bool stepAnimation)
@@ -2017,6 +2024,80 @@ namespace Nox
                 ParticleSystem::StepGpuTimeline(emitter, m_FrameInput.Timestep);
             else
                 ParticleSystem::Simulate(emitter, world.WorldMatrix, m_FrameInput.Timestep);
+        }
+    }
+
+    void Scene::SubmitVoxelWorld()
+    {
+        std::erase_if(m_VoxelWorldsRetiring, [](const std::shared_ptr<Voxel::VoxelSceneWorld>& world) { return world->IsReady(); });
+
+        const VoxelWorldComponent* component = nullptr;
+        entt::entity owner = entt::null;
+        auto view = m_Registry.view<VoxelWorldComponent>(entt::exclude<InactiveInHierarchyComponent>);
+        for (auto handle : view)
+        {
+            const auto& candidate = view.get<VoxelWorldComponent>(handle);
+            if (candidate.Enabled)
+            {
+                component = &candidate;
+                owner = handle;
+                break;
+            }
+        }
+        if (!component)
+        {
+            // Opt-in: no world, nothing kept (the renderer frees its voxel buffers when no world is submitted).
+            if (m_VoxelWorldBuilding && !m_VoxelWorldBuilding->IsReady())
+                m_VoxelWorldsRetiring.push_back(std::move(m_VoxelWorldBuilding));
+            m_VoxelWorldBuilding.reset();
+            m_VoxelWorld.reset();
+            if (m_renderer)
+                m_renderer->SubmitVoxelWorld({}); // (every frame says which world, or none: the renderer keeps the last)
+            return;
+        }
+
+        Voxel::VoxelSceneWorldDesc desc;
+        desc.VoxelSize = std::clamp(component->VoxelSize, 0.05f, 1.0f);
+        desc.Seed = component->Seed;
+        desc.Terrain = component->GenerateTerrain;
+        desc.RegionRadius = std::clamp(component->RegionRadius, 1, 32);
+        desc.StampPosition = component->StampPosition;
+        desc.StampOnTerrain = component->StampOnTerrain;
+        if (component->StampModel != 0 && AssetManager::IsAssetHandleValid(component->StampModel))
+        {
+            // A mesh imported from a .vox (its source file is stamped; VX0's import keeps it next to the mesh), or the .vox itself (the
+            // Content Browser's Model File).
+            const AssetMetadata metadata = AssetManager::GetMetadata(component->StampModel);
+            if (metadata.SourceFilePath.extension() == ".vox")
+                desc.StampFile = Project::GetActiveAssetDirectory() / metadata.SourceFilePath;
+            else if (metadata.FilePath.extension() == ".vox")
+                desc.StampFile = Project::GetActiveAssetDirectory() / metadata.FilePath;
+        }
+
+        if (m_VoxelWorldBuilding && m_VoxelWorldBuilding->Desc() != desc)
+        {
+            if (!m_VoxelWorldBuilding->IsReady())
+                m_VoxelWorldsRetiring.push_back(m_VoxelWorldBuilding);
+            m_VoxelWorldBuilding.reset();
+        }
+        if (!m_VoxelWorldBuilding && (!m_VoxelWorld || m_VoxelWorld->Desc() != desc))
+            m_VoxelWorldBuilding = std::make_shared<Voxel::VoxelSceneWorld>(desc);
+        if (m_VoxelWorldBuilding && m_VoxelWorldBuilding->IsReady())
+        {
+            const Voxel::VoxelSceneWorld& built = *m_VoxelWorldBuilding;
+            NOX_CORE_INFO("Voxel World: {} chunks, {} materials built in {:.0f} ms{}{}", built.Packed().Chunks.size(), built.Materials().size(),
+                          built.BuildMilliseconds(), built.StampedVoxels() > 0 ? ", " + std::to_string(built.StampedVoxels()) + " voxels stamped" : std::string(),
+                          built.Warning().empty() ? std::string() : " -- " + built.Warning());
+            m_VoxelWorld = std::move(m_VoxelWorldBuilding);
+        }
+
+        if (m_renderer)
+        {
+            Renderer::VoxelWorldSubmission submission; // (none until the first build is ready)
+            submission.World = m_VoxelWorld;
+            submission.VoxelSizeWorldUnits = m_VoxelWorld ? WorldUnits::FromMeters(m_VoxelWorld->Desc().VoxelSize) : 10.0f;
+            submission.EntityID = static_cast<int32_t>(owner);
+            m_renderer->SubmitVoxelWorld(submission);
         }
     }
 
@@ -4585,7 +4666,7 @@ namespace Nox
         using DuplicatableComponents = ComponentGroup<
             MeshComponent, MaterialComponent, MetadataComponent, ModelInstanceComponent, PrefabInstanceComponent, DirectionalLightComponent,
             PointLightComponent, SpotLightComponent, RectLightComponent, DiscLightComponent, ReflectionProbeComponent, IrradianceVolumeComponent, EnvironmentLightComponent, AnimatorComponent, TimelinePlayerComponent,
-            AudioSourceComponent, ImpactSoundComponent, AudioListenerComponent, AudioVolumeComponent, AcousticProbeVolumeComponent, PostProcessVolumeComponent, FolderComponent, ParticleEmitterComponent, TrailRendererComponent, BeamRendererComponent, DecalComponent, DistortionComponent, VolumeComponent, LocalFogVolumeComponent, VfxComponent, SpriteRendererComponent, CircleRendererComponent, CameraComponent,
+            AudioSourceComponent, ImpactSoundComponent, AudioListenerComponent, AudioVolumeComponent, AcousticProbeVolumeComponent, PostProcessVolumeComponent, FolderComponent, ParticleEmitterComponent, TrailRendererComponent, BeamRendererComponent, DecalComponent, DistortionComponent, VolumeComponent, LocalFogVolumeComponent, VoxelWorldComponent, VfxComponent, SpriteRendererComponent, CircleRendererComponent, CameraComponent,
             ScriptComponent, RigidBody2DComponent, BoxCollider2DComponent,
             CircleCollider2DComponent, RigidBody3DComponent, BoxCollider3DComponent, SphereCollider3DComponent, CapsuleCollider3DComponent,
             CylinderCollider3DComponent, PlaneCollider3DComponent, MeshCollider3DComponent, PhysicsJoint3DComponent, CollisionFilter3DComponent,
@@ -5242,6 +5323,11 @@ namespace Nox
 
     template <>
     void Scene::OnComponentAdded<VfxComponent>(Entity entity, VfxComponent& component)
+    {
+    }
+
+    template <>
+    void Scene::OnComponentAdded<VoxelWorldComponent>(Entity entity, VoxelWorldComponent& component)
     {
     }
 

@@ -1217,6 +1217,23 @@ namespace Nox
             out << YAML::EndMap;
         }
 
+        if (entity.HasComponent<VoxelWorldComponent>())
+        {
+            const auto& voxels = entity.GetComponent<VoxelWorldComponent>();
+            out << YAML::Key << "VoxelWorldComponent";
+            out << YAML::BeginMap;
+            out << YAML::Key << "Enabled" << YAML::Value << voxels.Enabled;
+            out << YAML::Key << "VoxelSize" << YAML::Value << voxels.VoxelSize;
+            out << YAML::Key << "Seed" << YAML::Value << voxels.Seed;
+            out << YAML::Key << "GenerateTerrain" << YAML::Value << voxels.GenerateTerrain;
+            out << YAML::Key << "RegionRadius" << YAML::Value << voxels.RegionRadius;
+            out << YAML::Key << "StampModel" << YAML::Value << voxels.StampModel;
+            out << YAML::Key << "StampPosition" << YAML::Value << YAML::Flow << YAML::BeginSeq << voxels.StampPosition.x
+                << voxels.StampPosition.y << voxels.StampPosition.z << YAML::EndSeq;
+            out << YAML::Key << "StampOnTerrain" << YAML::Value << voxels.StampOnTerrain;
+            out << YAML::EndMap;
+        }
+
         if (entity.HasComponent<VfxComponent>())
         {
             const auto& vfx = entity.GetComponent<VfxComponent>();
@@ -3048,6 +3065,21 @@ namespace Nox
             read("StepCount", vol.StepCount);
             read("ShadowSteps", vol.ShadowSteps);
             read("BoundsScale", vol.BoundsScale);
+        }
+
+        if (auto voxelNode = entity["VoxelWorldComponent"])
+        {
+            auto& voxels = deserializedEntity.AddComponent<VoxelWorldComponent>();
+            auto read = [&](const char* key, auto& val) { if (voxelNode[key]) val = voxelNode[key].as<std::remove_reference_t<decltype(val)>>(); };
+            read("Enabled", voxels.Enabled);
+            read("VoxelSize", voxels.VoxelSize);
+            read("Seed", voxels.Seed);
+            read("GenerateTerrain", voxels.GenerateTerrain);
+            read("RegionRadius", voxels.RegionRadius);
+            read("StampModel", voxels.StampModel);
+            if (const YAML::Node position = voxelNode["StampPosition"]; position && position.IsSequence() && position.size() == 3)
+                voxels.StampPosition = glm::ivec3(position[0].as<int32_t>(), position[1].as<int32_t>(), position[2].as<int32_t>());
+            read("StampOnTerrain", voxels.StampOnTerrain);
         }
 
         if (auto fogNode = entity["LocalFogVolumeComponent"])

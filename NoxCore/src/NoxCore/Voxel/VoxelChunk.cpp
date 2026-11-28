@@ -290,6 +290,15 @@ namespace Nox::Voxel
         return m_Bricks[brick].Kind == BrickKind::Uniform ? m_Palette[m_Bricks[brick].Value] : Air;
     }
 
+    std::span<const uint8_t> VoxelChunk::BrickIndices(int32_t brickIndex) const
+    {
+        const Brick& brick = m_Bricks[brickIndex];
+        if (brick.Kind != BrickKind::Full)
+            return {};
+        return std::span<const uint8_t>(m_Storage).subspan(static_cast<size_t>(brick.Slot) * BrickVoxels * m_IndexBytes,
+                                                           static_cast<size_t>(BrickVoxels) * m_IndexBytes);
+    }
+
     std::array<uint64_t, BrickSize> VoxelChunk::BrickOccupancy(int32_t brickIndex) const
     {
         std::array<uint64_t, BrickSize> words{};

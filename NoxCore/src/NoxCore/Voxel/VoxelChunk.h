@@ -43,6 +43,9 @@ namespace Nox::Voxel
         MaterialId GetBrickMaterial(int32_t brick) const;
         // Which voxels of a brick are solid (not air): word z, bit y * 8 + x -- the voxel pass's DDA mask (VX2).
         std::array<uint64_t, BrickSize> BrickOccupancy(int32_t brick) const;
+        // A full brick's palette indices in VoxelInBrick order, IndexBytes() bytes each (little endian); empty for other kinds. Valid
+        // until the chunk changes. (The GPU brick pool copies them: VoxelGpuData.h.)
+        std::span<const uint8_t> BrickIndices(int32_t brick) const;
         bool IsEmpty() const;
 
         // Index -> material id; entry 0 is Air. Entries may be unused until Compact.

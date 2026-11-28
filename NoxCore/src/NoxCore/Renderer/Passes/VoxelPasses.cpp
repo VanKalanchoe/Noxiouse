@@ -1,0 +1,487 @@
+// The voxel world's passes (docs/Voxel_Plan_2026-11.md §5 GPU side, VX2; shaders Voxel.slang + VoxelCommon.slang): uploads of the scene's
+// voxel world (Voxel/VoxelSceneWorld.h packs it on a worker thread), and its primary visibility into the visibility buffer and depth --
+// candidate (a) brick boxes in the meshes' two culling phases, or candidate (b) compute rays -- which the G-buffer resolve turns into
+// G-buffer pixels like any mesh's. Nothing is recorded or allocated while the scene has no Voxel World component.
+#include "NoxCore/Renderer/Renderer.h"
+
+#include "FrameGraphResources.h"
+#include "NoxCore/Core/Log.h"
+#include "NoxCore/Voxel/VoxelSceneWorld.h"
+
+#include <cmath>
+
+namespace Nox
+{
+    namespace
+    {
+        namespace Gpu = Voxel::Gpu;
+
+        // The CPU packing (VoxelGpuData.h) and the shaders read the same words.
+        static_assert(shaderio::VOXEL_ENTRY_UNIFORM == Gpu::EntryUniform && shaderio::VOXEL_ENTRY_FULL == Gpu::EntryFull &&
+                      shaderio::VOXEL_ENTRY_PAYLOAD == Gpu::EntryPayload && shaderio::VOXEL_MASK_WORDS == Gpu::MaskWords &&
+                      shaderio::VOXEL_CHUNK_TWO_BYTE == Gpu::ChunkTwoByteIndices && shaderio::VOXEL_NO_CHUNK == Gpu::NoChunk);
+        static_assert(sizeof(shaderio::GpuVoxelChunk) == sizeof(Gpu::ChunkRecord) && sizeof(shaderio::GpuVoxelMaterial) == sizeof(Gpu::Material));
+        static_assert(sizeof(shaderio::VoxelCullCounts) == 16 * sizeof(uint32_t));
+
+        // A brick's diagonal and the near plane's distance: a brick closer than this to the camera may lose faces to the near plane,
+        // so it is drawn with all six (the near list).
+        constexpr float NearMarginVoxels = 2.0f;
+
+        void fillVoxelHiZ(const RenderGraph& graph, const RGPassContext& context, RGTexture hiZ, shaderio::PushConstantVoxelCull& push)
+        {
+            push.hiZTextureIndex = 0xFFFFFFFF;
+            if (!hiZ.IsValid())
+                return;
+            push.hiZTextureIndex = context.Slot(hiZ);
+            const nri::RGTextureKey& key = graph.GetTextureKey(hiZ);
+            push.hiZWidth = key.Width;
+            push.hiZHeight = key.Height;
+            push.hiZMipCount = key.MipLevels;
+        }
+    }
+
+    void Renderer::createVoxelPipelines(bool forceCompile)
+    {
+        auto compute = [&](const char* entry)
+        {
+            nri::PipelineDesc desc{};
+            desc.type = NRI_PIPELINE_COMPUTE;
+            desc.forceCompile = forceCompile;
+            desc.shaders.push_back({ .stage = NRI_SHADER_STAGE_COMPUTE, .entryPoint = entry, .sourcePath = "assets/shaders/Voxel.slang" });
+            return m_device.createPipeline(desc, m_shaderCompiler.handle());
+        };
+        auto graphics = [&](const char* task, const char* mesh, const char* fragment)
+        {
+            nri::PipelineDesc desc{};
+            desc.forceCompile = forceCompile;
+            desc.colorFormats = { NRI_FORMAT_R32G32_UINT }; // the visibility buffer
+            desc.shaders.push_back({ .stage = NRI_SHADER_STAGE_TASK, .entryPoint = task, .sourcePath = "assets/shaders/Voxel.slang" });
+            desc.shaders.push_back({ .stage = NRI_SHADER_STAGE_MESH, .entryPoint = mesh, .sourcePath = "assets/shaders/Voxel.slang" });
+            desc.shaders.push_back({ .stage = NRI_SHADER_STAGE_FRAGMENT, .entryPoint = fragment, .sourcePath = "assets/shaders/Voxel.slang" });
+            return m_device.createPipeline(desc, m_shaderCompiler.handle());
+        };
+        m_voxelCullPipeline = compute("cullMain");
+        m_voxelCullLatePipeline = compute("cullLateMain");
+        m_voxelArgsPipeline = compute("argsMain");
+        m_voxelRaysPipeline = compute("raysMain");
+        m_voxelBrickPipeline = graphics("brickTaskMain", "brickMeshMain", "brickFragMain");
+        m_voxelBrickNearPipeline = graphics("brickTaskMain", "brickMeshMain", "brickNearFragMain");
+        m_voxelCompositePipeline = graphics("compositeTaskMain", "compositeMeshMain", "compositeFragMain");
+        m_voxelPipelinesCreated = true;
+    }
+
+    void Renderer::releaseVoxelWorld()
+    {
+        {
+            std::scoped_lock lock(m_deferredReleasesMutex);
+            for (nri::Buffer* buffer : { &m_voxels.Chunks, &m_voxels.BrickTable, &m_voxels.Pool, &m_voxels.Palettes, &m_voxels.Materials,
+                                         &m_voxels.Grid, &m_voxels.SurfaceList })
+                if (*buffer)
+                    m_deferredReleases.push_back({ MAX_FRAMES_IN_FLIGHT, std::move(*buffer) });
+        }
+        m_voxels = VoxelGpuState{};
+        m_voxelCounts = {};
+    }
+
+    void Renderer::updateVoxelWorld(uint32_t currentImage)
+    {
+        m_voxelsDrawn = false;
+        uniformData.voxelWorldReference = 0;
+        // The scene submits every frame it updates (its world, or none); a frame drawn without a scene update keeps the last one.
+        const VoxelWorldSubmission submission = m_voxelSubmission;
+        if (!submission.World || !submission.World->IsReady())
+        {
+            if (m_voxels.World)
+                releaseVoxelWorld();
+            return;
+        }
+        if (!m_voxelPipelinesCreated)
+            createVoxelPipelines(false);
+        readVoxelCounts(currentImage);
+
+        const Gpu::PackedWorld& packed = submission.World->Packed();
+        const uint32_t chunkCount = static_cast<uint32_t>(packed.Chunks.size());
+        if (chunkCount == 0)
+        {
+            if (m_voxels.World)
+                releaseVoxelWorld();
+            return;
+        }
+
+        auto upload = [this](nri::Buffer& destination, const void* data, uint64_t bytes, uint64_t destinationOffset)
+        {
+            if (bytes == 0)
+                return;
+            const StagingSpan staging = m_uploads.ReserveStaging(bytes);
+            memcpy(staging.data, data, bytes);
+            m_uploads.CopyToBuffer(staging, 0, bytes, destination, destinationOffset);
+            m_uploads.Commit(staging, true); // the next frame reads them (it waits for the copies)
+        };
+
+        // A new world: buffers of its size (static until VX5 edits it), the materials and the chunk grid at once, the chunks below.
+        if (m_voxels.World != submission.World)
+        {
+            releaseVoxelWorld();
+            m_voxels.World = submission.World;
+            auto make = [this](uint64_t bytes)
+            {
+                m_voxels.Bytes += std::max<uint64_t>(bytes, 16);
+                // (written on the transfer queue while graphics reads the parts already there)
+                return m_device.createBuffer(nri::BufferDesc{ .size = std::max<uint64_t>(bytes, 16), .usage = NRI_BUFFER_USAGE_STORAGE, .sharedAcrossQueues = true });
+            };
+            const std::vector<Gpu::Material>& materials = submission.World->Materials();
+            m_voxels.Chunks = make(sizeof(Gpu::ChunkRecord) * uint64_t(chunkCount));
+            m_voxels.BrickTable = make(sizeof(uint32_t) * uint64_t(packed.BrickTable.size()));
+            m_voxels.Pool = make(sizeof(uint32_t) * uint64_t(packed.Pool.size()));
+            m_voxels.Palettes = make(sizeof(uint32_t) * uint64_t(packed.Palettes.size()));
+            m_voxels.Materials = make(sizeof(Gpu::Material) * uint64_t(materials.size()));
+            m_voxels.Grid = make(sizeof(uint32_t) * uint64_t(packed.Grid.size()));
+            m_voxels.SurfaceList = make(sizeof(uint32_t) * uint64_t(packed.SurfaceList.size()));
+            upload(m_voxels.Materials, materials.data(), sizeof(Gpu::Material) * materials.size(), 0);
+            upload(m_voxels.Grid, packed.Grid.data(), sizeof(uint32_t) * packed.Grid.size(), 0);
+            if (!submission.World->Warning().empty())
+                NOX_CORE_WARN("Voxel World: {}", submission.World->Warning());
+        }
+
+        // The next chunks within this frame's budget (at least one): every buffer's prefix grows by their data.
+        const uint32_t first = m_voxels.ResidentChunks;
+        if (first < chunkCount)
+        {
+            const uint64_t budget = static_cast<uint64_t>(m_voxelUploadBudgetMB * 1024.0f * 1024.0f);
+            auto poolStart = [&](uint32_t slot) { return slot == 0 ? 0u : packed.PoolEnd[slot - 1]; };
+            auto paletteStart = [&](uint32_t slot) { return slot == 0 ? 0u : packed.PaletteEnd[slot - 1]; };
+            auto surfaceStart = [&](uint32_t slot) { return slot == 0 ? 0u : packed.SurfaceEnd[slot - 1]; };
+            uint32_t last = first;
+            uint64_t bytes = 0;
+            while (last < chunkCount)
+            {
+                const uint64_t cost = sizeof(Gpu::ChunkRecord) + sizeof(uint32_t) * (Gpu::BricksPerChunk + (packed.PoolEnd[last] - poolStart(last)) +
+                                                                                      (packed.PaletteEnd[last] - paletteStart(last)) +
+                                                                                      (packed.SurfaceEnd[last] - surfaceStart(last)));
+                if (last > first && bytes + cost > budget)
+                    break;
+                bytes += cost;
+                ++last;
+            }
+            upload(m_voxels.Chunks, packed.Chunks.data() + first, sizeof(Gpu::ChunkRecord) * (last - first), sizeof(Gpu::ChunkRecord) * uint64_t(first));
+            upload(m_voxels.BrickTable, packed.BrickTable.data() + uint64_t(first) * Gpu::BricksPerChunk, sizeof(uint32_t) * uint64_t(last - first) * Gpu::BricksPerChunk,
+                   sizeof(uint32_t) * uint64_t(first) * Gpu::BricksPerChunk);
+            upload(m_voxels.Pool, packed.Pool.data() + poolStart(first), sizeof(uint32_t) * uint64_t(packed.PoolEnd[last - 1] - poolStart(first)),
+                   sizeof(uint32_t) * uint64_t(poolStart(first)));
+            upload(m_voxels.Palettes, packed.Palettes.data() + paletteStart(first), sizeof(uint32_t) * uint64_t(packed.PaletteEnd[last - 1] - paletteStart(first)),
+                   sizeof(uint32_t) * uint64_t(paletteStart(first)));
+            upload(m_voxels.SurfaceList, packed.SurfaceList.data() + surfaceStart(first), sizeof(uint32_t) * uint64_t(packed.SurfaceEnd[last - 1] - surfaceStart(first)),
+                   sizeof(uint32_t) * uint64_t(surfaceStart(first)));
+            // Drawn from the next frame on: this frame's copies complete before it (Commit with nextFrameReads), not before this one.
+            m_voxels.ResidentChunks = last;
+            if (first == 0)
+                return;
+        }
+        // What the GPU holds after last frame's copies.
+        const uint32_t resident = first < chunkCount ? first : chunkCount;
+        if (resident == 0)
+            return;
+
+        if (m_voxelHeaderBuffers.empty())
+        {
+            for (uint32_t i = 0; i < MAX_FRAMES_IN_FLIGHT; ++i)
+            {
+                m_voxelHeaderBuffers.push_back(m_device.createBuffer(nri::BufferDesc{ .size = sizeof(shaderio::GpuVoxelWorld), .usage = NRI_BUFFER_USAGE_UNIFORM }));
+                m_voxelHeaderMapped.push_back(m_voxelHeaderBuffers.back().map(0, sizeof(shaderio::GpuVoxelWorld)));
+                m_voxelCountsReadback.push_back(m_device.createBuffer(nri::BufferDesc{ .size = sizeof(shaderio::VoxelCullCounts), .usage = NRI_BUFFER_USAGE_READBACK }));
+            }
+        }
+
+        // The origin voxel: the render origin's voxel (double precision here, so voxel positions near the camera are exact floats there).
+        const double voxelSize = submission.VoxelSizeWorldUnits;
+        const glm::dvec3 origin = glm::floor(GetRenderOrigin() / voxelSize);
+        shaderio::GpuVoxelWorld header{};
+        header.chunksReference = bufferReadRef(m_voxels.Chunks);
+        header.brickTableReference = bufferReadRef(m_voxels.BrickTable);
+        header.poolReference = bufferReadRef(m_voxels.Pool);
+        header.palettesReference = bufferReadRef(m_voxels.Palettes);
+        header.materialsReference = bufferReadRef(m_voxels.Materials);
+        header.gridReference = bufferReadRef(m_voxels.Grid);
+        header.surfaceListReference = bufferReadRef(m_voxels.SurfaceList);
+        header.gridMin = packed.GridMin;
+        header.gridSize = packed.GridSize;
+        header.chunkCount = resident;
+        header.surfaceCount = packed.SurfaceEnd[resident - 1];
+        header.originVoxel = glm::ivec3(origin);
+        header.voxelSize = static_cast<float>(voxelSize);
+        header.originOffset = glm::vec3(origin * voxelSize - GetRenderOrigin());
+        header.entityID = submission.EntityID;
+        header.materialCount = static_cast<uint32_t>(std::max<size_t>(submission.World->Materials().size(), 1));
+        memcpy(m_voxelHeaderMapped[currentImage], &header, sizeof(header));
+        uniformData.voxelWorldReference = bufferReadRef(m_voxelHeaderBuffers[currentImage]);
+        m_voxels.ResidentSurface = header.surfaceCount;
+        m_voxelsDrawn = header.surfaceCount > 0;
+    }
+
+    void Renderer::readVoxelCounts(uint32_t frameSlot)
+    {
+        if (frameSlot >= m_voxelCountsReadback.size() || !m_voxelCountsPending[frameSlot])
+            return;
+        m_voxelCountsPending[frameSlot] = false;
+        memcpy(&m_voxelCounts, m_voxelCountsReadback[frameSlot].map(0, sizeof(shaderio::VoxelCullCounts)), sizeof(shaderio::VoxelCullCounts));
+        m_voxelCountsReadback[frameSlot].unmap();
+    }
+
+    Renderer::VoxelStats Renderer::GetVoxelStats() const
+    {
+        VoxelStats stats;
+        stats.Active = m_voxels.World != nullptr;
+        if (!stats.Active)
+            return stats;
+        stats.ResidentChunks = m_voxels.ResidentChunks;
+        stats.TotalChunks = static_cast<uint32_t>(m_voxels.World->Packed().Chunks.size());
+        stats.SurfaceBricks = m_voxels.ResidentSurface;
+        stats.GpuBytes = m_voxels.Bytes;
+        stats.DrawnBricks = m_voxelVisibility == VoxelVisibility::BrickBoxes ? m_voxelCounts.earlyCount + m_voxelCounts.lateCount + m_voxelCounts.nearCount : 0;
+        stats.NearBricks = m_voxelVisibility == VoxelVisibility::BrickBoxes ? m_voxelCounts.nearCount : 0;
+        return stats;
+    }
+
+    // --- (a) Brick boxes ---
+
+    void Renderer::addVoxelCullingPass()
+    {
+        FrameGraphResources& resources = m_renderGraph.GetBlackboard().Get<FrameGraphResources>();
+        if (!m_voxelsDrawn || m_voxelVisibility != VoxelVisibility::BrickBoxes || !m_voxelCullPipeline || !m_voxelArgsPipeline)
+            return;
+
+        const uint32_t surface = m_voxels.ResidentSurface;
+        resources.VoxelCounts = m_renderGraph.CreateBuffer("Voxel Cull Counts", { sizeof(shaderio::VoxelCullCounts), NRI_BUFFER_USAGE_INDIRECT });
+        resources.VoxelEarly = m_renderGraph.CreateBuffer("Voxel Early Bricks", { sizeof(uint32_t) * surface, NRI_BUFFER_USAGE_STORAGE });
+        resources.VoxelLate = m_renderGraph.CreateBuffer("Voxel Late Candidates", { sizeof(uint32_t) * surface, NRI_BUFFER_USAGE_STORAGE });
+        resources.VoxelLateVisible = m_renderGraph.CreateBuffer("Voxel Late Bricks", { sizeof(uint32_t) * surface, NRI_BUFFER_USAGE_STORAGE });
+        resources.VoxelNear = m_renderGraph.CreateBuffer("Voxel Near Bricks", { sizeof(uint32_t) * surface, NRI_BUFFER_USAGE_STORAGE });
+
+        m_renderGraph.AddPass("Voxel Cull Clear", RGPassFlags::None,
+            [&](RGBuilder& builder)
+            {
+                builder.Write(resources.VoxelCounts, RGBufferAccess::CopyDestination);
+            },
+            [counts = resources.VoxelCounts](RGPassContext& context)
+            {
+                nriCmdFillBuffer(context.Cmd().handle(), context.Buffer(counts), 0, sizeof(shaderio::VoxelCullCounts), 0);
+            });
+
+        // Phase 1 against last frame's pyramid (CameraHiZ before this frame's Hi-Z Build writes it), then the indirect arguments.
+        m_renderGraph.AddPass("Voxel Brick Culling", RGPassFlags::None,
+            [&](RGBuilder& builder)
+            {
+                ReadIfValid(builder, resources.CameraHiZ);
+                builder.Write(resources.VoxelCounts);
+                builder.Write(resources.VoxelEarly);
+                builder.Write(resources.VoxelLate);
+                builder.Write(resources.VoxelNear);
+            },
+            [this, res = &resources, surface](RGPassContext& context)
+            {
+                nri::CommandBuffer& cmd = context.Cmd();
+                shaderio::PushConstantVoxelCull push{};
+                push.matrixReference = bufferReadRef(m_uniformBuffers[frameIndex]);
+                push.viewReference = bufferReadRef(m_cullViewBuffers[frameIndex]);
+                push.countsReference = context.BufferWriteRef(res->VoxelCounts);
+                push.earlyReference = context.BufferWriteRef(res->VoxelEarly);
+                push.lateReference = context.BufferWriteRef(res->VoxelLate);
+                push.nearReference = context.BufferWriteRef(res->VoxelNear);
+                push.nearMargin = NearMarginVoxels;
+                push.phase = 0;
+                fillVoxelHiZ(m_renderGraph, context, res->CameraHiZ, push);
+                cmd.bindPipeline(NRI_PIPELINE_BIND_POINT_COMPUTE, m_voxelCullPipeline);
+                cmd.pushData(&push, sizeof(push));
+                cmd.dispatch((surface + 63) / 64, 1, 1);
+
+                const nri::BufferBarrierDesc countsBarrier{ context.Buffer(res->VoxelCounts), { nri::AccessBits::ShaderWrite, nri::StageBits::Compute },
+                                                            { nri::AccessBits::ShaderRead | nri::AccessBits::ShaderWrite, nri::StageBits::Compute } };
+                cmd.resourceBarriers({}, std::span<const nri::BufferBarrierDesc>(&countsBarrier, 1));
+                cmd.bindPipeline(NRI_PIPELINE_BIND_POINT_COMPUTE, m_voxelArgsPipeline);
+                cmd.pushData(&push, sizeof(push));
+                cmd.dispatch(1, 1, 1);
+            });
+    }
+
+    void Renderer::addVoxelBrickPass(bool late)
+    {
+        const FrameGraphResources& resources = m_renderGraph.GetBlackboard().Get<FrameGraphResources>();
+        if (!resources.VoxelCounts.IsValid() || !m_voxelBrickPipeline || !m_voxelBrickNearPipeline)
+            return;
+        if (late && !resources.VoxelLateVisible.IsValid())
+            return;
+
+        // Into the meshes' visibility buffer and depth (loaded), depth-tested both ways: whichever is nearer stays.
+        m_renderGraph.AddPass(late ? "Voxel Bricks Late" : "Voxel Bricks", RGPassFlags::Raster,
+            [&](RGBuilder& builder)
+            {
+                builder.ColorTarget(resources.Visibility, NRI_LOAD_OP_LOAD, NRI_STORE_OP_STORE);
+                builder.DepthTarget(resources.Depth, NRI_LOAD_OP_LOAD, NRI_STORE_OP_STORE);
+                builder.SetRenderArea(m_frame.renderExtent);
+                builder.Read(resources.VoxelCounts, RGBufferAccess::IndirectRead);
+                builder.Read(late ? resources.VoxelLateVisible : resources.VoxelEarly);
+                if (!late)
+                    builder.Read(resources.VoxelNear);
+            },
+            [this, res = &resources, late](RGPassContext& context)
+            {
+                nri::CommandBuffer& cmd = context.Cmd();
+                cmd.setCullMode(NRI_CULL_MODE_NONE); // the mesh shader keeps only the faces towards the camera
+                cmd.setDepthTestEnable(true);
+                cmd.setDepthWriteEnable(true);
+                cmd.setDepthCompareOp(NRI_COMPARE_GREATER_OR_EQUAL); // as the Visibility pass (reverse-Z)
+                cmd.setColorBlendEnable(0, false);
+                cmd.setColorWriteMask(0, nri::ColorComponent::R | nri::ColorComponent::G | nri::ColorComponent::B | nri::ColorComponent::A);
+
+                shaderio::PushConstantVoxelBricks push{};
+                push.matrixReference = bufferReadRef(m_uniformBuffers[frameIndex]);
+                push.countsReference = context.BufferReadRef(res->VoxelCounts);
+                const NriBuffer counts = context.Buffer(res->VoxelCounts);
+                auto draw = [&](nri::Pipeline& pipeline, RGBuffer list, uint32_t which)
+                {
+                    push.bricksReference = context.BufferReadRef(list);
+                    push.list = which;
+                    cmd.bindPipeline(NRI_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
+                    cmd.pushData(&push, sizeof(push));
+                    // VoxelCullCounts: earlyGroups at word 0, lateGroups at 3, nearGroups at 6 (task groups x, y, z).
+                    nriCmdDrawMeshTasksIndirect(cmd.handle(), counts, sizeof(uint32_t) * 3u * which, 1, 3 * sizeof(uint32_t));
+                };
+                if (late)
+                    draw(m_voxelBrickPipeline, res->VoxelLateVisible, 1);
+                else
+                {
+                    draw(m_voxelBrickNearPipeline, res->VoxelNear, 2);
+                    draw(m_voxelBrickPipeline, res->VoxelEarly, 0);
+                }
+            });
+    }
+
+    void Renderer::addVoxelCullingLatePass()
+    {
+        const FrameGraphResources& resources = m_renderGraph.GetBlackboard().Get<FrameGraphResources>();
+        if (!resources.VoxelCounts.IsValid() || !m_voxelCullLatePipeline)
+            return;
+
+        // Phase 2: the occluded candidates against this frame's pyramid (built from the meshes' and the voxels' early depth).
+        const uint32_t surface = m_voxels.ResidentSurface;
+        m_renderGraph.AddPass("Voxel Brick Culling Late", RGPassFlags::None,
+            [&](RGBuilder& builder)
+            {
+                ReadIfValid(builder, resources.CameraHiZ);
+                builder.Read(resources.VoxelLate);
+                builder.Write(resources.VoxelCounts);
+                builder.Write(resources.VoxelLateVisible);
+            },
+            [this, res = &resources, surface](RGPassContext& context)
+            {
+                nri::CommandBuffer& cmd = context.Cmd();
+                shaderio::PushConstantVoxelCull push{};
+                push.matrixReference = bufferReadRef(m_uniformBuffers[frameIndex]);
+                push.viewReference = bufferReadRef(m_cullViewBuffers[frameIndex]);
+                push.countsReference = context.BufferWriteRef(res->VoxelCounts);
+                push.lateReference = context.BufferReadRef(res->VoxelLate);
+                push.lateVisibleReference = context.BufferWriteRef(res->VoxelLateVisible);
+                push.nearMargin = NearMarginVoxels;
+                push.phase = 1;
+                fillVoxelHiZ(m_renderGraph, context, res->CameraHiZ, push);
+                cmd.bindPipeline(NRI_PIPELINE_BIND_POINT_COMPUTE, m_voxelCullLatePipeline);
+                cmd.pushData(&push, sizeof(push));
+                cmd.dispatch((surface + 63) / 64, 1, 1); // (each invocation past the candidate count returns)
+
+                const nri::BufferBarrierDesc countsBarrier{ context.Buffer(res->VoxelCounts), { nri::AccessBits::ShaderWrite, nri::StageBits::Compute },
+                                                            { nri::AccessBits::ShaderRead | nri::AccessBits::ShaderWrite, nri::StageBits::Compute } };
+                cmd.resourceBarriers({}, std::span<const nri::BufferBarrierDesc>(&countsBarrier, 1));
+                cmd.bindPipeline(NRI_PIPELINE_BIND_POINT_COMPUTE, m_voxelArgsPipeline);
+                cmd.pushData(&push, sizeof(push));
+                cmd.dispatch(1, 1, 1);
+            });
+
+        // The drawn counts for Nox Stats, read once this frame slot finished (readVoxelCounts).
+        if (frameIndex < m_voxelCountsReadback.size())
+        {
+            const RGBuffer staging = m_renderGraph.ImportBuffer("Voxel Counts Staging", m_voxelCountsReadback[frameIndex]);
+            m_voxelCountsPending[frameIndex] = true;
+            m_renderGraph.AddPass("Voxel Counts Readback", RGPassFlags::NeverCull,
+                [&](RGBuilder& builder)
+                {
+                    builder.Read(resources.VoxelCounts, RGBufferAccess::CopySource);
+                    builder.Write(staging, RGBufferAccess::CopyDestination);
+                },
+                [counts = resources.VoxelCounts, staging](RGPassContext& context)
+                {
+                    const nri::BufferCopyRegion region{ .size = sizeof(shaderio::VoxelCullCounts) };
+                    nriCmdCopyBuffer(context.Cmd().handle(), context.Buffer(counts), context.Buffer(staging), &region);
+                });
+        }
+    }
+
+    // --- (b) Compute rays ---
+
+    void Renderer::addVoxelRayPasses()
+    {
+        const FrameGraphResources& resources = m_renderGraph.GetBlackboard().Get<FrameGraphResources>();
+        if (!m_voxelsDrawn || m_voxelVisibility != VoxelVisibility::ComputeRays || !m_voxelRaysPipeline || !m_voxelCompositePipeline)
+            return;
+
+        RGTextureDesc storage;
+        storage.Format = NRI_FORMAT_R32G32_UINT;
+        storage.Usage = NRI_TEXTURE_USAGE_STORAGE;
+        const RGTexture hitVisibility = m_renderGraph.CreateTexture("Voxel Ray Visibility", storage);
+        storage.Format = NRI_FORMAT_R32_SFLOAT;
+        const RGTexture hitDepth = m_renderGraph.CreateTexture("Voxel Ray Depth", storage);
+        const uint32_t width = m_frame.renderExtent.width, height = m_frame.renderExtent.height;
+
+        // One ray per pixel, stopping at the meshes drawn so far (the early visibility pass's depth).
+        m_renderGraph.AddPass("Voxel Rays", RGPassFlags::None,
+            [&](RGBuilder& builder)
+            {
+                builder.Read(resources.Depth);
+                builder.Write(hitVisibility, RGTextureAccess::StorageWrite);
+                builder.Write(hitDepth, RGTextureAccess::StorageWrite);
+            },
+            [this, depth = resources.Depth, hitVisibility, hitDepth, width, height](RGPassContext& context)
+            {
+                shaderio::PushConstantVoxelRays push{};
+                push.matrixReference = bufferReadRef(m_uniformBuffers[frameIndex]);
+                push.depthTextureIndex = context.Slot(depth);
+                push.visibilityStorageIndex = context.StorageSlot(hitVisibility);
+                push.depthStorageIndex = context.StorageSlot(hitDepth);
+                push.width = width;
+                push.height = height;
+                nri::CommandBuffer& cmd = context.Cmd();
+                cmd.bindPipeline(NRI_PIPELINE_BIND_POINT_COMPUTE, m_voxelRaysPipeline);
+                cmd.pushData(&push, sizeof(push));
+                cmd.dispatch((width + 7) / 8, (height + 7) / 8, 1);
+            });
+
+        // The hits into the visibility buffer and depth, with the depth test.
+        m_renderGraph.AddPass("Voxel Ray Composite", RGPassFlags::Raster,
+            [&](RGBuilder& builder)
+            {
+                builder.Read(hitVisibility);
+                builder.Read(hitDepth);
+                builder.ColorTarget(resources.Visibility, NRI_LOAD_OP_LOAD, NRI_STORE_OP_STORE);
+                builder.DepthTarget(resources.Depth, NRI_LOAD_OP_LOAD, NRI_STORE_OP_STORE);
+                builder.SetRenderArea(m_frame.renderExtent);
+            },
+            [this, hitVisibility, hitDepth, width, height](RGPassContext& context)
+            {
+                nri::CommandBuffer& cmd = context.Cmd();
+                cmd.setCullMode(NRI_CULL_MODE_NONE);
+                cmd.setDepthTestEnable(true);
+                cmd.setDepthWriteEnable(true);
+                cmd.setDepthCompareOp(NRI_COMPARE_GREATER_OR_EQUAL);
+                cmd.setColorBlendEnable(0, false);
+                cmd.setColorWriteMask(0, nri::ColorComponent::R | nri::ColorComponent::G | nri::ColorComponent::B | nri::ColorComponent::A);
+                shaderio::PushConstantVoxelRays push{};
+                push.matrixReference = bufferReadRef(m_uniformBuffers[frameIndex]);
+                push.visibilityTextureIndex = context.Slot(hitVisibility);
+                push.hitDepthTextureIndex = context.Slot(hitDepth);
+                push.width = width;
+                push.height = height;
+                cmd.bindPipeline(NRI_PIPELINE_BIND_POINT_GRAPHICS, m_voxelCompositePipeline);
+                cmd.pushData(&push, sizeof(push));
+                nri::drawMeshTasks(cmd, 1, 1, 1);
+            });
+    }
+}

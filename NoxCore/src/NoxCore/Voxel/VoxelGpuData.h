@@ -1,0 +1,127 @@
+#pragma once
+// The voxel world as the GPU reads it (docs/Voxel_Plan_2026-11.md §5 GPU side, VX2), and a CPU copy of the shaders' ray stepping
+// (Voxel.slang) that the offline tests compare against a plain voxel walk. No GPU code here: the renderer (Passes/VoxelPasses.cpp)
+// uploads what PackChunk returns into its brick pool.
+//
+// Layout (the same constants are in shaderIO.h, VOXEL_*):
+//   brick table  -- per resident chunk 512 uint entries (BrickInChunk order): 0 empty; EntryUniform | material id; EntryFull | the
+//                   brick's word offset in the pool.
+//   pool         -- a full brick: 16 words of occupancy (8 x 64 bits: word pair z, bit y * 8 + x; VoxelChunk::BrickOccupancy), then its
+//                   palette indices, 4 to a word (128 words), or 2 to a word for a chunk with 2-byte indices (256 words).
+//   palettes     -- per chunk its palette: one material id per word.
+//   materials    -- per voxel material id a GpuVoxelMaterial (base colour, roughness, metallic, emission).
+//
+// Coordinates: integer world voxels; a voxel v covers [v, v + 1) in voxel units, voxel size world units each. The shaders work
+// relative to an integer origin voxel near the camera (floats stay exact where it matters).
+
+#include "VoxelWorld.h"
+
+#include <array>
+#include <optional>
+#include <vector>
+
+namespace Nox::Voxel
+{
+    class VoxelMaterialTable;
+
+    namespace Gpu
+    {
+        inline constexpr uint32_t EntryEmpty = 0u;
+        inline constexpr uint32_t EntryUniform = 0x80000000u; // low 16 bits: the material id
+        inline constexpr uint32_t EntryFull = 0x40000000u;    // low 30 bits: the brick's first word in the pool
+        inline constexpr uint32_t EntryPayload = 0x3fffffffu;
+        inline constexpr uint32_t MaskWords = 16;
+        inline constexpr uint32_t ChunkTwoByteIndices = 1u; // GpuVoxelChunk::flags
+        inline constexpr uint32_t NoChunk = 0xffffffffu;    // a chunk grid cell without a resident chunk
+        inline constexpr uint32_t BricksPerChunk = static_cast<uint32_t>(BrickCount);
+
+        constexpr uint32_t FullBrickWords(bool twoByteIndices) { return MaskWords + (twoByteIndices ? 256u : 128u); }
+
+        // One chunk ready for upload: its full bricks back to back (entries hold offsets into Bricks; the renderer adds the pool
+        // offset it allocated), its palette, and the bricks a camera can see -- non-empty and not enclosed by six solid neighbours
+        // (a neighbour in a chunk that is not loaded counts as air: the region's edge shows its cut).
+        struct PackedChunk
+        {
+            glm::ivec3 Chunk{ 0 };
+            bool TwoByteIndices = false;
+            std::array<uint32_t, BrickCount> Entries{};
+            std::vector<uint32_t> Bricks;
+            std::vector<uint32_t> Palette;
+            std::vector<uint16_t> SurfaceBricks;
+        };
+
+        // Null when the chunk is not loaded. Reads the six neighbouring chunks for the surface test.
+        std::optional<PackedChunk> PackChunk(const VoxelWorld& world, const glm::ivec3& chunk);
+
+        // GpuVoxelMaterial, word for word (shaderIO.h).
+        struct Material
+        {
+            glm::vec4 BaseColor{ 1.0f };     // linear RGB, alpha opacity
+            float Roughness = 1.0f;
+            float Metallic = 0.0f;
+            float Padding0 = 0.0f;
+            float Padding1 = 0.0f;
+            glm::vec4 Emission{ 0.0f };      // linear RGB x strength, w 0
+        };
+        static_assert(sizeof(Material) == 48);
+        std::vector<Material> PackMaterials(const VoxelMaterialTable& table);
+
+        // GpuVoxelChunk, word for word (shaderIO.h).
+        struct ChunkRecord
+        {
+            glm::ivec3 Chunk{ 0 };
+            uint32_t PaletteOffset = 0;
+            uint32_t PaletteSize = 0;
+            uint32_t Flags = 0;
+            uint32_t Padding0 = 0;
+            uint32_t Padding1 = 0;
+        };
+        static_assert(sizeof(ChunkRecord) == 32);
+
+        // Every buffer the shaders read, assembled from packed chunks (slot = position in `chunks`): the offline tests' input, and the
+        // contents the renderer's incremental uploads add up to.
+        struct PackedWorld
+        {
+            std::vector<ChunkRecord> Chunks;
+            std::vector<uint32_t> BrickTable; // BricksPerChunk per chunk slot
+            std::vector<uint32_t> Pool;
+            std::vector<uint32_t> Palettes;
+            std::vector<uint32_t> SurfaceList; // slot << 9 | brick: the brick boxes the culling pass tests
+            // Per chunk slot, where its data ends in Pool / Palettes / SurfaceList: chunks [0, n) occupy a prefix of every buffer, so the
+            // renderer uploads a few chunks a frame by extending the prefix (a chunk is drawn once its slot is below the resident count).
+            std::vector<uint32_t> PoolEnd;
+            std::vector<uint32_t> PaletteEnd;
+            std::vector<uint32_t> SurfaceEnd;
+            // The chunk grid (the compute rays' lookup): a slot per chunk position in [GridMin, GridMin + GridSize), x fastest.
+            glm::ivec3 GridMin{ 0 };
+            glm::ivec3 GridSize{ 0 };
+            std::vector<uint32_t> Grid;
+        };
+        PackedWorld AssembleWorld(const std::vector<PackedChunk>& chunks);
+        // The chunk grid over the chunks' bounds; GridSize 0 when there are none.
+        void BuildChunkGrid(PackedWorld& world);
+
+        // The first solid voxel along a ray. Positions in voxel units relative to `originVoxel` (an integer voxel): world voxel
+        // v = floor(position) + originVoxel. Face: the side of the voxel the ray entered through, 0..5 = +X, -X, +Y, -Y, +Z, -Z (its
+        // outward normal); -1 when the ray started inside the solid voxel.
+        struct Hit
+        {
+            bool Found = false;
+            glm::ivec3 Voxel{ 0 };
+            int32_t Face = -1;
+            float T = 0.0f; // along `direction` (not normalised: in its units)
+        };
+
+        // Candidate (a), one brick box (Voxel.slang brickFragMain): the voxel walk inside brick `brick` of chunk slot `slot` only,
+        // from where the ray enters the box (or its origin, inside it).
+        Hit TraceBrick(const PackedWorld& world, uint32_t slot, uint32_t brick, const glm::ivec3& originVoxel, const glm::vec3& origin,
+                       const glm::vec3& direction, float maxT);
+        // Candidate (b), the whole world (Voxel.slang primaryRayMain): chunk grid -> bricks -> voxels, empty chunks and bricks skipped
+        // whole, stopping at maxT.
+        Hit TraceWorld(const PackedWorld& world, const glm::ivec3& originVoxel, const glm::vec3& origin, const glm::vec3& direction,
+                       float maxT);
+        // The reference: one voxel at a time through VoxelWorld::GetVoxel (no bricks, no packing).
+        Hit TraceReference(const VoxelWorld& world, const glm::ivec3& originVoxel, const glm::vec3& origin, const glm::vec3& direction,
+                           float maxT);
+    }
+}

@@ -733,6 +733,26 @@ namespace Nox
                    "Each format's pool holds this many tiles squared. Changing it makes the pools again: every tile streams in again.", true);
         }
 
+        // ---- Voxel World (VX2: a scene with a Voxel World component) ----
+        {
+            NoxUI::UIPropertyRows vx = rows.Section("Voxel World", false, &m_Expanded);
+            vx.Choice("Voxel Primary Visibility", { "Brick Boxes", "Compute Rays" }, [r]() { return static_cast<int>(r->GetVoxelVisibility()); },
+                [r](int v) { r->SetVoxelVisibility(static_cast<Renderer::VoxelVisibility>(v)); },
+                "How the voxel world's pixels are found (both write the same visibility buffer; compare their GPU ms in Window > Render Graph). "
+                "Brick Boxes: the visible 8x8x8 bricks are culled like meshes and their boxes drawn; the pixel shader walks the voxels "
+                "inside. Compute Rays: one compute ray per pixel through chunks, bricks and voxels.");
+            vx.Slider("Upload Budget (MB / frame)", [r]() { return r->GetVoxelUploadBudget(); }, [r](float v) { r->SetVoxelUploadBudget(v); }, 1.0f, 256.0f, "{:.0f}",
+                "How much of a new voxel world goes to the GPU each frame (its chunks appear nearest the origin first).");
+            vx.Text([r]()
+            {
+                const Renderer::VoxelStats s = r->GetVoxelStats();
+                if (!s.Active)
+                    return std::string("No voxel world in this scene (add a Voxel World component).");
+                return Format("chunks %u of %u on the GPU | %u brick boxes | %u drawn (%u near) | %.1f MB", s.ResidentChunks, s.TotalChunks,
+                              s.SurfaceBricks, s.DrawnBricks, s.NearBricks, s.GpuBytes / kMB);
+            }, kInfo);
+        }
+
         // ---- Post effects (the editor's) ----
         {
             NoxUI::UIPropertyRows post = rows.Section("Post Effects", false, &m_Expanded,

@@ -36,6 +36,7 @@
 namespace Nox
 {
     class VolumeAsset;
+    namespace Voxel { class VoxelSceneWorld; }
     using nri::RenderGraph;
     using nri::RGBuilder;
     using nri::RGPassContext;
@@ -483,6 +484,39 @@ namespace Nox
             shaderio::GpuHeterogeneousVolume Params{};
         };
         void SubmitHeterogeneousVolume(const GpuVolumeSubmission& submission);
+
+        // The scene's voxel world (Scene::SubmitVoxelWorld; docs/Voxel_Plan_2026-11.md, VX2), submitted each frame the scene updates -- or an
+        // empty submission: then no voxel pass is recorded and the voxel buffers are freed (opt-in). A new world replaces the old one; its
+        // chunks are uploaded a few each frame (SetVoxelUploadBudget), nearest the origin first. The renderer keeps the last submission.
+        struct VoxelWorldSubmission
+        {
+            std::shared_ptr<const Voxel::VoxelSceneWorld> World;
+            float VoxelSizeWorldUnits = 10.0f;
+            int32_t EntityID = -1; // the G-buffer's entity id of voxel pixels (picking)
+        };
+        void SubmitVoxelWorld(const VoxelWorldSubmission& submission) { m_voxelSubmission = submission; }
+        // Primary visibility (Renderer Settings > Voxel World): VX2 measures both candidates before one is kept.
+        enum class VoxelVisibility : uint8_t
+        {
+            BrickBoxes,  // cull the surface bricks, raster their boxes, walk the voxels in the pixel shader
+            ComputeRays  // one compute ray per pixel through chunks, bricks and voxels
+        };
+        void SetVoxelVisibility(VoxelVisibility mode) { m_voxelVisibility = mode; }
+        VoxelVisibility GetVoxelVisibility() const { return m_voxelVisibility; }
+        void SetVoxelUploadBudget(float megabytesPerFrame) { m_voxelUploadBudgetMB = std::max(megabytesPerFrame, 1.0f); }
+        float GetVoxelUploadBudget() const { return m_voxelUploadBudgetMB; }
+        // For Nox Stats.
+        struct VoxelStats
+        {
+            bool Active = false;
+            uint32_t ResidentChunks = 0;
+            uint32_t TotalChunks = 0;
+            uint32_t SurfaceBricks = 0;  // brick boxes the culling tests (resident chunks)
+            uint64_t GpuBytes = 0;
+            uint32_t DrawnBricks = 0;    // last read back: early + late + near
+            uint32_t NearBricks = 0;
+        };
+        VoxelStats GetVoxelStats() const;
         void SubmitLocalFogVolume(const shaderio::GpuLocalFogVolume& volume);
         void SubmitLight(const glm::dmat4& transform, const DirectionalLightComponent& light);
         void SubmitLight(const glm::dmat4& transform, const PointLightComponent& light);
@@ -1871,6 +1905,39 @@ namespace Nox
         void addVfxMeshParticlePass();
         void addVfxRibbonPass();
         void addHeterogeneousVolumePass();
+
+        // The voxel world (Passes/VoxelPasses.cpp, Voxel.slang).
+        struct VoxelGpuState
+        {
+            std::shared_ptr<const Voxel::VoxelSceneWorld> World; // resident (or still uploading)
+            nri::Buffer Chunks, BrickTable, Pool, Palettes, Materials, Grid, SurfaceList;
+            uint32_t ResidentChunks = 0;
+            uint32_t ResidentSurface = 0;
+            uint64_t Bytes = 0;
+        };
+        VoxelWorldSubmission m_voxelSubmission;
+        VoxelGpuState m_voxels;
+        VoxelVisibility m_voxelVisibility = VoxelVisibility::BrickBoxes;
+        float m_voxelUploadBudgetMB = 32.0f;
+        bool m_voxelsDrawn = false; // this frame records the voxel passes
+        std::vector<nri::Buffer> m_voxelHeaderBuffers; // GpuVoxelWorld per frame slot (mapped)
+        std::vector<void*> m_voxelHeaderMapped;
+        std::vector<nri::Buffer> m_voxelCountsReadback; // VoxelCullCounts per frame slot, for the stats
+        std::array<bool, MAX_FRAMES_IN_FLIGHT> m_voxelCountsPending{};
+        shaderio::VoxelCullCounts m_voxelCounts{};
+        nri::Pipeline m_voxelCullPipeline, m_voxelCullLatePipeline, m_voxelArgsPipeline;
+        nri::Pipeline m_voxelBrickPipeline, m_voxelBrickNearPipeline;
+        nri::Pipeline m_voxelRaysPipeline, m_voxelCompositePipeline;
+        bool m_voxelPipelinesCreated = false;
+        void createVoxelPipelines(bool forceCompile = false);
+        // Before recording (after the GPU scene): the submitted world's uploads, this frame's GpuVoxelWorld, uniformData.voxelWorldReference.
+        void updateVoxelWorld(uint32_t currentImage);
+        void releaseVoxelWorld();
+        void readVoxelCounts(uint32_t frameSlot);
+        void addVoxelCullingPass();        // phase 1 + the early / near draw arguments (brick boxes)
+        void addVoxelBrickPass(bool late); // the early + near lists, or the late list
+        void addVoxelCullingLatePass();    // phase 2 (after the Hi-Z build)
+        void addVoxelRayPasses();          // candidate (b): compute rays + their composite
         void addVfxDistortionPass();
         std::vector<shaderio::GpuParticle> m_particles;
         std::vector<ParticleBatch> m_particleBatches;
