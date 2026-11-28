@@ -685,6 +685,7 @@ window.NOX_MANUAL_PAGES = [
             "- **The Output Log says *\"the stamp ... could not be read\"*:** the model's `.vox` file is not in the project's Assets folder any more (moved or deleted outside the editor). Import it again and drag it onto **Stamp Model (.vox)** again.",
             "- **The voxels have no shadows and do not show in reflections or the path tracer:** not built yet (VX3 shadows, VX7 ray tracing).",
             "- **A short hitch the first time a voxel world appears:** its shaders compile once (then they are cached).",
+            "- **DX12 crashes at the first frame with *\"RGPassContext::BufferWriteRef: buffer has no D3D12 UAV slot\"*** (a scene with glowing meshes, e.g. room.vox lamps; Vulkan fine): fixed on 2026-11-28 -- it was the emissive lights' passes (ReSTIR DI), not the voxel world. Rebuild NoxEditor (and NoxRuntime).",
             "",
             ":::{note}",
             "**Not built yet:** voxel shadows (sun and local lights), probe captures, extra views and the selection outline (VX3); ray tracing and the path tracer (VX7); block textures and per-voxel corner AO; the block preset's chunk meshes (the third way of drawing, for 0.5 - 1 m blocks); digging and building (VX5); collision (VX4); an endless world streamed by distance (VX6).",

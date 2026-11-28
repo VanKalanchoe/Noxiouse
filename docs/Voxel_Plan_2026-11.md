@@ -268,6 +268,10 @@ The voxel data, rendering and physics do not change: a client brick is the publi
 - **Tests:** NoxToolsTest "voxel GPU layout + ray walk" (5 checks; the CPU copy of the walk against a plain walk: 3000 rays, 0 wrong for
   both candidates); shaders compile for SPIR-V (validated) and DXIL with the engine's flags.
 - **Not in part 1:** the block preset's chunk meshes (part 2), per-voxel AO, block textures, the 1440p measurement and the choice.
+- **The user's first run (2026-11-28, Vulkan, default world: 304 chunks built in 224 ms):** both candidates draw the world. GPU times,
+  Window > Render Graph: **Brick Boxes 0.55 ms** (culling 0.01 + bricks 0.53 + late culling 0.01 + late bricks 0.00) against **Compute
+  Rays 1.01 ms** (rays 0.97 + composite 0.04) -- the brick boxes about twice as fast at this view. Still to measure before one is kept:
+  2560 x 1440, a close view along the ground (the brick boxes' weak case: grazing angles, several boxes per pixel).
 
 **Built (VX1, 2026-11-28; offline, NoxToolsTest):** `NoxCore/src/NoxCore/Voxel/` -- `VoxelTypes.h` (64^3 chunks of 8^3 bricks, 16-bit
 material ids, 64-bit chunk keys, `MeshPartSize` 32), `VoxelChunk` (empty / uniform / full bricks; palette with compaction and the 2-byte
