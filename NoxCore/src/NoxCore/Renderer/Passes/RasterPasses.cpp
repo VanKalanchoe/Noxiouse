@@ -768,7 +768,8 @@ namespace Nox
         // every material, the graph a pixel's material names called by its slot). Without one, the plain resolve: no graph code costs.
         if (m_gpuScene.GetGraphMaterialCount() > 0 && m_gbufferGraphPipeline && m_gbufferGraphPipelineNoVelocity)
             gbufferPipeline = writeVelocity ? &m_gbufferGraphPipeline : &m_gbufferGraphPipelineNoVelocity;
-        const bool resolveMaterials = gbufferPipeline && !m_drawList.empty();
+        // (a scene of voxels only resolves too: their pixels are in the visibility buffer, Passes/VoxelPasses.cpp)
+        const bool resolveMaterials = gbufferPipeline && (!m_drawList.empty() || m_voxelsDrawn);
 
         // Texture streaming feedback starts empty every frame; the material resolve and the transparent pass fill it.
         if (resolveMaterials)

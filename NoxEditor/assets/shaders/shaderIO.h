@@ -8,6 +8,7 @@ typealias vec2 = float2;
 typealias vec3 = float3;
 typealias vec4 = float4;
 typealias uvec4 = uint4;
+typealias ivec3 = int3;
 typealias mat4 = float4x4;
 #define STATIC_CONST static const
 #else
@@ -707,6 +708,8 @@ struct UniformBufferObject
     // timeSeconds of the previous frame (equal to it on the first frame and when the hour wrapped): a material graph's World Position
     // Offset of the previous frame (the G-buffer resolve's motion vectors) reads it.
     float previousTimeSeconds;
+    // The scene's voxel world (VX2; Voxel.slang, Renderer::addVoxelPasses): a GpuVoxelWorld, 0 without one.
+    uint64_t voxelWorldReference;
 };
 
 STATIC_CONST uint32_t OIT_WEIGHTED_BLENDED = 0;
@@ -962,6 +965,129 @@ struct CullView
     uint32_t entryCount;
     uint32_t blockCount;
     uint32_t flags;
+};
+
+// The voxel world (docs/Voxel_Plan_2026-11.md §5 GPU side, VX2; Voxel.slang, NoxCore/Voxel/VoxelGpuData.h, which packs it and walks
+// rays the same way on the CPU for the tests). Positions: world voxels are integers; the shaders work in voxel units relative to
+// GpuVoxelWorld::originVoxel (a voxel near the render origin), render space = voxel space x voxelSize + originOffset.
+// Brick table entry (per chunk slot 512, BrickInChunk order): 0 empty; VOXEL_ENTRY_UNIFORM | material id; VOXEL_ENTRY_FULL | the brick's
+// first word in the pool -- 16 words of occupancy (word pair z, bit y * 8 + x), then its palette indices, 4 to a word (2 for a chunk
+// with VOXEL_CHUNK_TWO_BYTE).
+STATIC_CONST uint32_t VOXEL_ENTRY_UNIFORM = 0x80000000u;
+STATIC_CONST uint32_t VOXEL_ENTRY_FULL = 0x40000000u;
+STATIC_CONST uint32_t VOXEL_ENTRY_PAYLOAD = 0x3fffffffu;
+STATIC_CONST uint32_t VOXEL_MASK_WORDS = 16;
+STATIC_CONST uint32_t VOXEL_CHUNK_TWO_BYTE = 1u;
+STATIC_CONST uint32_t VOXEL_NO_CHUNK = 0xffffffffu;
+// A voxel pixel in the visibility buffer: .x = VOXEL_VISIBILITY_TAG | chunk slot (instance slots + 1 stay far below the tag), .y = the
+// voxel's index in its chunk (x + 64 y + 4096 z) | the face it was entered through << 18 (0..5: +X, -X, +Y, -Y, +Z, -Z; 7: the camera
+// is inside it). The G-buffer resolve reads its material from the world; every other reader only asks .x != 0.
+STATIC_CONST uint32_t VOXEL_VISIBILITY_TAG = 0x80000000u;
+STATIC_CONST uint32_t VOXEL_FACE_INSIDE = 7u;
+// Brick boxes per task group (each task group launches VOXEL_BRICKS_PER_TASK / VOXEL_BRICKS_PER_MESH mesh groups).
+STATIC_CONST uint32_t VOXEL_BRICKS_PER_TASK = 32;
+STATIC_CONST uint32_t VOXEL_BRICKS_PER_MESH = 16;
+
+struct GpuVoxelChunk
+{
+    ivec3 chunk;            // chunk coordinates (world voxel = chunk * 64 + local)
+    uint32_t paletteOffset; // into the palettes (one material id per word)
+    uint32_t paletteSize;
+    uint32_t flags;         // VOXEL_CHUNK_TWO_BYTE
+    uint32_t padding0;
+    uint32_t padding1;
+};
+
+struct GpuVoxelMaterial
+{
+    vec4 baseColor; // linear RGB, alpha opacity
+    float roughness;
+    float metallic;
+    float padding0;
+    float padding1;
+    vec4 emission;  // linear RGB x strength
+};
+
+struct GpuVoxelWorld
+{
+    uint64_t chunksReference;      // GpuVoxelChunk per chunk slot
+    uint64_t brickTableReference;  // uint per brick (512 per chunk slot)
+    uint64_t poolReference;        // uint words of the full bricks
+    uint64_t palettesReference;    // uint material id per palette entry
+    uint64_t materialsReference;   // GpuVoxelMaterial per material id
+    uint64_t gridReference;        // uint chunk slot per grid cell (VOXEL_NO_CHUNK), x fastest: the compute rays' chunk lookup
+    uint64_t surfaceListReference; // uint slot << 9 | brick: the brick boxes the culling tests
+    ivec3 gridMin;                 // chunk coordinates of grid cell 0
+    uint32_t chunkCount;           // resident chunk slots
+    ivec3 gridSize;
+    uint32_t surfaceCount;         // entries of the surface list
+    ivec3 originVoxel;
+    float voxelSize;               // world units per voxel
+    vec3 originOffset;             // render-space position of originVoxel's corner (originVoxel x voxelSize - render origin)
+    int32_t entityID;              // the Voxel World component's entity (editor picking)
+    uint32_t materialCount;
+    uint32_t padding0;
+    uint32_t padding1;
+    uint32_t padding2;
+};
+
+// Brick box culling (Voxel.slang cullMain / cullLateMain), in the two phases of the meshlets (§5.6.4): phase 1 tests every surface brick
+// against the frustum and last frame's depth pyramid -- visible ones are drawn, occluded ones wait for phase 2, which tests them against
+// this frame's pyramid. Bricks the camera is in or next to (closer than the near plane can see) go to the near list, drawn with all
+// six faces and exact depth. The indirect records: task groups for drawMeshTasksIndirect (x, y, z).
+struct VoxelCullCounts
+{
+    uint32_t earlyGroups[3];
+    uint32_t lateGroups[3];
+    uint32_t nearGroups[3];
+    uint32_t earlyCount;
+    uint32_t lateCandidates;
+    uint32_t lateCount;
+    uint32_t nearCount;
+    uint32_t padding0;
+    uint32_t padding1;
+    uint32_t padding2;
+};
+
+struct PushConstantVoxelCull
+{
+    uint64_t matrixReference;    // UniformBufferObject (voxelWorldReference)
+    uint64_t viewReference;      // CullView: frustum, this and last frame's view-projection, flags
+    uint64_t countsReference;    // VoxelCullCounts
+    uint64_t earlyReference;     // uint surface entries drawn in phase 1
+    uint64_t lateReference;      // phase 1 writes the occluded candidates, phase 2 reads them
+    uint64_t lateVisibleReference; // phase 2: the candidates found visible after all (drawn by the late pass)
+    uint64_t nearReference;      // the near bricks
+    uint32_t hiZTextureIndex;    // as PushConstantInstanceCulling
+    uint32_t hiZWidth;
+    uint32_t hiZHeight;
+    uint32_t hiZMipCount;
+    float nearMargin;            // voxels: a brick closer than this to the camera is a near brick
+    uint32_t phase;              // 0: phase 1 (argsMain: early and near groups), 1: phase 2 (late groups)
+};
+
+struct PushConstantVoxelBricks
+{
+    uint64_t matrixReference;    // UniformBufferObject
+    uint64_t bricksReference;    // uint surface entries to draw (one of the lists above)
+    uint64_t countsReference;    // VoxelCullCounts
+    uint32_t list;               // 0 early, 1 late, 2 near: which count bounds bricksReference
+    uint32_t padding0;
+};
+
+// Candidate (b): one ray per pixel through the chunk grid (Voxel.slang raysMain), then a full-screen pass writes the hits into the
+// visibility buffer and depth with the depth test (compositeMain).
+struct PushConstantVoxelRays
+{
+    uint64_t matrixReference;      // UniformBufferObject
+    uint32_t depthTextureIndex;    // the meshes' depth so far (a ray stops there)
+    uint32_t visibilityStorageIndex; // RG32_UINT: the hit's visibility value
+    uint32_t depthStorageIndex;    // R32_FLOAT: its depth (0: no hit)
+    uint32_t visibilityTextureIndex; // compositeMain reads them
+    uint32_t hitDepthTextureIndex;
+    uint32_t width;
+    uint32_t height;
+    uint32_t padding0;
 };
 
 // Indirect mesh draw record for drawMeshTasksIndirectCountWithDrawId (16 bytes):

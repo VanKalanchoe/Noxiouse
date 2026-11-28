@@ -171,6 +171,12 @@ namespace Nox
         RGTexture AutoExposureAdapted; // the adapted log2 average luminance (1 texel, kept across frames), with auto exposure
         bool AutoExposureAdaptedReset = false;
         RGTexture CameraHiZ; // depth pyramid of the camera view (history: phase 1 tests against the previous frame)
+        // The voxel world's brick boxes (Passes/VoxelPasses.cpp): culling counts + indirect task groups, and the brick lists.
+        RGBuffer VoxelCounts;
+        RGBuffer VoxelEarly;
+        RGBuffer VoxelLate;
+        RGBuffer VoxelLateVisible;
+        RGBuffer VoxelNear;
     };
 
     // Declares a read only when the resource exists.

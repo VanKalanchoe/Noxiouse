@@ -1,8 +1,10 @@
 // Voxel world (docs/Voxel_Plan_2026-11.md §5, VX1): chunks, palettes, encoding, the material table, the generator, the world map and
 // stamping a .vox. Included by ToolsTest.cpp (CHECK as there).
 #include "NoxCore/Voxel/VoxelChunk.h"
+#include "NoxCore/Voxel/VoxelGpuData.h"
 #include "NoxCore/Voxel/VoxelGenerator.h"
 #include "NoxCore/Voxel/VoxelMaterialTable.h"
+#include "NoxCore/Voxel/VoxelSceneWorld.h"
 #include "NoxCore/Voxel/VoxelStamp.h"
 #include "NoxCore/Voxel/VoxelWorld.h"
 
@@ -12,6 +14,7 @@
 #include <tuple>
 
 #include <random>
+#include <thread>
 
 namespace VoxelWorldTest
 {
@@ -566,5 +569,231 @@ static void TestVoxelWorld()
                   nearestTable.Size() == nearestBefore && mapped.Mapping[1] != Air && centred.Min.y == 0 && centred.Min.x + centred.Max.x <= 1,
               "stamp: placement by hand, {} rotations keep a box, materials added once ({} entries) and reused, nearest maps without adding, emission {}",
               rotations, stampTable.Size() - 1, green.EmissionStrength);
+    }
+}
+
+// VX2: the GPU layout (VoxelGpuData.h) and the shaders' ray walk, checked on the CPU: what the brick pool holds reads back as the world's
+// voxels, the surface list keeps every brick a camera can see, and both primary-visibility candidates -- one brick box at a time (the
+// raster pass's fragment shader) and the whole world (the compute rays) -- hit the voxel a plain one-voxel-at-a-time walk hits.
+static void TestVoxelGpuData()
+{
+    using namespace VoxelWorldTest;
+    namespace Gpu = Nox::Voxel::Gpu;
+    SECTION("voxel GPU layout + ray walk");
+
+    VoxelMaterialTable table;
+    const VoxelGeneratorSettings settings = MakeDefaultTerrain(table);
+    VoxelWorldSettings worldSettings;
+    worldSettings.Seed = 4242;
+    auto generator = std::make_shared<VoxelGenerator>(settings, worldSettings.VoxelSize, worldSettings.Seed);
+    VoxelWorld world(worldSettings, generator);
+    world.LoadRegion(glm::ivec3(-2, -4, -2), glm::ivec3(1, 3, 1));
+    // A chunk whose palette outgrew one byte (300 materials) floating above the terrain, and loose voxels (full bricks of every kind).
+    std::mt19937 rng(9);
+    for (int i = 0; i < 6000; ++i)
+        world.SetVoxel(glm::ivec3(static_cast<int>(rng() % 64), 8 * 64 + static_cast<int>(rng() % 64), static_cast<int>(rng() % 64)),
+                       static_cast<MaterialId>(1 + i % 300));
+    for (int i = 0; i < 3000; ++i)
+        world.SetVoxel(glm::ivec3(static_cast<int>(rng() % 256) - 128, static_cast<int>(rng() % 200) + 100, static_cast<int>(rng() % 256) - 128),
+                       static_cast<MaterialId>(1 + rng() % 4));
+
+    std::vector<Gpu::PackedChunk> packed;
+    world.ForEachChunk([&](const glm::ivec3& c, const VoxelChunk&) { packed.push_back(*Gpu::PackChunk(world, c)); });
+    const Gpu::PackedWorld gpu = Gpu::AssembleWorld(packed);
+
+    auto slotOf = [&](const glm::ivec3& chunk) -> uint32_t
+    {
+        const glm::ivec3 g = chunk - gpu.GridMin;
+        if (glm::any(glm::lessThan(g, glm::ivec3(0))) || glm::any(glm::greaterThanEqual(g, gpu.GridSize)))
+            return Gpu::NoChunk;
+        return gpu.Grid[g.x + gpu.GridSize.x * (g.y + gpu.GridSize.y * static_cast<size_t>(g.z))];
+    };
+    // A voxel read the way the G-buffer resolve reads it: brick entry, palette index, palette.
+    auto packedVoxel = [&](const glm::ivec3& v) -> MaterialId
+    {
+        const uint32_t slot = slotOf(ChunkOf(v));
+        if (slot == Gpu::NoChunk)
+            return Air;
+        const glm::ivec3 l = LocalOf(v);
+        const uint32_t entry = gpu.BrickTable[slot * Gpu::BricksPerChunk + BrickInChunk(l.x / 8, l.y / 8, l.z / 8)];
+        if (entry == Gpu::EntryEmpty)
+            return Air;
+        if ((entry & Gpu::EntryUniform) != 0u)
+            return static_cast<MaterialId>(entry & 0xffffu);
+        const uint32_t voxel = static_cast<uint32_t>(VoxelInBrick(l.x % 8, l.y % 8, l.z % 8));
+        const bool twoByte = (gpu.Chunks[slot].Flags & Gpu::ChunkTwoByteIndices) != 0u;
+        const uint32_t base = (entry & Gpu::EntryPayload) + Gpu::MaskWords;
+        const uint32_t index = twoByte ? (gpu.Pool[base + voxel / 2] >> ((voxel % 2) * 16)) & 0xffffu
+                                       : (gpu.Pool[base + voxel / 4] >> ((voxel % 4) * 8)) & 0xffu;
+        return static_cast<MaterialId>(gpu.Palettes[gpu.Chunks[slot].PaletteOffset + index]);
+    };
+
+    // 1. Every voxel of every resident chunk reads back (uniform, full one-byte and full two-byte bricks), the occupancy bits match.
+    {
+        uint64_t voxels = 0, wrong = 0, maskWrong = 0;
+        int twoByteChunks = 0;
+        world.ForEachChunk([&](const glm::ivec3& c, const VoxelChunk& chunk)
+        {
+            twoByteChunks += chunk.IndexBytes() == 2;
+            const uint32_t slot = slotOf(c);
+            for (int32_t z = 0; z < ChunkSize; ++z)
+                for (int32_t y = 0; y < ChunkSize; ++y)
+                    for (int32_t x = 0; x < ChunkSize; ++x)
+                    {
+                        const MaterialId expected = chunk.Get(x, y, z);
+                        const glm::ivec3 v = c * ChunkSize + glm::ivec3(x, y, z);
+                        wrong += packedVoxel(v) != expected;
+                        const uint32_t entry = gpu.BrickTable[slot * Gpu::BricksPerChunk + BrickInChunk(x / 8, y / 8, z / 8)];
+                        if ((entry & Gpu::EntryFull) != 0u)
+                        {
+                            const uint32_t bit = static_cast<uint32_t>((y % 8) * 8 + x % 8);
+                            const bool solid = (gpu.Pool[(entry & Gpu::EntryPayload) + (z % 8) * 2 + (bit >> 5)] >> (bit & 31u)) & 1u;
+                            maskWrong += solid != (expected != Air);
+                        }
+                        ++voxels;
+                    }
+        });
+        CHECK(wrong == 0 && maskWrong == 0 && twoByteChunks == 1 && slotOf(glm::ivec3(1000, 0, 0)) == Gpu::NoChunk,
+              "{} chunks, {} voxels read back through brick table / pool / palettes ({} two-byte chunk); pool {:.1f} MB, palettes {} words",
+              gpu.Chunks.size(), voxels, twoByteChunks, gpu.Pool.size() * 4.0 / (1024.0 * 1024.0), gpu.Palettes.size());
+    }
+
+    // 2. The surface list keeps every brick holding a solid voxel next to air (or next to an unloaded chunk); it drops enclosed bricks.
+    {
+        std::set<std::tuple<int, int, int, int>> listed; // chunk x, y, z, brick
+        for (uint32_t entry : gpu.SurfaceList)
+        {
+            const glm::ivec3 c = gpu.Chunks[entry >> 9].Chunk;
+            listed.insert({ c.x, c.y, c.z, static_cast<int>(entry & 511u) });
+        }
+        uint64_t needed = 0, missing = 0, nonEmpty = 0;
+        world.ForEachChunk([&](const glm::ivec3& c, const VoxelChunk& chunk)
+        {
+            for (int32_t brick = 0; brick < BrickCount; ++brick)
+            {
+                if (chunk.GetBrickKind(brick) == BrickKind::Empty)
+                    continue;
+                ++nonEmpty;
+                const glm::ivec3 b(brick % 8, (brick / 8) % 8, brick / 64);
+                bool exposed = false;
+                for (int32_t z = 0; z < 8 && !exposed; ++z)
+                    for (int32_t y = 0; y < 8 && !exposed; ++y)
+                        for (int32_t x = 0; x < 8 && !exposed; ++x)
+                        {
+                            const glm::ivec3 v = c * ChunkSize + b * 8 + glm::ivec3(x, y, z);
+                            if (world.GetVoxel(v) == Air)
+                                continue;
+                            static constexpr int n[6][3] = { { 1, 0, 0 }, { -1, 0, 0 }, { 0, 1, 0 }, { 0, -1, 0 }, { 0, 0, 1 }, { 0, 0, -1 } };
+                            for (int k = 0; k < 6 && !exposed; ++k)
+                                exposed = world.GetVoxel(v + glm::ivec3(n[k][0], n[k][1], n[k][2])) == Air;
+                        }
+                if (exposed)
+                {
+                    ++needed;
+                    missing += !listed.contains({ c.x, c.y, c.z, brick });
+                }
+            }
+        });
+        CHECK(missing == 0 && gpu.SurfaceList.size() < nonEmpty,
+              "surface list: {} brick boxes of {} non-empty bricks ({} with an exposed voxel, none missing)", gpu.SurfaceList.size(), nonEmpty, needed);
+    }
+
+    // 3. Rays from above the terrain, inside it and from the caves: the compute rays (chunk grid -> bricks -> voxels) and the nearest
+    // brick-box hit (the depth test over every box the ray crosses) against the one-voxel walk. A ray exactly through an edge or corner
+    // may pick either voxel there: both must be solid and as near.
+    {
+        const glm::ivec3 originVoxel(13, 0, -21);
+        int rays = 0, worldSame = 0, worldTies = 0, worldWrong = 0, boxSame = 0, boxTies = 0, boxWrong = 0, hits = 0, boxRays = 0;
+        double worldMs = 0.0;
+        std::uniform_real_distribution<float> unit(-1.0f, 1.0f);
+        auto agree = [&](const Gpu::Hit& a, const Gpu::Hit& b, int& same, int& ties, int& wrongCount)
+        {
+            if (a.Found == b.Found && (!a.Found || (a.Voxel == b.Voxel && a.Face == b.Face)))
+                ++same;
+            else if (a.Found && b.Found && std::abs(a.T - b.T) < 1e-3f * std::max(1.0f, a.T) && world.GetVoxel(a.Voxel) != Air)
+                ++ties;
+            else
+                ++wrongCount;
+        };
+        for (int i = 0; i < 3000; ++i)
+        {
+            glm::vec3 origin(unit(rng) * 120.0f, unit(rng) * 260.0f + 40.0f, unit(rng) * 120.0f);
+            glm::vec3 direction(unit(rng), unit(rng) * 1.2f - 0.3f, unit(rng));
+            if (glm::length(direction) < 0.05f)
+                continue;
+            direction = glm::normalize(direction);
+            const float maxT = 1500.0f;
+            ++rays;
+            const Gpu::Hit reference = Gpu::TraceReference(world, originVoxel, origin, direction, maxT);
+            const auto start = std::chrono::steady_clock::now();
+            const Gpu::Hit traced = Gpu::TraceWorld(gpu, originVoxel, origin, direction, maxT);
+            worldMs += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+            hits += reference.Found;
+            agree(traced, reference, worldSame, worldTies, worldWrong);
+
+            // The brick boxes, from cameras in air (inside rock the raster pass draws only the boxes around it -- enclosed bricks are not
+            // drawn -- where the compute rays report the rock itself): every surface brick tested, a brute force over the list.
+            if (i % 2 == 0 && reference.Face != -1)
+            {
+                ++boxRays;
+                Gpu::Hit nearest;
+                for (uint32_t entry : gpu.SurfaceList)
+                {
+                    const Gpu::Hit h = Gpu::TraceBrick(gpu, entry >> 9, entry & 511u, originVoxel, origin, direction, maxT);
+                    if (h.Found && (!nearest.Found || h.T < nearest.T))
+                        nearest = h;
+                }
+                agree(nearest, reference, boxSame, boxTies, boxWrong);
+            }
+        }
+        CHECK(worldWrong == 0 && boxWrong == 0 && hits > rays / 4 && worldSame > rays * 99 / 100 && boxSame > boxRays * 99 / 100,
+              "{} rays ({} hit): compute rays {} same, {} edge ties, {} wrong ({:.1f} us a ray on the CPU); brick boxes ({} rays) {} same, {} ties, {} wrong",
+              rays, hits, worldSame, worldTies, worldWrong, worldMs * 1000.0 / rays, boxRays, boxSame, boxTies, boxWrong);
+    }
+
+    // 4. A scene's world (the Voxel World component's build on a worker thread): the region's columns from a chunk under their lowest
+    // surface up, packed; a stamp file that cannot be read is a warning, the terrain still builds.
+    {
+        Nox::Voxel::VoxelSceneWorldDesc desc;
+        desc.RegionRadius = 2;
+        desc.StampFile = "no-such-model.vox";
+        Nox::Voxel::VoxelSceneWorld scene(desc);
+        while (!scene.IsReady())
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        const Gpu::PackedWorld& packedScene = scene.Packed();
+        bool allInRegion = true, prefixes = packedScene.PoolEnd.size() == packedScene.Chunks.size();
+        for (size_t slot = 0; slot < packedScene.Chunks.size(); ++slot)
+        {
+            const glm::ivec3 c = packedScene.Chunks[slot].Chunk;
+            allInRegion = allInRegion && c.x >= -2 && c.x < 2 && c.z >= -2 && c.z < 2;
+            // A resident prefix of slots holds every pool word and surface entry its bricks point at.
+            for (uint32_t brick = 0; brick < Gpu::BricksPerChunk && prefixes; ++brick)
+            {
+                const uint32_t entry = packedScene.BrickTable[slot * Gpu::BricksPerChunk + brick];
+                if ((entry & Gpu::EntryFull) != 0u)
+                    prefixes = (entry & Gpu::EntryPayload) + Gpu::FullBrickWords(false) <= packedScene.PoolEnd[slot];
+            }
+            prefixes = prefixes && (slot == 0 || packedScene.SurfaceEnd[slot - 1] <= packedScene.SurfaceEnd[slot]);
+        }
+        for (size_t i = 0; i < packedScene.SurfaceList.size() && prefixes; ++i)
+        {
+            const uint32_t slot = packedScene.SurfaceList[i] >> 9;
+            prefixes = i < packedScene.SurfaceEnd[slot] && (slot == 0 || i >= packedScene.SurfaceEnd[slot - 1]);
+        }
+        CHECK(!packedScene.Chunks.empty() && allInRegion && prefixes && scene.Materials().size() == 5 &&
+                  scene.Warning().find("no-such-model.vox") != std::string::npos,
+              "scene world (radius 2): {} chunks with voxels, {} brick boxes, built in {:.0f} ms; per-chunk prefixes hold; missing stamp reported ('{}')",
+              packedScene.Chunks.size(), packedScene.SurfaceList.size(), scene.BuildMilliseconds(), scene.Warning());
+    }
+
+    // 4. The materials as the resolve reads them: colour, roughness, metallic, emission x strength.
+    {
+        const std::vector<Gpu::Material> materials = Gpu::PackMaterials(table);
+        const VoxelMaterial& grass = table.Get(settings.SurfaceMaterial);
+        const Gpu::Material& packedGrass = materials[settings.SurfaceMaterial];
+        CHECK(materials.size() == table.Size() && packedGrass.BaseColor == grass.BaseColor && packedGrass.Roughness == grass.Roughness &&
+                  materials[0].Emission == glm::vec4(0.0f),
+              "{} materials packed (48 bytes each): grass colour {:.2f} {:.2f} {:.2f}", materials.size(), packedGrass.BaseColor.r,
+              packedGrass.BaseColor.g, packedGrass.BaseColor.b);
     }
 }

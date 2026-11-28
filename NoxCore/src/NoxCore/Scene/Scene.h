@@ -25,6 +25,7 @@
 namespace Nox
 {
     class Entity; // Forward declaration
+    namespace Voxel { class VoxelSceneWorld; }
     struct AnimatorComponent;
     class IPhysics3DScene;
     class SceneLoader;
@@ -416,6 +417,9 @@ namespace Nox
         // The Post Process Volume that applies at this frame's camera (Unbound, or the camera inside its box; the highest Priority),
         // handed to the renderer -- or none (its Renderer Settings apply).
         void SubmitPostProcess();
+        // The scene's voxel world (VoxelWorldComponent; the first enabled one): built on a worker thread from the component's fields,
+        // rebuilt when they change (the old world stays drawn until the new one is ready), handed to the renderer once ready.
+        void SubmitVoxelWorld();
         // Audio (docs/Audio_Architecture_Plan_2026.md): Play / Simulate start the Play On Start sources and stop every game voice at
         // the end; each frame the listener (an AudioListenerComponent, else the camera) and the playing sources' positions and
         // settings go to the AudioEngine, after the late update.
@@ -601,6 +605,11 @@ namespace Nox
         // Frame graph
         NoxTasks::SystemGraph m_UpdateSystems{ "Scene Update" };
         NoxTasks::SystemGraph m_SubmitSystems{ "Scene Submit" };
+        // SubmitVoxelWorld: the world drawn, the one being built, and builds abandoned before they finished (kept until their thread
+        // ends, so a changed field never waits for an old build). Shared with the scene Play copies.
+        std::shared_ptr<Voxel::VoxelSceneWorld> m_VoxelWorld;
+        std::shared_ptr<Voxel::VoxelSceneWorld> m_VoxelWorldBuilding;
+        std::vector<std::shared_ptr<Voxel::VoxelSceneWorld>> m_VoxelWorldsRetiring;
         SystemFrameInput m_FrameInput;
         NoxTasks::WorkerLocal<EntityCommandBuffer> m_CommandBuffers;
         NoxTasks::WorkerLocal<std::vector<AssetHandle>> m_MissingAssets;

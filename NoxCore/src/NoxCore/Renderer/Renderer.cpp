@@ -663,6 +663,14 @@ namespace Nox
         watchShader("assets/shaders/TextureInspect.slang", "TextureInspect", [this]() { createTextureInspectPipeline(true); });
         watchShader("assets/shaders/InstanceCulling.slang", "InstanceCulling", [this]() { createInstanceCullingPipelines(true); });
         watchShader("assets/shaders/HiZBuild.slang", "HiZBuild", [this]() { createHiZBuildPipeline(true); });
+        // The voxel world (VX2): its pipelines are made with the first world (a project without voxels compiles none of them).
+        watchShader("assets/shaders/Voxel.slang", "Voxel", [this]() { if (m_voxelPipelinesCreated) createVoxelPipelines(true); });
+        watchShader("assets/shaders/VoxelCommon.slang", "VoxelCommon", [this]()
+        {
+            if (m_voxelPipelinesCreated)
+                createVoxelPipelines(true);
+            createGBufferPipeline(true); // (the resolve reads voxel pixels through it)
+        });
         watchShader("assets/shaders/RRGuides.slang", "RRGuides", [this]() { createRRGuidesPipeline(true); });
         watchShader("assets/shaders/TAA.slang", "TAA", [this]() { createTAAPipeline(true); });
         watchShader("assets/shaders/EditorRaycast.slang", "EditorRaycast", [this]() { createEditorRaycastPipeline(true); });
@@ -5488,9 +5496,16 @@ namespace Nox
             addEmissiveLightGridPass();
             addInstanceCullingPass();
             addVisibilityPass();
+            // The voxel world into the same visibility buffer and depth (Passes/VoxelPasses.cpp): before the Hi-Z build, so the depth
+            // pyramid -- the meshes' phase 2 and next frame's phase 1 -- holds the voxels too.
+            addVoxelCullingPass();
+            addVoxelBrickPass(false);
+            addVoxelRayPasses();
             addHiZBuildPass();
             addInstanceCullingLatePass();
+            addVoxelCullingLatePass();
             addVisibilityLatePass();
+            addVoxelBrickPass(true);
             addClusterStatsReadbackPass();
             addGBufferPass();
             // The GI right after what it reads (the G-buffer, the TLAS, DDGI's atlases for its second bounce): with async compute the
@@ -6187,6 +6202,7 @@ namespace Nox
         uniformData.geometryMeshletVerticesReference = bufferReadRef(m_meshletVertexStream.GetBuffer());
         uniformData.geometryMeshletTrianglesReference = bufferReadRef(m_meshletTriangleStream.GetBuffer());
         uniformData.geometryPagesReference = bufferWriteRef(m_geometryPageStream.GetBuffer());
+        updateVoxelWorld(currentImage);
 
     }
 

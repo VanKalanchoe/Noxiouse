@@ -348,6 +348,7 @@ namespace Nox
         h = MixHash(h, primary.HasComponent<ParticleEmitterComponent>() ? 1ull : 0ull);
         h = MixHash(h, primary.HasComponent<SpriteRendererComponent>() ? 1ull : 0ull);
         h = MixHash(h, primary.HasComponent<CircleRendererComponent>() ? 1ull : 0ull);
+        h = MixHash(h, primary.HasComponent<VoxelWorldComponent>() ? 1ull : 0ull);
         if (primary.HasComponent<CameraComponent>())
             h = MixHash(h, 300ull + static_cast<uint64_t>(primary.GetComponent<CameraComponent>().Camera.GetProjectionType())
                            + (primary.GetComponent<CameraComponent>().AutoExposure ? 10ull : 0ull));
@@ -2843,6 +2844,43 @@ namespace Nox
                      });
         }
 
+        if (entity.HasComponent<VoxelWorldComponent>())
+        {
+            makeCard("Voxel World", true,
+                     [entity]() mutable { entity.GetComponent<VoxelWorldComponent>() = VoxelWorldComponent{}; },
+                     [entity]() mutable { entity.RemoveComponent<VoxelWorldComponent>(); },
+                     [this, entity](CardBuilder& c) mutable
+                     {
+                         auto& comp = entity.GetComponent<VoxelWorldComponent>();
+                         c.AddBool("Enabled", &comp.Enabled, {}, "Draw this voxel world (a scene draws its first enabled one)");
+                         c.AddFloat("Voxel Size (m)", &comp.VoxelSize, 0.01f, 0.05f, 1.0f, "{:.2f}", {},
+                                    "The edge of one voxel in metres: 0.1 for tiny voxels, 0.5 - 1 for block worlds");
+                         c.AddInt32("Seed", &comp.Seed, 0, 0, {}, "The terrain's random seed: the same seed makes the same world");
+                         c.AddBool("Generate Terrain", &comp.GenerateTerrain, {},
+                                   "The default terrain (grass, dirt, stone, iron ore, caves); off: only the stamped model");
+                         c.AddInt32("Region Radius (chunks)", &comp.RegionRadius, 1, 32, {},
+                                    "Chunks of 64 voxels generated around the world origin in X and Z (4: 8 x 8 chunks)");
+                         c.AddAssetSlot("Stamp Model (.vox)", comp.StampModel, { AssetType::StaticMesh, AssetType::Mesh, AssetType::MeshSource },
+                             [this, &comp](AssetHandle h) { comp.StampModel = h; NotifyMutated(true); });
+                         // Whole voxels (an ivec3): the Transform card's pattern, read back from the entity each sync.
+                         auto stampEdit = NoxUI::MakeUI<NoxUI::UIVectorEdit>(3, glm::vec4(glm::vec3(comp.StampPosition), 0.0f), 1.0f,
+                             [this, entity](const glm::vec4& v) mutable
+                             {
+                                 entity.GetComponent<VoxelWorldComponent>().StampPosition = glm::ivec3(glm::round(glm::vec3(v)));
+                                 NotifyMutated(false);
+                             });
+                         c.AddRow("Stamp Position (voxels)", stampEdit, "Where the model's bottom centre goes, in voxels from the world origin");
+                         NoxUI::AppendSync(*Raw(stampEdit), [stampEdit = Raw(stampEdit), entity]() mutable
+                         {
+                             if (!entity || !entity.HasComponent<VoxelWorldComponent>() || stampEdit->IsEditing())
+                                 return;
+                             stampEdit->SetValue(glm::vec4(glm::vec3(entity.GetComponent<VoxelWorldComponent>().StampPosition), 0.0f), false);
+                         });
+                         c.AddBool("Stamp On Terrain", &comp.StampOnTerrain, {}, "Stamp Position Y counts from the terrain's surface");
+                         c.AddStatusNote("Changing a field builds the world again on a worker thread (the Output Log says when it is ready).");
+                     });
+        }
+
         if (entity.HasComponent<VfxComponent>())
         {
             makeCard("VFX System", true,
@@ -3127,6 +3165,7 @@ namespace Nox
             addEntry.template operator()<DistortionComponent>("Screen-Space Distortion"),
             addEntry.template operator()<VolumeComponent>("Heterogeneous Volume"),
             addEntry.template operator()<LocalFogVolumeComponent>("Local Fog Volume"),
+            addEntry.template operator()<VoxelWorldComponent>("Voxel World"),
             addEntry.template operator()<VfxComponent>("VFX System"),
             addEntry.template operator()<TextComponent>("Text Renderer"),
             addEntry.template operator()<PostProcessVolumeComponent>("Post Process Volume")

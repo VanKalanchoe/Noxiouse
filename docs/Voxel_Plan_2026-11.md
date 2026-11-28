@@ -3,7 +3,9 @@
 Status: **VX0 built and user-tested (2026-11-27): `.vox` models import as meshes** (§4; room, cars and the knight look right); VX1
 onward planned. 2026-11-28: binary greedy meshing v2 chosen for world chunks (collision; the block preset's mesh candidate).
 **VX1 built (2026-11-28, offline only -- NoxToolsTest, 16 checks): the voxel world's CPU side** (§5 Built); chunk size decided: 64^3,
-binary greedy meshing on 32^3 parts. VX2 next. Backlog item **VX** (`Backlog_2026.md`).
+binary greedy meshing on 32^3 parts. **VX2 part 1 built (2026-11-28, not yet run on a GPU): the Voxel World component, the GPU layout
+and both primary-visibility candidates into the visibility buffer** (§5 Built VX2); part 2 (the block preset's chunk meshes) and the
+user's 1440p measurement open. Backlog item **VX** (`Backlog_2026.md`).
 
 Goal: tiny voxels (10 cm by default) in Noxiouse, two ways at once:
 
@@ -37,7 +39,7 @@ view passes, later AABBs in NoxRHI's BLAS and a brick-hit function in the ray-qu
 | Voxel value | 1 byte: index into the chunk's palette (0 = air), up to 255 materials per chunk; a chunk needing more (edits, a colourful stamped `.vox`) first compacts its palette (unused entries dropped), then switches to 2-byte indices for that chunk only | Minecraft's sections store a palette + indices the same way (`PalettedContainer`, which also widens its indices); compresses very well |
 | Vertical extent and column summaries | The world is endless horizontally and **-512 m to +512 m** vertically (project setting); per 64 x 64 voxel column a **summary**: lowest / highest surface voxel and the sky-visibility height | Chunks fully above or below the surface skip generation, sky visibility (below) is a lookup, far LOD starts from the column; cheap to keep up to date on edits |
 | **Underground darkness in the raster preset** | **Sky visibility per voxel brick** (Minecraft's sky light, coarse): flood-filled from the open sky through air, updated around edits on worker threads, sampled by the voxel pass and multiplied into the ambient / irradiance-volume light of voxel and mesh pixels in voxel worlds; block lights (torches) are ordinary point lights | The irradiance volume and probes were captured before the player dug: without it a fresh cave is lit like the outdoors. In the RT preset GI darkens caves itself; sky visibility then only guards probe-lit passes |
-| Rendering of the world | **Two candidates prototyped in VX2, the faster at 1440p kept:** (a) raster the boxes of the visible non-empty bricks (two-phase occlusion culling as the meshlets), DDA inside the brick in the pixel shader, conservative depth (`SV_DepthGreaterEqual` with reverse-Z); (b) one compute primary ray per pixel through chunk -> brick -> voxel, stopping at the first hit, depth-tested against the meshes. Both output `GBufferOutput` | Cost per pixel, not per voxel; edits only write bytes (no remesh); LOD from brick mips; the G-buffer keeps every later pass unchanged. (a) can overdraw at grazing angles (a pixel stepping through several mostly empty boxes, each discarded); (b) has no overdraw but no hardware depth rejection -- measure, do not guess |
+| Rendering of the world | **Two candidates prototyped in VX2, the faster at 1440p kept:** (a) raster the boxes of the visible non-empty bricks (two-phase occlusion culling as the meshlets), DDA inside the brick in the pixel shader, conservative depth (`SV_DepthLessEqual` with reverse-Z -- the voxel lies behind the box face, so its depth is smaller; written `SV_DepthGreaterEqual` here before VX2); (b) one compute primary ray per pixel through chunk -> brick -> voxel, stopping at the first hit, depth-tested against the meshes. Both output `GBufferOutput` | Cost per pixel, not per voxel; edits only write bytes (no remesh); LOD from brick mips; the G-buffer keeps every later pass unchanged. (a) can overdraw at grazing angles (a pixel stepping through several mostly empty boxes, each discarded); (b) has no overdraw but no hardware depth rejection -- measure, do not guess |
 | Rendering of `.vox` props | Meshes: visible faces merged (greedy, per palette entry) into a `StaticMesh`; colours and materials from palette textures | Static art needs no voxel pass; the mesh path already has everything |
 | Collision of the world | **Binary greedy meshing (v2)** per chunk -- solid columns as 64-bit masks, face culling and merging with bit operations (cgerikj's algorithm, MIT, written here) -- made **watertight** (a vertex inserted wherever a neighbouring rectangle's corner lies on an edge: no T-junction gaps), Jolt `MeshShape`, rebuilt off the main thread after every edit | Rebuilt after each dig or build, so meshing speed is the budget: the bitwise mesher meshes a chunk in microseconds where a cell-by-cell greedy mesher takes milliseconds. T-junction gaps catch characters and leak rays. A custom Jolt voxel shape only if destruction at scale needs it (VX8) |
 | **Block-style worlds (50 cm - 1 m)** | The same brick map, generator, edits and collision; for drawing, a **third candidate measured in VX2 for the block preset: chunk meshes** from the same binary greedy mesher (merged only across faces of one block type and light level; block textures tiled over a merged face from a texture array), drawn as ordinary meshes | At block size a chunk's mesh is small (Minecraft, Hytale, Vintage Story mesh their chunks), and meshes get everything the renderer has -- visibility buffer, meshlets, shadow maps, and triangle BLASes for ray tracing without VX7's AABB work. At 10 cm with per-voxel colours meshing stays out (triangle counts explode); the tiny-voxel preset keeps the DDA pass |
@@ -242,6 +244,31 @@ The voxel data, rendering and physics do not change: a client brick is the publi
 - **Ambient occlusion per voxel** (optional, cheap and very "voxel"): corner AO from the neighbours, as Minecraft-style games do, on top
   of the renderer's AO.
 
+**Built (VX2 part 1, 2026-11-28; offline checks only -- the passes have not run on a GPU yet):**
+
+- **Into the visibility buffer, not a G-buffer pass of their own** (the decision made while building): voxel pixels are written into the
+  meshes' visibility buffer and depth (`.x` = `VOXEL_VISIBILITY_TAG` | chunk slot, `.y` = voxel index in the chunk | entered face << 18),
+  and the G-buffer resolve shades them (`GBufferMaterial.slang` `evaluateVoxelGBuffer`: palette -> material table, the face's normal,
+  position from depth, camera motion, the component's entity id). The hardware depth test orders meshes and voxels both ways, the depth
+  pyramid holds the voxels (the meshes' phase 2 and next frame's phase 1 cull behind terrain), and nothing after the resolve changes --
+  §9's "mesh first or voxels first" is answered by drawing both into the same targets. The resolve reads one voxel per pixel (no second
+  walk).
+- **Layout** (`Voxel/VoxelGpuData.*`, `shaderIO.h` `GpuVoxelWorld`): per chunk slot a record and 512 brick entries (empty / uniform with
+  the material id / full with a pool offset); the pool: 16 occupancy words then the palette indices (1 or 2 bytes); palettes; materials; a
+  dense chunk grid for the compute rays; the surface list (non-empty bricks not enclosed by six solid neighbours). Chunks fill a prefix of
+  every buffer in slot order (nearest the origin first), uploaded a few per frame within a budget (32 MB by default); one GPU world per
+  scene, sized for it (no allocator until edits and streaming need one: VX5 / VX6).
+- **Candidate (a) Brick Boxes** (`Voxel.slang`): culling in the meshes' two phases (frustum + last frame's pyramid; the occluded against
+  this frame's), a near list (bricks within the near plane's reach of the camera: all six faces, exact `SV_Depth`), a task / mesh shader
+  emitting only camera-facing faces, the voxel walk from the box entry with `SV_DepthLessEqual`. **Candidate (b) Compute Rays**: chunk
+  grid -> bricks -> voxels per pixel, stopping at the meshes' early depth, then a full-screen composite with the depth test. Both before
+  the Hi-Z build. Switch: Renderer Settings > Voxel World > Voxel Primary Visibility; GPU times in Window > Render Graph.
+- **Editor / scene:** `VoxelWorldComponent` (voxel size, seed, terrain, region radius, stamp model + position, on terrain), saved with the
+  scene; `Voxel/VoxelSceneWorld.*` builds it on a worker thread (rebuild on change, old world drawn meanwhile, shared with Play).
+- **Tests:** NoxToolsTest "voxel GPU layout + ray walk" (5 checks; the CPU copy of the walk against a plain walk: 3000 rays, 0 wrong for
+  both candidates); shaders compile for SPIR-V (validated) and DXIL with the engine's flags.
+- **Not in part 1:** the block preset's chunk meshes (part 2), per-voxel AO, block textures, the 1440p measurement and the choice.
+
 **Built (VX1, 2026-11-28; offline, NoxToolsTest):** `NoxCore/src/NoxCore/Voxel/` -- `VoxelTypes.h` (64^3 chunks of 8^3 bricks, 16-bit
 material ids, 64-bit chunk keys, `MeshPartSize` 32), `VoxelChunk` (empty / uniform / full bricks; palette with compaction and the 2-byte
 fallback; occupancy masks word z / bit y * 8 + x; XXH3 hashes over material ids per brick and chunk; encoded as brick kinds + palette +
@@ -272,7 +299,7 @@ and post effects need nothing.
 |---|---|---|
 | **VX0** | `.vox` reader + import as meshes (Combine / Do Not Combine), palette materials (§4) -- **built, user-tested 2026-11-27** | The user's models in the editor, both presets |
 | **VX1** | Brick map CPU side: chunks, bricks, palette (compaction, 2-byte fallback), voxel material table, encoding + zstd, FastNoise2 generator asset (public / secret layers, version + hash), a `.vox` model stamped into the world -- **built 2026-11-28** (§5 Built) | A generated 10 cm terrain + a stamped `.vox` in memory; offline tests |
-| **VX2** | GPU brick pool + voxel G-buffer output, **both primary-visibility candidates** (brick boxes with two-phase culling; compute primary rays), raster lighting; for the block preset also the third candidate, chunk meshes from binary greedy meshing (§1) | Terrain and the stamped model lit in the raster preset; both candidates measured at 1440p, one kept |
+| **VX2** | GPU brick pool + voxel G-buffer output, **both primary-visibility candidates** (brick boxes with two-phase culling; compute primary rays), raster lighting; for the block preset also the third candidate, chunk meshes from binary greedy meshing (§1) -- **part 1 built 2026-11-28** (both candidates, through the visibility buffer; §5 Built VX2), part 2 (chunk meshes) open | Terrain and the stamped model lit in the raster preset; both candidates measured at 1440p, one kept |
 | **VX3** | Raster preset coverage (§6), sky visibility and column summaries (underground darkness) | Voxel shadows (sun + local lights), probes, extra views, picking; a cave dark in the raster preset |
 | **VX4** | Collision: chunk meshes from binary greedy meshing v2 (coplanar merges only, watertight: no T-junctions, no simplification that opens gaps), Jolt `MeshShape`, async rebuild after edits; character controller on voxels; footsteps from the voxel material | Walking, jumping and physics objects on the terrain (needed before digging can be tried in Play) |
 | **VX5** | Brushes (§2): integer-space edits, dirty bricks, uploads, collision rebuilds, debris VFX, C# API (`VoxelWorld.Apply(brush)`, queries: raycast to a voxel, material at a point), edit logs with compaction saved per cell, generator version in the world, brush ops over the network validated by the server with brick-hash checks; the secret layer and its reveals (§3b) | Digging and building in Play, saved and loaded, in multiplayer; an X-ray client sees only revealed ores |
@@ -296,7 +323,8 @@ Not planned now: water and other fluids, falling sand / gravity voxels (later, i
 
 ## 9. Open questions
 
-- Mesh first, voxels second in the depth order, or the reverse (VX2 measures both).
+- ~~Mesh first, voxels second in the depth order, or the reverse~~ -- answered in VX2: both draw into the same visibility buffer and depth
+  with the depth test (§5 Built VX2).
 - ~~Chunk size~~ -- decided 2026-11-28 (the user): **64^3 chunks** (8^3 bricks of 8^3, as planned), binary greedy meshing on **32^3
   parts** (32 + 2 border = 34 bits in a 64-bit column word; 8 parts per chunk, rebuilt only where an edit lands). 62^3 was ruled out
   (it does not divide into 8^3 bricks); 32^3 chunks would mean 8x the chunks, tables and draws.

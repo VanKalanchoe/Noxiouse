@@ -1,0 +1,355 @@
+#include "VoxelGpuData.h"
+
+#include "VoxelMaterialTable.h"
+
+#include <algorithm>
+#include <cmath>
+#include <limits>
+
+namespace Nox::Voxel::Gpu
+{
+    namespace
+    {
+        bool IsSolidBrick(const VoxelChunk& chunk, int32_t brick)
+        {
+            const BrickKind kind = chunk.GetBrickKind(brick);
+            if (kind == BrickKind::Uniform)
+                return true;
+            if (kind == BrickKind::Empty)
+                return false;
+            for (uint64_t word : chunk.BrickOccupancy(brick))
+                if (word != ~0ull)
+                    return false;
+            return true;
+        }
+
+        // The brick at chunk-local brick coordinates that may lie in a neighbouring chunk: solid through and through?
+        bool IsSolidNeighbour(const VoxelWorld& world, const glm::ivec3& chunkPos, const VoxelChunk& chunk, glm::ivec3 brick)
+        {
+            glm::ivec3 offset(0);
+            for (int axis = 0; axis < 3; ++axis)
+            {
+                if (brick[axis] < 0)
+                {
+                    offset[axis] = -1;
+                    brick[axis] += BricksPerAxis;
+                }
+                else if (brick[axis] >= BricksPerAxis)
+                {
+                    offset[axis] = 1;
+                    brick[axis] -= BricksPerAxis;
+                }
+            }
+            const VoxelChunk* owner = offset == glm::ivec3(0) ? &chunk : world.Find(chunkPos + offset);
+            return owner && IsSolidBrick(*owner, BrickInChunk(brick.x, brick.y, brick.z));
+        }
+
+        // --- The ray walk, written as Voxel.slang writes it (VoxelWalk there) ---
+
+        constexpr float Infinity = std::numeric_limits<float>::infinity();
+
+        glm::vec3 InverseDirection(const glm::vec3& d)
+        {
+            glm::vec3 inv;
+            for (int a = 0; a < 3; ++a)
+                inv[a] = 1.0f / (d[a] != 0.0f ? d[a] : 1e-30f); // (a zero component: an enormous step, never chosen)
+            return inv;
+        }
+
+        // Where the ray enters and leaves the box [boxMin, boxMax]; axis: the slab it enters through last (-1 when it does not hit).
+        struct BoxSpan
+        {
+            float Enter = 0.0f;
+            float Exit = -1.0f;
+            int32_t Axis = -1;
+        };
+
+        BoxSpan IntersectBox(const glm::vec3& o, const glm::vec3& invD, const glm::vec3& boxMin, const glm::vec3& boxMax)
+        {
+            const glm::vec3 t0 = (boxMin - o) * invD;
+            const glm::vec3 t1 = (boxMax - o) * invD;
+            const glm::vec3 tn = glm::min(t0, t1);
+            const glm::vec3 tf = glm::max(t0, t1);
+            BoxSpan span;
+            span.Axis = tn.x >= tn.y ? (tn.x >= tn.z ? 0 : 2) : (tn.y >= tn.z ? 1 : 2);
+            span.Enter = tn[span.Axis];
+            span.Exit = std::min(tf.x, std::min(tf.y, tf.z));
+            return span;
+        }
+
+        // The face a ray moving along `axis` enters a cell through (its outward normal points against the motion).
+        int32_t EnteredFace(int32_t axis, float direction) { return axis * 2 + (direction > 0.0f ? 1 : 0); }
+
+        // Cells of `size` voxels; cell k covers [base + k size, base + (k + 1) size) on each axis, k in [kMin, kMax].
+        struct Walk
+        {
+            glm::ivec3 Cell{ 0 };
+            glm::ivec3 Step{ 0 };
+            glm::vec3 TMax{ 0.0f };
+            glm::vec3 TDelta{ 0.0f };
+            float T = 0.0f;     // where the ray entered the current cell
+            int32_t Face = -1;  // the face it entered through (-1: the ray started in it)
+        };
+
+        Walk BeginWalk(const glm::vec3& o, const glm::vec3& d, const glm::vec3& invD, float t, int32_t enteredAxis, const glm::ivec3& base,
+                       float size, const glm::ivec3& kMin, const glm::ivec3& kMax)
+        {
+            Walk walk;
+            walk.T = t;
+            walk.Face = enteredAxis >= 0 ? EnteredFace(enteredAxis, d[enteredAxis]) : -1;
+            const glm::vec3 p = o + d * t;
+            for (int a = 0; a < 3; ++a)
+            {
+                int32_t k = static_cast<int32_t>(std::floor((p[a] - static_cast<float>(base[a])) / size));
+                if (a == enteredAxis)
+                    k = d[a] > 0.0f ? kMin[a] : kMax[a];
+                walk.Cell[a] = std::clamp(k, kMin[a], kMax[a]);
+                walk.Step[a] = d[a] > 0.0f ? 1 : (d[a] < 0.0f ? -1 : 0);
+                const float cellMin = static_cast<float>(base[a]) + static_cast<float>(walk.Cell[a]) * size;
+                walk.TMax[a] = d[a] > 0.0f ? (cellMin + size - o[a]) * invD[a] : (d[a] < 0.0f ? (cellMin - o[a]) * invD[a] : Infinity);
+                walk.TDelta[a] = d[a] != 0.0f ? size * std::abs(invD[a]) : Infinity;
+            }
+            return walk;
+        }
+
+        // Into the next cell (ties: x, then y, then z); false once it leaves [kMin, kMax].
+        bool StepWalk(Walk& walk, const glm::vec3& d, const glm::ivec3& kMin, const glm::ivec3& kMax)
+        {
+            const int32_t axis = walk.TMax.x <= walk.TMax.y ? (walk.TMax.x <= walk.TMax.z ? 0 : 2) : (walk.TMax.y <= walk.TMax.z ? 1 : 2);
+            walk.T = walk.TMax[axis];
+            walk.Cell[axis] += walk.Step[axis];
+            walk.TMax[axis] += walk.TDelta[axis];
+            walk.Face = EnteredFace(axis, d[axis]);
+            return walk.Cell[axis] >= kMin[axis] && walk.Cell[axis] <= kMax[axis];
+        }
+
+        float ExitT(const Walk& walk) { return std::min(walk.TMax.x, std::min(walk.TMax.y, walk.TMax.z)); }
+
+        bool VoxelSolid(const PackedWorld& world, uint32_t poolOffset, const glm::ivec3& local)
+        {
+            const uint32_t bit = static_cast<uint32_t>(local.y * 8 + local.x);
+            const uint32_t word = world.Pool[poolOffset + static_cast<uint32_t>(local.z) * 2u + (bit >> 5)];
+            return ((word >> (bit & 31u)) & 1u) != 0u;
+        }
+
+        // The voxels of one brick from t on (the brick's entry, the ray's origin inside it, or where the brick walk entered it).
+        Hit WalkBrick(const PackedWorld& world, uint32_t entry, const glm::ivec3& brickBase, const glm::ivec3& originVoxel,
+                      const glm::vec3& o, const glm::vec3& d, const glm::vec3& invD, float t, int32_t enteredAxis, float tEnd)
+        {
+            Hit hit;
+            const glm::ivec3 kMin(0), kMax(BrickSize - 1);
+            Walk walk = BeginWalk(o, d, invD, t, enteredAxis, brickBase, 1.0f, kMin, kMax);
+            if ((entry & EntryUniform) != 0u)
+            {
+                hit = { true, brickBase + walk.Cell + originVoxel, walk.Face, walk.T };
+                return hit;
+            }
+            const uint32_t poolOffset = entry & EntryPayload;
+            for (int32_t steps = 0; steps < 3 * BrickSize && walk.T <= tEnd; ++steps)
+            {
+                if (VoxelSolid(world, poolOffset, walk.Cell))
+                    return { true, brickBase + walk.Cell + originVoxel, walk.Face, walk.T };
+                if (!StepWalk(walk, d, kMin, kMax))
+                    break;
+            }
+            return hit;
+        }
+    }
+
+    std::optional<PackedChunk> PackChunk(const VoxelWorld& world, const glm::ivec3& chunkPos)
+    {
+        const VoxelChunk* chunk = world.Find(chunkPos);
+        if (!chunk)
+            return std::nullopt;
+
+        PackedChunk packed;
+        packed.Chunk = chunkPos;
+        packed.TwoByteIndices = chunk->IndexBytes() == 2;
+        packed.Palette.assign(chunk->Palette().begin(), chunk->Palette().end());
+        const uint32_t brickWords = FullBrickWords(packed.TwoByteIndices);
+
+        for (int32_t bz = 0; bz < BricksPerAxis; ++bz)
+            for (int32_t by = 0; by < BricksPerAxis; ++by)
+                for (int32_t bx = 0; bx < BricksPerAxis; ++bx)
+                {
+                    const int32_t brick = BrickInChunk(bx, by, bz);
+                    const BrickKind kind = chunk->GetBrickKind(brick);
+                    if (kind == BrickKind::Empty)
+                        continue;
+                    if (kind == BrickKind::Uniform)
+                        packed.Entries[brick] = EntryUniform | chunk->GetBrickMaterial(brick);
+                    else
+                    {
+                        const uint32_t offset = static_cast<uint32_t>(packed.Bricks.size());
+                        packed.Entries[brick] = EntryFull | offset;
+                        packed.Bricks.resize(offset + brickWords, 0u);
+                        const std::array<uint64_t, BrickSize> mask = chunk->BrickOccupancy(brick);
+                        for (int32_t z = 0; z < BrickSize; ++z)
+                        {
+                            packed.Bricks[offset + z * 2] = static_cast<uint32_t>(mask[z]);
+                            packed.Bricks[offset + z * 2 + 1] = static_cast<uint32_t>(mask[z] >> 32);
+                        }
+                        const std::span<const uint8_t> indices = chunk->BrickIndices(brick);
+                        for (size_t byte = 0; byte < indices.size(); ++byte)
+                            packed.Bricks[offset + MaskWords + byte / 4] |= static_cast<uint32_t>(indices[byte]) << ((byte % 4) * 8);
+                    }
+
+                    // Seen from somewhere? Not when it and its six neighbours are solid through and through.
+                    bool enclosed = IsSolidBrick(*chunk, brick);
+                    static constexpr int32_t Neighbours[6][3] = { { 1, 0, 0 }, { -1, 0, 0 }, { 0, 1, 0 }, { 0, -1, 0 }, { 0, 0, 1 }, { 0, 0, -1 } };
+                    for (int n = 0; n < 6 && enclosed; ++n)
+                        enclosed = IsSolidNeighbour(world, chunkPos, *chunk, glm::ivec3(bx + Neighbours[n][0], by + Neighbours[n][1], bz + Neighbours[n][2]));
+                    if (!enclosed)
+                        packed.SurfaceBricks.push_back(static_cast<uint16_t>(brick));
+                }
+        return packed;
+    }
+
+    std::vector<Material> PackMaterials(const VoxelMaterialTable& table)
+    {
+        std::vector<Material> materials(table.Size());
+        for (size_t id = 0; id < table.Size(); ++id)
+        {
+            const VoxelMaterial& source = table.Get(static_cast<MaterialId>(id));
+            Material& m = materials[id];
+            m.BaseColor = source.BaseColor;
+            m.Roughness = source.Roughness;
+            m.Metallic = source.Metallic;
+            m.Emission = glm::vec4(source.Emission * source.EmissionStrength, 0.0f);
+        }
+        return materials;
+    }
+
+    PackedWorld AssembleWorld(const std::vector<PackedChunk>& chunks)
+    {
+        PackedWorld world;
+        world.Chunks.resize(chunks.size());
+        world.BrickTable.assign(chunks.size() * BricksPerChunk, EntryEmpty);
+        for (size_t slot = 0; slot < chunks.size(); ++slot)
+        {
+            const PackedChunk& chunk = chunks[slot];
+            const uint32_t poolBase = static_cast<uint32_t>(world.Pool.size());
+            world.Pool.insert(world.Pool.end(), chunk.Bricks.begin(), chunk.Bricks.end());
+            ChunkRecord& record = world.Chunks[slot];
+            record.Chunk = chunk.Chunk;
+            record.PaletteOffset = static_cast<uint32_t>(world.Palettes.size());
+            record.PaletteSize = static_cast<uint32_t>(chunk.Palette.size());
+            record.Flags = chunk.TwoByteIndices ? ChunkTwoByteIndices : 0u;
+            world.Palettes.insert(world.Palettes.end(), chunk.Palette.begin(), chunk.Palette.end());
+            for (uint32_t brick = 0; brick < BricksPerChunk; ++brick)
+            {
+                uint32_t entry = chunk.Entries[brick];
+                if ((entry & EntryFull) != 0u)
+                    entry = EntryFull | ((entry & EntryPayload) + poolBase);
+                world.BrickTable[slot * BricksPerChunk + brick] = entry;
+            }
+            for (uint16_t brick : chunk.SurfaceBricks)
+                world.SurfaceList.push_back(static_cast<uint32_t>(slot) << 9 | brick);
+            world.PoolEnd.push_back(static_cast<uint32_t>(world.Pool.size()));
+            world.PaletteEnd.push_back(static_cast<uint32_t>(world.Palettes.size()));
+            world.SurfaceEnd.push_back(static_cast<uint32_t>(world.SurfaceList.size()));
+        }
+        BuildChunkGrid(world);
+        return world;
+    }
+
+    void BuildChunkGrid(PackedWorld& world)
+    {
+        world.Grid.clear();
+        world.GridMin = world.GridSize = glm::ivec3(0);
+        if (world.Chunks.empty())
+            return;
+        glm::ivec3 lo = world.Chunks[0].Chunk, hi = lo;
+        for (const ChunkRecord& c : world.Chunks)
+        {
+            lo = glm::min(lo, c.Chunk);
+            hi = glm::max(hi, c.Chunk);
+        }
+        world.GridMin = lo;
+        world.GridSize = hi - lo + 1;
+        world.Grid.assign(static_cast<size_t>(world.GridSize.x) * world.GridSize.y * world.GridSize.z, NoChunk);
+        for (uint32_t slot = 0; slot < world.Chunks.size(); ++slot)
+        {
+            const glm::ivec3 g = world.Chunks[slot].Chunk - lo;
+            world.Grid[g.x + world.GridSize.x * (g.y + world.GridSize.y * static_cast<size_t>(g.z))] = slot;
+        }
+    }
+
+    Hit TraceBrick(const PackedWorld& world, uint32_t slot, uint32_t brick, const glm::ivec3& originVoxel, const glm::vec3& origin,
+                   const glm::vec3& direction, float maxT)
+    {
+        const uint32_t entry = world.BrickTable[slot * BricksPerChunk + brick];
+        if (entry == EntryEmpty)
+            return {};
+        const glm::ivec3 brickPos(static_cast<int32_t>(brick % 8u), static_cast<int32_t>((brick / 8u) % 8u), static_cast<int32_t>(brick / 64u));
+        const glm::ivec3 base = world.Chunks[slot].Chunk * ChunkSize + brickPos * BrickSize - originVoxel;
+        const glm::vec3 invD = InverseDirection(direction);
+        const BoxSpan span = IntersectBox(origin, invD, glm::vec3(base), glm::vec3(base + BrickSize));
+        if (span.Enter > span.Exit || span.Exit < 0.0f || span.Enter > maxT)
+            return {};
+        const bool inside = span.Enter < 0.0f;
+        return WalkBrick(world, entry, base, originVoxel, origin, direction, invD, inside ? 0.0f : span.Enter, inside ? -1 : span.Axis,
+                         std::min(span.Exit, maxT));
+    }
+
+    Hit TraceWorld(const PackedWorld& world, const glm::ivec3& originVoxel, const glm::vec3& origin, const glm::vec3& direction, float maxT)
+    {
+        if (world.Grid.empty())
+            return {};
+        const glm::vec3 invD = InverseDirection(direction);
+        const glm::ivec3 chunkBase = -originVoxel;
+        const BoxSpan span = IntersectBox(origin, invD, glm::vec3(world.GridMin * ChunkSize - originVoxel),
+                                          glm::vec3((world.GridMin + world.GridSize) * ChunkSize - originVoxel));
+        if (span.Enter > span.Exit || span.Exit < 0.0f || span.Enter > maxT)
+            return {};
+        const bool inside = span.Enter < 0.0f;
+        const glm::ivec3 gridMax = world.GridMin + world.GridSize - 1;
+        Walk chunks = BeginWalk(origin, direction, invD, inside ? 0.0f : span.Enter, inside ? -1 : span.Axis, chunkBase,
+                                static_cast<float>(ChunkSize), world.GridMin, gridMax);
+        const int32_t maxChunkSteps = world.GridSize.x + world.GridSize.y + world.GridSize.z + 3;
+        for (int32_t c = 0; c < maxChunkSteps && chunks.T <= maxT; ++c)
+        {
+            const glm::ivec3 g = chunks.Cell - world.GridMin;
+            const uint32_t slot = world.Grid[g.x + world.GridSize.x * (g.y + world.GridSize.y * static_cast<size_t>(g.z))];
+            if (slot != NoChunk)
+            {
+                const glm::ivec3 brickBase = chunks.Cell * ChunkSize - originVoxel;
+                const glm::ivec3 kMin(0), kMax(BricksPerAxis - 1);
+                Walk bricks = BeginWalk(origin, direction, invD, chunks.T, chunks.Face >= 0 ? chunks.Face / 2 : -1, brickBase,
+                                        static_cast<float>(BrickSize), kMin, kMax);
+                for (int32_t b = 0; b < 3 * BricksPerAxis && bricks.T <= maxT; ++b)
+                {
+                    const uint32_t brick = static_cast<uint32_t>(BrickInChunk(bricks.Cell.x, bricks.Cell.y, bricks.Cell.z));
+                    const uint32_t entry = world.BrickTable[slot * BricksPerChunk + brick];
+                    if (entry != EntryEmpty)
+                    {
+                        const Hit hit = WalkBrick(world, entry, brickBase + bricks.Cell * BrickSize, originVoxel, origin, direction, invD,
+                                                  bricks.T, bricks.Face >= 0 ? bricks.Face / 2 : -1, std::min(ExitT(bricks), maxT));
+                        if (hit.Found)
+                            return hit.T <= maxT ? hit : Hit{};
+                    }
+                    if (!StepWalk(bricks, direction, kMin, kMax))
+                        break;
+                }
+            }
+            if (!StepWalk(chunks, direction, world.GridMin, gridMax))
+                break;
+        }
+        return {};
+    }
+
+    Hit TraceReference(const VoxelWorld& world, const glm::ivec3& originVoxel, const glm::vec3& origin, const glm::vec3& direction, float maxT)
+    {
+        const glm::vec3 invD = InverseDirection(direction);
+        const glm::ivec3 lo(std::numeric_limits<int32_t>::min() / 2), hi(std::numeric_limits<int32_t>::max() / 2);
+        Walk walk = BeginWalk(origin, direction, invD, 0.0f, -1, glm::ivec3(0), 1.0f, lo, hi);
+        const int32_t maxSteps = static_cast<int32_t>(maxT * (std::abs(direction.x) + std::abs(direction.y) + std::abs(direction.z))) + 4;
+        for (int32_t s = 0; s < maxSteps && walk.T <= maxT; ++s)
+        {
+            if (world.GetVoxel(walk.Cell + originVoxel) != Air)
+                return { true, walk.Cell + originVoxel, walk.Face, walk.T };
+            StepWalk(walk, direction, lo, hi);
+        }
+        return {};
+    }
+}

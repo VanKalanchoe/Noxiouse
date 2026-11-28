@@ -1023,6 +1023,26 @@ namespace Nox
         LocalFogVolumeComponent(const LocalFogVolumeComponent&) = default;
     };
 
+    // Voxel World (docs/Voxel_Plan_2026-11.md, VX2): the scene's voxel world -- terrain generated in a region around the world origin and
+    // a MagicaVoxel model stamped into it, drawn by the voxel passes into the same visibility buffer and G-buffer as meshes. Opt-in: a
+    // scene without one records no voxel pass and allocates nothing. The world sits on the world's own grid (voxel 0 at the origin): the
+    // entity's transform does not move it. One per scene for now (the first enabled one is drawn). Built on a worker thread when the
+    // scene starts and whenever a field below changes (Voxel/VoxelSceneWorld.h).
+    struct VoxelWorldComponent
+    {
+        bool Enabled = true;
+        float VoxelSize = 0.1f;          // metres, 0.05 .. 1 (10 cm: tiny voxels; 0.5 - 1 m: block worlds)
+        int32_t Seed = 1337;
+        bool GenerateTerrain = true;     // the default terrain (grass, dirt, stone, iron ore, caves); off: only the stamped model
+        int32_t RegionRadius = 4;        // chunks (64 voxels each) around the origin in x and z: 2r x 2r columns
+        AssetHandle StampModel = 0;      // a mesh imported from a .vox (its source file is stamped); 0: none
+        glm::ivec3 StampPosition{ 0 };   // voxels: where the model's bottom centre goes
+        bool StampOnTerrain = true;      // StampPosition.y counts from the terrain's surface
+
+        VoxelWorldComponent() = default;
+        VoxelWorldComponent(const VoxelWorldComponent&) = default;
+    };
+
     // Runtime state for a VfxComponent instance (not serialized).
     struct VfxRuntimeState
     {
@@ -1514,7 +1534,7 @@ namespace Nox
     using AllComponents = 
         ComponentGroup<TransformComponent, WorldTransformComponent, RelationshipComponent, DirtyTransformComponent, FolderComponent,
         MeshComponent, MaterialComponent, MetadataComponent, ModelInstanceComponent, ModelNodeComponent, PrefabInstanceComponent, PrefabNodeComponent, DirectionalLightComponent, PointLightComponent, SpotLightComponent, RectLightComponent, DiscLightComponent, ReflectionProbeComponent, IrradianceVolumeComponent, EnvironmentLightComponent, AnimatorComponent,
-        TimelinePlayerComponent, AudioSourceComponent, ImpactSoundComponent, AudioListenerComponent, AudioVolumeComponent, AcousticProbeVolumeComponent, PostProcessVolumeComponent, ParticleEmitterComponent, TrailRendererComponent, BeamRendererComponent, DecalComponent, DistortionComponent, VolumeComponent, LocalFogVolumeComponent, VfxComponent, SpriteRendererComponent,
+        TimelinePlayerComponent, AudioSourceComponent, ImpactSoundComponent, AudioListenerComponent, AudioVolumeComponent, AcousticProbeVolumeComponent, PostProcessVolumeComponent, ParticleEmitterComponent, TrailRendererComponent, BeamRendererComponent, DecalComponent, DistortionComponent, VolumeComponent, LocalFogVolumeComponent, VoxelWorldComponent, VfxComponent, SpriteRendererComponent,
             CircleRendererComponent, CameraComponent, ScriptComponent,
             /*NativeScriptComponent,*/ RigidBody2DComponent, BoxCollider2DComponent,
             CircleCollider2DComponent, RigidBody3DComponent, BoxCollider3DComponent,

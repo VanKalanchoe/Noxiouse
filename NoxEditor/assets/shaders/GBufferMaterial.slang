@@ -2,6 +2,7 @@
 #include "MipFeedback.slang"
 #include "MaterialLobes.slang"
 #include "ToonShading.slang"
+#include "VoxelCommon.slang"
 
     struct GBufferPayload
     {
@@ -132,6 +133,50 @@
         return clamp((-b + sqrt(D)) / (2.0 * a), 0.0, 1.0);
     }
 
+    // A voxel pixel (VX2; Voxel.slang wrote it into the visibility buffer: VOXEL_VISIBILITY_TAG | chunk slot, the voxel's index in its chunk
+    // and the face its ray entered): the material from the voxel world's palette and material table, the face's normal, the position
+    // from this pixel's depth (as the mesh path below). Default Lit, no lobes; the world does not move (its motion is the camera's).
+    GBufferOutput evaluateVoxelGBuffer(MSOutput input, uniform PushConstantVisibilityDebug pushConstant, UniformBufferObject ubo, uint2 visData,
+                                       int2 pixelCoord, bool writeVelocity)
+    {
+        GBufferOutput output;
+        const GpuVoxelWorld world = voxel_world(ubo);
+        const uint slot = visData.x & ~VOXEL_VISIBILITY_TAG;
+        const uint voxelIndex = visData.y & 0x3ffffu;
+        const uint face = (visData.y >> 18u) & 7u;
+        const int3 local = int3(int(voxelIndex & 63u), int((voxelIndex >> 6u) & 63u), int(voxelIndex >> 12u));
+        const GpuVoxelMaterial material = voxel_material(world, voxel_material_id(world, slot, local));
+
+        const float2 invViewport = 1.0 / pushConstant.viewportSize;
+        const float2 uvScreen = (float2(pixelCoord) + 0.5) * invViewport;
+        const float2 ndc = float2(uvScreen.x * 2.0 - 1.0, 1.0 - uvScreen.y * 2.0);
+        const float pixelDepth = Texture2D<float>.Handle(uint2(ubo.imageHeapIndexOffset + pushConstant.depthTextureIndex, 0)).Load(int3(pixelCoord, 0)).r;
+        const float4 worldPosH = mul(ubo.invViewProj, float4(ndc, max(pixelDepth, 1e-7), 1.0));
+        const float3 worldPos = worldPosH.xyz / worldPosH.w;
+        const float3 viewDir = normalize(worldPos - ubo.cameraWorldPos.xyz);
+        const float3 normal = face < 6u ? voxel_face_normal(face) : -viewDir; // (the camera inside the voxel: facing it)
+
+        const float roughness = clamp(material.roughness, c_MinRoughness, 1.0);
+        const GBufferLobes lobes = gbuffer_default_lobes();
+        output.albedo = float4(saturate(material.baseColor.rgb), 1.0);
+        output.normal = (pushConstant.debugMode == 2) ? float4(normal * 0.5 + 0.5, roughness) : float4(normal, roughness);
+        output.material = float4(roughness, saturate(material.metallic), gbuffer_encode_flags(lobes.flags, ShadingModelDefaultLit),
+                                 gbuffer_encode_back_light(false, 0.0));
+        output.emission = float4(max(material.emission.rgb, float3(0.0)), 0.0);
+        output.entityID = world.entityID;
+        output.lobes = gbuffer_encode_lobes(lobes);
+        output.specular = gbuffer_encode_specular(lobes);
+        output.velocity = float2(0.0, 0.0);
+        if (writeVelocity)
+        {
+            // Jitter-free, as the mesh path's: the same point through this and last frame's clean matrices.
+            const float4 currClip = mul(ubo.nonJitteredProj, mul(ubo.view, float4(worldPos, 1.0)));
+            const float4 prevClip = mul(ubo.prevProj, mul(ubo.prevView, float4(worldPos, 1.0)));
+            output.velocity = (prevClip.xy / prevClip.w - currClip.xy / currClip.w) * float2(0.5, -0.5);
+        }
+        return output;
+    }
+
     GBufferOutput evaluateGBuffer(
         MSOutput input,
         uniform PushConstantVisibilityDebug pushConstant,
@@ -185,6 +230,9 @@
             }
             return output;
         }
+
+        if ((visData.x & VOXEL_VISIBILITY_TAG) != 0u)
+            return evaluateVoxelGBuffer(input, pushConstant, ubo, visData, pixelCoord, writeVelocity);
 
         // Decode Visibility Buffer IDs
         uint instanceSlot = visData.x - 1;
