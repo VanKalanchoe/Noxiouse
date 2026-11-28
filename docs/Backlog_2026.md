@@ -348,6 +348,9 @@ Built items many of which the user has not tested yet (marked "untested"); the p
   rasterizer leaves pixel gaps along an edge with a neighbour's corner in its middle). Fixed: every quad corner of all parts in a
   `VoxelCornerSet`, each edge split at the corners on it (fan around the centre), all parts on one position origin. NoxToolsTest checks
   the whole world mesh is watertight (0 unmatched directed edges; 47,732 before). +34% triangles.
+  User's second run (screenshots): still holes -- every face but the grass missing, in the pattern of the dirt faces brick boxes show.
+  Cause: each part was registered with `MeshComponent`'s default SubmeshCount 1, so only its first surface class (the grass) drew.
+  Fixed: registered with SubmeshCount = UINT32_MAX (every submesh).
 
 - 2026-11-26 (user-tested 2026-11-27): **VX0 MagicaVoxel `.vox` models** (`Voxel_Plan_2026-11.md` §4): the Content Browser imports
   `.vox` with the **Import Voxel Model** window (Voxel Size, Pivot, Merge Faces, Combine Models) into static meshes with exact palette
