@@ -1,0 +1,63 @@
+#pragma once
+// Binary greedy meshing of the voxel world (docs/Voxel_Plan_2026-11.md §1, VX2 part 2; cgerikj/binary-greedy-meshing's algorithm, MIT,
+// written here on the chunk format): a chunk is meshed in 2 x 2 x 2 parts of 32^3 voxels. Each part's voxels plus a one-voxel border
+// (34 per axis) become 64-bit column masks per axis; a face exists where a solid bit has an air bit next to it (two shifts and an AND
+// per column), and the faces of one direction, depth and material are merged into rectangles row by row with bit operations. Only faces
+// of the same material merge (the block preset's look: a material's colour or block texture per face). A neighbour in a chunk that is
+// not loaded counts as air, as for the GPU brick map (the region's edge shows its cut).
+//
+// The quads are what the block preset's chunk meshes draw (VX2 part 2) and what VX4's collision meshes are made of (made watertight
+// there: T-junctions split). Thread-safe for different outputs: only reads the world.
+
+#include "VoxelWorld.h"
+
+#include <vector>
+
+namespace Nox::Voxel
+{
+    class VoxelMaterialTable;
+
+    // One merged rectangle of faces, part-local. Face 0..5 = +X, -X, +Y, -Y, +Z, -Z (its outward normal, as the GPU's face numbering);
+    // with d = Face / 2, u = (d + 1) % 3, v = (d + 2) % 3 it covers voxels [A, A + W) along u and [B, B + H) along v of slice Slice
+    // along d -- its plane at Slice + 1 (a positive face) or Slice (a negative one).
+    struct VoxelQuad
+    {
+        uint8_t Face = 0;
+        uint8_t Slice = 0;
+        uint8_t A = 0;
+        uint8_t B = 0;
+        uint8_t W = 0;
+        uint8_t H = 0;
+        MaterialId Material = Air;
+    };
+
+    // The quads of part `part` (each component 0 or 1) of chunk `chunk`; appended to `out`. Nothing when the chunk is not loaded.
+    void MeshChunkPart(const VoxelWorld& world, const glm::ivec3& chunk, const glm::ivec3& part, std::vector<VoxelQuad>& out);
+
+    // A quad's four corners (part-local voxel units, counter-clockwise seen from outside: the outward normal is
+    // cross(c1 - c0, c2 - c0)) and its normal.
+    void QuadCorners(const VoxelQuad& quad, glm::vec3 corners[4]);
+    glm::vec3 QuadNormal(uint8_t face);
+
+    // Triangles ready for the renderer: per part, one submesh per surface class -- the materials that share roughness, metallic and
+    // emission -- with the base colour as vertex colour (white materials, no textures). Positions in world units relative to the part's
+    // corner (chunk * 64 + part * 32 voxels).
+    struct VoxelMeshSurface
+    {
+        float Roughness = 1.0f;
+        float Metallic = 0.0f;
+        glm::vec3 Emission{ 0.0f }; // colour x strength
+        std::vector<glm::vec3> Positions;
+        std::vector<glm::vec3> Normals;
+        std::vector<glm::vec4> Colors; // linear base colour
+        std::vector<uint32_t> Indices;
+    };
+    struct VoxelPartMesh
+    {
+        glm::ivec3 Chunk{ 0 };
+        glm::ivec3 Part{ 0 };
+        uint32_t Quads = 0;
+        std::vector<VoxelMeshSurface> Surfaces;
+    };
+    VoxelPartMesh BuildPartMesh(const std::vector<VoxelQuad>& quads, const VoxelMaterialTable& materials, float voxelSizeWorldUnits);
+}

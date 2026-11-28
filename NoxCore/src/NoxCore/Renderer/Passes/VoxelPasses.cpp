@@ -228,7 +228,8 @@ namespace Nox
         memcpy(m_voxelHeaderMapped[currentImage], &header, sizeof(header));
         uniformData.voxelWorldReference = bufferReadRef(m_voxelHeaderBuffers[currentImage]);
         m_voxels.ResidentSurface = header.surfaceCount;
-        m_voxelsDrawn = header.surfaceCount > 0;
+        // (Chunk Meshes: the scene draws the world as meshes -- VoxelChunkMeshes.h -- no voxel pass; the buffers stay for a switch back)
+        m_voxelsDrawn = header.surfaceCount > 0 && m_voxelVisibility != VoxelVisibility::ChunkMeshes;
         advanceVoxelBenchmark();
     }
 
@@ -243,7 +244,7 @@ namespace Nox
             m_voxelBenchmark.Status = "Not available: GPU timestamps are off in this build or on this GPU.";
             return;
         }
-        if (!m_voxelsDrawn)
+        if (!m_voxels.World || m_voxels.ResidentSurface == 0)
         {
             m_voxelBenchmark.Status = "Not started: no voxel world on screen (add a Voxel World component and wait until it shows).";
             return;
@@ -260,14 +261,31 @@ namespace Nox
         VoxelBenchmark& bench = m_voxelBenchmark;
         if (bench.Step == 0)
             return;
-        // Warm-up: the switch settles and the GPU times already read back belong to this candidate; then a full profiler window of it.
+        // Warm-up: the switch settles and the GPU times already read back belong to this candidate (the chunk meshes first wait until
+        // the scene has drawn them all); then a full profiler window of it.
         constexpr uint32_t WarmUpFrames = 30;
+        constexpr uint32_t MeshWaitFrames = 3000; // ~ a minute at 60 fps: more and something is wrong
         constexpr uint32_t SampleFrames = Profiler::WindowFrames + 8; // (+ the frames GPU timings arrive late)
-        const uint32_t candidate = bench.Step <= 2 ? 0u : 1u;
-        const char* name = candidate == 0 ? "Brick Boxes" : "Compute Rays";
+        static constexpr const char* Names[3] = { "Brick Boxes", "Compute Rays", "Chunk Meshes" };
+        static constexpr VoxelVisibility Modes[3] = { VoxelVisibility::BrickBoxes, VoxelVisibility::ComputeRays, VoxelVisibility::ChunkMeshes };
+        const uint32_t candidate = (bench.Step - 1) / 2;
         ++bench.Frames;
-        if (bench.Step == 1 || bench.Step == 3)
+        if (bench.Step % 2 == 1)
         {
+            if (Modes[candidate] == VoxelVisibility::ChunkMeshes && !m_voxelChunkMeshStats.Drawn)
+            {
+                bench.Status = std::format("Chunk Meshes: building and uploading ({} of {} parts)...", m_voxelChunkMeshStats.Uploaded,
+                                           m_voxelChunkMeshStats.Parts);
+                if (bench.Frames > MeshWaitFrames)
+                {
+                    m_voxelVisibility = bench.Before;
+                    bench.Step = 0;
+                    bench.Status = "Stopped: the chunk meshes did not finish (see the Output Log).";
+                }
+                else
+                    bench.Frames = std::min(bench.Frames, 1u); // the warm-up starts once they are drawn
+                return;
+            }
             if (bench.Frames >= WarmUpFrames)
             {
                 Profiler::Get().ResetStats();
@@ -276,34 +294,39 @@ namespace Nox
             }
             return;
         }
-        bench.Status = std::format("Measuring {} ({} / {} frames)...", name, bench.Frames, SampleFrames);
+        bench.Status = std::format("Measuring {} ({} / {} frames)...", Names[candidate], bench.Frames, SampleFrames);
         if (bench.Frames < SampleFrames)
             return;
 
-        // This candidate's voxel passes, averaged over the window.
+        // This candidate's passes and the GPU frame, averaged over the window.
         std::vector<ProfileScopeStats> scopes;
         Profiler::Get().GetGpuScopes(scopes);
         std::string rows;
-        double total = 0.0;
+        double voxelPasses = 0.0;
         for (const ProfileScopeStats& scope : scopes)
         {
             const std::string_view scopeName = scope.Name ? scope.Name : "";
-            if (scopeName.starts_with("Voxel ") || scopeName == "G-Buffer" || scopeName == "Hi-Z Build")
+            if (scopeName.starts_with("Voxel ") || scopeName == "G-Buffer" || scopeName == "Hi-Z Build" || scopeName == "Visibility" ||
+                scopeName == "Visibility Late" || scopeName == "Instance Culling" || scopeName == "Instance Culling Late")
             {
                 std::format_to(std::back_inserter(rows), "  {:<28} {:7.3f} avg {:7.3f} min {:7.3f} max\n", scopeName, scope.Timing.Avg, scope.Timing.Min,
                                scope.Timing.Max);
                 if (scopeName.starts_with("Voxel "))
-                    total += scope.Timing.Avg;
+                    voxelPasses += scope.Timing.Avg;
             }
         }
-        bench.Totals[candidate] = total;
-        bench.Results[candidate] = std::format("{}: {:.3f} ms in the voxel passes | GPU frame {:.3f} ms\n{}", name, total,
-                                               Profiler::Get().GetGpuFrameTime().Avg, rows);
-        if (candidate == 0)
+        const double gpuFrame = Profiler::Get().GetGpuFrameTime().Avg;
+        bench.Totals[candidate] = gpuFrame;
+        bench.VoxelPasses[candidate] = voxelPasses;
+        bench.Results[candidate] = candidate == 2
+            ? std::format("{}: GPU frame {:.3f} ms (drawn in the mesh passes: {} parts, {} triangles)\n{}", Names[candidate], gpuFrame,
+                          m_voxelChunkMeshStats.Parts, m_voxelChunkMeshStats.Triangles, rows)
+            : std::format("{}: GPU frame {:.3f} ms ({:.3f} ms in the voxel passes)\n{}", Names[candidate], gpuFrame, voxelPasses, rows);
+        if (candidate < 2)
         {
-            bench.Step = 3;
+            bench.Step += 1;
             bench.Frames = 0;
-            m_voxelVisibility = VoxelVisibility::ComputeRays;
+            m_voxelVisibility = Modes[candidate + 1];
             return;
         }
 
@@ -317,18 +340,20 @@ namespace Nox
         const nri::Extent2D output = getOutputSize(), render = getRenderSize();
         const glm::dvec3 camera = GetCameraWorldPosition();
         const VoxelStats stats = GetVoxelStats();
-        const double fast = std::min(bench.Totals[0], bench.Totals[1]), slow = std::max(bench.Totals[0], bench.Totals[1]);
+        uint32_t best = 0;
+        for (uint32_t c = 1; c < 3; ++c)
+            best = bench.Totals[c] < bench.Totals[best] ? c : best;
         std::string report = std::format("Voxel visibility benchmark {:04}-{:02}-{:02} {:02}:{:02}:{:02}\n", now.year, now.month, now.day, now.hour, now.minute,
                                          now.second);
-        std::format_to(std::back_inserter(report), "{} | build {} | output {}x{} | render {}x{} | VSync {}\n",
+        std::format_to(std::back_inserter(report), "{} | build {} | output {}x{} | render {}x{} | VSync {} | voxel size {:.2f} world units\n",
                        m_device.getAPI() == NRI_GRAPHICS_API_D3D12 ? "D3D12" : "Vulkan", NOX_BUILD_CONFIG, output.width, output.height, render.width,
-                       render.height, getVSync() ? "on" : "off");
+                       render.height, getVSync() ? "on" : "off", m_voxelSubmission.VoxelSizeWorldUnits);
         std::format_to(std::back_inserter(report), "Camera {:.1f} {:.1f} {:.1f} (world units) | {} of {} chunks | {} brick boxes | {:.1f} MB\n",
                        camera.x, camera.y, camera.z, stats.ResidentChunks, stats.TotalChunks, stats.SurfaceBricks, stats.GpuBytes / (1024.0 * 1024.0));
-        std::format_to(std::back_inserter(report), "GPU ms averaged over {} frames per candidate\n\n{}\n{}\n", Profiler::WindowFrames, bench.Results[0],
-                       bench.Results[1]);
-        std::format_to(std::back_inserter(report), "Faster here: {} ({:.2f}x)\n", bench.Totals[0] <= bench.Totals[1] ? "Brick Boxes" : "Compute Rays",
-                       fast > 0.0 ? slow / fast : 0.0);
+        std::format_to(std::back_inserter(report), "GPU ms averaged over {} frames per candidate; the GPU frame compares all three (chunk meshes are "
+                       "drawn by the mesh passes, not voxel passes)\n\n{}\n{}\n{}\n", Profiler::WindowFrames, bench.Results[0], bench.Results[1], bench.Results[2]);
+        for (uint32_t c = 0; c < 3; ++c)
+            std::format_to(std::back_inserter(report), "{:<13} GPU frame {:7.3f} ms{}\n", Names[c], bench.Totals[c], c == best ? "  <- fastest here" : "");
 
         std::error_code ec;
         const std::filesystem::path path = std::filesystem::absolute(
@@ -337,8 +362,8 @@ namespace Nox
         file.write(report.data(), static_cast<std::streamsize>(report.size()));
         const bool written = !ec && static_cast<bool>(file);
         const bool copied = SDL_SetClipboardText(report.c_str());
-        bench.Status = std::format("Brick Boxes {:.3f} ms, Compute Rays {:.3f} ms -- {}{}", bench.Totals[0], bench.Totals[1],
-                                   written ? "saved to " + path.filename().string() : std::string("could not write the report"),
+        bench.Status = std::format("GPU frame: Brick Boxes {:.3f}, Compute Rays {:.3f}, Chunk Meshes {:.3f} ms -- {}{}", bench.Totals[0], bench.Totals[1],
+                                   bench.Totals[2], written ? "saved to " + path.filename().string() : std::string("could not write the report"),
                                    copied ? ", copied to the clipboard" : "");
         NOX_CORE_INFO("Voxel benchmark: {}{}\n{}", written ? path.string() : std::string("(not written)"), copied ? " (copied to the clipboard)" : "", report);
     }

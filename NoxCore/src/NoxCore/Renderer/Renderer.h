@@ -499,8 +499,22 @@ namespace Nox
         enum class VoxelVisibility : uint8_t
         {
             BrickBoxes,  // cull the surface bricks, raster their boxes, walk the voxels in the pixel shader
-            ComputeRays  // one compute ray per pixel through chunks, bricks and voxels
+            ComputeRays, // one compute ray per pixel through chunks, bricks and voxels
+            ChunkMeshes  // the block preset's: binary-greedy-meshed parts drawn as ordinary meshes (the scene registers them: VoxelChunkMeshes.h)
         };
+        // The chunk meshes' progress, from the scene each frame (for the settings line and the benchmark).
+        struct VoxelChunkMeshStats
+        {
+            bool Building = false;
+            uint32_t Parts = 0;
+            uint32_t Uploaded = 0;
+            uint64_t Quads = 0;
+            uint64_t Triangles = 0;
+            double BuildMs = 0.0;
+            bool Drawn = false;
+        };
+        void SetVoxelChunkMeshStats(const VoxelChunkMeshStats& stats) { m_voxelChunkMeshStats = stats; }
+        const VoxelChunkMeshStats& GetVoxelChunkMeshStats() const { return m_voxelChunkMeshStats; }
         void SetVoxelVisibility(VoxelVisibility mode) { m_voxelVisibility = mode; }
         VoxelVisibility GetVoxelVisibility() const { return m_voxelVisibility; }
         void SetVoxelUploadBudget(float megabytesPerFrame) { m_voxelUploadBudgetMB = std::max(megabytesPerFrame, 1.0f); }
@@ -517,9 +531,10 @@ namespace Nox
             uint32_t NearBricks = 0;
         };
         VoxelStats GetVoxelStats() const;
-        // One click measures both candidates (Renderer Settings > Voxel World > Measure Both): each runs for a warm-up, then its voxel
-        // passes' GPU times are averaged over Profiler::WindowFrames frames; the report (both totals, each pass, the GPU frame, resolution,
-        // API, camera) is written next to Nox.log as VoxelBenchmark_<date>.txt and copied to the clipboard. The candidate set before stays.
+        // One click measures the candidates (Renderer Settings > Voxel World > Measure All): each runs for a warm-up (the chunk meshes until
+        // they are all drawn), then its GPU times are averaged over Profiler::WindowFrames frames; the report (the GPU frame of each -- what
+        // compares all three -- their passes, resolution, API, camera) is written next to Nox.log as VoxelBenchmark_<date>.txt and copied to
+        // the clipboard. The candidate set before comes back.
         void StartVoxelBenchmark();
         bool IsVoxelBenchmarkRunning() const { return m_voxelBenchmark.Step != 0; }
         const std::string& GetVoxelBenchmarkStatus() const { return m_voxelBenchmark.Status; }
@@ -1924,6 +1939,7 @@ namespace Nox
         VoxelWorldSubmission m_voxelSubmission;
         VoxelGpuState m_voxels;
         VoxelVisibility m_voxelVisibility = VoxelVisibility::BrickBoxes;
+        VoxelChunkMeshStats m_voxelChunkMeshStats;
         float m_voxelUploadBudgetMB = 32.0f;
         bool m_voxelsDrawn = false; // this frame records the voxel passes
         std::vector<nri::Buffer> m_voxelHeaderBuffers; // GpuVoxelWorld per frame slot (mapped)
@@ -1937,11 +1953,12 @@ namespace Nox
         bool m_voxelPipelinesCreated = false;
         struct VoxelBenchmark
         {
-            uint32_t Step = 0;    // 0 idle; 1 / 2: Brick Boxes warm-up / sampling; 3 / 4: Compute Rays
+            uint32_t Step = 0;    // 0 idle; 1 / 2: Brick Boxes warm-up / sampling; 3 / 4: Compute Rays; 5 / 6: Chunk Meshes
             uint32_t Frames = 0;  // frames in this step
             VoxelVisibility Before = VoxelVisibility::BrickBoxes;
-            std::string Results[2];
-            double Totals[2] = { 0.0, 0.0 };
+            std::string Results[3];
+            double Totals[3] = { 0.0, 0.0, 0.0 }; // the GPU frame
+            double VoxelPasses[3] = { 0.0, 0.0, 0.0 };
             std::string Status;
         } m_voxelBenchmark;
         void advanceVoxelBenchmark();

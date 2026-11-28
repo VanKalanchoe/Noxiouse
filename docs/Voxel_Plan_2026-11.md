@@ -4,8 +4,9 @@ Status: **VX0 built and user-tested (2026-11-27): `.vox` models import as meshes
 onward planned. 2026-11-28: binary greedy meshing v2 chosen for world chunks (collision; the block preset's mesh candidate).
 **VX1 built (2026-11-28, offline only -- NoxToolsTest, 16 checks): the voxel world's CPU side** (§5 Built); chunk size decided: 64^3,
 binary greedy meshing on 32^3 parts. **VX2 part 1 built (2026-11-28, not yet run on a GPU): the Voxel World component, the GPU layout
-and both primary-visibility candidates into the visibility buffer** (§5 Built VX2); part 2 (the block preset's chunk meshes) open; measured
-by the user on Vulkan and D3D12 -- a tie at this world size, the choice moves to VX5 / VX6 worlds. Backlog item **VX** (`Backlog_2026.md`).
+and both primary-visibility candidates into the visibility buffer** (§5 Built VX2); measured by the user on Vulkan and D3D12 -- a tie at this
+world size, the choice moves to VX5 / VX6 worlds. **VX2 part 2 built (2026-11-28, not yet run on a GPU): Chunk Meshes from binary
+greedy meshing**, the block preset's candidate (§5 Built VX2 part 2). Backlog item **VX** (`Backlog_2026.md`).
 
 Goal: tiny voxels (10 cm by default) in Noxiouse, two ways at once:
 
@@ -268,6 +269,22 @@ The voxel data, rendering and physics do not change: a client brick is the publi
 - **Tests:** NoxToolsTest "voxel GPU layout + ray walk" (5 checks; the CPU copy of the walk against a plain walk: 3000 rays, 0 wrong for
   both candidates); shaders compile for SPIR-V (validated) and DXIL with the engine's flags.
 - **Not in part 1:** the block preset's chunk meshes (part 2), per-voxel AO, block textures, the 1440p measurement and the choice.
+
+**Built (VX2 part 2, 2026-11-28; offline checks only):** the third candidate, **Chunk Meshes**.
+
+- **Binary greedy meshing** (`Voxel/VoxelChunkMesher.*`; cgerikj's algorithm written on the chunk format, 32^3 parts): x columns
+  straight from the bricks' occupancy masks plus the neighbours' border layer, y / z columns by 64 x 64 bit-matrix transposes, faces
+  by two shifts and an AND per column, faces of one direction, depth and material merged row by row with bit operations. Measured
+  offline on the default terrain: **~90 µs a part** (gather 45, transposes 25, faces 18, greedy 3) -- the first version's per-voxel
+  gather alone took 285 µs; a chunk ~1 ms on one thread, an edit rebuilds only its parts. Quads only merge across one material (the
+  block look); T-junctions stay (VX4 splits them for watertight collision).
+- **Drawn as meshes** (`Renderer/VoxelChunkMeshes.*`): worker threads mesh every part; one submesh per surface class (roughness,
+  metallic, emission) with the base colour as vertex colour, one cluster level (no LOD yet); 48 parts a frame become memory
+  StaticMeshes registered as the Voxel World entity's instances (`Scene::SyncGpuScene`, shared with Play). They get what every mesh
+  has: culling, shadow maps, ray tracing, the path tracer, picking.
+- **Measure All** compares the three candidates by the GPU frame (the chunk meshes run in the mesh passes).
+- **Test:** NoxToolsTest "voxel binary greedy meshing": the quads of 464 parts, cut back into voxel faces, equal the plain answer (none
+  missing, extra, doubled, wrong material, or facing in); 3.8x fewer quads than faces on 10 cm terrain with loose voxels.
 - **The user's first run (2026-11-28, Vulkan, default world: 304 chunks built in 224 ms):** both candidates draw the world. GPU times,
   Window > Render Graph: **Brick Boxes 0.55 ms** (culling 0.01 + bricks 0.53 + late culling 0.01 + late bricks 0.00) against **Compute
   Rays 1.01 ms** (rays 0.97 + composite 0.04) -- the brick boxes about twice as fast at this view. Still to measure before one is kept:
@@ -318,7 +335,7 @@ and post effects need nothing.
 |---|---|---|
 | **VX0** | `.vox` reader + import as meshes (Combine / Do Not Combine), palette materials (§4) -- **built, user-tested 2026-11-27** | The user's models in the editor, both presets |
 | **VX1** | Brick map CPU side: chunks, bricks, palette (compaction, 2-byte fallback), voxel material table, encoding + zstd, FastNoise2 generator asset (public / secret layers, version + hash), a `.vox` model stamped into the world -- **built 2026-11-28** (§5 Built) | A generated 10 cm terrain + a stamped `.vox` in memory; offline tests |
-| **VX2** | GPU brick pool + voxel G-buffer output, **both primary-visibility candidates** (brick boxes with two-phase culling; compute primary rays), raster lighting; for the block preset also the third candidate, chunk meshes from binary greedy meshing (§1) -- **part 1 built 2026-11-28** (both candidates, through the visibility buffer; §5 Built VX2), part 2 (chunk meshes) open | Terrain and the stamped model lit in the raster preset; both candidates measured at 1440p, one kept |
+| **VX2** | GPU brick pool + voxel G-buffer output, **both primary-visibility candidates** (brick boxes with two-phase culling; compute primary rays), raster lighting; for the block preset also the third candidate, chunk meshes from binary greedy meshing (§1) -- **part 1 built 2026-11-28** (both candidates, through the visibility buffer; §5 Built VX2), **part 2 built 2026-11-28** (chunk meshes, binary greedy meshing) | Terrain and the stamped model lit in the raster preset; both candidates measured at 1440p, one kept |
 | **VX3** | Raster preset coverage (§6), sky visibility and column summaries (underground darkness) | Voxel shadows (sun + local lights), probes, extra views, picking; a cave dark in the raster preset |
 | **VX4** | Collision: chunk meshes from binary greedy meshing v2 (coplanar merges only, watertight: no T-junctions, no simplification that opens gaps), Jolt `MeshShape`, async rebuild after edits; character controller on voxels; footsteps from the voxel material | Walking, jumping and physics objects on the terrain (needed before digging can be tried in Play) |
 | **VX5** | Brushes (§2): integer-space edits, dirty bricks, uploads, collision rebuilds, debris VFX, C# API (`VoxelWorld.Apply(brush)`, queries: raycast to a voxel, material at a point), edit logs with compaction saved per cell, generator version in the world, brush ops over the network validated by the server with brick-hash checks; the secret layer and its reveals (§3b) | Digging and building in Play, saved and loaded, in multiplayer; an X-ray client sees only revealed ores |
