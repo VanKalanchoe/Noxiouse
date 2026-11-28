@@ -1959,6 +1959,7 @@ namespace Nox
             std::string Results[3];
             double Totals[3] = { 0.0, 0.0, 0.0 }; // the GPU frame
             double VoxelPasses[3] = { 0.0, 0.0, 0.0 };
+            std::vector<std::pair<std::string, double>> Passes[3]; // every GPU pass's average (for the differences table)
             std::string Status;
         } m_voxelBenchmark;
         void advanceVoxelBenchmark();

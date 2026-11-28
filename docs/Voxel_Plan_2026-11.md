@@ -288,6 +288,18 @@ The voxel data, rendering and physics do not change: a client brick is the publi
   collision meshes of VX4 get the same watertight triangles. (VX6's endless world will need anchors per tile: seams there.)
   The second run's larger holes were another mistake: the parts were registered with only their first submesh (MeshComponent's default
   SubmeshCount 1), so only the grass drew; now every submesh.
+- **First three-way measurement (2026-11-28, Vulkan, render 1173 x 839, Measure All):**
+
+  | Voxel size | Brick Boxes | Compute Rays | Chunk Meshes | Chunk mesh triangles |
+  |---|---|---|---|---|
+  | 10 cm (304 chunks) | 4.045 ms frame (0.498 voxel passes) | 4.238 ms (0.687) | 10.838 ms | 1.47 M |
+  | 1 m (192 chunks, 10x wider region with whole caves) | 4.087 ms (0.332) | 4.120 ms (0.368) | 13.612 ms | 4.95 M |
+
+  Not like for like yet: the chunk meshes' listed passes (visibility, culling, G-buffer) add only ~0.6 ms -- the rest of their 6.8 ms
+  is in passes the other two do not run (they cast shadows and are in the ray tracing structures as meshes). The report now lists
+  every pass whose time differs between the candidates; the next run tells where it goes before anything is changed. Also to look at
+  then: 4.95 M triangles at 1 m -- the region's chunks reach 64 m down with the caves inside, and each edge split adds triangles (a
+  split quad becomes a centre fan of as many triangles as its boundary points).
 - **Measure All** compares the three candidates by the GPU frame (the chunk meshes run in the mesh passes).
 - **Tests:** NoxToolsTest "voxel binary greedy meshing": the quads of 464 parts, cut back into voxel faces, equal the plain answer (none
   missing, extra, doubled, wrong material, or facing in); 3.8x fewer quads than faces on 10 cm terrain with loose voxels; and the whole
