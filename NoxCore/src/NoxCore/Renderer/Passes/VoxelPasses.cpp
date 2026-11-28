@@ -6,9 +6,16 @@
 
 #include "FrameGraphResources.h"
 #include "NoxCore/Core/Log.h"
+#include "NoxCore/Profiling/Profiler.h"
 #include "NoxCore/Voxel/VoxelSceneWorld.h"
 
+#include <SDL3/SDL_clipboard.h>
+#include <SDL3/SDL_time.h>
+
 #include <cmath>
+#include <format>
+#include <fstream>
+#include <iterator>
 
 namespace Nox
 {
@@ -72,6 +79,12 @@ namespace Nox
 
     void Renderer::releaseVoxelWorld()
     {
+        if (m_voxelBenchmark.Step != 0)
+        {
+            m_voxelVisibility = m_voxelBenchmark.Before;
+            m_voxelBenchmark.Step = 0;
+            m_voxelBenchmark.Status = "Stopped: the voxel world went away.";
+        }
         {
             std::scoped_lock lock(m_deferredReleasesMutex);
             for (nri::Buffer* buffer : { &m_voxels.Chunks, &m_voxels.BrickTable, &m_voxels.Pool, &m_voxels.Palettes, &m_voxels.Materials,
@@ -216,6 +229,118 @@ namespace Nox
         uniformData.voxelWorldReference = bufferReadRef(m_voxelHeaderBuffers[currentImage]);
         m_voxels.ResidentSurface = header.surfaceCount;
         m_voxelsDrawn = header.surfaceCount > 0;
+        advanceVoxelBenchmark();
+    }
+
+    // --- The benchmark (Renderer Settings > Voxel World > Measure Both) ---
+
+    void Renderer::StartVoxelBenchmark()
+    {
+        if (IsVoxelBenchmarkRunning())
+            return;
+        if (!Profiler::Get().IsGpuTimingAvailable())
+        {
+            m_voxelBenchmark.Status = "Not available: GPU timestamps are off in this build or on this GPU.";
+            return;
+        }
+        if (!m_voxelsDrawn)
+        {
+            m_voxelBenchmark.Status = "Not started: no voxel world on screen (add a Voxel World component and wait until it shows).";
+            return;
+        }
+        m_voxelBenchmark.Before = m_voxelVisibility;
+        m_voxelBenchmark.Step = 1;
+        m_voxelBenchmark.Frames = 0;
+        m_voxelVisibility = VoxelVisibility::BrickBoxes;
+        m_voxelBenchmark.Status = "Measuring Brick Boxes...";
+    }
+
+    void Renderer::advanceVoxelBenchmark()
+    {
+        VoxelBenchmark& bench = m_voxelBenchmark;
+        if (bench.Step == 0)
+            return;
+        // Warm-up: the switch settles and the GPU times already read back belong to this candidate; then a full profiler window of it.
+        constexpr uint32_t WarmUpFrames = 30;
+        constexpr uint32_t SampleFrames = Profiler::WindowFrames + 8; // (+ the frames GPU timings arrive late)
+        const uint32_t candidate = bench.Step <= 2 ? 0u : 1u;
+        const char* name = candidate == 0 ? "Brick Boxes" : "Compute Rays";
+        ++bench.Frames;
+        if (bench.Step == 1 || bench.Step == 3)
+        {
+            if (bench.Frames >= WarmUpFrames)
+            {
+                Profiler::Get().ResetStats();
+                ++bench.Step;
+                bench.Frames = 0;
+            }
+            return;
+        }
+        bench.Status = std::format("Measuring {} ({} / {} frames)...", name, bench.Frames, SampleFrames);
+        if (bench.Frames < SampleFrames)
+            return;
+
+        // This candidate's voxel passes, averaged over the window.
+        std::vector<ProfileScopeStats> scopes;
+        Profiler::Get().GetGpuScopes(scopes);
+        std::string rows;
+        double total = 0.0;
+        for (const ProfileScopeStats& scope : scopes)
+        {
+            const std::string_view scopeName = scope.Name ? scope.Name : "";
+            if (scopeName.starts_with("Voxel ") || scopeName == "G-Buffer" || scopeName == "Hi-Z Build")
+            {
+                std::format_to(std::back_inserter(rows), "  {:<28} {:7.3f} avg {:7.3f} min {:7.3f} max\n", scopeName, scope.Timing.Avg, scope.Timing.Min,
+                               scope.Timing.Max);
+                if (scopeName.starts_with("Voxel "))
+                    total += scope.Timing.Avg;
+            }
+        }
+        bench.Totals[candidate] = total;
+        bench.Results[candidate] = std::format("{}: {:.3f} ms in the voxel passes | GPU frame {:.3f} ms\n{}", name, total,
+                                               Profiler::Get().GetGpuFrameTime().Avg, rows);
+        if (candidate == 0)
+        {
+            bench.Step = 3;
+            bench.Frames = 0;
+            m_voxelVisibility = VoxelVisibility::ComputeRays;
+            return;
+        }
+
+        // Done: the report, next to Nox.log and on the clipboard; the candidate chosen before comes back.
+        bench.Step = 0;
+        m_voxelVisibility = bench.Before;
+        SDL_DateTime now{};
+        SDL_Time ticks = 0;
+        if (!SDL_GetCurrentTime(&ticks) || !SDL_TimeToDateTime(ticks, &now, true))
+            now = SDL_DateTime{};
+        const nri::Extent2D output = getOutputSize(), render = getRenderSize();
+        const glm::dvec3 camera = GetCameraWorldPosition();
+        const VoxelStats stats = GetVoxelStats();
+        const double fast = std::min(bench.Totals[0], bench.Totals[1]), slow = std::max(bench.Totals[0], bench.Totals[1]);
+        std::string report = std::format("Voxel visibility benchmark {:04}-{:02}-{:02} {:02}:{:02}:{:02}\n", now.year, now.month, now.day, now.hour, now.minute,
+                                         now.second);
+        std::format_to(std::back_inserter(report), "{} | build {} | output {}x{} | render {}x{} | VSync {}\n",
+                       m_device.getAPI() == NRI_GRAPHICS_API_D3D12 ? "D3D12" : "Vulkan", NOX_BUILD_CONFIG, output.width, output.height, render.width,
+                       render.height, getVSync() ? "on" : "off");
+        std::format_to(std::back_inserter(report), "Camera {:.1f} {:.1f} {:.1f} (world units) | {} of {} chunks | {} brick boxes | {:.1f} MB\n",
+                       camera.x, camera.y, camera.z, stats.ResidentChunks, stats.TotalChunks, stats.SurfaceBricks, stats.GpuBytes / (1024.0 * 1024.0));
+        std::format_to(std::back_inserter(report), "GPU ms averaged over {} frames per candidate\n\n{}\n{}\n", Profiler::WindowFrames, bench.Results[0],
+                       bench.Results[1]);
+        std::format_to(std::back_inserter(report), "Faster here: {} ({:.2f}x)\n", bench.Totals[0] <= bench.Totals[1] ? "Brick Boxes" : "Compute Rays",
+                       fast > 0.0 ? slow / fast : 0.0);
+
+        std::error_code ec;
+        const std::filesystem::path path = std::filesystem::absolute(
+            std::format("VoxelBenchmark_{:04}-{:02}-{:02}_{:02}-{:02}-{:02}.txt", now.year, now.month, now.day, now.hour, now.minute, now.second), ec);
+        std::ofstream file(path, std::ios::binary | std::ios::trunc);
+        file.write(report.data(), static_cast<std::streamsize>(report.size()));
+        const bool written = !ec && static_cast<bool>(file);
+        const bool copied = SDL_SetClipboardText(report.c_str());
+        bench.Status = std::format("Brick Boxes {:.3f} ms, Compute Rays {:.3f} ms -- {}{}", bench.Totals[0], bench.Totals[1],
+                                   written ? "saved to " + path.filename().string() : std::string("could not write the report"),
+                                   copied ? ", copied to the clipboard" : "");
+        NOX_CORE_INFO("Voxel benchmark: {}{}\n{}", written ? path.string() : std::string("(not written)"), copied ? " (copied to the clipboard)" : "", report);
     }
 
     void Renderer::readVoxelCounts(uint32_t frameSlot)

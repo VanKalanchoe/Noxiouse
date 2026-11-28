@@ -741,6 +741,10 @@ namespace Nox
                 "How the voxel world's pixels are found (both write the same visibility buffer; compare their GPU ms in Window > Render Graph). "
                 "Brick Boxes: the visible 8x8x8 bricks are culled like meshes and their boxes drawn; the pixel shader walks the voxels "
                 "inside. Compute Rays: one compute ray per pixel through chunks, bricks and voxels.");
+            vx.Button("Measure Both", [r]() { r->StartVoxelBenchmark(); },
+                "Runs Brick Boxes, then Compute Rays (about 5 seconds), averages each one's GPU time and writes the result to "
+                "VoxelBenchmark_<date>.txt next to Nox.log -- also copied to the clipboard. Keep the camera still while it runs.");
+            vx.Text([r]() { return r->GetVoxelBenchmarkStatus(); }, kInfo);
             vx.Slider("Upload Budget (MB / frame)", [r]() { return r->GetVoxelUploadBudget(); }, [r](float v) { r->SetVoxelUploadBudget(v); }, 1.0f, 256.0f, "{:.0f}",
                 "How much of a new voxel world goes to the GPU each frame (its chunks appear nearest the origin first).");
             vx.Text([r]()

@@ -517,6 +517,12 @@ namespace Nox
             uint32_t NearBricks = 0;
         };
         VoxelStats GetVoxelStats() const;
+        // One click measures both candidates (Renderer Settings > Voxel World > Measure Both): each runs for a warm-up, then its voxel
+        // passes' GPU times are averaged over Profiler::WindowFrames frames; the report (both totals, each pass, the GPU frame, resolution,
+        // API, camera) is written next to Nox.log as VoxelBenchmark_<date>.txt and copied to the clipboard. The candidate set before stays.
+        void StartVoxelBenchmark();
+        bool IsVoxelBenchmarkRunning() const { return m_voxelBenchmark.Step != 0; }
+        const std::string& GetVoxelBenchmarkStatus() const { return m_voxelBenchmark.Status; }
         void SubmitLocalFogVolume(const shaderio::GpuLocalFogVolume& volume);
         void SubmitLight(const glm::dmat4& transform, const DirectionalLightComponent& light);
         void SubmitLight(const glm::dmat4& transform, const PointLightComponent& light);
@@ -1929,6 +1935,16 @@ namespace Nox
         nri::Pipeline m_voxelBrickPipeline, m_voxelBrickNearPipeline;
         nri::Pipeline m_voxelRaysPipeline, m_voxelCompositePipeline;
         bool m_voxelPipelinesCreated = false;
+        struct VoxelBenchmark
+        {
+            uint32_t Step = 0;    // 0 idle; 1 / 2: Brick Boxes warm-up / sampling; 3 / 4: Compute Rays
+            uint32_t Frames = 0;  // frames in this step
+            VoxelVisibility Before = VoxelVisibility::BrickBoxes;
+            std::string Results[2];
+            double Totals[2] = { 0.0, 0.0 };
+            std::string Status;
+        } m_voxelBenchmark;
+        void advanceVoxelBenchmark();
         void createVoxelPipelines(bool forceCompile = false);
         // Before recording (after the GPU scene): the submitted world's uploads, this frame's GpuVoxelWorld, uniformData.voxelWorldReference.
         void updateVoxelWorld(uint32_t currentImage);

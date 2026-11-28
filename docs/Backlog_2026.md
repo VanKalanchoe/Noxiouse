@@ -334,6 +334,9 @@ Built items many of which the user has not tested yet (marked "untested"); the p
   imported buffers through BufferWriteRef, which on D3D12 needs a descriptor slot the import never named (Vulkan uses addresses). Fixed:
   the four emissive buffers are imported with their read / write slots on D3D12 (`importStorage` in Renderer.cpp); no other imported
   buffer is written that way (the reservoirs are graph history buffers with pool slots).
+  DX12 runs after the fix (user). The user asked for an export instead of copying numbers by hand: **Measure Both** (Renderer Settings >
+  Voxel World; `Renderer::StartVoxelBenchmark`) runs both candidates, averages their GPU passes over 120 frames each and writes
+  `VoxelBenchmark_<date>.txt` next to Nox.log, copied to the clipboard.
 
 - 2026-11-26 (user-tested 2026-11-27): **VX0 MagicaVoxel `.vox` models** (`Voxel_Plan_2026-11.md` §4): the Content Browser imports
   `.vox` with the **Import Voxel Model** window (Voxel Size, Pivot, Merge Faces, Combine Models) into static meshes with exact palette
