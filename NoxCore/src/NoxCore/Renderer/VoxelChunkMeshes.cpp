@@ -235,7 +235,11 @@ namespace Nox
         for (; m_Registered < m_Meshes.size(); ++m_Registered)
         {
             const glm::dmat4 transform = glm::translate(glm::dmat4(1.0), m_Parts[m_Registered].Corner);
-            renderer.AddMeshInstances(transform, MeshComponent(m_Handles[m_Registered]), nullptr, entityID, m_Instances, missing);
+            // Every submesh (each surface class): MeshComponent's default draws only the first -- which left every face but the grass out
+            // on the user's first run (the dirt and stone faces showed as holes).
+            MeshComponent component(m_Handles[m_Registered]);
+            component.SubmeshCount = UINT32_MAX;
+            renderer.AddMeshInstances(transform, component, nullptr, entityID, m_Instances, missing);
         }
     }
 

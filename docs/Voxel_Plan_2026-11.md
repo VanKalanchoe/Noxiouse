@@ -286,6 +286,8 @@ The voxel data, rendering and physics do not change: a client brick is the publi
   of all parts, `BuildPartMesh` splits each edge at the corners on it (a split quad becomes a fan around its centre; +34% triangles on
   the test terrain), and all parts share one position origin (the world origin) so shared vertices are bitwise equal on the GPU. The
   collision meshes of VX4 get the same watertight triangles. (VX6's endless world will need anchors per tile: seams there.)
+  The second run's larger holes were another mistake: the parts were registered with only their first submesh (MeshComponent's default
+  SubmeshCount 1), so only the grass drew; now every submesh.
 - **Measure All** compares the three candidates by the GPU frame (the chunk meshes run in the mesh passes).
 - **Tests:** NoxToolsTest "voxel binary greedy meshing": the quads of 464 parts, cut back into voxel faces, equal the plain answer (none
   missing, extra, doubled, wrong material, or facing in); 3.8x fewer quads than faces on 10 cm terrain with loose voxels; and the whole
