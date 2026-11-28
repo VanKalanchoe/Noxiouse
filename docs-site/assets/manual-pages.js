@@ -612,7 +612,7 @@ window.NOX_MANUAL_PAGES = [
             "To check the voxel world's code on your machine:",
             "",
             "1. **Your IDE / CMake:** configure with `NOX_BUILD_TESTS=ON` and build the **NoxToolsTest** target (it builds FastNoise2, zstd and unordered_dense from `NoxCore/vendors`; run `git submodule update --init` after pulling so those folders are there).",
-            "2. **NoxToolsTest:** run it. Under the sections `== voxel chunk`, `== voxel material table + generator`, `== voxel world + stamping` and `== voxel GPU layout + ray walk` come 21 lines with `ok` (a failed check says `FAIL`, in red); the line before last counts the failed checks (0). Everything it prints is also written to **NoxToolsTest.log** -- the last line names the file (the folder it ran from) -- the file to send when something fails."
+            "2. **NoxToolsTest:** run it. Under the sections `== voxel chunk`, `== voxel material table + generator`, `== voxel world + stamping`, `== voxel GPU layout + ray walk` and `== voxel binary greedy meshing` come 22 lines with `ok` (a failed check says `FAIL`, in red); the line before last counts the failed checks (0). Everything it prints is also written to **NoxToolsTest.log** -- the last line names the file (the folder it ran from) -- the file to send when something fails."
         ]
     },
     {
@@ -660,16 +660,16 @@ window.NOX_MANUAL_PAGES = [
             "",
             "The stamp reads the model's `.vox` file from the project's Assets folder (not the cooked mesh), so the file must stay there.",
             "",
-            "## Compare the two ways of drawing it (NoxEditor)",
+            "## Compare the three ways of drawing it (NoxEditor)",
             "",
-            "The voxel plan measures two ways to find the voxel world's pixels before keeping one. Both give the same picture; only their GPU time differs.",
+            "The voxel plan measures the ways of drawing the voxel world before keeping one. All three give the same picture; their cost differs.",
             "",
             "1. **NoxEditor:** **Window > Renderer Settings**, open the section **Voxel World**.",
-            "2. **Voxel Primary Visibility:** **Brick Boxes** (default) -- the visible 8 x 8 x 8-voxel bricks are culled like meshes and their boxes drawn; the pixel shader steps through the voxels inside. **Compute Rays** -- one compute ray per pixel through chunks, bricks and voxels.",
-            "3. The grey line under it shows *chunks ... of ... on the GPU | ... brick boxes | ... drawn (... near) | ... MB*.",
+            "2. **Voxel Primary Visibility:** **Brick Boxes** (default) -- the visible 8 x 8 x 8-voxel bricks are culled like meshes and their boxes drawn; the pixel shader steps through the voxels inside. **Compute Rays** -- one compute ray per pixel through chunks, bricks and voxels. **Chunk Meshes** -- the world turned into ordinary meshes (binary greedy meshing: faces of one material merged into rectangles), meant for 0.5 - 1 m blocks. Chunk Meshes are meshes like any other, so they cast **shadows** and show in **ray tracing** and the path tracer, which the other two cannot do yet.",
+            "3. The grey lines under it show *chunks ... of ... on the GPU | ... brick boxes | ... drawn (... near) | ... MB* and, once Chunk Meshes were chosen, *chunk meshes: ... of ... parts on the GPU | ... quads (... triangles) | built in ... ms*. The first time you choose **Chunk Meshes** they are built on worker threads (a second or two) and appear part by part, nearest the origin first; the Output Log says *Voxel World chunk meshes: ... parts, ... quads ... built in ... ms*.",
             "4. **NoxEditor, viewport:** put the camera where you want to measure (e.g. 2 m above the ground looking along it), and leave it still.",
-            "5. **NoxEditor, Renderer Settings > Voxel World:** click **Measure Both**. For about 5 seconds the line under the button says *Measuring Brick Boxes (... / 128 frames)...*, then *Measuring Compute Rays...* (the picture stays the same). Then it shows both totals, e.g. *Brick Boxes 0.550 ms, Compute Rays 1.010 ms -- saved to VoxelBenchmark_2026-11-28_22-50-01.txt, copied to the clipboard*.",
-            "6. Paste it (Ctrl+V) wherever you like: the report has both totals, every voxel pass (average, min, max over 120 frames), the G-buffer and Hi-Z passes, the whole GPU frame, the API (Vulkan / D3D12), the resolution, VSync and the camera position. The file is in the folder of `Nox.log` (the editor's working folder). **Voxel Primary Visibility** is set back to what it was.",
+            "5. **NoxEditor, Renderer Settings > Voxel World:** click **Measure All**. For about 10 seconds (longer the first time, while the chunk meshes build) the line under the button says *Measuring Brick Boxes (... / 128 frames)...*, then Compute Rays, then Chunk Meshes. Then it shows the three GPU frame times, e.g. *GPU frame: Brick Boxes 3.863, Compute Rays 4.022, Chunk Meshes 3.700 ms -- saved to VoxelBenchmark_2026-11-28_22-50-01.txt, copied to the clipboard*.",
+            "6. Paste it (Ctrl+V) wherever you like: the report has each one's GPU frame (what compares all three -- the chunk meshes are drawn by the mesh passes, not voxel passes), their passes (average, min, max over 120 frames), the API (Vulkan / D3D12), the resolution, VSync, the voxel size and the camera position. The file is in the folder of `Nox.log` (the editor's working folder). **Voxel Primary Visibility** is set back to what it was.",
             "",
             "Every pass's time (not only the voxels'): **Window > Render Graph** (column **GPU ms**), or **Renderer Settings > Diagnostics > Save Stats Report** (Ctrl+F3) for a file with all of them.",
             "",
@@ -687,12 +687,13 @@ window.NOX_MANUAL_PAGES = [
             "",
             "- **Nothing appears:** check **Enabled**, and that **Window > Output Log** has the *Voxel World: ... built* line. No line: the scene has no enabled Voxel World, or it is still building. The line is there but nothing shows: look from above the origin -- the terrain is at the world origin, not at the entity.",
             "- **The Output Log says *\"the stamp ... could not be read\"*:** the model's `.vox` file is not in the project's Assets folder any more (moved or deleted outside the editor). Import it again and drag it onto **Stamp Model (.vox)** again.",
-            "- **The voxels have no shadows and do not show in reflections or the path tracer:** not built yet (VX3 shadows, VX7 ray tracing).",
+            "- **The voxels have no shadows and do not show in reflections or the path tracer:** with Brick Boxes and Compute Rays not built yet (VX3 shadows, VX7 ray tracing). **Chunk Meshes** have both already (they are meshes).",
+            "- **Chunk Meshes at 10 cm voxels are slow or use much memory:** expected -- at 10 cm a hilly terrain becomes hundreds of thousands of rectangles. They are meant for 0.5 - 1 m blocks (set **Voxel Size (m)** to 1 on the Voxel World card to try them as intended).",
             "- **A short hitch the first time a voxel world appears:** its shaders compile once (then they are cached).",
             "- **DX12 crashes at the first frame with *\"RGPassContext::BufferWriteRef: buffer has no D3D12 UAV slot\"*** (a scene with glowing meshes, e.g. room.vox lamps; Vulkan fine): fixed on 2026-11-28 -- it was the emissive lights' passes (ReSTIR DI), not the voxel world. Rebuild NoxEditor (and NoxRuntime).",
             "",
             ":::{note}",
-            "**Not built yet:** voxel shadows (sun and local lights), probe captures, extra views and the selection outline (VX3); ray tracing and the path tracer (VX7); block textures and per-voxel corner AO; the block preset's chunk meshes (the third way of drawing, for 0.5 - 1 m blocks); digging and building (VX5); collision (VX4); an endless world streamed by distance (VX6).",
+            "**Not built yet:** voxel shadows (sun and local lights), probe captures, extra views and the selection outline (VX3); ray tracing and the path tracer (VX7); block textures and per-voxel corner AO; a level of detail for the chunk meshes (far ones are drawn at full detail); digging and building (VX5); collision (VX4); an endless world streamed by distance (VX6).",
             ":::"
         ]
     },

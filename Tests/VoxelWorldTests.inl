@@ -1,6 +1,7 @@
 // Voxel world (docs/Voxel_Plan_2026-11.md §5, VX1): chunks, palettes, encoding, the material table, the generator, the world map and
 // stamping a .vox. Included by ToolsTest.cpp (CHECK as there).
 #include "NoxCore/Voxel/VoxelChunk.h"
+#include "NoxCore/Voxel/VoxelChunkMesher.h"
 #include "NoxCore/Voxel/VoxelGpuData.h"
 #include "NoxCore/Voxel/VoxelGenerator.h"
 #include "NoxCore/Voxel/VoxelMaterialTable.h"
@@ -796,4 +797,93 @@ static void TestVoxelGpuData()
               "{} materials packed (48 bytes each): grass colour {:.2f} {:.2f} {:.2f}", materials.size(), packedGrass.BaseColor.r,
               packedGrass.BaseColor.g, packedGrass.BaseColor.b);
     }
+}
+
+// VX2 part 2: binary greedy meshing (VoxelChunkMesher.h) against the plain answer -- every quad, cut back into single voxel faces, must give
+// exactly the faces of solid voxels next to air (or next to an unloaded chunk), each once, with the voxel's material; faces turn outward.
+static void TestVoxelChunkMesher()
+{
+    using namespace VoxelWorldTest;
+    SECTION("voxel binary greedy meshing");
+
+    VoxelMaterialTable table;
+    const VoxelGeneratorSettings settings = MakeDefaultTerrain(table);
+    VoxelWorldSettings worldSettings;
+    worldSettings.Seed = 99;
+    VoxelWorld world(worldSettings, std::make_shared<VoxelGenerator>(settings, worldSettings.VoxelSize, worldSettings.Seed));
+    world.LoadRegion(glm::ivec3(-1, -3, -1), glm::ivec3(0, 2, 0));
+    // Loose voxels of many materials across chunk and part borders (including a few stuck to the region's edge).
+    std::mt19937 rng(17);
+    for (int i = 0; i < 4000; ++i)
+        world.SetVoxel(glm::ivec3(static_cast<int>(rng() % 140) - 70, static_cast<int>(rng() % 120) + 60, static_cast<int>(rng() % 140) - 70),
+                       static_cast<MaterialId>(1 + rng() % 40));
+
+    uint64_t quads = 0, faces = 0, missing = 0, extra = 0, doubled = 0, wrongMaterial = 0, inward = 0, parts = 0;
+    double ms = 0.0;
+    std::vector<VoxelQuad> partQuads;
+    world.ForEachChunk([&](const glm::ivec3& c, const VoxelChunk&)
+    {
+        for (int p = 0; p < 8; ++p)
+        {
+            const glm::ivec3 part(p & 1, (p >> 1) & 1, (p >> 2) & 1);
+            partQuads.clear();
+            const auto start = std::chrono::steady_clock::now();
+            MeshChunkPart(world, c, part, partQuads);
+            ms += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+            ++parts;
+            quads += partQuads.size();
+
+            // The quads' unit faces: (voxel index in the part, face) -> material, each at most once.
+            std::vector<int32_t> covered(32 * 32 * 32 * 6, -1);
+            for (const VoxelQuad& q : partQuads)
+            {
+                glm::vec3 corners[4];
+                QuadCorners(q, corners);
+                inward += glm::dot(glm::cross(corners[1] - corners[0], corners[2] - corners[0]), QuadNormal(q.Face)) <= 0.0f;
+                const int32_t d = q.Face / 2, u = (d + 1) % 3, v = (d + 2) % 3;
+                for (int32_t b = q.B; b < q.B + q.H; ++b)
+                    for (int32_t a = q.A; a < q.A + q.W; ++a)
+                    {
+                        glm::ivec3 l;
+                        l[d] = q.Slice;
+                        l[u] = a;
+                        l[v] = b;
+                        int32_t& slot = covered[(l.x + 32 * (l.y + 32 * l.z)) * 6 + q.Face];
+                        doubled += slot >= 0;
+                        slot = q.Material;
+                    }
+            }
+            // The plain answer.
+            static constexpr int n[6][3] = { { 1, 0, 0 }, { -1, 0, 0 }, { 0, 1, 0 }, { 0, -1, 0 }, { 0, 0, 1 }, { 0, 0, -1 } };
+            for (int32_t z = 0; z < 32; ++z)
+                for (int32_t y = 0; y < 32; ++y)
+                    for (int32_t x = 0; x < 32; ++x)
+                    {
+                        const glm::ivec3 v = c * ChunkSize + part * 32 + glm::ivec3(x, y, z);
+                        const MaterialId m = world.GetVoxel(v);
+                        for (int f = 0; f < 6; ++f)
+                        {
+                            const int32_t got = covered[(x + 32 * (y + 32 * z)) * 6 + f];
+                            const bool face = m != Air && world.GetVoxel(v + glm::ivec3(n[f][0], n[f][1], n[f][2])) == Air;
+                            faces += face;
+                            missing += face && got < 0;
+                            extra += !face && got >= 0;
+                            wrongMaterial += face && got >= 0 && got != m;
+                        }
+                    }
+        }
+    });
+
+    // The renderer's form: one submesh per surface class, the colour per vertex, 6 indices per quad.
+    partQuads.clear();
+    MeshChunkPart(world, glm::ivec3(0, 1, 0), glm::ivec3(0, 1, 0), partQuads);
+    const VoxelPartMesh mesh = BuildPartMesh(partQuads, table, 10.0f);
+    size_t indices = 0;
+    for (const VoxelMeshSurface& surface : mesh.Surfaces)
+        indices += surface.Indices.size();
+
+    CHECK(missing == 0 && extra == 0 && doubled == 0 && wrongMaterial == 0 && inward == 0 && quads < faces && indices == partQuads.size() * 6,
+          "{} parts: {} quads for {} voxel faces ({:.1f}x fewer), none missing / extra / twice / wrong material / inward; {:.0f} us a part; "
+          "a part as {} surface class submeshes",
+          parts, quads, faces, quads ? double(faces) / double(quads) : 0.0, parts ? ms * 1000.0 / double(parts) : 0.0, mesh.Surfaces.size());
 }

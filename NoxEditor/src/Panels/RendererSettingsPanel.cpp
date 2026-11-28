@@ -736,14 +736,16 @@ namespace Nox
         // ---- Voxel World (VX2: a scene with a Voxel World component) ----
         {
             NoxUI::UIPropertyRows vx = rows.Section("Voxel World", false, &m_Expanded);
-            vx.Choice("Voxel Primary Visibility", { "Brick Boxes", "Compute Rays" }, [r]() { return static_cast<int>(r->GetVoxelVisibility()); },
+            vx.Choice("Voxel Primary Visibility", { "Brick Boxes", "Compute Rays", "Chunk Meshes" }, [r]() { return static_cast<int>(r->GetVoxelVisibility()); },
                 [r](int v) { r->SetVoxelVisibility(static_cast<Renderer::VoxelVisibility>(v)); },
-                "How the voxel world's pixels are found (both write the same visibility buffer; compare their GPU ms in Window > Render Graph). "
-                "Brick Boxes: the visible 8x8x8 bricks are culled like meshes and their boxes drawn; the pixel shader walks the voxels "
-                "inside. Compute Rays: one compute ray per pixel through chunks, bricks and voxels.");
-            vx.Button("Measure Both", [r]() { r->StartVoxelBenchmark(); },
-                "Runs Brick Boxes, then Compute Rays (about 5 seconds), averages each one's GPU time and writes the result to "
-                "VoxelBenchmark_<date>.txt next to Nox.log -- also copied to the clipboard. Keep the camera still while it runs.");
+                "How the voxel world is drawn (the picture is the same; Measure All compares their cost). Brick Boxes: the visible 8x8x8 "
+                "bricks are culled like meshes and their boxes drawn; the pixel shader walks the voxels inside. Compute Rays: one compute ray "
+                "per pixel through chunks, bricks and voxels. Chunk Meshes: the world meshed (binary greedy meshing) and drawn as ordinary "
+                "meshes -- with shadows and ray tracing like any mesh; meant for 0.5 - 1 m blocks (built the first time it is chosen).");
+            vx.Button("Measure All", [r]() { r->StartVoxelBenchmark(); },
+                "Runs Brick Boxes, Compute Rays, then Chunk Meshes (about 10 seconds, more the first time while the meshes build), averages "
+                "each one's GPU time and writes the result to VoxelBenchmark_<date>.txt next to Nox.log -- also copied to the clipboard. Keep "
+                "the camera still while it runs.");
             vx.Text([r]() { return r->GetVoxelBenchmarkStatus(); }, kInfo);
             vx.Slider("Upload Budget (MB / frame)", [r]() { return r->GetVoxelUploadBudget(); }, [r](float v) { r->SetVoxelUploadBudget(v); }, 1.0f, 256.0f, "{:.0f}",
                 "How much of a new voxel world goes to the GPU each frame (its chunks appear nearest the origin first).");
@@ -754,6 +756,16 @@ namespace Nox
                     return std::string("No voxel world in this scene (add a Voxel World component).");
                 return Format("chunks %u of %u on the GPU | %u brick boxes | %u drawn (%u near) | %.1f MB", s.ResidentChunks, s.TotalChunks,
                               s.SurfaceBricks, s.DrawnBricks, s.NearBricks, s.GpuBytes / kMB);
+            }, kInfo);
+            vx.Text([r]()
+            {
+                const Renderer::VoxelChunkMeshStats& m = r->GetVoxelChunkMeshStats();
+                if (m.Building)
+                    return std::string("Chunk meshes: building on worker threads...");
+                if (m.Parts == 0)
+                    return std::string();
+                return Format("chunk meshes: %u of %u parts on the GPU | %llu quads (%llu triangles) | built in %.0f ms", m.Uploaded, m.Parts,
+                              static_cast<unsigned long long>(m.Quads), static_cast<unsigned long long>(m.Triangles), m.BuildMs);
             }, kInfo);
         }
 

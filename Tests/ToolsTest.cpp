@@ -776,6 +776,7 @@ int main()
     TestVoxelGenerator();
     TestVoxelWorld();
     TestVoxelGpuData();
+    TestVoxelChunkMesher();
 #ifdef NOX_TOOLS_TEST_MCP
     TestMcp();
     TestMcpValidation();

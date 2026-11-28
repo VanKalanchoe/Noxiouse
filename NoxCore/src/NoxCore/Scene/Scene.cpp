@@ -40,6 +40,7 @@
 #include "NoxCore/Renderer/DynamicMesh.h"
 #include "NoxCore/Scripting/ScriptEngine.h"
 #include "NoxCore/Voxel/VoxelSceneWorld.h"
+#include "NoxCore/Renderer/VoxelChunkMeshes.h"
 #include <NoxTasks/JobSystem.h>
 
 namespace Nox
@@ -374,6 +375,8 @@ namespace Nox
         CopyComponent(AllComponents{}, dstSceneRegistry, srcSceneRegistry, enttMap);
         // The voxel world is built from the components alone: Play keeps drawing the editor's instead of building it again.
         newScene->m_VoxelWorld = other->m_VoxelWorld;
+        newScene->m_VoxelChunkMeshes = other->m_VoxelChunkMeshes;
+        newScene->m_VoxelWorldEntity = other->m_VoxelWorldEntity;
         newScene->m_Folders = other->m_Folders;
         newScene->m_CollapsedFolders = other->m_CollapsedFolders;
         // A world: its settings and index, and the cells the editor has fully loaded (their entities are in the copy; Play / Simulate
@@ -1543,7 +1546,8 @@ namespace Nox
             return;
 
         // 1. Another scene rendered last (e.g. edit <-> play): register every mesh entity again.
-        if (m_renderer->BindGpuScene(m_SceneID))
+        const bool rebound = m_renderer->BindGpuScene(m_SceneID);
+        if (rebound)
         {
             m_MeshRegistrations.clear();
             m_SkinnedMeshEntities.clear();
@@ -1585,6 +1589,20 @@ namespace Nox
         {
             if (!streamed.Shown)
                 hiddenLevels.insert(streamed.Level);
+        }
+
+        // 2c. The voxel world as chunk meshes (Renderer Settings > Voxel World > Voxel Primary Visibility > Chunk Meshes; VX2 part 2):
+        // built on worker threads, uploaded a few parts a frame, registered as the Voxel World entity's instances.
+        {
+            const bool chunkMeshes = m_VoxelWorld && m_renderer->GetVoxelVisibility() == Renderer::VoxelVisibility::ChunkMeshes;
+            if (chunkMeshes && !m_VoxelChunkMeshes)
+                m_VoxelChunkMeshes = std::make_shared<VoxelChunkMeshes>();
+            if (m_VoxelChunkMeshes)
+            {
+                m_VoxelChunkMeshes->Sync(*m_renderer, m_VoxelWorld, chunkMeshes, m_VoxelWorldEntity, rebound);
+                const VoxelChunkMeshes::Stats stats = m_VoxelChunkMeshes->GetStats();
+                m_renderer->SetVoxelChunkMeshStats({ stats.Building, stats.Parts, stats.Uploaded, stats.Quads, stats.Triangles, stats.BuildMs, stats.Drawn });
+            }
         }
 
         // 3. Added, changed and removed mesh entities. An entity whose assets are not loaded yet stays pending (the
@@ -2097,6 +2115,7 @@ namespace Nox
             submission.World = m_VoxelWorld;
             submission.VoxelSizeWorldUnits = m_VoxelWorld ? WorldUnits::FromMeters(m_VoxelWorld->Desc().VoxelSize) : 10.0f;
             submission.EntityID = static_cast<int32_t>(owner);
+            m_VoxelWorldEntity = submission.EntityID;
             m_renderer->SubmitVoxelWorld(submission);
         }
     }

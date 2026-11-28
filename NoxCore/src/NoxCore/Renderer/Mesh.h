@@ -69,6 +69,7 @@ namespace Nox
     private:
         friend class MeshImporter;
         friend class DynamicMeshes;
+        friend class VoxelChunkMeshes;
         std::vector<MeshHandle> m_SubMeshes;
         std::vector<MaterialData> m_Materials;
         std::vector<AssetHandle> m_MaterialAssets;

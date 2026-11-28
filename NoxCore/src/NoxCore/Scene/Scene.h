@@ -26,6 +26,7 @@ namespace Nox
 {
     class Entity; // Forward declaration
     namespace Voxel { class VoxelSceneWorld; }
+    class VoxelChunkMeshes;
     struct AnimatorComponent;
     class IPhysics3DScene;
     class SceneLoader;
@@ -610,6 +611,9 @@ namespace Nox
         std::shared_ptr<Voxel::VoxelSceneWorld> m_VoxelWorld;
         std::shared_ptr<Voxel::VoxelSceneWorld> m_VoxelWorldBuilding;
         std::vector<std::shared_ptr<Voxel::VoxelSceneWorld>> m_VoxelWorldsRetiring;
+        int32_t m_VoxelWorldEntity = -1; // the component's entity (the chunk meshes' instances are its)
+        // The world as chunk meshes while Renderer Settings > Voxel Primary Visibility is Chunk Meshes (SyncGpuScene; shared with Play).
+        std::shared_ptr<VoxelChunkMeshes> m_VoxelChunkMeshes;
         SystemFrameInput m_FrameInput;
         NoxTasks::WorkerLocal<EntityCommandBuffer> m_CommandBuffers;
         NoxTasks::WorkerLocal<std::vector<AssetHandle>> m_MissingAssets;
