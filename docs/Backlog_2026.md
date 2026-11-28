@@ -309,6 +309,9 @@ Built items many of which the user has not tested yet (marked "untested"); the p
   is on the include path, and its header declares every function dllimport; NoxCore compiled against it but links the vendored static
   zstd. Fixed: `VoxelChunk.cpp` includes `NoxCore/vendors/zstd/lib/zstd.h` by a relative path (nothing on the include path can replace
   it), with an #error if `ZSTD_DLL_IMPORT` is ever defined.
+  NoxToolsTest's results now also go to NoxToolsTest.log (the user's request: a file to send): the checks and section headers through a
+  TEST logger on the engine log's sinks (console + file, in order with the engine's own messages, flushed every line); the last line
+  names the file.
 
 - 2026-11-26 (user-tested 2026-11-27): **VX0 MagicaVoxel `.vox` models** (`Voxel_Plan_2026-11.md` §4): the Content Browser imports
   `.vox` with the **Import Voxel Model** window (Voxel Size, Pivot, Merge Faces, Combine Models) into static meshes with exact palette
