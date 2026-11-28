@@ -196,6 +196,11 @@ namespace Nox::Voxel
         : m_Settings(settings), m_VoxelSize(voxelSize), m_Seed(seed), m_Nodes(std::make_unique<Nodes>())
     {
         const FastSIMD::FeatureSet level = ToFeatureSet(simd);
+        // FastSIMD checks the CPU only for Max: a forced level the CPU lacks would run its instructions anyway (AVX-512 on a Ryzen 5800X:
+        // an illegal instruction, the process killed). Refused here instead.
+        if (level != FastSIMD::FeatureSet::Max && level > FastSIMD::DetectCpuMaxFeatureSet())
+            m_Error = std::string("the forced CPU instruction set (") + FastSIMD::GetFeatureSetString(level) + ") is not supported by this CPU (it has " +
+                      FastSIMD::GetFeatureSetString(FastSIMD::DetectCpuMaxFeatureSet()) + ")";
         auto load = [&](const std::string& tree, const char* what) -> FastNoise::SmartNode<>
         {
             FastNoise::SmartNode<> node = FastNoise::NewFromEncodedNodeTree(tree.c_str(), level);

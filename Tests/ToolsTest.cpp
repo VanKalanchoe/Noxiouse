@@ -514,15 +514,15 @@ static void TestMaterialGraph()
               stageOutput->Inputs[9].Tooltip.starts_with("Per light"),
           "the Material Output's pins say their stage: Base Color per pixel, World Position Offset per vertex, Custom Light per light");
     const auto& rayVariants = CustomLitShaders::RayTracingMaskVariants();
-    CHECK(std::count_if(rayVariants.begin(), rayVariants.end(), [](const CustomLitShaders::RayTracingMaskVariant& v) { return v.Surface; }) == 7 &&
-          std::any_of(rayVariants.begin(), rayVariants.end(), [](const CustomLitShaders::RayTracingMaskVariant& v)
+    CHECK(std::count_if(rayVariants.begin(), rayVariants.end(), [](const CustomLitShaders::RayTracingMaskVariant& v) { return v.Surface; }) == 8 &&
+          std::count_if(rayVariants.begin(), rayVariants.end(), [](const CustomLitShaders::RayTracingMaskVariant& v)
           {
-              return v.Source == "assets/shaders/PathTracer/PathTracerHit.slang" && v.Surface;
-          }), "seven of them shade their hits with the graphs' surfaces (the path tracer's closest hit among them)");
-    CHECK(rayVariants.size() == 12 && std::any_of(rayVariants.begin(), rayVariants.end(), [](const CustomLitShaders::RayTracingMaskVariant& v)
+              return (v.Source == "assets/shaders/PathTracer/PathTracerHit.slang" || v.Source == "assets/shaders/PathTracer/PathTracerCompute.slang") && v.Surface;
+          }) == 2, "eight of them shade their hits with the graphs' surfaces (the path tracer's closest hit and its compute variant among them)");
+    CHECK(rayVariants.size() == 13 && std::any_of(rayVariants.begin(), rayVariants.end(), [](const CustomLitShaders::RayTracingMaskVariant& v)
           {
               return v.Source == "assets/shaders/ShadowMask.slang" && v.Variant.ends_with("/ShadowMaskGraphMask.slang");
-          }), "twelve ray tracing passes get a mask variant (the sun's ray-traced shadows among them): {}", rayVariants.size());
+          }), "thirteen ray tracing passes get a mask variant (the sun's ray-traced shadows among them; the compute path tracer the 13th): {}", rayVariants.size());
     NodeGraph screenOffset = CreateEmptyMaterialGraph();
     link(screenOffset, node(screenOffset, "Screen Position"), 0, screenOffset.OutputNode, 8);
     const MaterialGraphProgram screenOffsetProgram = CompileMaterialGraph(screenOffset);
@@ -532,13 +532,14 @@ static void TestMaterialGraph()
     link(screenSurface, node(screenSurface, "Screen Position"), 0, screenSurface.OutputNode, 4);
     CHECK(CompileMaterialGraph(screenSurface).Valid, "Screen Position still feeds the surface pins");
     const NodeTypeDesc* outputType = NodeTypeRegistry::Find(kMaterialGraphDomain, "Material Output");
-    CHECK(outputType && outputType->Inputs.size() == 31 && outputType->Inputs[7].Name == "Opacity Mask" && outputType->Inputs[8].Name == "World Position Offset" &&
+    CHECK(outputType && outputType->Inputs.size() == 34 && outputType->Inputs[7].Name == "Opacity Mask" && outputType->Inputs[8].Name == "World Position Offset" &&
               outputType->Inputs[9].Name == "Custom Light" && outputType->Inputs[10].Name == "Custom Ambient" &&
               outputType->Inputs[11].Name == "Vertex Normal" && outputType->Inputs[12].Name == "Vertex Color" &&
               outputType->Inputs[13].Name == "Specular" && outputType->Inputs[15].Name == "Clear Coat" &&
               outputType->Inputs[22].Name == "Transmission" && outputType->Inputs[28].Name == "Iridescence" &&
-              outputType->Inputs[30].Name == "Dispersion",
-          "the Material Output's pins: core 0..12 kept at their indices, lobe pins 13..30 appended (step 4g)");
+              outputType->Inputs[30].Name == "Dispersion" && outputType->Inputs[31].Name == "Subsurface Color" &&
+              outputType->Inputs[32].Name == "AO Light Affect" && outputType->Inputs[33].Name == "Pixel Depth Offset",
+          "the Material Output's pins: core 0..12 kept at their indices, lobe pins 13..30 (step 4g), then R1 / R2's 31..33 appended");
     // Pixel-stage lobe outputs (step 4g): Clear Coat, Sheen, Iridescence, Anisotropy, Transmission, IOR, Dispersion.
     NodeGraph lobeGraph = CreateEmptyMaterialGraph();
     const uint32_t coatVal = node(lobeGraph, "Constant", { { "Value", 0.85f } });

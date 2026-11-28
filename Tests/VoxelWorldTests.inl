@@ -302,14 +302,18 @@ static void TestVoxelGenerator()
             return out;
         };
         const std::vector<uint64_t> best = hashes(SimdLevel::Best, 7);
-        // Every level this build has (x86: SSE2, SSE4.1, AVX2, AVX-512 -- no scalar; a CPU without AVX-512 runs AVX2 for it).
+        // Every level this build and this CPU have (x86 builds: SSE2, SSE4.1, AVX2, AVX-512 -- no scalar; AVX-512 only where the CPU has
+        // it: a forced level the CPU lacks is refused, never run).
         int levelsSame = 0, levelsBuilt = 0;
-        std::string levelNames;
+        std::string levelNames, skipped;
         for (auto [level, name] : { std::pair{ SimdLevel::Scalar, "scalar" }, std::pair{ SimdLevel::SSE2, "SSE2" }, std::pair{ SimdLevel::SSE41, "SSE4.1" },
                                     std::pair{ SimdLevel::AVX2, "AVX2" }, std::pair{ SimdLevel::AVX512, "AVX-512" } })
         {
             if (!VoxelGenerator(settings, 0.1f, 7, level).IsValid())
+            {
+                skipped += std::string(skipped.empty() ? "" : ", ") + name;
                 continue;
+            }
             ++levelsBuilt;
             const bool same = hashes(level, 7) == best;
             levelsSame += same;
@@ -323,7 +327,8 @@ static void TestVoxelGenerator()
             differ += best[i] != otherSeed[i];
         CHECK(levelsBuilt >= 2 && levelsSame == levelsBuilt && again == best && differ >= 3 &&
                   (scalar.IsValid() || scalar.Error().find("not built") != std::string::npos),
-              "determinism: {} chunks bit-identical on {} ({} levels), repeatable; another seed changes {}", chunks.size(), levelNames, levelsBuilt, differ);
+              "determinism: {} chunks bit-identical on {} ({} levels; not built / not on this CPU: {}), repeatable; another seed changes {}", chunks.size(),
+              levelNames, levelsBuilt, skipped.empty() ? "none" : skipped, differ);
     }
 
     // Terrain rules: air above each column's surface, the surface material on it, subsurface below, bulk deeper (caves stay

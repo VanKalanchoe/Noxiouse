@@ -76,7 +76,8 @@ namespace Nox::Voxel
     };
 
     // The CPU instruction set FastNoise2 uses: the best this CPU has, or one forced (the determinism tests compare them). FastSIMD builds
-    // SSE2, SSE4.1, AVX2 and AVX-512 on x86 (no scalar), NEON on ARM; forcing one not built makes the generator invalid.
+    // SSE2, SSE4.1, AVX2 and AVX-512 on x86 (no scalar), NEON on ARM; forcing one not built, or one this CPU lacks (AVX-512 on most AMD
+    // CPUs before Zen 4), makes the generator invalid (Error() says which) -- it never runs instructions the CPU does not have.
     enum class SimdLevel : uint8_t
     {
         Best,
