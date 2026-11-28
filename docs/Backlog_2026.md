@@ -337,6 +337,9 @@ Built items many of which the user has not tested yet (marked "untested"); the p
   DX12 runs after the fix (user). The user asked for an export instead of copying numbers by hand: **Measure Both** (Renderer Settings >
   Voxel World; `Renderer::StartVoxelBenchmark`) runs both candidates, averages their GPU passes over 120 frames each and writes
   `VoxelBenchmark_<date>.txt` next to Nox.log, copied to the clipboard.
+  First Measure Both reports (same view, render 1173 x 839): Vulkan Brick Boxes 0.469 / Compute Rays 0.633 ms, D3D12 0.646 / 0.524 ms --
+  the winner flips with the API, both cheap; the choice waits for VX5 / VX6 worlds (plan §5). New item to look at: the D3D12 frame is
+  ~44% slower than Vulkan in the same scene (G-Buffer 0.226 vs 0.133 ms, Hi-Z Build 0.081 vs 0.032 ms) -- not voxel-specific.
 
 - 2026-11-26 (user-tested 2026-11-27): **VX0 MagicaVoxel `.vox` models** (`Voxel_Plan_2026-11.md` §4): the Content Browser imports
   `.vox` with the **Import Voxel Model** window (Voxel Size, Pivot, Merge Faces, Combine Models) into static meshes with exact palette
