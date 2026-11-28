@@ -612,7 +612,7 @@ window.NOX_MANUAL_PAGES = [
             "To check the voxel world's code on your machine:",
             "",
             "1. **Your IDE / CMake:** configure with `NOX_BUILD_TESTS=ON` and build the **NoxToolsTest** target (it builds FastNoise2, zstd and unordered_dense from `NoxCore/vendors`; run `git submodule update --init` after pulling so those folders are there).",
-            "2. **NoxToolsTest:** run it. The sections `voxel chunk`, `voxel material table + generator` and `voxel world + stamping` print 16 lines starting with `ok`; the last line counts the failed checks (0)."
+            "2. **NoxToolsTest:** run it. Under the sections `== voxel chunk`, `== voxel material table + generator` and `== voxel world + stamping` come 16 lines with `ok` (a failed check says `FAIL`, in red); the line before last counts the failed checks (0). Everything it prints is also written to **NoxToolsTest.log** -- the last line names the file (the folder it ran from) -- the file to send when something fails."
         ]
     },
     // ==========================================
