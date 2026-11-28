@@ -327,6 +327,13 @@ Built items many of which the user has not tested yet (marked "untested"); the p
   of voxels only. Two candidates (Renderer Settings > Voxel World > Voxel Primary Visibility): Brick Boxes (two-phase culling, near list,
   conservative depth -- `SV_DepthLessEqual`, the plan had GreaterEqual) and Compute Rays (+ composite). UBO `voxelWorldReference`.
   NoxToolsTest +5 checks (21 voxel world checks). Open: the user's run and 1440p measurement, part 2 (block preset chunk meshes), VX3.
+  User's first run (Vulkan): the world draws; Brick Boxes 0.55 ms against Compute Rays 1.01 ms (Window > Render Graph). Still to
+  measure: 1440p and a grazing view along the ground.
+  User's DX12 run: crash at the first frame ("RGPassContext::BufferWriteRef: buffer has no D3D12 UAV slot", the Emissive Triangles pass)
+  -- not VX2: since 05ef35d6 the emissive light passes run in the hybrid renderer too (ReSTIR DI's emissive lights), and they write
+  imported buffers through BufferWriteRef, which on D3D12 needs a descriptor slot the import never named (Vulkan uses addresses). Fixed:
+  the four emissive buffers are imported with their read / write slots on D3D12 (`importStorage` in Renderer.cpp); no other imported
+  buffer is written that way (the reservoirs are graph history buffers with pool slots).
 
 - 2026-11-26 (user-tested 2026-11-27): **VX0 MagicaVoxel `.vox` models** (`Voxel_Plan_2026-11.md` §4): the Content Browser imports
   `.vox` with the **Import Voxel Model** window (Voxel Size, Pivot, Merge Faces, Combine Models) into static meshes with exact palette

@@ -5866,10 +5866,21 @@ namespace Nox
             resources.SceneRayTracingInstances = graph.ImportBuffer("Scene Ray Tracing Instances", buffer->handle());
         if (m_emissiveGridBuffer && uniformData.emissiveGridReference != 0 && uniformData.emissiveTriangleCount > 0)
         {
-            resources.EmissiveLightGrid = graph.ImportBuffer("Emissive Light Grid", m_emissiveGridBuffer.handle());
-            resources.EmissiveTriangles = graph.ImportBuffer("Emissive Triangles", m_emissiveTriangleBuffer.handle());
-            resources.EmissiveTriangleCdf = graph.ImportBuffer("Emissive Triangle CDF", m_emissiveTriangleCdfBuffer.handle());
-            resources.EmissiveEmitterList = graph.ImportBuffer("Emissive Emitter List", m_emissiveEmitterListBuffer.handle());
+            // Written by compute passes through RGPassContext::BufferWriteRef: on D3D12 that is a descriptor slot, which an imported
+            // buffer has only when the import names it (Vulkan uses the address) -- without them DX12 threw "buffer has no D3D12 UAV
+            // slot" at the first frame with emissive meshes (the Emissive Triangles pass; since 05ef35d6 it runs in the hybrid renderer
+            // too, for ReSTIR DI's emissive lights). The slots come from the renderer's per-buffer table (released with the buffer).
+            auto importStorage = [&](const char* name, const nri::Buffer& buffer)
+            {
+                if (m_device.getAPI() == NRI_GRAPHICS_API_D3D12)
+                    return graph.ImportBuffer(name, buffer.handle(), RGImportAccess::ReadWrite, static_cast<uint32_t>(bufferReadRef(buffer)),
+                                              static_cast<uint32_t>(bufferWriteRef(buffer)));
+                return graph.ImportBuffer(name, buffer.handle());
+            };
+            resources.EmissiveLightGrid = importStorage("Emissive Light Grid", m_emissiveGridBuffer);
+            resources.EmissiveTriangles = importStorage("Emissive Triangles", m_emissiveTriangleBuffer);
+            resources.EmissiveTriangleCdf = importStorage("Emissive Triangle CDF", m_emissiveTriangleCdfBuffer);
+            resources.EmissiveEmitterList = importStorage("Emissive Emitter List", m_emissiveEmitterListBuffer);
         }
         if (frame.skinningWorkCount > 0 && frameIndex < m_skinnedVertexBuffers.size() &&
             frameIndex < m_skinningWorkItemBuffers.size() && frameIndex < m_boneBuffers.size())
