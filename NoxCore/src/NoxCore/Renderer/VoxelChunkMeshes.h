@@ -48,8 +48,10 @@ namespace Nox
     private:
         struct PartGeometry
         {
-            glm::dvec3 Corner{ 0.0 }; // world units
+            glm::dvec3 Corner{ 0.0 }; // the instance's translation, world units (the shared anchor)
+            glm::dvec3 Center{ 0.0 }; // the part's corner, for the upload order
             uint32_t Quads = 0;
+            uint64_t Triangles = 0;
             std::vector<MeshData> Submeshes;
             std::vector<MaterialData> Materials;
         };

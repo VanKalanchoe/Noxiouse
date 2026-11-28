@@ -874,6 +874,58 @@ static void TestVoxelChunkMesher()
         }
     });
 
+    // Watertight (plan §8): with every quad corner known, edges split at the corners on them -- every directed edge of the whole world
+    // mesh is matched by its reverse (the surface is closed: unloaded chunks count as air), so no T-junction gap is left. Without the
+    // split, the same check fails (the gaps the user saw as holes).
+    auto edgeBalance = [&](bool split, uint64_t& triangles) -> uint64_t
+    {
+        VoxelCornerSet corners;
+        std::vector<std::tuple<glm::ivec3, glm::ivec3, std::vector<VoxelQuad>>> meshed;
+        world.ForEachChunk([&](const glm::ivec3& c, const VoxelChunk&)
+        {
+            for (int p = 0; p < 8; ++p)
+            {
+                const glm::ivec3 part(p & 1, (p >> 1) & 1, (p >> 2) & 1);
+                std::vector<VoxelQuad> q;
+                MeshChunkPart(world, c, part, q);
+                corners.Add(c, part, q);
+                meshed.emplace_back(c, part, std::move(q));
+            }
+        });
+        // Positions in half voxels (a fan's centre may sit on a half), as integer keys.
+        std::map<std::tuple<int, int, int, int, int, int>, int> edges;
+        triangles = 0;
+        for (const auto& [c, part, q] : meshed)
+        {
+            const VoxelPartMesh m = BuildPartMesh(q, table, 2.0f, PartOrigin(c, part), glm::ivec3(0), split ? &corners : nullptr);
+            for (const VoxelMeshSurface& surface : m.Surfaces)
+                for (size_t t = 0; t < surface.Indices.size(); t += 3)
+                {
+                    ++triangles;
+                    for (int e = 0; e < 3; ++e)
+                    {
+                        const glm::ivec3 a(glm::round(surface.Positions[surface.Indices[t + e]]));
+                        const glm::ivec3 b(glm::round(surface.Positions[surface.Indices[t + (e + 1) % 3]]));
+                        ++edges[{ a.x, a.y, a.z, b.x, b.y, b.z }];
+                    }
+                }
+        }
+        uint64_t unmatched = 0;
+        for (const auto& [edge, count] : edges)
+        {
+            const auto [ax, ay, az, bx, by, bz] = edge;
+            const auto reverse = edges.find({ bx, by, bz, ax, ay, az });
+            unmatched += reverse == edges.end() || reverse->second != count;
+        }
+        return unmatched;
+    };
+    uint64_t trianglesOpen = 0, trianglesSplit = 0;
+    const uint64_t openEdges = edgeBalance(false, trianglesOpen);
+    const uint64_t splitEdges = edgeBalance(true, trianglesSplit);
+    CHECK(splitEdges == 0 && openEdges > 0,
+          "watertight: {} unmatched edges after splitting at corners ({} triangles), {} without ({} triangles: the T-junction gaps)", splitEdges,
+          trianglesSplit, openEdges, trianglesOpen);
+
     // The renderer's form: one submesh per surface class, the colour per vertex, 6 indices per quad.
     partQuads.clear();
     MeshChunkPart(world, glm::ivec3(0, 1, 0), glm::ivec3(0, 1, 0), partQuads);

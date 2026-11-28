@@ -201,13 +201,28 @@ namespace Nox::Voxel
             std::swap(corners[1], corners[3]);
     }
 
-    VoxelPartMesh BuildPartMesh(const std::vector<VoxelQuad>& quads, const VoxelMaterialTable& materials, float voxelSizeWorldUnits)
+    void VoxelCornerSet::Add(const glm::ivec3& chunk, const glm::ivec3& part, const std::vector<VoxelQuad>& quads)
+    {
+        const glm::ivec3 origin = PartOrigin(chunk, part);
+        for (const VoxelQuad& quad : quads)
+        {
+            glm::vec3 corners[4];
+            QuadCorners(quad, corners);
+            for (const glm::vec3& corner : corners)
+                m_Points.insert(origin + glm::ivec3(corner));
+        }
+    }
+
+    VoxelPartMesh BuildPartMesh(const std::vector<VoxelQuad>& quads, const VoxelMaterialTable& materials, float voxelSizeWorldUnits,
+                                const glm::ivec3& partOriginVoxel, const glm::ivec3& anchorVoxel, const VoxelCornerSet* corners)
     {
         VoxelPartMesh mesh;
         mesh.Quads = static_cast<uint32_t>(quads.size());
+        const glm::vec3 offset(partOriginVoxel - anchorVoxel); // whole voxels: exact in float
         // Surface classes: materials with the same roughness, metallic and emission share a submesh (the colour is per vertex).
         std::vector<std::tuple<float, float, glm::vec3>> classes;
         ankerl::unordered_dense::map<MaterialId, uint32_t> classOf;
+        std::vector<glm::vec3> boundary;
         for (const VoxelQuad& quad : quads)
         {
             auto [found, inserted] = classOf.try_emplace(quad.Material, 0u);
@@ -228,19 +243,57 @@ namespace Nox::Voxel
                 }
             }
             VoxelMeshSurface& surface = mesh.Surfaces[found->second];
-            glm::vec3 corners[4];
-            QuadCorners(quad, corners);
+            glm::vec3 c[4];
+            QuadCorners(quad, c);
             const glm::vec3 normal = QuadNormal(quad.Face);
             const glm::vec4 color(glm::vec3(materials.Get(quad.Material).BaseColor), 1.0f);
-            const uint32_t first = static_cast<uint32_t>(surface.Positions.size());
-            for (const glm::vec3& corner : corners)
+
+            // The boundary, counter-clockwise: each edge with the corners of other quads that lie on it.
+            boundary.clear();
+            for (int e = 0; e < 4; ++e)
             {
-                surface.Positions.push_back(corner * voxelSizeWorldUnits);
+                const glm::vec3 from = c[e], to = c[(e + 1) % 4];
+                boundary.push_back(from);
+                if (!corners)
+                    continue;
+                const glm::vec3 step = glm::sign(to - from);
+                const int32_t length = static_cast<int32_t>(std::abs((to - from).x + (to - from).y + (to - from).z));
+                for (int32_t k = 1; k < length; ++k)
+                {
+                    const glm::vec3 point = from + step * static_cast<float>(k);
+                    if (corners->Contains(partOriginVoxel + glm::ivec3(point)))
+                        boundary.push_back(point);
+                }
+            }
+
+            const uint32_t first = static_cast<uint32_t>(surface.Positions.size());
+            auto push = [&](const glm::vec3& partLocal)
+            {
+                surface.Positions.push_back((partLocal + offset) * voxelSizeWorldUnits);
                 surface.Normals.push_back(normal);
                 surface.Colors.push_back(color);
+            };
+            if (boundary.size() == 4)
+            {
+                for (const glm::vec3& corner : boundary)
+                    push(corner);
+                for (uint32_t i : { 0u, 1u, 2u, 0u, 2u, 3u })
+                    surface.Indices.push_back(first + i);
             }
-            for (uint32_t i : { 0u, 1u, 2u, 0u, 2u, 3u })
-                surface.Indices.push_back(first + i);
+            else
+            {
+                // A fan around the centre: every boundary segment is the edge of exactly one triangle (none degenerate).
+                push((c[0] + c[2]) * 0.5f);
+                for (const glm::vec3& point : boundary)
+                    push(point);
+                const uint32_t count = static_cast<uint32_t>(boundary.size());
+                for (uint32_t k = 0; k < count; ++k)
+                {
+                    surface.Indices.push_back(first);
+                    surface.Indices.push_back(first + 1 + k);
+                    surface.Indices.push_back(first + 1 + (k + 1) % count);
+                }
+            }
         }
         return mesh;
     }

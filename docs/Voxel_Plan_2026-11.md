@@ -282,9 +282,14 @@ The voxel data, rendering and physics do not change: a client brick is the publi
   metallic, emission) with the base colour as vertex colour, one cluster level (no LOD yet); 48 parts a frame become memory
   StaticMeshes registered as the Voxel World entity's instances (`Scene::SyncGpuScene`, shared with Play). They get what every mesh
   has: culling, shadow maps, ray tracing, the path tracer, picking.
+- **Watertight from the start** (the user's first run: holes everywhere -- the T-junction gaps): `VoxelCornerSet` holds every quad corner
+  of all parts, `BuildPartMesh` splits each edge at the corners on it (a split quad becomes a fan around its centre; +34% triangles on
+  the test terrain), and all parts share one position origin (the world origin) so shared vertices are bitwise equal on the GPU. The
+  collision meshes of VX4 get the same watertight triangles. (VX6's endless world will need anchors per tile: seams there.)
 - **Measure All** compares the three candidates by the GPU frame (the chunk meshes run in the mesh passes).
-- **Test:** NoxToolsTest "voxel binary greedy meshing": the quads of 464 parts, cut back into voxel faces, equal the plain answer (none
-  missing, extra, doubled, wrong material, or facing in); 3.8x fewer quads than faces on 10 cm terrain with loose voxels.
+- **Tests:** NoxToolsTest "voxel binary greedy meshing": the quads of 464 parts, cut back into voxel faces, equal the plain answer (none
+  missing, extra, doubled, wrong material, or facing in); 3.8x fewer quads than faces on 10 cm terrain with loose voxels; and the whole
+  world mesh watertight (every directed edge matched by its reverse: 0 unmatched with the split, 47,732 without).
 - **The user's first run (2026-11-28, Vulkan, default world: 304 chunks built in 224 ms):** both candidates draw the world. GPU times,
   Window > Render Graph: **Brick Boxes 0.55 ms** (culling 0.01 + bricks 0.53 + late culling 0.01 + late bricks 0.00) against **Compute
   Rays 1.01 ms** (rays 0.97 + composite 0.04) -- the brick boxes about twice as fast at this view. Still to measure before one is kept:

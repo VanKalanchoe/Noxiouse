@@ -344,6 +344,10 @@ Built items many of which the user has not tested yet (marked "untested"); the p
   part offline after replacing the per-voxel gather with brick occupancy masks + bit transposes) and the world drawn as ordinary meshes
   (`Renderer/VoxelChunkMeshes.*`: worker-thread build, memory StaticMeshes per part, vertex colours, registered from SyncGpuScene).
   Renderer Settings > Voxel Primary Visibility > Chunk Meshes; Measure All (three candidates, compared by GPU frame). NoxToolsTest +1.
+  User's first run: 1398 parts, 495,639 quads built in 73 ms -- but holes everywhere: the T-junctions greedy merging leaves (the
+  rasterizer leaves pixel gaps along an edge with a neighbour's corner in its middle). Fixed: every quad corner of all parts in a
+  `VoxelCornerSet`, each edge split at the corners on it (fan around the centre), all parts on one position origin. NoxToolsTest checks
+  the whole world mesh is watertight (0 unmatched directed edges; 47,732 before). +34% triangles.
 
 - 2026-11-26 (user-tested 2026-11-27): **VX0 MagicaVoxel `.vox` models** (`Voxel_Plan_2026-11.md` §4): the Content Browser imports
   `.vox` with the **Import Voxel Model** window (Voxel Size, Pivot, Merge Faces, Combine Models) into static meshes with exact palette
