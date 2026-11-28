@@ -50,7 +50,7 @@ namespace VoxelWorldTest
 static void TestVoxelChunk()
 {
     using namespace VoxelWorldTest;
-    std::printf("\n== voxel chunk\n");
+    SECTION("voxel chunk");
 
     // Keys: chunk positions round-trip through the 64-bit key, negatives included; the floor division puts voxel -1 in chunk -1.
     {
@@ -233,7 +233,7 @@ static void TestVoxelChunk()
 static void TestVoxelGenerator()
 {
     using namespace VoxelWorldTest;
-    std::printf("\n== voxel material table + generator\n");
+    SECTION("voxel material table + generator");
 
     // Material table: YAML round trip (every field), ids kept, air implied; malformed files refused; nearest look.
     {
@@ -424,7 +424,7 @@ static void TestVoxelWorld()
 {
     using namespace VoxelWorldTest;
     namespace Vox = Nox::Vox;
-    std::printf("\n== voxel world + stamping\n");
+    SECTION("voxel world + stamping");
     VoxelMaterialTable table;
     const VoxelGeneratorSettings settings = MakeDefaultTerrain(table);
     VoxelWorldSettings worldSettings;
