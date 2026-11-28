@@ -39,7 +39,7 @@ namespace McpTest
 static void TestMcp()
 {
     using namespace McpTest;
-    std::printf("\n== MCP protocol\n");
+    SECTION("MCP protocol");
 
     Settings settings;
     settings.Token = Token;
@@ -189,7 +189,7 @@ static void TestMcp()
 static void TestMcpServer()
 {
     using namespace McpTest;
-    std::printf("\n== MCP server over HTTP\n");
+    SECTION("MCP server over HTTP");
     constexpr uint16_t port = 18765;
 
     std::atomic<bool> running{ true };
@@ -307,7 +307,7 @@ static void TestMcpServer()
 static void TestMcpClient()
 {
     using namespace McpTest;
-    std::printf("\n== MCP client (runtime_call) and the token file\n");
+    SECTION("MCP client (runtime_call) and the token file");
     constexpr uint16_t port = 18766;
 
     Tool echo;
@@ -426,7 +426,7 @@ static void TestMcpValidation()
 {
     using namespace Nox::Mcp;
     using namespace NoxMcp;
-    std::printf("\n== MCP component edits (JSON)\n");
+    SECTION("MCP component edits (JSON)");
     const Json light = Json::parse(R"({ "Color": [1, 1, 1], "Intensity": 10.0, "CastShadows": true, "Samples": 4, "Mode": "Realtime",
                                         "Mesh": "16531713622870338582", "Texture": "0", "Curve": [{ "Time": 0.0, "Value": 1.0 }],
                                         "Inner": { "Radius": 5.0 } })");
@@ -514,7 +514,7 @@ static void TestMcpInputPlayer()
 {
     using namespace Nox::Mcp;
     using namespace NoxMcp;
-    std::printf("\n== MCP inject_input timing\n");
+    SECTION("MCP inject_input timing");
     auto has = [](const std::vector<std::pair<int, bool>>& changes, int code, bool down)
     {
         return std::find(changes.begin(), changes.end(), std::make_pair(code, down)) != changes.end();
@@ -609,7 +609,7 @@ static void TestMcpAssets()
     using namespace Nox;
     using namespace Nox::Mcp;
     using namespace NoxMcp;
-    std::printf("\n== MCP scripts and materials\n");
+    SECTION("MCP scripts and materials");
 
     // dotnet build output (quiet): errors in place and again in the summary, a warning, a project-wide error, noise.
     const char* output =
@@ -783,7 +783,7 @@ static void TestMcpComponentShapes()
 {
     using namespace Nox::Mcp;
     using namespace NoxMcp;
-    std::printf("\n== MCP components with fields written only when set\n");
+    SECTION("MCP components with fields written only when set");
 
     // MaterialComponent: defaults write nothing; the sample (asset fixed back to 0, as SampleFixes does) gives the fields.
     const Json materialDefaults = Json::object();
@@ -843,7 +843,7 @@ static void TestMcpGraphs()
     using namespace Nox;
     using namespace Nox::Mcp;
     using namespace NoxMcp;
-    std::printf("\n== MCP graphs as JSON\n");
+    SECTION("MCP graphs as JSON");
     const std::string domain = "McpTestGraph";
     auto add = [&](NodeTypeDesc desc) { desc.Domain = domain; NodeTypeRegistry::Register(std::move(desc)); };
     { NodeTypeDesc d; d.TypeName = "Output"; d.Category = "Output"; d.Inputs = { { "Pose", "Pose" } }; add(d); }

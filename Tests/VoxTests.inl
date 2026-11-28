@@ -180,7 +180,7 @@ namespace VoxTest
 static void TestVoxReader()
 {
     using namespace VoxTest;
-    std::printf("\n== .vox reader\n");
+    SECTION(".vox reader");
 
     // Default palette: MagicaVoxel's (white first, its 6^3 cube blue fastest, then the red / green / blue / grey ramps).
     const auto& palette = DefaultPalette();
@@ -418,7 +418,7 @@ static void TestVoxReader()
 static void TestVoxMesher()
 {
     using namespace VoxTest;
-    std::printf("\n== .vox mesher\n");
+    SECTION(".vox mesher");
     std::array<Material, 256> plain{};
 
     // One voxel: 6 faces, closed (volume 1), outward, in engine axes (MagicaVoxel z is up: the top face's normal is +y).

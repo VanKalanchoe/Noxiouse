@@ -1,6 +1,6 @@
 // NoxToolsTest: the engine console's registry (docs/MCP_Plan_2026-11.md §4), from MCP0 the MCP protocol layer, the MagicaVoxel
 // reader / mesher (VoxTests.inl) and the voxel world's chunks, generator and stamping (VoxelWorldTests.inl; docs/Voxel_Plan_2026-11.md)
-// -- without a window, GPU or editor. Exit code 0 when every check passed.
+// -- without a window, GPU or editor. Exit code 0 when every check passed; the results also go to NoxToolsTest.log (working folder).
 #include "NoxCore/Console/Console.h"
 #include "NoxCore/Core/Log.h"
 #include "NoxCore/Renderer/CustomLitShaders.h"
@@ -11,12 +11,30 @@
 #include <fstream>
 
 #include <cstdio>
+#include <filesystem>
 #include <format>
+#include <memory>
 #include <string>
 
 namespace
 {
     int s_Checks = 0, s_Failed = 0;
+    // The results go where the engine's log goes -- the console and NoxToolsTest.log -- in order with what the code under test logs, so
+    // the file is the whole report to send. Every line is written through (a crash keeps the lines before it).
+    std::shared_ptr<spdlog::logger> s_Report;
+
+    void Report(bool failure, const std::string& line)
+    {
+        if (!s_Report)
+        {
+            std::printf("%s\n", line.c_str());
+            return;
+        }
+        if (failure)
+            s_Report->error(line);
+        else
+            s_Report->info(line);
+    }
 
     template<typename... Args>
     void Check(bool ok, std::format_string<Args...> format, Args&&... args)
@@ -24,10 +42,11 @@ namespace
         ++s_Checks;
         if (!ok)
             ++s_Failed;
-        std::printf("%s %s\n", ok ? "ok  " : "FAIL", std::format(format, std::forward<Args>(args)...).c_str());
+        Report(!ok, std::string(ok ? "ok   " : "FAIL ") + std::format(format, std::forward<Args>(args)...));
     }
 }
 #define CHECK(condition, ...) Check((condition), __VA_ARGS__)
+#define SECTION(name) Report(false, std::string("== ") + (name))
 
 #ifdef NOX_TOOLS_TEST_MCP
 #include "McpTests.inl"
@@ -39,7 +58,7 @@ using namespace Nox;
 
 static void TestConsole()
 {
-    std::printf("\n== console\n");
+    SECTION("console");
     Console& console = Console::Get();
 
     // Words: spaces split, quotes keep, empty quotes are a word.
@@ -146,7 +165,7 @@ static void TestConsole()
 static void TestCustomLitShaders()
 {
     using namespace Nox;
-    std::printf("\n== Custom Lit: generated Material Shader file and slots\n");
+    SECTION("Custom Lit: generated Material Shader file and slots");
     const std::vector<CustomLitSource> sources = { { "Shaders/A.slang", "float3 light(CustomLitSurface s, CustomLitLight l) { return 1; }\n"
                                                                          "float3 ambient(CustomLitSurface s, CustomLitAmbient a) { return 0; }" },
                                                    { "Shaders/B.slang", "// b\n" } };
@@ -219,7 +238,7 @@ static void TestCustomLitShaders()
 static void TestMaterialGraph()
 {
     using namespace Nox;
-    std::printf("\n== Material graph: nodes to Slang\n");
+    SECTION("Material graph: nodes to Slang");
     RegisterMaterialGraphNodeTypes();
     auto node = [](NodeGraph& graph, const char* type, std::vector<std::pair<std::string, NodeGraphValue>> properties = {})
     {
@@ -740,6 +759,12 @@ static void TestEntityGraphParameters()
 int main()
 {
     Log::Init("NoxToolsTest.log");
+    {
+        const auto& sinks = Log::GetCoreLogger()->sinks();
+        s_Report = std::make_shared<spdlog::logger>("TEST", sinks.begin(), sinks.end());
+        s_Report->set_level(spdlog::level::trace);
+        s_Report->flush_on(spdlog::level::trace);
+    }
     TestConsole();
     TestCustomLitShaders();
     TestMaterialGraph();
@@ -761,6 +786,10 @@ int main()
     TestMcpServer();
     TestMcpClient();
 #endif
-    std::printf("\n%d checks, %d failed\n", s_Checks, s_Failed);
+    Report(s_Failed != 0, std::format("{} checks, {} failed", s_Checks, s_Failed));
+    std::error_code error;
+    Report(false, "Report written to " + std::filesystem::absolute("NoxToolsTest.log", error).string());
+    s_Report->flush();
+    Log::GetCoreLogger()->flush();
     return s_Failed == 0 ? 0 : 1;
 }
