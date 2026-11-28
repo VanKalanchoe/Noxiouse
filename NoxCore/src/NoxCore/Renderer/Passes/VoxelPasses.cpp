@@ -16,6 +16,7 @@
 #include <format>
 #include <fstream>
 #include <iterator>
+#include <map>
 
 namespace Nox
 {
@@ -315,12 +316,18 @@ namespace Nox
                     voxelPasses += scope.Timing.Avg;
             }
         }
+        // Every pass, for the table of differences (a candidate does work the others leave out: the chunk meshes cast shadows and are
+        // in the ray tracing structures -- their cost is in those passes, not the visibility ones).
+        bench.Passes[candidate].clear();
+        for (const ProfileScopeStats& scope : scopes)
+            if (scope.Name && std::string_view(scope.Name) != "GPU Frame")
+                bench.Passes[candidate].emplace_back(std::string(scope.Depth * 2, ' ') + scope.Name, scope.Timing.Avg); // (indented by nesting)
         const double gpuFrame = Profiler::Get().GetGpuFrameTime().Avg;
         bench.Totals[candidate] = gpuFrame;
         bench.VoxelPasses[candidate] = voxelPasses;
         bench.Results[candidate] = candidate == 2
-            ? std::format("{}: GPU frame {:.3f} ms (drawn in the mesh passes: {} parts, {} triangles)\n{}", Names[candidate], gpuFrame,
-                          m_voxelChunkMeshStats.Parts, m_voxelChunkMeshStats.Triangles, rows)
+            ? std::format("{}: GPU frame {:.3f} ms (drawn in the mesh passes: {} parts, {} quads, {} triangles)\n{}", Names[candidate], gpuFrame,
+                          m_voxelChunkMeshStats.Parts, m_voxelChunkMeshStats.Quads, m_voxelChunkMeshStats.Triangles, rows)
             : std::format("{}: GPU frame {:.3f} ms ({:.3f} ms in the voxel passes)\n{}", Names[candidate], gpuFrame, voxelPasses, rows);
         if (candidate < 2)
         {
@@ -354,6 +361,36 @@ namespace Nox
                        "drawn by the mesh passes, not voxel passes)\n\n{}\n{}\n{}\n", Profiler::WindowFrames, bench.Results[0], bench.Results[1], bench.Results[2]);
         for (uint32_t c = 0; c < 3; ++c)
             std::format_to(std::back_inserter(report), "{:<13} GPU frame {:7.3f} ms{}\n", Names[c], bench.Totals[c], c == best ? "  <- fastest here" : "");
+
+        // Where the GPU frames differ: every pass whose time differs by more than 0.02 ms between the candidates, largest first.
+        {
+            std::vector<std::string> names;
+            std::map<std::string, std::array<double, 3>> table;
+            for (uint32_t c = 0; c < 3; ++c)
+                for (const auto& [name, ms] : bench.Passes[c])
+                {
+                    auto [entry, inserted] = table.try_emplace(name, std::array<double, 3>{ 0.0, 0.0, 0.0 });
+                    if (inserted)
+                        names.push_back(name);
+                    entry->second[c] += ms;
+                }
+            std::vector<std::pair<double, std::string>> rows;
+            for (const std::string& name : names)
+            {
+                const std::array<double, 3>& t = table[name];
+                const double spread = std::max({ t[0], t[1], t[2] }) - std::min({ t[0], t[1], t[2] });
+                if (spread > 0.02)
+                    rows.emplace_back(spread, name);
+            }
+            std::sort(rows.begin(), rows.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
+            std::format_to(std::back_inserter(report), "\nPasses whose time differs (ms; a pass a candidate does not run is 0)\n  {:<34} {:>11} {:>12} {:>12}\n",
+                           "Pass", "Brick Boxes", "Compute Rays", "Chunk Meshes");
+            for (const auto& [spread, name] : rows)
+            {
+                const std::array<double, 3>& t = table[name];
+                std::format_to(std::back_inserter(report), "  {:<34} {:11.3f} {:12.3f} {:12.3f}\n", name.substr(0, 34), t[0], t[1], t[2]);
+            }
+        }
 
         std::error_code ec;
         const std::filesystem::path path = std::filesystem::absolute(

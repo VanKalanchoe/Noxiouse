@@ -351,6 +351,10 @@ Built items many of which the user has not tested yet (marked "untested"); the p
   User's second run (screenshots): still holes -- every face but the grass missing, in the pattern of the dirt faces brick boxes show.
   Cause: each part was registered with `MeshComponent`'s default SubmeshCount 1, so only its first surface class (the grass) drew.
   Fixed: registered with SubmeshCount = UINT32_MAX (every submesh).
+  Works now (user). Measure All, Vulkan: 10 cm -- Brick Boxes 4.045, Compute Rays 4.238, Chunk Meshes 10.838 ms GPU frame (1.47 M
+  triangles); 1 m -- 4.087 / 4.120 / 13.612 ms (4.95 M triangles). The chunk meshes' listed passes explain ~0.6 ms of their extra
+  6.8 ms: the rest is in passes the others do not run (shadows, ray tracing as meshes). The report now has a "Passes whose time differs"
+  table (every GPU pass, all three candidates side by side) so the next run shows where.
 
 - 2026-11-26 (user-tested 2026-11-27): **VX0 MagicaVoxel `.vox` models** (`Voxel_Plan_2026-11.md` §4): the Content Browser imports
   `.vox` with the **Import Voxel Model** window (Voxel Size, Pivot, Merge Faces, Combine Models) into static meshes with exact palette
