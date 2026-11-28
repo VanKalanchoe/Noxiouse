@@ -15,6 +15,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <functional>
 
 namespace Nox
 {
@@ -73,72 +74,92 @@ namespace Nox
                 for (int32_t p = 0; p < 8; ++p)
                     jobs.emplace_back(chunk, glm::ivec3(p & 1, (p >> 1) & 1, (p >> 2) & 1));
         });
-        std::vector<PartGeometry> parts(jobs.size());
-        std::atomic<size_t> next{ 0 };
-        auto work = [&]()
-        {
-            std::vector<Voxel::VoxelQuad> quads;
-            for (size_t i = next++; i < jobs.size() && !m_Cancel; i = next++)
-            {
-                quads.clear();
-                Voxel::MeshChunkPart(voxels, jobs[i].first, jobs[i].second, quads);
-                if (quads.empty())
-                    continue;
-                const Voxel::VoxelPartMesh mesh = Voxel::BuildPartMesh(quads, materials, voxelSize);
-                PartGeometry& part = parts[i];
-                part.Corner = glm::dvec3(jobs[i].first * Voxel::ChunkSize + jobs[i].second * Voxel::MeshPartSize) * static_cast<double>(voxelSize);
-                part.Quads = mesh.Quads;
-                for (const Voxel::VoxelMeshSurface& surface : mesh.Surfaces)
-                {
-                    MeshData data;
-                    data.Name = "Voxel Surface";
-                    data.VertexColors = true;
-                    data.Vertices.resize(surface.Positions.size());
-                    for (size_t v = 0; v < surface.Positions.size(); ++v)
-                    {
-                        shaderio::Vertex& vertex = data.Vertices[v];
-                        vertex.pos = surface.Positions[v];
-                        vertex.normal = surface.Normals[v];
-                        vertex.tangent = TangentFor(surface.Normals[v]);
-                        vertex.color = surface.Colors[v];
-                    }
-                    MeshImporter::BuildRuntimeGeometry(data, surface.Indices, false);
-                    if (data.Draws.empty())
-                        continue;
-                    MaterialData material;
-                    material.Name = "Voxel Surface";
-                    material.BaseColorFactor = glm::vec4(1.0f); // (the colour is the vertices')
-                    material.RoughnessFactor = std::clamp(surface.Roughness, 0.0f, 1.0f);
-                    material.MetallicFactor = std::clamp(surface.Metallic, 0.0f, 1.0f);
-                    material.EmissiveFactor = surface.Emission;
-                    part.Submeshes.push_back(std::move(data));
-                    part.Materials.push_back(material);
-                }
-            }
-        };
+        // Three steps, each on the worker threads: every part's quads; every quad corner (one set, so parts see across their borders);
+        // then the meshes, each edge split at the corners on it -- watertight, no T-junction gaps (the user's first run showed them as
+        // holes everywhere). All parts share one anchor, the world origin: positions are whole voxels times the voxel size, so a vertex
+        // two parts share is bitwise the same in both and the GPU moves both the same (one instance transform for all).
         const uint32_t threads = std::max(1u, std::min<uint32_t>(std::thread::hardware_concurrency(), 16u));
-        std::vector<std::thread> workers;
-        for (uint32_t t = 1; t < threads; ++t)
-            workers.emplace_back(work);
-        work();
-        for (std::thread& worker : workers)
-            worker.join();
+        auto parallel = [threads](size_t count, const std::function<void(size_t)>& job)
+        {
+            std::atomic<size_t> next{ 0 };
+            auto work = [&]()
+            {
+                for (size_t i = next++; i < count; i = next++)
+                    job(i);
+            };
+            std::vector<std::thread> workers;
+            for (uint32_t t = 1; t < threads; ++t)
+                workers.emplace_back(work);
+            work();
+            for (std::thread& worker : workers)
+                worker.join();
+        };
+        std::vector<std::vector<Voxel::VoxelQuad>> quads(jobs.size());
+        parallel(jobs.size(), [&](size_t i)
+        {
+            if (!m_Cancel)
+                Voxel::MeshChunkPart(voxels, jobs[i].first, jobs[i].second, quads[i]);
+        });
+        Voxel::VoxelCornerSet corners;
+        for (size_t i = 0; i < jobs.size() && !m_Cancel; ++i)
+            corners.Add(jobs[i].first, jobs[i].second, quads[i]);
+
+        std::vector<PartGeometry> parts(jobs.size());
+        parallel(jobs.size(), [&](size_t i)
+        {
+            if (m_Cancel || quads[i].empty())
+                return;
+            const glm::ivec3 origin = Voxel::PartOrigin(jobs[i].first, jobs[i].second);
+            const Voxel::VoxelPartMesh mesh = Voxel::BuildPartMesh(quads[i], materials, voxelSize, origin, glm::ivec3(0), &corners);
+            quads[i] = {};
+            PartGeometry& part = parts[i];
+            part.Corner = glm::dvec3(0.0); // (the shared anchor)
+            part.Center = glm::dvec3(origin) * static_cast<double>(voxelSize);
+            part.Quads = mesh.Quads;
+            for (const Voxel::VoxelMeshSurface& surface : mesh.Surfaces)
+            {
+                MeshData data;
+                data.Name = "Voxel Surface";
+                data.VertexColors = true;
+                data.Vertices.resize(surface.Positions.size());
+                for (size_t v = 0; v < surface.Positions.size(); ++v)
+                {
+                    shaderio::Vertex& vertex = data.Vertices[v];
+                    vertex.pos = surface.Positions[v];
+                    vertex.normal = surface.Normals[v];
+                    vertex.tangent = TangentFor(surface.Normals[v]);
+                    vertex.color = surface.Colors[v];
+                }
+                part.Triangles += surface.Indices.size() / 3;
+                MeshImporter::BuildRuntimeGeometry(data, surface.Indices, false);
+                if (data.Draws.empty())
+                    continue;
+                MaterialData material;
+                material.Name = "Voxel Surface";
+                material.BaseColorFactor = glm::vec4(1.0f); // (the colour is the vertices')
+                material.RoughnessFactor = std::clamp(surface.Roughness, 0.0f, 1.0f);
+                material.MetallicFactor = std::clamp(surface.Metallic, 0.0f, 1.0f);
+                material.EmissiveFactor = surface.Emission;
+                part.Submeshes.push_back(std::move(data));
+                part.Materials.push_back(material);
+            }
+        });
 
         std::erase_if(parts, [](const PartGeometry& part) { return part.Submeshes.empty(); });
         // Nearest the origin first (uploaded first, as the brick map's chunks).
         std::sort(parts.begin(), parts.end(), [](const PartGeometry& a, const PartGeometry& b)
         {
-            return a.Corner.x * a.Corner.x + a.Corner.z * a.Corner.z < b.Corner.x * b.Corner.x + b.Corner.z * b.Corner.z;
+            return a.Center.x * a.Center.x + a.Center.z * a.Center.z < b.Center.x * b.Center.x + b.Center.z * b.Center.z;
         });
-        uint64_t quads = 0, triangles = 0;
+        uint64_t quadTotal = 0, triangleTotal = 0;
         for (const PartGeometry& part : parts)
         {
-            quads += part.Quads;
-            triangles += part.Quads * 2ull;
+            quadTotal += part.Quads;
+            triangleTotal += part.Triangles;
         }
         m_Parts = std::move(parts);
-        m_Quads = quads;
-        m_Triangles = triangles;
+        m_Quads = quadTotal;
+        m_Triangles = triangleTotal;
         m_BuildMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
         m_Ready.store(true, std::memory_order_release);
     }

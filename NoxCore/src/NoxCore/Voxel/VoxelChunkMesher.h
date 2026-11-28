@@ -6,10 +6,12 @@
 // of the same material merge (the block preset's look: a material's colour or block texture per face). A neighbour in a chunk that is
 // not loaded counts as air, as for the GPU brick map (the region's edge shows its cut).
 //
-// The quads are what the block preset's chunk meshes draw (VX2 part 2) and what VX4's collision meshes are made of (made watertight
-// there: T-junctions split). Thread-safe for different outputs: only reads the world.
+// The quads are what the block preset's chunk meshes draw (VX2 part 2) and what VX4's collision meshes are made of; BuildPartMesh with a
+// VoxelCornerSet makes them watertight (T-junctions split). Thread-safe for different outputs: only reads the world.
 
 #include "VoxelWorld.h"
+
+#include <ankerl/unordered_dense.h>
 
 #include <vector>
 
@@ -39,9 +41,42 @@ namespace Nox::Voxel
     void QuadCorners(const VoxelQuad& quad, glm::vec3 corners[4]);
     glm::vec3 QuadNormal(uint8_t face);
 
+    // Every quad corner of the meshed parts in world voxel coordinates (lattice points): what makes the meshes watertight. Greedy
+    // merging leaves T-junctions -- a corner of one rectangle in the middle of a neighbour's edge -- which the rasterizer leaves pixel
+    // gaps along (and rays slip through); BuildPartMesh splits each edge at every corner on it. Build it from all parts first (parts
+    // see across their borders), then read it from any number of threads.
+    class VoxelCornerSet
+    {
+    public:
+        void Add(const glm::ivec3& chunk, const glm::ivec3& part, const std::vector<VoxelQuad>& quads);
+        bool Contains(const glm::ivec3& point) const { return m_Points.contains(point); }
+        size_t Size() const { return m_Points.size(); }
+
+    private:
+        struct Hash
+        {
+            using is_avalanching = void;
+            uint64_t operator()(const glm::ivec3& p) const noexcept
+            {
+                // splitmix64's finalizer over the three coordinates (each a whole 32 bits in).
+                uint64_t h = static_cast<uint32_t>(p.x) * 0x9E3779B97F4A7C15ull ^ static_cast<uint32_t>(p.y) * 0xC2B2AE3D27D4EB4Full ^
+                             static_cast<uint32_t>(p.z) * 0x165667B19E3779F9ull;
+                h = (h ^ (h >> 30)) * 0xBF58476D1CE4E5B9ull;
+                h = (h ^ (h >> 27)) * 0x94D049BB133111EBull;
+                return h ^ (h >> 31);
+            }
+        };
+        ankerl::unordered_dense::set<glm::ivec3, Hash> m_Points;
+    };
+
+    // The world voxel of part `part`'s corner (chunk * 64 + part * 32).
+    inline glm::ivec3 PartOrigin(const glm::ivec3& chunk, const glm::ivec3& part) { return chunk * ChunkSize + part * MeshPartSize; }
+
     // Triangles ready for the renderer: per part, one submesh per surface class -- the materials that share roughness, metallic and
-    // emission -- with the base colour as vertex colour (white materials, no textures). Positions in world units relative to the part's
-    // corner (chunk * 64 + part * 32 voxels).
+    // emission -- with the base colour as vertex colour (white materials, no textures). Positions in world units relative to
+    // `anchorVoxel` (several parts sharing one anchor get bitwise the same positions on their common edges). With `corners`, every quad
+    // edge is split at the corners lying on it and such a quad is triangulated as a fan around its centre (watertight); without, two
+    // triangles a quad.
     struct VoxelMeshSurface
     {
         float Roughness = 1.0f;
@@ -59,5 +94,7 @@ namespace Nox::Voxel
         uint32_t Quads = 0;
         std::vector<VoxelMeshSurface> Surfaces;
     };
-    VoxelPartMesh BuildPartMesh(const std::vector<VoxelQuad>& quads, const VoxelMaterialTable& materials, float voxelSizeWorldUnits);
+    VoxelPartMesh BuildPartMesh(const std::vector<VoxelQuad>& quads, const VoxelMaterialTable& materials, float voxelSizeWorldUnits,
+                                const glm::ivec3& partOriginVoxel = glm::ivec3(0), const glm::ivec3& anchorVoxel = glm::ivec3(0),
+                                const VoxelCornerSet* corners = nullptr);
 }
