@@ -253,7 +253,9 @@ settings with version + binary hash; `MakeDefaultTerrain`), `VoxelWorld` (unorde
 scene into the world, MagicaVoxel placement, materials added or nearest). Measured and fixed on the way: the default cave threshold
 0.45 carved 20% of the underground (the cave noise measured over +-5 km), now 0.65 (~10%); depths in metres now round to voxels (3 m /
 0.1 m is 29.99999 in floating point: a 29-voxel subsurface), heights still floor; FastSIMD builds SSE2 / SSE4.1 / AVX2 / AVX-512 on x86 --
-no scalar -- and the four give bit-identical chunks (tested; §3a). Real files stamped exactly (every voxel its own cell): room.vox
+no scalar -- and the four give bit-identical chunks (tested; §3a). A forced level the CPU lacks (AVX-512 on a Ryzen 5800X, the user's
+first test run: illegal instruction) now makes the generator invalid instead of running -- FastSIMD only checks the CPU for its "Max"
+level; the test skips such levels. Real files stamped exactly (every voxel its own cell): room.vox
 82,536 voxels in 11 ms, monu1.vox 156,942 in 20 ms, cars, the knight. Generation runs on `std::thread` workers for now; VX6 moves it onto
 the job system with streaming.
 

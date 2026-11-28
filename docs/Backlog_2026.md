@@ -312,6 +312,12 @@ Built items many of which the user has not tested yet (marked "untested"); the p
   NoxToolsTest's results now also go to NoxToolsTest.log (the user's request: a file to send): the checks and section headers through a
   TEST logger on the engine log's sinks (console + file, in order with the engine's own messages, flushed every line); the last line
   names the file.
+  User's first NoxToolsTest.log (Ryzen 7 5800X): the run stopped with 0xC000001D (illegal instruction) in the voxel determinism test --
+  it forced each SIMD level, and FastSIMD only checks the CPU for "Max"; a forced AVX-512 ran on a CPU without it (Zen 3). Fixed:
+  `VoxelGenerator` is invalid (Error() names both levels) when the forced level is above `FastSIMD::DetectCpuMaxFeatureSet()`; the test
+  lists such levels as "not built / not on this CPU". Four older checks also failed: the Opacity Mask clip lost its `saturate` in
+  d4146b1f (restored in `MaterialGraph.cpp`; the ray tracing passes read it as a coverage), and three checks had not followed the code
+  (13 ray tracing mask variants / 8 with surfaces since the compute path tracer, 34 Material Output pins since R1 / R2's pins).
 
 - 2026-11-26 (user-tested 2026-11-27): **VX0 MagicaVoxel `.vox` models** (`Voxel_Plan_2026-11.md` §4): the Content Browser imports
   `.vox` with the **Import Voxel Model** window (Voxel Size, Pivot, Merge Faces, Combine Models) into static meshes with exact palette

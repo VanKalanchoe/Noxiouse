@@ -1053,7 +1053,9 @@ namespace Nox
                          {
                              if (args.Connected.size() > maskPin && args.Connected[maskPin])
                              {
-                                 args.Ctx.Body += "    return " + Convert(args.In[maskPin], 1).Code + ";\n";
+                                 // Held to 0 .. 1 (as the Opacity pin): a clip value of 0 then never cuts, and the ray tracing passes read it as a
+                                 // coverage (d4146b1f had dropped the saturate; NoxToolsTest's Opacity Mask check caught it).
+                                 args.Ctx.Body += "    return saturate(" + Convert(args.In[maskPin], 1).Code + ");\n";
                                  args.Ctx.Outputs |= MaterialGraphOutputOpacityMask;
                              }
                              else
