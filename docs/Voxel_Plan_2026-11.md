@@ -4,8 +4,8 @@ Status: **VX0 built and user-tested (2026-11-27): `.vox` models import as meshes
 onward planned. 2026-11-28: binary greedy meshing v2 chosen for world chunks (collision; the block preset's mesh candidate).
 **VX1 built (2026-11-28, offline only -- NoxToolsTest, 16 checks): the voxel world's CPU side** (§5 Built); chunk size decided: 64^3,
 binary greedy meshing on 32^3 parts. **VX2 part 1 built (2026-11-28, not yet run on a GPU): the Voxel World component, the GPU layout
-and both primary-visibility candidates into the visibility buffer** (§5 Built VX2); part 2 (the block preset's chunk meshes) and the
-user's 1440p measurement open. Backlog item **VX** (`Backlog_2026.md`).
+and both primary-visibility candidates into the visibility buffer** (§5 Built VX2); part 2 (the block preset's chunk meshes) open; measured
+by the user on Vulkan and D3D12 -- a tie at this world size, the choice moves to VX5 / VX6 worlds. Backlog item **VX** (`Backlog_2026.md`).
 
 Goal: tiny voxels (10 cm by default) in Noxiouse, two ways at once:
 
@@ -273,6 +273,20 @@ The voxel data, rendering and physics do not change: a client brick is the publi
   Rays 1.01 ms** (rays 0.97 + composite 0.04) -- the brick boxes about twice as fast at this view. Still to measure before one is kept:
   2560 x 1440, a close view along the ground (the brick boxes' weak case: grazing angles, several boxes per pixel). Measuring is one click
   now: Renderer Settings > Voxel World > **Measure Both** (a report file, also on the clipboard).
+- **Second measurement (2026-11-28, Measure Both, the same view on both APIs; render 1173 x 839 upscaled to 1759 x 1259, camera ~2.7 m
+  up, 304 chunks, 32,889 brick boxes):**
+
+  | API | Brick Boxes (voxel passes) | Compute Rays (voxel passes) | Faster |
+  |---|---|---|---|
+  | Vulkan | 0.469 ms (bricks 0.441) | 0.633 ms (rays 0.604) | Brick Boxes 1.35x |
+  | D3D12 | 0.646 ms (bricks 0.598) | 0.524 ms (rays 0.495) | Compute Rays 1.23x |
+
+  **Not decided yet, on purpose:** the winner flips with the API and both stay under 0.7 ms -- at this world size the choice does not
+  matter for the frame (the 120 fps target is 8.3 ms). What tells them apart is still to come: Compute Rays pay for every empty voxel
+  a ray crosses (an endless world looked at along the ground, VX6, before brick mips), Brick Boxes for every visible brick and their
+  overdraw at grazing angles, and every edit has to update their surface list (VX5). Both stay switchable (Brick Boxes the default)
+  and are measured again with VX5 / VX6 worlds; the one kept then is decided by those numbers. (Seen on the way, not voxel-specific:
+  the whole D3D12 frame is ~44% slower than Vulkan here -- G-Buffer 0.226 vs 0.133 ms, Hi-Z Build 0.081 vs 0.032 ms.)
 
 **Built (VX1, 2026-11-28; offline, NoxToolsTest):** `NoxCore/src/NoxCore/Voxel/` -- `VoxelTypes.h` (64^3 chunks of 8^3 bricks, 16-bit
 material ids, 64-bit chunk keys, `MeshPartSize` 32), `VoxelChunk` (empty / uniform / full bricks; palette with compaction and the 2-byte
