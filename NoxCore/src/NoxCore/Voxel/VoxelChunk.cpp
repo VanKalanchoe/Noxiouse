@@ -1,7 +1,14 @@
 #include "VoxelChunk.h"
 
 #include <xxhash.h>
-#include <zstd.h>
+
+// zstd is linked statically from NoxCore/vendors/zstd, so its header is included from there by a path relative to this file: an
+// installed zstd (vcpkg's, a dependency of KTX, built as a DLL) sits on the include path too, and its header declares every function
+// __declspec(dllimport) -- the link then failed ("ZSTD_compress ... is not an import library").
+#if defined(ZSTD_DLL_IMPORT) && (ZSTD_DLL_IMPORT == 1)
+#error "ZSTD_DLL_IMPORT is defined: NoxCore links zstd statically (NoxCore/vendors/zstd)"
+#endif
+#include "../../../vendors/zstd/lib/zstd.h"
 
 #include <algorithm>
 #include <cstring>
