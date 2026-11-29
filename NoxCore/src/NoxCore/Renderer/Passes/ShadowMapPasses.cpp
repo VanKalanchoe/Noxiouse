@@ -223,9 +223,7 @@ namespace Nox
         const uint64_t frame = ++m_sunCascadeFrame;
         const uint64_t settings = (static_cast<uint64_t>(resolution) << 32) | std::bit_cast<uint32_t>(slopeBias);
         // The voxel world the maps hold (VX3): another world, more of it uploaded, or switched on / off draws them all again.
-        const uint64_t voxelRevision = voxelShadowsActive()
-            ? (reinterpret_cast<uintptr_t>(m_voxels.World.get()) * 0x9E3779B97F4A7C15ull) ^ (static_cast<uint64_t>(m_voxels.ResidentChunks) << 1) ^ 1ull
-            : 0ull;
+        const uint64_t voxelRevision = voxelShadowRevision();
         const bool voxelsChanged = std::exchange(m_sunCascadeVoxelRevision, voxelRevision) != voxelRevision;
         const bool invalidateAll = std::exchange(m_sunCascadeSettings, settings) != settings || m_frameOriginMoved || m_frameBoundsLost || voxelsChanged;
         const GeometryStreamer::Stats& streaming = m_geometryStreamer.GetStats();
@@ -304,7 +302,7 @@ namespace Nox
         for (uint32_t cascade = 0; cascade < count; ++cascade)
         {
             if (draw[cascade])
-                addSunDepthPasses(kCullNames[cascade], kDepthNames[cascade], kVoxelCullNames[cascade], maps[cascade], resolution, cascades.viewProj[cascade],
+                addSunDepthPasses(kCullNames[cascade], kDepthNames[cascade], kVoxelCullNames[cascade], maps[cascade], resolution, cascades.viewProj[cascade], lightForward,
                                   &m_shadowCascadeUniforms[frameIndex][cascade], &m_shadowCascadeCullViews[frameIndex][cascade],
                                   slopeBiasClamp[cascade]);
         }
@@ -345,7 +343,8 @@ namespace Nox
     }
 
     void Renderer::addSunDepthPasses(const char* cullName, const char* depthName, const char* voxelCullName, RGTexture map, uint32_t resolution,
-                                     const glm::mat4& viewProj, nri::Buffer* uniformBuffer, nri::Buffer* cullViewBuffer, float slopeBiasClamp)
+                                     const glm::mat4& viewProj, const glm::vec3& lightForward, nri::Buffer* uniformBuffer, nri::Buffer* cullViewBuffer,
+                                     float slopeBiasClamp)
     {
         FrameGraphResources& resources = m_renderGraph.GetBlackboard().Get<FrameGraphResources>();
         const uint32_t entryCount = static_cast<uint32_t>(m_drawList.size());
@@ -384,7 +383,6 @@ namespace Nox
         RGBuffer voxelCounts, voxelBricks;
         const bool voxels = voxelShadowsActive();
         const uint32_t surface = m_voxels.ResidentSurface;
-        const glm::vec3 lightForward = -glm::vec3(m_shadowCascades.lightDirection);
         if (voxels)
         {
             voxelCounts = m_renderGraph.CreateBuffer("Sun Shadow Voxel Counts", { sizeof(shaderio::VoxelCullCounts), NRI_BUFFER_USAGE_INDIRECT });

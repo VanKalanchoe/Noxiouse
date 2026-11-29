@@ -318,6 +318,10 @@ namespace Nox
             const uint64_t pageEvents = streaming.PageLoads + streaming.PageEvictions;
             if (std::exchange(state.SunPageEvents, pageEvents) != pageEvents || view != state.SunView || projection != state.SunProjection)
                 state.SunDirty = true;
+            // The voxel world in its sun map (VX3): another world, or more of it uploaded, draws the map again.
+            const uint64_t voxelRevision = voxelShadowRevision();
+            if (std::exchange(state.SunVoxelRevision, voxelRevision) != voxelRevision)
+                state.SunValid = false;
             const float halfSize = 1.0f / state.SunProjection[0][0];
             for (uint32_t index = 0; index < m_frameChangedBoundsStatic && state.SunValid && !state.SunDirty; ++index)
             {
@@ -338,8 +342,9 @@ namespace Nox
                 state.SunValid = true;
                 state.SunDirty = false;
                 m_irradianceSunDrawn = true;
-                addSunDepthPasses("Irradiance Volume Sun Culling", "Irradiance Volume Sun Shadow", history.Textures[0], SunShadowResolution,
-                                  projection * view, &m_irradianceSunUniforms[frameIndex], &m_irradianceSunCullViews[frameIndex],
+                addSunDepthPasses("Irradiance Volume Sun Culling", "Irradiance Volume Sun Shadow", "Irradiance Volume Sun Voxel Culling",
+                                  history.Textures[0], SunShadowResolution, projection * view, lightForward, &m_irradianceSunUniforms[frameIndex],
+                                  &m_irradianceSunCullViews[frameIndex],
                                   -4.0f * state.SunTexelWorld / depthRange);
             }
             m_irradianceSunMap = history.Textures[0];
