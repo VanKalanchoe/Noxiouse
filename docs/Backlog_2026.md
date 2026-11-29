@@ -362,6 +362,9 @@ Built items many of which the user has not tested yet (marked "untested"); the p
   sun-facing faces drawn depth-only with a walk along the light (`brickShadowFragMain`); cascade cache invalidated by voxel world
   changes; the sun uses shadow maps while Brick Boxes / Compute Rays draw a world (RT cannot see them before VX7); shadow maps also in a
   voxel-only scene. Next: local lights, probes, extra views, outline, sky visibility.
+  User build: IrradianceVolumePasses.cpp did not compile (addSunDepthPasses has a second caller, the Raster Probe Volume's sun map, which
+  the syntax check had not covered). Fixed: the light direction is passed in (not read from the camera cascades, which may not have run
+  that frame), the volume's map draws the voxels too and redraws when the voxel world changes; every Renderer/*.cpp checked since.
 
 - 2026-11-26 (user-tested 2026-11-27): **VX0 MagicaVoxel `.vox` models** (`Voxel_Plan_2026-11.md` §4): the Content Browser imports
   `.vox` with the **Import Voxel Model** window (Voxel Size, Pivot, Merge Faces, Combine Models) into static meshes with exact palette

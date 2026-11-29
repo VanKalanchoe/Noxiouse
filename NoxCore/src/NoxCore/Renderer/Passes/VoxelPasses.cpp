@@ -443,6 +443,13 @@ namespace Nox
                m_voxelCullPipeline && m_voxelArgsPipeline && uniformData.voxelWorldReference != 0;
     }
 
+    uint64_t Renderer::voxelShadowRevision() const
+    {
+        return voxelShadowsActive()
+            ? (reinterpret_cast<uintptr_t>(m_voxels.World.get()) * 0x9E3779B97F4A7C15ull) ^ (static_cast<uint64_t>(m_voxels.ResidentChunks) << 1) ^ 1ull
+            : 0ull;
+    }
+
     // --- (a) Brick boxes ---
 
     void Renderer::addVoxelCullingPass()

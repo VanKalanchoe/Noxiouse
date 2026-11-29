@@ -1465,7 +1465,8 @@ namespace Nox
         // An orthographic depth view of the shadow casters from the sun (a cascade, the irradiance volume's sun map): its culling (the
         // view's side planes) and its depth pass into `map`, through `uniformBuffer` (the view's copy of the uniforms).
         void addSunDepthPasses(const char* cullName, const char* depthName, const char* voxelCullName, RGTexture map, uint32_t resolution,
-                               const glm::mat4& viewProj, nri::Buffer* uniformBuffer, nri::Buffer* cullViewBuffer, float slopeBiasClamp);
+                               const glm::mat4& viewProj, const glm::vec3& lightForward, nri::Buffer* uniformBuffer, nri::Buffer* cullViewBuffer,
+                               float slopeBiasClamp);
         void createShadowMapPipelines(bool forceCompile = false);
         // Local lights' shadow maps (Passes/ShadowMapPasses.cpp): which lights, their views and tiles, culling per light, one depth pass
         // into the atlas; after Compile the atlas slot, the per-light view table and each view's copy of the uniforms.
@@ -1953,6 +1954,8 @@ namespace Nox
         nri::Pipeline m_voxelShadowPipeline; // the brick boxes into a sun shadow cascade (depth only, VX3)
         // The voxel world casts into the sun's shadow maps this frame (brick boxes; Chunk Meshes cast as meshes).
         bool voxelShadowsActive() const;
+        // Which voxel world and how much of it a sun map would hold now (0: none): a cached map drawn with another value is stale.
+        uint64_t voxelShadowRevision() const;
         uint64_t m_sunCascadeVoxelRevision = 0; // which voxel world and how much of it the cached cascades hold
         bool m_voxelPipelinesCreated = false;
         struct VoxelBenchmark
@@ -2270,6 +2273,7 @@ namespace Nox
             float SunDepthRange = 0.0f;
             uint64_t SunDrawnFrame = 0;
             uint64_t SunPageEvents = 0;
+            uint64_t SunVoxelRevision = 0; // voxelShadowRevision() it was drawn with
             bool SunValid = false;
             bool SunDirty = true;
         } m_irradianceVolume;
