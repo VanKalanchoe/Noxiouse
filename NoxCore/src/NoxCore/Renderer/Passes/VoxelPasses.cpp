@@ -82,6 +82,8 @@ namespace Nox
             desc.shaders.push_back({ .stage = NRI_SHADER_STAGE_MESH, .entryPoint = "brickMeshMain", .sourcePath = "assets/shaders/Voxel.slang" });
             desc.shaders.push_back({ .stage = NRI_SHADER_STAGE_FRAGMENT, .entryPoint = "brickShadowFragMain", .sourcePath = "assets/shaders/Voxel.slang" });
             m_voxelShadowPipeline = m_device.createPipeline(desc, m_shaderCompiler.handle());
+            desc.shaders.back().entryPoint = "brickShadowNearFragMain";
+            m_voxelShadowNearPipeline = m_device.createPipeline(desc, m_shaderCompiler.handle());
         }
         m_voxelPipelinesCreated = true;
     }
@@ -440,6 +442,7 @@ namespace Nox
     bool Renderer::voxelShadowsActive() const
     {
         return m_voxels.World && m_voxels.ResidentSurface > 0 && m_voxelVisibility != VoxelVisibility::ChunkMeshes && m_voxelShadowPipeline &&
+               m_voxelShadowNearPipeline &&
                m_voxelCullPipeline && m_voxelArgsPipeline && uniformData.voxelWorldReference != 0;
     }
 

@@ -576,7 +576,11 @@ namespace Nox
         const bool pathTracing = m_pathTracingEnabled || m_debugMode == 18 || m_debugMode == 19;
         const uint32_t entryCount = static_cast<uint32_t>(m_drawList.size());
         const bool cullingReady = std::all_of(m_instanceCullingPipelines.begin(), m_instanceCullingPipelines.end(), [](const auto& pipeline) { return static_cast<bool>(pipeline); });
-        if (!getLocalShadowMapsActive() || pathTracing || entryCount == 0 || !cullingReady ||
+        // As the sun: a voxel world drawn by Brick Boxes / Compute Rays is not in the ray tracing structures (VX7), so while one is on screen
+        // the local lights take shadow maps, which hold it (a light with a map uses it; RT shadow rays stay for the others).
+        const bool voxels = voxelShadowsActive();
+        const bool voxelsNeedMaps = m_shadowsEnabled && voxels;
+        if (!(getLocalShadowMapsActive() || voxelsNeedMaps) || pathTracing || (entryCount == 0 && !voxels) || !cullingReady ||
             !m_shadowDepthPipeline || !m_shadowDepthMaskPipeline)
             return;
 
@@ -823,6 +827,8 @@ namespace Nox
                 m_localShadowViewUniforms[frameIndex][entry.FirstView] = m_device.createBuffer(nri::BufferDesc{ .size = sizeof(shaderio::UniformBufferObject), .usage = NRI_BUFFER_USAGE_UNIFORM });
                 m_localShadowViewUniformsMapped[frameIndex][entry.FirstView] = m_localShadowViewUniforms[frameIndex][entry.FirstView].map(0, sizeof(shaderio::UniformBufferObject));
             }
+            if (entryCount == 0)
+                continue; // (voxels only)
             ViewDrawResources& lightDraws = draws[lightSlot];
             lightDraws.VisibleInstances = m_renderGraph.CreateBuffer("Local Shadow Visible Instances", { sizeof(uint32_t) * entryCount, NRI_BUFFER_USAGE_STORAGE });
             lightDraws.Commands = m_renderGraph.CreateBuffer("Local Shadow Draw Commands", { sizeof(shaderio::MeshTasksIndirectCommand) * entryCount, NRI_BUFFER_USAGE_INDIRECT });
@@ -840,6 +846,86 @@ namespace Nox
                 m_localShadowViewUniforms[frameIndex][view] = m_device.createBuffer(nri::BufferDesc{ .size = sizeof(shaderio::UniformBufferObject), .usage = NRI_BUFFER_USAGE_UNIFORM });
                 m_localShadowViewUniformsMapped[frameIndex][view] = m_localShadowViewUniforms[frameIndex][view].map(0, sizeof(shaderio::UniformBufferObject));
             }
+        }
+
+        // The voxel world's surface bricks per light (VX3; Voxel.slang cullMain from the light's position: its culling planes, no occlusion,
+        // the bricks around the light in a near list drawn with all faces), one pass for every light.
+        struct VoxelLightLists
+        {
+            RGBuffer Counts, Early, Near, Late;
+        };
+        std::array<VoxelLightLists, MaxLocalShadowLights> voxelLists{};
+        const uint32_t surface = m_voxels.ResidentSurface;
+        if (voxels)
+        {
+            for (uint32_t lightSlot = 0; lightSlot < m_localShadowLightCount; ++lightSlot)
+            {
+                voxelLists[lightSlot].Counts = m_renderGraph.CreateBuffer("Local Shadow Voxel Counts", { sizeof(shaderio::VoxelCullCounts), NRI_BUFFER_USAGE_INDIRECT });
+                voxelLists[lightSlot].Early = m_renderGraph.CreateBuffer("Local Shadow Voxel Bricks", { sizeof(uint32_t) * surface, NRI_BUFFER_USAGE_STORAGE });
+                voxelLists[lightSlot].Near = m_renderGraph.CreateBuffer("Local Shadow Voxel Near Bricks", { sizeof(uint32_t) * surface, NRI_BUFFER_USAGE_STORAGE });
+                voxelLists[lightSlot].Late = m_renderGraph.CreateBuffer("Local Shadow Voxel Unused", { sizeof(uint32_t) * surface, NRI_BUFFER_USAGE_STORAGE });
+            }
+            const uint32_t lights = m_localShadowLightCount;
+            m_renderGraph.AddPass("Local Shadow Voxel Clear", RGPassFlags::None,
+                [&](RGBuilder& builder)
+                {
+                    for (uint32_t lightSlot = 0; lightSlot < lights; ++lightSlot)
+                        builder.Write(voxelLists[lightSlot].Counts, RGBufferAccess::CopyDestination);
+                },
+                [voxelLists, lights](RGPassContext& context)
+                {
+                    for (uint32_t lightSlot = 0; lightSlot < lights; ++lightSlot)
+                        nriCmdFillBuffer(context.Cmd().handle(), context.Buffer(voxelLists[lightSlot].Counts), 0, sizeof(shaderio::VoxelCullCounts), 0);
+                });
+            m_renderGraph.AddPass("Local Shadow Voxel Culling", RGPassFlags::None,
+                [&](RGBuilder& builder)
+                {
+                    for (uint32_t lightSlot = 0; lightSlot < lights; ++lightSlot)
+                    {
+                        builder.Write(voxelLists[lightSlot].Counts);
+                        builder.Write(voxelLists[lightSlot].Early);
+                        builder.Write(voxelLists[lightSlot].Near);
+                        builder.Write(voxelLists[lightSlot].Late);
+                    }
+                },
+                [this, voxelLists, lights, surface](RGPassContext& context)
+                {
+                    nri::CommandBuffer& cmd = context.Cmd();
+                    std::array<shaderio::PushConstantVoxelCull, MaxLocalShadowLights> pushes{};
+                    for (uint32_t lightSlot = 0; lightSlot < lights; ++lightSlot)
+                    {
+                        const LocalShadowLight& entry = m_localShadowLights[lightSlot];
+                        const glm::vec3 position(m_lightBufferObjects[entry.LightIndex].position);
+                        shaderio::PushConstantVoxelCull& push = pushes[lightSlot];
+                        push.matrixReference = bufferReadRef(m_localShadowViewUniforms[frameIndex][entry.FirstView]);
+                        push.viewReference = bufferReadRef(m_localShadowCullViews[frameIndex][lightSlot]);
+                        push.countsReference = context.BufferWriteRef(voxelLists[lightSlot].Counts);
+                        push.earlyReference = context.BufferWriteRef(voxelLists[lightSlot].Early);
+                        push.nearReference = context.BufferWriteRef(voxelLists[lightSlot].Near);
+                        push.lateReference = context.BufferWriteRef(voxelLists[lightSlot].Late);
+                        push.hiZTextureIndex = 0xFFFFFFFF; // (no occlusion in a shadow view)
+                        push.nearMargin = 2.0f;
+                        push.phase = 0; // with the near list
+                        push.eyeX = position.x;
+                        push.eyeY = position.y;
+                        push.eyeZ = position.z;
+                        push.useEye = 1;
+                        cmd.bindPipeline(NRI_PIPELINE_BIND_POINT_COMPUTE, m_voxelCullPipeline);
+                        cmd.pushData(&push, sizeof(push));
+                        cmd.dispatch((surface + 63) / 64, 1, 1);
+                    }
+                    std::vector<nri::BufferBarrierDesc> barriers;
+                    for (uint32_t lightSlot = 0; lightSlot < lights; ++lightSlot)
+                        barriers.push_back({ context.Buffer(voxelLists[lightSlot].Counts), { nri::AccessBits::ShaderWrite, nri::StageBits::Compute },
+                                             { nri::AccessBits::ShaderRead | nri::AccessBits::ShaderWrite, nri::StageBits::Compute } });
+                    cmd.resourceBarriers({}, std::span<const nri::BufferBarrierDesc>(barriers));
+                    cmd.bindPipeline(NRI_PIPELINE_BIND_POINT_COMPUTE, m_voxelArgsPipeline);
+                    for (uint32_t lightSlot = 0; lightSlot < lights; ++lightSlot)
+                    {
+                        cmd.pushData(&pushes[lightSlot], sizeof(shaderio::PushConstantVoxelCull));
+                        cmd.dispatch(1, 1, 1);
+                    }
+                });
         }
 
         // One depth pass into the atlas: per light its draws, per view its tile (viewport and scissor) and its uniforms.
@@ -860,9 +946,18 @@ namespace Nox
                 ReadGpuScene(builder, resources);
                 ReadIfValid(builder, resources.SkinnedVertices);
                 for (uint32_t lightSlot = 0; lightSlot < shadowedLights; ++lightSlot)
-                    ReadViewDraws(builder, draws[lightSlot]);
+                {
+                    if (entryCount > 0)
+                        ReadViewDraws(builder, draws[lightSlot]);
+                    if (voxels)
+                    {
+                        builder.Read(voxelLists[lightSlot].Counts, RGBufferAccess::IndirectRead);
+                        builder.Read(voxelLists[lightSlot].Early);
+                        builder.Read(voxelLists[lightSlot].Near);
+                    }
+                }
             },
-            [this, draws, shadowedLights, atlasSize, slopeBias](RGPassContext& context)
+            [this, draws, shadowedLights, atlasSize, slopeBias, entryCount, voxels, voxelLists](RGPassContext& context)
             {
                 nri::CommandBuffer& cmd = context.Cmd();
                 cmd.setDepthTestEnable(true);
@@ -873,10 +968,14 @@ namespace Nox
                 for (uint32_t lightSlot = 0; lightSlot < shadowedLights; ++lightSlot)
                 {
                     const LocalShadowLight& entry = m_localShadowLights[lightSlot];
-                    MeshletDrawCursor cursor = beginMeshletDraws(context, draws[lightSlot]);
-                    cursor.taskFlags &= ~shaderio::MESHLET_COUNT_TRIANGLES;
-                    // Each face culls its own clusters (the task stage's frustum test against its uniforms).
-                    cursor.taskFlags |= shaderio::MESHLET_CULL_FRUSTUM;
+                    MeshletDrawCursor cursor{};
+                    if (entryCount > 0)
+                    {
+                        cursor = beginMeshletDraws(context, draws[lightSlot]);
+                        cursor.taskFlags &= ~shaderio::MESHLET_COUNT_TRIANGLES;
+                        // Each face culls its own clusters (the task stage's frustum test against its uniforms).
+                        cursor.taskFlags |= shaderio::MESHLET_CULL_FRUSTUM;
+                    }
                     for (uint32_t view = entry.FirstView; view < entry.FirstView + entry.ViewCount; ++view)
                     {
                         const glm::vec4 rect = m_localShadows.views[view].atlasRect * static_cast<float>(atlasSize);
@@ -885,6 +984,35 @@ namespace Nox
                         // The graph's flipped viewport (RGViewport::FlippedY) on the tile.
                         cmd.setViewportWithCount({ rect.x, rect.y + rect.w, rect.z, -rect.w }, 0.0f, 1.0f);
                         cmd.setScissorRect(static_cast<int32_t>(rect.x), static_cast<int32_t>(rect.y), static_cast<uint32_t>(rect.z), static_cast<uint32_t>(rect.w));
+                        if (voxels)
+                        {
+                            // The light's voxel bricks into this view's tile (no depth bias: the shader writes their depth); the near ones
+                            // with all faces and exact depth.
+                            cmd.setDepthBiasEnable(false);
+                            cmd.setCullMode(NRI_CULL_MODE_NONE);
+                            const glm::vec3 position(m_lightBufferObjects[entry.LightIndex].position);
+                            shaderio::PushConstantVoxelBricks push{};
+                            push.matrixReference = bufferReadRef(m_localShadowViewUniforms[frameIndex][view]);
+                            push.countsReference = context.BufferReadRef(voxelLists[lightSlot].Counts);
+                            push.shadow = 2;
+                            push.lightDirectionX = position.x;
+                            push.lightDirectionY = position.y;
+                            push.lightDirectionZ = position.z;
+                            const NriBuffer counts = context.Buffer(voxelLists[lightSlot].Counts);
+                            push.bricksReference = context.BufferReadRef(voxelLists[lightSlot].Near);
+                            push.list = 2;
+                            cmd.bindPipeline(NRI_PIPELINE_BIND_POINT_GRAPHICS, m_voxelShadowNearPipeline);
+                            cmd.pushData(&push, sizeof(push));
+                            nriCmdDrawMeshTasksIndirect(cmd.handle(), counts, sizeof(uint32_t) * 6u, 1, 3 * sizeof(uint32_t)); // nearGroups
+                            push.bricksReference = context.BufferReadRef(voxelLists[lightSlot].Early);
+                            push.list = 0;
+                            cmd.bindPipeline(NRI_PIPELINE_BIND_POINT_GRAPHICS, m_voxelShadowPipeline);
+                            cmd.pushData(&push, sizeof(push));
+                            nriCmdDrawMeshTasksIndirect(cmd.handle(), counts, 0, 1, 3 * sizeof(uint32_t)); // earlyGroups
+                            cmd.setDepthBiasEnable(slopeBias > 0.0f);
+                        }
+                        if (entryCount == 0)
+                            continue;
                         cursor.references.matrixReference = bufferReadRef(m_localShadowViewUniforms[frameIndex][view]);
                         drawMeshletBucket(cmd, cursor, RenderBucket::Opaque, m_shadowDepthPipeline, NRI_CULL_MODE_NONE, true, false);
                         drawMeshletBucket(cmd, cursor, RenderBucket::OpaqueDoubleSided, m_shadowDepthPipeline, NRI_CULL_MODE_NONE, true, false);

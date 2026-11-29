@@ -94,12 +94,14 @@ void cullMain(uint3 id : SV_DispatchThreadID, uniform PushConstantVoxelCull push
 
     const RWBufferRef<uint> counts = RWBufferRef<uint>(pushConstant.countsReference);
     // In the box or so close that the near plane can cut its faces away: all six faces, the ray from the camera, exact depth.
-    const float3 camera = voxel_from_render(world, ubo.cameraWorldPos.xyz);
+    // The eye: the camera's, or a local light's for its shadow views (useEye).
+    const float3 eyeRender = pushConstant.useEye != 0u ? float3(pushConstant.eyeX, pushConstant.eyeY, pushConstant.eyeZ) : ubo.cameraWorldPos.xyz;
+    const float3 camera = voxel_from_render(world, eyeRender);
     const float3 brickMin = voxel_from_render(world, boxMin);
     const float3 outside = max(max(brickMin - camera, camera - (brickMin + 8.0)), float3(0.0));
     // The near plane's farthest point from the camera (its corner, unprojected from reverse-Z depth 1), in voxels: anything closer may be cut.
     const float4 nearCorner = mul(ubo.invViewProj, float4(1.0, 1.0, 1.0, 1.0));
-    const float nearReach = length(nearCorner.xyz / nearCorner.w - ubo.cameraWorldPos.xyz) / world.voxelSize;
+    const float nearReach = length(nearCorner.xyz / nearCorner.w - eyeRender) / world.voxelSize;
     if (pushConstant.phase != 2u && length(outside) <= max(pushConstant.nearMargin, nearReach + 1.0)) // (a shadow view has no near bricks)
     {
         RWBufferRef<uint>(pushConstant.nearReference).Store(AtomicAdd(counts, VoxelCountNear, 1u), entry);
@@ -234,8 +236,11 @@ void brickMeshMain(
         vertices[v].entry = entry;
     }
 
-    // The faces towards the camera (three at most); a near brick all six (the camera may be inside it).
-    const float3 camera = voxel_from_render(world, ubo.cameraWorldPos.xyz);
+    // The faces towards the camera (three at most) -- a local light's shadow view: towards the light; a near brick all six (the eye may be
+    // inside it).
+    const float3 eyeRender = pushConstant.shadow == 2u ? float3(pushConstant.lightDirectionX, pushConstant.lightDirectionY, pushConstant.lightDirectionZ)
+                                                       : ubo.cameraWorldPos.xyz;
+    const float3 camera = voxel_from_render(world, eyeRender);
     for (uint t = gtid.x; t < bricks * 12u; t += 32u)
     {
         const uint brick = t / 12u;
@@ -246,7 +251,7 @@ void brickMeshMain(
         const bool positive = (face & 1u) == 0u;
         // A shadow view: the faces turned towards the sun (an orthographic view has no camera position).
         const float towardsSun = -(axis == 0u ? pushConstant.lightDirectionX : (axis == 1u ? pushConstant.lightDirectionY : pushConstant.lightDirectionZ));
-        const bool facing = pushConstant.shadow != 0u ? (positive ? towardsSun > 0.0 : towardsSun < 0.0)
+        const bool facing = pushConstant.shadow == 1u ? (positive ? towardsSun > 0.0 : towardsSun < 0.0)
                                                        : (positive ? camera[axis] > brickMin[axis] + 8.0 : camera[axis] < brickMin[axis]);
         triangles[t] = uint3(VoxelBoxTriangles[local * 3u], VoxelBoxTriangles[local * 3u + 1u], VoxelBoxTriangles[local * 3u + 2u]) + brick * 8u;
         primitives[t].cull = !(facing || pushConstant.list == 2u);
@@ -315,31 +320,62 @@ VoxelNearOutput brickNearFragMain(VoxelBrickVertex input, uniform PushConstantVo
     return output;
 }
 
-// A sun shadow cascade (VX3; Renderer::addSunDepthPasses): the walk along the light from where it enters the box, the first solid voxel's
-// depth. Conservative as brickFragMain (reverse-Z, the voxel lies behind the face towards the sun); a ray through empty voxels is
-// discarded (light passes).
-[shader("fragment")]
-void brickShadowFragMain(VoxelBrickVertex input, uniform PushConstantVoxelBricks pushConstant, out float depthOut : SV_DepthLessEqual)
+// The first solid voxel's depth in a shadow view: along the sun (shadow 1, orthographic) or from a local light's position (shadow 2,
+// perspective); false: the ray passes the brick (light goes through).
+bool voxel_brick_shadow_depth(VoxelBrickVertex input, PushConstantVoxelBricks pushConstant, out float depth)
 {
+    depth = 0.0;
     const UniformBufferObject ubo = loadUbo(pushConstant.matrixReference);
     const GpuVoxelWorld world = voxel_world(ubo);
-    const float3 d = float3(pushConstant.lightDirectionX, pushConstant.lightDirectionY, pushConstant.lightDirectionZ); // voxel units = render
-    const float3 o = voxel_from_render(world, input.renderPos) - d * 16.0; // (behind the face: the slab test finds the entry)
+    const float3 light = float3(pushConstant.lightDirectionX, pushConstant.lightDirectionY, pushConstant.lightDirectionZ);
+    float3 o, d;
+    if (pushConstant.shadow == 1u)
+    {
+        d = light; // voxel units = render units in direction
+        o = voxel_from_render(world, input.renderPos) - d * 16.0; // (behind the face: the slab test finds the entry)
+    }
+    else
+    {
+        o = voxel_from_render(world, light);
+        d = (input.renderPos - light) / world.voxelSize;
+    }
     const uint slot = input.entry >> 9u;
     const uint brick = input.entry & 511u;
     const uint entry = voxel_brick_entry(world, slot, brick);
     if (entry == 0u)
-        discard;
+        return false;
     const int3 base = voxel_surface_brick_base(world, input.entry);
     const float3 invD = voxel_inverse_direction(d);
     const VoxelBoxSpan span = voxel_intersect_box(o, invD, float3(base), float3(base + 8));
     if (span.enter > span.exit || span.exit < 0.0)
-        discard;
+        return false;
     const VoxelHit hit = voxel_walk_brick(world, entry, base, o, d, invD, max(span.enter, 0.0), span.enter < 0.0 ? -1 : span.axis, span.exit);
     if (!hit.found)
-        discard;
+        return false;
     const float4 clip = mul(mul(ubo.proj, ubo.view), float4(voxel_to_render(world, o + d * hit.t), 1.0));
-    depthOut = min(clip.z / clip.w, input.pos.z);
+    depth = clip.w > 1e-6 ? clip.z / clip.w : 1.0;
+    return true;
+}
+
+// A shadow view (VX3; Renderer::addSunDepthPasses, addLocalShadowPasses): conservative as brickFragMain (reverse-Z, the voxel lies behind
+// the face towards the light).
+[shader("fragment")]
+void brickShadowFragMain(VoxelBrickVertex input, uniform PushConstantVoxelBricks pushConstant, out float depthOut : SV_DepthLessEqual)
+{
+    float depth;
+    if (!voxel_brick_shadow_depth(input, pushConstant, depth))
+        discard;
+    depthOut = min(depth, input.pos.z);
+}
+
+// A local light's near bricks (the light in them or close: all six faces, drawn from the far side too): exact depth.
+[shader("fragment")]
+void brickShadowNearFragMain(VoxelBrickVertex input, uniform PushConstantVoxelBricks pushConstant, out float depthOut : SV_Depth)
+{
+    float depth;
+    if (!voxel_brick_shadow_depth(input, pushConstant, depth))
+        discard;
+    depthOut = saturate(depth);
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------------

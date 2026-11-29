@@ -1951,7 +1951,8 @@ namespace Nox
         nri::Pipeline m_voxelCullPipeline, m_voxelCullLatePipeline, m_voxelArgsPipeline;
         nri::Pipeline m_voxelBrickPipeline, m_voxelBrickNearPipeline;
         nri::Pipeline m_voxelRaysPipeline, m_voxelCompositePipeline;
-        nri::Pipeline m_voxelShadowPipeline; // the brick boxes into a sun shadow cascade (depth only, VX3)
+        nri::Pipeline m_voxelShadowPipeline;     // the brick boxes into a shadow view (depth only, VX3)
+        nri::Pipeline m_voxelShadowNearPipeline; // a local light's bricks around it (all faces, exact depth)
         // The voxel world casts into the sun's shadow maps this frame (brick boxes; Chunk Meshes cast as meshes).
         bool voxelShadowsActive() const;
         // Which voxel world and how much of it a sun map would hold now (0: none): a cached map drawn with another value is stale.
