@@ -382,6 +382,8 @@ namespace Nox
         // occlusion, no near bricks), drawn after the meshes into the same map.
         RGBuffer voxelCounts, voxelBricks;
         const bool voxels = voxelShadowsActive();
+        // The map's texel in world units (an orthographic view: its half size is 1 / the length of the projection's first row).
+        const float voxelTexel = 2.0f / (glm::length(glm::vec3(viewProj[0][0], viewProj[1][0], viewProj[2][0])) * static_cast<float>(resolution));
         const uint32_t surface = m_voxels.ResidentSurface;
         if (voxels)
         {
@@ -441,7 +443,7 @@ namespace Nox
                     builder.Read(voxelBricks);
                 }
             },
-            [this, draws, uniformBuffer, slopeBias, slopeBiasClamp, entryCount, voxels, voxelCounts, voxelBricks, lightForward](RGPassContext& context)
+            [this, draws, uniformBuffer, slopeBias, slopeBiasClamp, entryCount, voxels, voxelCounts, voxelBricks, lightForward, voxelTexel](RGPassContext& context)
             {
                 nri::CommandBuffer& cmd = context.Cmd();
                 cmd.setDepthTestEnable(true);
@@ -462,6 +464,8 @@ namespace Nox
                     push.lightDirectionX = lightForward.x;
                     push.lightDirectionY = lightForward.y;
                     push.lightDirectionZ = lightForward.z;
+                    push.shadowTexel = voxelTexel;
+                    push.shadowSlopeBias = slopeBias;
                     cmd.bindPipeline(NRI_PIPELINE_BIND_POINT_GRAPHICS, m_voxelShadowPipeline);
                     cmd.pushData(&push, sizeof(push));
                     nriCmdDrawMeshTasksIndirect(cmd.handle(), context.Buffer(voxelCounts), 0, 1, 3 * sizeof(uint32_t));
@@ -998,6 +1002,8 @@ namespace Nox
                             push.lightDirectionX = position.x;
                             push.lightDirectionY = position.y;
                             push.lightDirectionZ = position.z;
+                            push.shadowTexel = m_localShadows.views[view].texelPerDepth;
+                            push.shadowSlopeBias = slopeBias;
                             const NriBuffer counts = context.Buffer(voxelLists[lightSlot].Counts);
                             push.bricksReference = context.BufferReadRef(voxelLists[lightSlot].Near);
                             push.list = 2;
