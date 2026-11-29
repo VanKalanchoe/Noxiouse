@@ -75,6 +75,14 @@ namespace Nox
         m_voxelBrickPipeline = graphics("brickTaskMain", "brickMeshMain", "brickFragMain");
         m_voxelBrickNearPipeline = graphics("brickTaskMain", "brickMeshMain", "brickNearFragMain");
         m_voxelCompositePipeline = graphics("compositeTaskMain", "compositeMeshMain", "compositeFragMain");
+        {
+            nri::PipelineDesc desc{}; // depth only, as the meshes' shadow pipelines
+            desc.forceCompile = forceCompile;
+            desc.shaders.push_back({ .stage = NRI_SHADER_STAGE_TASK, .entryPoint = "brickTaskMain", .sourcePath = "assets/shaders/Voxel.slang" });
+            desc.shaders.push_back({ .stage = NRI_SHADER_STAGE_MESH, .entryPoint = "brickMeshMain", .sourcePath = "assets/shaders/Voxel.slang" });
+            desc.shaders.push_back({ .stage = NRI_SHADER_STAGE_FRAGMENT, .entryPoint = "brickShadowFragMain", .sourcePath = "assets/shaders/Voxel.slang" });
+            m_voxelShadowPipeline = m_device.createPipeline(desc, m_shaderCompiler.handle());
+        }
         m_voxelPipelinesCreated = true;
     }
 
@@ -427,6 +435,12 @@ namespace Nox
         stats.DrawnBricks = m_voxelVisibility == VoxelVisibility::BrickBoxes ? m_voxelCounts.earlyCount + m_voxelCounts.lateCount + m_voxelCounts.nearCount : 0;
         stats.NearBricks = m_voxelVisibility == VoxelVisibility::BrickBoxes ? m_voxelCounts.nearCount : 0;
         return stats;
+    }
+
+    bool Renderer::voxelShadowsActive() const
+    {
+        return m_voxels.World && m_voxels.ResidentSurface > 0 && m_voxelVisibility != VoxelVisibility::ChunkMeshes && m_voxelShadowPipeline &&
+               m_voxelCullPipeline && m_voxelArgsPipeline && uniformData.voxelWorldReference != 0;
     }
 
     // --- (a) Brick boxes ---

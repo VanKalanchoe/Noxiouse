@@ -353,6 +353,13 @@ the job system with streaming.
 
 ## 6. Raster preset coverage (VX3)
 
+**Built (VX3 part 1, 2026-11-29; compiles, shaders checked for SPIR-V and DXIL, not yet run on a GPU): the sun's shadow.** Each sun cascade
+culls the surface bricks (`Voxel.slang` `cullMain`, phase 2: the cascade's side planes, no occlusion, no near bricks), draws their sun-facing
+faces into its map after the meshes and walks each brick along the light (`brickShadowFragMain`, `SV_DepthLessEqual`). The cascade cache
+redraws when the voxel world changes or grows. While Brick Boxes / Compute Rays draw a world the sun uses the shadow maps even if set to Ray
+Traced (those voxels reach the ray tracing structures in VX7); shadow maps run in a voxel-only scene too. Next: local lights' shadow atlas,
+probe captures, extra views, picking / outline, sky visibility.
+
 The voxel draw (box list + DDA, depth only) in every pass that draws geometry itself: sun shadow cascades (cascade caching invalidated
 by edits inside a cascade's bounds), the local-light shadow atlas, the irradiance volume and reflection probe captures, extra views
 (ortho, previews), editor picking and the selection outline. Screen-space passes, deferred lighting, TAA / DLSS / NRD, fog, outlines
