@@ -360,7 +360,11 @@ redraws when the voxel world changes or grows. While Brick Boxes / Compute Rays 
 Traced (those voxels reach the ray tracing structures in VX7); shadow maps run in a voxel-only scene too. User-tested on Vulkan and D3D12
 (2026-11-29). **Part 1b, local lights' shadow atlas (built 2026-11-29, not yet run):** per shadowed light a voxel cull from its position
 (`cullMain` with `useEye`, near list), the light's bricks drawn into each of its view tiles (shadow mode 2; near bricks all faces, exact
-depth); local lights take shadow maps while such a world is drawn. Next: probe captures, extra views, picking / outline, sky visibility.
+depth); local lights take shadow maps while such a world is drawn. The user's run: rect and spot light shadows flickered with Brick Boxes /
+Compute Rays (not Chunk Meshes) -- the rasterizer's slope-scaled depth bias does not reach depth a shader writes, so a lit voxel face
+sat at its own shadow depth and the lookup's per-frame filter noise flipped it. Fixed: the voxel shadow shader moves its depth away from
+the light by Slope Bias x texel x tan(angle), at most 4 texels (the meshes' bias, applied by hand; sun and local views). Next: probe
+captures, extra views, picking / outline, sky visibility.
 
 The voxel draw (box list + DDA, depth only) in every pass that draws geometry itself: sun shadow cascades (cascade caching invalidated
 by edits inside a cascade's bounds), the local-light shadow atlas, the irradiance volume and reflection probe captures, extra views

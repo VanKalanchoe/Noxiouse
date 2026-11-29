@@ -352,7 +352,19 @@ bool voxel_brick_shadow_depth(VoxelBrickVertex input, PushConstantVoxelBricks pu
     const VoxelHit hit = voxel_walk_brick(world, entry, base, o, d, invD, max(span.enter, 0.0), span.enter < 0.0 ? -1 : span.axis, span.exit);
     if (!hit.found)
         return false;
-    const float4 clip = mul(mul(ubo.proj, ubo.view), float4(voxel_to_render(world, o + d * hit.t), 1.0));
+    // The slope-scaled bias (shaderIO.h PushConstantVoxelBricks::shadowSlopeBias): without it a lit face's stored depth is its own, and the
+    // lookup's noisy filter flips between lit and shadowed from frame to frame (the user saw it flicker; meshes get the rasterizer's bias).
+    float3 hitPoint = o + d * hit.t;
+    if (hit.face >= 0 && pushConstant.shadowSlopeBias > 0.0)
+    {
+        const float3 ray = normalize(d);
+        const float cosAngle = max(abs(dot(voxel_face_normal(uint(hit.face)), ray)), 0.05);
+        const float tanAngle = sqrt(max(1.0 - cosAngle * cosAngle, 0.0)) / cosAngle;
+        const float texel = pushConstant.shadow == 1u ? pushConstant.shadowTexel
+                                                      : pushConstant.shadowTexel * length(voxel_to_render(world, hitPoint) - light);
+        hitPoint += ray * (texel * min(pushConstant.shadowSlopeBias * tanAngle, 4.0) / world.voxelSize);
+    }
+    const float4 clip = mul(mul(ubo.proj, ubo.view), float4(voxel_to_render(world, hitPoint), 1.0));
     depth = clip.w > 1e-6 ? clip.z / clip.w : 1.0;
     return true;
 }

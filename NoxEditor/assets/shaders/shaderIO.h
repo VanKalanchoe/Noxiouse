@@ -1082,7 +1082,14 @@ struct PushConstantVoxelBricks
     float lightDirectionX;       // shadow 1: from the sun into the scene (render space, unit length); shadow 2: the light's position
     float lightDirectionY;
     float lightDirectionZ;
+    // The slope-scaled depth bias meshes get from the rasterizer (it does not reach depth a shader writes): the stored depth moves away
+    // from the light by slopeBias x texel x tan(angle to the face), at most 4 texels. shadowTexel: shadow 1 the cascade's texel (world
+    // units), shadow 2 the view's texel per unit of depth (GpuShadowView::texelPerDepth).
+    float shadowTexel;
+    float shadowSlopeBias;
     float padding0;
+    float padding1;
+    float padding2;
 };
 
 // Candidate (b): one ray per pixel through the chunk grid (Voxel.slang raysMain), then a full-screen pass writes the hits into the
