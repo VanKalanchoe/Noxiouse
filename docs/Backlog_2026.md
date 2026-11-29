@@ -355,6 +355,9 @@ Built items many of which the user has not tested yet (marked "untested"); the p
   triangles); 1 m -- 4.087 / 4.120 / 13.612 ms (4.95 M triangles). The chunk meshes' listed passes explain ~0.6 ms of their extra
   6.8 ms: the rest is in passes the others do not run (shadows, ray tracing as meshes). The report now has a "Passes whose time differs"
   table (every GPU pass, all three candidates side by side) so the next run shows where.
+  The table (2026-11-29): the extra time is RT Reflections + NRD (instead of SSR: a scene without meshes has no TLAS), the Raster Probe
+  Volume's captures and heavier lighting -- features the meshes switch on, not their drawing. Drawing alone: Chunk Meshes ~0.75 ms
+  (10 cm) / ~0.95 ms (1 m) against Brick Boxes 0.39 / 0.58 ms. All three kept switchable (plan §5).
 
 - 2026-11-26 (user-tested 2026-11-27): **VX0 MagicaVoxel `.vox` models** (`Voxel_Plan_2026-11.md` §4): the Content Browser imports
   `.vox` with the **Import Voxel Model** window (Voxel Size, Pivot, Merge Faces, Combine Models) into static meshes with exact palette

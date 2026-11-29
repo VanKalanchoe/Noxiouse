@@ -300,6 +300,16 @@ The voxel data, rendering and physics do not change: a client brick is the publi
   every pass whose time differs between the candidates; the next run tells where it goes before anything is changed. Also to look at
   then: 4.95 M triangles at 1 m -- the region's chunks reach 64 m down with the caves inside, and each edge split adds triangles (a
   split quad becomes a centre fan of as many triangles as its boundary points).
+- **Second three-way measurement with the differences table (2026-11-29, Vulkan, camera ~46 m up):** the chunk meshes' extra GPU time
+  is mostly the renderer's other features switching on because the scene now has meshes: RT Reflections + NRD Reflections instead of
+  SSR (2.6 + 0.8 ms at 10 cm, 2.7 + 1.9 ms at 1 m -- a scene without meshes has no TLAS, so the hybrid renderer fell back to SSR), the
+  Raster Probe Volume's captures (irradiance probe capture, culling, sun shadow: ~1.7 ms at 10 cm, ~5.9 ms at 1 m) and heavier deferred
+  lighting / SSGI. The other two candidates get none of that yet (VX3 / VX7), so those passes are not the chunk meshes' drawing cost.
+  Drawing alone (Visibility + Instance Culling + G-Buffer and Hi-Z over the brick boxes' own): **10 cm -- Brick Boxes 0.39 ms, Compute
+  Rays 0.45 ms, Chunk Meshes ~0.75 ms; 1 m -- 0.58 / 0.74 / ~0.95 ms** (1.47 M and 4.95 M triangles; 3.2 triangles a quad at 1 m from
+  the T-junction fans). Brick Boxes stay the cheapest way to find the voxels' pixels at both sizes; Chunk Meshes cost about twice that
+  but bring shadows, ray tracing and probes now. All three stay switchable, Brick Boxes the default; the choice for the block preset
+  waits for VX3 (the DDA candidates in shadows and probes, then like for like) and VX6 worlds.
 - **Measure All** compares the three candidates by the GPU frame (the chunk meshes run in the mesh passes).
 - **Tests:** NoxToolsTest "voxel binary greedy meshing": the quads of 464 parts, cut back into voxel faces, equal the plain answer (none
   missing, extra, doubled, wrong material, or facing in); 3.8x fewer quads than faces on 10 cm terrain with loose voxels; and the whole
