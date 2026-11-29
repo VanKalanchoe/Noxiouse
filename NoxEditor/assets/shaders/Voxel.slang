@@ -100,7 +100,7 @@ void cullMain(uint3 id : SV_DispatchThreadID, uniform PushConstantVoxelCull push
     // The near plane's farthest point from the camera (its corner, unprojected from reverse-Z depth 1), in voxels: anything closer may be cut.
     const float4 nearCorner = mul(ubo.invViewProj, float4(1.0, 1.0, 1.0, 1.0));
     const float nearReach = length(nearCorner.xyz / nearCorner.w - ubo.cameraWorldPos.xyz) / world.voxelSize;
-    if (length(outside) <= max(pushConstant.nearMargin, nearReach + 1.0))
+    if (pushConstant.phase != 2u && length(outside) <= max(pushConstant.nearMargin, nearReach + 1.0)) // (a shadow view has no near bricks)
     {
         RWBufferRef<uint>(pushConstant.nearReference).Store(AtomicAdd(counts, VoxelCountNear, 1u), entry);
         return;
@@ -140,7 +140,7 @@ void cullLateMain(uint3 id : SV_DispatchThreadID, uniform PushConstantVoxelCull 
 void argsMain(uniform PushConstantVoxelCull pushConstant)
 {
     const RWBufferRef<uint> counts = RWBufferRef<uint>(pushConstant.countsReference);
-    if (pushConstant.phase == 0u)
+    if (pushConstant.phase != 1u) // (phase 1 and a shadow view's culling)
     {
         counts.Store(0, (counts[VoxelCountEarly] + VOXEL_BRICKS_PER_TASK - 1u) / VOXEL_BRICKS_PER_TASK);
         counts.Store(1, 1u);
@@ -244,7 +244,10 @@ void brickMeshMain(
         const float3 brickMin = float3(voxel_surface_brick_base(world, list[first + brick]));
         const uint axis = face / 2u;
         const bool positive = (face & 1u) == 0u;
-        const bool facing = positive ? camera[axis] > brickMin[axis] + 8.0 : camera[axis] < brickMin[axis];
+        // A shadow view: the faces turned towards the sun (an orthographic view has no camera position).
+        const float towardsSun = -(axis == 0u ? pushConstant.lightDirectionX : (axis == 1u ? pushConstant.lightDirectionY : pushConstant.lightDirectionZ));
+        const bool facing = pushConstant.shadow != 0u ? (positive ? towardsSun > 0.0 : towardsSun < 0.0)
+                                                       : (positive ? camera[axis] > brickMin[axis] + 8.0 : camera[axis] < brickMin[axis]);
         triangles[t] = uint3(VoxelBoxTriangles[local * 3u], VoxelBoxTriangles[local * 3u + 1u], VoxelBoxTriangles[local * 3u + 2u]) + brick * 8u;
         primitives[t].cull = !(facing || pushConstant.list == 2u);
     }
@@ -310,6 +313,33 @@ VoxelNearOutput brickNearFragMain(VoxelBrickVertex input, uniform PushConstantVo
     if (!voxel_brick_pixel(input, pushConstant, output.visibility, output.depth))
         discard;
     return output;
+}
+
+// A sun shadow cascade (VX3; Renderer::addSunDepthPasses): the walk along the light from where it enters the box, the first solid voxel's
+// depth. Conservative as brickFragMain (reverse-Z, the voxel lies behind the face towards the sun); a ray through empty voxels is
+// discarded (light passes).
+[shader("fragment")]
+void brickShadowFragMain(VoxelBrickVertex input, uniform PushConstantVoxelBricks pushConstant, out float depthOut : SV_DepthLessEqual)
+{
+    const UniformBufferObject ubo = loadUbo(pushConstant.matrixReference);
+    const GpuVoxelWorld world = voxel_world(ubo);
+    const float3 d = float3(pushConstant.lightDirectionX, pushConstant.lightDirectionY, pushConstant.lightDirectionZ); // voxel units = render
+    const float3 o = voxel_from_render(world, input.renderPos) - d * 16.0; // (behind the face: the slab test finds the entry)
+    const uint slot = input.entry >> 9u;
+    const uint brick = input.entry & 511u;
+    const uint entry = voxel_brick_entry(world, slot, brick);
+    if (entry == 0u)
+        discard;
+    const int3 base = voxel_surface_brick_base(world, input.entry);
+    const float3 invD = voxel_inverse_direction(d);
+    const VoxelBoxSpan span = voxel_intersect_box(o, invD, float3(base), float3(base + 8));
+    if (span.enter > span.exit || span.exit < 0.0)
+        discard;
+    const VoxelHit hit = voxel_walk_brick(world, entry, base, o, d, invD, max(span.enter, 0.0), span.enter < 0.0 ? -1 : span.axis, span.exit);
+    if (!hit.found)
+        discard;
+    const float4 clip = mul(mul(ubo.proj, ubo.view), float4(voxel_to_render(world, o + d * hit.t), 1.0));
+    depthOut = min(clip.z / clip.w, input.pos.z);
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------------

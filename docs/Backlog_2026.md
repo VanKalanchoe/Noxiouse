@@ -358,6 +358,10 @@ Built items many of which the user has not tested yet (marked "untested"); the p
   The table (2026-11-29): the extra time is RT Reflections + NRD (instead of SSR: a scene without meshes has no TLAS), the Raster Probe
   Volume's captures and heavier lighting -- features the meshes switch on, not their drawing. Drawing alone: Chunk Meshes ~0.75 ms
   (10 cm) / ~0.95 ms (1 m) against Brick Boxes 0.39 / 0.58 ms. All three kept switchable (plan §5).
+- 2026-11-29 (not yet run on a GPU): **VX3 part 1, voxel sun shadows** -- per cascade a voxel cull (cullMain phase 2) and the brick boxes'
+  sun-facing faces drawn depth-only with a walk along the light (`brickShadowFragMain`); cascade cache invalidated by voxel world
+  changes; the sun uses shadow maps while Brick Boxes / Compute Rays draw a world (RT cannot see them before VX7); shadow maps also in a
+  voxel-only scene. Next: local lights, probes, extra views, outline, sky visibility.
 
 - 2026-11-26 (user-tested 2026-11-27): **VX0 MagicaVoxel `.vox` models** (`Voxel_Plan_2026-11.md` §4): the Content Browser imports
   `.vox` with the **Import Voxel Model** window (Voxel Size, Pivot, Merge Faces, Combine Models) into static meshes with exact palette

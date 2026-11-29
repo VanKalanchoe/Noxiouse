@@ -32,6 +32,8 @@ namespace Nox
         constexpr const char* kCullNames[shaderio::MaxShadowCascades] = { "Sun Shadow Cascade 0 Culling", "Sun Shadow Cascade 1 Culling", "Sun Shadow Cascade 2 Culling", "Sun Shadow Cascade 3 Culling" };
         constexpr const char* kDepthNames[shaderio::MaxShadowCascades] = { "Sun Shadow Cascade 0", "Sun Shadow Cascade 1", "Sun Shadow Cascade 2", "Sun Shadow Cascade 3" };
         constexpr const char* kMapNames[shaderio::MaxShadowCascades] = { "Sun Shadow Map 0", "Sun Shadow Map 1", "Sun Shadow Map 2", "Sun Shadow Map 3" };
+        constexpr const char* kVoxelCullNames[shaderio::MaxShadowCascades] = { "Sun Shadow Cascade 0 Voxel Culling", "Sun Shadow Cascade 1 Voxel Culling",
+                                                                             "Sun Shadow Cascade 2 Voxel Culling", "Sun Shadow Cascade 3 Voxel Culling" };
 
         // Reverse-Z orthographic projection of the light's view box: x / y within +-halfSize, view z (towards the scene) from 0 (depth 1)
         // to depthRange (depth 0) -- EditorCamera's orthographic projection.
@@ -72,8 +74,11 @@ namespace Nox
         const bool cullingReady = std::all_of(m_instanceCullingPipelines.begin(), m_instanceCullingPipelines.end(), [](const auto& pipeline) { return static_cast<bool>(pipeline); });
         m_shadowCascadesDrawn = 0;
         // (Set to Ray Traced without ray traced shadows running: shadow maps all the same -- getSunShadowMapsActive.)
-        if (!getSunShadowMapsActive() || pathTracing || m_shadowMaskLightIndex == ~0u ||
-            m_shadowMaskLightIndex >= m_lightBufferObjects.size() || entryCount == 0 || !cullingReady ||
+        // A voxel world drawn by Brick Boxes / Compute Rays is not in the ray tracing structures yet (VX7): while one is on screen the sun
+        // takes the shadow maps, which hold it (the RT shadow pass leaves the mask to them: RTPasses.cpp, m_frame.shadowMapsAdded).
+        const bool voxelsNeedMaps = m_shadowsEnabled && voxelShadowsActive();
+        if (!(getSunShadowMapsActive() || voxelsNeedMaps) || pathTracing || m_shadowMaskLightIndex == ~0u ||
+            m_shadowMaskLightIndex >= m_lightBufferObjects.size() || (entryCount == 0 && !voxelShadowsActive()) || !cullingReady ||
             !m_shadowDepthPipeline || !m_shadowDepthMaskPipeline || !m_shadowMapResolvePipeline)
         {
             // Changes go untracked meanwhile: the maps are drawn again when the cascades come back.
@@ -217,7 +222,12 @@ namespace Nox
         // draws them all again, as does a new render origin (the cached views are in the old render space).
         const uint64_t frame = ++m_sunCascadeFrame;
         const uint64_t settings = (static_cast<uint64_t>(resolution) << 32) | std::bit_cast<uint32_t>(slopeBias);
-        const bool invalidateAll = std::exchange(m_sunCascadeSettings, settings) != settings || m_frameOriginMoved || m_frameBoundsLost;
+        // The voxel world the maps hold (VX3): another world, more of it uploaded, or switched on / off draws them all again.
+        const uint64_t voxelRevision = voxelShadowsActive()
+            ? (reinterpret_cast<uintptr_t>(m_voxels.World.get()) * 0x9E3779B97F4A7C15ull) ^ (static_cast<uint64_t>(m_voxels.ResidentChunks) << 1) ^ 1ull
+            : 0ull;
+        const bool voxelsChanged = std::exchange(m_sunCascadeVoxelRevision, voxelRevision) != voxelRevision;
+        const bool invalidateAll = std::exchange(m_sunCascadeSettings, settings) != settings || m_frameOriginMoved || m_frameBoundsLost || voxelsChanged;
         const GeometryStreamer::Stats& streaming = m_geometryStreamer.GetStats();
         const uint64_t pageEvents = streaming.PageLoads + streaming.PageEvictions;
         const bool geometryChanged = std::exchange(m_sunCascadePageEvents, pageEvents) != pageEvents;
@@ -294,7 +304,7 @@ namespace Nox
         for (uint32_t cascade = 0; cascade < count; ++cascade)
         {
             if (draw[cascade])
-                addSunDepthPasses(kCullNames[cascade], kDepthNames[cascade], maps[cascade], resolution, cascades.viewProj[cascade],
+                addSunDepthPasses(kCullNames[cascade], kDepthNames[cascade], kVoxelCullNames[cascade], maps[cascade], resolution, cascades.viewProj[cascade],
                                   &m_shadowCascadeUniforms[frameIndex][cascade], &m_shadowCascadeCullViews[frameIndex][cascade],
                                   slopeBiasClamp[cascade]);
         }
@@ -334,8 +344,8 @@ namespace Nox
             });
     }
 
-    void Renderer::addSunDepthPasses(const char* cullName, const char* depthName, RGTexture map, uint32_t resolution, const glm::mat4& viewProj,
-                                     nri::Buffer* uniformBuffer, nri::Buffer* cullViewBuffer, float slopeBiasClamp)
+    void Renderer::addSunDepthPasses(const char* cullName, const char* depthName, const char* voxelCullName, RGTexture map, uint32_t resolution,
+                                     const glm::mat4& viewProj, nri::Buffer* uniformBuffer, nri::Buffer* cullViewBuffer, float slopeBiasClamp)
     {
         FrameGraphResources& resources = m_renderGraph.GetBlackboard().Get<FrameGraphResources>();
         const uint32_t entryCount = static_cast<uint32_t>(m_drawList.size());
@@ -356,14 +366,66 @@ namespace Nox
         memcpy(cullViewBuffer->map(0, sizeof(cull)), &cull, sizeof(cull));
         cullViewBuffer->unmap();
 
+        // The meshes (a scene of voxels only has none).
         ViewDrawResources draws;
-        draws.VisibleInstances = m_renderGraph.CreateBuffer("Sun Shadow Visible Instances", { sizeof(uint32_t) * entryCount, NRI_BUFFER_USAGE_STORAGE });
-        draws.Commands = m_renderGraph.CreateBuffer("Sun Shadow Draw Commands", { sizeof(shaderio::MeshTasksIndirectCommand) * entryCount, NRI_BUFFER_USAGE_INDIRECT });
-        draws.Counts = m_renderGraph.CreateBuffer("Sun Shadow Draw Counts", { sizeof(shaderio::CullCounts), NRI_BUFFER_USAGE_INDIRECT });
-        draws.LateInstances = m_renderGraph.CreateBuffer("Sun Shadow Late Instances", { sizeof(uint32_t) * entryCount, NRI_BUFFER_USAGE_STORAGE });
-        const RGBuffer flags = m_renderGraph.CreateBuffer("Sun Shadow Cull Flags", { sizeof(uint32_t) * entryCount, NRI_BUFFER_USAGE_STORAGE });
-        const RGBuffer blocks = m_renderGraph.CreateBuffer("Sun Shadow Cull Blocks", { sizeof(shaderio::CullBlock) * blockCount, NRI_BUFFER_USAGE_STORAGE });
-        addCullingDispatchPass(cullName, draws, flags, blocks, entryCount, RGTexture{}, uniformBuffer, cullViewBuffer);
+        if (entryCount > 0)
+        {
+            draws.VisibleInstances = m_renderGraph.CreateBuffer("Sun Shadow Visible Instances", { sizeof(uint32_t) * entryCount, NRI_BUFFER_USAGE_STORAGE });
+            draws.Commands = m_renderGraph.CreateBuffer("Sun Shadow Draw Commands", { sizeof(shaderio::MeshTasksIndirectCommand) * entryCount, NRI_BUFFER_USAGE_INDIRECT });
+            draws.Counts = m_renderGraph.CreateBuffer("Sun Shadow Draw Counts", { sizeof(shaderio::CullCounts), NRI_BUFFER_USAGE_INDIRECT });
+            draws.LateInstances = m_renderGraph.CreateBuffer("Sun Shadow Late Instances", { sizeof(uint32_t) * entryCount, NRI_BUFFER_USAGE_STORAGE });
+            const RGBuffer flags = m_renderGraph.CreateBuffer("Sun Shadow Cull Flags", { sizeof(uint32_t) * entryCount, NRI_BUFFER_USAGE_STORAGE });
+            const RGBuffer blocks = m_renderGraph.CreateBuffer("Sun Shadow Cull Blocks", { sizeof(shaderio::CullBlock) * blockCount, NRI_BUFFER_USAGE_STORAGE });
+            addCullingDispatchPass(cullName, draws, flags, blocks, entryCount, RGTexture{}, uniformBuffer, cullViewBuffer);
+        }
+
+        // The voxel world's surface bricks in this cascade (VX3; Voxel.slang cullMain in its shadow phase: the cascade's side planes, no
+        // occlusion, no near bricks), drawn after the meshes into the same map.
+        RGBuffer voxelCounts, voxelBricks;
+        const bool voxels = voxelShadowsActive();
+        const uint32_t surface = m_voxels.ResidentSurface;
+        const glm::vec3 lightForward = -glm::vec3(m_shadowCascades.lightDirection);
+        if (voxels)
+        {
+            voxelCounts = m_renderGraph.CreateBuffer("Sun Shadow Voxel Counts", { sizeof(shaderio::VoxelCullCounts), NRI_BUFFER_USAGE_INDIRECT });
+            voxelBricks = m_renderGraph.CreateBuffer("Sun Shadow Voxel Bricks", { sizeof(uint32_t) * surface, NRI_BUFFER_USAGE_STORAGE });
+            const RGBuffer unused = m_renderGraph.CreateBuffer("Sun Shadow Voxel Unused", { sizeof(uint32_t) * surface, NRI_BUFFER_USAGE_STORAGE });
+            m_renderGraph.AddPass("Sun Shadow Voxel Clear", RGPassFlags::None,
+                [&](RGBuilder& builder) { builder.Write(voxelCounts, RGBufferAccess::CopyDestination); },
+                [voxelCounts](RGPassContext& context)
+                {
+                    nriCmdFillBuffer(context.Cmd().handle(), context.Buffer(voxelCounts), 0, sizeof(shaderio::VoxelCullCounts), 0);
+                });
+            m_renderGraph.AddPass(voxelCullName, RGPassFlags::None,
+                [&](RGBuilder& builder)
+                {
+                    builder.Write(voxelCounts);
+                    builder.Write(voxelBricks);
+                    builder.Write(unused);
+                },
+                [this, voxelCounts, voxelBricks, unused, surface, uniformBuffer, cullViewBuffer](RGPassContext& context)
+                {
+                    nri::CommandBuffer& cmd = context.Cmd();
+                    shaderio::PushConstantVoxelCull push{};
+                    push.matrixReference = bufferReadRef(*uniformBuffer);
+                    push.viewReference = bufferReadRef(*cullViewBuffer);
+                    push.countsReference = context.BufferWriteRef(voxelCounts);
+                    push.earlyReference = context.BufferWriteRef(voxelBricks);
+                    push.lateReference = context.BufferWriteRef(unused);
+                    push.nearReference = context.BufferWriteRef(unused);
+                    push.hiZTextureIndex = 0xFFFFFFFF; // (no occlusion in a shadow view)
+                    push.phase = 2;
+                    cmd.bindPipeline(NRI_PIPELINE_BIND_POINT_COMPUTE, m_voxelCullPipeline);
+                    cmd.pushData(&push, sizeof(push));
+                    cmd.dispatch((surface + 63) / 64, 1, 1);
+                    const nri::BufferBarrierDesc counted{ context.Buffer(voxelCounts), { nri::AccessBits::ShaderWrite, nri::StageBits::Compute },
+                                                          { nri::AccessBits::ShaderRead | nri::AccessBits::ShaderWrite, nri::StageBits::Compute } };
+                    cmd.resourceBarriers({}, std::span<const nri::BufferBarrierDesc>(&counted, 1));
+                    cmd.bindPipeline(NRI_PIPELINE_BIND_POINT_COMPUTE, m_voxelArgsPipeline);
+                    cmd.pushData(&push, sizeof(push));
+                    cmd.dispatch(1, 1, 1);
+                });
+        }
 
         // Never culled: the callers keep the map (cached) and count it as drawn.
         m_renderGraph.AddPass(depthName, RGPassFlags::Raster | RGPassFlags::NeverCull,
@@ -373,11 +435,44 @@ namespace Nox
                 builder.SetRenderArea(mapExtent);
                 ReadGpuScene(builder, resources);
                 ReadIfValid(builder, resources.SkinnedVertices);
-                ReadViewDraws(builder, draws);
+                if (entryCount > 0)
+                    ReadViewDraws(builder, draws);
+                if (voxels)
+                {
+                    builder.Read(voxelCounts, RGBufferAccess::IndirectRead);
+                    builder.Read(voxelBricks);
+                }
             },
-            [this, draws, uniformBuffer, slopeBias, slopeBiasClamp](RGPassContext& context)
+            [this, draws, uniformBuffer, slopeBias, slopeBiasClamp, entryCount, voxels, voxelCounts, voxelBricks, lightForward](RGPassContext& context)
             {
                 nri::CommandBuffer& cmd = context.Cmd();
+                cmd.setDepthTestEnable(true);
+                cmd.setDepthWriteEnable(true);
+                cmd.setDepthCompareOp(NRI_COMPARE_GREATER_OR_EQUAL);
+                cmd.setDepthClampEnable(true);
+                if (voxels)
+                {
+                    // The voxel bricks first (no depth bias: the shader writes their depth; the lookup's normal and depth bias apply).
+                    cmd.setDepthBiasEnable(false);
+                    cmd.setCullMode(NRI_CULL_MODE_NONE);
+                    shaderio::PushConstantVoxelBricks push{};
+                    push.matrixReference = bufferReadRef(*uniformBuffer);
+                    push.countsReference = context.BufferReadRef(voxelCounts);
+                    push.bricksReference = context.BufferReadRef(voxelBricks);
+                    push.list = 0;
+                    push.shadow = 1;
+                    push.lightDirectionX = lightForward.x;
+                    push.lightDirectionY = lightForward.y;
+                    push.lightDirectionZ = lightForward.z;
+                    cmd.bindPipeline(NRI_PIPELINE_BIND_POINT_GRAPHICS, m_voxelShadowPipeline);
+                    cmd.pushData(&push, sizeof(push));
+                    nriCmdDrawMeshTasksIndirect(cmd.handle(), context.Buffer(voxelCounts), 0, 1, 3 * sizeof(uint32_t));
+                }
+                if (entryCount == 0)
+                {
+                    cmd.setDepthClampEnable(false);
+                    return;
+                }
                 MeshletDrawCursor cursor = beginMeshletDraws(context, draws);
                 cursor.references.matrixReference = bufferReadRef(*uniformBuffer);
                 // ClusterStats count the camera's clusters only.

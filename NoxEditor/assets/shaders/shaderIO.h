@@ -1063,7 +1063,8 @@ struct PushConstantVoxelCull
     uint32_t hiZHeight;
     uint32_t hiZMipCount;
     float nearMargin;            // voxels: a brick closer than this to the camera is a near brick
-    uint32_t phase;              // 0: phase 1 (argsMain: early and near groups), 1: phase 2 (late groups)
+    uint32_t phase;              // 0: phase 1 (argsMain: early and near groups), 1: phase 2 (late groups), 2: a shadow view's culling
+                                 // (frustum only, no near list; argsMain as phase 1)
 };
 
 struct PushConstantVoxelBricks
@@ -1072,7 +1073,11 @@ struct PushConstantVoxelBricks
     uint64_t bricksReference;    // uint surface entries to draw (one of the lists above)
     uint64_t countsReference;    // VoxelCullCounts
     uint32_t list;               // 0 early, 1 late, 2 near: which count bounds bricksReference
-    uint32_t padding0;
+    uint32_t shadow;             // 1: a sun shadow cascade (VX3) -- the faces towards the light, the walk along it, depth only
+    float lightDirectionX;       // shadow: from the sun into the scene (render space, unit length)
+    float lightDirectionY;
+    float lightDirectionZ;
+    float padding0;
 };
 
 // Candidate (b): one ray per pixel through the chunk grid (Voxel.slang raysMain), then a full-screen pass writes the hits into the
