@@ -368,9 +368,11 @@ Built items many of which the user has not tested yet (marked "untested"); the p
   User: works on both APIs. Then **VX3 part 1b, local lights' voxel shadows** (not yet run): a voxel cull per shadowed light from its
   position (cullMain useEye, near list) in one pass, its bricks drawn into each of its atlas tiles (shadow mode 2, near bricks all
   faces); local lights take shadow maps while Brick Boxes / Compute Rays draw a world.
-  User's video: rect / spot light voxel shadows flicker (Brick Boxes, Compute Rays; Chunk Meshes fine). Cause: no slope-scaled depth
-  bias on shader-written depth -- lit faces at their own shadow depth, the filter's per-frame noise flipping them. Fixed: the bias by
-  hand in voxel_brick_shadow_depth (Slope Bias x texel x tan, at most 4 texels), for sun cascades and local views.
+  User's video: rect / spot light voxel shadows flicker (Brick Boxes, Compute Rays; Chunk Meshes fine). First fix: the slope bias by
+  hand in voxel_brick_shadow_depth (Slope Bias x texel x tan, at most 4 texels) -- kept, but video 2 showed no change. Real cause: the
+  voxel counts buffer was declared IndirectRead only while the task / mesh shaders read it too (voxel_list_count), so on random frames
+  they read a stale count of 0 and the light's voxels were missing from the atlas. Fixed: every brick draw (camera, sun, local) also
+  declares a shader read of the counts. Not yet re-run by the user.
 
 - 2026-11-26 (user-tested 2026-11-27): **VX0 MagicaVoxel `.vox` models** (`Voxel_Plan_2026-11.md` §4): the Content Browser imports
   `.vox` with the **Import Voxel Model** window (Voxel Size, Pivot, Merge Faces, Combine Models) into static meshes with exact palette

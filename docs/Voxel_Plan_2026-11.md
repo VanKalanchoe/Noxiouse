@@ -361,9 +361,13 @@ Traced (those voxels reach the ray tracing structures in VX7); shadow maps run i
 (2026-11-29). **Part 1b, local lights' shadow atlas (built 2026-11-29, not yet run):** per shadowed light a voxel cull from its position
 (`cullMain` with `useEye`, near list), the light's bricks drawn into each of its view tiles (shadow mode 2; near bricks all faces, exact
 depth); local lights take shadow maps while such a world is drawn. The user's run: rect and spot light shadows flickered with Brick Boxes /
-Compute Rays (not Chunk Meshes) -- the rasterizer's slope-scaled depth bias does not reach depth a shader writes, so a lit voxel face
-sat at its own shadow depth and the lookup's per-frame filter noise flipped it. Fixed: the voxel shadow shader moves its depth away from
-the light by Slope Bias x texel x tan(angle), at most 4 texels (the meshes' bias, applied by hand; sun and local views). Next: probe
+Compute Rays (not Chunk Meshes). First fix: the slope-scaled depth bias by hand in the voxel shadow shader (Slope Bias x texel x
+tan(angle), at most 4 texels; the rasterizer's bias does not reach shader depth) -- kept, but the user's second video showed the flicker
+unchanged. Frame analysis: the occluded patch toggled between fully shadowed and fully lit at random, i.e. the voxels were missing from
+the atlas on some frames. Real cause (fixed 2026-11-29): the counts buffer was declared to the render graph as `IndirectRead` only, while
+the task / mesh shaders also read it (`voxel_list_count`); the barrier gave no shader visibility (D3D12: `INDIRECT_ARGUMENT` state only),
+so a stale count of 0 drew nothing. Every brick draw (camera, sun, local) now also declares a shader read; the graph merges both into
+one barrier. Mesh draws never read their counts in shaders, which is why Chunk Meshes were fine. Not yet re-run by the user. Next: probe
 captures, extra views, picking / outline, sky visibility.
 
 The voxel draw (box list + DDA, depth only) in every pass that draws geometry itself: sun shadow cascades (cascade caching invalidated
