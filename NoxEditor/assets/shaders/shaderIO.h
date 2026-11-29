@@ -1065,6 +1065,10 @@ struct PushConstantVoxelCull
     float nearMargin;            // voxels: a brick closer than this to the camera is a near brick
     uint32_t phase;              // 0: phase 1 (argsMain: early and near groups), 1: phase 2 (late groups), 2: a shadow view's culling
                                  // (frustum only, no near list; argsMain as phase 1)
+    float eyeX;                  // useEye: the view's eye (render space) instead of the camera -- a local light's shadow views (VX3)
+    float eyeY;
+    float eyeZ;
+    uint32_t useEye;
 };
 
 struct PushConstantVoxelBricks
@@ -1073,8 +1077,9 @@ struct PushConstantVoxelBricks
     uint64_t bricksReference;    // uint surface entries to draw (one of the lists above)
     uint64_t countsReference;    // VoxelCullCounts
     uint32_t list;               // 0 early, 1 late, 2 near: which count bounds bricksReference
-    uint32_t shadow;             // 1: a sun shadow cascade (VX3) -- the faces towards the light, the walk along it, depth only
-    float lightDirectionX;       // shadow: from the sun into the scene (render space, unit length)
+    uint32_t shadow;             // 1: a sun shadow cascade (VX3) -- the faces towards the light, the walk along it, depth only;
+                                 // 2: a local light's shadow view -- the faces towards the light's position, the walk from it, depth only
+    float lightDirectionX;       // shadow 1: from the sun into the scene (render space, unit length); shadow 2: the light's position
     float lightDirectionY;
     float lightDirectionZ;
     float padding0;

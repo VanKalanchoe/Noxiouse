@@ -365,6 +365,9 @@ Built items many of which the user has not tested yet (marked "untested"); the p
   User build: IrradianceVolumePasses.cpp did not compile (addSunDepthPasses has a second caller, the Raster Probe Volume's sun map, which
   the syntax check had not covered). Fixed: the light direction is passed in (not read from the camera cascades, which may not have run
   that frame), the volume's map draws the voxels too and redraws when the voxel world changes; every Renderer/*.cpp checked since.
+  User: works on both APIs. Then **VX3 part 1b, local lights' voxel shadows** (not yet run): a voxel cull per shadowed light from its
+  position (cullMain useEye, near list) in one pass, its bricks drawn into each of its atlas tiles (shadow mode 2, near bricks all
+  faces); local lights take shadow maps while Brick Boxes / Compute Rays draw a world.
 
 - 2026-11-26 (user-tested 2026-11-27): **VX0 MagicaVoxel `.vox` models** (`Voxel_Plan_2026-11.md` §4): the Content Browser imports
   `.vox` with the **Import Voxel Model** window (Voxel Size, Pivot, Merge Faces, Combine Models) into static meshes with exact palette
