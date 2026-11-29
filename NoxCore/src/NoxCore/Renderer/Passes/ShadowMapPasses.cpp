@@ -440,6 +440,7 @@ namespace Nox
                 if (voxels)
                 {
                     builder.Read(voxelCounts, RGBufferAccess::IndirectRead);
+                    builder.Read(voxelCounts); // (and the task / mesh shaders' list length)
                     builder.Read(voxelBricks);
                 }
             },
@@ -955,7 +956,10 @@ namespace Nox
                         ReadViewDraws(builder, draws[lightSlot]);
                     if (voxels)
                     {
+                        // The counts as the indirect arguments and as the task / mesh shaders' list lengths: IndirectRead alone left
+                        // the shaders' read unsynchronised -- the light's bricks vanished on random frames (the user's flicker).
                         builder.Read(voxelLists[lightSlot].Counts, RGBufferAccess::IndirectRead);
+                        builder.Read(voxelLists[lightSlot].Counts);
                         builder.Read(voxelLists[lightSlot].Early);
                         builder.Read(voxelLists[lightSlot].Near);
                     }

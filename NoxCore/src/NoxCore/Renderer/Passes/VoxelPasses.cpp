@@ -529,7 +529,11 @@ namespace Nox
                 builder.ColorTarget(resources.Visibility, NRI_LOAD_OP_LOAD, NRI_STORE_OP_STORE);
                 builder.DepthTarget(resources.Depth, NRI_LOAD_OP_LOAD, NRI_STORE_OP_STORE);
                 builder.SetRenderArea(m_frame.renderExtent);
+                // The counts twice: the indirect draw's arguments and the task / mesh shaders' list lengths (voxel_list_count) -- declared
+                // as IndirectRead alone, the barrier made them visible to the indirect stage only, and a shadow view drew its bricks with
+                // a stale count of 0 on random frames (the user's flickering local-light shadows).
                 builder.Read(resources.VoxelCounts, RGBufferAccess::IndirectRead);
+                builder.Read(resources.VoxelCounts);
                 builder.Read(late ? resources.VoxelLateVisible : resources.VoxelEarly);
                 if (!late)
                     builder.Read(resources.VoxelNear);
