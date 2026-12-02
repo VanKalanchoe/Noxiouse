@@ -29,8 +29,11 @@
 #include "NoxCore/Renderer/Font.h"
 #include "NoxCore/Renderer/Renderer.h"
 #include "NoxCore/Scene/Components.h"
+#include "NoxCore/Scene/Entity.h"
 #include "NoxCore/Scene/Scene.h"
 #include "NoxCore/Scripting/ScriptEngine.h"
+#include "NoxCore/UI/GameUIManager.h"
+#include <NoxUI/Rendering/UIFont.h>
 
 #if NOX_RUNTIME_MCP
 #include "McpRuntime.h"
@@ -105,6 +108,9 @@ namespace Nox
             m_Renderer->ApplyProjectRendererSettings(Project::GetActive()->GetConfig().Renderer);
             // Its Material Shaders (Custom Lit): compiled from the project's files in a development run, the shipped ones in a package.
             m_Renderer->InitializeCustomLitShaders(true); // (built before the first frame: the game starts lit as it should be)
+            // Initialize NoxUI runtime renderer & media backends (SVG/Lottie/FFmpeg) for in-game HUDs & World-Space 3D UI.
+            NoxUI::UIFont::SetDefaultFontPath("assets/fonts/opensans/static/OpenSans-Regular.ttf");
+            m_Renderer->InitNoxUI(nullptr);
         }
         AudioMixer::LoadProjectMixer(false); // its buses, effects and snapshots
 
@@ -459,10 +465,82 @@ namespace Nox
 
     void RuntimeLayer::OnEvent(Event& event)
     {
-        // Alt+Enter: windowed <-> full screen. Esc: quit.
-        EventDispatcher dispatcher(event);
-        dispatcher.Dispatch<KeyPressedEvent>([](KeyPressedEvent& pressed)
+        auto computeCameraRay = [this](float px, float py, glm::dvec3& outOrigin, glm::vec3& outDir) -> bool
         {
+            if (!m_Scene || !m_Renderer)
+                return false;
+            Entity camEnt = m_Scene->GetPrimaryCameraEntity();
+            if (!camEnt || !camEnt.HasComponent<CameraComponent>() || !camEnt.HasComponent<WorldTransformComponent>())
+                return false;
+            const nri::Extent2D extent = m_Renderer->getOutputSize();
+            if (extent.width == 0 || extent.height == 0)
+                return false;
+            const float ndcX = (px / static_cast<float>(extent.width)) * 2.0f - 1.0f;
+            const float ndcY = 1.0f - (py / static_cast<float>(extent.height)) * 2.0f;
+            const glm::dmat4 camWorld = camEnt.GetComponent<WorldTransformComponent>().WorldMatrix;
+            outOrigin = glm::dvec3(camWorld[3]);
+            const glm::mat4 invProj = glm::inverse(camEnt.GetComponent<CameraComponent>().Camera.GetProjection());
+            // Reverse-Z: near plane is z = 1.0 in NDC
+            glm::vec4 viewPos = invProj * glm::vec4(ndcX, ndcY, 1.0f, 1.0f);
+            if (std::abs(viewPos.w) > 1e-6f)
+                viewPos /= viewPos.w;
+            const glm::vec3 viewDir = glm::normalize(glm::vec3(viewPos.x, viewPos.y, viewPos.z));
+            outDir = glm::normalize(glm::mat3(glm::dmat3(camWorld)) * viewDir);
+            return true;
+        };
+
+        EventDispatcher dispatcher(event);
+
+        // Route pointer, scroll, keyboard & text events to in-game NoxUI (Screen-Space HUD + World-Space 3D raycast).
+        if (m_Scene && !m_Headless)
+        {
+            GameUIManager& gameUI = m_Scene->GetGameUI();
+            dispatcher.Dispatch<MouseMovedEvent>([&](MouseMovedEvent& e)
+            {
+                m_LastMouseX = static_cast<float>(e.GetX());
+                m_LastMouseY = static_cast<float>(e.GetY());
+                glm::dvec3 ro{};
+                glm::vec3 rd{};
+                const bool hasRay = computeCameraRay(m_LastMouseX, m_LastMouseY, ro, rd);
+                return gameUI.DispatchPointerMove(m_LastMouseX, m_LastMouseY, hasRay ? &ro : nullptr, hasRay ? &rd : nullptr);
+            });
+            dispatcher.Dispatch<MouseButtonPressedEvent>([&](MouseButtonPressedEvent& e)
+            {
+                glm::dvec3 ro{};
+                glm::vec3 rd{};
+                const bool hasRay = computeCameraRay(m_LastMouseX, m_LastMouseY, ro, rd);
+                return gameUI.DispatchPointerDown(m_LastMouseX, m_LastMouseY, e.GetMouseButton(), hasRay ? &ro : nullptr, hasRay ? &rd : nullptr);
+            });
+            dispatcher.Dispatch<MouseButtonReleasedEvent>([&](MouseButtonReleasedEvent& e)
+            {
+                glm::dvec3 ro{};
+                glm::vec3 rd{};
+                const bool hasRay = computeCameraRay(m_LastMouseX, m_LastMouseY, ro, rd);
+                return gameUI.DispatchPointerUp(m_LastMouseX, m_LastMouseY, e.GetMouseButton(), hasRay ? &ro : nullptr, hasRay ? &rd : nullptr);
+            });
+            dispatcher.Dispatch<MouseScrolledEvent>([&](MouseScrolledEvent& e)
+            {
+                glm::dvec3 ro{};
+                glm::vec3 rd{};
+                const bool hasRay = computeCameraRay(m_LastMouseX, m_LastMouseY, ro, rd);
+                return gameUI.DispatchScroll(m_LastMouseX, m_LastMouseY, static_cast<float>(e.GetXOffset()), static_cast<float>(e.GetYOffset()),
+                                             hasRay ? &ro : nullptr, hasRay ? &rd : nullptr);
+            });
+            dispatcher.Dispatch<TextInputEvent>([&](TextInputEvent& e)
+            {
+                return gameUI.DispatchTextInput(e.GetText());
+            });
+        }
+
+        // Alt+Enter: windowed <-> full screen. Esc: quit.
+        dispatcher.Dispatch<KeyPressedEvent>([this](KeyPressedEvent& pressed)
+        {
+            if (m_Scene && !m_Headless && m_Scene->GetGameUI().WantsCaptureKeyboard())
+            {
+                // Let focused text inputs consume keys before Esc/shortcuts
+                if (m_Scene->GetGameUI().DispatchKeyDown(static_cast<NoxUI::UIKey>(pressed.GetKeyCode()), pressed.GetModifiers(), pressed.IsRepeat()))
+                    return true;
+            }
             if (pressed.GetKeyCode() == SDL_SCANCODE_RETURN && (pressed.GetModifiers() & SDL_KMOD_ALT) != 0 && !pressed.IsRepeat())
             {
                 Application::Get().getWindow()->ToggleFullscreen();

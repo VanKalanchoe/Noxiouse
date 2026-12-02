@@ -1,0 +1,714 @@
+#include "GameUIManager.h"
+
+#include <algorithm>
+#include <cmath>
+#include <unordered_set>
+
+#include <NoxUI/Core/UIMarkup.h>
+#include <NoxUI/Widgets/UIButton.h>
+#include <NoxUI/Widgets/UILabel.h>
+#include <NoxUI/Widgets/UIProgressBar.h>
+#include <NoxUI/Widgets/UISlider.h>
+#include <NoxUI/Widgets/UITextInput.h>
+
+#include "NoxCore/Asset/AssetManager.h"
+#include "NoxCore/Asset/UIDocumentAsset.h"
+#include "NoxCore/Core/Log.h"
+#include "NoxCore/Core/WorldUnits.h"
+#include "NoxCore/Math/Math.h"
+#include "NoxCore/Renderer/Renderer.h"
+#include "NoxCore/Renderer/Renderer2D.h"
+#include "NoxCore/Scene/Entity.h"
+#include "NoxCore/Scene/Scene.h"
+
+namespace Nox
+{
+    namespace
+    {
+        // Appends src draw list onto dst, offsetting clip indices so multiple screen-space HUD documents
+        // composite cleanly in a single GPU pass.
+        void AppendDrawList(NoxUI::UIDrawList& dst, const NoxUI::UIDrawList& src)
+        {
+            if (src.IsEmpty())
+                return;
+            dst.AppendFrom(src,
+                           0u,
+                           static_cast<uint32_t>(src.GetPrimitives().size()),
+                           0u,
+                           static_cast<uint32_t>(src.GetClipRects().size()),
+                           0u);
+        }
+    }
+
+    GameUIManager::GameUIManager() = default;
+
+    GameUIManager::~GameUIManager()
+    {
+        Clear(nullptr);
+    }
+
+    GameUIManager::UIInstance& GameUIManager::GetOrCreateInstance(UUID entityId)
+    {
+        auto& ptr = m_Instances[static_cast<uint64_t>(entityId)];
+        if (!ptr)
+        {
+            ptr = std::make_unique<UIInstance>();
+            ptr->EntityId = entityId;
+            ptr->Theme = NoxUI::UITheme::CreateDefault();
+            ptr->Context.SetTheme(ptr->Theme);
+        }
+        return *ptr;
+    }
+
+    GameUIManager::UIInstance* GameUIManager::FindInstance(UUID entityId)
+    {
+        auto it = m_Instances.find(static_cast<uint64_t>(entityId));
+        return it != m_Instances.end() ? it->second.get() : nullptr;
+    }
+
+    const GameUIManager::UIInstance* GameUIManager::FindInstance(UUID entityId) const
+    {
+        auto it = m_Instances.find(static_cast<uint64_t>(entityId));
+        return it != m_Instances.end() ? it->second.get() : nullptr;
+    }
+
+    void GameUIManager::RebindHandlers(UIInstance& inst)
+    {
+        if (!inst.Document.Root)
+            return;
+
+        // Re-apply scalar overrides set from C#/C++ scripts
+        for (const auto& [k, v] : inst.PendingScalars)
+            inst.Document.SampleData.Set(k, v);
+
+        // Re-apply MVVM Command handlers
+        for (const auto& [cmd, fn] : inst.CommandHandlers)
+            inst.Document.SampleData.BindCommand(cmd, fn);
+
+        // Re-apply direct OnClick handlers on named buttons
+        for (const auto& [elName, fn] : inst.ClickHandlers)
+        {
+            if (auto* btn = NoxUI::UIMarkup::FindByName<NoxUI::UIButton>(*inst.Document.Root, elName))
+                btn->OnClick = fn;
+        }
+
+        inst.Document.SampleData.ApplyToTree(inst.Document.Root.get());
+        inst.BindingsDirty = false;
+    }
+
+    void GameUIManager::SortActiveLists()
+    {
+        std::sort(m_ScreenOrder.begin(), m_ScreenOrder.end(),
+            [](const UIInstance* a, const UIInstance* b)
+            {
+                if (a->SortOrder != b->SortOrder)
+                    return a->SortOrder < b->SortOrder;
+                return static_cast<uint64_t>(a->EntityId) < static_cast<uint64_t>(b->EntityId);
+            });
+    }
+
+    void GameUIManager::SyncAndUpdate(Scene& scene,
+                                      Renderer* renderer,
+                                      Renderer2D* renderer2D,
+                                      float dt,
+                                      bool isRuntime,
+                                      uint32_t viewportW,
+                                      uint32_t viewportH)
+    {
+        m_LastViewportW = std::max(1u, viewportW);
+        m_LastViewportH = std::max(1u, viewportH);
+        m_ScreenOrder.clear();
+        m_WorldList.clear();
+
+        if (renderer)
+            renderer->ClearGameUISubmissions();
+
+        std::unordered_set<uint64_t> seenEntities;
+        auto view = scene.m_Registry.view<IDComponent, WorldTransformComponent, UIDocumentComponent>(
+            entt::exclude<InactiveInHierarchyComponent>);
+
+        for (auto entity : view)
+        {
+            const auto& idComp = view.get<IDComponent>(entity);
+            const auto& worldComp = view.get<WorldTransformComponent>(entity);
+            const auto& uiComp = view.get<UIDocumentComponent>(entity);
+            const uint64_t key = static_cast<uint64_t>(idComp.ID);
+            seenEntities.insert(key);
+
+            if (uiComp.Document == 0 || !uiComp.Visible)
+                continue;
+
+            // Screen-Space HUDs only render during Play / Runtime so they don't obstruct the Editor scene viewport.
+            // World-Space 3D UI canvases render in BOTH Edit preview and Play / Runtime!
+            if (uiComp.RenderSpace == UIRenderSpace::ScreenSpace && !isRuntime)
+                continue;
+
+            Ref<UIDocumentAsset> asset = AssetManager::GetAsset<UIDocumentAsset>(uiComp.Document);
+            if (!asset)
+                continue;
+
+            UIInstance& inst = GetOrCreateInstance(idComp.ID);
+            inst.RenderSpace = uiComp.RenderSpace;
+            inst.SortOrder = uiComp.SortOrder;
+            inst.Visible = uiComp.Visible;
+            inst.Interactable = uiComp.Interactable;
+            inst.WorldMatrix = worldComp.WorldMatrix;
+            inst.WorldSizeMeters = { std::max(0.05f, uiComp.WorldSize.x), std::max(0.05f, uiComp.WorldSize.y) };
+            inst.DoubleSided = uiComp.DoubleSided;
+
+            // Instantiate or hot-reload when asset changes or was saved in NoxStudio
+            if (inst.LoadedHandle != uiComp.Document || inst.LoadedVersion != asset->GetVersion() || !inst.Document.Root)
+            {
+                std::string err;
+                NoxUI::UIDocument freshDoc;
+                if (asset->Instantiate(freshDoc, &err) && freshDoc.Root)
+                {
+                    inst.Document = std::move(freshDoc);
+                    inst.LoadedHandle = uiComp.Document;
+                    inst.LoadedVersion = asset->GetVersion();
+                    inst.Started = false;
+
+                    inst.Theme = NoxUI::UITheme::CreateDefault();
+                    if (!inst.Document.Css.empty())
+                        inst.Theme->LoadFromCssString(inst.Document.Css);
+                    inst.Context.SetTheme(inst.Theme);
+                    inst.Context.SetRoot(inst.Document.Root);
+                    RebindHandlers(inst);
+                }
+                else
+                {
+                    NOX_CORE_WARN("GameUIManager: failed to instantiate UIDocument {}: {}", static_cast<uint64_t>(uiComp.Document), err);
+                    continue;
+                }
+            }
+
+            if (inst.BindingsDirty)
+                RebindHandlers(inst);
+
+            if (isRuntime && uiComp.PlayOnStart && !inst.Started)
+            {
+                inst.Started = true;
+                if (!inst.Document.Storyboard.Tracks.empty())
+                    inst.Document.PlayStoryboard(true);
+            }
+
+            if (isRuntime)
+                inst.Document.UpdateStoryboard(dt);
+
+            if (uiComp.RenderSpace == UIRenderSpace::ScreenSpace)
+            {
+                if (uiComp.AutoScale && uiComp.ReferenceResolution.x > 1.0f && uiComp.ReferenceResolution.y > 1.0f)
+                    inst.Context.SetReferenceResolution({ uiComp.ReferenceResolution.x, uiComp.ReferenceResolution.y });
+                else
+                    inst.Context.SetReferenceResolution({ 0.0f, 0.0f });
+                m_ScreenOrder.push_back(&inst);
+            }
+            else
+            {
+                inst.Context.SetReferenceResolution({ 0.0f, 0.0f });
+                const uint32_t texW = static_cast<uint32_t>(std::clamp(uiComp.WorldPixelSize.x, 64, 4096));
+                const uint32_t texH = static_cast<uint32_t>(std::clamp(uiComp.WorldPixelSize.y, 64, 4096));
+                if (renderer && (!inst.OffscreenTarget || inst.TexW != texW || inst.TexH != texH))
+                {
+                    inst.OffscreenTarget = renderer->CreateWorldUITexture(texW, texH);
+                    inst.TexW = texW;
+                    inst.TexH = texH;
+                    if (inst.ViewportSlot == 0)
+                        inst.ViewportSlot = m_NextWorldSlot++;
+                }
+
+                if (inst.OffscreenTarget && renderer)
+                {
+                    inst.Context.UpdateAndRender(inst.DrawList, { static_cast<float>(inst.TexW), static_cast<float>(inst.TexH) }, isRuntime ? dt : 0.0f);
+                    renderer->SubmitWorldUISurface(&inst.DrawList, inst.OffscreenTarget, inst.ViewportSlot);
+
+                    if (renderer2D)
+                    {
+                        const float unit = WorldUnits::PerMeter();
+                        const glm::dvec3 renderOrigin = renderer->GetRenderOrigin();
+                        const glm::mat4 localWorld = Math::RelativeTo(worldComp.WorldMatrix, renderOrigin);
+                        const glm::mat4 quadTransform = localWorld * glm::scale(glm::mat4(1.0f),
+                            glm::vec3(inst.WorldSizeMeters.x * unit, inst.WorldSizeMeters.y * unit, 1.0f));
+                        const float e = std::max(0.0f, uiComp.EmissiveIntensity);
+                        renderer2D->DrawQuad(quadTransform, inst.OffscreenTarget, 1.0f,
+                            glm::vec4(e, e, e, 1.0f), static_cast<int>(entity));
+                    }
+                }
+                m_WorldList.push_back(&inst);
+            }
+        }
+
+        // Prune instances for destroyed entities
+        for (auto it = m_Instances.begin(); it != m_Instances.end();)
+        {
+            if (!seenEntities.contains(it->first))
+            {
+                if (renderer && it->second && it->second->ViewportSlot != 0)
+                    renderer->ReleaseGameUIViewportSlot(it->second->ViewportSlot);
+                it = m_Instances.erase(it);
+            }
+            else
+            {
+                ++it;
+            }
+        }
+
+        SortActiveLists();
+
+        // Composite all visible Screen-Space HUD documents into renderer's single GameUI draw list.
+        if (renderer && !m_ScreenOrder.empty())
+        {
+            NoxUI::UIDrawList* composite = renderer->GetGameUIDrawList();
+            if (composite)
+            {
+                composite->Clear({ static_cast<float>(m_LastViewportW), static_cast<float>(m_LastViewportH) });
+                for (UIInstance* inst : m_ScreenOrder)
+                {
+                    inst->Context.UpdateAndRender(inst->DrawList,
+                        { static_cast<float>(m_LastViewportW), static_cast<float>(m_LastViewportH) }, dt);
+                    AppendDrawList(*composite, inst->DrawList);
+                }
+            }
+        }
+    }
+
+    void GameUIManager::Clear(Renderer* renderer)
+    {
+        if (renderer)
+        {
+            renderer->ClearGameUISubmissions();
+            for (const auto& [_, inst] : m_Instances)
+            {
+                if (inst && inst->ViewportSlot != 0)
+                    renderer->ReleaseGameUIViewportSlot(inst->ViewportSlot);
+            }
+        }
+        m_Instances.clear();
+        m_ScreenOrder.clear();
+        m_WorldList.clear();
+        m_LastPointerConsumed = false;
+    }
+
+    void GameUIManager::InvalidateAsset(AssetHandle handle)
+    {
+        if (handle == 0)
+            return;
+        for (auto& [_, inst] : m_Instances)
+        {
+            if (inst && inst->LoadedHandle == handle)
+                inst->LoadedVersion = 0; // Triggers clean re-instantiation on next SyncAndUpdate
+        }
+    }
+
+    bool GameUIManager::RaycastWorldQuad(const UIInstance& inst,
+                                         const glm::dvec3& rayOrigin,
+                                         const glm::vec3& rayDir,
+                                         float& outDist,
+                                         float& outPxX,
+                                         float& outPxY) const
+    {
+        if (inst.TexW == 0 || inst.TexH == 0)
+            return false;
+
+        const double unit = static_cast<double>(WorldUnits::PerMeter());
+        const glm::dmat4 invWorld = glm::inverse(inst.WorldMatrix);
+        const glm::dvec3 localOrigin = glm::dvec3(invWorld * glm::dvec4(rayOrigin, 1.0));
+        const glm::dvec3 localDir = glm::dvec3(invWorld * glm::dvec4(glm::dvec3(rayDir), 0.0));
+
+        if (std::abs(localDir.z) < 1e-6)
+            return false;
+        if (!inst.DoubleSided && localDir.z > 0.0)
+            return false;
+
+        const double t = -localOrigin.z / localDir.z;
+        if (t <= 0.0)
+            return false;
+
+        const glm::dvec3 hit = localOrigin + localDir * t;
+        const double halfW = 0.5 * static_cast<double>(inst.WorldSizeMeters.x) * unit;
+        const double halfH = 0.5 * static_cast<double>(inst.WorldSizeMeters.y) * unit;
+        if (std::abs(hit.x) > halfW || std::abs(hit.y) > halfH)
+            return false;
+
+        const float u = static_cast<float>((hit.x + halfW) / (2.0 * halfW));
+        const float v = static_cast<float>(1.0 - (hit.y + halfH) / (2.0 * halfH));
+        outDist = static_cast<float>(t);
+        outPxX = std::clamp(u, 0.0f, 1.0f) * static_cast<float>(inst.TexW);
+        outPxY = std::clamp(v, 0.0f, 1.0f) * static_cast<float>(inst.TexH);
+        return true;
+    }
+
+    bool GameUIManager::DispatchPointerMove(float x, float y, const glm::dvec3* rayOrigin, const glm::vec3* rayDir)
+    {
+        bool consumed = false;
+        for (auto it = m_ScreenOrder.rbegin(); it != m_ScreenOrder.rend(); ++it)
+        {
+            UIInstance* inst = *it;
+            if (!inst->Interactable)
+                continue;
+            if (inst->Context.OnPointerMove({ x, y }) && !consumed)
+                consumed = true;
+        }
+
+        if (!consumed && rayOrigin && rayDir && !m_WorldList.empty())
+        {
+            UIInstance* bestInst = nullptr;
+            float bestDist = 1e30f;
+            float bestPxX = 0.0f, bestPxY = 0.0f;
+            for (UIInstance* inst : m_WorldList)
+            {
+                if (!inst->Interactable)
+                    continue;
+                float dist = 0.0f, px = 0.0f, py = 0.0f;
+                if (RaycastWorldQuad(*inst, *rayOrigin, *rayDir, dist, px, py) && dist < bestDist)
+                {
+                    bestDist = dist;
+                    bestInst = inst;
+                    bestPxX = px;
+                    bestPxY = py;
+                }
+            }
+            if (bestInst)
+                consumed = bestInst->Context.OnPointerMove({ bestPxX, bestPxY });
+        }
+
+        m_LastPointerConsumed = consumed;
+        return consumed;
+    }
+
+    bool GameUIManager::DispatchPointerDown(float x, float y, int button, const glm::dvec3* rayOrigin, const glm::vec3* rayDir)
+    {
+        for (auto it = m_ScreenOrder.rbegin(); it != m_ScreenOrder.rend(); ++it)
+        {
+            UIInstance* inst = *it;
+            if (!inst->Interactable)
+                continue;
+            if (inst->Context.OnPointerDown({ x, y }, button))
+            {
+                m_LastPointerConsumed = true;
+                return true;
+            }
+        }
+
+        if (rayOrigin && rayDir && !m_WorldList.empty())
+        {
+            UIInstance* bestInst = nullptr;
+            float bestDist = 1e30f;
+            float bestPxX = 0.0f, bestPxY = 0.0f;
+            for (UIInstance* inst : m_WorldList)
+            {
+                if (!inst->Interactable)
+                    continue;
+                float dist = 0.0f, px = 0.0f, py = 0.0f;
+                if (RaycastWorldQuad(*inst, *rayOrigin, *rayDir, dist, px, py) && dist < bestDist)
+                {
+                    bestDist = dist;
+                    bestInst = inst;
+                    bestPxX = px;
+                    bestPxY = py;
+                }
+            }
+            if (bestInst)
+            {
+                m_LastPointerConsumed = bestInst->Context.OnPointerDown({ bestPxX, bestPxY }, button);
+                return m_LastPointerConsumed;
+            }
+        }
+
+        m_LastPointerConsumed = false;
+        return false;
+    }
+
+    bool GameUIManager::DispatchPointerUp(float x, float y, int button, const glm::dvec3* rayOrigin, const glm::vec3* rayDir)
+    {
+        bool consumed = false;
+        for (auto it = m_ScreenOrder.rbegin(); it != m_ScreenOrder.rend(); ++it)
+        {
+            UIInstance* inst = *it;
+            if (!inst->Interactable)
+                continue;
+            if (inst->Context.OnPointerUp({ x, y }, button) && !consumed)
+                consumed = true;
+        }
+        if (rayOrigin && rayDir)
+        {
+            for (UIInstance* inst : m_WorldList)
+            {
+                if (!inst->Interactable)
+                    continue;
+                float dist = 0.0f, px = 0.0f, py = 0.0f;
+                if (RaycastWorldQuad(*inst, *rayOrigin, *rayDir, dist, px, py))
+                {
+                    if (inst->Context.OnPointerUp({ px, py }, button))
+                        consumed = true;
+                }
+            }
+        }
+        return consumed;
+    }
+
+    bool GameUIManager::DispatchScroll(float x, float y, float deltaX, float deltaY, const glm::dvec3* rayOrigin, const glm::vec3* rayDir)
+    {
+        for (auto it = m_ScreenOrder.rbegin(); it != m_ScreenOrder.rend(); ++it)
+        {
+            UIInstance* inst = *it;
+            if (!inst->Interactable)
+                continue;
+            inst->Context.OnPointerMove({ x, y });
+            if (inst->Context.OnScroll({ deltaX, deltaY }))
+                return true;
+        }
+        if (rayOrigin && rayDir)
+        {
+            for (UIInstance* inst : m_WorldList)
+            {
+                if (!inst->Interactable)
+                    continue;
+                float dist = 0.0f, px = 0.0f, py = 0.0f;
+                if (RaycastWorldQuad(*inst, *rayOrigin, *rayDir, dist, px, py))
+                {
+                    inst->Context.OnPointerMove({ px, py });
+                    if (inst->Context.OnScroll({ deltaX, deltaY }))
+                        return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    bool GameUIManager::DispatchKeyDown(NoxUI::UIKey key, uint16_t mods, bool repeat)
+    {
+        for (auto it = m_ScreenOrder.rbegin(); it != m_ScreenOrder.rend(); ++it)
+        {
+            if ((*it)->Interactable && (*it)->Context.GetFocused() != nullptr)
+                return (*it)->Context.OnKeyDown(key, mods, repeat);
+        }
+        for (UIInstance* inst : m_WorldList)
+        {
+            if (inst->Interactable && inst->Context.GetFocused() != nullptr)
+                return inst->Context.OnKeyDown(key, mods, repeat);
+        }
+        return false;
+    }
+
+    bool GameUIManager::DispatchKeyUp(NoxUI::UIKey key, uint16_t mods)
+    {
+        for (auto it = m_ScreenOrder.rbegin(); it != m_ScreenOrder.rend(); ++it)
+        {
+            if ((*it)->Interactable && (*it)->Context.GetFocused() != nullptr)
+            {
+                (*it)->Context.OnKeyUp(key, mods);
+                return true;
+            }
+        }
+        for (UIInstance* inst : m_WorldList)
+        {
+            if (inst->Interactable && inst->Context.GetFocused() != nullptr)
+            {
+                inst->Context.OnKeyUp(key, mods);
+                return true;
+            }
+        }
+        return false;
+    }
+
+    bool GameUIManager::DispatchTextInput(const std::string& utf8)
+    {
+        for (auto it = m_ScreenOrder.rbegin(); it != m_ScreenOrder.rend(); ++it)
+        {
+            if ((*it)->Interactable && (*it)->Context.GetFocused() != nullptr)
+                return (*it)->Context.OnTextInput(utf8);
+        }
+        for (UIInstance* inst : m_WorldList)
+        {
+            if (inst->Interactable && inst->Context.GetFocused() != nullptr)
+                return inst->Context.OnTextInput(utf8);
+        }
+        return false;
+    }
+
+    bool GameUIManager::WantsCaptureKeyboard() const
+    {
+        for (const UIInstance* inst : m_ScreenOrder)
+            if (inst->Interactable && inst->Context.GetFocused() != nullptr)
+                return true;
+        for (const UIInstance* inst : m_WorldList)
+            if (inst->Interactable && inst->Context.GetFocused() != nullptr)
+                return true;
+        return false;
+    }
+
+    void GameUIManager::SetBinding(UUID entityId, const std::string& key, const std::string& value)
+    {
+        UIInstance& inst = GetOrCreateInstance(entityId);
+        inst.PendingScalars[key] = value;
+        inst.Document.SampleData.Set(key, value);
+        if (inst.Document.Root)
+            inst.Document.SampleData.ApplyToTree(inst.Document.Root.get());
+        else
+            inst.BindingsDirty = true;
+    }
+
+    std::string GameUIManager::GetBinding(UUID entityId, const std::string& key) const
+    {
+        const UIInstance* inst = FindInstance(entityId);
+        if (!inst)
+            return {};
+        if (auto it = inst->PendingScalars.find(key); it != inst->PendingScalars.end())
+            return it->second;
+        return inst->Document.SampleData.Get(key);
+    }
+
+    void GameUIManager::BindCommand(UUID entityId, const std::string& commandName, std::function<void(const std::string&)> handler)
+    {
+        UIInstance& inst = GetOrCreateInstance(entityId);
+        inst.CommandHandlers[commandName] = handler;
+        inst.Document.SampleData.BindCommand(commandName, std::move(handler));
+        if (inst.Document.Root)
+            inst.Document.SampleData.ApplyToTree(inst.Document.Root.get());
+        else
+            inst.BindingsDirty = true;
+    }
+
+    void GameUIManager::OnClick(UUID entityId, const std::string& elementName, std::function<void()> handler)
+    {
+        UIInstance& inst = GetOrCreateInstance(entityId);
+        inst.ClickHandlers[elementName] = handler;
+        if (inst.Document.Root)
+        {
+            if (auto* btn = NoxUI::UIMarkup::FindByName<NoxUI::UIButton>(*inst.Document.Root, elementName))
+                btn->OnClick = std::move(handler);
+        }
+        else
+        {
+            inst.BindingsDirty = true;
+        }
+    }
+
+    bool GameUIManager::SetElementText(UUID entityId, const std::string& elementName, const std::string& text)
+    {
+        UIInstance* inst = FindInstance(entityId);
+        if (!inst || !inst->Document.Root)
+            return false;
+        NoxUI::UIElement* el = NoxUI::UIMarkup::FindByName(*inst->Document.Root, elementName);
+        if (!el)
+            return false;
+        if (auto* lbl = dynamic_cast<NoxUI::UILabel*>(el)) { lbl->Text = text; return true; }
+        if (auto* btn = dynamic_cast<NoxUI::UIButton*>(el)) { btn->SetText(text); return true; }
+        if (auto* inp = dynamic_cast<NoxUI::UITextInput*>(el)) { inp->Text = text; return true; }
+        return false;
+    }
+
+    bool GameUIManager::SetElementVisible(UUID entityId, const std::string& elementName, bool visible)
+    {
+        UIInstance* inst = FindInstance(entityId);
+        if (!inst || !inst->Document.Root)
+            return false;
+        if (NoxUI::UIElement* el = NoxUI::UIMarkup::FindByName(*inst->Document.Root, elementName))
+        {
+            el->Visible = visible;
+            return true;
+        }
+        return false;
+    }
+
+    bool GameUIManager::SetElementOpacity(UUID entityId, const std::string& elementName, float opacity)
+    {
+        UIInstance* inst = FindInstance(entityId);
+        if (!inst || !inst->Document.Root)
+            return false;
+        if (NoxUI::UIElement* el = NoxUI::UIMarkup::FindByName(*inst->Document.Root, elementName))
+        {
+            el->Opacity = std::clamp(opacity, 0.0f, 1.0f);
+            return true;
+        }
+        return false;
+    }
+
+    bool GameUIManager::SetElementProgress(UUID entityId, const std::string& elementName, float value)
+    {
+        UIInstance* inst = FindInstance(entityId);
+        if (!inst || !inst->Document.Root)
+            return false;
+        NoxUI::UIElement* el = NoxUI::UIMarkup::FindByName(*inst->Document.Root, elementName);
+        if (!el)
+            return false;
+        if (auto* bar = dynamic_cast<NoxUI::UIProgressBar*>(el)) { bar->SetFraction(value); return true; }
+        if (auto* sld = dynamic_cast<NoxUI::UISlider*>(el)) { sld->Value = value; return true; }
+        return false;
+    }
+
+    bool GameUIManager::PlayStoryboard(UUID entityId, const std::string& storyboardName, bool restart)
+    {
+        UIInstance* inst = FindInstance(entityId);
+        if (!inst || !inst->Document.Root)
+            return false;
+        if (storyboardName.empty())
+        {
+            inst->Document.PlayStoryboard(restart);
+            return true;
+        }
+        if (!inst->Document.FindStoryboard(storyboardName))
+            return false;
+        inst->Document.PlayStoryboardByName(storyboardName, restart);
+        return true;
+    }
+
+    bool GameUIManager::StopStoryboard(UUID entityId, const std::string& storyboardName)
+    {
+        UIInstance* inst = FindInstance(entityId);
+        if (!inst || !inst->Document.Root)
+            return false;
+        if (storyboardName.empty())
+        {
+            inst->Document.Storyboard.Stop();
+            return true;
+        }
+        if (!inst->Document.FindStoryboard(storyboardName))
+            return false;
+        inst->Document.StopStoryboardByName(storyboardName);
+        return true;
+    }
+
+    bool GameUIManager::LoadDocument(Scene& scene, UUID entityId, const std::filesystem::path& assetPath)
+    {
+        const AssetHandle handle = AssetManager::ResolvePath(assetPath, AssetType::UIDocument);
+        if (handle == 0)
+            return false;
+        Entity entity = scene.GetEntityByUUID(entityId);
+        if (!entity)
+            return false;
+        auto& comp = entity.HasComponent<UIDocumentComponent>()
+            ? entity.GetComponent<UIDocumentComponent>()
+            : entity.AddComponent<UIDocumentComponent>();
+        comp.Document = handle;
+        if (UIInstance* inst = FindInstance(entityId))
+            inst->LoadedHandle = 0; // Forces immediate re-instantiation
+        return true;
+    }
+
+    void GameUIManager::UnloadDocument(UUID entityId)
+    {
+        if (UIInstance* inst = FindInstance(entityId))
+        {
+            inst->Document = {};
+            inst->Context.SetRoot(nullptr);
+            inst->LoadedHandle = 0;
+            inst->LoadedVersion = 0;
+            inst->Started = false;
+        }
+    }
+
+    UUID GameUIManager::FindPrimaryScreenEntity(Scene& scene) const
+    {
+        if (!m_ScreenOrder.empty())
+            return m_ScreenOrder.back()->EntityId;
+        auto view = scene.m_Registry.view<IDComponent, UIDocumentComponent>(entt::exclude<InactiveInHierarchyComponent>);
+        for (auto entity : view)
+        {
+            if (view.get<UIDocumentComponent>(entity).RenderSpace == UIRenderSpace::ScreenSpace)
+                return view.get<IDComponent>(entity).ID;
+        }
+        return 0;
+    }
+}

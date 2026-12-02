@@ -1,6 +1,7 @@
 #pragma once
 
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include <glm/glm.hpp>
@@ -9,6 +10,8 @@
 
 namespace Nox
 {
+    struct TypeDesc;
+    struct FieldDesc;
     // A sequencer timeline (docs/Editor_Features_Plan_2026-10.md A8; UE's Sequencer, Unity's Timeline, Godot's AnimationPlayer):
     // tracks of keyed entity properties over time -- doors, elevators, light flicker, camera moves, cutscenes. A
     // TimelinePlayerComponent plays it on its entity. A track's target is found from the player by a path of entity names ("" the
@@ -32,6 +35,7 @@ namespace Nox
         Audio,          // UE's Audio track: each key starts a section playing its sound (TimelineKey::Asset, a clip or an audio graph);
                         // Value = (length, 0: the sound's length; start offset in the sound, s; volume; 3D, 1: at the track's target,
                         // 0: 2D). Played while the timeline plays (from the right place when it starts inside a section), stopped on pause
+        ComponentProperty, // Reflection-driven track: TimelineTrack::Parameter = "ComponentName.FieldName" (any Animatable reflected field)
         Count
     };
 
@@ -102,5 +106,11 @@ namespace Nox
         // section. `soundLength(asset)`: a sound's length in seconds (0: unknown or endless -- the section runs to its Length, or on).
         bool AudioSectionAt(const TimelineTrack& track, float time, float (*soundLength)(AssetHandle), int& outSection, float& outSoundTime);
         void SortKeys(TimelineTrack& track);
+
+        // Reflection-driven ComponentProperty helpers ("ComponentName.FieldName" -> TypeDesc + FieldDesc + direct offset read/write).
+        bool ResolveComponentProperty(std::string_view parameter, const TypeDesc*& outType, const FieldDesc*& outField);
+        int GetFieldComponentCount(const FieldDesc& field);
+        bool ReadComponentProperty(const FieldDesc& field, const void* instance, glm::vec4& outValue);
+        bool WriteComponentProperty(const FieldDesc& field, void* instance, const glm::vec4& value);
     }
 }

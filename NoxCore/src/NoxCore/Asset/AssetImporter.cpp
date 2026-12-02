@@ -15,6 +15,7 @@
 #include "TimelineImporter.h"
 #include "VolumeImporter.h"
 #include "VfxAsset.h"
+#include "UIDocumentAsset.h"
 #include "NoxCore/Core/Log.h"
 #include "NoxCore/Project/Project.h"
 #include "NoxCore/Renderer/Font.h"
@@ -107,6 +108,13 @@ namespace Nox
                 return {};
             vfx->Handle = h;
             return Ref<Asset>(vfx);
+        }},
+        { AssetType::UIDocument, [](AssetHandle h, const AssetMetadata& meta) -> Ref<Asset> {
+            Ref<UIDocumentAsset> doc = CreateRef<UIDocumentAsset>();
+            if (!doc->Load(Project::GetActiveAssetDirectory() / meta.FilePath))
+                return {};
+            doc->Handle = h;
+            return Ref<Asset>(doc);
         }}
     };
     

@@ -10,7 +10,8 @@ internal enum ComponentType
     ParticleEmitter = 6,
     Mesh = 7,
     AudioSource = 8,
-    Vfx = 9
+    Vfx = 9,
+    UIDocument = 10
 }
 
 public abstract class Component

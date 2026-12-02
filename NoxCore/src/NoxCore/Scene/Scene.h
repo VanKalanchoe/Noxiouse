@@ -33,6 +33,7 @@ namespace Nox
     class Timeline;
     struct TimelineKey;
     struct TimelineAudioVoice;
+    class GameUIManager;
 
     class Scene : public Asset
     {
@@ -111,6 +112,9 @@ namespace Nox
 
         void SetRenderer(Renderer* renderer);
         void SetRenderer2D(Renderer2D* renderer) { m_renderer2D = renderer; }
+
+        GameUIManager& GetGameUI();
+        const GameUIManager* FindGameUI() const { return m_GameUI.get(); }
 
         // Every asset handle this scene's components reference - the roots for unloading unused assets.
         void CollectAssetReferences(std::unordered_set<AssetHandle>& outHandles);
@@ -656,5 +660,8 @@ namespace Nox
 
         Renderer* m_renderer = nullptr;
         Renderer2D* m_renderer2D = nullptr;
+        std::unique_ptr<GameUIManager> m_GameUI;
+
+        friend class GameUIManager;
     };
 }

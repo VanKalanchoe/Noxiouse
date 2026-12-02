@@ -61,7 +61,10 @@ namespace Nox
         {
             if (open.Editor->GetHandle() == handle)
             {
-                Raise(*dock, open.Title);
+                if (open.WorkspaceTab)
+                    SetActiveWorkspaceTab(handle);
+                else
+                    Raise(*dock, open.Title);
                 return true;
             }
         }
@@ -77,10 +80,19 @@ namespace Nox
         editor->Notify = m_Hooks.Notify;
         editor->OpenAsset = m_Hooks.OpenAsset;
         std::string title = editor->GetWindowTitle();
+        const bool isTab = editor->OpensAsWorkspaceTab();
         const Ref<NoxUI::UIElement> root = editor->BuildUI();
+        if (isTab)
+        {
+            m_Open.push_back({ std::move(editor), std::move(title), root, true, false });
+            m_ActiveWorkspaceTab = handle;
+            if (m_Hooks.OnWorkspaceTabsChanged)
+                m_Hooks.OnWorkspaceTabsChanged();
+            return true;
+        }
         const float offset = static_cast<float>((m_Open.size() % 5) * 28);
         dock->FloatPanel(title, root, { 220.0f + offset, 90.0f + offset }, editor->GetDefaultSize(), false);
-        m_Open.push_back({ std::move(editor), std::move(title), root });
+        m_Open.push_back({ std::move(editor), std::move(title), root, false, false });
         return true;
     }
 
@@ -89,12 +101,26 @@ namespace Nox
         if (m_Open.empty())
             return;
         NoxUI::UIDockSpace* dock = Dock();
+        bool tabsChanged = false;
         // A window open nowhere (not docked, floating or torn off) ends its editor. Closing asked about unsaved edits
         // (CanClosePanel); a window gone another way drops them (the asset is the file's again) and says so. An asset deleted
         // while open ends its editor too.
         std::erase_if(m_Open, [&](OpenEditor& open)
         {
-            const bool assetGone = !AssetManager::IsAssetHandleValid(open.Editor->GetHandle());
+            const AssetHandle h = open.Editor->GetHandle();
+            const bool assetGone = !AssetManager::IsAssetHandleValid(h);
+            if (open.WorkspaceTab)
+            {
+                if (!assetGone)
+                    return false;
+                open.Editor->EndPreview();
+                if (open.Root)
+                    open.Root->ClearSyncsRecursive();
+                if (m_ActiveWorkspaceTab == h)
+                    m_ActiveWorkspaceTab = 0;
+                tabsChanged = true;
+                return true;
+            }
             if (!assetGone && dock && dock->HasPanel(open.Title))
                 return false;
             if (assetGone && dock && !dock->RemovePanel(open.Title))
@@ -109,7 +135,117 @@ namespace Nox
             return true;
         });
         for (OpenEditor& open : m_Open)
+        {
             open.Editor->Update();
+            if (open.WorkspaceTab)
+            {
+                const bool dirty = open.Editor->IsDirty();
+                if (dirty != open.LastDirty)
+                {
+                    open.LastDirty = dirty;
+                    tabsChanged = true;
+                }
+            }
+        }
+        if (tabsChanged && m_Hooks.OnWorkspaceTabsChanged)
+            m_Hooks.OnWorkspaceTabsChanged();
+    }
+
+    std::vector<AssetEditorManager::WorkspaceTabInfo> AssetEditorManager::GetWorkspaceTabs() const
+    {
+        std::vector<WorkspaceTabInfo> tabs;
+        for (const OpenEditor& open : m_Open)
+        {
+            if (!open.WorkspaceTab)
+                continue;
+            tabs.push_back({
+                open.Editor->GetHandle(),
+                open.Editor->GetName(),
+                open.Title,
+                open.Editor->GetKind(),
+                open.Editor->IsDirty(),
+                open.Root
+            });
+        }
+        return tabs;
+    }
+
+    void AssetEditorManager::SetActiveWorkspaceTab(AssetHandle handle)
+    {
+        if (handle != 0)
+        {
+            const bool exists = std::any_of(m_Open.begin(), m_Open.end(), [&](const OpenEditor& open)
+            {
+                return open.WorkspaceTab && open.Editor->GetHandle() == handle;
+            });
+            if (!exists)
+                handle = 0;
+        }
+        if (m_ActiveWorkspaceTab != handle)
+        {
+            m_ActiveWorkspaceTab = handle;
+            if (m_Hooks.OnWorkspaceTabsChanged)
+                m_Hooks.OnWorkspaceTabsChanged();
+        }
+    }
+
+    void AssetEditorManager::CloseWorkspaceTabNow(AssetHandle handle)
+    {
+        bool removed = false;
+        std::erase_if(m_Open, [&](OpenEditor& open)
+        {
+            if (!open.WorkspaceTab || open.Editor->GetHandle() != handle)
+                return false;
+            open.Editor->EndPreview();
+            if (open.Root)
+                open.Root->ClearSyncsRecursive();
+            removed = true;
+            return true;
+        });
+        if (!removed)
+            return;
+        if (m_ActiveWorkspaceTab == handle)
+        {
+            m_ActiveWorkspaceTab = 0;
+            for (const OpenEditor& open : m_Open)
+                if (open.WorkspaceTab)
+                    m_ActiveWorkspaceTab = open.Editor->GetHandle();
+        }
+        if (m_Hooks.OnWorkspaceTabsChanged)
+            m_Hooks.OnWorkspaceTabsChanged();
+    }
+
+    void AssetEditorManager::RequestCloseWorkspaceTab(AssetHandle handle)
+    {
+        auto it = std::find_if(m_Open.begin(), m_Open.end(), [&](const OpenEditor& open)
+        {
+            return open.WorkspaceTab && open.Editor->GetHandle() == handle;
+        });
+        if (it == m_Open.end())
+            return;
+        if (!it->Editor->IsDirty() || !m_Hooks.AskSave)
+        {
+            CloseWorkspaceTabNow(handle);
+            return;
+        }
+        m_Hooks.AskSave("Save changes to the " + std::string(it->Editor->GetKind()) + " " + it->Editor->GetName() + " before closing it?",
+            [this, handle]()
+            {
+                if (AssetEditor* ed = Find(handle))
+                {
+                    ed->Save();
+                    if (!ed->IsDirty())
+                        CloseWorkspaceTabNow(handle);
+                }
+            },
+            [this, handle]()
+            {
+                if (AssetEditor* ed = Find(handle))
+                {
+                    if (ed->RevertToDisk())
+                        CloseWorkspaceTabNow(handle);
+                }
+            });
     }
 
     void AssetEditorManager::CloseWindow(const std::string& title)
@@ -154,14 +290,19 @@ namespace Nox
 
     void AssetEditorManager::CloseAll()
     {
+        const bool hadTabs = std::any_of(m_Open.begin(), m_Open.end(), [](const OpenEditor& o) { return o.WorkspaceTab; });
         for (const OpenEditor& open : m_Open)
         {
             open.Editor->EndPreview();
             if (open.Root)
                 open.Root->ClearSyncsRecursive();
-            CloseWindow(open.Title);
+            if (!open.WorkspaceTab)
+                CloseWindow(open.Title);
         }
         m_Open.clear(); // (edits not saved by now go back to the files: the caller asked)
+        m_ActiveWorkspaceTab = 0;
+        if (hadTabs && m_Hooks.OnWorkspaceTabsChanged)
+            m_Hooks.OnWorkspaceTabsChanged();
     }
 
     AssetEditor* AssetEditorManager::Find(AssetHandle handle) const

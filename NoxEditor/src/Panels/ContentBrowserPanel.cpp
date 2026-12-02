@@ -84,6 +84,7 @@ namespace Nox
         case AssetType::AcousticData:      return { "Acoustic Data",  NoxUI::ThemeColor("AssetAcousticData", { 0.44f, 0.78f, 0.82f, 1.0f }) };
         case AssetType::Volume:            return { "Volume",         NoxUI::ThemeColor("AssetVolume", { 0.72f, 0.44f, 0.96f, 1.0f }) };
         case AssetType::Vfx:               return { "VFX",            NoxUI::ThemeColor("AssetVfx", { 1.00f, 0.45f, 0.28f, 1.0f }) };
+        case AssetType::UIDocument:        return { "UI Screen",      NoxUI::ThemeColor("AssetUI", { 0.24f, 0.68f, 0.98f, 1.0f }) };
         default:                           return { "File",           NoxUI::ThemeColor("AssetFile", { 0.62f, 0.66f, 0.74f, 1.0f }) };
         }
     }
@@ -300,7 +301,7 @@ namespace Nox
         constexpr NoxUI::UIThemeToken kFolderColor{ "ContentFolder", { 0.86f, 0.70f, 0.38f, 1.0f } };
         constexpr NoxUI::UIThemeToken kScriptColor{ "ContentScript", { 0.44f, 0.62f, 0.95f, 1.0f } };
 
-        constexpr const char* kFilterNames[] = { "All Types", "Meshes", "Materials", "Textures", "Prefabs", "Scenes", "Animation", "Audio", "Scripts", "Volumes", "VFX" };
+        constexpr const char* kFilterNames[] = { "All Types", "Meshes", "Materials", "Textures", "Prefabs", "Scenes", "Animation", "Audio", "Scripts", "Volumes", "VFX", "UI Screens" };
 
         std::string ToLower(std::string_view text)
         {
@@ -1484,6 +1485,7 @@ namespace Nox
         case 8: return isScript;
         case 9: return type == AssetType::Volume;
         case 10: return type == AssetType::Vfx;
+        case 11: return type == AssetType::UIDocument;
         default: return true;
         }
     }
@@ -2197,6 +2199,22 @@ namespace Nox
         AdoptNewFile(path);
     }
 
+    void ContentBrowserPanel::CreateUIDocument()
+    {
+        const std::filesystem::path path = UniquePath(m_CurrentDirectory, "NewUIScreen", ".nui");
+        std::ofstream out(path, std::ios::binary | std::ios::trunc);
+        if (!out.is_open())
+        {
+            Notify(NoxUI::UINotificationSeverity::Error, "UI Screen not created", path.generic_string());
+            return;
+        }
+        out << R"(<Overlay Name="Root" Width="Fill" Height="Fill" HitTest="PassThrough">
+</Overlay>
+)";
+        out.close();
+        AdoptNewFile(path);
+    }
+
     void ContentBrowserPanel::CreateScript()
     {
         NoxUI::UIContext* ctx = NoxUI::UIContext::GetCurrent();
@@ -2561,6 +2579,8 @@ namespace Nox
                           "Keyed positions, lights, camera and events over time, played by a Timeline Player." });
         items.push_back({ "VFX System", "", [this]() { CreateVfx(); }, false, true, false, false,
                           "Multi-layer GPU VFX asset (.nvfx): particles, trails, beams, decals, distortion, volumes, fog, lights." });
+        items.push_back({ "UI Screen (.nui)", "", [this]() { CreateUIDocument(); }, false, true, false, false,
+                          "NoxUI declarative screen (.nui): edited visually in UI Studio and auto-cooked to .nuib binary on package." });
         items.push_back({ "", "", {}, true });
         items.push_back({ "C# Script", "", [this]() { CreateScript(); }, false, true, false, false,
                           "A behaviour class from the template, in Scripts/Source." });

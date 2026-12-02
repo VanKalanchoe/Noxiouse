@@ -188,6 +188,7 @@ namespace Nox
         void DrawPhysicsColliders3D();
         void RefreshStatusBar();
         void RefreshToolBar();
+        void RefreshDocumentTabs();
         void RefreshSceneLoadOverlay();
 
         void BuildUI(bool loadSavedLayout = true);
@@ -350,6 +351,11 @@ namespace Nox
         Ref<Texture2D> m_IconPause;
         Ref<Texture2D> m_IconSimulate;
         Ref<Texture2D> m_IconStep;
+
+        Ref<NoxUI::UIStackBox> m_DocumentBar;
+        Ref<NoxUI::UIStackBox> m_DocumentTabsBox;
+        Ref<NoxUI::UIOverlayBox> m_WorkspaceHost;
+        std::string m_LastSceneTabLabel;
 
         Ref<NoxUI::UIStackBox> m_ToolBar;
         Ref<NoxUI::UIIconButton> m_PlayBtnWrap;

@@ -43,7 +43,7 @@ namespace Nox
     static bool SkippedWhileHeadless(AssetType type)
     {
         return type == AssetType::Texture2D || type == AssetType::Font || type == AssetType::AudioClip || type == AssetType::AcousticData ||
-               type == AssetType::MaterialShader;
+               type == AssetType::MaterialShader || type == AssetType::UIDocument;
     }
 
     static std::string_view ImageFormatToString(nri::ImageFormat format)
@@ -151,7 +151,9 @@ namespace Nox
         { ".nmatgraph", AssetType::MaterialGraph },
         { ".nvdb", AssetType::Volume },
         { ".vdb", AssetType::Volume },
-        { ".nvfx", AssetType::Vfx }
+        { ".nvfx", AssetType::Vfx },
+        { ".nui", AssetType::UIDocument },
+        { ".nuib", AssetType::UIDocument }
     };
 
     AssetType EditorAssetManager::GetAssetTypeFromExtension(const std::filesystem::path& extension)
@@ -2525,7 +2527,7 @@ namespace Nox
             std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
             if (ext == ".nox" || ext == ".nanim" || ext == ".nskel" || ext == ".nmat" ||
                 ext == ".ntex" || ext == ".nanimgraph" || ext == ".naudiograph" || ext == ".nprefab" || ext == ".ntimeline" ||
-                ext == ".ttf" || ext == ".otf" || ext == ".wav" || ext == ".ogg" || ext == ".flac" || ext == ".mp3" || ext == ".slang" || ext == ".nmatgraph" || ext == ".nvdb" || ext == ".vdb" || ext == ".nvfx")
+                ext == ".ttf" || ext == ".otf" || ext == ".wav" || ext == ".ogg" || ext == ".flac" || ext == ".mp3" || ext == ".slang" || ext == ".nmatgraph" || ext == ".nvdb" || ext == ".vdb" || ext == ".nvfx" || ext == ".nui" || ext == ".nuib")
             {
                 std::filesystem::path relativePath = entry.path().lexically_relative(assetDir).lexically_normal();
 

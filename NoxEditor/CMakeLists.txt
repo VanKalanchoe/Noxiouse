@@ -20,7 +20,7 @@ endif()
 target_sources(${PROJECT_NAME} PRIVATE
     ${NOXEDITOR_FILES}
 )
-target_link_libraries(${PROJECT_NAME} PRIVATE NoxCore)
+target_link_libraries(${PROJECT_NAME} PRIVATE NoxCore NoxUI::EditorTools)
 target_precompile_headers(${PROJECT_NAME} PRIVATE "${CMAKE_SOURCE_DIR}/NoxCore/src/NoxPCH.h")
 
 target_include_directories(${PROJECT_NAME} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src" "${CMAKE_CURRENT_SOURCE_DIR}")
@@ -112,13 +112,50 @@ if(WIN32)
             "$<TARGET_FILE_DIR:${PROJECT_NAME}>"
         COMMAND ${CMAKE_COMMAND} -E rm -rf
             "$<TARGET_FILE_DIR:${PROJECT_NAME}>/development"
+        # Exclude NVIDIA Nsight Perf SDK binary (governed by separate proprietary SDK license).
+        COMMAND ${CMAKE_COMMAND} -E rm -f
+            "$<TARGET_FILE_DIR:${PROJECT_NAME}>/sl.nvperf.dll"
     )
+    if(EXISTS "${CMAKE_SOURCE_DIR}/NoxCore/vendors/Streamline/3rd-party-licenses.md")
+        add_custom_command(TARGET ${PROJECT_NAME} POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                "${CMAKE_SOURCE_DIR}/NoxCore/vendors/Streamline/3rd-party-licenses.md"
+                "$<TARGET_FILE_DIR:${PROJECT_NAME}>/STREAMLINE_3RD_PARTY_LICENSES.md"
+        )
+    endif()
 
     add_custom_command(TARGET ${PROJECT_NAME} POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E copy_if_different
             "${CMAKE_SOURCE_DIR}/NoxCore/vendors/steamaudio/lib/windows-x64/phonon.dll"
             "$<TARGET_FILE_DIR:${PROJECT_NAME}>"
     )
+    if(EXISTS "${CMAKE_SOURCE_DIR}/NoxCore/vendors/steamaudio/THIRDPARTY.md")
+        add_custom_command(TARGET ${PROJECT_NAME} POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                "${CMAKE_SOURCE_DIR}/NoxCore/vendors/steamaudio/THIRDPARTY.md"
+                "$<TARGET_FILE_DIR:${PROJECT_NAME}>/STEAMAUDIO_THIRDPARTY.md"
+        )
+    endif()
+    if(EXISTS "${CMAKE_SOURCE_DIR}/THIRD_PARTY_NOTICES.md")
+        add_custom_command(TARGET ${PROJECT_NAME} POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                "${CMAKE_SOURCE_DIR}/THIRD_PARTY_NOTICES.md"
+                "$<TARGET_FILE_DIR:${PROJECT_NAME}>/THIRD_PARTY_NOTICES.md"
+        )
+    endif()
+    if(NOXUI_HAS_FFMPEG AND EXISTS "${CMAKE_SOURCE_DIR}/NoxCore/vendors/NoxUI/LICENSES/LGPL-2.1.txt")
+        add_custom_command(TARGET ${PROJECT_NAME} POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                "${CMAKE_SOURCE_DIR}/NoxCore/vendors/NoxUI/LICENSES/LGPL-2.1.txt"
+                "$<TARGET_FILE_DIR:${PROJECT_NAME}>/LGPL-2.1.txt"
+        )
+    endif()
+    if(COMMAND noxui_copy_thorvg_dll)
+        noxui_copy_thorvg_dll(${PROJECT_NAME})
+    endif()
+    if(COMMAND noxui_copy_ffmpeg_dlls)
+        noxui_copy_ffmpeg_dlls(${PROJECT_NAME})
+    endif()
 
     add_custom_command(TARGET ${PROJECT_NAME} POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E copy_directory_if_different
@@ -131,8 +168,14 @@ if(WIN32)
                 "$<TARGET_FILE_DIR:${PROJECT_NAME}>/AgilitySDK"
             COMMAND ${CMAKE_COMMAND} -E copy_if_different
                 "${CMAKE_SOURCE_DIR}/NoxCore/vendors/AgilitySDK/D3D12Core.dll"
-                "${CMAKE_SOURCE_DIR}/NoxCore/vendors/AgilitySDK/d3d12SDKLayers.dll"
                 "$<TARGET_FILE_DIR:${PROJECT_NAME}>/AgilitySDK"
         )
+        if(NOT NOX_DIST AND EXISTS "${CMAKE_SOURCE_DIR}/NoxCore/vendors/AgilitySDK/d3d12SDKLayers.dll")
+            add_custom_command(TARGET ${PROJECT_NAME} POST_BUILD
+                COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                    "${CMAKE_SOURCE_DIR}/NoxCore/vendors/AgilitySDK/d3d12SDKLayers.dll"
+                    "$<TARGET_FILE_DIR:${PROJECT_NAME}>/AgilitySDK"
+            )
+        endif()
     endif()
 endif()

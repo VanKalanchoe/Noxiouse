@@ -1074,6 +1074,35 @@ namespace Nox
         VfxComponent(const VfxComponent&) = default;
     };
 
+    // Where a UIDocumentComponent renders: Screen-Space (HUD / menus over the viewport) or World-Space (3D diegetic quad in the scene).
+    enum class UIRenderSpace : uint8_t
+    {
+        ScreenSpace = 0,
+        WorldSpace  = 1
+    };
+
+    // Attaches a NoxUI declarative screen (.nui / cooked .nuib v2) to an entity.
+    // Supports Screen-Space HUD/menus (SortOrder, auto-scaling, isolated from Editor chrome) and
+    // World-Space 3D diegetic UI (rendered to an offscreen GPU texture on a 3D quad with raycast pointer interaction).
+    struct UIDocumentComponent
+    {
+        AssetHandle Document = 0;
+        UIRenderSpace RenderSpace = UIRenderSpace::ScreenSpace;
+        int32_t SortOrder = 0;
+        bool Visible = true;
+        bool Interactable = true;
+        bool PlayOnStart = true;
+        bool AutoScale = true;
+        glm::vec2 ReferenceResolution{ 1920.0f, 1080.0f };
+        glm::vec2 WorldSize{ 2.0f, 1.125f };          // Meters (WorldSpace only)
+        glm::ivec2 WorldPixelSize{ 1024, 576 };       // Offscreen render resolution (WorldSpace only)
+        bool DoubleSided = true;                      // WorldSpace only
+        float EmissiveIntensity = 1.0f;               // WorldSpace brightness multiplier
+
+        UIDocumentComponent() = default;
+        UIDocumentComponent(const UIDocumentComponent&) = default;
+    };
+
     struct SpriteRendererComponent
     {
         glm::vec4 Color{ 1.0f, 1.0f, 1.0f, 1.0f };
@@ -1534,7 +1563,7 @@ namespace Nox
     using AllComponents = 
         ComponentGroup<TransformComponent, WorldTransformComponent, RelationshipComponent, DirtyTransformComponent, FolderComponent,
         MeshComponent, MaterialComponent, MetadataComponent, ModelInstanceComponent, ModelNodeComponent, PrefabInstanceComponent, PrefabNodeComponent, DirectionalLightComponent, PointLightComponent, SpotLightComponent, RectLightComponent, DiscLightComponent, ReflectionProbeComponent, IrradianceVolumeComponent, EnvironmentLightComponent, AnimatorComponent,
-        TimelinePlayerComponent, AudioSourceComponent, ImpactSoundComponent, AudioListenerComponent, AudioVolumeComponent, AcousticProbeVolumeComponent, PostProcessVolumeComponent, ParticleEmitterComponent, TrailRendererComponent, BeamRendererComponent, DecalComponent, DistortionComponent, VolumeComponent, LocalFogVolumeComponent, VoxelWorldComponent, VfxComponent, SpriteRendererComponent,
+        TimelinePlayerComponent, AudioSourceComponent, ImpactSoundComponent, AudioListenerComponent, AudioVolumeComponent, AcousticProbeVolumeComponent, PostProcessVolumeComponent, ParticleEmitterComponent, TrailRendererComponent, BeamRendererComponent, DecalComponent, DistortionComponent, VolumeComponent, LocalFogVolumeComponent, VoxelWorldComponent, VfxComponent, UIDocumentComponent, SpriteRendererComponent,
             CircleRendererComponent, CameraComponent, ScriptComponent,
             /*NativeScriptComponent,*/ RigidBody2DComponent, BoxCollider2DComponent,
             CircleCollider2DComponent, RigidBody3DComponent, BoxCollider3DComponent,

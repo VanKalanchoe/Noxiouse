@@ -33,6 +33,8 @@ namespace Nox
         // The window's title ("Graph: UAL_Locomotion"); one window per asset.
         virtual std::string GetWindowTitle() const = 0;
         virtual NoxUI::UIVec2 GetDefaultSize() const { return { 900.0f, 600.0f }; }
+        // True: opens as a top-level Unreal-style full-workspace document tab (replacing the 3D Scene workspace while active).
+        virtual bool OpensAsWorkspaceTab() const { return false; }
 
         // False: the asset could not be loaded (no window is made).
         virtual bool IsValid() const { return true; }
@@ -85,17 +87,35 @@ namespace Nox
             // The "Save changes?" dialog: its text, then Save and Don't Save (Cancel does nothing).
             std::function<void(const std::string& text, std::function<void()> save, std::function<void()> dontSave)> AskSave;
             std::function<void(AssetHandle)> OpenAsset;
+            // Fired whenever a top-level workspace document tab opens, closes, activates, or changes dirty state.
+            std::function<void()> OnWorkspaceTabsChanged;
+        };
+
+        struct WorkspaceTabInfo
+        {
+            AssetHandle Handle = 0;
+            std::string Name;
+            std::string Title;
+            const char* Kind = "";
+            bool Dirty = false;
+            Ref<NoxUI::UIElement> Root;
         };
 
         AssetEditorRegistry& GetRegistry() { return m_Registry; }
         void SetHooks(Hooks hooks) { m_Hooks = std::move(hooks); }
 
         bool HasEditorFor(AssetType type) const { return m_Registry.Find(type) != nullptr; }
-        // Opens the asset's editor in a floating window, or brings its open window to the front. False: no editor for the type,
-        // or the asset could not be loaded (a toast says so).
+        // Opens the asset's editor (as a full-workspace document tab if OpensAsWorkspaceTab(), else floating window),
+        // or activates its existing tab/window.
         bool Open(AssetHandle handle);
         // Once a frame: editors whose window is gone end (unsaved edits dropped, said); the others update.
         void Update();
+
+        // Top-level Unreal-style workspace document tabs (0 = 3D Scene workspace).
+        std::vector<WorkspaceTabInfo> GetWorkspaceTabs() const;
+        AssetHandle GetActiveWorkspaceTab() const { return m_ActiveWorkspaceTab; }
+        void SetActiveWorkspaceTab(AssetHandle handle);
+        void RequestCloseWorkspaceTab(AssetHandle handle);
 
         // UIDockSpace::CanClosePanel for the editors' windows: false keeps a window with unsaved edits open and asks.
         bool CanClosePanel(const std::string& title);
@@ -119,13 +139,17 @@ namespace Nox
             std::unique_ptr<AssetEditor> Editor;
             std::string Title;
             Ref<NoxUI::UIElement> Root; // (its syncs are dropped before the editor goes: the window can show for one more frame)
+            bool WorkspaceTab = false;
+            bool LastDirty = false;
         };
         static void CloseWindow(const std::string& title);
+        void CloseWorkspaceTabNow(AssetHandle handle);
         OpenEditor* FindByTitle(const std::string& title);
         void Say(NoxUI::UINotificationSeverity severity, std::string title, std::string message) const;
 
         AssetEditorRegistry m_Registry;
         Hooks m_Hooks;
         std::vector<OpenEditor> m_Open;
+        AssetHandle m_ActiveWorkspaceTab = 0; // 0 = 3D Scene tab
     };
 }

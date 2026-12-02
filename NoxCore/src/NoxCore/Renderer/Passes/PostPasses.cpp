@@ -2,6 +2,7 @@
 #include "NoxCore/Renderer/Renderer.h"
 
 #include <algorithm>
+#include <NoxUI/Backends/noxui_impl_noxrhi.h>
 
 #include "FrameGraphResources.h"
 
@@ -173,14 +174,59 @@ namespace Nox
             });
     }
 
+    void Renderer::addWorldUIPasses()
+    {
+        if (!m_noxUIInitialized || m_worldUISurfaces.empty())
+            return;
+
+        for (size_t i = 0; i < m_worldUISurfaces.size(); ++i)
+        {
+            const WorldUISurface& surf = m_worldUISurfaces[i];
+            if (!surf.DrawList || !surf.Target || surf.DrawList->IsEmpty())
+                continue;
+
+            const NoxUI_NoxRHIDrawData dd = NoxUI_ImplNoxRHI_PrepareDrawData(*surf.DrawList, frameIndex, surf.ViewportSlot);
+            const RGTexture targetTex = m_renderGraph.ImportTexture("WorldUI Target", surf.Target->GetHandle());
+            const nri::Extent2D extent{ surf.Target->GetWidth(), surf.Target->GetHeight() };
+
+            m_renderGraph.AddPass("WorldUI Upload", RGPassFlags::NeverCull,
+                [](RGBuilder& builder) { builder.RecordExclusive("NoxUI"); },
+                [dd](RGPassContext& context)
+                {
+                    NoxUI_ImplNoxRHI_CopyData(context.Cmd(), dd);
+                });
+
+            m_renderGraph.AddPass("WorldUI Render", RGPassFlags::Raster | RGPassFlags::NeverCull,
+                [targetTex, extent](RGBuilder& builder)
+                {
+                    builder.ColorTarget(targetTex, NRI_LOAD_OP_CLEAR, NRI_STORE_OP_STORE, nri::ClearColor{ 0.0f, 0.0f, 0.0f, 0.0f });
+                    builder.RecordExclusive("NoxUI");
+                    builder.SetRenderArea(extent, RGViewport::None);
+                },
+                [dd](RGPassContext& context)
+                {
+                    NoxUI_ImplNoxRHI_RenderDrawData(context.Cmd(), dd);
+                });
+        }
+    }
+
     void Renderer::addOverlay2DPass()
     {
         const FrameGraphResources& resources = m_renderGraph.GetBlackboard().Get<FrameGraphResources>();
 
-        // Quads, circles, text, gizmos on the LDR scene, depth-tested against the display-resolution depth.
+        std::vector<RGTexture> worldUITargets;
+        for (size_t i = 0; i < m_worldUISurfaces.size(); ++i)
+        {
+            if (m_worldUISurfaces[i].Target)
+                worldUITargets.push_back(m_renderGraph.ImportTexture("WorldUI Target", m_worldUISurfaces[i].Target->GetHandle()));
+        }
+
+        // Quads, circles, text, gizmos, and World-Space 3D UI canvases on the LDR scene, depth-tested against the display-resolution depth.
         m_renderGraph.AddPass("2D Overlay", RGPassFlags::Raster,
             [&](RGBuilder& builder)
             {
+                for (const RGTexture tex : worldUITargets)
+                    ReadIfValid(builder, tex);
                 builder.ColorTarget(resources.Scene, NRI_LOAD_OP_LOAD, NRI_STORE_OP_STORE);
                 builder.ColorTarget(resources.EntityHi, NRI_LOAD_OP_LOAD, NRI_STORE_OP_STORE);
                 builder.DepthTarget(resources.DepthHi, NRI_LOAD_OP_LOAD, NRI_STORE_OP_STORE);
@@ -212,6 +258,38 @@ namespace Nox
                 cmd.setColorWriteMask(1, nri::ColorComponent::R | nri::ColorComponent::G | nri::ColorComponent::B | nri::ColorComponent::A);
 
                 m_renderer2D->Flush(cmd, m_uniformBuffers[frameIndex], frameIndex);
+            });
+    }
+
+    void Renderer::addGameUIPass()
+    {
+        if (!m_noxUIInitialized || m_gameUIDrawList.IsEmpty())
+            return;
+
+        const FrameGraphResources& resources = m_renderGraph.GetBlackboard().Get<FrameGraphResources>();
+        if (!resources.Scene.IsValid())
+            return;
+
+        constexpr uint32_t kGameUIScreenSlot = 1000u;
+        const NoxUI_NoxRHIDrawData dd = NoxUI_ImplNoxRHI_PrepareDrawData(m_gameUIDrawList, frameIndex, kGameUIScreenSlot);
+
+        m_renderGraph.AddPass("GameUI Upload", RGPassFlags::NeverCull,
+            [](RGBuilder& builder) { builder.RecordExclusive("NoxUI"); },
+            [dd](RGPassContext& context)
+            {
+                NoxUI_ImplNoxRHI_CopyData(context.Cmd(), dd);
+            });
+
+        m_renderGraph.AddPass("GameUI Screen Pass", RGPassFlags::Raster | RGPassFlags::NeverCull,
+            [&](RGBuilder& builder)
+            {
+                builder.ColorTarget(resources.Scene, NRI_LOAD_OP_LOAD, NRI_STORE_OP_STORE);
+                builder.RecordExclusive("NoxUI");
+                builder.SetRenderArea(m_frame.outputExtent, RGViewport::None);
+            },
+            [dd](RGPassContext& context)
+            {
+                NoxUI_ImplNoxRHI_RenderDrawData(context.Cmd(), dd);
             });
     }
 
