@@ -53,6 +53,7 @@ namespace
 #endif
 #include "VoxTests.inl"
 #include "VoxelWorldTests.inl"
+#include "ReflectionTests.inl"
 
 using namespace Nox;
 
@@ -767,6 +768,7 @@ int main()
         s_Report->flush_on(spdlog::level::trace);
     }
     TestConsole();
+    TestReflection();
     TestCustomLitShaders();
     TestMaterialGraph();
     TestEntityGraphParameters();

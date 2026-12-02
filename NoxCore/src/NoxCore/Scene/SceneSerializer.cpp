@@ -27,6 +27,8 @@
 #include "NoxCore/Scene/Components.h"
 #include "NoxCore/Scene/ModelInstance.h"
 #include "NoxCore/Scene/PrefabInstance.h"
+#include "NoxCore/Reflection/ComponentReflection.h"
+#include "NoxCore/Reflection/ReflectionYaml.h"
 #include "NoxCore/Renderer/Mesh.h"
 
 namespace YAML
@@ -196,64 +198,6 @@ namespace Nox
         return out;
     }
 
-    static std::string Rigidbody2DTypeToString(RigidBody2DComponent::BodyType bodyType)
-    {
-        switch (bodyType)
-        {
-        case RigidBody2DComponent::BodyType::Static: return "Static";
-        case RigidBody2DComponent::BodyType::Dynamic: return "Dynamic";
-        case RigidBody2DComponent::BodyType::Kinematic: return "Kinematic";
-        }
-
-        NOX_CORE_ASSERT(false, "Unknown RigidBody2DComponent::BodyType!");
-        return {};
-    }
-
-    static RigidBody2DComponent::BodyType Rigidbody2DTypeTFromString(const std::string& bodyTypeString)
-    {
-        if (bodyTypeString == "Static") return RigidBody2DComponent::BodyType::Static;
-        if (bodyTypeString == "Dynamic") return RigidBody2DComponent::BodyType::Dynamic;
-        if (bodyTypeString == "Kinematic") return RigidBody2DComponent::BodyType::Kinematic;
-
-        NOX_CORE_ASSERT(false, "Unknown RigidBody2DComponent::BodyType!");
-        return RigidBody2DComponent::BodyType::Static;
-    }
-
-    static std::string_view Rigidbody3DTypeToString(RigidBody3DComponent::BodyType bodyType)
-    {
-        switch (bodyType)
-        {
-        case RigidBody3DComponent::BodyType::Static: return "Static";
-        case RigidBody3DComponent::BodyType::Dynamic: return "Dynamic";
-        case RigidBody3DComponent::BodyType::Kinematic: return "Kinematic";
-        }
-        return "Static";
-    }
-
-    static RigidBody3DComponent::BodyType Rigidbody3DTypeFromString(const std::string& bodyTypeString)
-    {
-        if (bodyTypeString == "Static") return RigidBody3DComponent::BodyType::Static;
-        if (bodyTypeString == "Dynamic") return RigidBody3DComponent::BodyType::Dynamic;
-        if (bodyTypeString == "Kinematic") return RigidBody3DComponent::BodyType::Kinematic;
-        return RigidBody3DComponent::BodyType::Static;
-    }
-
-    static std::string_view MotionQualityToString(RigidBody3DComponent::MotionQuality quality)
-    {
-        switch (quality)
-        {
-        case RigidBody3DComponent::MotionQuality::Discrete: return "Discrete";
-        case RigidBody3DComponent::MotionQuality::LinearCast: return "LinearCast";
-        }
-        return "Discrete";
-    }
-
-    static RigidBody3DComponent::MotionQuality MotionQualityFromString(const std::string& qualityString)
-    {
-        if (qualityString == "LinearCast") return RigidBody3DComponent::MotionQuality::LinearCast;
-        return RigidBody3DComponent::MotionQuality::Discrete;
-    }
-
     SceneSerializer::SceneSerializer(const Ref<Scene>& scene) : m_Scene(scene)
     {
     }
@@ -328,103 +272,35 @@ namespace Nox
         return root && root.HasComponent<PrefabInstanceComponent>();
     }
 
-    // A 3D sound's spatial settings (Audio Source, Impact Sound): keys in the component's map.
+    // A 3D sound's spatial settings (Audio Source): keys in the component's map via reflected AudioSpatialSettings.
     static void EmitSpatialSettings(YAML::Emitter& out, const AudioSpatialSettings& spatial)
     {
-        out << YAML::Key << "MinDistance" << YAML::Value << spatial.MinDistance;
-        out << YAML::Key << "MaxDistance" << YAML::Value << spatial.MaxDistance;
-        out << YAML::Key << "Attenuation" << YAML::Value << std::string(NoxAudio::AudioAttenuationToString(spatial.Attenuation));
-        out << YAML::Key << "DopplerLevel" << YAML::Value << spatial.DopplerLevel;
-        out << YAML::Key << "Spatialization" << YAML::Value << std::string(NoxAudio::AudioSpatializationToString(spatial.Spatialization));
-        out << YAML::Key << "AirAbsorption" << YAML::Value << spatial.AirAbsorption;
-        out << YAML::Key << "Occlusion" << YAML::Value << spatial.Occlusion;
-        out << YAML::Key << "SourceRadius" << YAML::Value << spatial.SourceRadius;
-        out << YAML::Key << "Reflections" << YAML::Value << spatial.Reflections;
-        out << YAML::Key << "Pathing" << YAML::Value << spatial.Pathing;
+        EnsureCoreComponentReflectionRegistered();
+        if (const TypeDesc* desc = TypeRegistry::Get().Find<AudioSpatialSettings>())
+            ReflectionYaml::SerializeFields(out, *desc, &spatial);
     }
 
     static void ReadSpatialSettings(const YAML::Node& node, AudioSpatialSettings& spatial)
     {
-        if (node["MinDistance"])
-            spatial.MinDistance = node["MinDistance"].as<float>();
-        if (node["MaxDistance"])
-            spatial.MaxDistance = node["MaxDistance"].as<float>();
-        if (node["Attenuation"])
-            spatial.Attenuation = NoxAudio::AudioAttenuationFromString(node["Attenuation"].as<std::string>());
-        if (node["DopplerLevel"])
-            spatial.DopplerLevel = node["DopplerLevel"].as<float>();
-        if (node["Spatialization"])
-            spatial.Spatialization = NoxAudio::AudioSpatializationFromString(node["Spatialization"].as<std::string>());
-        spatial.AirAbsorption = node["AirAbsorption"].as<bool>(true);
-        spatial.Occlusion = node["Occlusion"].as<bool>(true);
-        spatial.SourceRadius = node["SourceRadius"].as<float>(0.5f);
-        spatial.Reflections = node["Reflections"].as<bool>(true);
-        spatial.Pathing = node["Pathing"].as<bool>(false);
+        EnsureCoreComponentReflectionRegistered();
+        if (const TypeDesc* desc = TypeRegistry::Get().Find<AudioSpatialSettings>())
+            ReflectionYaml::DeserializeFields(node, *desc, &spatial);
     }
 
-    // A Post Process Volume's settings (PostProcessSettings): every field by name; one missing reads as its default.
-    static void EmitPostProcessSettings(YAML::Emitter& out, const PostProcessSettings& settings)
+    template <typename T>
+    static void SerializeReflectedComponent(YAML::Emitter& out, Entity entity)
     {
-        out << YAML::Key << "Settings" << YAML::Value << YAML::BeginMap;
-        out << YAML::Key << "Bloom" << YAML::Value << settings.Bloom;
-        out << YAML::Key << "BloomIntensity" << YAML::Value << settings.BloomIntensity;
-        out << YAML::Key << "BloomRadius" << YAML::Value << settings.BloomRadius;
-        out << YAML::Key << "LensFlares" << YAML::Value << settings.LensFlares;
-        out << YAML::Key << "DepthOfField" << YAML::Value << settings.DepthOfField;
-        out << YAML::Key << "FocusDistanceMeters" << YAML::Value << settings.FocusDistanceMeters;
-        out << YAML::Key << "FStop" << YAML::Value << settings.FStop;
-        out << YAML::Key << "MaxBlurPixels" << YAML::Value << settings.MaxBlurPixels;
-        out << YAML::Key << "MotionBlur" << YAML::Value << settings.MotionBlur;
-        out << YAML::Key << "MotionBlurShutter" << YAML::Value << settings.MotionBlurShutter;
-        out << YAML::Key << "MotionBlurMaxPixels" << YAML::Value << settings.MotionBlurMaxPixels;
-        out << YAML::Key << "Saturation" << YAML::Value << settings.Saturation;
-        out << YAML::Key << "Contrast" << YAML::Value << settings.Contrast;
-        out << YAML::Key << "Vignette" << YAML::Value << settings.Vignette;
-        out << YAML::Key << "FilmGrain" << YAML::Value << settings.FilmGrain;
-        out << YAML::Key << "ChromaticAberration" << YAML::Value << settings.ChromaticAberration;
-        out << YAML::Key << "Sharpen" << YAML::Value << settings.Sharpen;
-        out << YAML::Key << "LutPath" << YAML::Value << settings.LutPath;
-        out << YAML::Key << "LutStrength" << YAML::Value << settings.LutStrength;
-        out << YAML::Key << "Outlines" << YAML::Value << settings.Outlines;
-        out << YAML::Key << "OutlineColor" << YAML::Value << settings.OutlineColor;
-        out << YAML::Key << "OutlineThickness" << YAML::Value << settings.OutlineThickness;
-        out << YAML::Key << "OutlineDepthSensitivity" << YAML::Value << settings.OutlineDepthSensitivity;
-        out << YAML::Key << "OutlineNormalSensitivity" << YAML::Value << settings.OutlineNormalSensitivity;
-        out << YAML::Key << "OutlineToonOnly" << YAML::Value << settings.OutlineToonOnly;
-        out << YAML::Key << "OutlineFadeDistanceMeters" << YAML::Value << settings.OutlineFadeDistanceMeters;
-        out << YAML::EndMap;
+        EnsureCoreComponentReflectionRegistered();
+        if (const TypeDesc* desc = TypeRegistry::Get().Find<T>())
+            ReflectionYaml::SerializeComponent(out, entity, *desc);
     }
 
-    static void ReadPostProcessSettings(const YAML::Node& node, PostProcessSettings& settings)
+    template <typename T>
+    static void DeserializeReflectedComponent(const YAML::Node& entityNode, Entity entity)
     {
-        if (!node || !node.IsMap())
-            return;
-        settings.Bloom = node["Bloom"].as<bool>(settings.Bloom);
-        settings.BloomIntensity = node["BloomIntensity"].as<float>(settings.BloomIntensity);
-        settings.BloomRadius = node["BloomRadius"].as<float>(settings.BloomRadius);
-        settings.LensFlares = node["LensFlares"].as<float>(settings.LensFlares);
-        settings.DepthOfField = node["DepthOfField"].as<bool>(settings.DepthOfField);
-        settings.FocusDistanceMeters = node["FocusDistanceMeters"].as<float>(settings.FocusDistanceMeters);
-        settings.FStop = node["FStop"].as<float>(settings.FStop);
-        settings.MaxBlurPixels = node["MaxBlurPixels"].as<float>(settings.MaxBlurPixels);
-        settings.MotionBlur = node["MotionBlur"].as<bool>(settings.MotionBlur);
-        settings.MotionBlurShutter = node["MotionBlurShutter"].as<float>(settings.MotionBlurShutter);
-        settings.MotionBlurMaxPixels = node["MotionBlurMaxPixels"].as<float>(settings.MotionBlurMaxPixels);
-        settings.Saturation = node["Saturation"].as<float>(settings.Saturation);
-        settings.Contrast = node["Contrast"].as<float>(settings.Contrast);
-        settings.Vignette = node["Vignette"].as<float>(settings.Vignette);
-        settings.FilmGrain = node["FilmGrain"].as<float>(settings.FilmGrain);
-        settings.ChromaticAberration = node["ChromaticAberration"].as<float>(settings.ChromaticAberration);
-        settings.Sharpen = node["Sharpen"].as<float>(settings.Sharpen);
-        settings.LutPath = node["LutPath"].as<std::string>(settings.LutPath);
-        settings.LutStrength = node["LutStrength"].as<float>(settings.LutStrength);
-        settings.Outlines = node["Outlines"].as<bool>(settings.Outlines);
-        settings.OutlineColor = node["OutlineColor"].as<glm::vec3>(settings.OutlineColor);
-        settings.OutlineThickness = node["OutlineThickness"].as<float>(settings.OutlineThickness);
-        settings.OutlineDepthSensitivity = node["OutlineDepthSensitivity"].as<float>(settings.OutlineDepthSensitivity);
-        settings.OutlineNormalSensitivity = node["OutlineNormalSensitivity"].as<float>(settings.OutlineNormalSensitivity);
-        settings.OutlineToonOnly = node["OutlineToonOnly"].as<bool>(settings.OutlineToonOnly);
-        settings.OutlineFadeDistanceMeters = node["OutlineFadeDistanceMeters"].as<float>(settings.OutlineFadeDistanceMeters);
+        EnsureCoreComponentReflectionRegistered();
+        if (const TypeDesc* desc = TypeRegistry::Get().Find<T>())
+            ReflectionYaml::DeserializeComponent(entityNode, entity, *desc);
     }
 
     static void SerializeEntity(YAML::Emitter& out, Scene& scene, Entity entity, bool full = false)
@@ -631,157 +507,14 @@ namespace Nox
             out << YAML::EndMap; // MaterialComponent
         }
 
-        if (entity.HasComponent<DirectionalLightComponent>())
-        {
-            out << YAML::Key << "DirectionalLightComponent";
-            out << YAML::BeginMap;
-
-            auto& dlc = entity.GetComponent<DirectionalLightComponent>();
-            out << YAML::Key << "Color" << YAML::Value << dlc.Color;
-            out << YAML::Key << "Intensity" << YAML::Value << dlc.Intensity;
-            out << YAML::Key << "AngularDiameter" << YAML::Value << dlc.AngularDiameter;
-            out << YAML::Key << "ShadowSamples" << YAML::Value << dlc.ShadowSamples;
-
-            out << YAML::EndMap;
-        }
-
-        if (entity.HasComponent<PointLightComponent>())
-        {
-            out << YAML::Key << "PointLightComponent";
-            out << YAML::BeginMap;
-
-            auto& plc = entity.GetComponent<PointLightComponent>();
-            out << YAML::Key << "Color" << YAML::Value << plc.Color;
-            out << YAML::Key << "Intensity" << YAML::Value << plc.Intensity;
-            out << YAML::Key << "Range" << YAML::Value << plc.Range;
-            out << YAML::Key << "Radius" << YAML::Value << plc.Radius;
-            out << YAML::Key << "ShadowSamples" << YAML::Value << plc.ShadowSamples;
-
-            out << YAML::EndMap;
-        }
-
-        if (entity.HasComponent<SpotLightComponent>())
-        {
-            out << YAML::Key << "SpotLightComponent";
-            out << YAML::BeginMap;
-
-            auto& slc = entity.GetComponent<SpotLightComponent>();
-            out << YAML::Key << "Color" << YAML::Value << slc.Color;
-            out << YAML::Key << "Intensity" << YAML::Value << slc.Intensity;
-            out << YAML::Key << "Range" << YAML::Value << slc.Range;
-            out << YAML::Key << "InnerAngle" << YAML::Value << slc.InnerAngle;
-            out << YAML::Key << "OuterAngle" << YAML::Value << slc.OuterAngle;
-            out << YAML::Key << "Radius" << YAML::Value << slc.Radius;
-            out << YAML::Key << "ShadowSamples" << YAML::Value << slc.ShadowSamples;
-
-            out << YAML::EndMap;
-        }
-
-        if (entity.HasComponent<RectLightComponent>())
-        {
-            out << YAML::Key << "RectLightComponent";
-            out << YAML::BeginMap;
-
-            auto& rlc = entity.GetComponent<RectLightComponent>();
-            out << YAML::Key << "Color" << YAML::Value << rlc.Color;
-            out << YAML::Key << "Intensity" << YAML::Value << rlc.Intensity;
-            out << YAML::Key << "Width" << YAML::Value << rlc.Width;
-            out << YAML::Key << "Height" << YAML::Value << rlc.Height;
-            out << YAML::Key << "Range" << YAML::Value << rlc.Range;
-
-            out << YAML::EndMap;
-        }
-
-        if (entity.HasComponent<ReflectionProbeComponent>())
-        {
-            out << YAML::Key << "ReflectionProbeComponent";
-            out << YAML::BeginMap;
-
-            auto& rpc = entity.GetComponent<ReflectionProbeComponent>();
-            out << YAML::Key << "Extents" << YAML::Value << rpc.Extents;
-            out << YAML::Key << "BlendDistance" << YAML::Value << rpc.BlendDistance;
-            out << YAML::Key << "Intensity" << YAML::Value << rpc.Intensity;
-            out << YAML::Key << "Resolution" << YAML::Value << rpc.Resolution;
-
-            out << YAML::EndMap;
-        }
-
-        if (entity.HasComponent<IrradianceVolumeComponent>())
-        {
-            out << YAML::Key << "IrradianceVolumeComponent";
-            out << YAML::BeginMap;
-
-            auto& ivc = entity.GetComponent<IrradianceVolumeComponent>();
-            out << YAML::Key << "Extents" << YAML::Value << ivc.Extents;
-            out << YAML::Key << "ProbeSpacing" << YAML::Value << ivc.ProbeSpacing;
-            out << YAML::Key << "Intensity" << YAML::Value << ivc.Intensity;
-
-            out << YAML::EndMap;
-        }
-
-        if (entity.HasComponent<DiscLightComponent>())
-        {
-            out << YAML::Key << "DiscLightComponent";
-            out << YAML::BeginMap;
-
-            auto& dlc = entity.GetComponent<DiscLightComponent>();
-            out << YAML::Key << "Color" << YAML::Value << dlc.Color;
-            out << YAML::Key << "Intensity" << YAML::Value << dlc.Intensity;
-            out << YAML::Key << "Radius" << YAML::Value << dlc.Radius;
-            out << YAML::Key << "Range" << YAML::Value << dlc.Range;
-
-            out << YAML::EndMap;
-        }
-
-        if (entity.HasComponent<EnvironmentLightComponent>())
-        {
-            out << YAML::Key << "EnvironmentLightComponent";
-            out << YAML::BeginMap;
-
-            auto& elc = entity.GetComponent<EnvironmentLightComponent>();
-            out << YAML::Key << "Source" << YAML::Value << (elc.Source == EnvironmentSource::ProceduralSky ? "ProceduralSky" : "Texture");
-            out << YAML::Key << "TexturePath" << YAML::Value << elc.TexturePath;
-            out << YAML::Key << "RadianceScale" << YAML::Value << elc.RadianceScale;
-            out << YAML::Key << "Rotation" << YAML::Value << elc.Rotation;
-            out << YAML::Key << "Enabled" << YAML::Value << elc.Enabled;
-            out << YAML::Key << "RayleighScale" << YAML::Value << elc.RayleighScale;
-            out << YAML::Key << "MieScale" << YAML::Value << elc.MieScale;
-            out << YAML::Key << "OzoneScale" << YAML::Value << elc.OzoneScale;
-            out << YAML::Key << "MieAnisotropy" << YAML::Value << elc.MieAnisotropy;
-            out << YAML::Key << "GroundAlbedo" << YAML::Value << elc.GroundAlbedo;
-            out << YAML::Key << "AltitudeKm" << YAML::Value << elc.AltitudeKm;
-            out << YAML::Key << "AerialPerspectiveScale" << YAML::Value << elc.AerialPerspectiveScale;
-            out << YAML::Key << "Clouds" << YAML::Value << elc.Clouds;
-            out << YAML::Key << "CloudCoverage" << YAML::Value << elc.CloudCoverage;
-            out << YAML::Key << "CloudDensity" << YAML::Value << elc.CloudDensity;
-            out << YAML::Key << "CloudBottomKm" << YAML::Value << elc.CloudBottomKm;
-            out << YAML::Key << "CloudThicknessKm" << YAML::Value << elc.CloudThicknessKm;
-            out << YAML::Key << "CloudScaleKm" << YAML::Value << elc.CloudScaleKm;
-            out << YAML::Key << "CloudOffsetKm" << YAML::Value << elc.CloudOffsetKm;
-            out << YAML::Key << "CloudWind" << YAML::Value << elc.CloudWind;
-            out << YAML::Key << "SunThroughAtmosphere" << YAML::Value << elc.SunThroughAtmosphere;
-            out << YAML::Key << "Moon" << YAML::Value << elc.Moon;
-            out << YAML::Key << "MoonIntensity" << YAML::Value << elc.MoonIntensity;
-            out << YAML::Key << "MoonColor" << YAML::Value << elc.MoonColor;
-            out << YAML::Key << "MoonAngularDiameter" << YAML::Value << elc.MoonAngularDiameter;
-            out << YAML::Key << "MoonOppositeSun" << YAML::Value << elc.MoonOppositeSun;
-            out << YAML::Key << "MoonElevation" << YAML::Value << elc.MoonElevation;
-            out << YAML::Key << "MoonAzimuth" << YAML::Value << elc.MoonAzimuth;
-            out << YAML::Key << "Stars" << YAML::Value << elc.Stars;
-            out << YAML::Key << "StarIntensity" << YAML::Value << elc.StarIntensity;
-            out << YAML::Key << "HeightFog" << YAML::Value << elc.HeightFog;
-            out << YAML::Key << "FogDensity" << YAML::Value << elc.FogDensity;
-            out << YAML::Key << "FogHeightFalloff" << YAML::Value << elc.FogHeightFalloff;
-            out << YAML::Key << "FogHeight" << YAML::Value << elc.FogHeight;
-            out << YAML::Key << "FogStartDistance" << YAML::Value << elc.FogStartDistance;
-            out << YAML::Key << "FogMaxOpacity" << YAML::Value << elc.FogMaxOpacity;
-            out << YAML::Key << "FogColor" << YAML::Value << elc.FogColor;
-            out << YAML::Key << "FogFromEnvironment" << YAML::Value << elc.FogFromEnvironment;
-            out << YAML::Key << "FogSunScattering" << YAML::Value << elc.FogSunScattering;
-            out << YAML::Key << "FogSunExponent" << YAML::Value << elc.FogSunExponent;
-
-            out << YAML::EndMap;
-        }
+        SerializeReflectedComponent<DirectionalLightComponent>(out, entity);
+        SerializeReflectedComponent<PointLightComponent>(out, entity);
+        SerializeReflectedComponent<SpotLightComponent>(out, entity);
+        SerializeReflectedComponent<RectLightComponent>(out, entity);
+        SerializeReflectedComponent<ReflectionProbeComponent>(out, entity);
+        SerializeReflectedComponent<IrradianceVolumeComponent>(out, entity);
+        SerializeReflectedComponent<DiscLightComponent>(out, entity);
+        SerializeReflectedComponent<EnvironmentLightComponent>(out, entity);
 
         if (entity.HasComponent<AnimatorComponent>())
         {
@@ -818,16 +551,7 @@ namespace Nox
             out << YAML::EndMap; // AnimatorComponent
         }
 
-        if (entity.HasComponent<TimelinePlayerComponent>())
-        {
-            const auto& player = entity.GetComponent<TimelinePlayerComponent>();
-            out << YAML::Key << "TimelinePlayerComponent";
-            out << YAML::BeginMap;
-            out << YAML::Key << "Timeline" << YAML::Value << player.Timeline;
-            out << YAML::Key << "PlayOnStart" << YAML::Value << player.PlayOnStart;
-            out << YAML::Key << "Speed" << YAML::Value << player.Speed;
-            out << YAML::EndMap;
-        }
+        SerializeReflectedComponent<TimelinePlayerComponent>(out, entity);
 
         if (entity.HasComponent<AudioSourceComponent>())
         {
@@ -858,81 +582,11 @@ namespace Nox
             out << YAML::EndMap;
         }
 
-        if (entity.HasComponent<AudioListenerComponent>())
-        {
-            out << YAML::Key << "AudioListenerComponent";
-            out << YAML::BeginMap;
-            out << YAML::EndMap;
-        }
-
-        if (entity.HasComponent<ImpactSoundComponent>())
-        {
-            const auto& impact = entity.GetComponent<ImpactSoundComponent>();
-            out << YAML::Key << "ImpactSoundComponent";
-            out << YAML::BeginMap;
-            out << YAML::Key << "Sound" << YAML::Value << impact.Sound;
-            out << YAML::Key << "Volume" << YAML::Value << impact.Volume;
-            out << YAML::Key << "MinSpeed" << YAML::Value << impact.MinSpeed;
-            out << YAML::Key << "MaxSpeed" << YAML::Value << impact.MaxSpeed;
-            out << YAML::Key << "PitchVariation" << YAML::Value << impact.PitchVariation;
-            out << YAML::Key << "Cooldown" << YAML::Value << impact.Cooldown;
-            out << YAML::Key << "Bus" << YAML::Value << impact.Bus;
-            EmitSpatialSettings(out, impact.Spatialization);
-            out << YAML::EndMap;
-        }
-
-        if (entity.HasComponent<PostProcessVolumeComponent>())
-        {
-            const auto& volume = entity.GetComponent<PostProcessVolumeComponent>();
-            out << YAML::Key << "PostProcessVolumeComponent";
-            out << YAML::BeginMap;
-            out << YAML::Key << "Enabled" << YAML::Value << volume.Enabled;
-            out << YAML::Key << "Unbound" << YAML::Value << volume.Unbound;
-            out << YAML::Key << "HalfExtents" << YAML::Value << volume.HalfExtents;
-            out << YAML::Key << "Priority" << YAML::Value << volume.Priority;
-            EmitPostProcessSettings(out, volume.Settings);
-            out << YAML::EndMap;
-        }
-
-        if (entity.HasComponent<AudioVolumeComponent>())
-        {
-            const auto& volume = entity.GetComponent<AudioVolumeComponent>();
-            out << YAML::Key << "AudioVolumeComponent";
-            out << YAML::BeginMap;
-            out << YAML::Key << "HalfExtents" << YAML::Value << volume.HalfExtents;
-            out << YAML::Key << "Priority" << YAML::Value << volume.Priority;
-            out << YAML::Key << "ReverbBus" << YAML::Value << volume.ReverbBus;
-            out << YAML::Key << "ReverbSend" << YAML::Value << volume.ReverbSend;
-            out << YAML::Key << "InteriorVolume" << YAML::Value << volume.InteriorVolume;
-            out << YAML::Key << "InteriorLowPass" << YAML::Value << volume.InteriorLowPass;
-            out << YAML::Key << "ExteriorVolume" << YAML::Value << volume.ExteriorVolume;
-            out << YAML::Key << "ExteriorLowPass" << YAML::Value << volume.ExteriorLowPass;
-            out << YAML::Key << "FadeTime" << YAML::Value << volume.FadeTime;
-            out << YAML::EndMap;
-        }
-
-        if (entity.HasComponent<AcousticProbeVolumeComponent>())
-        {
-            const auto& volume = entity.GetComponent<AcousticProbeVolumeComponent>();
-            const AcousticBakeSettings& bake = volume.Settings;
-            out << YAML::Key << "AcousticProbeVolumeComponent";
-            out << YAML::BeginMap;
-            out << YAML::Key << "HalfExtents" << YAML::Value << volume.HalfExtents;
-            out << YAML::Key << "Spacing" << YAML::Value << bake.Spacing;
-            out << YAML::Key << "Height" << YAML::Value << bake.Height;
-            out << YAML::Key << "Reverb" << YAML::Value << bake.Reverb;
-            out << YAML::Key << "Pathing" << YAML::Value << bake.Pathing;
-            out << YAML::Key << "Rays" << YAML::Value << bake.Rays;
-            out << YAML::Key << "Bounces" << YAML::Value << bake.Bounces;
-            out << YAML::Key << "Duration" << YAML::Value << bake.Duration;
-            out << YAML::Key << "VisSamples" << YAML::Value << bake.VisSamples;
-            out << YAML::Key << "VisRadius" << YAML::Value << bake.VisRadius;
-            out << YAML::Key << "VisThreshold" << YAML::Value << bake.VisThreshold;
-            out << YAML::Key << "VisRange" << YAML::Value << bake.VisRange;
-            out << YAML::Key << "PathRange" << YAML::Value << bake.PathRange;
-            out << YAML::Key << "BakedData" << YAML::Value << static_cast<uint64_t>(volume.BakedData);
-            out << YAML::EndMap;
-        }
+        SerializeReflectedComponent<AudioListenerComponent>(out, entity);
+        SerializeReflectedComponent<ImpactSoundComponent>(out, entity);
+        SerializeReflectedComponent<PostProcessVolumeComponent>(out, entity);
+        SerializeReflectedComponent<AudioVolumeComponent>(out, entity);
+        SerializeReflectedComponent<AcousticProbeVolumeComponent>(out, entity);
 
         if (entity.HasComponent<LevelStreamingVolumeComponent>())
         {
@@ -948,14 +602,7 @@ namespace Nox
             out << YAML::EndMap;
         }
 
-        if (entity.HasComponent<WorldPartitionComponent>())
-        {
-            static const char* modeNames[] = { "Auto", "Spatial", "AlwaysLoaded" };
-            const auto mode = entity.GetComponent<WorldPartitionComponent>().Mode;
-            out << YAML::Key << "WorldPartitionComponent" << YAML::BeginMap;
-            out << YAML::Key << "Mode" << YAML::Value << modeNames[static_cast<int>(mode)];
-            out << YAML::EndMap;
-        }
+        SerializeReflectedComponent<WorldPartitionComponent>(out, entity);
 
         if (entity.HasComponent<HLODComponent>())
         {
@@ -965,33 +612,8 @@ namespace Nox
             out << YAML::EndMap;
         }
 
-        if (entity.HasComponent<WorldStreamingSourceComponent>())
-        {
-            const auto& source = entity.GetComponent<WorldStreamingSourceComponent>();
-            out << YAML::Key << "WorldStreamingSourceComponent" << YAML::BeginMap;
-            out << YAML::Key << "Enabled" << YAML::Value << source.Enabled;
-            out << YAML::Key << "TargetState" << YAML::Value
-                << (source.Target == WorldStreamingSourceComponent::TargetState::Loaded ? "Loaded" : "Activated");
-            out << YAML::Key << "LoadingRangeScale" << YAML::Value << source.LoadingRangeScale;
-            out << YAML::EndMap;
-        }
-
-        if (entity.HasComponent<NetworkIdentityComponent>())
-        {
-            // (Owner is runtime only: who owns it is decided by the server while the game runs.)
-            const auto& identity = entity.GetComponent<NetworkIdentityComponent>();
-            out << YAML::Key << "NetworkIdentityComponent" << YAML::BeginMap;
-            out << YAML::Key << "ReplicateTransform" << YAML::Value << identity.ReplicateTransform;
-            out << YAML::Key << "ReplicateAnimation" << YAML::Value << identity.ReplicateAnimation;
-            out << YAML::Key << "AlwaysRelevant" << YAML::Value << identity.AlwaysRelevant;
-            out << YAML::Key << "OnlyRelevantToOwner" << YAML::Value << identity.OnlyRelevantToOwner;
-            out << YAML::Key << "CullDistance" << YAML::Value << identity.CullDistance;
-            out << YAML::Key << "Priority" << YAML::Value << identity.Priority;
-            out << YAML::Key << "UpdateRate" << YAML::Value << identity.UpdateRate;
-            static const char* dormancyNames[] = { "Awake", "DormantAll", "Initial" };
-            out << YAML::Key << "Dormancy" << YAML::Value << dormancyNames[static_cast<int>(identity.Dormancy) % 3];
-            out << YAML::EndMap;
-        }
+        SerializeReflectedComponent<WorldStreamingSourceComponent>(out, entity);
+        SerializeReflectedComponent<NetworkIdentityComponent>(out, entity);
 
         if (entity.HasComponent<ParticleEmitterComponent>())
         {
@@ -1094,145 +716,13 @@ namespace Nox
             out << YAML::EndMap;
         }
 
-        if (entity.HasComponent<TrailRendererComponent>())
-        {
-            const auto& trail = entity.GetComponent<TrailRendererComponent>();
-            out << YAML::Key << "TrailRendererComponent";
-            out << YAML::BeginMap;
-            out << YAML::Key << "Emitting" << YAML::Value << trail.Emitting;
-            out << YAML::Key << "Lifetime" << YAML::Value << trail.Lifetime;
-            out << YAML::Key << "MinVertexDistance" << YAML::Value << trail.MinVertexDistance;
-            out << YAML::Key << "WidthStart" << YAML::Value << trail.WidthStart;
-            out << YAML::Key << "WidthEnd" << YAML::Value << trail.WidthEnd;
-            out << YAML::Key << "ColorStart" << YAML::Value << trail.ColorStart;
-            out << YAML::Key << "ColorEnd" << YAML::Value << trail.ColorEnd;
-            out << YAML::Key << "Intensity" << YAML::Value << trail.Intensity;
-            out << YAML::Key << "Blend" << YAML::Value << (trail.Blend == ParticleBlend::Additive ? "Additive" : "Alpha");
-            out << YAML::Key << "Texture" << YAML::Value << trail.Texture;
-            out << YAML::Key << "TextureTileU" << YAML::Value << trail.TextureTileU;
-            out << YAML::Key << "TextureScrollU" << YAML::Value << trail.TextureScrollU;
-            out << YAML::Key << "SoftEdges" << YAML::Value << trail.SoftEdges;
-            out << YAML::Key << "SoftDistance" << YAML::Value << trail.SoftDistance;
-            out << YAML::EndMap;
-        }
-
-        if (entity.HasComponent<BeamRendererComponent>())
-        {
-            const auto& beam = entity.GetComponent<BeamRendererComponent>();
-            out << YAML::Key << "BeamRendererComponent";
-            out << YAML::BeginMap;
-            out << YAML::Key << "Enabled" << YAML::Value << beam.Enabled;
-            out << YAML::Key << "TargetOffset" << YAML::Value << beam.TargetOffset;
-            out << YAML::Key << "TargetEntity" << YAML::Value << beam.TargetEntity;
-            out << YAML::Key << "LocalTarget" << YAML::Value << beam.LocalTarget;
-            out << YAML::Key << "Segments" << YAML::Value << beam.Segments;
-            out << YAML::Key << "WidthStart" << YAML::Value << beam.WidthStart;
-            out << YAML::Key << "WidthEnd" << YAML::Value << beam.WidthEnd;
-            out << YAML::Key << "NoiseAmplitude" << YAML::Value << beam.NoiseAmplitude;
-            out << YAML::Key << "NoiseFrequency" << YAML::Value << beam.NoiseFrequency;
-            out << YAML::Key << "NoiseSpeed" << YAML::Value << beam.NoiseSpeed;
-            out << YAML::Key << "ColorStart" << YAML::Value << beam.ColorStart;
-            out << YAML::Key << "ColorEnd" << YAML::Value << beam.ColorEnd;
-            out << YAML::Key << "Intensity" << YAML::Value << beam.Intensity;
-            out << YAML::Key << "Blend" << YAML::Value << (beam.Blend == ParticleBlend::Additive ? "Additive" : "Alpha");
-            out << YAML::Key << "Texture" << YAML::Value << beam.Texture;
-            out << YAML::Key << "TextureTileU" << YAML::Value << beam.TextureTileU;
-            out << YAML::Key << "TextureScrollU" << YAML::Value << beam.TextureScrollU;
-            out << YAML::EndMap;
-        }
-
-        if (entity.HasComponent<DecalComponent>())
-        {
-            const auto& decal = entity.GetComponent<DecalComponent>();
-            out << YAML::Key << "DecalComponent";
-            out << YAML::BeginMap;
-            out << YAML::Key << "Enabled" << YAML::Value << decal.Enabled;
-            out << YAML::Key << "Size" << YAML::Value << decal.Size;
-            out << YAML::Key << "Color" << YAML::Value << decal.Color;
-            out << YAML::Key << "EmissiveIntensity" << YAML::Value << decal.EmissiveIntensity;
-            out << YAML::Key << "Blend" << YAML::Value << (decal.Blend == ParticleBlend::Additive ? "Additive" : "Alpha");
-            out << YAML::Key << "Texture" << YAML::Value << decal.Texture;
-            out << YAML::Key << "NormalFade" << YAML::Value << decal.NormalFade;
-            out << YAML::Key << "EdgeFade" << YAML::Value << decal.EdgeFade;
-            out << YAML::EndMap;
-        }
-
-        if (entity.HasComponent<DistortionComponent>())
-        {
-            static const char* modeNames[] = { "ShockwaveRing", "HeatHaze", "PortalSwirl" };
-            const auto& dist = entity.GetComponent<DistortionComponent>();
-            out << YAML::Key << "DistortionComponent";
-            out << YAML::BeginMap;
-            out << YAML::Key << "Enabled" << YAML::Value << dist.Enabled;
-            out << YAML::Key << "Mode" << YAML::Value << modeNames[static_cast<int>(dist.Mode)];
-            out << YAML::Key << "Radius" << YAML::Value << dist.Radius;
-            out << YAML::Key << "Strength" << YAML::Value << dist.Strength;
-            out << YAML::Key << "RingWidth" << YAML::Value << dist.RingWidth;
-            out << YAML::Key << "Speed" << YAML::Value << dist.Speed;
-            out << YAML::Key << "ChromaticAberration" << YAML::Value << dist.ChromaticAberration;
-            out << YAML::Key << "RimTint" << YAML::Value << dist.RimTint;
-            out << YAML::Key << "CameraFacing" << YAML::Value << dist.CameraFacing;
-            out << YAML::EndMap;
-        }
-
-        if (entity.HasComponent<VolumeComponent>())
-        {
-            const auto& vol = entity.GetComponent<VolumeComponent>();
-            out << YAML::Key << "VolumeComponent";
-            out << YAML::BeginMap;
-            out << YAML::Key << "Enabled" << YAML::Value << vol.Enabled;
-            out << YAML::Key << "Volume" << YAML::Value << vol.Volume;
-            out << YAML::Key << "Playing" << YAML::Value << vol.Playing;
-            out << YAML::Key << "Looping" << YAML::Value << vol.Looping;
-            out << YAML::Key << "PlaybackSpeed" << YAML::Value << vol.PlaybackSpeed;
-            out << YAML::Key << "DensityScale" << YAML::Value << vol.DensityScale;
-            out << YAML::Key << "Albedo" << YAML::Value << vol.Albedo;
-            out << YAML::Key << "Anisotropy" << YAML::Value << vol.Anisotropy;
-            out << YAML::Key << "EmissionScale" << YAML::Value << vol.EmissionScale;
-            out << YAML::Key << "BlackbodyTemperature" << YAML::Value << vol.BlackbodyTemperature;
-            out << YAML::Key << "AmbientStrength" << YAML::Value << vol.AmbientStrength;
-            out << YAML::Key << "StepCount" << YAML::Value << vol.StepCount;
-            out << YAML::Key << "ShadowSteps" << YAML::Value << vol.ShadowSteps;
-            out << YAML::Key << "BoundsScale" << YAML::Value << vol.BoundsScale;
-            out << YAML::EndMap;
-        }
-
-        if (entity.HasComponent<LocalFogVolumeComponent>())
-        {
-            static const char* shapeNames[] = { "Box", "Sphere", "Cylinder" };
-            const auto& fog = entity.GetComponent<LocalFogVolumeComponent>();
-            out << YAML::Key << "LocalFogVolumeComponent";
-            out << YAML::BeginMap;
-            out << YAML::Key << "Enabled" << YAML::Value << fog.Enabled;
-            out << YAML::Key << "Shape" << YAML::Value << shapeNames[static_cast<int>(fog.Shape)];
-            out << YAML::Key << "Extents" << YAML::Value << fog.Extents;
-            out << YAML::Key << "Density" << YAML::Value << fog.Density;
-            out << YAML::Key << "Albedo" << YAML::Value << fog.Albedo;
-            out << YAML::Key << "EmissiveColor" << YAML::Value << fog.EmissiveColor;
-            out << YAML::Key << "EmissiveIntensity" << YAML::Value << fog.EmissiveIntensity;
-            out << YAML::Key << "EdgeFalloff" << YAML::Value << fog.EdgeFalloff;
-            out << YAML::Key << "NoiseStrength" << YAML::Value << fog.NoiseStrength;
-            out << YAML::Key << "NoiseScale" << YAML::Value << fog.NoiseScale;
-            out << YAML::Key << "NoiseSpeed" << YAML::Value << fog.NoiseSpeed;
-            out << YAML::EndMap;
-        }
-
-        if (entity.HasComponent<VoxelWorldComponent>())
-        {
-            const auto& voxels = entity.GetComponent<VoxelWorldComponent>();
-            out << YAML::Key << "VoxelWorldComponent";
-            out << YAML::BeginMap;
-            out << YAML::Key << "Enabled" << YAML::Value << voxels.Enabled;
-            out << YAML::Key << "VoxelSize" << YAML::Value << voxels.VoxelSize;
-            out << YAML::Key << "Seed" << YAML::Value << voxels.Seed;
-            out << YAML::Key << "GenerateTerrain" << YAML::Value << voxels.GenerateTerrain;
-            out << YAML::Key << "RegionRadius" << YAML::Value << voxels.RegionRadius;
-            out << YAML::Key << "StampModel" << YAML::Value << voxels.StampModel;
-            out << YAML::Key << "StampPosition" << YAML::Value << YAML::Flow << YAML::BeginSeq << voxels.StampPosition.x
-                << voxels.StampPosition.y << voxels.StampPosition.z << YAML::EndSeq;
-            out << YAML::Key << "StampOnTerrain" << YAML::Value << voxels.StampOnTerrain;
-            out << YAML::EndMap;
-        }
+        SerializeReflectedComponent<TrailRendererComponent>(out, entity);
+        SerializeReflectedComponent<BeamRendererComponent>(out, entity);
+        SerializeReflectedComponent<DecalComponent>(out, entity);
+        SerializeReflectedComponent<DistortionComponent>(out, entity);
+        SerializeReflectedComponent<VolumeComponent>(out, entity);
+        SerializeReflectedComponent<LocalFogVolumeComponent>(out, entity);
+        SerializeReflectedComponent<VoxelWorldComponent>(out, entity);
 
         if (entity.HasComponent<VfxComponent>())
         {
@@ -1415,172 +905,17 @@ namespace Nox
             out << YAML::EndMap; // ScriptComponent
         }*/
 
-        if (entity.HasComponent<SpriteRendererComponent>())
-        {
-            out << YAML::Key << "SpriteRendererComponent";
-            out << YAML::BeginMap; // SpriteRendererComponent
-
-            auto& spriteRendererComponent = entity.GetComponent<SpriteRendererComponent>();
-            out << YAML::Key << "Color" << YAML::Value << spriteRendererComponent.Color;
-            out << YAML::Key << "TextureHandle" << YAML::Value << spriteRendererComponent.Texture;
-
-            out << YAML::Key << "TilingFactor" << YAML::Value << spriteRendererComponent.TilingFactor;
-
-            out << YAML::EndMap; // SpriteRendererComponent
-        }
-
-        if (entity.HasComponent<CircleRendererComponent>())
-        {
-            out << YAML::Key << "CircleRendererComponent";
-            out << YAML::BeginMap; // CircleRendererComponent
-
-            auto& circleRendererComponent = entity.GetComponent<CircleRendererComponent>();
-            out << YAML::Key << "Color" << YAML::Value << circleRendererComponent.Color;
-            out << YAML::Key << "Thickness" << YAML::Value << circleRendererComponent.Thickness;
-            out << YAML::Key << "Fade" << YAML::Value << circleRendererComponent.Fade;
-
-            out << YAML::EndMap; // CircleRendererComponent
-        }
-
-        if (entity.HasComponent<RigidBody2DComponent>())
-        {
-            out << YAML::Key << "RigidBody2DComponent";
-            out << YAML::BeginMap; // RigidBody2DComponent
-
-            auto& rb2dComponent = entity.GetComponent<RigidBody2DComponent>();
-            out << YAML::Key << "BodyType" << YAML::Value << Rigidbody2DTypeToString(rb2dComponent.Type);
-            out << YAML::Key << "FixedRotation" << YAML::Value << rb2dComponent.FixedRotation;
-
-            out << YAML::EndMap; // RigidBody2DComponent
-        }
-
-        if (entity.HasComponent<BoxCollider2DComponent>())
-        {
-            out << YAML::Key << "BoxCollider2DComponent";
-            out << YAML::BeginMap; // BoxCollider2DComponent
-
-            auto& bc2dComponent = entity.GetComponent<BoxCollider2DComponent>();
-            out << YAML::Key << "Offset" << YAML::Value << bc2dComponent.Offset;
-            out << YAML::Key << "Size" << YAML::Value << bc2dComponent.Size;
-            out << YAML::Key << "Density" << YAML::Value << bc2dComponent.Density;
-            out << YAML::Key << "Friction" << YAML::Value << bc2dComponent.Friction;
-            out << YAML::Key << "Restitution" << YAML::Value << bc2dComponent.Restitution;
-            out << YAML::Key << "RestitutionThreshold" << YAML::Value << bc2dComponent.RestitutionThreshold;
-            out << YAML::Key << "RollingResistance" << YAML::Value << bc2dComponent.RollingResistance;
-            out << YAML::Key << "TangentSpeed" << YAML::Value << bc2dComponent.TangentSpeed;
-
-            out << YAML::EndMap; // BoxCollider2DComponent
-        }
-
-        if (entity.HasComponent<CircleCollider2DComponent>())
-        {
-            out << YAML::Key << "CircleCollider2DComponent";
-            out << YAML::BeginMap; // CircleCollider2DComponent
-
-            auto& cc2dComponent = entity.GetComponent<CircleCollider2DComponent>();
-            out << YAML::Key << "Offset" << YAML::Value << cc2dComponent.Offset;
-            out << YAML::Key << "Radius" << YAML::Value << cc2dComponent.Radius;
-            out << YAML::Key << "Density" << YAML::Value << cc2dComponent.Density;
-            out << YAML::Key << "Friction" << YAML::Value << cc2dComponent.Friction;
-            out << YAML::Key << "Restitution" << YAML::Value << cc2dComponent.Restitution;
-            out << YAML::Key << "RestitutionThreshold" << YAML::Value << cc2dComponent.RestitutionThreshold;
-            out << YAML::Key << "RollingResistance" << YAML::Value << cc2dComponent.RollingResistance;
-            out << YAML::Key << "TangentSpeed" << YAML::Value << cc2dComponent.TangentSpeed;
-
-            out << YAML::EndMap; // CircleCollider2DComponent
-        }
-
-        if (entity.HasComponent<RigidBody3DComponent>())
-        {
-            out << YAML::Key << "RigidBody3DComponent";
-            out << YAML::BeginMap; // RigidBody3DComponent
-
-            auto& rb3dComponent = entity.GetComponent<RigidBody3DComponent>();
-            out << YAML::Key << "BodyType" << YAML::Value << std::string(Rigidbody3DTypeToString(rb3dComponent.Type));
-            out << YAML::Key << "MotionQuality" << YAML::Value << std::string(MotionQualityToString(rb3dComponent.Quality));
-            out << YAML::Key << "Mass" << YAML::Value << rb3dComponent.Mass;
-            out << YAML::Key << "LinearDamping" << YAML::Value << rb3dComponent.LinearDamping;
-            out << YAML::Key << "AngularDamping" << YAML::Value << rb3dComponent.AngularDamping;
-            out << YAML::Key << "GravityFactor" << YAML::Value << rb3dComponent.GravityFactor;
-            out << YAML::Key << "AllowSleeping" << YAML::Value << rb3dComponent.AllowSleeping;
-            out << YAML::Key << "IsSensor" << YAML::Value << rb3dComponent.IsSensor;
-            out << YAML::Key << "Layer" << YAML::Value << rb3dComponent.Layer;
-            if (!rb3dComponent.PhysicalSurface.empty())
-                out << YAML::Key << "PhysicalSurface" << YAML::Value << rb3dComponent.PhysicalSurface;
-
-            out << YAML::EndMap; // RigidBody3DComponent
-        }
-
-        if (entity.HasComponent<BoxCollider3DComponent>())
-        {
-            out << YAML::Key << "BoxCollider3DComponent";
-            out << YAML::BeginMap; // BoxCollider3DComponent
-
-            auto& bc3d = entity.GetComponent<BoxCollider3DComponent>();
-            out << YAML::Key << "HalfExtents" << YAML::Value << bc3d.HalfExtents;
-            out << YAML::Key << "Offset" << YAML::Value << bc3d.Offset;
-            out << YAML::Key << "Friction" << YAML::Value << bc3d.Friction;
-            out << YAML::Key << "Restitution" << YAML::Value << bc3d.Restitution;
-
-            out << YAML::EndMap; // BoxCollider3DComponent
-        }
-
-        if (entity.HasComponent<SphereCollider3DComponent>())
-        {
-            out << YAML::Key << "SphereCollider3DComponent";
-            out << YAML::BeginMap; // SphereCollider3DComponent
-
-            auto& sc3d = entity.GetComponent<SphereCollider3DComponent>();
-            out << YAML::Key << "Radius" << YAML::Value << sc3d.Radius;
-            out << YAML::Key << "Offset" << YAML::Value << sc3d.Offset;
-            out << YAML::Key << "Friction" << YAML::Value << sc3d.Friction;
-            out << YAML::Key << "Restitution" << YAML::Value << sc3d.Restitution;
-            out << YAML::Key << "RollingResistance" << YAML::Value << sc3d.RollingResistance;
-
-            out << YAML::EndMap; // SphereCollider3DComponent
-        }
-
-        if (entity.HasComponent<CapsuleCollider3DComponent>())
-        {
-            out << YAML::Key << "CapsuleCollider3DComponent";
-            out << YAML::BeginMap; // CapsuleCollider3DComponent
-
-            auto& cc3d = entity.GetComponent<CapsuleCollider3DComponent>();
-            out << YAML::Key << "HalfHeight" << YAML::Value << cc3d.HalfHeight;
-            out << YAML::Key << "Radius" << YAML::Value << cc3d.Radius;
-            out << YAML::Key << "Offset" << YAML::Value << cc3d.Offset;
-            out << YAML::Key << "Friction" << YAML::Value << cc3d.Friction;
-            out << YAML::Key << "Restitution" << YAML::Value << cc3d.Restitution;
-            out << YAML::Key << "RollingResistance" << YAML::Value << cc3d.RollingResistance;
-            if (cc3d.BottomRadius > 0.0f)
-                out << YAML::Key << "BottomRadius" << YAML::Value << cc3d.BottomRadius;
-
-            out << YAML::EndMap; // CapsuleCollider3DComponent
-        }
-
-        if (entity.HasComponent<CylinderCollider3DComponent>())
-        {
-            const auto& cylinder = entity.GetComponent<CylinderCollider3DComponent>();
-            out << YAML::Key << "CylinderCollider3DComponent" << YAML::BeginMap;
-            out << YAML::Key << "HalfHeight" << YAML::Value << cylinder.HalfHeight;
-            out << YAML::Key << "Radius" << YAML::Value << cylinder.Radius;
-            out << YAML::Key << "BottomRadius" << YAML::Value << cylinder.BottomRadius;
-            out << YAML::Key << "Offset" << YAML::Value << cylinder.Offset;
-            out << YAML::Key << "Friction" << YAML::Value << cylinder.Friction;
-            out << YAML::Key << "Restitution" << YAML::Value << cylinder.Restitution;
-            out << YAML::EndMap;
-        }
-
-        if (entity.HasComponent<PlaneCollider3DComponent>())
-        {
-            const auto& plane = entity.GetComponent<PlaneCollider3DComponent>();
-            out << YAML::Key << "PlaneCollider3DComponent" << YAML::BeginMap;
-            out << YAML::Key << "HalfSize" << YAML::Value << plane.HalfSize;
-            out << YAML::Key << "Offset" << YAML::Value << plane.Offset;
-            out << YAML::Key << "Friction" << YAML::Value << plane.Friction;
-            out << YAML::Key << "Restitution" << YAML::Value << plane.Restitution;
-            out << YAML::EndMap;
-        }
+        SerializeReflectedComponent<SpriteRendererComponent>(out, entity);
+        SerializeReflectedComponent<CircleRendererComponent>(out, entity);
+        SerializeReflectedComponent<RigidBody2DComponent>(out, entity);
+        SerializeReflectedComponent<BoxCollider2DComponent>(out, entity);
+        SerializeReflectedComponent<CircleCollider2DComponent>(out, entity);
+        SerializeReflectedComponent<RigidBody3DComponent>(out, entity);
+        SerializeReflectedComponent<BoxCollider3DComponent>(out, entity);
+        SerializeReflectedComponent<SphereCollider3DComponent>(out, entity);
+        SerializeReflectedComponent<CapsuleCollider3DComponent>(out, entity);
+        SerializeReflectedComponent<CylinderCollider3DComponent>(out, entity);
+        SerializeReflectedComponent<PlaneCollider3DComponent>(out, entity);
 
         if (entity.HasComponent<PhysicsJoint3DComponent>())
         {
@@ -1619,36 +954,8 @@ namespace Nox
             out << YAML::EndMap;
         }
 
-        if (entity.HasComponent<MeshCollider3DComponent>())
-        {
-            const auto& mesh = entity.GetComponent<MeshCollider3DComponent>();
-            out << YAML::Key << "MeshCollider3DComponent" << YAML::BeginMap;
-            out << YAML::Key << "Mesh" << YAML::Value << static_cast<uint64_t>(mesh.Mesh);
-            out << YAML::Key << "SubmeshIndex" << YAML::Value << mesh.SubmeshIndex;
-            out << YAML::Key << "SubmeshCount" << YAML::Value << mesh.SubmeshCount;
-            out << YAML::Key << "Convex" << YAML::Value << mesh.Convex;
-            out << YAML::Key << "Friction" << YAML::Value << mesh.Friction;
-            out << YAML::Key << "Restitution" << YAML::Value << mesh.Restitution;
-            out << YAML::EndMap;
-        }
-
-        if (entity.HasComponent<CharacterController3DComponent>())
-        {
-            out << YAML::Key << "CharacterController3DComponent";
-            out << YAML::BeginMap; // CharacterController3DComponent
-
-            auto& cct = entity.GetComponent<CharacterController3DComponent>();
-            out << YAML::Key << "Radius" << YAML::Value << cct.Radius;
-            out << YAML::Key << "Height" << YAML::Value << cct.Height;
-            out << YAML::Key << "StepHeight" << YAML::Value << cct.StepHeight;
-            out << YAML::Key << "MaxSlopeDegrees" << YAML::Value << cct.MaxSlopeDegrees;
-            out << YAML::Key << "GravityScale" << YAML::Value << cct.GravityScale;
-            out << YAML::Key << "AirControl" << YAML::Value << cct.AirControl;
-            out << YAML::Key << "MaxAcceleration" << YAML::Value << cct.MaxAcceleration;
-            out << YAML::Key << "BrakingDeceleration" << YAML::Value << cct.BrakingDeceleration;
-
-            out << YAML::EndMap; // CharacterController3DComponent
-        }
+        SerializeReflectedComponent<MeshCollider3DComponent>(out, entity);
+        SerializeReflectedComponent<CharacterController3DComponent>(out, entity);
 
         if (entity.HasComponent<MetadataComponent>())
         {
@@ -1659,41 +966,8 @@ namespace Nox
             out << YAML::EndSeq;
         }
 
-        if (entity.HasComponent<TextComponent>())
-        {
-            out << YAML::Key << "TextComponent";
-            out << YAML::BeginMap; // TextComponent
-
-            auto& textComponent = entity.GetComponent<TextComponent>();
-            out << YAML::Key << "TextString" << YAML::Value << textComponent.TextString;
-            out << YAML::Key << "Font" << YAML::Value << static_cast<uint64_t>(textComponent.Font);
-            out << YAML::Key << "Color" << YAML::Value << textComponent.Color;
-            out << YAML::Key << "Kerning" << YAML::Value << textComponent.Kerning;
-            out << YAML::Key << "LineSpacing" << YAML::Value << textComponent.LineSpacing;
-            if (textComponent.OutlineThickness > 0.0f)
-            {
-                out << YAML::Key << "OutlineColor" << YAML::Value << textComponent.OutlineColor;
-                out << YAML::Key << "OutlineThickness" << YAML::Value << textComponent.OutlineThickness;
-            }
-            if (textComponent.BackgroundColor.a > 0.0f)
-            {
-                out << YAML::Key << "BackgroundColor" << YAML::Value << textComponent.BackgroundColor;
-                out << YAML::Key << "BackgroundPadding" << YAML::Value << textComponent.BackgroundPadding;
-            }
-
-            out << YAML::EndMap; // TextComponent
-        }
-
-        if (entity.HasComponent<BoneSocketComponent>())
-        {
-            const auto& socket = entity.GetComponent<BoneSocketComponent>();
-            out << YAML::Key << "BoneSocketComponent" << YAML::BeginMap;
-            out << YAML::Key << "Bone" << YAML::Value << socket.Bone;
-            out << YAML::Key << "Offset" << YAML::Value << socket.Offset;
-            out << YAML::Key << "RotationOffset" << YAML::Value << socket.RotationOffset;
-            out << YAML::Key << "Scale" << YAML::Value << socket.Scale;
-            out << YAML::EndMap;
-        }
+        SerializeReflectedComponent<TextComponent>(out, entity);
+        SerializeReflectedComponent<BoneSocketComponent>(out, entity);
 
         out << YAML::EndMap; // Corrected: No parentheses
     }
@@ -2514,203 +1788,15 @@ namespace Nox
             }
         }
 
-        auto directionalLightComponent = entity["DirectionalLightComponent"];
-        if (directionalLightComponent)
-        {
-            auto& dlc = deserializedEntity.AddComponent<DirectionalLightComponent>();
-            dlc.Color = directionalLightComponent["Color"].as<glm::vec3>();
-            dlc.Intensity = directionalLightComponent["Intensity"].as<float>();
-            if (directionalLightComponent["AngularDiameter"])
-                dlc.AngularDiameter = directionalLightComponent["AngularDiameter"].as<float>();
-            if (directionalLightComponent["ShadowSamples"])
-                dlc.ShadowSamples = directionalLightComponent["ShadowSamples"].as<uint32_t>();
-        }
-
-        auto pointLightComponent = entity["PointLightComponent"];
-        if (pointLightComponent)
-        {
-            auto& plc = deserializedEntity.AddComponent<PointLightComponent>();
-            plc.Color = pointLightComponent["Color"].as<glm::vec3>();
-            plc.Intensity = pointLightComponent["Intensity"].as<float>();
-            plc.Range = pointLightComponent["Range"].as<float>();
-            if (pointLightComponent["Radius"])
-                plc.Radius = pointLightComponent["Radius"].as<float>();
-            if (pointLightComponent["ShadowSamples"])
-                plc.ShadowSamples = pointLightComponent["ShadowSamples"].as<uint32_t>();
-        }
-
-        auto spotLightComponent = entity["SpotLightComponent"];
-        if (spotLightComponent)
-        {
-            auto& slc = deserializedEntity.AddComponent<SpotLightComponent>();
-            slc.Color = spotLightComponent["Color"].as<glm::vec3>();
-            slc.Intensity = spotLightComponent["Intensity"].as<float>();
-            slc.Range = spotLightComponent["Range"].as<float>();
-            slc.InnerAngle = spotLightComponent["InnerAngle"].as<float>();
-            slc.OuterAngle = spotLightComponent["OuterAngle"].as<float>();
-            if (spotLightComponent["Radius"])
-                slc.Radius = spotLightComponent["Radius"].as<float>();
-            if (spotLightComponent["ShadowSamples"])
-                slc.ShadowSamples = spotLightComponent["ShadowSamples"].as<uint32_t>();
-        }
-
-        auto rectLightComponent = entity["RectLightComponent"];
-        if (rectLightComponent)
-        {
-            auto& rlc = deserializedEntity.AddComponent<RectLightComponent>();
-            if (rectLightComponent["Color"])
-                rlc.Color = rectLightComponent["Color"].as<glm::vec3>();
-            if (rectLightComponent["Intensity"])
-                rlc.Intensity = rectLightComponent["Intensity"].as<float>();
-            if (rectLightComponent["Width"])
-                rlc.Width = rectLightComponent["Width"].as<float>();
-            if (rectLightComponent["Height"])
-                rlc.Height = rectLightComponent["Height"].as<float>();
-            if (rectLightComponent["Range"])
-                rlc.Range = rectLightComponent["Range"].as<float>();
-        }
-
-        auto reflectionProbeComponent = entity["ReflectionProbeComponent"];
-        if (reflectionProbeComponent)
-        {
-            auto& rpc = deserializedEntity.AddComponent<ReflectionProbeComponent>();
-            if (reflectionProbeComponent["Extents"])
-                rpc.Extents = reflectionProbeComponent["Extents"].as<glm::vec3>();
-            if (reflectionProbeComponent["BlendDistance"])
-                rpc.BlendDistance = reflectionProbeComponent["BlendDistance"].as<float>();
-            if (reflectionProbeComponent["Intensity"])
-                rpc.Intensity = reflectionProbeComponent["Intensity"].as<float>();
-            if (reflectionProbeComponent["Resolution"])
-                rpc.Resolution = reflectionProbeComponent["Resolution"].as<uint32_t>();
-        }
-
-        auto irradianceVolumeComponent = entity["IrradianceVolumeComponent"];
-        if (irradianceVolumeComponent)
-        {
-            auto& ivc = deserializedEntity.AddComponent<IrradianceVolumeComponent>();
-            if (irradianceVolumeComponent["Extents"])
-                ivc.Extents = irradianceVolumeComponent["Extents"].as<glm::vec3>();
-            if (irradianceVolumeComponent["ProbeSpacing"])
-                ivc.ProbeSpacing = irradianceVolumeComponent["ProbeSpacing"].as<float>();
-            if (irradianceVolumeComponent["Intensity"])
-                ivc.Intensity = irradianceVolumeComponent["Intensity"].as<float>();
-        }
-
-        auto discLightComponent = entity["DiscLightComponent"];
-        if (discLightComponent)
-        {
-            auto& dlc = deserializedEntity.AddComponent<DiscLightComponent>();
-            if (discLightComponent["Color"])
-                dlc.Color = discLightComponent["Color"].as<glm::vec3>();
-            if (discLightComponent["Intensity"])
-                dlc.Intensity = discLightComponent["Intensity"].as<float>();
-            if (discLightComponent["Radius"])
-                dlc.Radius = discLightComponent["Radius"].as<float>();
-            if (discLightComponent["Range"])
-                dlc.Range = discLightComponent["Range"].as<float>();
-        }
-
-        auto environmentLightComponent = entity["EnvironmentLightComponent"];
-        if (environmentLightComponent)
-        {
-            auto& elc = deserializedEntity.AddComponent<EnvironmentLightComponent>();
-            if (environmentLightComponent["TexturePath"])
-                elc.TexturePath = environmentLightComponent["TexturePath"].as<std::string>();
-            if (environmentLightComponent["RadianceScale"])
-                elc.RadianceScale = environmentLightComponent["RadianceScale"].as<glm::vec3>();
-            if (environmentLightComponent["Rotation"])
-                elc.Rotation = environmentLightComponent["Rotation"].as<float>();
-            if (environmentLightComponent["Enabled"])
-                elc.Enabled = environmentLightComponent["Enabled"].as<bool>();
-            if (environmentLightComponent["Source"])
-                elc.Source = environmentLightComponent["Source"].as<std::string>() == "ProceduralSky" ? EnvironmentSource::ProceduralSky : EnvironmentSource::Texture;
-            if (environmentLightComponent["RayleighScale"])
-                elc.RayleighScale = environmentLightComponent["RayleighScale"].as<float>();
-            if (environmentLightComponent["MieScale"])
-                elc.MieScale = environmentLightComponent["MieScale"].as<float>();
-            if (environmentLightComponent["OzoneScale"])
-                elc.OzoneScale = environmentLightComponent["OzoneScale"].as<float>();
-            if (environmentLightComponent["MieAnisotropy"])
-                elc.MieAnisotropy = environmentLightComponent["MieAnisotropy"].as<float>();
-            if (environmentLightComponent["GroundAlbedo"])
-                elc.GroundAlbedo = environmentLightComponent["GroundAlbedo"].as<glm::vec3>();
-            if (environmentLightComponent["AltitudeKm"])
-                elc.AltitudeKm = environmentLightComponent["AltitudeKm"].as<float>();
-            if (environmentLightComponent["AerialPerspectiveScale"])
-                elc.AerialPerspectiveScale = environmentLightComponent["AerialPerspectiveScale"].as<float>();
-            if (environmentLightComponent["Clouds"])
-                elc.Clouds = environmentLightComponent["Clouds"].as<bool>();
-            if (environmentLightComponent["CloudCoverage"])
-                elc.CloudCoverage = environmentLightComponent["CloudCoverage"].as<float>();
-            if (environmentLightComponent["CloudDensity"])
-                elc.CloudDensity = environmentLightComponent["CloudDensity"].as<float>();
-            if (environmentLightComponent["CloudBottomKm"])
-                elc.CloudBottomKm = environmentLightComponent["CloudBottomKm"].as<float>();
-            if (environmentLightComponent["CloudThicknessKm"])
-                elc.CloudThicknessKm = environmentLightComponent["CloudThicknessKm"].as<float>();
-            if (environmentLightComponent["CloudScaleKm"])
-                elc.CloudScaleKm = environmentLightComponent["CloudScaleKm"].as<float>();
-            if (environmentLightComponent["CloudOffsetKm"])
-                elc.CloudOffsetKm = environmentLightComponent["CloudOffsetKm"].as<glm::vec2>();
-            if (environmentLightComponent["CloudWind"])
-                elc.CloudWind = environmentLightComponent["CloudWind"].as<glm::vec2>();
-            if (environmentLightComponent["SunThroughAtmosphere"])
-                elc.SunThroughAtmosphere = environmentLightComponent["SunThroughAtmosphere"].as<bool>();
-            if (environmentLightComponent["Moon"])
-                elc.Moon = environmentLightComponent["Moon"].as<bool>();
-            if (environmentLightComponent["MoonIntensity"])
-            {
-                elc.MoonIntensity = environmentLightComponent["MoonIntensity"].as<float>();
-                // Scenes saved with the old default (0.03, far too bright a night) take the new one.
-                if (elc.MoonIntensity == 0.03f)
-                    elc.MoonIntensity = EnvironmentLightComponent{}.MoonIntensity;
-            }
-            if (environmentLightComponent["MoonColor"])
-                elc.MoonColor = environmentLightComponent["MoonColor"].as<glm::vec3>();
-            if (environmentLightComponent["MoonAngularDiameter"])
-                elc.MoonAngularDiameter = environmentLightComponent["MoonAngularDiameter"].as<float>();
-            if (environmentLightComponent["MoonOppositeSun"])
-                elc.MoonOppositeSun = environmentLightComponent["MoonOppositeSun"].as<bool>();
-            if (environmentLightComponent["MoonElevation"])
-                elc.MoonElevation = environmentLightComponent["MoonElevation"].as<float>();
-            if (environmentLightComponent["MoonAzimuth"])
-                elc.MoonAzimuth = environmentLightComponent["MoonAzimuth"].as<float>();
-            if (environmentLightComponent["Stars"])
-                elc.Stars = environmentLightComponent["Stars"].as<bool>();
-            if (environmentLightComponent["StarIntensity"])
-                elc.StarIntensity = environmentLightComponent["StarIntensity"].as<float>();
-            if (environmentLightComponent["HeightFog"])
-                elc.HeightFog = environmentLightComponent["HeightFog"].as<bool>();
-            if (environmentLightComponent["FogDensity"])
-                elc.FogDensity = environmentLightComponent["FogDensity"].as<float>();
-            if (environmentLightComponent["FogHeightFalloff"])
-                elc.FogHeightFalloff = environmentLightComponent["FogHeightFalloff"].as<float>();
-            if (environmentLightComponent["FogHeight"])
-                elc.FogHeight = environmentLightComponent["FogHeight"].as<float>();
-            if (environmentLightComponent["FogStartDistance"])
-                elc.FogStartDistance = environmentLightComponent["FogStartDistance"].as<float>();
-            if (environmentLightComponent["FogMaxOpacity"])
-                elc.FogMaxOpacity = environmentLightComponent["FogMaxOpacity"].as<float>();
-            if (environmentLightComponent["FogColor"])
-                elc.FogColor = environmentLightComponent["FogColor"].as<glm::vec3>();
-            if (environmentLightComponent["FogFromEnvironment"])
-                elc.FogFromEnvironment = environmentLightComponent["FogFromEnvironment"].as<bool>();
-            if (environmentLightComponent["FogSunScattering"])
-                elc.FogSunScattering = environmentLightComponent["FogSunScattering"].as<float>();
-            if (environmentLightComponent["FogSunExponent"])
-                elc.FogSunExponent = environmentLightComponent["FogSunExponent"].as<float>();
-        }
-
-        if (auto timelinePlayer = entity["TimelinePlayerComponent"])
-        {
-            auto& player = deserializedEntity.AddComponent<TimelinePlayerComponent>();
-            if (timelinePlayer["Timeline"])
-                player.Timeline = timelinePlayer["Timeline"].as<AssetHandle>();
-            if (timelinePlayer["PlayOnStart"])
-                player.PlayOnStart = timelinePlayer["PlayOnStart"].as<bool>();
-            if (timelinePlayer["Speed"])
-                player.Speed = timelinePlayer["Speed"].as<float>();
-        }
+        DeserializeReflectedComponent<DirectionalLightComponent>(entity, deserializedEntity);
+        DeserializeReflectedComponent<PointLightComponent>(entity, deserializedEntity);
+        DeserializeReflectedComponent<SpotLightComponent>(entity, deserializedEntity);
+        DeserializeReflectedComponent<RectLightComponent>(entity, deserializedEntity);
+        DeserializeReflectedComponent<ReflectionProbeComponent>(entity, deserializedEntity);
+        DeserializeReflectedComponent<IrradianceVolumeComponent>(entity, deserializedEntity);
+        DeserializeReflectedComponent<DiscLightComponent>(entity, deserializedEntity);
+        DeserializeReflectedComponent<EnvironmentLightComponent>(entity, deserializedEntity);
+        DeserializeReflectedComponent<TimelinePlayerComponent>(entity, deserializedEntity);
 
         if (auto audioSource = entity["AudioSourceComponent"])
         {
@@ -2741,65 +1827,11 @@ namespace Nox
             }
         }
 
-        if (entity["AudioListenerComponent"])
-            deserializedEntity.AddComponent<AudioListenerComponent>();
-
-        if (const YAML::Node impactSound = entity["ImpactSoundComponent"])
-        {
-            auto& impact = deserializedEntity.AddComponent<ImpactSoundComponent>();
-            impact.Sound = impactSound["Sound"].as<AssetHandle>(impact.Sound);
-            impact.Volume = impactSound["Volume"].as<float>(impact.Volume);
-            impact.MinSpeed = impactSound["MinSpeed"].as<float>(impact.MinSpeed);
-            impact.MaxSpeed = impactSound["MaxSpeed"].as<float>(impact.MaxSpeed);
-            impact.PitchVariation = impactSound["PitchVariation"].as<float>(impact.PitchVariation);
-            impact.Cooldown = impactSound["Cooldown"].as<float>(impact.Cooldown);
-            impact.Bus = impactSound["Bus"].as<uint64_t>(impact.Bus);
-            ReadSpatialSettings(impactSound, impact.Spatialization);
-        }
-
-        if (const YAML::Node postVolume = entity["PostProcessVolumeComponent"])
-        {
-            auto& volume = deserializedEntity.AddComponent<PostProcessVolumeComponent>();
-            volume.Enabled = postVolume["Enabled"].as<bool>(volume.Enabled);
-            volume.Unbound = postVolume["Unbound"].as<bool>(volume.Unbound);
-            volume.HalfExtents = postVolume["HalfExtents"].as<glm::vec3>(volume.HalfExtents);
-            volume.Priority = postVolume["Priority"].as<int32_t>(volume.Priority);
-            ReadPostProcessSettings(postVolume["Settings"], volume.Settings);
-        }
-
-        if (const YAML::Node audioVolume = entity["AudioVolumeComponent"])
-        {
-            auto& volume = deserializedEntity.AddComponent<AudioVolumeComponent>();
-            volume.HalfExtents = audioVolume["HalfExtents"].as<glm::vec3>(volume.HalfExtents);
-            volume.Priority = audioVolume["Priority"].as<int32_t>(volume.Priority);
-            volume.ReverbBus = audioVolume["ReverbBus"].as<uint64_t>(volume.ReverbBus);
-            volume.ReverbSend = audioVolume["ReverbSend"].as<float>(volume.ReverbSend);
-            volume.InteriorVolume = audioVolume["InteriorVolume"].as<float>(volume.InteriorVolume);
-            volume.InteriorLowPass = audioVolume["InteriorLowPass"].as<float>(volume.InteriorLowPass);
-            volume.ExteriorVolume = audioVolume["ExteriorVolume"].as<float>(volume.ExteriorVolume);
-            volume.ExteriorLowPass = audioVolume["ExteriorLowPass"].as<float>(volume.ExteriorLowPass);
-            volume.FadeTime = audioVolume["FadeTime"].as<float>(volume.FadeTime);
-        }
-
-        if (const YAML::Node probeVolume = entity["AcousticProbeVolumeComponent"])
-        {
-            auto& volume = deserializedEntity.AddComponent<AcousticProbeVolumeComponent>();
-            AcousticBakeSettings& bake = volume.Settings;
-            volume.HalfExtents = probeVolume["HalfExtents"].as<glm::vec3>(volume.HalfExtents);
-            bake.Spacing = probeVolume["Spacing"].as<float>(bake.Spacing);
-            bake.Height = probeVolume["Height"].as<float>(bake.Height);
-            bake.Reverb = probeVolume["Reverb"].as<bool>(bake.Reverb);
-            bake.Pathing = probeVolume["Pathing"].as<bool>(bake.Pathing);
-            bake.Rays = probeVolume["Rays"].as<int32_t>(bake.Rays);
-            bake.Bounces = probeVolume["Bounces"].as<int32_t>(bake.Bounces);
-            bake.Duration = probeVolume["Duration"].as<float>(bake.Duration);
-            bake.VisSamples = probeVolume["VisSamples"].as<int32_t>(bake.VisSamples);
-            bake.VisRadius = probeVolume["VisRadius"].as<float>(bake.VisRadius);
-            bake.VisThreshold = probeVolume["VisThreshold"].as<float>(bake.VisThreshold);
-            bake.VisRange = probeVolume["VisRange"].as<float>(bake.VisRange);
-            bake.PathRange = probeVolume["PathRange"].as<float>(bake.PathRange);
-            volume.BakedData = probeVolume["BakedData"].as<uint64_t>(0);
-        }
+        DeserializeReflectedComponent<AudioListenerComponent>(entity, deserializedEntity);
+        DeserializeReflectedComponent<ImpactSoundComponent>(entity, deserializedEntity);
+        DeserializeReflectedComponent<PostProcessVolumeComponent>(entity, deserializedEntity);
+        DeserializeReflectedComponent<AudioVolumeComponent>(entity, deserializedEntity);
+        DeserializeReflectedComponent<AcousticProbeVolumeComponent>(entity, deserializedEntity);
 
         if (auto levelVolume = entity["LevelStreamingVolumeComponent"])
         {
@@ -2815,14 +1847,7 @@ namespace Nox
                 volume.UnloadDelay = levelVolume["UnloadDelay"].as<float>();
         }
 
-        if (auto worldPartition = entity["WorldPartitionComponent"])
-        {
-            auto& component = deserializedEntity.AddComponent<WorldPartitionComponent>();
-            const std::string mode = worldPartition["Mode"] ? worldPartition["Mode"].as<std::string>() : std::string("AlwaysLoaded");
-            component.Mode = mode == "Auto" ? WorldPartitionComponent::LoadingMode::Auto
-                           : mode == "Spatial" ? WorldPartitionComponent::LoadingMode::Spatial
-                           : WorldPartitionComponent::LoadingMode::AlwaysLoaded;
-        }
+        DeserializeReflectedComponent<WorldPartitionComponent>(entity, deserializedEntity);
 
         if (auto hlod = entity["HLODComponent"])
         {
@@ -2831,43 +1856,8 @@ namespace Nox
                 component.Source = WorldCellCoord{ source[0].as<int32_t>(), source[1].as<int32_t>(), source[2].as<int32_t>() };
         }
 
-        if (auto streamingSource = entity["WorldStreamingSourceComponent"])
-        {
-            auto& component = deserializedEntity.AddComponent<WorldStreamingSourceComponent>();
-            if (streamingSource["Enabled"])
-                component.Enabled = streamingSource["Enabled"].as<bool>();
-            if (streamingSource["TargetState"])
-                component.Target = streamingSource["TargetState"].as<std::string>() == "Loaded" ? WorldStreamingSourceComponent::TargetState::Loaded
-                                                                                              : WorldStreamingSourceComponent::TargetState::Activated;
-            if (streamingSource["LoadingRangeScale"])
-                component.LoadingRangeScale = std::max(streamingSource["LoadingRangeScale"].as<float>(), 0.0f);
-        }
-
-        if (auto networkIdentity = entity["NetworkIdentityComponent"])
-        {
-            auto& component = deserializedEntity.AddComponent<NetworkIdentityComponent>();
-            if (networkIdentity["ReplicateTransform"])
-                component.ReplicateTransform = networkIdentity["ReplicateTransform"].as<bool>();
-            if (networkIdentity["ReplicateAnimation"])
-                component.ReplicateAnimation = networkIdentity["ReplicateAnimation"].as<bool>();
-            if (networkIdentity["AlwaysRelevant"])
-                component.AlwaysRelevant = networkIdentity["AlwaysRelevant"].as<bool>();
-            if (networkIdentity["OnlyRelevantToOwner"])
-                component.OnlyRelevantToOwner = networkIdentity["OnlyRelevantToOwner"].as<bool>();
-            if (networkIdentity["CullDistance"])
-                component.CullDistance = std::max(networkIdentity["CullDistance"].as<float>(), 0.0f);
-            if (networkIdentity["Priority"])
-                component.Priority = std::max(networkIdentity["Priority"].as<float>(), 0.0f);
-            if (networkIdentity["UpdateRate"])
-                component.UpdateRate = std::max(networkIdentity["UpdateRate"].as<float>(), 0.0f);
-            if (networkIdentity["Dormancy"])
-            {
-                const std::string dormancy = networkIdentity["Dormancy"].as<std::string>();
-                component.Dormancy = dormancy == "DormantAll" ? NetworkIdentityComponent::DormancyMode::DormantAll
-                                   : dormancy == "Initial"    ? NetworkIdentityComponent::DormancyMode::Initial
-                                                              : NetworkIdentityComponent::DormancyMode::Awake;
-            }
-        }
+        DeserializeReflectedComponent<WorldStreamingSourceComponent>(entity, deserializedEntity);
+        DeserializeReflectedComponent<NetworkIdentityComponent>(entity, deserializedEntity);
 
         if (auto particleEmitter = entity["ParticleEmitterComponent"])
         {
@@ -2966,144 +1956,13 @@ namespace Nox
             read("AlignToVelocity", emitter.AlignToVelocity);
         }
 
-        if (auto trailNode = entity["TrailRendererComponent"])
-        {
-            auto& trail = deserializedEntity.AddComponent<TrailRendererComponent>();
-            auto read = [&](const char* key, auto& val) { if (trailNode[key]) val = trailNode[key].as<std::remove_reference_t<decltype(val)>>(); };
-            read("Emitting", trail.Emitting);
-            read("Lifetime", trail.Lifetime);
-            read("MinVertexDistance", trail.MinVertexDistance);
-            read("WidthStart", trail.WidthStart);
-            read("WidthEnd", trail.WidthEnd);
-            read("ColorStart", trail.ColorStart);
-            read("ColorEnd", trail.ColorEnd);
-            read("Intensity", trail.Intensity);
-            if (trailNode["Blend"])
-                trail.Blend = trailNode["Blend"].as<std::string>() == "Alpha" ? ParticleBlend::Alpha : ParticleBlend::Additive;
-            read("Texture", trail.Texture);
-            read("TextureTileU", trail.TextureTileU);
-            read("TextureScrollU", trail.TextureScrollU);
-            read("SoftEdges", trail.SoftEdges);
-            read("SoftDistance", trail.SoftDistance);
-        }
-
-        if (auto beamNode = entity["BeamRendererComponent"])
-        {
-            auto& beam = deserializedEntity.AddComponent<BeamRendererComponent>();
-            auto read = [&](const char* key, auto& val) { if (beamNode[key]) val = beamNode[key].as<std::remove_reference_t<decltype(val)>>(); };
-            read("Enabled", beam.Enabled);
-            read("TargetOffset", beam.TargetOffset);
-            read("TargetEntity", beam.TargetEntity);
-            read("LocalTarget", beam.LocalTarget);
-            read("Segments", beam.Segments);
-            read("WidthStart", beam.WidthStart);
-            read("WidthEnd", beam.WidthEnd);
-            read("NoiseAmplitude", beam.NoiseAmplitude);
-            read("NoiseFrequency", beam.NoiseFrequency);
-            read("NoiseSpeed", beam.NoiseSpeed);
-            read("ColorStart", beam.ColorStart);
-            read("ColorEnd", beam.ColorEnd);
-            read("Intensity", beam.Intensity);
-            if (beamNode["Blend"])
-                beam.Blend = beamNode["Blend"].as<std::string>() == "Alpha" ? ParticleBlend::Alpha : ParticleBlend::Additive;
-            read("Texture", beam.Texture);
-            read("TextureTileU", beam.TextureTileU);
-            read("TextureScrollU", beam.TextureScrollU);
-        }
-
-        if (auto decalNode = entity["DecalComponent"])
-        {
-            auto& decal = deserializedEntity.AddComponent<DecalComponent>();
-            auto read = [&](const char* key, auto& val) { if (decalNode[key]) val = decalNode[key].as<std::remove_reference_t<decltype(val)>>(); };
-            read("Enabled", decal.Enabled);
-            read("Size", decal.Size);
-            read("Color", decal.Color);
-            read("EmissiveIntensity", decal.EmissiveIntensity);
-            if (decalNode["Blend"])
-                decal.Blend = decalNode["Blend"].as<std::string>() == "Alpha" ? ParticleBlend::Alpha : ParticleBlend::Additive;
-            read("Texture", decal.Texture);
-            read("NormalFade", decal.NormalFade);
-            read("EdgeFade", decal.EdgeFade);
-        }
-
-        if (auto distNode = entity["DistortionComponent"])
-        {
-            auto& dist = deserializedEntity.AddComponent<DistortionComponent>();
-            auto read = [&](const char* key, auto& val) { if (distNode[key]) val = distNode[key].as<std::remove_reference_t<decltype(val)>>(); };
-            read("Enabled", dist.Enabled);
-            if (distNode["Mode"])
-            {
-                const std::string m = distNode["Mode"].as<std::string>();
-                dist.Mode = m == "HeatHaze" ? DistortionMode::HeatHaze
-                          : m == "PortalSwirl" ? DistortionMode::PortalSwirl
-                          : DistortionMode::ShockwaveRing;
-            }
-            read("Radius", dist.Radius);
-            read("Strength", dist.Strength);
-            read("RingWidth", dist.RingWidth);
-            read("Speed", dist.Speed);
-            read("ChromaticAberration", dist.ChromaticAberration);
-            read("RimTint", dist.RimTint);
-            read("CameraFacing", dist.CameraFacing);
-        }
-
-        if (auto volNode = entity["VolumeComponent"])
-        {
-            auto& vol = deserializedEntity.AddComponent<VolumeComponent>();
-            auto read = [&](const char* key, auto& val) { if (volNode[key]) val = volNode[key].as<std::remove_reference_t<decltype(val)>>(); };
-            read("Enabled", vol.Enabled);
-            read("Volume", vol.Volume);
-            read("Playing", vol.Playing);
-            read("Looping", vol.Looping);
-            read("PlaybackSpeed", vol.PlaybackSpeed);
-            read("DensityScale", vol.DensityScale);
-            read("Albedo", vol.Albedo);
-            read("Anisotropy", vol.Anisotropy);
-            read("EmissionScale", vol.EmissionScale);
-            read("BlackbodyTemperature", vol.BlackbodyTemperature);
-            read("AmbientStrength", vol.AmbientStrength);
-            read("StepCount", vol.StepCount);
-            read("ShadowSteps", vol.ShadowSteps);
-            read("BoundsScale", vol.BoundsScale);
-        }
-
-        if (auto voxelNode = entity["VoxelWorldComponent"])
-        {
-            auto& voxels = deserializedEntity.AddComponent<VoxelWorldComponent>();
-            auto read = [&](const char* key, auto& val) { if (voxelNode[key]) val = voxelNode[key].as<std::remove_reference_t<decltype(val)>>(); };
-            read("Enabled", voxels.Enabled);
-            read("VoxelSize", voxels.VoxelSize);
-            read("Seed", voxels.Seed);
-            read("GenerateTerrain", voxels.GenerateTerrain);
-            read("RegionRadius", voxels.RegionRadius);
-            read("StampModel", voxels.StampModel);
-            if (const YAML::Node position = voxelNode["StampPosition"]; position && position.IsSequence() && position.size() == 3)
-                voxels.StampPosition = glm::ivec3(position[0].as<int32_t>(), position[1].as<int32_t>(), position[2].as<int32_t>());
-            read("StampOnTerrain", voxels.StampOnTerrain);
-        }
-
-        if (auto fogNode = entity["LocalFogVolumeComponent"])
-        {
-            auto& fog = deserializedEntity.AddComponent<LocalFogVolumeComponent>();
-            auto read = [&](const char* key, auto& val) { if (fogNode[key]) val = fogNode[key].as<std::remove_reference_t<decltype(val)>>(); };
-            read("Enabled", fog.Enabled);
-            if (fogNode["Shape"])
-            {
-                const std::string s = fogNode["Shape"].as<std::string>();
-                fog.Shape = s == "Box" ? LocalFogShape::Box
-                          : s == "Cylinder" ? LocalFogShape::Cylinder
-                          : LocalFogShape::Sphere;
-            }
-            read("Extents", fog.Extents);
-            read("Density", fog.Density);
-            read("Albedo", fog.Albedo);
-            read("EmissiveColor", fog.EmissiveColor);
-            read("EmissiveIntensity", fog.EmissiveIntensity);
-            read("EdgeFalloff", fog.EdgeFalloff);
-            read("NoiseStrength", fog.NoiseStrength);
-            read("NoiseScale", fog.NoiseScale);
-            read("NoiseSpeed", fog.NoiseSpeed);
-        }
+        DeserializeReflectedComponent<TrailRendererComponent>(entity, deserializedEntity);
+        DeserializeReflectedComponent<BeamRendererComponent>(entity, deserializedEntity);
+        DeserializeReflectedComponent<DecalComponent>(entity, deserializedEntity);
+        DeserializeReflectedComponent<DistortionComponent>(entity, deserializedEntity);
+        DeserializeReflectedComponent<VolumeComponent>(entity, deserializedEntity);
+        DeserializeReflectedComponent<VoxelWorldComponent>(entity, deserializedEntity);
+        DeserializeReflectedComponent<LocalFogVolumeComponent>(entity, deserializedEntity);
 
         if (auto vfxNode = entity["VfxComponent"])
         {
@@ -3302,169 +2161,17 @@ namespace Nox
         }
         */
 
-        auto spriteRendererComponent = entity["SpriteRendererComponent"];
-        if (spriteRendererComponent)
-        {
-            auto& src = deserializedEntity.AddComponent<SpriteRendererComponent>();
-            src.Color = spriteRendererComponent["Color"].as<glm::vec4>();
-            if (spriteRendererComponent["TexturePath"])
-            {
-                /*// legacy, could try and find somehting in the asset registry that matches ?
-                std::string texturePath = spriteRendererComponent["TexturePath"].as<std::string>();
-                auto path = Project::GetAssetFileSystemPath(texturePath);
-                src.Texture = Texture2D::Create(path.string(), Renderer2D::m_sampler);*/
-            }
-
-            if (spriteRendererComponent["TextureHandle"])
-                src.Texture = spriteRendererComponent["TextureHandle"].as<AssetHandle>();
-
-            if (spriteRendererComponent["TilingFactor"])
-                src.TilingFactor = spriteRendererComponent["TilingFactor"].as<float>();
-        }
-
-        auto circleRendererComponent = entity["CircleRendererComponent"];
-        if (circleRendererComponent)
-        {
-            auto& crc = deserializedEntity.AddComponent<CircleRendererComponent>();
-            crc.Color = circleRendererComponent["Color"].as<glm::vec4>();
-            crc.Thickness = circleRendererComponent["Thickness"].as<float>();
-            crc.Fade = circleRendererComponent["Fade"].as<float>();
-        }
-
-        auto rigidbody2DComponent = entity["RigidBody2DComponent"];
-        if (rigidbody2DComponent)
-        {
-            auto& r2bd = deserializedEntity.AddComponent<RigidBody2DComponent>();
-            r2bd.Type = Rigidbody2DTypeTFromString(rigidbody2DComponent["BodyType"].as<std::string>());
-            r2bd.FixedRotation = rigidbody2DComponent["FixedRotation"].as<bool>();
-        }
-
-        auto boxCollider2DComponent = entity["BoxCollider2DComponent"];
-        if (boxCollider2DComponent)
-        {
-            auto& bc2d = deserializedEntity.AddComponent<BoxCollider2DComponent>();
-            bc2d.Offset = boxCollider2DComponent["Offset"].as<glm::vec2>();
-            bc2d.Size = boxCollider2DComponent["Size"].as<glm::vec2>();
-            bc2d.Density = boxCollider2DComponent["Density"].as<float>();
-            bc2d.Friction = boxCollider2DComponent["Friction"].as<float>();
-            bc2d.Restitution = boxCollider2DComponent["Restitution"].as<float>();
-            bc2d.RestitutionThreshold = boxCollider2DComponent["RestitutionThreshold"].as<float>();
-            if (boxCollider2DComponent["RollingResistance"])
-                bc2d.RollingResistance = boxCollider2DComponent["RollingResistance"].as<float>();
-            if (boxCollider2DComponent["TangentSpeed"])
-                bc2d.TangentSpeed = boxCollider2DComponent["TangentSpeed"].as<float>();
-        }
-
-        auto circleCollider2DComponent = entity["CircleCollider2DComponent"];
-        if (circleCollider2DComponent)
-        {
-            auto& cc2d = deserializedEntity.AddComponent<CircleCollider2DComponent>();
-            cc2d.Offset = circleCollider2DComponent["Offset"].as<glm::vec2>();
-            cc2d.Radius = circleCollider2DComponent["Radius"].as<float>();
-            cc2d.Density = circleCollider2DComponent["Density"].as<float>();
-            cc2d.Friction = circleCollider2DComponent["Friction"].as<float>();
-            cc2d.Restitution = circleCollider2DComponent["Restitution"].as<float>();
-            cc2d.RestitutionThreshold = circleCollider2DComponent["RestitutionThreshold"].as<float>();
-            if (circleCollider2DComponent["RollingResistance"])
-                cc2d.RollingResistance = circleCollider2DComponent["RollingResistance"].as<float>();
-            if (circleCollider2DComponent["TangentSpeed"])
-                cc2d.TangentSpeed = circleCollider2DComponent["TangentSpeed"].as<float>();
-        }
-
-        auto rigidbody3DComponent = entity["RigidBody3DComponent"];
-        if (rigidbody3DComponent)
-        {
-            auto& rb3d = deserializedEntity.AddComponent<RigidBody3DComponent>();
-            rb3d.PhysicalSurface = rigidbody3DComponent["PhysicalSurface"].as<std::string>(std::string());
-            if (rigidbody3DComponent["BodyType"])
-                rb3d.Type = Rigidbody3DTypeFromString(rigidbody3DComponent["BodyType"].as<std::string>());
-            if (rigidbody3DComponent["MotionQuality"])
-                rb3d.Quality = MotionQualityFromString(rigidbody3DComponent["MotionQuality"].as<std::string>());
-            if (rigidbody3DComponent["Mass"])
-                rb3d.Mass = rigidbody3DComponent["Mass"].as<float>();
-            if (rigidbody3DComponent["LinearDamping"])
-                rb3d.LinearDamping = rigidbody3DComponent["LinearDamping"].as<float>();
-            if (rigidbody3DComponent["AngularDamping"])
-                rb3d.AngularDamping = rigidbody3DComponent["AngularDamping"].as<float>();
-            if (rigidbody3DComponent["GravityFactor"])
-                rb3d.GravityFactor = rigidbody3DComponent["GravityFactor"].as<float>();
-            if (rigidbody3DComponent["AllowSleeping"])
-                rb3d.AllowSleeping = rigidbody3DComponent["AllowSleeping"].as<bool>();
-            if (rigidbody3DComponent["IsSensor"])
-                rb3d.IsSensor = rigidbody3DComponent["IsSensor"].as<bool>();
-            if (rigidbody3DComponent["Layer"])
-                rb3d.Layer = rigidbody3DComponent["Layer"].as<uint16_t>();
-        }
-
-        auto boxCollider3DComponent = entity["BoxCollider3DComponent"];
-        if (boxCollider3DComponent)
-        {
-            auto& bc3d = deserializedEntity.AddComponent<BoxCollider3DComponent>();
-            if (boxCollider3DComponent["HalfExtents"])
-                bc3d.HalfExtents = boxCollider3DComponent["HalfExtents"].as<glm::vec3>();
-            if (boxCollider3DComponent["Offset"])
-                bc3d.Offset = boxCollider3DComponent["Offset"].as<glm::vec3>();
-            if (boxCollider3DComponent["Friction"])
-                bc3d.Friction = boxCollider3DComponent["Friction"].as<float>();
-            if (boxCollider3DComponent["Restitution"])
-                bc3d.Restitution = boxCollider3DComponent["Restitution"].as<float>();
-        }
-
-        auto sphereCollider3DComponent = entity["SphereCollider3DComponent"];
-        if (sphereCollider3DComponent)
-        {
-            auto& sc3d = deserializedEntity.AddComponent<SphereCollider3DComponent>();
-            if (sphereCollider3DComponent["Radius"])
-                sc3d.Radius = sphereCollider3DComponent["Radius"].as<float>();
-            if (sphereCollider3DComponent["Offset"])
-                sc3d.Offset = sphereCollider3DComponent["Offset"].as<glm::vec3>();
-            if (sphereCollider3DComponent["Friction"])
-                sc3d.Friction = sphereCollider3DComponent["Friction"].as<float>();
-            if (sphereCollider3DComponent["Restitution"])
-                sc3d.Restitution = sphereCollider3DComponent["Restitution"].as<float>();
-            if (sphereCollider3DComponent["RollingResistance"])
-                sc3d.RollingResistance = sphereCollider3DComponent["RollingResistance"].as<float>();
-        }
-
-        auto capsuleCollider3DComponent = entity["CapsuleCollider3DComponent"];
-        if (capsuleCollider3DComponent)
-        {
-            auto& cc3d = deserializedEntity.AddComponent<CapsuleCollider3DComponent>();
-            if (capsuleCollider3DComponent["HalfHeight"])
-                cc3d.HalfHeight = capsuleCollider3DComponent["HalfHeight"].as<float>();
-            if (capsuleCollider3DComponent["Radius"])
-                cc3d.Radius = capsuleCollider3DComponent["Radius"].as<float>();
-            if (capsuleCollider3DComponent["Offset"])
-                cc3d.Offset = capsuleCollider3DComponent["Offset"].as<glm::vec3>();
-            if (capsuleCollider3DComponent["Friction"])
-                cc3d.Friction = capsuleCollider3DComponent["Friction"].as<float>();
-            if (capsuleCollider3DComponent["Restitution"])
-                cc3d.Restitution = capsuleCollider3DComponent["Restitution"].as<float>();
-            if (capsuleCollider3DComponent["RollingResistance"])
-                cc3d.RollingResistance = capsuleCollider3DComponent["RollingResistance"].as<float>();
-            if (capsuleCollider3DComponent["BottomRadius"])
-                cc3d.BottomRadius = capsuleCollider3DComponent["BottomRadius"].as<float>();
-        }
-
-        if (auto node = entity["CylinderCollider3DComponent"])
-        {
-            auto& cylinder = deserializedEntity.AddComponent<CylinderCollider3DComponent>();
-            cylinder.HalfHeight = node["HalfHeight"].as<float>(cylinder.HalfHeight);
-            cylinder.Radius = node["Radius"].as<float>(cylinder.Radius);
-            cylinder.BottomRadius = node["BottomRadius"].as<float>(cylinder.BottomRadius);
-            cylinder.Offset = node["Offset"].as<glm::vec3>(cylinder.Offset);
-            cylinder.Friction = node["Friction"].as<float>(cylinder.Friction);
-            cylinder.Restitution = node["Restitution"].as<float>(cylinder.Restitution);
-        }
-
-        if (auto node = entity["PlaneCollider3DComponent"])
-        {
-            auto& plane = deserializedEntity.AddComponent<PlaneCollider3DComponent>();
-            plane.HalfSize = node["HalfSize"].as<glm::vec2>(plane.HalfSize);
-            plane.Offset = node["Offset"].as<glm::vec3>(plane.Offset);
-            plane.Friction = node["Friction"].as<float>(plane.Friction);
-            plane.Restitution = node["Restitution"].as<float>(plane.Restitution);
-        }
+        DeserializeReflectedComponent<SpriteRendererComponent>(entity, deserializedEntity);
+        DeserializeReflectedComponent<CircleRendererComponent>(entity, deserializedEntity);
+        DeserializeReflectedComponent<RigidBody2DComponent>(entity, deserializedEntity);
+        DeserializeReflectedComponent<BoxCollider2DComponent>(entity, deserializedEntity);
+        DeserializeReflectedComponent<CircleCollider2DComponent>(entity, deserializedEntity);
+        DeserializeReflectedComponent<RigidBody3DComponent>(entity, deserializedEntity);
+        DeserializeReflectedComponent<BoxCollider3DComponent>(entity, deserializedEntity);
+        DeserializeReflectedComponent<SphereCollider3DComponent>(entity, deserializedEntity);
+        DeserializeReflectedComponent<CapsuleCollider3DComponent>(entity, deserializedEntity);
+        DeserializeReflectedComponent<CylinderCollider3DComponent>(entity, deserializedEntity);
+        DeserializeReflectedComponent<PlaneCollider3DComponent>(entity, deserializedEntity);
 
         if (auto node = entity["PhysicsJoint3DComponent"])
         {
@@ -3503,51 +2210,9 @@ namespace Nox
             filter.NotCollideWith = node["NotCollideWith"].as<std::vector<std::string>>(std::vector<std::string>{});
         }
 
-        if (auto node = entity["MeshCollider3DComponent"])
-        {
-            auto& mesh = deserializedEntity.AddComponent<MeshCollider3DComponent>();
-            mesh.Mesh = node["Mesh"].as<uint64_t>(0);
-            mesh.SubmeshIndex = node["SubmeshIndex"].as<uint32_t>(0);
-            mesh.SubmeshCount = node["SubmeshCount"].as<uint32_t>(UINT32_MAX);
-            mesh.Convex = node["Convex"].as<bool>(false);
-            mesh.Friction = node["Friction"].as<float>(mesh.Friction);
-            mesh.Restitution = node["Restitution"].as<float>(mesh.Restitution);
-        }
-
-        auto characterController3DComponent = entity["CharacterController3DComponent"];
-        if (characterController3DComponent)
-        {
-            auto& cct = deserializedEntity.AddComponent<CharacterController3DComponent>();
-            if (characterController3DComponent["Radius"])
-                cct.Radius = characterController3DComponent["Radius"].as<float>();
-            if (characterController3DComponent["Height"])
-                cct.Height = characterController3DComponent["Height"].as<float>();
-            if (characterController3DComponent["StepHeight"])
-                cct.StepHeight = characterController3DComponent["StepHeight"].as<float>();
-            if (characterController3DComponent["MaxSlopeDegrees"])
-                cct.MaxSlopeDegrees = characterController3DComponent["MaxSlopeDegrees"].as<float>();
-            if (characterController3DComponent["GravityScale"])
-                cct.GravityScale = characterController3DComponent["GravityScale"].as<float>();
-            if (characterController3DComponent["AirControl"])
-                cct.AirControl = characterController3DComponent["AirControl"].as<float>();
-            if (characterController3DComponent["MaxAcceleration"])
-                cct.MaxAcceleration = characterController3DComponent["MaxAcceleration"].as<float>();
-            if (characterController3DComponent["BrakingDeceleration"])
-                cct.BrakingDeceleration = characterController3DComponent["BrakingDeceleration"].as<float>();
-        }
-
-        if (auto socketNode = entity["BoneSocketComponent"])
-        {
-            auto& socket = deserializedEntity.AddOrReplaceComponent<BoneSocketComponent>();
-            if (socketNode["Bone"])
-                socket.Bone = socketNode["Bone"].as<std::string>();
-            if (socketNode["Offset"])
-                socket.Offset = socketNode["Offset"].as<glm::vec3>();
-            if (socketNode["RotationOffset"])
-                socket.RotationOffset = socketNode["RotationOffset"].as<glm::vec3>();
-            if (socketNode["Scale"])
-                socket.Scale = socketNode["Scale"].as<glm::vec3>();
-        }
+        DeserializeReflectedComponent<MeshCollider3DComponent>(entity, deserializedEntity);
+        DeserializeReflectedComponent<CharacterController3DComponent>(entity, deserializedEntity);
+        DeserializeReflectedComponent<BoneSocketComponent>(entity, deserializedEntity);
 
         if (auto metadata = entity["MetadataComponent"]; metadata && metadata.IsSequence())
         {
@@ -3559,25 +2224,7 @@ namespace Nox
             }
         }
 
-        auto textComponent = entity["TextComponent"];
-        if (textComponent)
-        {
-            auto& tc = deserializedEntity.AddComponent<TextComponent>();
-            tc.TextString = textComponent["TextString"].as<std::string>();
-            if (textComponent["Font"])
-                tc.Font = textComponent["Font"].as<uint64_t>();
-            tc.Color = textComponent["Color"].as<glm::vec4>();
-            tc.Kerning = textComponent["Kerning"].as<float>();
-            tc.LineSpacing = textComponent["LineSpacing"].as<float>();
-            if (textComponent["OutlineColor"])
-                tc.OutlineColor = textComponent["OutlineColor"].as<glm::vec4>();
-            if (textComponent["OutlineThickness"])
-                tc.OutlineThickness = textComponent["OutlineThickness"].as<float>();
-            if (textComponent["BackgroundColor"])
-                tc.BackgroundColor = textComponent["BackgroundColor"].as<glm::vec4>();
-            if (textComponent["BackgroundPadding"])
-                tc.BackgroundPadding = textComponent["BackgroundPadding"].as<float>();
-        }
+        DeserializeReflectedComponent<TextComponent>(entity, deserializedEntity);
     }
 
     bool SceneSerializer::Deserialize(const std::filesystem::path& filepath)

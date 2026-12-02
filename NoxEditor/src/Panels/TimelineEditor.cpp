@@ -20,6 +20,7 @@
 #include "NoxCore/Core/Application.h"
 #include "NoxCore/Core/Log.h"
 #include "NoxCore/Project/Project.h"
+#include "NoxCore/Reflection/ComponentReflection.h"
 #include "NoxCore/Renderer/Font.h"
 #include "NoxCore/Renderer/Mesh.h"
 #include "NoxCore/Scene/Scene.h"
@@ -77,6 +78,14 @@ namespace Nox
             {
                 const AssetHandle child = static_cast<AssetHandle>(std::strtoull(track.Parameter.c_str(), nullptr, 10));
                 parameter = child != 0 && AssetManager::IsAssetHandleValid(child) ? AssetManager::GetMetadata(child).FilePath.stem().string() : std::string("(pick a timeline)");
+            }
+            if (track.Property == TimelineProperty::ComponentProperty)
+            {
+                const TypeDesc* type = nullptr;
+                const FieldDesc* field = nullptr;
+                if (TimelineEvaluation::ResolveComponentProperty(track.Parameter, type, field))
+                    return target + " : " + type->DisplayName + "." + field->Label();
+                return target + " : " + parameter;
             }
             return target + " : " + TimelineEvaluation::GetPropertyName(track.Property) + (parameter.empty() ? std::string() : " " + parameter);
         }
@@ -667,6 +676,18 @@ namespace Nox
                     return glm::vec4(weight);
             return glm::vec4(0.0f);
         }
+        case TimelineProperty::ComponentProperty:
+        {
+            const TypeDesc* type = nullptr;
+            const FieldDesc* field = nullptr;
+            if (!TimelineEvaluation::ResolveComponentProperty(track.Parameter, type, field) || !type->EntityOps.GetConst)
+                return std::nullopt;
+            const void* comp = type->EntityOps.GetConst(target);
+            glm::vec4 value{ 0.0f };
+            if (comp && TimelineEvaluation::ReadComponentProperty(*field, comp, value))
+                return value;
+            return std::nullopt;
+        }
         case TimelineProperty::MaterialParameter:
         {
             const MaterialParameter parameter = MaterialParameters::FromName(track.Parameter);
@@ -858,6 +879,41 @@ namespace Nox
                 }
                 properties.push_back({ TimelineEvaluation::GetPropertyName(TimelineProperty::MaterialParameter), "", {}, false, true, false, false, "", std::move(parameters) });
             }
+            // Reflection-driven animatable fields on any component present on this entity.
+            EnsureCoreComponentReflectionRegistered();
+            std::vector<NoxUI::UIMenuItem> reflectedComps;
+            for (const TypeDesc* desc : TypeRegistry::Get().AllComponents())
+            {
+                if (!desc || !desc->EntityOps.Has || !desc->EntityOps.Has(entity))
+                    continue;
+                std::vector<NoxUI::UIMenuItem> fieldItems;
+                for (const FieldDesc& field : desc->Fields)
+                {
+                    if (!field.HasFlag(FieldFlags::Animatable) || TimelineEvaluation::GetFieldComponentCount(field) <= 0)
+                        continue;
+                    const std::string paramKey = desc->Name + "." + field.Name;
+                    fieldItems.push_back({ field.Label(), "", [this, path, paramKey]()
+                    {
+                        Timeline* timeline = GetTimeline();
+                        if (!timeline)
+                            return;
+                        TimelineTrack track;
+                        track.Target = path;
+                        track.Property = TimelineProperty::ComponentProperty;
+                        track.Parameter = paramKey;
+                        timeline->Tracks.push_back(std::move(track));
+                        SelectedTrack = static_cast<int>(timeline->Tracks.size()) - 1;
+                        SelectedKey = -1;
+                        EndPreview();
+                        Edited();
+                    } });
+                }
+                if (!fieldItems.empty())
+                    reflectedComps.push_back({ desc->DisplayName, "", {}, false, true, false, false, "", std::move(fieldItems) });
+            }
+            if (!reflectedComps.empty())
+                properties.push_back({ "Component Property", "", {}, false, true, false, false, "", std::move(reflectedComps) });
+
             if (path.empty())
             {
                 property(TimelineProperty::Event);
@@ -1116,6 +1172,37 @@ namespace Nox
             else
                 component("Value", 0, 0.01f, 0.0f, 1000.0f, "{:.3f}");
             break;
+        case TimelineProperty::ComponentProperty:
+        {
+            const TypeDesc* type = nullptr;
+            const FieldDesc* field = nullptr;
+            if (!TimelineEvaluation::ResolveComponentProperty(track.Parameter, type, field))
+                break;
+            const float spd = field->Speed > 0.0f ? field->Speed : 0.05f;
+            const float minV = field->HasMin ? static_cast<float>(field->Min) : 0.0f;
+            const float maxV = field->HasMax ? static_cast<float>(field->Max) : 0.0f;
+            const char* fmt = field->Format.empty() ? "{:.3f}" : field->Format.c_str();
+            const int count = TimelineEvaluation::GetFieldComponentCount(*field);
+            const bool isColor = field->Kind == FieldKind::Color3 || field->Kind == FieldKind::Color4;
+            if (field->Kind == FieldKind::Bool)
+            {
+                rows.Check(field->Label(), [key]() { TimelineKey* k = key(); return k && k->Value.x > 0.5f; },
+                           [this, key](bool v) { if (TimelineKey* k = key()) { k->Value.x = v ? 1.0f : 0.0f; Edited(); } });
+            }
+            else if (count == 1)
+            {
+                component(field->Label().c_str(), 0, spd, minV, maxV, fmt);
+            }
+            else
+            {
+                static constexpr const char* kColorLabels[4] = { "Red", "Green", "Blue", "Alpha" };
+                static constexpr const char* kVecLabels[4] = { "X", "Y", "Z", "W" };
+                const char* const* labels = isColor ? kColorLabels : kVecLabels;
+                for (int ch = 0; ch < count && ch < 4; ++ch)
+                    component(labels[ch], ch, isColor ? 0.01f : spd, isColor ? 0.0f : minV, isColor ? 1.0f : maxV, fmt);
+            }
+            break;
+        }
         case TimelineProperty::SubTimeline:
             pickChildTimeline();
             component("Length (s, 0: whole)", 0, 0.01f, 0.0f, 3600.0f, "{:.2f}");

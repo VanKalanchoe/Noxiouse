@@ -145,6 +145,7 @@ namespace Nox
         void CreateMaterialShader();
         void CreateTimeline();
         void CreateVfx();
+        void CreateUIDocument();
         void CreateScript();
         void OpenModelImportDialog(const std::filesystem::path& relativeSource, const std::filesystem::path& externalSource);
         void ShowInExplorer(const std::filesystem::path& absolutePath);

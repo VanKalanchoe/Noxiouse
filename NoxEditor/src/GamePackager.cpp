@@ -14,6 +14,8 @@
 #include "NoxCore/Asset/AssetManager.h"
 #include "NoxCore/Asset/EditorAssetManager.h"
 #include "NoxCore/Asset/TextureImporter.h"
+#include "NoxCore/Asset/UIDocumentAsset.h"
+#include <NoxUI/Core/UIDocument.h>
 #include "NoxCore/Core/Application.h"
 #include "NoxCore/Core/Log.h"
 #include "NoxCore/Core/VirtualFileSystem.h"
@@ -162,8 +164,9 @@ namespace Nox
                 ((name.rfind("slang", 0) == 0 || name == "dxcompiler.dll" || name == "dxil.dll") &&
                  (extension == ".dll" || extension == ".so" || extension == ".dylib")))
                 return true;
-            // Never ship the D3D12 debug validation layer in packaged games; AgilitySDK/D3D12Core.dll is copied automatically.
-            if (name == "d3d12sdklayers.dll")
+            // Never ship the D3D12 debug validation layer or NVIDIA Nsight Perf SDK binary in packaged games;
+            // AgilitySDK/D3D12Core.dll and third-party license notices are copied automatically.
+            if (name == "d3d12sdklayers.dll" || name == "sl.nvperf.dll")
                 return true;
             return name.rfind("noxeditor", 0) == 0 || name.rfind("noxruntime", 0) == 0 || extension == ".pdb" || extension == ".ilk" ||
                    extension == ".exp" || extension == ".lib" || extension == ".log" || name == "imgui.ini";
@@ -316,7 +319,8 @@ namespace Nox
             std::erase_if(assets, [&](AssetHandle handle)
             {
                 const AssetType type = assetManager->GetMetadata(handle).Type;
-                return type == AssetType::Texture2D || type == AssetType::Font || type == AssetType::AudioClip || type == AssetType::AcousticData;
+                return type == AssetType::Texture2D || type == AssetType::Font || type == AssetType::AudioClip ||
+                       type == AssetType::AcousticData || type == AssetType::UIDocument;
             });
         }
         report.Assets = assets.size();
@@ -368,6 +372,47 @@ namespace Nox
                 const std::filesystem::path folder = metadata.FilePath.parent_path();
                 for (const std::string& uri : GltfUris(assetDirectory / metadata.FilePath))
                     copyAsset(folder / uri);
+                break;
+            }
+            case AssetType::UIDocument:
+            {
+                const std::filesystem::path srcNui = assetDirectory / metadata.FilePath;
+                std::filesystem::path cookedRel = metadata.FilePath;
+                cookedRel.replace_extension(".nuib");
+                const std::filesystem::path dstNuib = gameAssets / cookedRel;
+
+                if (metadata.FilePath.extension() == ".nuib")
+                {
+                    copyAsset(metadata.FilePath);
+                }
+                else
+                {
+                    std::string cookErr;
+                    if (NoxUI::UIDocument::CookFile(srcNui, dstNuib, &cookErr, true))
+                    {
+                        ++report.Cooked;
+                        ++report.Files;
+                        report.Bytes += std::filesystem::file_size(dstNuib, error);
+                    }
+                    else
+                    {
+                        copyWithCompanions(metadata.FilePath);
+                        report.Warnings.push_back("Could not cook UI document " + metadata.FilePath.generic_string() +
+                                                  " (" + cookErr + "); shipped as XML");
+                    }
+                }
+
+                // Package any referenced UI media (images, SVGs, Lottie JSONs, videos) into Content.npak too.
+                UIDocumentAsset probe;
+                if (probe.Load(srcNui))
+                {
+                    for (const std::string& media : probe.CollectReferencedMediaPaths())
+                    {
+                        const std::filesystem::path relMedia(media);
+                        if (std::filesystem::exists(assetDirectory / relMedia, error))
+                            copyAsset(relMedia);
+                    }
+                }
                 break;
             }
             default:

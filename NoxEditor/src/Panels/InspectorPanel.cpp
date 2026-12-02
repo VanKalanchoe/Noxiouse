@@ -10,6 +10,7 @@
 #include <cctype>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <filesystem>
 #include <type_traits>
 
@@ -24,6 +25,7 @@
 #include "NoxCore/Asset/VfxAsset.h"
 #include "NoxCore/Core/Log.h"
 #include "NoxCore/Project/Project.h"
+#include "NoxCore/Reflection/ComponentReflection.h"
 #include "NoxCore/Renderer/MaterialGraph.h"
 #include "NoxCore/Renderer/Mesh.h"
 #include "NoxCore/Renderer/Renderer.h"
@@ -55,6 +57,456 @@ namespace Nox
 {
     namespace
     {
+        int64_t ReadEnumFieldValue(const FieldDesc& field, const void* instance)
+        {
+            if (field.Size == 1)      return static_cast<int64_t>(field.ConstRef<uint8_t>(instance));
+            if (field.Size == 2)      return static_cast<int64_t>(field.ConstRef<uint16_t>(instance));
+            if (field.Size == 4)      return static_cast<int64_t>(field.ConstRef<int32_t>(instance));
+            if (field.Size == 8)      return field.ConstRef<int64_t>(instance);
+            return 0;
+        }
+
+        void WriteEnumFieldValue(const FieldDesc& field, void* instance, int64_t value)
+        {
+            if (field.Size == 1)      field.Ref<uint8_t>(instance) = static_cast<uint8_t>(value);
+            else if (field.Size == 2) field.Ref<uint16_t>(instance) = static_cast<uint16_t>(value);
+            else if (field.Size == 4) field.Ref<int32_t>(instance) = static_cast<int32_t>(value);
+            else if (field.Size == 8) field.Ref<int64_t>(instance) = value;
+        }
+
+        std::string FormatReflectedReadonlyValue(const FieldDesc& field, const void* instance)
+        {
+            switch (field.Kind)
+            {
+            case FieldKind::Bool:        return field.ConstRef<bool>(instance) ? "True" : "False";
+            case FieldKind::Int32:       return std::to_string(field.ConstRef<int32_t>(instance));
+            case FieldKind::UInt32:      return std::to_string(field.ConstRef<uint32_t>(instance));
+            case FieldKind::Int64:       return std::to_string(field.ConstRef<int64_t>(instance));
+            case FieldKind::UInt64:      return std::to_string(field.ConstRef<uint64_t>(instance));
+            case FieldKind::Float:
+            {
+                char buf[64];
+                std::snprintf(buf, sizeof(buf), "%.3f", field.ConstRef<float>(instance));
+                return buf;
+            }
+            case FieldKind::Double:
+            {
+                char buf[64];
+                std::snprintf(buf, sizeof(buf), "%.4f", field.ConstRef<double>(instance));
+                return buf;
+            }
+            case FieldKind::String:      return field.ConstRef<std::string>(instance);
+            case FieldKind::AssetHandle: return AssetDisplayName(field.ConstRef<AssetHandle>(instance), "None");
+            case FieldKind::EntityUUID:  return std::to_string(static_cast<uint64_t>(field.ConstRef<UUID>(instance)));
+            case FieldKind::Enum:
+            {
+                const int64_t raw = ReadEnumFieldValue(field, instance);
+                if (field.Enum)
+                {
+                    if (const EnumEntry* entry = field.Enum->FindByValue(raw))
+                        return entry->DisplayName.empty() ? entry->Name : entry->DisplayName;
+                }
+                return std::to_string(raw);
+            }
+            default: return {};
+            }
+        }
+
+        bool MatchesFilter(const std::string& filterLower, const std::string& haystack);
+
+        void CopyReflectedFieldValue(const FieldDesc& field, const void* srcInstance, void* dstInstance)
+        {
+            if (!srcInstance || !dstInstance)
+                return;
+            if (field.Kind == FieldKind::String)
+            {
+                field.Ref<std::string>(dstInstance) = field.ConstRef<std::string>(srcInstance);
+            }
+            else if (field.Kind == FieldKind::Struct)
+            {
+                if (const TypeDesc* nested = TypeRegistry::Get().FindById(field.NestedTypeId))
+                {
+                    for (const FieldDesc& sub : nested->Fields)
+                        CopyReflectedFieldValue(sub, field.ConstPtr(srcInstance), field.Ptr(dstInstance));
+                }
+            }
+            else if (field.Size > 0)
+            {
+                std::memcpy(field.Ptr(dstInstance), field.ConstPtr(srcInstance), field.Size);
+            }
+        }
+
+        bool MatchesFieldFilter(const std::string& filterLower, const FieldDesc& field)
+        {
+            if (filterLower.empty())
+                return true;
+            return MatchesFilter(filterLower, field.Label())
+                || MatchesFilter(filterLower, field.Name)
+                || (!field.Tooltip.empty() && MatchesFilter(filterLower, field.Tooltip))
+                || (!field.Category.empty() && MatchesFilter(filterLower, field.Category));
+        }
+
+        bool AnyFieldMatchesFilter(const std::string& filterLower, const TypeDesc& desc, const void* instance)
+        {
+            if (filterLower.empty())
+                return true;
+            for (const FieldDesc& field : desc.Fields)
+            {
+                if (field.HasFlag(FieldFlags::HiddenInInspector))
+                    continue;
+                if (field.VisibleIf && instance && !field.VisibleIf(instance))
+                    continue;
+                if (field.Kind == FieldKind::Struct)
+                {
+                    if (const TypeDesc* nested = TypeRegistry::Get().FindById(field.NestedTypeId))
+                    {
+                        const void* nestedInst = instance ? field.ConstPtr(instance) : nullptr;
+                        if (AnyFieldMatchesFilter(filterLower, *nested, nestedInst))
+                            return true;
+                    }
+                    continue;
+                }
+                if (MatchesFieldFilter(filterLower, field))
+                    return true;
+            }
+            return false;
+        }
+
+        void PopulateReflectedFields(InspectorCardBuilder& c, const TypeDesc& desc, void* instance, Entity entity, Scene* scene,
+                                     const TypeDesc* rootDesc, const std::vector<Entity>& selection,
+                                     const std::string& fieldFilterLower, size_t offsetFromRoot = 0)
+        {
+            if (!instance)
+                return;
+
+            const bool multiEdit = selection.size() > 1 && rootDesc && rootDesc->EntityOps.Has && rootDesc->EntityOps.Get;
+            std::string lastCategory;
+            for (const FieldDesc& field : desc.Fields)
+            {
+                if (field.HasFlag(FieldFlags::HiddenInInspector))
+                    continue;
+                if (field.VisibleIf && !field.VisibleIf(instance))
+                    continue;
+
+                if (field.Kind == FieldKind::Struct)
+                {
+                    if (const TypeDesc* nested = TypeRegistry::Get().FindById(field.NestedTypeId))
+                    {
+                        if (!fieldFilterLower.empty() && !AnyFieldMatchesFilter(fieldFilterLower, *nested, field.ConstPtr(instance)))
+                            continue;
+                        if (!field.HasFlag(FieldFlags::FlattenStruct))
+                            c.AddSubheader(field.Label(), field.Tooltip);
+                        PopulateReflectedFields(c, *nested, field.Ptr(instance), entity, scene, rootDesc,
+                                                selection, fieldFilterLower, offsetFromRoot + field.Offset);
+                    }
+                    continue;
+                }
+
+                if (!fieldFilterLower.empty() && !MatchesFieldFilter(fieldFilterLower, field))
+                    continue;
+
+                if (!field.Category.empty() && field.Category != lastCategory)
+                {
+                    c.AddSubheader(field.Category);
+                    lastCategory = field.Category;
+                }
+
+                const std::string& label = field.Label();
+
+                if (field.HasFlag(FieldFlags::ReadOnly))
+                {
+                    if (field.Kind == FieldKind::Bool)
+                        c.AddReadonly(label, field.ConstRef<bool>(instance) ? "Yes" : "No");
+                    else
+                        c.AddReadonly(label, FormatReflectedReadonlyValue(field, instance));
+                    continue;
+                }
+
+                const bool rebuilds = field.HasFlag(FieldFlags::RebuildsInspector);
+                std::function<void()> onChange;
+                if (field.OnChanged || desc.OnPostEditInstance || (rootDesc && rootDesc->EntityOps.OnPostEdit) || rebuilds || multiEdit)
+                {
+                    const TypeDesc* localDesc = &desc;
+                    const FieldDesc* fieldPtr = &field;
+                    const bool isRoot = (&desc == rootDesc);
+                    auto mutate = c.OnMutate;
+                    onChange = [entity, scene, rootDesc, localDesc, fieldPtr, isRoot, instance, rebuilds, mutate, multiEdit, selection, offsetFromRoot]() mutable
+                    {
+                        void* targetInst = instance;
+                        if (rootDesc && rootDesc->EntityOps.Get && entity)
+                        {
+                            if (void* rootInst = rootDesc->EntityOps.Get(entity))
+                                targetInst = isRoot ? rootInst : static_cast<void*>(static_cast<std::byte*>(rootInst) + offsetFromRoot);
+                            else
+                                return;
+                        }
+                        if (fieldPtr->OnChanged)
+                            fieldPtr->OnChanged(targetInst);
+                        if (localDesc->OnPostEditInstance)
+                            localDesc->OnPostEditInstance(targetInst);
+                        if (rootDesc && rootDesc->EntityOps.OnPostEdit && scene && entity)
+                            rootDesc->EntityOps.OnPostEdit(*scene, entity);
+
+                        // Multi-entity editing: propagate edited field to all other selected entities sharing this component.
+                        if (multiEdit && rootDesc && rootDesc->EntityOps.Has && rootDesc->EntityOps.Get)
+                        {
+                            for (Entity other : selection)
+                            {
+                                if (!other || other == entity || !rootDesc->EntityOps.Has(other))
+                                    continue;
+                                void* otherRoot = rootDesc->EntityOps.Get(other);
+                                if (!otherRoot)
+                                    continue;
+                                void* otherInst = isRoot ? otherRoot : static_cast<void*>(static_cast<std::byte*>(otherRoot) + offsetFromRoot);
+                                CopyReflectedFieldValue(*fieldPtr, targetInst, otherInst);
+                                if (fieldPtr->OnChanged)
+                                    fieldPtr->OnChanged(otherInst);
+                                if (localDesc->OnPostEditInstance)
+                                    localDesc->OnPostEditInstance(otherInst);
+                                if (rootDesc->EntityOps.OnPostEdit && scene)
+                                    rootDesc->EntityOps.OnPostEdit(*scene, other);
+                            }
+                        }
+
+                        if (rebuilds && mutate)
+                            mutate(true);
+                    };
+                }
+
+                switch (field.Kind)
+                {
+                case FieldKind::Bool:
+                    c.AddBool(label, &field.Ref<bool>(instance), std::move(onChange), field.Tooltip);
+                    break;
+                case FieldKind::Int32:
+                    c.AddInt32(label, &field.Ref<int32_t>(instance),
+                               field.HasMin ? static_cast<int32_t>(field.Min) : 0,
+                               field.HasMax ? static_cast<int32_t>(field.Max) : 0,
+                               std::move(onChange), field.Tooltip);
+                    break;
+                case FieldKind::UInt32:
+                    if (field.Enum && !field.Enum->Entries.empty())
+                    {
+                        std::vector<std::string> items;
+                        items.reserve(field.Enum->Entries.size());
+                        const int64_t currentVal = static_cast<int64_t>(field.ConstRef<uint32_t>(instance));
+                        int selectedIdx = 0;
+                        for (size_t i = 0; i < field.Enum->Entries.size(); ++i)
+                        {
+                            const auto& entry = field.Enum->Entries[i];
+                            items.push_back(entry.DisplayName.empty() ? entry.Name : entry.DisplayName);
+                            if (entry.Value == currentVal)
+                                selectedIdx = static_cast<int>(i);
+                        }
+                        const FieldDesc* fieldPtr = &field;
+                        const bool isRoot = (&desc == rootDesc);
+                        c.AddEnum(label, std::move(items), selectedIdx,
+                                  [entity, rootDesc, fieldPtr, isRoot, instance, cb = std::move(onChange)](int idx) mutable
+                                  {
+                                      if (!fieldPtr->Enum || idx < 0 || static_cast<size_t>(idx) >= fieldPtr->Enum->Entries.size())
+                                          return;
+                                      void* targetInst = instance;
+                                      if (isRoot && rootDesc && rootDesc->EntityOps.Get)
+                                      {
+                                          if (!entity)
+                                              return;
+                                          targetInst = rootDesc->EntityOps.Get(entity);
+                                          if (!targetInst)
+                                              return;
+                                      }
+                                      fieldPtr->Ref<uint32_t>(targetInst) = static_cast<uint32_t>(fieldPtr->Enum->Entries[static_cast<size_t>(idx)].Value);
+                                      if (cb)
+                                          cb();
+                                  },
+                                  field.Tooltip);
+                    }
+                    else
+                    {
+                        c.AddUInt32(label, &field.Ref<uint32_t>(instance),
+                                    field.HasMin ? static_cast<uint32_t>(field.Min) : 0u,
+                                    field.HasMax ? static_cast<uint32_t>(field.Max) : 0u,
+                                    std::move(onChange), field.Tooltip);
+                    }
+                    break;
+                case FieldKind::Float:
+                    if (field.Unit == FieldUnit::Length)
+                    {
+                        c.AddLength(label, &field.Ref<float>(instance),
+                                    field.HasMin ? static_cast<float>(field.Min) : 0.0f,
+                                    field.HasMax ? static_cast<float>(field.Max) : 0.0f,
+                                    "", std::move(onChange), field.Tooltip);
+                    }
+                    else if (field.Unit == FieldUnit::MetersPerSecond)
+                    {
+                        c.AddLength(label, &field.Ref<float>(instance),
+                                    field.HasMin ? static_cast<float>(field.Min) : 0.0f,
+                                    field.HasMax ? static_cast<float>(field.Max) : 0.0f,
+                                    "/s", std::move(onChange), field.Tooltip);
+                    }
+                    else if (field.Unit == FieldUnit::MetersPerSecondSquared)
+                    {
+                        c.AddLength(label, &field.Ref<float>(instance),
+                                    field.HasMin ? static_cast<float>(field.Min) : 0.0f,
+                                    field.HasMax ? static_cast<float>(field.Max) : 0.0f,
+                                    "/s^2", std::move(onChange), field.Tooltip);
+                    }
+                    else if (field.HasFlag(FieldFlags::Slider) && field.HasMin && field.HasMax)
+                    {
+                        c.AddSlider(label, &field.Ref<float>(instance),
+                                    static_cast<float>(field.Min), static_cast<float>(field.Max),
+                                    std::move(onChange), field.Tooltip);
+                    }
+                    else
+                    {
+                        const char* fmt = field.Format.empty() ? "{:.3f}" : field.Format.c_str();
+                        c.AddFloat(label, &field.Ref<float>(instance),
+                                   field.Speed,
+                                   field.HasMin ? static_cast<float>(field.Min) : 0.0f,
+                                   field.HasMax ? static_cast<float>(field.Max) : 0.0f,
+                                   fmt, std::move(onChange), field.Tooltip);
+                    }
+                    break;
+                case FieldKind::Vec2:
+                    if (field.Unit == FieldUnit::Length)
+                    {
+                        auto& v = field.Ref<glm::vec2>(instance);
+                        c.AddLength(label + " X", &v.x, 0.0f, 0.0f, "", onChange, field.Tooltip);
+                        c.AddLength(label + " Z", &v.y, 0.0f, 0.0f, "", std::move(onChange), field.Tooltip);
+                    }
+                    else
+                    {
+                        c.AddVec2(label, &field.Ref<glm::vec2>(instance), field.Speed, std::move(onChange), field.Tooltip);
+                    }
+                    break;
+                case FieldKind::Vec3:
+                    if (field.Unit == FieldUnit::Length)
+                        c.AddLengthVec3(label, &field.Ref<glm::vec3>(instance), std::move(onChange), field.Tooltip);
+                    else
+                        c.AddVec3(label, &field.Ref<glm::vec3>(instance), field.Speed, std::move(onChange), field.Tooltip);
+                    break;
+                case FieldKind::IVec3:
+                {
+                    const FieldDesc* fieldPtr = &field;
+                    const bool isRoot = (&desc == rootDesc);
+                    const glm::ivec3 initial = field.ConstRef<glm::ivec3>(instance);
+                    auto mutate = c.OnMutate;
+                    auto ivecEdit = NoxUI::MakeUI<NoxUI::UIVectorEdit>(
+                        3, glm::vec4(glm::vec3(initial), 0.0f), 1.0f,
+                        [entity, rootDesc, fieldPtr, isRoot, instance, cb = std::move(onChange), mutate](const glm::vec4& v) mutable
+                        {
+                            void* targetInst = instance;
+                            if (isRoot && rootDesc && rootDesc->EntityOps.Get)
+                            {
+                                if (!entity)
+                                    return;
+                                targetInst = rootDesc->EntityOps.Get(entity);
+                                if (!targetInst)
+                                    return;
+                            }
+                            fieldPtr->Ref<glm::ivec3>(targetInst) = glm::ivec3(glm::round(glm::vec3(v)));
+                            if (cb)
+                                cb();
+                            if (mutate)
+                                mutate(false);
+                        });
+                    c.AddRow(label, ivecEdit, field.Tooltip);
+                    NoxUI::AppendSync(*Raw(ivecEdit), [ivecEdit = Raw(ivecEdit), entity, rootDesc, fieldPtr, isRoot, instance]() mutable
+                    {
+                        if (ivecEdit->IsEditing())
+                            return;
+                        const void* targetInst = instance;
+                        if (isRoot && rootDesc && rootDesc->EntityOps.GetConst)
+                        {
+                            if (!entity)
+                                return;
+                            targetInst = rootDesc->EntityOps.GetConst(entity);
+                            if (!targetInst)
+                                return;
+                        }
+                        const glm::ivec3 cur = fieldPtr->ConstRef<glm::ivec3>(targetInst);
+                        ivecEdit->SetValue(glm::vec4(glm::vec3(cur), 0.0f), false);
+                    });
+                    break;
+                }
+                case FieldKind::Color3:
+                    c.AddColor3(label, &field.Ref<glm::vec3>(instance), std::move(onChange));
+                    break;
+                case FieldKind::Color4:
+                    c.AddColor4(label, &field.Ref<glm::vec4>(instance), std::move(onChange));
+                    break;
+                case FieldKind::String:
+                    c.AddString(label, &field.Ref<std::string>(instance), field.Placeholder, std::move(onChange), field.Tooltip);
+                    break;
+                case FieldKind::Enum:
+                    if (field.Enum && !field.Enum->Entries.empty())
+                    {
+                        std::vector<std::string> items;
+                        items.reserve(field.Enum->Entries.size());
+                        const int64_t currentVal = ReadEnumFieldValue(field, instance);
+                        int selectedIdx = 0;
+                        for (size_t i = 0; i < field.Enum->Entries.size(); ++i)
+                        {
+                            const auto& entry = field.Enum->Entries[i];
+                            items.push_back(entry.DisplayName.empty() ? entry.Name : entry.DisplayName);
+                            if (entry.Value == currentVal)
+                                selectedIdx = static_cast<int>(i);
+                        }
+                        const FieldDesc* fieldPtr = &field;
+                        const bool isRoot = (&desc == rootDesc);
+                        c.AddEnum(label, std::move(items), selectedIdx,
+                                  [entity, rootDesc, fieldPtr, isRoot, instance, cb = std::move(onChange)](int idx) mutable
+                                  {
+                                      if (!fieldPtr->Enum || idx < 0 || static_cast<size_t>(idx) >= fieldPtr->Enum->Entries.size())
+                                          return;
+                                      void* targetInst = instance;
+                                      if (isRoot && rootDesc && rootDesc->EntityOps.Get)
+                                      {
+                                          if (!entity)
+                                              return;
+                                          targetInst = rootDesc->EntityOps.Get(entity);
+                                          if (!targetInst)
+                                              return;
+                                      }
+                                      WriteEnumFieldValue(*fieldPtr, targetInst, fieldPtr->Enum->Entries[static_cast<size_t>(idx)].Value);
+                                      if (cb)
+                                          cb();
+                                  },
+                                  field.Tooltip);
+                    }
+                    break;
+                case FieldKind::AssetHandle:
+                {
+                    const FieldDesc* fieldPtr = &field;
+                    const bool isRoot = (&desc == rootDesc);
+                    const char* emptyText = field.EmptyAssetText.empty() ? "None" : field.EmptyAssetText.c_str();
+                    c.AddAssetSlot(label, field.ConstRef<AssetHandle>(instance), field.AssetTypes,
+                                   [entity, rootDesc, fieldPtr, isRoot, instance, cb = std::move(onChange)](AssetHandle handle) mutable
+                                   {
+                                       void* targetInst = instance;
+                                       if (isRoot && rootDesc && rootDesc->EntityOps.Get)
+                                       {
+                                           if (!entity)
+                                               return;
+                                           targetInst = rootDesc->EntityOps.Get(entity);
+                                           if (!targetInst)
+                                               return;
+                                       }
+                                       fieldPtr->Ref<AssetHandle>(targetInst) = handle;
+                                       if (cb)
+                                           cb();
+                                   },
+                                   emptyText);
+                    break;
+                }
+                case FieldKind::Struct:
+                    break;
+                default:
+                    c.AddReadonly(label, FormatReflectedReadonlyValue(field, instance));
+                    break;
+                }
+            }
+        }
+
         // An override's value as text, asset handles shown as the asset's file name.
         std::string PrettyOverrideValue(const std::string& text)
         {
@@ -319,16 +771,31 @@ namespace Nox
             h = MixHash(h, 100ull + mat.MaterialAssets.size());
             h = MixHash(h, mat.Parameters.size() * 31ull + mat.GraphParameters.size() * 7ull);
         }
-        h = MixHash(h, primary.HasComponent<DirectionalLightComponent>() ? 1ull : 0ull);
-        h = MixHash(h, primary.HasComponent<PointLightComponent>() ? 1ull : 0ull);
-        h = MixHash(h, primary.HasComponent<SpotLightComponent>() ? 1ull : 0ull);
-        h = MixHash(h, primary.HasComponent<RectLightComponent>() ? 1ull : 0ull);
-        h = MixHash(h, primary.HasComponent<DiscLightComponent>() ? 1ull : 0ull);
-        h = MixHash(h, primary.HasComponent<ReflectionProbeComponent>() ? 1ull : 0ull);
-        h = MixHash(h, primary.HasComponent<IrradianceVolumeComponent>() ? 1ull : 0ull);
-        if (primary.HasComponent<EnvironmentLightComponent>())
-            h = MixHash(h, 200ull + static_cast<uint64_t>(primary.GetComponent<EnvironmentLightComponent>().Source)
-                           + (primary.GetComponent<EnvironmentLightComponent>().HeightFog ? 10ull : 0ull));
+        EnsureCoreComponentReflectionRegistered();
+        for (const TypeDesc* desc : TypeRegistry::Get().AllComponents())
+        {
+            if (!desc || !desc->EntityOps.Has)
+                continue;
+            const bool has = desc->EntityOps.Has(primary);
+            h = MixHash(h, has ? (desc->Id | 1ull) : 0ull);
+            if (has && desc->EntityOps.GetConst)
+            {
+                if (const void* inst = desc->EntityOps.GetConst(primary))
+                {
+                    for (const FieldDesc& f : desc->Fields)
+                    {
+                        if (!f.HasFlag(FieldFlags::RebuildsInspector))
+                            continue;
+                        if (f.Kind == FieldKind::Bool)
+                            h = MixHash(h, f.ConstRef<bool>(inst) ? 0x101ull : 0x100ull);
+                        else if (f.Kind == FieldKind::Enum)
+                            h = MixHash(h, static_cast<uint64_t>(ReadEnumFieldValue(f, inst)) + 0x200ull);
+                        else if (f.Kind == FieldKind::AssetHandle)
+                            h = MixHash(h, static_cast<uint64_t>(f.ConstRef<AssetHandle>(inst)));
+                    }
+                }
+            }
+        }
         if (primary.HasComponent<AnimatorComponent>())
         {
             const auto& anim = primary.GetComponent<AnimatorComponent>();
@@ -337,18 +804,8 @@ namespace Nox
             h = MixHash(h, anim.RootMotion ? 1ull : 0ull);
             h = MixHash(h, anim.GraphInstance.Parameters.size());
         }
-        h = MixHash(h, primary.HasComponent<BoneSocketComponent>() ? 1ull : 0ull);
-        h = MixHash(h, primary.HasComponent<TimelinePlayerComponent>() ? 1ull : 0ull);
         h = MixHash(h, primary.HasComponent<AudioSourceComponent>() ? 1ull : 0ull);
-        h = MixHash(h, primary.HasComponent<ImpactSoundComponent>() ? 1ull : 0ull);
-        h = MixHash(h, primary.HasComponent<AudioListenerComponent>() ? 1ull : 0ull);
-        h = MixHash(h, primary.HasComponent<AudioVolumeComponent>() ? 1ull : 0ull);
-        h = MixHash(h, primary.HasComponent<PostProcessVolumeComponent>() ? 1ull : 0ull);
-        h = MixHash(h, primary.HasComponent<AcousticProbeVolumeComponent>() ? 1ull : 0ull);
         h = MixHash(h, primary.HasComponent<ParticleEmitterComponent>() ? 1ull : 0ull);
-        h = MixHash(h, primary.HasComponent<SpriteRendererComponent>() ? 1ull : 0ull);
-        h = MixHash(h, primary.HasComponent<CircleRendererComponent>() ? 1ull : 0ull);
-        h = MixHash(h, primary.HasComponent<VoxelWorldComponent>() ? 1ull : 0ull);
         if (primary.HasComponent<CameraComponent>())
             h = MixHash(h, 300ull + static_cast<uint64_t>(primary.GetComponent<CameraComponent>().Camera.GetProjectionType())
                            + (primary.GetComponent<CameraComponent>().AutoExposure ? 10ull : 0ull));
@@ -359,18 +816,6 @@ namespace Nox
             for (const std::string& cn : sc.ClassNames)
                 h = MixHash(h, HashText(cn));
         }
-        h = MixHash(h, primary.HasComponent<RigidBody2DComponent>() ? 1ull : 0ull);
-        h = MixHash(h, primary.HasComponent<BoxCollider2DComponent>() ? 1ull : 0ull);
-        h = MixHash(h, primary.HasComponent<CircleCollider2DComponent>() ? 1ull : 0ull);
-        h = MixHash(h, primary.HasComponent<RigidBody3DComponent>() ? 1ull : 0ull);
-        h = MixHash(h, primary.HasComponent<BoxCollider3DComponent>() ? 1ull : 0ull);
-        h = MixHash(h, primary.HasComponent<SphereCollider3DComponent>() ? 1ull : 0ull);
-        h = MixHash(h, primary.HasComponent<CapsuleCollider3DComponent>() ? 1ull : 0ull);
-        h = MixHash(h, primary.HasComponent<CylinderCollider3DComponent>() ? 1ull : 0ull);
-        h = MixHash(h, primary.HasComponent<PlaneCollider3DComponent>() ? 1ull : 0ull);
-        h = MixHash(h, primary.HasComponent<MeshCollider3DComponent>() ? 1ull : 0ull);
-        h = MixHash(h, primary.HasComponent<CharacterController3DComponent>() ? 1ull : 0ull);
-        h = MixHash(h, primary.HasComponent<TextComponent>() ? 1ull : 0ull);
         if (primary.HasComponent<MetadataComponent>())
             h = MixHash(h, 500ull + primary.GetComponent<MetadataComponent>().Values.size());
         return h;
@@ -488,7 +933,7 @@ namespace Nox
         {
             if (m_Selection.size() > 1)
             {
-                m_SelectionBadge->Text = std::to_string(m_Selection.size()) + " entities selected (Transform edits apply deltas to all)";
+                m_SelectionBadge->Text = std::to_string(m_Selection.size()) + " entities selected (Transform & shared component edits apply to all)";
                 m_SelectionBadge->Visible = true;
             }
             else
@@ -504,9 +949,10 @@ namespace Nox
         auto makeCard = [&](const std::string& title, bool removable,
                             std::function<void()> onReset,
                             std::function<void()> onRemove,
-                            const std::function<void(CardBuilder&)>& populate)
+                            const std::function<void(CardBuilder&)>& populate,
+                            bool bypassTitleFilter = false)
         {
-            if (!MatchesFilter(filterLower, title))
+            if (!bypassTitleFilter && !MatchesFilter(filterLower, title))
                 return;
 
             if (!m_ExpandedCards.contains(title))
@@ -529,6 +975,38 @@ namespace Nox
             populate(builder);
 
             m_ScrollView->AddChild(res.Card);
+        };
+
+        EnsureCoreComponentReflectionRegistered();
+        auto makeReflectedCard = [&](const TypeDesc* desc, std::function<void(CardBuilder&)> extraRows = {})
+        {
+            if (!desc || !desc->EntityOps.Has || !desc->EntityOps.Has(entity))
+                return;
+            void* compPtr = desc->EntityOps.Get ? desc->EntityOps.Get(entity) : nullptr;
+            const bool titleMatches = filterLower.empty()
+                || MatchesFilter(filterLower, desc->DisplayName)
+                || MatchesFilter(filterLower, desc->Name);
+            const bool fieldMatches = !titleMatches && AnyFieldMatchesFilter(filterLower, *desc, compPtr);
+            if (!titleMatches && !fieldMatches)
+                return;
+
+            const std::string fieldFilter = titleMatches ? std::string() : filterLower;
+            const bool removable = desc->HasFlag(TypeFlags::Removable);
+            std::function<void()> onReset;
+            if (desc->EntityOps.Reset)
+                onReset = [entity, desc]() mutable { desc->EntityOps.Reset(entity); };
+            std::function<void()> onRemove;
+            if (removable && desc->EntityOps.Remove)
+                onRemove = [entity, desc]() mutable { desc->EntityOps.Remove(entity); };
+            makeCard(desc->DisplayName, removable, std::move(onReset), std::move(onRemove),
+                     [this, entity, desc, fieldFilter, extra = std::move(extraRows)](CardBuilder& c) mutable
+                     {
+                         if (void* comp = desc->EntityOps.Get ? desc->EntityOps.Get(entity) : nullptr)
+                             PopulateReflectedFields(c, *desc, comp, entity, m_Context.get(), desc, m_Selection, fieldFilter);
+                         if (extra && fieldFilter.empty())
+                             extra(c);
+                     },
+                     true);
         };
 
         // Prefab Instance card: where it comes from (a variant: of what), the way out (Unpack), and its overrides -- each one reverted,
@@ -1259,183 +1737,32 @@ namespace Nox
         }
 
         // Lights & Environment
-        if (entity.HasComponent<DirectionalLightComponent>())
+        makeReflectedCard(TypeRegistry::Get().Find<DirectionalLightComponent>());
+        makeReflectedCard(TypeRegistry::Get().Find<PointLightComponent>());
+        makeReflectedCard(TypeRegistry::Get().Find<SpotLightComponent>());
+        makeReflectedCard(TypeRegistry::Get().Find<RectLightComponent>());
+        makeReflectedCard(TypeRegistry::Get().Find<DiscLightComponent>());
+        makeReflectedCard(TypeRegistry::Get().Find<ReflectionProbeComponent>(), [entity](CardBuilder& c) mutable
         {
-            makeCard("Directional Light", true,
-                     [entity]() mutable { entity.GetComponent<DirectionalLightComponent>() = DirectionalLightComponent{}; },
-                     [entity]() mutable { entity.RemoveComponent<DirectionalLightComponent>(); },
-                     [entity](CardBuilder& c) mutable
-                     {
-                         auto& comp = entity.GetComponent<DirectionalLightComponent>();
-                         c.AddColor3("Color", &comp.Color);
-                         c.AddFloat("Intensity", &comp.Intensity, 0.1f, 0.0f, 100.0f);
-                         c.AddFloat("Angular Diameter", &comp.AngularDiameter, 0.05f, 0.0f, 20.0f, "{:.2f}");
-                         c.AddUInt32("Shadow Samples", &comp.ShadowSamples, 1, 16);
-                     });
-        }
-
-        if (entity.HasComponent<PointLightComponent>())
+            auto recapBtn = NoxUI::Button("Recapture", [entity]() mutable
+            {
+                if (entity && entity.HasComponent<ReflectionProbeComponent>())
+                    ++entity.GetComponent<ReflectionProbeComponent>().Revision;
+            });
+            recapBtn->Padding = NoxUI::UIThickness::Symmetric(8.0f, 4.0f);
+            c.AddRow("Capture", recapBtn);
+        });
+        makeReflectedCard(TypeRegistry::Get().Find<IrradianceVolumeComponent>(), [entity](CardBuilder& c) mutable
         {
-            makeCard("Point Light", true,
-                     [entity]() mutable { entity.GetComponent<PointLightComponent>() = PointLightComponent{}; },
-                     [entity]() mutable { entity.RemoveComponent<PointLightComponent>(); },
-                     [entity](CardBuilder& c) mutable
-                     {
-                         auto& comp = entity.GetComponent<PointLightComponent>();
-                         c.AddColor3("Color", &comp.Color);
-                         c.AddFloat("Intensity", &comp.Intensity, 0.5f, 0.0f, 1000.0f);
-                         c.AddLength("Range", &comp.Range);
-                         c.AddLength("Source Radius", &comp.Radius);
-                         c.AddUInt32("Shadow Samples", &comp.ShadowSamples, 1, 16);
-                     });
-        }
-
-        if (entity.HasComponent<SpotLightComponent>())
-        {
-            makeCard("Spot Light", true,
-                     [entity]() mutable { entity.GetComponent<SpotLightComponent>() = SpotLightComponent{}; },
-                     [entity]() mutable { entity.RemoveComponent<SpotLightComponent>(); },
-                     [entity](CardBuilder& c) mutable
-                     {
-                         auto& comp = entity.GetComponent<SpotLightComponent>();
-                         c.AddColor3("Color", &comp.Color);
-                         c.AddFloat("Intensity", &comp.Intensity, 0.5f, 0.0f, 1000.0f);
-                         c.AddLength("Range", &comp.Range);
-                         c.AddFloat("Inner Angle", &comp.InnerAngle, 0.5f, 0.0f, 89.0f, "{:.1f}", [&comp]()
-                         {
-                             comp.OuterAngle = std::max(comp.OuterAngle, comp.InnerAngle);
-                         });
-                         c.AddFloat("Outer Angle", &comp.OuterAngle, 0.5f, 0.0f, 89.0f, "{:.1f}", [&comp]()
-                         {
-                             comp.InnerAngle = std::min(comp.InnerAngle, comp.OuterAngle);
-                         });
-                         c.AddLength("Source Radius", &comp.Radius);
-                         c.AddUInt32("Shadow Samples", &comp.ShadowSamples, 1, 16);
-                     });
-        }
-
-        if (entity.HasComponent<RectLightComponent>())
-        {
-            makeCard("Rect Light", true,
-                     [entity]() mutable { entity.GetComponent<RectLightComponent>() = RectLightComponent{}; },
-                     [entity]() mutable { entity.RemoveComponent<RectLightComponent>(); },
-                     [entity](CardBuilder& c) mutable
-                     {
-                         auto& comp = entity.GetComponent<RectLightComponent>();
-                         c.AddColor3("Color", &comp.Color);
-                         c.AddFloat("Intensity", &comp.Intensity, 0.25f, 0.0f, 10000.0f);
-                         c.AddLength("Width", &comp.Width);
-                         c.AddLength("Height", &comp.Height);
-                         c.AddLength("Range", &comp.Range);
-                     });
-        }
-
-        if (entity.HasComponent<DiscLightComponent>())
-        {
-            makeCard("Disc Light", true,
-                     [entity]() mutable { entity.GetComponent<DiscLightComponent>() = DiscLightComponent{}; },
-                     [entity]() mutable { entity.RemoveComponent<DiscLightComponent>(); },
-                     [entity](CardBuilder& c) mutable
-                     {
-                         auto& comp = entity.GetComponent<DiscLightComponent>();
-                         c.AddColor3("Color", &comp.Color);
-                         c.AddFloat("Intensity", &comp.Intensity, 0.25f, 0.0f, 10000.0f);
-                         c.AddLength("Radius", &comp.Radius);
-                         c.AddLength("Range", &comp.Range);
-                     });
-        }
-
-        if (entity.HasComponent<ReflectionProbeComponent>())
-        {
-            makeCard("Reflection Probe", true,
-                     [entity]() mutable { entity.GetComponent<ReflectionProbeComponent>() = ReflectionProbeComponent{}; },
-                     [entity]() mutable { entity.RemoveComponent<ReflectionProbeComponent>(); },
-                     [entity](CardBuilder& c) mutable
-                     {
-                         auto& comp = entity.GetComponent<ReflectionProbeComponent>();
-                         c.AddLengthVec3("Extents", &comp.Extents);
-                         c.AddLength("Blend Distance", &comp.BlendDistance);
-                         c.AddFloat("Intensity", &comp.Intensity, 0.02f, 0.0f, 16.0f);
-                         static constexpr uint32_t kRes[] = { 64, 128, 256, 512 };
-                         int resIdx = 1;
-                         for (int i = 0; i < 4; ++i)
-                             if (kRes[i] == comp.Resolution) resIdx = i;
-                         c.AddEnum("Resolution", { "64", "128", "256", "512" }, resIdx, [&comp](int idx)
-                         {
-                             comp.Resolution = kRes[std::clamp(idx, 0, 3)];
-                         });
-                         auto recapBtn = NoxUI::Button("Recapture", [&comp]() { ++comp.Revision; });
-                         recapBtn->Padding = NoxUI::UIThickness::Symmetric(8.0f, 4.0f);
-                         c.AddRow("Capture", recapBtn);
-                     });
-        }
-
-        if (entity.HasComponent<IrradianceVolumeComponent>())
-        {
-            makeCard("Irradiance Volume", true,
-                     [entity]() mutable { entity.GetComponent<IrradianceVolumeComponent>() = IrradianceVolumeComponent{}; },
-                     [entity]() mutable { entity.RemoveComponent<IrradianceVolumeComponent>(); },
-                     [entity](CardBuilder& c) mutable
-                     {
-                         auto& comp = entity.GetComponent<IrradianceVolumeComponent>();
-                         c.AddLengthVec3("Extents", &comp.Extents);
-                         c.AddLength("Probe Spacing", &comp.ProbeSpacing);
-                         c.AddFloat("Intensity", &comp.Intensity, 0.02f, 0.0f, 16.0f);
-                         auto recapBtn = NoxUI::Button("Recapture", [&comp]() { ++comp.Revision; });
-                         recapBtn->Padding = NoxUI::UIThickness::Symmetric(8.0f, 4.0f);
-                         c.AddRow("Capture", recapBtn);
-                     });
-        }
-
-        if (entity.HasComponent<EnvironmentLightComponent>())
-        {
-            makeCard("Environment Light", true,
-                     [entity]() mutable { entity.GetComponent<EnvironmentLightComponent>() = EnvironmentLightComponent{}; },
-                     [entity]() mutable { entity.RemoveComponent<EnvironmentLightComponent>(); },
-                     [entity](CardBuilder& c) mutable
-                     {
-                         auto& comp = entity.GetComponent<EnvironmentLightComponent>();
-                         c.AddBool("Enabled", &comp.Enabled);
-                         c.AddVec3("Radiance Scale", &comp.RadianceScale, 0.02f);
-                         c.AddEnum("Source", { "Texture", "Procedural Sky" }, static_cast<int>(comp.Source), [&comp](int idx)
-                         {
-                             comp.Source = static_cast<EnvironmentSource>(idx);
-                         });
-                         if (comp.Source == EnvironmentSource::Texture)
-                         {
-                             c.AddString("Texture Path", &comp.TexturePath, "assets/env.hdr");
-                             c.AddFloat("Rotation", &comp.Rotation, 0.02f);
-                         }
-                         else
-                         {
-                             c.AddFloat("Rayleigh Scale", &comp.RayleighScale, 0.02f, 0.0f, 10.0f);
-                             c.AddFloat("Mie Scale", &comp.MieScale, 0.02f, 0.0f, 10.0f);
-                             c.AddFloat("Ozone Scale", &comp.OzoneScale, 0.02f, 0.0f, 10.0f);
-                             c.AddSlider("Mie Anisotropy", &comp.MieAnisotropy, 0.0f, 0.99f);
-                             c.AddColor3("Ground Albedo", &comp.GroundAlbedo);
-                             c.AddBool("Volumetric Clouds", &comp.Clouds);
-                             if (comp.Clouds)
-                             {
-                                 c.AddSlider("Cloud Coverage", &comp.CloudCoverage, 0.0f, 1.0f);
-                                 c.AddFloat("Cloud Density", &comp.CloudDensity, 0.02f, 0.0f, 10.0f);
-                             }
-                             c.AddBool("Moon", &comp.Moon);
-                             c.AddBool("Stars", &comp.Stars);
-                         }
-                         c.AddBool("Height Fog", &comp.HeightFog);
-                         if (comp.HeightFog)
-                         {
-                             c.AddFloat("Fog Density", &comp.FogDensity, 0.02f, 0.0f, 1000.0f);
-                             c.AddFloat("Height Falloff", &comp.FogHeightFalloff, 0.05f, 0.0f, 1000.0f);
-                             c.AddLength("Fog Height", &comp.FogHeight);
-                             c.AddLength("Start Distance", &comp.FogStartDistance);
-                             c.AddSlider("Max Opacity", &comp.FogMaxOpacity, 0.0f, 1.0f);
-                             c.AddBool("Color From Sky", &comp.FogFromEnvironment);
-                             c.AddColor3("Fog Color", &comp.FogColor);
-                             c.AddFloat("Sun Glow", &comp.FogSunScattering, 0.002f, 0.0f, 10.0f);
-                         }
-                     });
-        }
+            auto recapBtn = NoxUI::Button("Recapture", [entity]() mutable
+            {
+                if (entity && entity.HasComponent<IrradianceVolumeComponent>())
+                    ++entity.GetComponent<IrradianceVolumeComponent>().Revision;
+            });
+            recapBtn->Padding = NoxUI::UIThickness::Symmetric(8.0f, 4.0f);
+            c.AddRow("Capture", recapBtn);
+        });
+        makeReflectedCard(TypeRegistry::Get().Find<EnvironmentLightComponent>());
 
         // Camera
         if (entity.HasComponent<CameraComponent>())
@@ -1953,248 +2280,34 @@ namespace Nox
         }
 
         // Physics 3D
-        if (entity.HasComponent<RigidBody3DComponent>())
+        auto addFitToMeshRow = [this, entity]<typename ColliderT>(CardBuilder& c) mutable
         {
-            makeCard("Rigidbody 3D", true,
-                     [entity]() mutable { entity.GetComponent<RigidBody3DComponent>() = RigidBody3DComponent{}; },
-                     [entity]() mutable { entity.RemoveComponent<RigidBody3DComponent>(); },
-                     [entity](CardBuilder& c) mutable
-                     {
-                         auto& comp = entity.GetComponent<RigidBody3DComponent>();
-                         c.AddEnum("Body Type", { "Static", "Dynamic", "Kinematic" }, static_cast<int>(comp.Type),
-                             [&comp](int i) { comp.Type = static_cast<RigidBody3DComponent::BodyType>(i); });
-                         c.AddEnum("Motion Quality", { "Discrete", "LinearCast" }, static_cast<int>(comp.Quality),
-                             [&comp](int i) { comp.Quality = static_cast<RigidBody3DComponent::MotionQuality>(i); });
-                         c.AddFloat("Mass (kg)", &comp.Mass, 0.1f, 0.0f, 10000.0f);
-                         c.AddFloat("Linear Damping", &comp.LinearDamping, 0.01f, 0.0f, 10.0f);
-                         c.AddFloat("Angular Damping", &comp.AngularDamping, 0.01f, 0.0f, 10.0f);
-                         c.AddFloat("Gravity Factor", &comp.GravityFactor, 0.05f, -10.0f, 10.0f);
-                         c.AddBool("Allow Sleeping", &comp.AllowSleeping);
-                         c.AddBool("Is Sensor", &comp.IsSensor);
-                     });
-        }
+            glm::vec3 lo, hi;
+            auto fitBtn = NoxUI::Button("Fit to Mesh", [this, entity]() mutable
+            {
+                if (entity && entity.HasComponent<ColliderT>() && FitColliderToMesh(entity, entity.GetComponent<ColliderT>()))
+                    NotifyMutated(true);
+            });
+            fitBtn->SetEnabled(ComputeLocalMeshBounds(entity, lo, hi));
+            fitBtn->Padding = NoxUI::UIThickness::Symmetric(8.0f, 4.0f);
+            c.AddRow("Fit", fitBtn);
+        };
 
-        if (entity.HasComponent<BoxCollider3DComponent>())
-        {
-            makeCard("Box Collider 3D", true,
-                     [entity]() mutable { entity.GetComponent<BoxCollider3DComponent>() = BoxCollider3DComponent{}; },
-                     [entity]() mutable { entity.RemoveComponent<BoxCollider3DComponent>(); },
-                     [this, entity](CardBuilder& c) mutable
-                     {
-                         auto& comp = entity.GetComponent<BoxCollider3DComponent>();
-                         c.AddLengthVec3("Half Extents", &comp.HalfExtents);
-                         c.AddLengthVec3("Offset", &comp.Offset);
-                         c.AddSlider("Friction", &comp.Friction, 0.0f, 1.0f);
-                         c.AddSlider("Restitution", &comp.Restitution, 0.0f, 1.0f);
-                         glm::vec3 lo, hi;
-                         auto fitBtn = NoxUI::Button("Fit to Mesh", [this, entity, &comp]() mutable
-                         {
-                             if (FitColliderToMesh(entity, comp))
-                                 NotifyMutated(true);
-                         });
-                         fitBtn->SetEnabled(ComputeLocalMeshBounds(entity, lo, hi));
-                         fitBtn->Padding = NoxUI::UIThickness::Symmetric(8.0f, 4.0f);
-                         c.AddRow("Fit", fitBtn);
-                     });
-        }
-
-        if (entity.HasComponent<SphereCollider3DComponent>())
-        {
-            makeCard("Sphere Collider 3D", true,
-                     [entity]() mutable { entity.GetComponent<SphereCollider3DComponent>() = SphereCollider3DComponent{}; },
-                     [entity]() mutable { entity.RemoveComponent<SphereCollider3DComponent>(); },
-                     [this, entity](CardBuilder& c) mutable
-                     {
-                         auto& comp = entity.GetComponent<SphereCollider3DComponent>();
-                         c.AddLength("Radius", &comp.Radius);
-                         c.AddLengthVec3("Offset", &comp.Offset);
-                         c.AddSlider("Friction", &comp.Friction, 0.0f, 1.0f);
-                         c.AddSlider("Restitution", &comp.Restitution, 0.0f, 1.0f);
-                         c.AddFloat("Rolling Resist", &comp.RollingResistance, 0.005f, 0.0f, 1.0f);
-                         glm::vec3 lo, hi;
-                         auto fitBtn = NoxUI::Button("Fit to Mesh", [this, entity, &comp]() mutable
-                         {
-                             if (FitColliderToMesh(entity, comp))
-                                 NotifyMutated(true);
-                         });
-                         fitBtn->SetEnabled(ComputeLocalMeshBounds(entity, lo, hi));
-                         fitBtn->Padding = NoxUI::UIThickness::Symmetric(8.0f, 4.0f);
-                         c.AddRow("Fit", fitBtn);
-                     });
-        }
-
-        if (entity.HasComponent<CapsuleCollider3DComponent>())
-        {
-            makeCard("Capsule Collider 3D", true,
-                     [entity]() mutable { entity.GetComponent<CapsuleCollider3DComponent>() = CapsuleCollider3DComponent{}; },
-                     [entity]() mutable { entity.RemoveComponent<CapsuleCollider3DComponent>(); },
-                     [this, entity](CardBuilder& c) mutable
-                     {
-                         auto& comp = entity.GetComponent<CapsuleCollider3DComponent>();
-                         c.AddLength("Half Height", &comp.HalfHeight);
-                         c.AddLength("Radius", &comp.Radius);
-                         c.AddLength("Bottom Radius", &comp.BottomRadius);
-                         c.AddLengthVec3("Offset", &comp.Offset);
-                         c.AddSlider("Friction", &comp.Friction, 0.0f, 1.0f);
-                         c.AddSlider("Restitution", &comp.Restitution, 0.0f, 1.0f);
-                         glm::vec3 lo, hi;
-                         auto fitBtn = NoxUI::Button("Fit to Mesh", [this, entity, &comp]() mutable
-                         {
-                             if (FitColliderToMesh(entity, comp))
-                                 NotifyMutated(true);
-                         });
-                         fitBtn->SetEnabled(ComputeLocalMeshBounds(entity, lo, hi));
-                         fitBtn->Padding = NoxUI::UIThickness::Symmetric(8.0f, 4.0f);
-                         c.AddRow("Fit", fitBtn);
-                     });
-        }
-
-        if (entity.HasComponent<CylinderCollider3DComponent>())
-        {
-            makeCard("Cylinder Collider 3D", true,
-                     [entity]() mutable { entity.GetComponent<CylinderCollider3DComponent>() = CylinderCollider3DComponent{}; },
-                     [entity]() mutable { entity.RemoveComponent<CylinderCollider3DComponent>(); },
-                     [entity](CardBuilder& c) mutable
-                     {
-                         auto& comp = entity.GetComponent<CylinderCollider3DComponent>();
-                         c.AddLength("Half Height", &comp.HalfHeight);
-                         c.AddLength("Radius", &comp.Radius);
-                         c.AddLength("Bottom Radius", &comp.BottomRadius);
-                         c.AddLengthVec3("Offset", &comp.Offset);
-                         c.AddSlider("Friction", &comp.Friction, 0.0f, 1.0f);
-                         c.AddSlider("Restitution", &comp.Restitution, 0.0f, 1.0f);
-                     });
-        }
-
-        if (entity.HasComponent<PlaneCollider3DComponent>())
-        {
-            makeCard("Plane Collider 3D", true,
-                     [entity]() mutable { entity.GetComponent<PlaneCollider3DComponent>() = PlaneCollider3DComponent{}; },
-                     [entity]() mutable { entity.RemoveComponent<PlaneCollider3DComponent>(); },
-                     [entity](CardBuilder& c) mutable
-                     {
-                         auto& comp = entity.GetComponent<PlaneCollider3DComponent>();
-                         c.AddLength("Half Size X", &comp.HalfSize.x);
-                         c.AddLength("Half Size Z", &comp.HalfSize.y);
-                         c.AddLengthVec3("Offset", &comp.Offset);
-                         c.AddSlider("Friction", &comp.Friction, 0.0f, 1.0f);
-                         c.AddSlider("Restitution", &comp.Restitution, 0.0f, 1.0f);
-                     });
-        }
-
-        if (entity.HasComponent<MeshCollider3DComponent>())
-        {
-            makeCard("Mesh Collider 3D", true,
-                     [entity]() mutable { entity.GetComponent<MeshCollider3DComponent>() = MeshCollider3DComponent{}; },
-                     [entity]() mutable { entity.RemoveComponent<MeshCollider3DComponent>(); },
-                     [entity](CardBuilder& c) mutable
-                     {
-                         auto& comp = entity.GetComponent<MeshCollider3DComponent>();
-                         c.AddAssetSlot("Mesh Asset", comp.Mesh,
-                             { AssetType::MeshSource, AssetType::StaticMesh, AssetType::Mesh },
-                             [&comp](AssetHandle h) { comp.Mesh = h; comp.SubmeshIndex = 0; });
-                         c.AddBool("Convex Hull", &comp.Convex);
-                         c.AddUInt32("Submesh Index", &comp.SubmeshIndex);
-                         c.AddUInt32("Submesh Count", &comp.SubmeshCount);
-                         c.AddSlider("Friction", &comp.Friction, 0.0f, 1.0f);
-                         c.AddSlider("Restitution", &comp.Restitution, 0.0f, 1.0f);
-                     });
-        }
-
-        if (entity.HasComponent<CharacterController3DComponent>())
-        {
-            makeCard("Character Controller 3D", true,
-                     [entity]() mutable { entity.GetComponent<CharacterController3DComponent>() = CharacterController3DComponent{}; },
-                     [entity]() mutable { entity.RemoveComponent<CharacterController3DComponent>(); },
-                     [entity](CardBuilder& c) mutable
-                     {
-                         auto& comp = entity.GetComponent<CharacterController3DComponent>();
-                         c.AddLength("Radius", &comp.Radius);
-                         c.AddLength("Height", &comp.Height);
-                         c.AddLength("Step Height", &comp.StepHeight);
-                         c.AddFloat("Max Slope (deg)", &comp.MaxSlopeDegrees, 0.25f, 0.0f, 89.0f, "{:.1f}");
-                         c.AddFloat("Gravity Scale", &comp.GravityScale, 0.05f, 0.0f, 10.0f);
-                         c.AddSlider("Air Control", &comp.AirControl, 0.0f, 1.0f);
-                         c.AddLength("Max Accel", &comp.MaxAcceleration, 0.0f, 0.0f, "/s^2");
-                         c.AddLength("Braking Decel", &comp.BrakingDeceleration, 0.0f, 0.0f, "/s^2");
-                         c.AddReadonly("Grounded", comp.IsGrounded ? "Yes" : "No");
-                     });
-        }
+        makeReflectedCard(TypeRegistry::Get().Find<RigidBody3DComponent>());
+        makeReflectedCard(TypeRegistry::Get().Find<BoxCollider3DComponent>(), [&](CardBuilder& c) { addFitToMeshRow.template operator()<BoxCollider3DComponent>(c); });
+        makeReflectedCard(TypeRegistry::Get().Find<SphereCollider3DComponent>(), [&](CardBuilder& c) { addFitToMeshRow.template operator()<SphereCollider3DComponent>(c); });
+        makeReflectedCard(TypeRegistry::Get().Find<CapsuleCollider3DComponent>(), [&](CardBuilder& c) { addFitToMeshRow.template operator()<CapsuleCollider3DComponent>(c); });
+        makeReflectedCard(TypeRegistry::Get().Find<CylinderCollider3DComponent>());
+        makeReflectedCard(TypeRegistry::Get().Find<PlaneCollider3DComponent>());
+        makeReflectedCard(TypeRegistry::Get().Find<MeshCollider3DComponent>());
+        makeReflectedCard(TypeRegistry::Get().Find<CharacterController3DComponent>());
 
         // Physics 2D & Sprites
-        if (entity.HasComponent<RigidBody2DComponent>())
-        {
-            makeCard("Rigidbody 2D", true,
-                     [entity]() mutable { entity.GetComponent<RigidBody2DComponent>() = RigidBody2DComponent{}; },
-                     [entity]() mutable { entity.RemoveComponent<RigidBody2DComponent>(); },
-                     [entity](CardBuilder& c) mutable
-                     {
-                         auto& comp = entity.GetComponent<RigidBody2DComponent>();
-                         c.AddEnum("Body Type", { "Static", "Dynamic", "Kinematic" }, static_cast<int>(comp.Type),
-                             [&comp](int i) { comp.Type = static_cast<RigidBody2DComponent::BodyType>(i); });
-                         c.AddBool("Fixed Rotation", &comp.FixedRotation);
-                     });
-        }
-
-        if (entity.HasComponent<BoxCollider2DComponent>())
-        {
-            makeCard("Box Collider 2D", true,
-                     [entity]() mutable { entity.GetComponent<BoxCollider2DComponent>() = BoxCollider2DComponent{}; },
-                     [entity]() mutable { entity.RemoveComponent<BoxCollider2DComponent>(); },
-                     [entity](CardBuilder& c) mutable
-                     {
-                         auto& comp = entity.GetComponent<BoxCollider2DComponent>();
-                         c.AddVec2("Offset", &comp.Offset, 0.05f);
-                         c.AddVec2("Half Size", &comp.Size, 0.05f);
-                         c.AddFloat("Density", &comp.Density, 0.05f, 0.0f, 100.0f);
-                         c.AddSlider("Friction", &comp.Friction, 0.0f, 1.0f);
-                         c.AddSlider("Restitution", &comp.Restitution, 0.0f, 1.0f);
-                     });
-        }
-
-        if (entity.HasComponent<CircleCollider2DComponent>())
-        {
-            makeCard("Circle Collider 2D", true,
-                     [entity]() mutable { entity.GetComponent<CircleCollider2DComponent>() = CircleCollider2DComponent{}; },
-                     [entity]() mutable { entity.RemoveComponent<CircleCollider2DComponent>(); },
-                     [entity](CardBuilder& c) mutable
-                     {
-                         auto& comp = entity.GetComponent<CircleCollider2DComponent>();
-                         c.AddVec2("Offset", &comp.Offset, 0.05f);
-                         c.AddLength("Radius", &comp.Radius);
-                         c.AddFloat("Density", &comp.Density, 0.05f, 0.0f, 100.0f);
-                         c.AddSlider("Friction", &comp.Friction, 0.0f, 1.0f);
-                         c.AddSlider("Restitution", &comp.Restitution, 0.0f, 1.0f);
-                     });
-        }
-
-        if (entity.HasComponent<SpriteRendererComponent>())
-        {
-            makeCard("Sprite Renderer", true,
-                     [entity]() mutable { entity.GetComponent<SpriteRendererComponent>() = SpriteRendererComponent{}; },
-                     [entity]() mutable { entity.RemoveComponent<SpriteRendererComponent>(); },
-                     [entity](CardBuilder& c) mutable
-                     {
-                         auto& comp = entity.GetComponent<SpriteRendererComponent>();
-                         c.AddColor4("Color", &comp.Color);
-                         c.AddAssetSlot("Texture", comp.Texture, { AssetType::Texture2D }, [&comp](AssetHandle h) { comp.Texture = h; });
-                         c.AddFloat("Tiling", &comp.TilingFactor, 0.05f, 0.01f, 100.0f);
-                     });
-        }
-
-        if (entity.HasComponent<CircleRendererComponent>())
-        {
-            makeCard("Circle Renderer", true,
-                     [entity]() mutable { entity.GetComponent<CircleRendererComponent>() = CircleRendererComponent{}; },
-                     [entity]() mutable { entity.RemoveComponent<CircleRendererComponent>(); },
-                     [entity](CardBuilder& c) mutable
-                     {
-                         auto& comp = entity.GetComponent<CircleRendererComponent>();
-                         c.AddColor4("Color", &comp.Color);
-                         c.AddSlider("Thickness", &comp.Thickness, 0.0f, 1.0f);
-                         c.AddFloat("Fade", &comp.Fade, 0.001f, 0.0f, 1.0f);
-                     });
-        }
+        makeReflectedCard(TypeRegistry::Get().Find<RigidBody2DComponent>());
+        makeReflectedCard(TypeRegistry::Get().Find<BoxCollider2DComponent>());
+        makeReflectedCard(TypeRegistry::Get().Find<CircleCollider2DComponent>());
+        makeReflectedCard(TypeRegistry::Get().Find<SpriteRendererComponent>());
+        makeReflectedCard(TypeRegistry::Get().Find<CircleRendererComponent>());
 
         // Animation & Timeline
         if (entity.HasComponent<AnimatorComponent>())
@@ -2499,40 +2612,20 @@ namespace Nox
                      });
         }
 
-        if (entity.HasComponent<BoneSocketComponent>())
+        makeReflectedCard(TypeRegistry::Get().Find<BoneSocketComponent>());
+        makeReflectedCard(TypeRegistry::Get().Find<TimelinePlayerComponent>(), [this, entity](CardBuilder& c) mutable
         {
-            makeCard("Bone Socket", true,
-                     [entity]() mutable { entity.GetComponent<BoneSocketComponent>() = BoneSocketComponent{}; },
-                     [entity]() mutable { entity.RemoveComponent<BoneSocketComponent>(); },
-                     [entity](CardBuilder& c) mutable
-                     {
-                         auto& comp = entity.GetComponent<BoneSocketComponent>();
-                         c.AddString("Bone Name", &comp.Bone, "hand_r");
-                         c.AddLengthVec3("Offset", &comp.Offset);
-                         c.AddVec3("Rotation (rad)", &comp.RotationOffset, 0.02f);
-                         c.AddVec3("Scale", &comp.Scale, 0.02f);
-                     });
-        }
-
-        if (entity.HasComponent<TimelinePlayerComponent>())
-        {
-            makeCard("Timeline Player", true,
-                     [entity]() mutable { entity.GetComponent<TimelinePlayerComponent>() = TimelinePlayerComponent{}; },
-                     [entity]() mutable { entity.RemoveComponent<TimelinePlayerComponent>(); },
-                     [this, entity](CardBuilder& c) mutable
-                     {
-                         auto& comp = entity.GetComponent<TimelinePlayerComponent>();
-                         c.AddAssetSlot("Timeline", comp.Timeline, { AssetType::Timeline }, [&comp](AssetHandle h) { comp.Timeline = h; });
-                         if (comp.Timeline != 0 && m_OnOpenAsset)
-                         {
-                             auto openTl = NoxUI::Button("Open Timeline", [this, h = comp.Timeline]() { m_OnOpenAsset(h); });
-                             openTl->Padding = NoxUI::UIThickness::Symmetric(8.0f, 4.0f);
-                             c.AddRow("", openTl);
-                         }
-                         c.AddBool("Play On Start", &comp.PlayOnStart);
-                         c.AddFloat("Playback Speed", &comp.Speed, 0.05f, -10.0f, 10.0f);
-                     });
-        }
+            if (entity && entity.HasComponent<TimelinePlayerComponent>())
+            {
+                const AssetHandle tl = entity.GetComponent<TimelinePlayerComponent>().Timeline;
+                if (tl != 0 && m_OnOpenAsset)
+                {
+                    auto openTl = NoxUI::Button("Open Timeline", [this, tl]() { m_OnOpenAsset(tl); });
+                    openTl->Padding = NoxUI::UIThickness::Symmetric(8.0f, 4.0f);
+                    c.AddRow("", openTl);
+                }
+            }
+        });
 
         // Audio
         if (entity.HasComponent<AudioSourceComponent>())
@@ -2561,71 +2654,22 @@ namespace Nox
                      });
         }
 
-        if (entity.HasComponent<ImpactSoundComponent>())
-        {
-            makeCard("Impact Sound", true,
-                     [entity]() mutable { entity.GetComponent<ImpactSoundComponent>() = ImpactSoundComponent{}; },
-                     [entity]() mutable { entity.RemoveComponent<ImpactSoundComponent>(); },
-                     [entity](CardBuilder& c) mutable
-                     {
-                         auto& comp = entity.GetComponent<ImpactSoundComponent>();
-                         c.AddAssetSlot("Sound", comp.Sound, { AssetType::AudioClip, AssetType::AudioGraph },
-                             [&comp](AssetHandle h) { comp.Sound = h; });
-                         c.AddSlider("Volume", &comp.Volume, 0.0f, 2.0f);
-                         c.AddFloat("Min Speed (m/s)", &comp.MinSpeed, 0.05f, 0.0f, 50.0f);
-                         c.AddFloat("Max Speed (m/s)", &comp.MaxSpeed, 0.1f, 0.1f, 100.0f);
-                         c.AddFloat("Cooldown (s)", &comp.Cooldown, 0.01f, 0.0f, 5.0f);
-                     });
-        }
-
-        if (entity.HasComponent<AudioListenerComponent>())
-        {
-            makeCard("Audio Listener", true, {},
-                     [entity]() mutable { entity.RemoveComponent<AudioListenerComponent>(); },
-                     [entity](CardBuilder& c) mutable
-                     {
-                         auto& comp = entity.GetComponent<AudioListenerComponent>();
-                         c.AddBool("Listening", &comp.Listening);
-                     });
-        }
-
-        if (entity.HasComponent<AudioVolumeComponent>())
-        {
-            makeCard("Audio Volume", true,
-                     [entity]() mutable { entity.GetComponent<AudioVolumeComponent>() = AudioVolumeComponent{}; },
-                     [entity]() mutable { entity.RemoveComponent<AudioVolumeComponent>(); },
-                     [entity](CardBuilder& c) mutable
-                     {
-                         auto& comp = entity.GetComponent<AudioVolumeComponent>();
-                         c.AddLengthVec3("Half Extents", &comp.HalfExtents);
-                         c.AddInt32("Priority", &comp.Priority, -100, 100);
-                         c.AddSlider("Reverb Send", &comp.ReverbSend, 0.0f, 1.0f);
-                         c.AddSlider("Interior Volume", &comp.InteriorVolume, 0.0f, 1.0f);
-                         c.AddSlider("Exterior Volume", &comp.ExteriorVolume, 0.0f, 1.0f);
-                         c.AddFloat("Fade Time (s)", &comp.FadeTime, 0.05f, 0.0f, 10.0f);
-                     });
-        }
+        makeReflectedCard(TypeRegistry::Get().Find<ImpactSoundComponent>());
+        makeReflectedCard(TypeRegistry::Get().Find<AudioListenerComponent>());
+        makeReflectedCard(TypeRegistry::Get().Find<AudioVolumeComponent>());
+        makeReflectedCard(TypeRegistry::Get().Find<AcousticProbeVolumeComponent>());
 
         // Volumes / Particles / Text / Metadata
-        if (entity.HasComponent<PostProcessVolumeComponent>())
+        makeReflectedCard(TypeRegistry::Get().Find<PostProcessVolumeComponent>(), [entity](CardBuilder& c) mutable
         {
-            makeCard("Post Process Volume", true,
-                     [entity]() mutable { entity.GetComponent<PostProcessVolumeComponent>() = PostProcessVolumeComponent{}; },
-                     [entity]() mutable { entity.RemoveComponent<PostProcessVolumeComponent>(); },
-                     [entity](CardBuilder& c) mutable
-                     {
-                         auto& comp = entity.GetComponent<PostProcessVolumeComponent>();
-                         c.AddBool("Enabled", &comp.Enabled);
-                         c.AddBool("Unbound (Global)", &comp.Unbound);
-                         if (!comp.Unbound)
-                             c.AddLengthVec3("Half Extents", &comp.HalfExtents);
-                         c.AddInt32("Priority", &comp.Priority, -100, 100);
-                         // The volume's effects (the same rows as Renderer Settings > Post Effects); they were missing here.
-                         c.AddSubheader("Effects", "What this volume applies (saved with the scene; it replaces the editor's Renderer Settings post effects while it applies).");
-                         NoxUI::UIPropertyRows rows(c.Body, c.Context);
-                         AddPostProcessSettingsRows(rows, comp.Settings, [mutate = c.OnMutate]() { if (mutate) mutate(false); });
-                     });
-        }
+            if (entity && entity.HasComponent<PostProcessVolumeComponent>())
+            {
+                auto& comp = entity.GetComponent<PostProcessVolumeComponent>();
+                c.AddSubheader("Effects", "What this volume applies (saved with the scene; it replaces the editor's Renderer Settings post effects while it applies).");
+                NoxUI::UIPropertyRows rows(c.Body, c.Context);
+                AddPostProcessSettingsRows(rows, comp.Settings, [mutate = c.OnMutate]() { if (mutate) mutate(false); });
+            }
+        });
 
         if (entity.HasComponent<ParticleEmitterComponent>())
         {
@@ -2700,186 +2744,16 @@ namespace Nox
                      });
         }
 
-        if (entity.HasComponent<TrailRendererComponent>())
+        makeReflectedCard(TypeRegistry::Get().Find<TrailRendererComponent>());
+        makeReflectedCard(TypeRegistry::Get().Find<BeamRendererComponent>());
+        makeReflectedCard(TypeRegistry::Get().Find<DecalComponent>());
+        makeReflectedCard(TypeRegistry::Get().Find<DistortionComponent>());
+        makeReflectedCard(TypeRegistry::Get().Find<VolumeComponent>());
+        makeReflectedCard(TypeRegistry::Get().Find<LocalFogVolumeComponent>());
+        makeReflectedCard(TypeRegistry::Get().Find<VoxelWorldComponent>(), [](CardBuilder& c)
         {
-            makeCard("Trail Renderer", true,
-                     [entity]() mutable { entity.GetComponent<TrailRendererComponent>() = TrailRendererComponent{}; },
-                     [entity]() mutable { entity.RemoveComponent<TrailRendererComponent>(); },
-                     [entity](CardBuilder& c) mutable
-                     {
-                         auto& comp = entity.GetComponent<TrailRendererComponent>();
-                         c.AddBool("Emitting", &comp.Emitting);
-                         c.AddFloat("Lifetime (s)", &comp.Lifetime, 0.05f, 0.02f, 30.0f);
-                         c.AddFloat("Min Vertex Distance (m)", &comp.MinVertexDistance, 0.01f, 0.005f, 5.0f);
-                         c.AddFloat("Width Start (m)", &comp.WidthStart, 0.02f, 0.005f, 20.0f);
-                         c.AddFloat("Width End (m)", &comp.WidthEnd, 0.02f, 0.0f, 20.0f);
-                         c.AddColor4("Color Start", &comp.ColorStart);
-                         c.AddColor4("Color End", &comp.ColorEnd);
-                         c.AddFloat("Intensity (HDR)", &comp.Intensity, 0.1f, 0.0f, 50.0f);
-                         c.AddEnum("Blend", { "Additive", "Alpha" }, static_cast<int>(comp.Blend),
-                             [&comp](int i) { comp.Blend = static_cast<ParticleBlend>(i); });
-                         c.AddBool("Soft Edges", &comp.SoftEdges);
-                         c.AddFloat("Soft Distance (m)", &comp.SoftDistance, 0.02f, 0.0f, 5.0f);
-                         c.AddFloat("UV Tile U", &comp.TextureTileU, 0.1f, 0.05f, 50.0f);
-                         c.AddFloat("UV Scroll U", &comp.TextureScrollU, 0.1f, -50.0f, 50.0f);
-                         c.AddAssetSlot("Texture", comp.Texture, { AssetType::Texture2D }, [&comp](AssetHandle h) { comp.Texture = h; }, "Glow Core");
-                     });
-        }
-
-        if (entity.HasComponent<BeamRendererComponent>())
-        {
-            makeCard("Beam Renderer", true,
-                     [entity]() mutable { entity.GetComponent<BeamRendererComponent>() = BeamRendererComponent{}; },
-                     [entity]() mutable { entity.RemoveComponent<BeamRendererComponent>(); },
-                     [entity](CardBuilder& c) mutable
-                     {
-                         auto& comp = entity.GetComponent<BeamRendererComponent>();
-                         c.AddBool("Enabled", &comp.Enabled);
-                         c.AddVec3("Target Offset (m)", &comp.TargetOffset, 0.1f);
-                         c.AddBool("Local Target", &comp.LocalTarget);
-                         c.AddUInt32("Segments", &comp.Segments, 4, 128);
-                         c.AddFloat("Width Start (m)", &comp.WidthStart, 0.01f, 0.005f, 10.0f);
-                         c.AddFloat("Width End (m)", &comp.WidthEnd, 0.01f, 0.005f, 10.0f);
-                         c.AddFloat("Noise Amplitude (m)", &comp.NoiseAmplitude, 0.02f, 0.0f, 10.0f);
-                         c.AddFloat("Noise Frequency", &comp.NoiseFrequency, 0.1f, 0.1f, 20.0f);
-                         c.AddFloat("Noise Speed", &comp.NoiseSpeed, 0.5f, 0.0f, 60.0f);
-                         c.AddColor4("Color Start", &comp.ColorStart);
-                         c.AddColor4("Color End", &comp.ColorEnd);
-                         c.AddFloat("Intensity (HDR)", &comp.Intensity, 0.1f, 0.0f, 50.0f);
-                         c.AddEnum("Blend", { "Additive", "Alpha" }, static_cast<int>(comp.Blend),
-                             [&comp](int i) { comp.Blend = static_cast<ParticleBlend>(i); });
-                         c.AddFloat("UV Tile U", &comp.TextureTileU, 0.1f, 0.05f, 50.0f);
-                         c.AddFloat("UV Scroll U", &comp.TextureScrollU, 0.1f, -50.0f, 50.0f);
-                         c.AddAssetSlot("Texture", comp.Texture, { AssetType::Texture2D }, [&comp](AssetHandle h) { comp.Texture = h; }, "Electric Core");
-                     });
-        }
-
-        if (entity.HasComponent<DecalComponent>())
-        {
-            makeCard("Projected Decal", true,
-                     [entity]() mutable { entity.GetComponent<DecalComponent>() = DecalComponent{}; },
-                     [entity]() mutable { entity.RemoveComponent<DecalComponent>(); },
-                     [entity](CardBuilder& c) mutable
-                     {
-                         auto& comp = entity.GetComponent<DecalComponent>();
-                         c.AddBool("Enabled", &comp.Enabled);
-                         c.AddVec3("Size (m)", &comp.Size, 0.1f);
-                         c.AddColor4("Color", &comp.Color);
-                         c.AddFloat("Emissive Intensity", &comp.EmissiveIntensity, 0.1f, 0.0f, 50.0f);
-                         c.AddEnum("Blend", { "Additive", "Alpha" }, static_cast<int>(comp.Blend),
-                             [&comp](int i) { comp.Blend = static_cast<ParticleBlend>(i); });
-                         c.AddFloat("Normal Fade", &comp.NormalFade, 0.02f, 0.0f, 1.0f);
-                         c.AddFloat("Edge Fade", &comp.EdgeFade, 0.02f, 0.0f, 0.5f);
-                         c.AddAssetSlot("Texture", comp.Texture, { AssetType::Texture2D }, [&comp](AssetHandle h) { comp.Texture = h; }, "Arcane Rune");
-                     });
-        }
-
-        if (entity.HasComponent<DistortionComponent>())
-        {
-            makeCard("Screen-Space Distortion", true,
-                     [entity]() mutable { entity.GetComponent<DistortionComponent>() = DistortionComponent{}; },
-                     [entity]() mutable { entity.RemoveComponent<DistortionComponent>(); },
-                     [entity](CardBuilder& c) mutable
-                     {
-                         auto& comp = entity.GetComponent<DistortionComponent>();
-                         c.AddBool("Enabled", &comp.Enabled);
-                         c.AddEnum("Mode", { "Shockwave Ring", "Heat Haze", "Portal Swirl" }, static_cast<int>(comp.Mode),
-                             [&comp](int i) { comp.Mode = static_cast<DistortionMode>(i); });
-                         c.AddFloat("Radius (m)", &comp.Radius, 0.1f, 0.05f, 100.0f);
-                         c.AddFloat("Strength", &comp.Strength, 0.002f, 0.0f, 0.3f);
-                         c.AddFloat("Ring Width", &comp.RingWidth, 0.02f, 0.04f, 1.0f);
-                         c.AddFloat("Speed", &comp.Speed, 0.05f, 0.0f, 20.0f);
-                         c.AddFloat("Chromatic Aberration", &comp.ChromaticAberration, 0.02f, 0.0f, 1.0f);
-                         c.AddColor4("Rim Tint", &comp.RimTint);
-                         c.AddBool("Camera Facing", &comp.CameraFacing);
-                     });
-        }
-
-        if (entity.HasComponent<VolumeComponent>())
-        {
-            makeCard("Heterogeneous Volume", true,
-                     [entity]() mutable { entity.GetComponent<VolumeComponent>() = VolumeComponent{}; },
-                     [entity]() mutable { entity.RemoveComponent<VolumeComponent>(); },
-                     [entity](CardBuilder& c) mutable
-                     {
-                         auto& comp = entity.GetComponent<VolumeComponent>();
-                         c.AddBool("Enabled", &comp.Enabled);
-                         c.AddAssetSlot("Volume (.nvdb / .vdb)", comp.Volume, { AssetType::Volume },
-                             [&comp](AssetHandle h) { comp.Volume = h; comp.CurrentTime = 0.0f; }, "Procedural Vortex");
-                         c.AddBool("Playing", &comp.Playing);
-                         c.AddBool("Looping", &comp.Looping);
-                         c.AddFloat("Playback Speed", &comp.PlaybackSpeed, 0.05f, 0.0f, 10.0f);
-                         c.AddVec3("Bounds Scale", &comp.BoundsScale, 0.1f);
-                         c.AddFloat("Density Scale", &comp.DensityScale, 0.1f, 0.0f, 50.0f);
-                         c.AddColor3("Smoke Albedo", &comp.Albedo);
-                         c.AddFloat("Anisotropy (g)", &comp.Anisotropy, 0.02f, -0.9f, 0.9f);
-                         c.AddFloat("Emission Scale (HDR)", &comp.EmissionScale, 0.2f, 0.0f, 100.0f);
-                         c.AddFloat("Blackbody Temp (K)", &comp.BlackbodyTemperature, 50.0f, 800.0f, 6500.0f);
-                         c.AddFloat("Ambient Strength", &comp.AmbientStrength, 0.02f, 0.0f, 5.0f);
-                         c.AddUInt32("Ray-March Steps", &comp.StepCount, 16, 192);
-                         c.AddUInt32("Shadow Steps", &comp.ShadowSteps, 0, 16);
-                     });
-        }
-
-        if (entity.HasComponent<LocalFogVolumeComponent>())
-        {
-            makeCard("Local Fog Volume", true,
-                     [entity]() mutable { entity.GetComponent<LocalFogVolumeComponent>() = LocalFogVolumeComponent{}; },
-                     [entity]() mutable { entity.RemoveComponent<LocalFogVolumeComponent>(); },
-                     [entity](CardBuilder& c) mutable
-                     {
-                         auto& comp = entity.GetComponent<LocalFogVolumeComponent>();
-                         c.AddBool("Enabled", &comp.Enabled);
-                         c.AddEnum("Shape", { "Box", "Sphere", "Cylinder" }, static_cast<int>(comp.Shape),
-                             [&comp](int i) { comp.Shape = static_cast<LocalFogShape>(i); });
-                         c.AddVec3("Extents (m)", &comp.Extents, 0.1f);
-                         c.AddFloat("Density", &comp.Density, 0.02f, 0.0f, 10.0f);
-                         c.AddColor3("Albedo", &comp.Albedo);
-                         c.AddColor3("Emissive Color", &comp.EmissiveColor);
-                         c.AddFloat("Emissive Intensity", &comp.EmissiveIntensity, 0.05f, 0.0f, 50.0f);
-                         c.AddFloat("Edge Falloff", &comp.EdgeFalloff, 0.02f, 0.01f, 1.0f);
-                         c.AddFloat("Noise Strength", &comp.NoiseStrength, 0.02f, 0.0f, 1.0f);
-                         c.AddFloat("Noise Scale", &comp.NoiseScale, 0.05f, 0.01f, 10.0f);
-                         c.AddFloat("Noise Speed", &comp.NoiseSpeed, 0.05f, 0.0f, 10.0f);
-                     });
-        }
-
-        if (entity.HasComponent<VoxelWorldComponent>())
-        {
-            makeCard("Voxel World", true,
-                     [entity]() mutable { entity.GetComponent<VoxelWorldComponent>() = VoxelWorldComponent{}; },
-                     [entity]() mutable { entity.RemoveComponent<VoxelWorldComponent>(); },
-                     [this, entity](CardBuilder& c) mutable
-                     {
-                         auto& comp = entity.GetComponent<VoxelWorldComponent>();
-                         c.AddBool("Enabled", &comp.Enabled, {}, "Draw this voxel world (a scene draws its first enabled one)");
-                         c.AddFloat("Voxel Size (m)", &comp.VoxelSize, 0.01f, 0.05f, 1.0f, "{:.2f}", {},
-                                    "The edge of one voxel in metres: 0.1 for tiny voxels, 0.5 - 1 for block worlds");
-                         c.AddInt32("Seed", &comp.Seed, 0, 0, {}, "The terrain's random seed: the same seed makes the same world");
-                         c.AddBool("Generate Terrain", &comp.GenerateTerrain, {},
-                                   "The default terrain (grass, dirt, stone, iron ore, caves); off: only the stamped model");
-                         c.AddInt32("Region Radius (chunks)", &comp.RegionRadius, 1, 32, {},
-                                    "Chunks of 64 voxels generated around the world origin in X and Z (4: 8 x 8 chunks)");
-                         c.AddAssetSlot("Stamp Model (.vox)", comp.StampModel, { AssetType::StaticMesh, AssetType::Mesh, AssetType::MeshSource },
-                             [this, &comp](AssetHandle h) { comp.StampModel = h; NotifyMutated(true); });
-                         // Whole voxels (an ivec3): the Transform card's pattern, read back from the entity each sync.
-                         auto stampEdit = NoxUI::MakeUI<NoxUI::UIVectorEdit>(3, glm::vec4(glm::vec3(comp.StampPosition), 0.0f), 1.0f,
-                             [this, entity](const glm::vec4& v) mutable
-                             {
-                                 entity.GetComponent<VoxelWorldComponent>().StampPosition = glm::ivec3(glm::round(glm::vec3(v)));
-                                 NotifyMutated(false);
-                             });
-                         c.AddRow("Stamp Position (voxels)", stampEdit, "Where the model's bottom centre goes, in voxels from the world origin");
-                         NoxUI::AppendSync(*Raw(stampEdit), [stampEdit = Raw(stampEdit), entity]() mutable
-                         {
-                             if (!entity || !entity.HasComponent<VoxelWorldComponent>() || stampEdit->IsEditing())
-                                 return;
-                             stampEdit->SetValue(glm::vec4(glm::vec3(entity.GetComponent<VoxelWorldComponent>().StampPosition), 0.0f), false);
-                         });
-                         c.AddBool("Stamp On Terrain", &comp.StampOnTerrain, {}, "Stamp Position Y counts from the terrain's surface");
-                         c.AddStatusNote("Changing a field builds the world again on a worker thread (the Output Log says when it is ready).");
-                     });
-        }
+            c.AddStatusNote("Changing a field builds the world again on a worker thread (the Output Log says when it is ready).");
+        });
 
         if (entity.HasComponent<VfxComponent>())
         {
@@ -3065,22 +2939,11 @@ namespace Nox
                      });
         }
 
-        if (entity.HasComponent<TextComponent>())
-        {
-            makeCard("Text Renderer", true,
-                     [entity]() mutable { entity.GetComponent<TextComponent>() = TextComponent{}; },
-                     [entity]() mutable { entity.RemoveComponent<TextComponent>(); },
-                     [entity](CardBuilder& c) mutable
-                     {
-                         auto& comp = entity.GetComponent<TextComponent>();
-                         c.AddString("Text", &comp.TextString, "Hello World");
-                         c.AddColor4("Color", &comp.Color);
-                         c.AddFloat("Kerning", &comp.Kerning, 0.01f);
-                         c.AddFloat("Line Spacing", &comp.LineSpacing, 0.01f);
-                         c.AddSlider("Outline", &comp.OutlineThickness, 0.0f, 1.0f);
-                         c.AddColor4("Outline Color", &comp.OutlineColor);
-                     });
-        }
+        makeReflectedCard(TypeRegistry::Get().Find<TextComponent>());
+        makeReflectedCard(TypeRegistry::Get().Find<UIDocumentComponent>());
+        makeReflectedCard(TypeRegistry::Get().Find<WorldPartitionComponent>());
+        makeReflectedCard(TypeRegistry::Get().Find<WorldStreamingSourceComponent>());
+        makeReflectedCard(TypeRegistry::Get().Find<NetworkIdentityComponent>());
 
         if (entity.HasComponent<MetadataComponent>())
         {
@@ -3152,43 +3015,57 @@ namespace Nox
             };
         };
 
+        EnsureCoreComponentReflectionRegistered();
+        auto addReflectedEntry = [&](const TypeDesc* desc) -> NoxUI::UIMenuItem
+        {
+            const bool alreadyHas = desc && desc->EntityOps.Has && desc->EntityOps.Has(entity);
+            return {
+                desc ? desc->DisplayName : std::string(), "",
+                [this, entity, desc]() mutable
+                {
+                    if (!entity || !desc || !desc->EntityOps.Has || !desc->EntityOps.Add || desc->EntityOps.Has(entity))
+                        return;
+                    desc->EntityOps.Add(entity);
+                    if (desc->EntityOps.OnAdded)
+                        desc->EntityOps.OnAdded(entity);
+                    NotifyMutated(true);
+                },
+                false, desc != nullptr && !alreadyHas, alreadyHas
+            };
+        };
+
+        auto& reg = TypeRegistry::Get();
         std::vector<NoxUI::UIMenuItem> rendering = {
             addEntry.template operator()<MeshComponent>("Mesh"),
             addEntry.template operator()<MaterialComponent>("Material"),
             addEntry.template operator()<CameraComponent>("Camera"),
-            addEntry.template operator()<SpriteRendererComponent>("Sprite Renderer"),
-            addEntry.template operator()<CircleRendererComponent>("Circle Renderer"),
+            addReflectedEntry(reg.Find<SpriteRendererComponent>()),
+            addReflectedEntry(reg.Find<CircleRendererComponent>()),
             addEntry.template operator()<ParticleEmitterComponent>("Particle Emitter"),
-            addEntry.template operator()<TrailRendererComponent>("Trail Renderer"),
-            addEntry.template operator()<BeamRendererComponent>("Beam Renderer"),
-            addEntry.template operator()<DecalComponent>("Projected Decal"),
-            addEntry.template operator()<DistortionComponent>("Screen-Space Distortion"),
-            addEntry.template operator()<VolumeComponent>("Heterogeneous Volume"),
-            addEntry.template operator()<LocalFogVolumeComponent>("Local Fog Volume"),
-            addEntry.template operator()<VoxelWorldComponent>("Voxel World"),
+            addReflectedEntry(reg.Find<TrailRendererComponent>()),
+            addReflectedEntry(reg.Find<BeamRendererComponent>()),
+            addReflectedEntry(reg.Find<DecalComponent>()),
+            addReflectedEntry(reg.Find<DistortionComponent>()),
+            addReflectedEntry(reg.Find<VolumeComponent>()),
+            addReflectedEntry(reg.Find<LocalFogVolumeComponent>()),
+            addReflectedEntry(reg.Find<VoxelWorldComponent>()),
             addEntry.template operator()<VfxComponent>("VFX System"),
-            addEntry.template operator()<TextComponent>("Text Renderer"),
-            addEntry.template operator()<PostProcessVolumeComponent>("Post Process Volume")
+            addReflectedEntry(reg.Find<TextComponent>()),
+            addReflectedEntry(reg.Find<PostProcessVolumeComponent>())
         };
 
-        std::vector<NoxUI::UIMenuItem> lighting = {
-            addEntry.template operator()<DirectionalLightComponent>("Directional Light"),
-            addEntry.template operator()<PointLightComponent>("Point Light"),
-            addEntry.template operator()<SpotLightComponent>("Spot Light"),
-            addEntry.template operator()<RectLightComponent>("Rect Light"),
-            addEntry.template operator()<DiscLightComponent>("Disc Light"),
-            addEntry.template operator()<ReflectionProbeComponent>("Reflection Probe"),
-            addEntry.template operator()<IrradianceVolumeComponent>("Irradiance Volume"),
-            addEntry.template operator()<EnvironmentLightComponent>("Environment Light")
-        };
+        std::vector<NoxUI::UIMenuItem> lighting;
+        for (const TypeDesc* desc : reg.ComponentsInCategory("Lighting"))
+            if (!desc->HasFlag(TypeFlags::CustomInspector))
+                lighting.push_back(addReflectedEntry(desc));
 
         std::vector<NoxUI::UIMenuItem> physics3D = {
-            addEntry.template operator()<RigidBody3DComponent>("Rigidbody 3D"),
+            addReflectedEntry(reg.Find<RigidBody3DComponent>()),
             addEntry.template operator()<BoxCollider3DComponent>("Box Collider 3D", [entity](BoxCollider3DComponent& c) mutable { FitColliderToMesh(entity, c); }),
             addEntry.template operator()<SphereCollider3DComponent>("Sphere Collider 3D", [entity](SphereCollider3DComponent& c) mutable { FitColliderToMesh(entity, c); }),
             addEntry.template operator()<CapsuleCollider3DComponent>("Capsule Collider 3D", [entity](CapsuleCollider3DComponent& c) mutable { FitColliderToMesh(entity, c); }),
-            addEntry.template operator()<CylinderCollider3DComponent>("Cylinder Collider 3D", [entity](CylinderCollider3DComponent& c) mutable { FitColliderToMesh(entity, c); }),
-            addEntry.template operator()<PlaneCollider3DComponent>("Plane Collider 3D"),
+            addReflectedEntry(reg.Find<CylinderCollider3DComponent>()),
+            addReflectedEntry(reg.Find<PlaneCollider3DComponent>()),
             addEntry.template operator()<MeshCollider3DComponent>("Mesh Collider 3D", [entity](MeshCollider3DComponent& c) mutable
             {
                 if (entity.HasComponent<MeshComponent>())
@@ -3199,36 +3076,51 @@ namespace Nox
                     c.SubmeshCount = mc.SubmeshCount;
                 }
             }),
-            addEntry.template operator()<CharacterController3DComponent>("Character Controller 3D")
+            addReflectedEntry(reg.Find<CharacterController3DComponent>())
         };
 
-        std::vector<NoxUI::UIMenuItem> physics2D = {
-            addEntry.template operator()<RigidBody2DComponent>("Rigidbody 2D"),
-            addEntry.template operator()<BoxCollider2DComponent>("Box Collider 2D"),
-            addEntry.template operator()<CircleCollider2DComponent>("Circle Collider 2D")
-        };
+        std::vector<NoxUI::UIMenuItem> physics2D;
+        for (const TypeDesc* desc : reg.ComponentsInCategory("Physics 2D"))
+            if (!desc->HasFlag(TypeFlags::CustomInspector))
+                physics2D.push_back(addReflectedEntry(desc));
 
         std::vector<NoxUI::UIMenuItem> audio = {
             addEntry.template operator()<AudioSourceComponent>("Audio Source"),
-            addEntry.template operator()<ImpactSoundComponent>("Impact Sound"),
-            addEntry.template operator()<AudioListenerComponent>("Audio Listener"),
-            addEntry.template operator()<AudioVolumeComponent>("Audio Volume")
+            addReflectedEntry(reg.Find<ImpactSoundComponent>()),
+            addReflectedEntry(reg.Find<AudioListenerComponent>()),
+            addReflectedEntry(reg.Find<AudioVolumeComponent>()),
+            addReflectedEntry(reg.Find<AcousticProbeVolumeComponent>())
         };
 
         std::vector<NoxUI::UIMenuItem> animation = {
             addEntry.template operator()<AnimatorComponent>("Animator"),
-            addEntry.template operator()<BoneSocketComponent>("Bone Socket"),
-            addEntry.template operator()<TimelinePlayerComponent>("Timeline Player")
+            addReflectedEntry(reg.Find<BoneSocketComponent>()),
+            addReflectedEntry(reg.Find<TimelinePlayerComponent>())
         };
+
+        std::vector<NoxUI::UIMenuItem> uiComponents;
+        for (const TypeDesc* desc : reg.ComponentsInCategory("UI"))
+            if (!desc->HasFlag(TypeFlags::CustomInspector))
+                uiComponents.push_back(addReflectedEntry(desc));
+
+        std::vector<NoxUI::UIMenuItem> worldAndNet;
+        for (const TypeDesc* desc : reg.ComponentsInCategory("World"))
+            if (!desc->HasFlag(TypeFlags::CustomInspector))
+                worldAndNet.push_back(addReflectedEntry(desc));
+        for (const TypeDesc* desc : reg.ComponentsInCategory("Networking"))
+            if (!desc->HasFlag(TypeFlags::CustomInspector))
+                worldAndNet.push_back(addReflectedEntry(desc));
 
         std::vector<NoxUI::UIMenuItem> rootItems = {
             addEntry.template operator()<ScriptComponent>("Script"),
             { "Rendering", "", {}, false, true, false, false, "", std::move(rendering) },
             { "Lighting", "", {}, false, true, false, false, "", std::move(lighting) },
+            { "UI", "", {}, false, true, false, false, "", std::move(uiComponents) },
             { "Physics 3D", "", {}, false, true, false, false, "", std::move(physics3D) },
             { "Physics 2D", "", {}, false, true, false, false, "", std::move(physics2D) },
             { "Audio", "", {}, false, true, false, false, "", std::move(audio) },
             { "Animation", "", {}, false, true, false, false, "", std::move(animation) },
+            { "World & Networking", "", {}, false, true, false, false, "", std::move(worldAndNet) },
             addEntry.template operator()<MetadataComponent>("Metadata")
         };
 

@@ -120,6 +120,26 @@ internal static unsafe class InternalCalls
     private static delegate*<ulong, Transform*, void> Transform_GetWorld;
     private static delegate*<ulong, Transform*, void> Transform_SetWorld;
     private static delegate*<float> WorldUnits_PerMeter;
+    private static delegate*<IntPtr, void> UI_SetCallbackDispatcher;
+    private static delegate*<ulong, uint> UI_GetVisible;
+    private static delegate*<ulong, uint, void> UI_SetVisible;
+    private static delegate*<ulong, int> UI_GetSortOrder;
+    private static delegate*<ulong, int, void> UI_SetSortOrder;
+    private static delegate*<ulong, uint> UI_GetInteractable;
+    private static delegate*<ulong, uint, void> UI_SetInteractable;
+    private static delegate*<ulong, NativeString, uint> UI_LoadDocument;
+    private static delegate*<ulong, void> UI_UnloadDocument;
+    private static delegate*<ulong, NativeString, NativeString, void> UI_SetBinding;
+    private static delegate*<ulong, NativeString, byte*, int, int> UI_GetBinding;
+    private static delegate*<ulong, NativeString, ulong, void> UI_BindCommand;
+    private static delegate*<ulong, NativeString, ulong, void> UI_OnClick;
+    private static delegate*<ulong, NativeString, NativeString, uint> UI_SetText;
+    private static delegate*<ulong, NativeString, uint, uint> UI_SetElementVisible;
+    private static delegate*<ulong, NativeString, float, uint> UI_SetOpacity;
+    private static delegate*<ulong, NativeString, float, uint> UI_SetProgress;
+    private static delegate*<ulong, NativeString, uint, uint> UI_PlayStoryboard;
+    private static delegate*<ulong, NativeString, uint> UI_StopStoryboard;
+    private static delegate*<ulong> UI_FindPrimaryScreen;
 #pragma warning restore CS0649
 
     internal static float GetUnitsPerMeter() => WorldUnits_PerMeter();
@@ -593,6 +613,116 @@ internal static unsafe class InternalCalls
 
     internal static void SetWorldTransform(ulong entityID, Transform value) =>
         Transform_SetWorld(entityID, &value);
+
+    // -------------------------------------------------------------------------
+    // NoxUI Game UI (MVVM DataContext, Commands, Imperative DOM & Storyboards)
+    // -------------------------------------------------------------------------
+    private static bool _uiDispatcherRegistered;
+
+    [UnmanagedCallersOnly]
+    private static void DispatchUICallback(ulong callbackId, byte* utf8Param, int paramLen)
+    {
+        string param = (utf8Param != null && paramLen > 0) ? Encoding.UTF8.GetString(utf8Param, paramLen) : string.Empty;
+        UIDocumentComponent.InvokeManagedCallback(callbackId, param);
+    }
+
+    private static void EnsureUIDispatcher()
+    {
+        if (_uiDispatcherRegistered || UI_SetCallbackDispatcher == null)
+            return;
+        delegate* unmanaged<ulong, byte*, int, void> fn = &DispatchUICallback;
+        UI_SetCallbackDispatcher((IntPtr)fn);
+        _uiDispatcherRegistered = true;
+    }
+
+    internal static bool GetUIVisible(ulong entityID) => UI_GetVisible(entityID) != 0;
+    internal static void SetUIVisible(ulong entityID, bool visible) => UI_SetVisible(entityID, visible ? 1u : 0u);
+    internal static int GetUISortOrder(ulong entityID) => UI_GetSortOrder(entityID);
+    internal static void SetUISortOrder(ulong entityID, int sortOrder) => UI_SetSortOrder(entityID, sortOrder);
+    internal static bool GetUIInteractable(ulong entityID) => UI_GetInteractable(entityID) != 0;
+    internal static void SetUIInteractable(ulong entityID, bool interactable) => UI_SetInteractable(entityID, interactable ? 1u : 0u);
+
+    internal static bool LoadUIDocument(ulong entityID, string assetPath)
+    {
+        using NativeString nativePath = new(assetPath);
+        return UI_LoadDocument(entityID, nativePath) != 0;
+    }
+
+    internal static void UnloadUIDocument(ulong entityID) => UI_UnloadDocument(entityID);
+
+    internal static void SetUIBinding(ulong entityID, string key, string value)
+    {
+        using NativeString nativeKey = new(key);
+        using NativeString nativeVal = new(value);
+        UI_SetBinding(entityID, nativeKey, nativeVal);
+    }
+
+    internal static string GetUIBinding(ulong entityID, string key)
+    {
+        using NativeString nativeKey = new(key);
+        int needed = UI_GetBinding(entityID, nativeKey, null, 0);
+        if (needed <= 0)
+            return string.Empty;
+        byte[] buffer = new byte[needed];
+        fixed (byte* ptr = buffer)
+        {
+            int written = UI_GetBinding(entityID, nativeKey, ptr, buffer.Length);
+            return written > 0 ? Encoding.UTF8.GetString(buffer, 0, Math.Min(written, buffer.Length)) : string.Empty;
+        }
+    }
+
+    internal static void BindUICommand(ulong entityID, string commandName, ulong callbackId)
+    {
+        EnsureUIDispatcher();
+        using NativeString nativeCmd = new(commandName);
+        UI_BindCommand(entityID, nativeCmd, callbackId);
+    }
+
+    internal static void BindUIClick(ulong entityID, string elementName, ulong callbackId)
+    {
+        EnsureUIDispatcher();
+        using NativeString nativeEl = new(elementName);
+        UI_OnClick(entityID, nativeEl, callbackId);
+    }
+
+    internal static bool SetUIText(ulong entityID, string elementName, string text)
+    {
+        using NativeString nativeEl = new(elementName);
+        using NativeString nativeText = new(text);
+        return UI_SetText(entityID, nativeEl, nativeText) != 0;
+    }
+
+    internal static bool SetUIElementVisible(ulong entityID, string elementName, bool visible)
+    {
+        using NativeString nativeEl = new(elementName);
+        return UI_SetElementVisible(entityID, nativeEl, visible ? 1u : 0u) != 0;
+    }
+
+    internal static bool SetUIOpacity(ulong entityID, string elementName, float opacity)
+    {
+        using NativeString nativeEl = new(elementName);
+        return UI_SetOpacity(entityID, nativeEl, opacity) != 0;
+    }
+
+    internal static bool SetUIProgress(ulong entityID, string elementName, float value)
+    {
+        using NativeString nativeEl = new(elementName);
+        return UI_SetProgress(entityID, nativeEl, value) != 0;
+    }
+
+    internal static bool PlayUIStoryboard(ulong entityID, string storyboardName, bool restart)
+    {
+        using NativeString nativeSb = new(storyboardName);
+        return UI_PlayStoryboard(entityID, nativeSb, restart ? 1u : 0u) != 0;
+    }
+
+    internal static bool StopUIStoryboard(ulong entityID, string storyboardName)
+    {
+        using NativeString nativeSb = new(storyboardName);
+        return UI_StopStoryboard(entityID, nativeSb) != 0;
+    }
+
+    internal static ulong FindPrimaryUIScreen() => UI_FindPrimaryScreen();
 
     // Matches Coral::String without making the public Nox API depend on
     // Coral.Managed. The allocation lives only for the duration of the call.

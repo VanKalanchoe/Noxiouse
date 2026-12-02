@@ -82,6 +82,8 @@ namespace Nox
         AssetHandle m_StartSceneHandle = 0; // the project's start scene (a client's scene outside a session)
         bool m_UnloadUnusedAssetsRequested = false;
         std::chrono::steady_clock::time_point m_LastUnloadSweep{}; // the sweep runs at most once a second
+        float m_LastMouseX = 0.0f;
+        float m_LastMouseY = 0.0f;
 
         // Headless server (the console's lines are read on a thread of their own; shared with it, so it may outlive the layer).
         struct ConsoleInput

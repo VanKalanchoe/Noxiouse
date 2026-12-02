@@ -30,6 +30,7 @@ namespace Nox
         case AssetType::MaterialGraph: return "AssetType::MaterialGraph";
         case AssetType::Volume: return "AssetType::Volume";
         case AssetType::Vfx: return "AssetType::Vfx";
+        case AssetType::UIDocument: return "AssetType::UIDocument";
         }
 
         return "AssetType::<Invalid>";
@@ -61,6 +62,7 @@ namespace Nox
         if (assetType == "AssetType::MaterialGraph") return AssetType::MaterialGraph;
         if (assetType == "AssetType::Volume") return AssetType::Volume;
         if (assetType == "AssetType::Vfx") return AssetType::Vfx;
+        if (assetType == "AssetType::UIDocument") return AssetType::UIDocument;
 
         return AssetType::None;
     }

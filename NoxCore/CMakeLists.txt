@@ -61,6 +61,12 @@ set_source_files_properties(${MESHOPTIMIZER_SOURCES}
                             PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
 
 target_link_libraries (${PROJECT_NAME} PUBLIC NoxTasks::NoxTasks NoxNet::NoxNet NoxAudio::NoxAudio NoxRHI::RenderGraph NoxUI::Core NoxUI::SDL3 NoxUI::NoxRHI Coral.Native KTX::ktx SDL3::SDL3 glm::glm spdlog::spdlog EnTT::EnTT xxHash::xxhash yaml-cpp::yaml-cpp box2d::box2d msdf-atlas-gen::msdf-atlas-gen Freetype::Freetype tinyobjloader::tinyobjloader Jolt)
+if(TARGET NoxUI_VideoFFmpeg AND NOXUI_HAS_FFMPEG)
+    target_link_libraries(${PROJECT_NAME} PRIVATE NoxUI::VideoFFmpeg)
+    target_compile_definitions(${PROJECT_NAME} PRIVATE NOX_HAS_NOXUI_FFMPEG=1)
+else()
+    target_compile_definitions(${PROJECT_NAME} PRIVATE NOX_HAS_NOXUI_FFMPEG=0)
+endif()
 # Add here vendors
 target_include_directories (${PROJECT_NAME} SYSTEM PRIVATE ${STB_INCLUDEDIR})
 

@@ -47,7 +47,9 @@ namespace Nox
 
         Volume, // Asset/VolumeAsset.h: cooked sparse/FP16 heterogeneous volume or animated sequence (.nvdb, cooked from OpenVDB .vdb)
 
-        Vfx // Asset/VfxAsset.h: unified multi-layer GPU VFX system (.nvfx) combining particles, meshes, trails, beams, decals, distortion, volumes & lights
+        Vfx, // Asset/VfxAsset.h: unified multi-layer GPU VFX system (.nvfx) combining particles, meshes, trails, beams, decals, distortion, volumes & lights
+
+        UIDocument // Asset/UIDocumentAsset.h: NoxUI declarative screen (.nui authoring XML + sidecars, auto-cooked to .nuib v2 binary bundle)
     };
 
     // Where an asset is on its way into memory (§5.11.2). A request starts the load once; the asset is usable when Ready.

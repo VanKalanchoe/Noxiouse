@@ -295,6 +295,19 @@ namespace Nox
         ~Renderer();
 
         NoxUI::UIDrawList* GetUIDrawList() { return &m_uiDrawList; }
+        NoxUI::UIDrawList* GetGameUIDrawList() { return &m_gameUIDrawList; }
+
+        struct WorldUISurface
+        {
+            const NoxUI::UIDrawList* DrawList = nullptr;
+            Ref<Texture2D> Target;
+            uint32_t ViewportSlot = 0;
+        };
+        void SubmitWorldUISurface(const NoxUI::UIDrawList* drawList, const Ref<Texture2D>& target, uint32_t viewportSlot);
+        void ClearGameUISubmissions();
+        Ref<Texture2D> CreateWorldUITexture(uint32_t width, uint32_t height);
+        void ReleaseGameUIViewportSlot(uint32_t viewportSlot);
+
         void InitNoxUI(NoxUI::UIViewportManager* viewportManager = nullptr);
         void ShutdownNoxUI();
         Utils::NOXWatcher& GetFileWatcher() { return m_fileWatcher; }
@@ -1644,7 +1657,9 @@ namespace Nox
         // The blit's replacement in the editor while the camera is jittered (setStableEditorDepth).
         void addStableEntityDepthPass();
         void addPostProcessPass();
+        void addWorldUIPasses();
         void addOverlay2DPass();
+        void addGameUIPass();
         // Editor: the selected instances drawn again without camera jitter into a display-resolution mask the outline reads.
         void addSelectionMaskPass();
         void addOutlinePass();
@@ -3209,6 +3224,8 @@ namespace Nox
         nri::Upscaler m_dlssRR{};
         nri::Denoiser m_denoiser{};
         NoxUI::UIDrawList m_uiDrawList;
+        NoxUI::UIDrawList m_gameUIDrawList;
+        std::vector<WorldUISurface> m_worldUISurfaces;
         bool m_noxUIInitialized = false;
         // The UI glyph cache's atlas (RendererGlyphAtlas.cpp): R8, created on first use. uploadGlyphAtlas copies the glyphs rasterized
         // since the last call (true when it recorded copies); resetGlyphAtlasIfFull empties a full atlas between frames.

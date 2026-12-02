@@ -5,10 +5,12 @@
 #include <algorithm>
 #include <filesystem>
 #include <format>
+#include <functional>
 #include <map>
 
 #include "NoxCore/Asset/AssetManager.h"
 #include "NoxCore/Core/Log.h"
+#include "NoxCore/Reflection/ComponentReflection.h"
 #include "NoxCore/Scene/Components.h"
 #include "NoxCore/Scene/Scene.h"
 #include "NoxCore/Scene/SceneSerializer.h"
@@ -27,9 +29,9 @@ namespace Nox::Mcp
         struct ComponentOps
         {
             const char* Name;
-            bool (*Has)(Entity);
-            void (*Add)(Entity);
-            void (*Remove)(Entity);
+            std::function<bool(Entity)> Has;
+            std::function<void(Entity)> Add;
+            std::function<void(Entity)> Remove;
             // The scene file leaves some fields out while they are empty or at their default (MaterialComponent's MaterialAssets, a text's
             // outline, a joint axis's drive). Sample sets each of them on a scratch component so the serializer writes it: the tools then
             // know every field and the shape of list items -- learnt from the serializer itself, not a second list of fields. SampleFixes
@@ -53,41 +55,63 @@ namespace Nox::Mcp
         const std::vector<ComponentOps>& EditableComponents()
         {
             // (every field the serializer writes only when set: SceneSerializer::SerializeEntity's conditional keys)
-            static const std::vector<ComponentOps> components = {
-                MakeOps<MeshComponent>("MeshComponent", [](Entity e) { e.GetComponent<MeshComponent>().MorphWeights["*"] = 1.0f; }, nullptr),
-                MakeOps<MaterialComponent>("MaterialComponent", [](Entity e)
+            static const std::vector<ComponentOps> components = []()
+            {
+                // Components needing custom sample fixtures (conditional YAML keys) or not yet migrated to TypeRegistry;
+                // every other TypeFlags::McpEditable component is pulled automatically from TypeRegistry below.
+                std::vector<ComponentOps> list = {
+                    MakeOps<MeshComponent>("MeshComponent", [](Entity e) { e.GetComponent<MeshComponent>().MorphWeights["*"] = 1.0f; }, nullptr),
+                    MakeOps<MaterialComponent>("MaterialComponent", [](Entity e)
+                    {
+                        auto& material = e.GetComponent<MaterialComponent>();
+                        material.MaterialAssets = { AssetHandle(1) };
+                        material.Parameters = { MaterialComponent::Parameter{ MaterialParameter::BaseColor, glm::vec4(1.0f), 0 } };
+                    }, R"([{ "op": "replace", "path": "/MaterialAssets/0", "value": 0 }])"),
+                    NOX_MCP_COMPONENT(MetadataComponent),
+                    NOX_MCP_COMPONENT(AnimatorComponent),
+                    MakeOps<AudioSourceComponent>("AudioSourceComponent", [](Entity e) { e.GetComponent<AudioSourceComponent>().GraphParameters["Parameter"] = 1.0f; },
+                                              R"([{ "op": "replace", "path": "/GraphParameters/0/Value", "value": null }])"),
+                    MakeOps<ParticleEmitterComponent>("ParticleEmitterComponent", [](Entity e)
+                    {
+                        auto& emitter = e.GetComponent<ParticleEmitterComponent>();
+                        emitter.ColorOverLife = { ParticleColorKey{} };
+                        emitter.SizeOverLife = { ParticleSizeKey{} };
+                        emitter.BurstSound = AssetHandle(1);
+                    }, R"([{ "op": "replace", "path": "/BurstSound", "value": 0 }])"),
+                    NOX_MCP_COMPONENT(CameraComponent),
+                    NOX_MCP_COMPONENT(ScriptComponent),
+                    MakeOps<RigidBody3DComponent>("RigidBody3DComponent", [](Entity e) { e.GetComponent<RigidBody3DComponent>().PhysicalSurface = "Surface"; }, nullptr),
+                    MakeOps<CapsuleCollider3DComponent>("CapsuleCollider3DComponent", [](Entity e) { e.GetComponent<CapsuleCollider3DComponent>().BottomRadius = 1.0f; }, nullptr),
+                    MakeOps<PhysicsJoint3DComponent>("PhysicsJoint3DComponent", [](Entity e) { e.GetComponent<PhysicsJoint3DComponent>().Drives[0].Enabled = true; }, nullptr),
+                    NOX_MCP_COMPONENT(CollisionFilter3DComponent),
+                    MakeOps<TextComponent>("TextComponent", [](Entity e)
+                    {
+                        auto& text = e.GetComponent<TextComponent>();
+                        text.OutlineThickness = 0.1f;
+                        text.BackgroundColor.a = 1.0f;
+                    }, nullptr),
+                    NOX_MCP_COMPONENT(LevelStreamingVolumeComponent),
+                };
+
+                EnsureCoreComponentReflectionRegistered();
+                for (const TypeDesc* desc : TypeRegistry::Get().AllComponents())
                 {
-                    auto& material = e.GetComponent<MaterialComponent>();
-                    material.MaterialAssets = { AssetHandle(1) };
-                    material.Parameters = { MaterialComponent::Parameter{ MaterialParameter::BaseColor, glm::vec4(1.0f), 0 } };
-                }, R"([{ "op": "replace", "path": "/MaterialAssets/0", "value": 0 }])"),
-                NOX_MCP_COMPONENT(MetadataComponent),
-                NOX_MCP_COMPONENT(DirectionalLightComponent), NOX_MCP_COMPONENT(PointLightComponent), NOX_MCP_COMPONENT(SpotLightComponent),
-                NOX_MCP_COMPONENT(RectLightComponent), NOX_MCP_COMPONENT(DiscLightComponent), NOX_MCP_COMPONENT(ReflectionProbeComponent),
-                NOX_MCP_COMPONENT(IrradianceVolumeComponent), NOX_MCP_COMPONENT(EnvironmentLightComponent), NOX_MCP_COMPONENT(AnimatorComponent),
-                NOX_MCP_COMPONENT(TimelinePlayerComponent), MakeOps<AudioSourceComponent>("AudioSourceComponent", [](Entity e) { e.GetComponent<AudioSourceComponent>().GraphParameters["Parameter"] = 1.0f; },
-                                          R"([{ "op": "replace", "path": "/GraphParameters/0/Value", "value": null }])"), NOX_MCP_COMPONENT(ImpactSoundComponent),
-                NOX_MCP_COMPONENT(AudioListenerComponent), NOX_MCP_COMPONENT(AudioVolumeComponent), NOX_MCP_COMPONENT(AcousticProbeVolumeComponent), NOX_MCP_COMPONENT(PostProcessVolumeComponent),
-                MakeOps<ParticleEmitterComponent>("ParticleEmitterComponent", [](Entity e)
-                {
-                    auto& emitter = e.GetComponent<ParticleEmitterComponent>();
-                    emitter.ColorOverLife = { ParticleColorKey{} };
-                    emitter.SizeOverLife = { ParticleSizeKey{} };
-                    emitter.BurstSound = AssetHandle(1);
-                }, R"([{ "op": "replace", "path": "/BurstSound", "value": 0 }])"), NOX_MCP_COMPONENT(SpriteRendererComponent), NOX_MCP_COMPONENT(CircleRendererComponent),
-                NOX_MCP_COMPONENT(CameraComponent), NOX_MCP_COMPONENT(ScriptComponent), NOX_MCP_COMPONENT(RigidBody2DComponent),
-                NOX_MCP_COMPONENT(BoxCollider2DComponent), NOX_MCP_COMPONENT(CircleCollider2DComponent), MakeOps<RigidBody3DComponent>("RigidBody3DComponent", [](Entity e) { e.GetComponent<RigidBody3DComponent>().PhysicalSurface = "Surface"; }, nullptr),
-                NOX_MCP_COMPONENT(BoxCollider3DComponent), NOX_MCP_COMPONENT(SphereCollider3DComponent), MakeOps<CapsuleCollider3DComponent>("CapsuleCollider3DComponent", [](Entity e) { e.GetComponent<CapsuleCollider3DComponent>().BottomRadius = 1.0f; }, nullptr),
-                NOX_MCP_COMPONENT(CylinderCollider3DComponent), NOX_MCP_COMPONENT(PlaneCollider3DComponent), NOX_MCP_COMPONENT(MeshCollider3DComponent),
-                MakeOps<PhysicsJoint3DComponent>("PhysicsJoint3DComponent", [](Entity e) { e.GetComponent<PhysicsJoint3DComponent>().Drives[0].Enabled = true; }, nullptr), NOX_MCP_COMPONENT(CollisionFilter3DComponent), NOX_MCP_COMPONENT(CharacterController3DComponent),
-                MakeOps<TextComponent>("TextComponent", [](Entity e)
-                {
-                    auto& text = e.GetComponent<TextComponent>();
-                    text.OutlineThickness = 0.1f;
-                    text.BackgroundColor.a = 1.0f;
-                }, nullptr), NOX_MCP_COMPONENT(BoneSocketComponent), NOX_MCP_COMPONENT(LevelStreamingVolumeComponent),
-                NOX_MCP_COMPONENT(WorldPartitionComponent), NOX_MCP_COMPONENT(WorldStreamingSourceComponent), NOX_MCP_COMPONENT(NetworkIdentityComponent),
-            };
+                    if (!desc || !desc->HasFlag(TypeFlags::McpEditable) || !desc->EntityOps.Has || !desc->EntityOps.Add || !desc->EntityOps.Remove)
+                        continue;
+                    const bool exists = std::any_of(list.begin(), list.end(), [desc](const ComponentOps& c) { return desc->Name == c.Name; });
+                    if (exists)
+                        continue;
+                    list.push_back({
+                        desc->Name.c_str(),
+                        [desc](Entity e) { return desc->EntityOps.Has(e); },
+                        [desc](Entity e) { desc->EntityOps.Add(e); },
+                        [desc](Entity e) { desc->EntityOps.Remove(e); },
+                        nullptr,
+                        nullptr
+                    });
+                }
+                return list;
+            }();
             return components;
         }
 #undef NOX_MCP_COMPONENT

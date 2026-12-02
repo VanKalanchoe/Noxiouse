@@ -28,6 +28,7 @@
 #include "NoxCore/Network/NetReplication.h"
 #include "NoxCore/Scene/MaterialVariants.h"
 #include "NoxCore/Scene/ParticleSystem.h"
+#include "NoxCore/UI/GameUIManager.h"
 
 #include <thread>
 
@@ -56,6 +57,8 @@ namespace Nox
         static_assert(sizeof(ManagedTransform) == 48 && sizeof(ManagedRaycastHit) == 48, "Nox.Transform / RaycastHit: C# sequential layout");
         Scene* s_Scene = nullptr;
         std::thread::id s_MainThread;
+        using ManagedUICallbackFn = void(*)(uint64_t callbackId, const uint8_t* utf8Param, int32_t paramLen);
+        ManagedUICallbackFn s_ManagedUICallback = nullptr;
 
         // The engine's state is the main thread's: a call from a job (Nox.Jobs, a Task) is refused instead of racing the frame.
         bool OnMainThread(const char* call)
@@ -718,8 +721,172 @@ namespace Nox
                 case 7: return entity.HasComponent<MeshComponent>();
                 case 8: return entity.HasComponent<AudioSourceComponent>();
                 case 9: return entity.HasComponent<VfxComponent>();
+                case 10: return entity.HasComponent<UIDocumentComponent>();
                 default: return false;
             }
+        }
+
+        // ---------------------------------------------------------------------
+        // NoxUI Game UI Internal Calls (UIDocumentComponent + static UI class)
+        // ---------------------------------------------------------------------
+        UIDocumentComponent* FindUIDocument(uint64_t entityID)
+        {
+            if (!s_Scene)
+                return nullptr;
+            Entity entity = s_Scene->GetEntityByUUID(UUID(entityID));
+            if (!entity || !entity.HasComponent<UIDocumentComponent>())
+                return nullptr;
+            return &entity.GetComponent<UIDocumentComponent>();
+        }
+
+        void UISetCallbackDispatcher(void* fnPtr)
+        {
+            s_ManagedUICallback = reinterpret_cast<ManagedUICallbackFn>(fnPtr);
+        }
+
+        Coral::Bool32 UIGetVisible(uint64_t entityID)
+        {
+            const UIDocumentComponent* comp = FindUIDocument(entityID);
+            return comp ? comp->Visible : false;
+        }
+
+        void UISetVisible(uint64_t entityID, Coral::Bool32 visible)
+        {
+            if (!OnMainThread("UIDocumentComponent.Visible")) return;
+            if (UIDocumentComponent* comp = FindUIDocument(entityID))
+                comp->Visible = static_cast<bool>(visible);
+        }
+
+        int32_t UIGetSortOrder(uint64_t entityID)
+        {
+            const UIDocumentComponent* comp = FindUIDocument(entityID);
+            return comp ? comp->SortOrder : 0;
+        }
+
+        void UISetSortOrder(uint64_t entityID, int32_t sortOrder)
+        {
+            if (!OnMainThread("UIDocumentComponent.SortOrder")) return;
+            if (UIDocumentComponent* comp = FindUIDocument(entityID))
+                comp->SortOrder = sortOrder;
+        }
+
+        Coral::Bool32 UIGetInteractable(uint64_t entityID)
+        {
+            const UIDocumentComponent* comp = FindUIDocument(entityID);
+            return comp ? comp->Interactable : false;
+        }
+
+        void UISetInteractable(uint64_t entityID, Coral::Bool32 interactable)
+        {
+            if (!OnMainThread("UIDocumentComponent.Interactable")) return;
+            if (UIDocumentComponent* comp = FindUIDocument(entityID))
+                comp->Interactable = static_cast<bool>(interactable);
+        }
+
+        Coral::Bool32 UILoadDocument(uint64_t entityID, Coral::String path)
+        {
+            if (!OnMainThread("UIDocumentComponent.LoadDocument") || !s_Scene)
+                return false;
+            return s_Scene->GetGameUI().LoadDocument(*s_Scene, UUID(entityID), std::filesystem::path(std::string(path)));
+        }
+
+        void UIUnloadDocument(uint64_t entityID)
+        {
+            if (!OnMainThread("UIDocumentComponent.UnloadDocument") || !s_Scene)
+                return;
+            s_Scene->GetGameUI().UnloadDocument(UUID(entityID));
+        }
+
+        void UISetBinding(uint64_t entityID, Coral::String key, Coral::String value)
+        {
+            if (!OnMainThread("UIDocumentComponent.SetBinding") || !s_Scene)
+                return;
+            s_Scene->GetGameUI().SetBinding(UUID(entityID), std::string(key), std::string(value));
+        }
+
+        int32_t UIGetBinding(uint64_t entityID, Coral::String key, uint8_t* buffer, int32_t capacity)
+        {
+            if (!s_Scene)
+                return 0;
+            const std::string value = s_Scene->GetGameUI().GetBinding(UUID(entityID), std::string(key));
+            if (buffer && capacity > 0 && !value.empty())
+                std::memcpy(buffer, value.data(), std::min<size_t>(value.size(), static_cast<size_t>(capacity)));
+            return static_cast<int32_t>(value.size());
+        }
+
+        void UIBindCommand(uint64_t entityID, Coral::String commandName, uint64_t callbackId)
+        {
+            if (!OnMainThread("UIDocumentComponent.BindCommand") || !s_Scene)
+                return;
+            s_Scene->GetGameUI().BindCommand(UUID(entityID), std::string(commandName),
+                [callbackId](const std::string& param)
+                {
+                    if (s_ManagedUICallback)
+                        s_ManagedUICallback(callbackId,
+                                            reinterpret_cast<const uint8_t*>(param.data()),
+                                            static_cast<int32_t>(param.size()));
+                });
+        }
+
+        void UIOnClick(uint64_t entityID, Coral::String elementName, uint64_t callbackId)
+        {
+            if (!OnMainThread("UIDocumentComponent.OnClick") || !s_Scene)
+                return;
+            s_Scene->GetGameUI().OnClick(UUID(entityID), std::string(elementName),
+                [callbackId]()
+                {
+                    if (s_ManagedUICallback)
+                        s_ManagedUICallback(callbackId, nullptr, 0);
+                });
+        }
+
+        Coral::Bool32 UISetText(uint64_t entityID, Coral::String elementName, Coral::String text)
+        {
+            if (!OnMainThread("UIDocumentComponent.SetText") || !s_Scene)
+                return false;
+            return s_Scene->GetGameUI().SetElementText(UUID(entityID), std::string(elementName), std::string(text));
+        }
+
+        Coral::Bool32 UISetElementVisible(uint64_t entityID, Coral::String elementName, Coral::Bool32 visible)
+        {
+            if (!OnMainThread("UIDocumentComponent.SetElementVisible") || !s_Scene)
+                return false;
+            return s_Scene->GetGameUI().SetElementVisible(UUID(entityID), std::string(elementName), static_cast<bool>(visible));
+        }
+
+        Coral::Bool32 UISetOpacity(uint64_t entityID, Coral::String elementName, float opacity)
+        {
+            if (!OnMainThread("UIDocumentComponent.SetOpacity") || !s_Scene)
+                return false;
+            return s_Scene->GetGameUI().SetElementOpacity(UUID(entityID), std::string(elementName), opacity);
+        }
+
+        Coral::Bool32 UISetProgress(uint64_t entityID, Coral::String elementName, float value)
+        {
+            if (!OnMainThread("UIDocumentComponent.SetProgress") || !s_Scene)
+                return false;
+            return s_Scene->GetGameUI().SetElementProgress(UUID(entityID), std::string(elementName), value);
+        }
+
+        Coral::Bool32 UIPlayStoryboard(uint64_t entityID, Coral::String storyboardName, Coral::Bool32 restart)
+        {
+            if (!OnMainThread("UIDocumentComponent.PlayStoryboard") || !s_Scene)
+                return false;
+            return s_Scene->GetGameUI().PlayStoryboard(UUID(entityID), std::string(storyboardName), static_cast<bool>(restart));
+        }
+
+        Coral::Bool32 UIStopStoryboard(uint64_t entityID, Coral::String storyboardName)
+        {
+            if (!OnMainThread("UIDocumentComponent.StopStoryboard") || !s_Scene)
+                return false;
+            return s_Scene->GetGameUI().StopStoryboard(UUID(entityID), std::string(storyboardName));
+        }
+
+        uint64_t UIFindPrimaryScreen()
+        {
+            if (!s_Scene)
+                return 0;
+            return static_cast<uint64_t>(s_Scene->GetGameUI().FindPrimaryScreenEntity(*s_Scene));
         }
 
         // The Animator's graph parameters (Nox.AnimatorComponent.SetFloat/SetBool/...). Written into the
@@ -1445,6 +1612,7 @@ namespace Nox
 
     void DotNetBackend::Shutdown()
     {
+        s_ManagedUICallback = nullptr;
         WaitForJobs(2000);
         ClearModule();
         m_Host.Shutdown();
@@ -1951,6 +2119,27 @@ namespace Nox
         assembly.AddInternalCall("Nox.InternalCalls", "Network_GetDormancy", reinterpret_cast<void*>(&NetworkGetDormancy));
         assembly.AddInternalCall("Nox.InternalCalls", "Network_SetDormancy", reinterpret_cast<void*>(&NetworkSetDormancy));
         assembly.AddInternalCall("Nox.InternalCalls", "Network_FlushDormancy", reinterpret_cast<void*>(&NetworkFlushDormancy));
+        s_ManagedUICallback = nullptr;
+        assembly.AddInternalCall("Nox.InternalCalls", "UI_SetCallbackDispatcher", reinterpret_cast<void*>(&UISetCallbackDispatcher));
+        assembly.AddInternalCall("Nox.InternalCalls", "UI_GetVisible", reinterpret_cast<void*>(&UIGetVisible));
+        assembly.AddInternalCall("Nox.InternalCalls", "UI_SetVisible", reinterpret_cast<void*>(&UISetVisible));
+        assembly.AddInternalCall("Nox.InternalCalls", "UI_GetSortOrder", reinterpret_cast<void*>(&UIGetSortOrder));
+        assembly.AddInternalCall("Nox.InternalCalls", "UI_SetSortOrder", reinterpret_cast<void*>(&UISetSortOrder));
+        assembly.AddInternalCall("Nox.InternalCalls", "UI_GetInteractable", reinterpret_cast<void*>(&UIGetInteractable));
+        assembly.AddInternalCall("Nox.InternalCalls", "UI_SetInteractable", reinterpret_cast<void*>(&UISetInteractable));
+        assembly.AddInternalCall("Nox.InternalCalls", "UI_LoadDocument", reinterpret_cast<void*>(&UILoadDocument));
+        assembly.AddInternalCall("Nox.InternalCalls", "UI_UnloadDocument", reinterpret_cast<void*>(&UIUnloadDocument));
+        assembly.AddInternalCall("Nox.InternalCalls", "UI_SetBinding", reinterpret_cast<void*>(&UISetBinding));
+        assembly.AddInternalCall("Nox.InternalCalls", "UI_GetBinding", reinterpret_cast<void*>(&UIGetBinding));
+        assembly.AddInternalCall("Nox.InternalCalls", "UI_BindCommand", reinterpret_cast<void*>(&UIBindCommand));
+        assembly.AddInternalCall("Nox.InternalCalls", "UI_OnClick", reinterpret_cast<void*>(&UIOnClick));
+        assembly.AddInternalCall("Nox.InternalCalls", "UI_SetText", reinterpret_cast<void*>(&UISetText));
+        assembly.AddInternalCall("Nox.InternalCalls", "UI_SetElementVisible", reinterpret_cast<void*>(&UISetElementVisible));
+        assembly.AddInternalCall("Nox.InternalCalls", "UI_SetOpacity", reinterpret_cast<void*>(&UISetOpacity));
+        assembly.AddInternalCall("Nox.InternalCalls", "UI_SetProgress", reinterpret_cast<void*>(&UISetProgress));
+        assembly.AddInternalCall("Nox.InternalCalls", "UI_PlayStoryboard", reinterpret_cast<void*>(&UIPlayStoryboard));
+        assembly.AddInternalCall("Nox.InternalCalls", "UI_StopStoryboard", reinterpret_cast<void*>(&UIStopStoryboard));
+        assembly.AddInternalCall("Nox.InternalCalls", "UI_FindPrimaryScreen", reinterpret_cast<void*>(&UIFindPrimaryScreen));
         assembly.UploadInternalCalls();
     }
 

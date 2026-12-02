@@ -1,4 +1,5 @@
 #include "Scene.h"
+#include "NoxCore/UI/GameUIManager.h"
 
 #include <atomic>
 #include "ModelInstance.h"
@@ -34,6 +35,7 @@
 #include "NoxCore/Physics/Physics2D.h"
 #include "NoxCore/Physics/Physics3DScene.h"
 #include "NoxCore/Profiling/Profiler.h"
+#include "NoxCore/Reflection/ComponentReflection.h"
 #include "NoxCore/Core/Log.h"
 #include "NoxCore/Core/WorldUnits.h"
 #include "NoxCore/Project/Project.h"
@@ -664,6 +666,8 @@ namespace Nox
 
         for (auto entity : m_Registry.view<SpriteRendererComponent>())
             outHandles.insert(m_Registry.get<SpriteRendererComponent>(entity).Texture);
+        for (auto entity : m_Registry.view<UIDocumentComponent>())
+            outHandles.insert(m_Registry.get<UIDocumentComponent>(entity).Document);
 
         // World cells loaded and not (yet) activated: what they were loaded for stays (§5.13.3).
         for (const StreamedLevel& streamed : m_Levels)
@@ -1201,6 +1205,8 @@ namespace Nox
         m_TimelinesRunning = false;
         
         ScriptEngine::OnRuntimeStop();
+        if (m_GameUI)
+            m_GameUI->Clear(m_renderer);
         StopAudio();
         OnPhysics2DStop();
         OnPhysics3DStop();
@@ -1334,6 +1340,7 @@ namespace Nox
         {
             m_renderer->BeginScene(*mainCamera, cameraTransform);
             RunSubmitSystems();
+            GetGameUI().SyncAndUpdate(*this, m_renderer, m_renderer2D, static_cast<float>(ts), true, m_ViewportWidth, m_ViewportHeight);
             m_renderer->EndScene();
         }
     }
@@ -1354,6 +1361,7 @@ namespace Nox
 
         m_renderer->BeginScene(camera);
         RunSubmitSystems();
+        GetGameUI().SyncAndUpdate(*this, m_renderer, m_renderer2D, static_cast<float>(ts), true, m_ViewportWidth, m_ViewportHeight);
         m_renderer->EndScene();
     }
 
@@ -1371,6 +1379,7 @@ namespace Nox
 
         m_renderer->BeginScene(camera);
         RunSubmitSystems();
+        GetGameUI().SyncAndUpdate(*this, m_renderer, m_renderer2D, static_cast<float>(ts), false, m_ViewportWidth, m_ViewportHeight);
         m_renderer->EndScene();
     }
 
@@ -3947,6 +3956,23 @@ namespace Nox
                 found->Value = value;
                 break;
             }
+            case TimelineProperty::ComponentProperty:
+            {
+                const TypeDesc* type = nullptr;
+                const FieldDesc* field = nullptr;
+                if (TimelineEvaluation::ResolveComponentProperty(track.Parameter, type, field) && type->EntityOps.Get)
+                {
+                    if (void* comp = type->EntityOps.Get(target))
+                    {
+                        TimelineEvaluation::WriteComponentProperty(*field, comp, value);
+                        if (type->OnPostEditInstance)
+                            type->OnPostEditInstance(comp);
+                        if (type->EntityOps.OnPostEdit)
+                            type->EntityOps.OnPostEdit(*this, target);
+                    }
+                }
+                break;
+            }
             default:
                 break;
             }
@@ -4685,7 +4711,7 @@ namespace Nox
         using DuplicatableComponents = ComponentGroup<
             MeshComponent, MaterialComponent, MetadataComponent, ModelInstanceComponent, PrefabInstanceComponent, DirectionalLightComponent,
             PointLightComponent, SpotLightComponent, RectLightComponent, DiscLightComponent, ReflectionProbeComponent, IrradianceVolumeComponent, EnvironmentLightComponent, AnimatorComponent, TimelinePlayerComponent,
-            AudioSourceComponent, ImpactSoundComponent, AudioListenerComponent, AudioVolumeComponent, AcousticProbeVolumeComponent, PostProcessVolumeComponent, FolderComponent, ParticleEmitterComponent, TrailRendererComponent, BeamRendererComponent, DecalComponent, DistortionComponent, VolumeComponent, LocalFogVolumeComponent, VoxelWorldComponent, VfxComponent, SpriteRendererComponent, CircleRendererComponent, CameraComponent,
+            AudioSourceComponent, ImpactSoundComponent, AudioListenerComponent, AudioVolumeComponent, AcousticProbeVolumeComponent, PostProcessVolumeComponent, FolderComponent, ParticleEmitterComponent, TrailRendererComponent, BeamRendererComponent, DecalComponent, DistortionComponent, VolumeComponent, LocalFogVolumeComponent, VoxelWorldComponent, VfxComponent, UIDocumentComponent, SpriteRendererComponent, CircleRendererComponent, CameraComponent,
             ScriptComponent, RigidBody2DComponent, BoxCollider2DComponent,
             CircleCollider2DComponent, RigidBody3DComponent, BoxCollider3DComponent, SphereCollider3DComponent, CapsuleCollider3DComponent,
             CylinderCollider3DComponent, PlaneCollider3DComponent, MeshCollider3DComponent, PhysicsJoint3DComponent, CollisionFilter3DComponent,
@@ -5343,6 +5369,18 @@ namespace Nox
     template <>
     void Scene::OnComponentAdded<VfxComponent>(Entity entity, VfxComponent& component)
     {
+    }
+
+    template <>
+    void Scene::OnComponentAdded<UIDocumentComponent>(Entity entity, UIDocumentComponent& component)
+    {
+    }
+
+    GameUIManager& Scene::GetGameUI()
+    {
+        if (!m_GameUI)
+            m_GameUI = std::make_unique<GameUIManager>();
+        return *m_GameUI;
     }
 
     template <>

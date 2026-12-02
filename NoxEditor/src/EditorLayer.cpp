@@ -8,6 +8,7 @@
 #include "Panels/AnimationClipEditor.h"
 #include "Panels/TimelineEditor.h"
 #include "Panels/VfxEditor.h"
+#include "Panels/UIStudioEditor.h"
 #include "Panels/MaterialEditor.h"
 #include "Panels/MaterialEdits.h"
 
@@ -70,6 +71,7 @@
 #include <NoxUI/Core/UIBuilder.h>
 #include <NoxUI/Core/UIContext.h>
 #include "NoxCore/UI/Core/UILayer.h"
+#include "NoxCore/UI/GameUIManager.h"
 #include <NoxUI/Core/UIViewportManager.h>
 #include <NoxUI/Layout/UIDockSpace.h>
 #include <NoxUI/Layout/UITabPanel.h>
@@ -1799,6 +1801,7 @@ namespace Nox
             return;
         }
 
+        m_AssetEditors.SetActiveWorkspaceTab(0);
         m_SceneState = SceneState::Play;
         StartPlayScene(Scene::NetMode::Standalone);
         RefreshToolBar();
@@ -3298,6 +3301,101 @@ namespace Nox
         m_Renderer->EndScene();
     }
 
+    void EditorLayer::RefreshDocumentTabs()
+    {
+        if (!m_DocumentTabsBox || !m_WorkspaceHost)
+            return;
+
+        UILayer* uiLayer = Application::Get().GetUILayer();
+        const Ref<NoxUI::UIDockSpace> sceneDock = uiLayer ? uiLayer->GetDockSpaceRef() : nullptr;
+
+        const AssetHandle activeTab = m_AssetEditors.GetActiveWorkspaceTab();
+        const auto tabs = m_AssetEditors.GetWorkspaceTabs();
+
+        const std::string sceneLabel = (m_PrefabMode.Active ? ("Prefab: " + m_PrefabMode.Name)
+                                      : (m_EditorScenePath.empty() ? std::string("Untitled") : m_EditorScenePath.stem().string()))
+                                     + (m_SceneDirty ? " *" : "");
+        m_LastSceneTabLabel = sceneLabel;
+
+        // 1. Rebuild sleek Unreal-style top-level Document Tabs
+        m_DocumentTabsBox->ClearChildren();
+
+        auto makeTabChip = [&](const std::string& label, bool active, std::function<void()> onSelect, std::function<void()> onClose)
+        {
+            auto chip = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Horizontal, 4.0f);
+            chip->WidthMode = NoxUI::UISizeMode::Auto;
+            chip->HeightMode = NoxUI::UISizeMode::Fixed;
+            chip->FixedSize = { 0.0f, 24.0f };
+            chip->VAlign = NoxUI::UIAlignment::Center;
+            chip->Padding = NoxUI::UIThickness::Symmetric(8.0f, 0.0f);
+            chip->DrawBackground = true;
+            chip->InlineStyle.CornerRadius = NoxUI::UICornerRadius::All(5.0f);
+            chip->InlineStyle.FillColor = active
+                ? NoxUI::UIColor{ 0.165f, 0.235f, 0.345f, 1.0f }
+                : NoxUI::UIColor{ 0.115f, 0.130f, 0.165f, 0.90f };
+            chip->InlineStyle.BorderThickness = 1.0f;
+            chip->InlineStyle.BorderColor = active
+                ? NoxUI::UIColor{ 0.255f, 0.560f, 0.960f, 0.95f }
+                : NoxUI::UIColor{ 0.220f, 0.250f, 0.310f, 0.55f };
+
+            auto selectBtn = NoxUI::MakeUI<NoxUI::UIButton>(label, std::move(onSelect));
+            selectBtn->DrawBackground = false;
+            selectBtn->HeightMode = NoxUI::UISizeMode::Fill;
+            selectBtn->Padding = NoxUI::UIThickness::Symmetric(2.0f, 0.0f);
+            selectBtn->InlineStyle.BorderThickness = 0.0f;
+            selectBtn->InlineStyle.TextColor = active
+                ? NoxUI::UIColor{ 0.95f, 0.97f, 1.00f, 1.0f }
+                : NoxUI::UIColor{ 0.72f, 0.76f, 0.84f, 1.0f };
+            selectBtn->VAlign = NoxUI::UIAlignment::Center;
+            chip->AddChild(selectBtn);
+
+            if (onClose)
+            {
+                auto closeBtn = NoxUI::MakeUI<NoxUI::UIButton>("x", std::move(onClose));
+                closeBtn->DrawBackground = false;
+                closeBtn->WidthMode = NoxUI::UISizeMode::Fixed;
+                closeBtn->HeightMode = NoxUI::UISizeMode::Fixed;
+                closeBtn->FixedSize = { 16.0f, 16.0f };
+                closeBtn->Padding = NoxUI::UIThickness::All(0.0f);
+                closeBtn->InlineStyle.BorderThickness = 0.0f;
+                closeBtn->InlineStyle.TextColor = NoxUI::UIColor{ 0.65f, 0.70f, 0.78f, 0.95f };
+                closeBtn->Tooltip = "Close tab";
+                closeBtn->VAlign = NoxUI::UIAlignment::Center;
+                chip->AddChild(closeBtn);
+            }
+
+            m_DocumentTabsBox->AddChild(chip);
+        };
+
+        makeTabChip("Scene: " + sceneLabel, activeTab == 0,
+            [this]() { m_AssetEditors.SetActiveWorkspaceTab(0); },
+            nullptr);
+
+        for (const auto& tab : tabs)
+        {
+            const AssetHandle h = tab.Handle;
+            const std::string tabLabel = tab.Name + (tab.Dirty ? " *" : "");
+            makeTabChip(tabLabel, activeTab == h,
+                [this, h]() { m_AssetEditors.SetActiveWorkspaceTab(h); },
+                [this, h]() { m_AssetEditors.RequestCloseWorkspaceTab(h); });
+        }
+
+        // 2. Sync full-workspace host: swap entire 3D Scene DockSpace vs active Document Tab root
+        m_WorkspaceHost->ClearChildren();
+        if (sceneDock)
+        {
+            sceneDock->Visible = (activeTab == 0);
+            m_WorkspaceHost->AddChild(sceneDock);
+        }
+        for (const auto& tab : tabs)
+        {
+            if (!tab.Root)
+                continue;
+            tab.Root->Visible = (activeTab == tab.Handle);
+            m_WorkspaceHost->AddChild(tab.Root);
+        }
+    }
+
     void EditorLayer::RefreshToolBar()
     {
         const bool isPlay = m_SceneState == SceneState::Play;
@@ -3732,6 +3830,13 @@ namespace Nox
             m_InspectorPanel.Update();
         }
         m_AssetEditors.Update();
+        {
+            const std::string sceneLabel = (m_PrefabMode.Active ? ("Prefab: " + m_PrefabMode.Name)
+                                          : (m_EditorScenePath.empty() ? std::string("Untitled") : m_EditorScenePath.stem().string()))
+                                         + (m_SceneDirty ? " *" : "");
+            if (sceneLabel != m_LastSceneTabLabel)
+                RefreshDocumentTabs();
+        }
         UpdateToolWindows();
 
         std::vector<int32_t> selectedIDs;
@@ -3843,6 +3948,101 @@ namespace Nox
                                 : static_cast<const NoxUI::UIElement*>(m_ViewportImage.get()));
         if (!scrollEl)
             return;
+
+        // Play-in-Viewport: forward pointer, scroll, keyboard & text events (plus 3D camera ray for World-Space UI)
+        // directly to the active scene's isolated GameUIManager.
+        if (m_SceneState == SceneState::Play && m_ActiveScene && m_ViewportImage)
+        {
+            const NoxUI::UIRect& vpBounds = m_ViewportImage->GetBounds();
+            const float vpW = std::max(1.0f, vpBounds.Width());
+            const float vpH = std::max(1.0f, vpBounds.Height());
+            const nri::Extent2D outSize = m_Renderer ? m_Renderer->getOutputSize() : nri::Extent2D{ static_cast<uint32_t>(vpW), static_cast<uint32_t>(vpH) };
+            const float scaleX = static_cast<float>(std::max(1u, outSize.width)) / vpW;
+            const float scaleY = static_cast<float>(std::max(1u, outSize.height)) / vpH;
+
+            auto computePlayRay = [this, outSize](float px, float py, glm::dvec3& outOrigin, glm::vec3& outDir) -> bool
+            {
+                Entity camEnt = m_ActiveScene->GetPrimaryCameraEntity();
+                if (!camEnt || !camEnt.HasComponent<CameraComponent>() || !camEnt.HasComponent<WorldTransformComponent>())
+                    return false;
+                if (outSize.width == 0 || outSize.height == 0)
+                    return false;
+                const float ndcX = (px / static_cast<float>(outSize.width)) * 2.0f - 1.0f;
+                const float ndcY = 1.0f - (py / static_cast<float>(outSize.height)) * 2.0f;
+                const glm::dmat4 camWorld = camEnt.GetComponent<WorldTransformComponent>().WorldMatrix;
+                outOrigin = glm::dvec3(camWorld[3]);
+                const glm::mat4 invProj = glm::inverse(camEnt.GetComponent<CameraComponent>().Camera.GetProjection());
+                glm::vec4 viewPos = invProj * glm::vec4(ndcX, ndcY, 1.0f, 1.0f);
+                if (std::abs(viewPos.w) > 1e-6f)
+                    viewPos /= viewPos.w;
+                outDir = glm::normalize(glm::mat3(glm::dmat3(camWorld)) * glm::normalize(glm::vec3(viewPos)));
+                return true;
+            };
+
+            glm::vec2 mousePos = Input::GetMousePosition();
+            if (UILayer* uiLayer = Application::Get().GetUILayer())
+                mousePos = uiLayer->GetContext().GetLastMousePos();
+
+            GameUIManager& gameUI = m_ActiveScene->GetGameUI();
+            const bool insideVp = vpBounds.Contains({ mousePos.x, mousePos.y });
+            const float localX = (mousePos.x - vpBounds.Min.x) * scaleX;
+            const float localY = (mousePos.y - vpBounds.Min.y) * scaleY;
+
+            if (event.GetEventType() == EventType::MouseMoved && insideVp)
+            {
+                glm::dvec3 ro{}; glm::vec3 rd{};
+                const bool hasRay = computePlayRay(localX, localY, ro, rd);
+                gameUI.DispatchPointerMove(localX, localY, hasRay ? &ro : nullptr, hasRay ? &rd : nullptr);
+            }
+            else if (event.GetEventType() == EventType::MouseButtonPressed && insideVp)
+            {
+                const auto& btn = static_cast<const MouseButtonPressedEvent&>(event);
+                glm::dvec3 ro{}; glm::vec3 rd{};
+                const bool hasRay = computePlayRay(localX, localY, ro, rd);
+                if (gameUI.DispatchPointerDown(localX, localY, btn.GetMouseButton(), hasRay ? &ro : nullptr, hasRay ? &rd : nullptr))
+                {
+                    event.Handled = true;
+                    return;
+                }
+            }
+            else if (event.GetEventType() == EventType::MouseButtonReleased && insideVp)
+            {
+                const auto& btn = static_cast<const MouseButtonReleasedEvent&>(event);
+                glm::dvec3 ro{}; glm::vec3 rd{};
+                const bool hasRay = computePlayRay(localX, localY, ro, rd);
+                gameUI.DispatchPointerUp(localX, localY, btn.GetMouseButton(), hasRay ? &ro : nullptr, hasRay ? &rd : nullptr);
+            }
+            else if (event.GetEventType() == EventType::MouseScrolled && insideVp)
+            {
+                const auto& scr = static_cast<const MouseScrolledEvent&>(event);
+                glm::dvec3 ro{}; glm::vec3 rd{};
+                const bool hasRay = computePlayRay(localX, localY, ro, rd);
+                if (gameUI.DispatchScroll(localX, localY, static_cast<float>(scr.GetXOffset()), static_cast<float>(scr.GetYOffset()),
+                                          hasRay ? &ro : nullptr, hasRay ? &rd : nullptr))
+                {
+                    event.Handled = true;
+                    return;
+                }
+            }
+            else if (event.GetEventType() == EventType::TextInput && gameUI.WantsCaptureKeyboard())
+            {
+                const auto& txt = static_cast<const TextInputEvent&>(event);
+                if (gameUI.DispatchTextInput(txt.GetText()))
+                {
+                    event.Handled = true;
+                    return;
+                }
+            }
+            else if (event.GetEventType() == EventType::KeyPressed && gameUI.WantsCaptureKeyboard())
+            {
+                const auto& kp = static_cast<const KeyPressedEvent&>(event);
+                if (gameUI.DispatchKeyDown(static_cast<NoxUI::UIKey>(kp.GetKeyCode()), kp.GetModifiers(), kp.IsRepeat()))
+                {
+                    event.Handled = true;
+                    return;
+                }
+            }
+        }
 
         if (event.GetEventType() == EventType::MouseScrolled && m_SceneState == SceneState::Edit)
         {
@@ -4050,10 +4250,16 @@ namespace Nox
             m_ViewportSlotRoots[index] = root;
         }
 
-        // Play / Simulate / Pause / Step: icon buttons with the toolbar's textures.
+        // Play / Simulate / Pause / Step: compact 24x24 icon buttons for the sleek 32px top document bar.
         const auto makeToolbarIconBtn = [](const Ref<Texture2D>& icon, const std::string& tip, std::function<void()> onClick)
         {
-            return NoxUI::UIIconButton::FromTexture(icon ? icon->GetDescriptorIndexSlot() : ~0u, tip, std::move(onClick));
+            auto btn = NoxUI::UIIconButton::FromTexture(icon ? icon->GetDescriptorIndexSlot() : ~0u, tip, std::move(onClick));
+            btn->WidthMode = NoxUI::UISizeMode::Fixed;
+            btn->HeightMode = NoxUI::UISizeMode::Fixed;
+            btn->FixedSize = { 24.0f, 24.0f };
+            btn->Padding = NoxUI::UIThickness::All(3.0f);
+            btn->VAlign = NoxUI::UIAlignment::Center;
+            return btn;
         };
 
         m_PlayBtnWrap = makeToolbarIconBtn(m_IconPlay, "Play / Stop (Esc)", [this]()
@@ -4089,36 +4295,50 @@ namespace Nox
             EditorIconKind::Cogwheel,
             "Play Settings (Multiplayer: Net Mode, Players, Emulation)",
             [this]() { ShowPlaySettingsOverlay(m_PlaySettingsCogBtn.get()); });
-        m_PlaySettingsCogBtn->FixedSize = { 30.0f, 30.0f };
-        m_PlaySettingsCogBtn->IconScale = 1.35f;
+        m_PlaySettingsCogBtn->FixedSize = { 24.0f, 24.0f };
+        m_PlaySettingsCogBtn->IconScale = 1.15f;
         m_PlaySettingsCogBtn->VAlign = NoxUI::UIAlignment::Center;
 
-        m_PlayNetStatusLabel = NoxUI::Label("").VAlign(NoxUI::UIAlignment::Center).Margin(6.0f, 0.0f);
+        m_PlayNetStatusLabel = NoxUI::Label("").VAlign(NoxUI::UIAlignment::Center).Margin(4.0f, 0.0f);
         m_PlayNetStatusLabel->UseColorOverride = true;
         m_PlayNetStatusLabel->ColorOverride = NoxUI::ThemeColor("PlayNetStatus", { 0.72f, 0.78f, 0.86f, 1.0f });
         m_PlayNetStatusLabel->Visible = false;
 
-        auto tbLeftSpacer = NoxUI::MakeUI<NoxUI::UIElement>();
-        tbLeftSpacer->WidthMode = NoxUI::UISizeMode::Fill;
-        tbLeftSpacer->HeightMode = NoxUI::UISizeMode::Fill;
-        auto tbRightSpacer = NoxUI::MakeUI<NoxUI::UIElement>();
-        tbRightSpacer->WidthMode = NoxUI::UISizeMode::Fill;
-        tbRightSpacer->HeightMode = NoxUI::UISizeMode::Fill;
-
-        m_ToolBar = NoxUI::HStack(4.0f, {
-            tbLeftSpacer,
+        m_ToolBar = NoxUI::HStack(3.0f, {
             BuildPrefabBar(),
             m_PlayBtnWrap,
             m_SimulateBtnWrap,
             m_PauseBtnWrap,
             m_StepBtnWrap,
             m_PlaySettingsCogBtn,
-            m_PlayNetStatusLabel,
-            tbRightSpacer
-        }).Padding(6.0f, 2.0f).Style("Surface").Background(true).Get();
-        m_ToolBar->WidthMode = NoxUI::UISizeMode::Fill;
+            m_PlayNetStatusLabel
+        }).Padding(4.0f, 0.0f).Get();
+        m_ToolBar->WidthMode = NoxUI::UISizeMode::Auto;
         m_ToolBar->HeightMode = NoxUI::UISizeMode::Fill;
+        m_ToolBar->VAlign = NoxUI::UIAlignment::Center;
+        m_ToolBar->Visible = m_ShowToolBar;
         RefreshToolBar();
+
+        // Unreal-style top-level Document Tab strip + compact 32px integrated Play/Pause bar.
+        m_DocumentTabsBox = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Horizontal, 3.0f);
+        m_DocumentTabsBox->WidthMode = NoxUI::UISizeMode::Auto;
+        m_DocumentTabsBox->HeightMode = NoxUI::UISizeMode::Fill;
+        m_DocumentTabsBox->VAlign = NoxUI::UIAlignment::Center;
+
+        auto docSpacer = NoxUI::MakeUI<NoxUI::UIElement>();
+        docSpacer->WidthMode = NoxUI::UISizeMode::Fill;
+        docSpacer->HeightMode = NoxUI::UISizeMode::Fill;
+
+        m_DocumentBar = NoxUI::HStack(6.0f, {
+            m_DocumentTabsBox,
+            docSpacer,
+            m_ToolBar
+        }).Padding(6.0f, 3.0f).Style("TopBar").Background(true).Get();
+        m_DocumentBar->WidthMode = NoxUI::UISizeMode::Fill;
+        m_DocumentBar->HeightMode = NoxUI::UISizeMode::Fixed;
+        m_DocumentBar->FixedSize = { 0.0f, 32.0f };
+        m_DocumentBar->InlineStyle.BorderThickness = 1.0f;
+        m_DocumentBar->InlineStyle.BorderToken = "$Border";
 
         // Inner dock space inside "Viewports" holds Viewport 1..4 (matching ImGui NoxViewportDockSpace),
         // so Toolbar / Scene Hierarchy can dock across the full width/height of all 4 viewports cleanly.
@@ -4180,18 +4400,6 @@ namespace Nox
             );
         }
 
-        if (m_ShowToolBar)
-        {
-            uiLayer->AddPanel(
-                "Toolbar",
-                m_ToolBar,
-                NoxUI::UIDockDropZone::Top,
-                "Viewports",
-                0.038f,
-                NoxUI::UIDockNodeFlags::NoTabBar | NoxUI::UIDockNodeFlags::NoDockingOver
-            );
-        }
-
         // The Content Browser and the Output Log: in the drawer (opened from the status bar), or docked under the viewports when
         // the saved layout has them there ("Dock in Layout").
         auto dockButton = [this](DrawerPage page)
@@ -4227,8 +4435,15 @@ namespace Nox
                               besideBrowser ? "Content Browser" : "Viewports", 0.30f);
         }
 
-        // The dock space with the drawer sliding up over it (UI::UIDrawerHost); dragging its top edge keeps the height for the session.
-        m_CenterArea = Ref<NoxUI::UIDrawerHost>(new NoxUI::UIDrawerHost(uiLayer->GetDockSpaceRef()));
+        // Full-workspace tab host inside UIDrawerHost: child 0 is the 3D Scene UIDockSpace,
+        // and any open Unreal-style document tabs (e.g. UI Studio .nui screens) swap in cleanly here
+        // while keeping the Content Drawer & Output Log accessible over every tab.
+        m_WorkspaceHost = NoxUI::MakeUI<NoxUI::UIOverlayBox>();
+        m_WorkspaceHost->WidthMode = NoxUI::UISizeMode::Fill;
+        m_WorkspaceHost->HeightMode = NoxUI::UISizeMode::Fill;
+        m_WorkspaceHost->AddChild(uiLayer->GetDockSpaceRef());
+
+        m_CenterArea = Ref<NoxUI::UIDrawerHost>(new NoxUI::UIDrawerHost(m_WorkspaceHost));
         m_CenterArea->HeightFraction = m_DrawerFraction;
         m_CenterArea->OnResized = [this](float fraction) { m_DrawerFraction = fraction; };
         m_DrawerPage = DrawerPage::None;
@@ -4268,7 +4483,11 @@ namespace Nox
             if (shouldLoad)
             {
                 if (const auto& dock = uiLayer->GetDockSpaceRef(); dock && std::filesystem::exists(LayoutDirectory() / kLayoutFile))
+                {
                     dock->LoadLayout(LayoutDirectory() / kLayoutFile);
+                    // Upgrade older saved layouts that still had the legacy proportional Toolbar panel docked above Viewports.
+                    dock->RemovePanel("Toolbar");
+                }
                 if (m_ViewportDockSpace && std::filesystem::exists(LayoutDirectory() / kViewportDockLayoutFile))
                     m_ViewportDockSpace->LoadLayout(LayoutDirectory() / kViewportDockLayoutFile);
             }
@@ -4448,17 +4667,11 @@ namespace Nox
                         }
                     }
                 }, false, true, m_ShowInspector},
-                {"Toolbar", "", [this, uiLayer]()
+                {"Toolbar", "", [this]()
                 {
                     m_ShowToolBar = !m_ShowToolBar;
-                    if (const auto& dock = uiLayer->GetDockSpaceRef())
-                    {
-                        if (m_ShowToolBar)
-                            dock->AddPanel("Toolbar", m_ToolBar, NoxUI::UIDockDropZone::Top, "Viewports", 0.038f,
-                                           NoxUI::UIDockNodeFlags::NoTabBar | NoxUI::UIDockNodeFlags::NoDockingOver);
-                        else
-                            dock->RemovePanel("Toolbar");
-                    }
+                    if (m_ToolBar)
+                        m_ToolBar->Visible = m_ShowToolBar;
                 }, false, true, m_ShowToolBar},
                 {"Renderer Settings", "", [this, uiLayer]()
                 {
@@ -4561,6 +4774,7 @@ namespace Nox
         uiLayer->SetRoot(
             NoxUI::VStack(0.0f, {
                            menuBar,
+                           m_DocumentBar,
                            m_CenterArea,
                            m_StatusBar
                        })
@@ -4568,6 +4782,7 @@ namespace Nox
             .Style("Background")
             .Background(true)
         );
+        RefreshDocumentTabs();
         m_LayoutBuilt = true;
         if (const auto& dock = uiLayer->GetDockSpaceRef())
             m_SavedMainDockVersion = dock->GetLayoutVersion();
@@ -4596,9 +4811,13 @@ namespace Nox
             OpenPrefabMode(handle);
             return;
         }
-        // The editor registered for the type (RegisterAssetEditors); one window per asset.
+        // The editor registered for the type (RegisterAssetEditors); one tab or window per asset.
         if (m_AssetEditors.Open(handle) || !AssetManager::IsAssetHandleValid(handle))
+        {
+            if (m_AssetEditors.GetActiveWorkspaceTab() == handle && IsDrawerOpen())
+                CloseDrawer();
             return;
+        }
         if (!m_AssetEditors.HasEditorFor(type))
             Notify(NoxUI::UINotificationSeverity::Info, "No editor for " + AssetDisplayName(handle) + " yet",
                    "NoxEditor opens scenes, prefabs, materials, graphs, animation clips and timelines so far; the old NoxEditor has the other editors.");
@@ -4627,6 +4846,12 @@ namespace Nox
             vfxHooks.ActiveScene = [this]() { return m_ActiveScene; };
             return std::make_unique<VfxEditor>(handle, std::move(vfxHooks));
         });
+        registry.Register(AssetType::UIDocument, [this](AssetHandle handle) -> std::unique_ptr<AssetEditor>
+        {
+            UIStudioEditor::Hooks uiHooks;
+            uiHooks.ActiveScene = [this]() { return m_ActiveScene; };
+            return std::make_unique<UIStudioEditor>(handle, std::move(uiHooks));
+        });
 
         AssetEditorManager::Hooks hooks;
         hooks.Notify = [this](NoxUI::UINotification note) { Notify(note.Severity, std::move(note.Title), std::move(note.Message)); };
@@ -4635,6 +4860,7 @@ namespace Nox
             ShowSaveChangesDialog(text, std::move(save), std::move(dontSave));
         };
         hooks.OpenAsset = [this](AssetHandle handle) { OpenAsset(handle); };
+        hooks.OnWorkspaceTabsChanged = [this]() { RefreshDocumentTabs(); };
         m_AssetEditors.SetHooks(std::move(hooks));
 
         RendererSettingsPanel::Hooks rendererHooks;

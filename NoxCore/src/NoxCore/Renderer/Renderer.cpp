@@ -37,6 +37,14 @@
 #include "Passes/FrameGraphResources.h"
 
 #include <NoxUI/Backends/noxui_impl_noxrhi.h>
+#include <NoxUI/Rendering/UISvg.h>
+#include <NoxUI/Widgets/UILottie.h>
+#include <NoxUI/Widgets/UIVideo.h>
+#if NOX_HAS_NOXUI_FFMPEG
+#include <NoxUI/Backends/noxui_video_ffmpeg.h>
+#endif
+#include "NoxCore/Core/VirtualFileSystem.h"
+#include <stb_image.h>
 
 namespace Nox
 {
@@ -5549,7 +5557,9 @@ namespace Nox
             addTAAPass();
             addEntityDepthBlitPass();
             addPostProcessPass();
+            addWorldUIPasses();
             addOverlay2DPass();
+            addGameUIPass();
             addSelectionMaskPass();
             addOutlinePass();
             addExtraViewPasses();
@@ -7400,6 +7410,100 @@ namespace Nox
             info.shaderPath = (std::filesystem::path(basePath) / "shader_cache_noxui" / "noxui_primitives_builtin.slang").string();
         info.viewportManager = viewportManager;
         m_noxUIInitialized = NoxUI_ImplNoxRHI_Init(info);
+
+        if (m_noxUIInitialized)
+        {
+            // Resolve NoxUI media paths against active project Assets/ first, then engine assets/, then raw path.
+            auto resolveMediaPath = [](const std::filesystem::path& raw) -> std::filesystem::path
+            {
+                std::error_code ec;
+                if (raw.is_absolute() && VFS::Exists(raw))
+                    return raw;
+                if (Project::GetActive())
+                {
+                    const std::filesystem::path projCand = Project::GetActiveAssetDirectory() / raw;
+                    if (VFS::Exists(projCand))
+                        return projCand;
+                }
+                if (VFS::Exists(raw))
+                    return raw;
+                const std::filesystem::path engCand = std::filesystem::path("assets") / raw;
+                if (VFS::Exists(engCand))
+                    return engCand;
+                if (const char* basePath = SDL_GetBasePath())
+                {
+                    const std::filesystem::path exeCand = std::filesystem::path(basePath) / "assets" / raw;
+                    if (VFS::Exists(exeCand))
+                        return exeCand;
+                }
+                return raw;
+            };
+
+            struct CachedUITex { NoxUI::UITextureID id = NoxUI::kInvalidTextureID; uint32_t w = 0, h = 0; };
+            auto texCache = std::make_shared<std::unordered_map<std::string, CachedUITex>>();
+
+            NoxUI::UIImage::SetTextureLoader([resolveMediaPath, texCache](const std::string& path, NoxUI::UITextureID& outId, uint32_t& outW, uint32_t& outH) -> bool
+            {
+                if (path.empty())
+                    return false;
+                if (auto it = texCache->find(path); it != texCache->end() && it->second.id != NoxUI::kInvalidTextureID)
+                {
+                    outId = it->second.id;
+                    outW = it->second.w;
+                    outH = it->second.h;
+                    return true;
+                }
+
+                const std::filesystem::path resolved = resolveMediaPath(std::filesystem::path(path));
+                std::vector<char> bytes;
+                if (!VFS::ReadBytes(resolved, bytes) || bytes.empty())
+                    return false;
+
+                std::string ext = resolved.extension().string();
+                std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+
+                if (ext == ".svg")
+                {
+                    NoxUI::UISvgImage svg;
+                    if (!NoxUI::UISvg::RasterizeString(std::string_view(bytes.data(), bytes.size()), 512u, svg) || svg.PixelsRGBA8.empty())
+                        return false;
+                    outId = NoxUI::UIImage::UploadTextureRGBA8(svg.Width, svg.Height, svg.PixelsRGBA8.data(), true);
+                    outW = svg.Width;
+                    outH = svg.Height;
+                }
+                else
+                {
+                    int w = 0, h = 0, ch = 0;
+                    unsigned char* pixels = stbi_load_from_memory(reinterpret_cast<const stbi_uc*>(bytes.data()),
+                                                                  static_cast<int>(bytes.size()), &w, &h, &ch, 4);
+                    if (!pixels || w <= 0 || h <= 0)
+                    {
+                        if (pixels) stbi_image_free(pixels);
+                        return false;
+                    }
+                    outId = NoxUI::UIImage::UploadTextureRGBA8(static_cast<uint32_t>(w), static_cast<uint32_t>(h), pixels, true);
+                    outW = static_cast<uint32_t>(w);
+                    outH = static_cast<uint32_t>(h);
+                    stbi_image_free(pixels);
+                }
+
+                if (outId == NoxUI::kInvalidTextureID)
+                    return false;
+                (*texCache)[path] = CachedUITex{ outId, outW, outH };
+                return true;
+            });
+
+            NoxUI::UILottie::SetPathResolver(resolveMediaPath);
+            NoxUI::UILottie::SetBytesLoader([resolveMediaPath](const std::string& path, std::string& outBytes) -> bool
+            {
+                const std::filesystem::path resolved = resolveMediaPath(std::filesystem::path(path));
+                return VFS::ReadText(resolved, outBytes) && !outBytes.empty();
+            });
+            NoxUI::UIVideo::SetPathResolver(resolveMediaPath);
+#if NOX_HAS_NOXUI_FFMPEG
+            NoxUI_VideoFFmpeg_Init(1920u);
+#endif
+        }
     }
 
     void Renderer::ShutdownNoxUI()
@@ -7408,8 +7512,57 @@ namespace Nox
             return;
         if (m_device)
             m_device.waitIdle();
+#if NOX_HAS_NOXUI_FFMPEG
+        NoxUI_VideoFFmpeg_Shutdown();
+#endif
+        NoxUI::UIImage::SetTextureLoader({});
+        NoxUI::UILottie::SetPathResolver({});
+        NoxUI::UILottie::SetBytesLoader({});
+        NoxUI::UIVideo::SetPathResolver({});
         NoxUI_ImplNoxRHI_Shutdown();
         m_noxUIInitialized = false;
+    }
+
+    void Renderer::SubmitWorldUISurface(const NoxUI::UIDrawList* drawList, const Ref<Texture2D>& target, uint32_t viewportSlot)
+    {
+        if (!drawList || !target || viewportSlot == 0)
+            return;
+        m_worldUISurfaces.push_back(WorldUISurface{ drawList, target, viewportSlot });
+    }
+
+    void Renderer::ClearGameUISubmissions()
+    {
+        m_gameUIDrawList.Clear({ 0.0f, 0.0f });
+        m_worldUISurfaces.clear();
+    }
+
+    Ref<Texture2D> Renderer::CreateWorldUITexture(uint32_t width, uint32_t height)
+    {
+        if (!m_device || !m_resourceHeap)
+            return nullptr;
+        const uint32_t w = std::max(1u, width);
+        const uint32_t h = std::max(1u, height);
+        Ref<Texture2D> tex = CreateRef<Texture2D>(m_device.createTexture(nri::TextureDesc{
+            .width = w,
+            .height = h,
+            .mipLevels = 1,
+            .sampleCount = 1,
+            .usage = static_cast<NriTextureUsage>(NRI_TEXTURE_USAGE_COLOR_ATTACHMENT | NRI_TEXTURE_USAGE_SHADER_RESOURCE),
+            .format = NRI_FORMAT_SURFACE,
+            .directFormat = UINT32_MAX
+        }));
+        if (tex && tex->GetDescriptorIndexSlot() == ~0u)
+        {
+            m_resourceHeap.registerTexture(*tex);
+            uniformData.imageHeapIndexOffset = m_resourceHeap.getImageHeapIndexOffset();
+        }
+        return tex;
+    }
+
+    void Renderer::ReleaseGameUIViewportSlot(uint32_t viewportSlot)
+    {
+        if (m_noxUIInitialized && viewportSlot != 0)
+            NoxUI_ImplNoxRHI_ReleaseViewportSlot(viewportSlot);
     }
 
     bool Renderer::beginNRDFrame(glm::vec2 mvScale, uint32_t frameIdx, bool resetHistory)
