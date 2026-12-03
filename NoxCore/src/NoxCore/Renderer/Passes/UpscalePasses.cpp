@@ -277,7 +277,9 @@ namespace Nox
 
         // The camera's visible instances at display resolution with the non-jittered projection (EditorStableDepth.slang): what the
         // blit would give without the jitter. Depth-writing surfaces first, then transparent ones (entity IDs over them, depth tested,
-        // like the forward pass writes them).
+        // like the forward pass writes them). The voxel world first (VX3: Brick Boxes / Compute Rays draw it outside the draw list --
+        // without it picking, the outline and the 2D overlay's depth test missed it while the camera was jittered).
+        const VoxelPointLists voxels = m_voxelStablePipeline && m_voxelStableNearPipeline ? voxelCameraLists() : VoxelPointLists{};
         m_renderGraph.AddPass("Stable Entity/Depth", RGPassFlags::Raster,
             [&](RGBuilder& builder)
             {
@@ -288,12 +290,17 @@ namespace Nox
                 ReadIfValid(builder, resources.SkinnedVertices);
                 ReadViewDraws(builder, resources.CameraDraws);
                 ReadViewDraws(builder, resources.CameraDraws, true);
+                readVoxelPointLists(builder, voxels);
             },
-            [this, res = &resources](RGPassContext& context)
+            [this, res = &resources, voxels](RGPassContext& context)
             {
                 nri::CommandBuffer& cmd = context.Cmd();
                 // Right after DLSS (as the blit it replaces did): NGX may have bound its own descriptors.
                 cmd.bindDescriptorHeaps(&m_resourceHeap, &m_samplerHeap);
+                cmd.setColorBlendEnable(0, false);
+                cmd.setColorWriteMask(0, nri::ColorComponent::All);
+                drawVoxelPointBricks(context, voxels, bufferReadRef(m_uniformBuffers[frameIndex]), glm::vec3(uniformData.cameraWorldPos), 0.0f, 0.0f,
+                                     m_voxelStableNearPipeline, m_voxelStablePipeline, VoxelDrawJitterFree);
                 cmd.setDepthTestEnable(true);
                 cmd.setDepthCompareOp(NRI_COMPARE_GREATER_OR_EQUAL);
                 cmd.setColorBlendEnable(0, false);

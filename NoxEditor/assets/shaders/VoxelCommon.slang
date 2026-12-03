@@ -280,3 +280,58 @@ float3 voxel_from_render(GpuVoxelWorld world, float3 p)
 {
     return (p - world.originOffset) / world.voxelSize;
 }
+
+// The brick boxes' vertices (Voxel.slang brickMeshMain), shared with the fragment entries in other files (the forward lit voxels in
+// Material_TransparentLit_Mesh.slang).
+struct VoxelBrickVertex
+{
+    noperspective centroid float4 pos : SV_Position; // (centroid: DXIL wants it on SV_Position with SV_DepthLessEqual)
+    float3 renderPos : TEXCOORD0;                     // the box surface point, render space
+    nointerpolation uint entry : TEXCOORD1;           // slot << 9 | brick
+};
+
+// The first solid voxel of a surface brick along the ray from an eye (render space) through a point on the brick's box: its chunk slot,
+// chunk-local cell, the face it was entered through (-1: the eye inside it), its render-space position and normal. false: the ray
+// passes the brick.
+struct VoxelSurfaceHit
+{
+    uint slot;
+    int3 local;
+    int face;
+    float3 renderPos;
+    float3 normal;
+};
+
+bool voxel_hit_from_eye(GpuVoxelWorld world, uint surfaceEntry, float3 eyeRender, float3 throughRender, out VoxelSurfaceHit result)
+{
+    result = (VoxelSurfaceHit)0;
+    const float3 o = voxel_from_render(world, eyeRender);
+    const float3 d = (throughRender - eyeRender) / world.voxelSize;
+    const uint slot = surfaceEntry >> 9u;
+    const uint brick = surfaceEntry & 511u;
+    const uint entry = voxel_brick_entry(world, slot, brick);
+    if (entry == 0u)
+        return false;
+    const int3 base = voxel_surface_brick_base(world, surfaceEntry);
+    const float3 invD = voxel_inverse_direction(d);
+    const VoxelBoxSpan span = voxel_intersect_box(o, invD, float3(base), float3(base + 8));
+    if (span.enter > span.exit || span.exit < 0.0)
+        return false;
+    const VoxelHit hit = voxel_walk_brick(world, entry, base, o, d, invD, max(span.enter, 0.0), span.enter < 0.0 ? -1 : span.axis, span.exit);
+    if (!hit.found)
+        return false;
+    result.slot = slot;
+    result.local = voxel_brick_coords(brick) * 8 + hit.cell;
+    result.face = hit.face;
+    result.renderPos = voxel_to_render(world, o + d * hit.t);
+    result.normal = hit.face >= 0 ? voxel_face_normal(uint(hit.face)) : -normalize(d); // (the eye inside the voxel: facing it)
+    return true;
+}
+
+// A render-space point's depth in the view (reverse Z): with the jittered projection, or without it (jitterFree).
+float voxel_view_depth(UniformBufferObject ubo, float3 renderPos, bool jitterFree)
+{
+    const float4 clip = mul(mul(jitterFree ? ubo.nonJitteredProj : ubo.proj, ubo.view), float4(renderPos, 1.0));
+    return clip.w > 1e-6 ? clip.z / clip.w : 1.0;
+}
+

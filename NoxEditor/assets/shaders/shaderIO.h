@@ -1103,7 +1103,8 @@ struct PushConstantVoxelBricks
     // units), shadow 2 the view's texel per unit of depth (GpuShadowView::texelPerDepth).
     float shadowTexel;
     float shadowSlopeBias;
-    float padding0;
+    uint32_t jitterFree;         // 1: the view's projection without the camera jitter (nonJitteredProj: the editor's stable entity IDs / depth,
+                                 // the selection mask)
     float padding1;
     float padding2;
 };

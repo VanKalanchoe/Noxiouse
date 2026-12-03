@@ -1981,6 +1981,9 @@ namespace Nox
         nri::Pipeline m_voxelShadowNearPipeline; // a local light's bricks around it (all faces, exact depth)
         nri::Pipeline m_voxelCapturePipeline;     // the irradiance volume's probe faces (albedo, emission + normal, depth)
         nri::Pipeline m_voxelCaptureNearPipeline; // a probe's bricks around its centre (all faces, exact depth)
+        nri::Pipeline m_voxelStablePipeline;      // the editor's jitter-free entity IDs + depth (picking, outline, overlay depth)
+        nri::Pipeline m_voxelStableNearPipeline;
+        nri::Pipeline m_voxelMaskPipeline;        // the selection mask while the voxel world is selected
         // The surface bricks seen from points -- a local light's position, a probe's centre (VX3): per point, its culling (Voxel.slang
         // cullMain with useEye: the point's culling planes, no occlusion, the bricks around it in a near list) into its own lists, all
         // points in one pass (after one pass zeroing their counts), then drawn into the point's views by drawVoxelPointBricks.
@@ -2013,8 +2016,19 @@ namespace Nox
         // The point's near bricks (all faces, exact depth) then its early ones (faces towards it, conservative depth) into the bound view;
         // sets the state it relies on (cull mode none, depth writes on; depth bias is the caller's). shadowTexel / slopeBias: a shadow
         // view's slope bias (0 elsewhere).
+        enum VoxelDrawOptions : uint32_t
+        {
+            VoxelDrawJitterFree = 1u, // the view's projection without the camera jitter (PushConstantVoxelBricks::jitterFree)
+            VoxelDrawNoDepth = 2u,    // no depth test or write (a pass without a depth target: the selection mask)
+        };
         void drawVoxelPointBricks(RGPassContext& context, const VoxelPointLists& lists, uint64_t matrixReference, const glm::vec3& eye, float shadowTexel,
-                                  float slopeBias, const nri::Pipeline& nearPipeline, const nri::Pipeline& pipeline);
+                                  float slopeBias, const nri::Pipeline& nearPipeline, const nri::Pipeline& pipeline, uint32_t options = 0);
+        // The surface bricks the camera sees (its frustum, the bricks around it in a near list, no occlusion), culled once a frame on
+        // first use (the stable entity / depth pass, the selection mask); invalid lists when no voxel world is drawn.
+        VoxelPointLists voxelCameraLists();
+        uint64_t m_voxelCameraListsFrame = ~0ull;
+        VoxelPointLists m_voxelCameraLists;
+        std::array<nri::Buffer, MAX_FRAMES_IN_FLIGHT> m_voxelCameraCullViews;
         // The voxel shadow self-check (Passes/ShadowMapPasses.cpp): per shadowed light its culling counts (early / near bricks) and how many
         // sampled texels of its first atlas tile hold a caster, read back every frame and logged when they change from frame to frame,
         // next to the counts the CPU expects from the same world and light. Steady numbers mean the GPU drew the same shadow every frame.
