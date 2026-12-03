@@ -390,6 +390,26 @@ void brickShadowNearFragMain(VoxelBrickVertex input, uniform PushConstantVoxelBr
     depthOut = saturate(depth);
 }
 
+// The self-check (Renderer::addLocalShadowPasses, logged by readLocalShadowVoxelCheck): of samples x samples texels spread over a local
+// light's first atlas tile, how many hold a caster (depth > 0 -- the atlas is cleared to 0, reverse Z) and the sum of their depth bits.
+// The same light and voxels give the same numbers every frame; numbers that change from frame to frame show casters going missing.
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void shadowCoverageMain(uint3 id : SV_DispatchThreadID, uniform PushConstantVoxelCoverage pushConstant)
+{
+    if (id.x >= pushConstant.samples || id.y >= pushConstant.samples)
+        return;
+    const UniformBufferObject ubo = loadUbo(pushConstant.matrixReference);
+    Texture2D<float> atlas = Texture2D<float>.Handle(uint2(ubo.imageHeapIndexOffset + pushConstant.atlasTextureIndex, 0));
+    const uint2 texel = uint2(pushConstant.rectX, pushConstant.rectY) + (id.xy * pushConstant.rectSize + pushConstant.rectSize / 2u) / pushConstant.samples;
+    const float depth = atlas.Load(int3(int2(texel), 0));
+    if (depth <= 0.0)
+        return;
+    const RWBufferRef<uint> result = RWBufferRef<uint>(pushConstant.resultReference);
+    AtomicAdd(result, pushConstant.light * 4u, 1u);
+    AtomicAdd(result, pushConstant.light * 4u + 1u, asuint(depth) >> 8u);
+}
+
 // ---------------------------------------------------------------------------------------------------------------------------------
 // (b) Compute rays
 // ---------------------------------------------------------------------------------------------------------------------------------

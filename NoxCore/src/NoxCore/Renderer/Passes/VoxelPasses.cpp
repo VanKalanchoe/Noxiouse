@@ -71,6 +71,7 @@ namespace Nox
         m_voxelCullPipeline = compute("cullMain");
         m_voxelCullLatePipeline = compute("cullLateMain");
         m_voxelArgsPipeline = compute("argsMain");
+        m_voxelCoveragePipeline = compute("shadowCoverageMain");
         m_voxelRaysPipeline = compute("raysMain");
         m_voxelBrickPipeline = graphics("brickTaskMain", "brickMeshMain", "brickFragMain");
         m_voxelBrickNearPipeline = graphics("brickTaskMain", "brickMeshMain", "brickNearFragMain");
@@ -105,6 +106,10 @@ namespace Nox
         }
         m_voxels = VoxelGpuState{};
         m_voxelCounts = {};
+        m_voxelHeader = {};
+        m_localVoxelCheck = {};
+        for (LocalVoxelCheckSlot& slot : m_localVoxelCheckSlots)
+            slot.Pending = false;
     }
 
     void Renderer::updateVoxelWorld(uint32_t currentImage)
@@ -122,6 +127,7 @@ namespace Nox
         if (!m_voxelPipelinesCreated)
             createVoxelPipelines(false);
         readVoxelCounts(currentImage);
+        readLocalShadowVoxelCheck(currentImage);
 
         const Gpu::PackedWorld& packed = submission.World->Packed();
         const uint32_t chunkCount = static_cast<uint32_t>(packed.Chunks.size());
@@ -237,6 +243,7 @@ namespace Nox
         header.entityID = submission.EntityID;
         header.materialCount = static_cast<uint32_t>(std::max<size_t>(submission.World->Materials().size(), 1));
         memcpy(m_voxelHeaderMapped[currentImage], &header, sizeof(header));
+        m_voxelHeader = header;
         uniformData.voxelWorldReference = bufferReadRef(m_voxelHeaderBuffers[currentImage]);
         m_voxels.ResidentSurface = header.surfaceCount;
         // (Chunk Meshes: the scene draws the world as meshes -- VoxelChunkMeshes.h -- no voxel pass; the buffers stay for a switch back)

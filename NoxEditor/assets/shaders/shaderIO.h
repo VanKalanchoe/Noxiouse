@@ -1071,6 +1071,22 @@ struct PushConstantVoxelCull
     uint32_t useEye;
 };
 
+// The voxel shadow self-check (Voxel.slang shadowCoverageMain; Renderer::addLocalShadowPasses): how many sampled texels of a local light's
+// first atlas tile hold a caster and the sum of their depth bits -- read back with the light's culling counts and logged when they change.
+struct PushConstantVoxelCoverage
+{
+    uint64_t matrixReference;    // UniformBufferObject (imageHeapIndexOffset)
+    uint64_t resultReference;    // uint4 per light slot: texels with a caster, the sum of their depth bits >> 8
+    uint32_t atlasTextureIndex;
+    uint32_t light;              // the light slot (which uint4)
+    uint32_t rectX;              // the tile's first texel
+    uint32_t rectY;
+    uint32_t rectSize;           // texels per side
+    uint32_t samples;            // sampled texels per side
+    uint32_t padding0;
+    uint32_t padding1;
+};
+
 struct PushConstantVoxelBricks
 {
     uint64_t matrixReference;    // UniformBufferObject

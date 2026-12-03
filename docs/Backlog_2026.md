@@ -372,7 +372,13 @@ Built items many of which the user has not tested yet (marked "untested"); the p
   hand in voxel_brick_shadow_depth (Slope Bias x texel x tan, at most 4 texels) -- kept, but video 2 showed no change. Real cause: the
   voxel counts buffer was declared IndirectRead only while the task / mesh shaders read it too (voxel_list_count), so on random frames
   they read a stale count of 0 and the light's voxels were missing from the atlas. Fixed: every brick draw (camera, sun, local) also
-  declares a shader read of the counts. Not yet re-run by the user.
+  declares a shader read of the counts. User's run 2026-12-03: still flickers (DX12 too); parts vanish at some camera positions.
+  Video frames: voxel casters near the light missing from the map on some frames. Open; a self-check now logs per light the GPU's
+  early / near counts, the CPU's expected counts and the atlas tile's caster coverage ("Voxel shadow check" in Nox.log).
+- 2026-12-03: **Low preset crashes on DX12** (CommandList Close E_INVALIDARG; debug layer: ResourceBarrier invalid flags 0x80 for a
+  compute command list). Not voxel code (the crash came before the world was built). Low turns on RT shadows -> NRD Shadows on the
+  async compute queue; NoxRHI's D3D12 fixup list for a compute chunk transitions from a state with PIXEL_SHADER_RESOURCE. Fix belongs in
+  NoxRHI (D3D12 barriers / resolveDeferredBarriers); not done -- this session cannot push to NoxRHI. Workaround: Vulkan or another preset.
 
 - 2026-11-26 (user-tested 2026-11-27): **VX0 MagicaVoxel `.vox` models** (`Voxel_Plan_2026-11.md` §4): the Content Browser imports
   `.vox` with the **Import Voxel Model** window (Voxel Size, Pivot, Merge Faces, Combine Models) into static meshes with exact palette
