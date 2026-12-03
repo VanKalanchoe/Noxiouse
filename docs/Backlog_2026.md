@@ -422,6 +422,10 @@ Built items many of which the user has not tested yet (marked "untested"); the p
   capacity and a triple-buffered table upload, sky light on a worker thread, VoxelCollision::Update incremental and exact,
   Scene::ApplyVoxelBrush, C# Nox.VoxelWorld, script API 24, VoxelDigTest.cs); NoxToolsTest "voxel brushes", "voxel world editing",
   "voxel collision after edits". Not yet run in the editor (C# not compiled offline: no .NET SDK in the build container).
+  User-tested 2026-12-03: digging works. Asked: (1) a dig removes a whole 40 cm blob -- intended (the hand tool, DigRadius);
+  (2) it digs at the view's centre, not under the cursor -- C# has no cursor position or screen-to-ray API yet: add
+  Input.MousePosition (game-view pixels; the editor maps the UI mouse minus the viewport's top-left, NoxRuntime the window) and
+  CameraComponent.ScreenPointToRay, then VoxelDigTest aims at the cursor (deferred by the user until the phases are done).
 
 - 2026-11-26 (user-tested 2026-11-27): **VX0 MagicaVoxel `.vox` models** (`Voxel_Plan_2026-11.md` §4): the Content Browser imports
   `.vox` with the **Import Voxel Model** window (Voxel Size, Pivot, Merge Faces, Combine Models) into static meshes with exact palette
