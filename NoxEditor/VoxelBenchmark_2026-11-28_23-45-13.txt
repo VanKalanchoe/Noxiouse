@@ -1,0 +1,34 @@
+Voxel visibility benchmark 2026-11-28 23:45:13
+Vulkan | build Release | output 1759x1259 | render 1173x839 | VSync off | voxel size 100.00 world units
+Camera -432.8 267.0 485.4 (world units) | 192 of 192 chunks | 66839 brick boxes | 38.6 MB
+GPU ms averaged over 120 frames per candidate; the GPU frame compares all three (chunk meshes are drawn by the mesh passes, not voxel passes)
+
+Brick Boxes: GPU frame 4.087 ms (0.332 ms in the voxel passes)
+  Visibility                     0.004 avg   0.003 min   0.005 max
+  Hi-Z Build                     0.035 avg   0.033 min   0.035 max
+  G-Buffer                       0.146 avg   0.144 min   0.148 max
+  Voxel Cull Clear               0.002 avg   0.001 min   0.003 max
+  Voxel Brick Culling            0.012 avg   0.011 min   0.012 max
+  Voxel Bricks                   0.302 avg   0.291 min   0.317 max
+  Voxel Brick Culling Late       0.009 avg   0.008 min   0.010 max
+  Voxel Counts Readback          0.002 avg   0.002 min   0.003 max
+  Voxel Bricks Late              0.005 avg   0.003 min   0.011 max
+
+Compute Rays: GPU frame 4.120 ms (0.368 ms in the voxel passes)
+  Visibility                     0.004 avg   0.003 min   0.004 max
+  Hi-Z Build                     0.036 avg   0.035 min   0.037 max
+  G-Buffer                       0.146 avg   0.144 min   0.148 max
+  Voxel Rays                     0.316 avg   0.314 min   0.318 max
+  Voxel Ray Composite            0.052 avg   0.049 min   0.058 max
+
+Chunk Meshes: GPU frame 13.612 ms (drawn in the mesh passes: 1256 parts, 4949656 triangles)
+  Visibility                     0.202 avg   0.194 min   0.473 max
+  Hi-Z Build                     0.096 avg   0.029 min   0.303 max
+  Instance Culling               0.174 avg   0.124 min   0.421 max
+  Instance Culling Late          0.008 avg   0.008 min   0.009 max
+  Visibility Late                0.005 avg   0.004 min   0.005 max
+  G-Buffer                       0.391 avg   0.388 min   0.395 max
+
+Brick Boxes   GPU frame   4.087 ms  <- fastest here
+Compute Rays  GPU frame   4.120 ms
+Chunk Meshes  GPU frame  13.612 ms

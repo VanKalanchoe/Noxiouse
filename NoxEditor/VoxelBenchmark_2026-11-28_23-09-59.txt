@@ -1,0 +1,22 @@
+Voxel visibility benchmark 2026-11-28 23:09:59
+D3D12 | build Release | output 1759x1259 | render 1173x839 | VSync off
+Camera -377.6 271.6 588.9 (world units) | 304 of 304 chunks | 32889 brick boxes | 19.4 MB
+GPU ms averaged over 120 frames per candidate
+
+Brick Boxes: 0.646 ms in the voxel passes | GPU frame 5.546 ms
+  Hi-Z Build                     0.081 avg   0.080 min   0.082 max
+  G-Buffer                       0.226 avg   0.223 min   0.241 max
+  Voxel Cull Clear               0.006 avg   0.005 min   0.007 max
+  Voxel Brick Culling            0.019 avg   0.017 min   0.022 max
+  Voxel Bricks                   0.598 avg   0.547 min   0.692 max
+  Voxel Brick Culling Late       0.016 avg   0.015 min   0.017 max
+  Voxel Counts Readback          0.004 avg   0.003 min   0.005 max
+  Voxel Bricks Late              0.004 avg   0.003 min   0.005 max
+
+Compute Rays: 0.524 ms in the voxel passes | GPU frame 5.418 ms
+  Hi-Z Build                     0.085 avg   0.082 min   0.087 max
+  G-Buffer                       0.228 avg   0.223 min   0.233 max
+  Voxel Rays                     0.495 avg   0.492 min   0.500 max
+  Voxel Ray Composite            0.029 avg   0.027 min   0.031 max
+
+Faster here: Compute Rays (1.23x)

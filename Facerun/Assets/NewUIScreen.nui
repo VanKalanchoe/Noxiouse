@@ -1,0 +1,12 @@
+<Overlay Name="ScreenRoot" Width="Fill" Height="Fill">
+  <VStack Name="HudPanel" Width="320" Padding="18" Margin="28" HAlign="Start" VAlign="Start" BorderColor="#3A5070AA" BorderThickness="1" Spacing="10">
+    <Label Name="TitleLabel" FontSize="20" Text="{Binding PlayerName}" />
+    <ProgressBar Name="HealthBar" Height="12">
+      <Label HAlign="Center" VAlign="Center" FontSize="15.3" HitTest="None" Text="0%" />
+    </ProgressBar>
+    <Button Name="ActionButton" Command="OnInteract" Height="34" Text="Interact">
+      <Label HAlign="Center" VAlign="Center" FontSize="18" Text="Interact" />
+    </Button>
+  </VStack>
+  <Label DrawBackground="true" Width="232" Height="161" Margin="444, 261, 0, 0" Bg="$Danger" TextColor="#1BFF00" Text="Test" />
+</Overlay>

@@ -60,3 +60,10 @@ project's start scene. Timings are only compared in Release builds.
 Command-line switches start with `--` and can go anywhere on the line, before or after the project file: `--vk` / `--vulkan`
 (the default) or `--dx12` / `--d3d12` (Windows) pick the graphics API (the last one given wins), `--windowed` keeps the runtime in
 a window. The first argument that is not a switch is the project file; with none, the editor shows its project picker.
+
+## Third-Party Notices
+
+Portions of this software are copyright © 2026 The FreeType Project (https://www.freetype.org). All rights reserved.  
+This software contains source code provided by NVIDIA Corporation.
+
+See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for the complete list of third-party libraries, SDK licenses (including NVIDIA RTX SDKs, Steam Audio / Intel IPP, and optional LGPL FFmpeg), and distribution requirements.
