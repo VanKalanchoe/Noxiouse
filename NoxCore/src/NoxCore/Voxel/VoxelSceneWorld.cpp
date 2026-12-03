@@ -201,18 +201,63 @@ namespace Nox::Voxel
         m_EditsSinceRepack = 0;
     }
 
-    VoxelSceneWorld::EditResult VoxelSceneWorld::Apply(const VoxelBrush& brush)
+    bool VoxelSceneWorld::InRegion(const glm::ivec3& chunk) const
+    {
+        const int32_t radius = std::clamp(m_Desc.RegionRadius, 1, 32);
+        return chunk.x >= -radius && chunk.x < radius && chunk.z >= -radius && chunk.z < radius;
+    }
+
+    VoxelSceneWorld::EditResult VoxelSceneWorld::Apply(const VoxelBrush& brush, const std::function<bool(const glm::ivec3& chunk)>& only)
     {
         const auto start = std::chrono::steady_clock::now();
         EditResult result;
         // Inside the region's columns only (outside them nothing was generated: no half-chunks of terrain appear beyond its edge).
-        const int32_t radius = std::clamp(m_Desc.RegionRadius, 1, 32);
-        result.Brush = ApplyBrush(*m_World, brush, [radius](const glm::ivec3& chunk)
-        {
-            return chunk.x >= -radius && chunk.x < radius && chunk.z >= -radius && chunk.z < radius;
-        });
+        result.Brush = ApplyBrush(*m_World, brush, [this](const glm::ivec3& chunk) { return InRegion(chunk); }, only);
         if (result.Brush.ChangedVoxels == 0 && result.Brush.LoadedChunks.empty())
             return result;
+        CommitEdit(result, brush.MinVoxel(), brush.MaxVoxel());
+        result.Milliseconds = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+        return result;
+    }
+
+    VoxelSceneWorld::EditResult VoxelSceneWorld::ReplaceChunks(std::vector<std::pair<glm::ivec3, std::unique_ptr<VoxelChunk>>> chunks, glm::ivec3& lo,
+                                                               glm::ivec3& hi)
+    {
+        const auto start = std::chrono::steady_clock::now();
+        EditResult result;
+        lo = glm::ivec3(std::numeric_limits<int32_t>::max());
+        hi = glm::ivec3(std::numeric_limits<int32_t>::min());
+        for (auto& [position, data] : chunks)
+        {
+            if (!InRegion(position) || position.y < m_World->MinChunkY() || position.y > m_World->MaxChunkY())
+                continue;
+            const bool existed = m_World->Find(position) != nullptr;
+            if (!data)
+            {
+                // What the generator makes there (the sender never loaded it).
+                if (existed)
+                    m_World->Unload(position);
+                if (!m_World->Load(position))
+                    continue;
+            }
+            else if (!m_World->Insert(position, std::move(data)))
+                continue; // (outside the vertical limits)
+            (existed ? result.Brush.ChangedChunks : result.Brush.LoadedChunks).push_back(position);
+            lo = glm::min(lo, position * ChunkSize);
+            hi = glm::max(hi, position * ChunkSize + glm::ivec3(ChunkSize - 1));
+        }
+        if (result.Brush.ChangedChunks.empty() && result.Brush.LoadedChunks.empty())
+        {
+            lo = hi = glm::ivec3(0);
+            return result;
+        }
+        CommitEdit(result, lo, hi);
+        result.Milliseconds = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+        return result;
+    }
+
+    void VoxelSceneWorld::CommitEdit(EditResult& result, const glm::ivec3& lo, const glm::ivec3& hi)
+    {
         for (const std::vector<glm::ivec3>* list : { &result.Brush.ChangedChunks, &result.Brush.LoadedChunks })
             for (const glm::ivec3& chunk : *list)
                 m_EditedChunks.insert(ChunkKey(chunk));
@@ -227,7 +272,6 @@ namespace Nox::Voxel
                 keys.insert(ChunkKey(chunk));
         };
         static constexpr glm::ivec3 faces[6] = { { 1, 0, 0 }, { -1, 0, 0 }, { 0, 1, 0 }, { 0, -1, 0 }, { 0, 0, 1 }, { 0, 0, -1 } };
-        const glm::ivec3 lo = brush.MinVoxel(), hi = brush.MaxVoxel();
         for (const glm::ivec3& chunk : result.Brush.ChangedChunks)
         {
             add(chunk);
@@ -361,8 +405,6 @@ namespace Nox::Voxel
         }
         ++m_EditRevision;
         UpdateSkyLight();
-        result.Milliseconds = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
-        return result;
     }
 
     bool VoxelSceneWorld::UpdateSkyLight()

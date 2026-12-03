@@ -9,11 +9,13 @@
 #include "NoxCore/Voxel/VoxelGpuData.h"
 #include "NoxCore/Voxel/VoxelGenerator.h"
 #include "NoxCore/Voxel/VoxelMaterialTable.h"
+#include "NoxCore/Voxel/VoxelNetSync.h"
 #include "NoxCore/Voxel/VoxelSceneWorld.h"
 #include "NoxCore/Voxel/VoxelStamp.h"
 #include "NoxCore/Voxel/VoxelWorld.h"
 
 #include <chrono>
+#include <deque>
 #include <map>
 #include <set>
 #include <tuple>
@@ -1540,4 +1542,298 @@ static void TestVoxelSavedEdits()
           "edits on another seed applied with a warning {}",
           log->Edits.size(), edited->EditedChunks().size(), bytes.size(), text.size(), binary, textual, refused, differingReplay,
           compacted->Chunks.size(), compacted->Encode().size(), differingSnapshots, warns);
+}
+
+namespace VoxelNetTest
+{
+    using namespace Nox::Voxel;
+
+    // A machine: its copy of the scene's world (cloned from the one every machine built: the same seed and saved edits).
+    struct Host : IVoxelNetHost
+    {
+        std::shared_ptr<VoxelSceneWorld> Base;
+        std::shared_ptr<VoxelSceneWorld> World;
+        bool Ready = true;
+        std::map<uint32_t, std::vector<glm::dvec3>> Positions; // server: each client's entities (world units)
+        uint64_t Edited = 0;
+        VoxelSceneWorld* EditableVoxelWorld() override
+        {
+            if (!Ready)
+                return nullptr;
+            if (!World)
+                World = Base->CloneForEditing();
+            return World.get();
+        }
+        void VoxelWorldEdited(const VoxelSceneWorld::EditResult&, const glm::ivec3&, const glm::ivec3&) override { ++Edited; }
+        void ClientPositions(uint32_t client, std::vector<glm::dvec3>& out) override { out = Positions[client]; }
+        double UnitsPerMeter() const override { return 100.0; }
+        void Report(Level, const std::string&) override {}
+    };
+
+    // Reliable, ordered links with a latency in ticks (what NoxNet's reliable lane gives).
+    struct Message
+    {
+        int DeliverAt = 0;
+        std::vector<uint8_t> Bytes;
+    };
+}
+
+static void TestVoxelNetEdits()
+{
+    using namespace VoxelWorldTest;
+    using namespace VoxelNetTest;
+    SECTION("voxel network edits (VX5)");
+
+    Nox::Voxel::VoxelSceneWorldDesc desc;
+    desc.RegionRadius = 2;
+    auto base = std::make_shared<Nox::Voxel::VoxelSceneWorld>(desc);
+    while (!base->IsReady())
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    const double unitsPerVoxel = desc.VoxelSize * 100.0;
+    const MaterialId stone = base->MaterialTable().Find("Stone");
+
+    constexpr int Latency = 3; // ticks each way
+    int tick = 0;
+    Host serverHost;
+    serverHost.Base = base;
+    std::map<uint32_t, Host> clientHosts;
+    std::map<uint32_t, std::deque<Message>> toServer, toClient;
+    std::map<uint32_t, std::unique_ptr<VoxelNetSync>> clients;
+    VoxelNetSync server(VoxelNetSync::Role::Server, serverHost, [&](uint32_t to, std::span<const uint8_t> message)
+    {
+        toClient[to].push_back({ tick + Latency, std::vector<uint8_t>(message.begin(), message.end()) });
+    });
+    uint64_t malformed = 0;
+    auto addClient = [&](uint32_t id, bool ready)
+    {
+        Host& host = clientHosts[id];
+        host.Base = base;
+        host.Ready = ready;
+        clients[id] = std::make_unique<VoxelNetSync>(VoxelNetSync::Role::Client, host, [&, id](uint32_t, std::span<const uint8_t> message)
+        {
+            toServer[id].push_back({ tick + Latency, std::vector<uint8_t>(message.begin(), message.end()) });
+        });
+        clients[id]->SetLocalClient(id);
+    };
+    auto step = [&]()
+    {
+        ++tick;
+        for (auto& [id, queue] : toServer)
+            while (!queue.empty() && queue.front().DeliverAt <= tick)
+            {
+                Message message = std::move(queue.front());
+                queue.pop_front();
+                NoxNet::NetReader reader(message.Bytes);
+                const uint8_t type = reader.ReadU8();
+                malformed += !server.OnMessage(id, type, reader);
+            }
+        for (auto& [id, queue] : toClient)
+            while (!queue.empty() && queue.front().DeliverAt <= tick)
+            {
+                Message message = std::move(queue.front());
+                queue.pop_front();
+                NoxNet::NetReader reader(message.Bytes);
+                const uint8_t type = reader.ReadU8();
+                malformed += !clients[id]->OnMessage(0, type, reader);
+            }
+        server.Update();
+        for (auto& [id, client] : clients)
+            client->Update();
+    };
+    auto settle = [&]()
+    {
+        for (int i = 0; i < 200; ++i)
+        {
+            step();
+            bool quiet = true;
+            for (auto& [id, queue] : toServer)
+                quiet = quiet && queue.empty();
+            for (auto& [id, queue] : toClient)
+                quiet = quiet && queue.empty();
+            if (quiet)
+                return;
+        }
+    };
+    // Chunks of the client that differ from the server's (or that only one of them has).
+    auto differences = [&](uint32_t id)
+    {
+        size_t differ = 0;
+        const VoxelWorld& s = *serverHost.EditableVoxelWorld()->World();
+        const VoxelWorld& c = *clientHosts[id].EditableVoxelWorld()->World();
+        s.ForEachChunk([&](const glm::ivec3& chunk, const VoxelChunk& data)
+        {
+            const VoxelChunk* other = c.Find(chunk);
+            differ += !other || other->Hash() != data.Hash();
+        });
+        c.ForEachChunk([&](const glm::ivec3& chunk, const VoxelChunk&) { differ += s.Find(chunk) == nullptr; });
+        return differ;
+    };
+    auto surfaceAt = [](const VoxelWorld& world, int x, int z)
+    {
+        for (int y = 400; y > -400; --y)
+            if (world.GetVoxel({ x, y, z }) != Air)
+                return y;
+        return 0;
+    };
+    // A brush near a column's surface (voxels), in the brush's fixed point.
+    std::mt19937 random(7);
+    auto dig = [&](int x, int z, double radius)
+    {
+        const int y = surfaceAt(*base->World(), x, z);
+        return VoxelBrush::Sphere(glm::dvec3(x, y, z), radius, BrushOperation::Subtract, Air, 1.0, random());
+    };
+    auto build = [&](int x, int z)
+    {
+        const int y = surfaceAt(*base->World(), x, z);
+        return VoxelBrush::Box(glm::dvec3(x, y + 4, z), glm::dvec3(3.0), BrushOperation::Add, stone);
+    };
+    auto positionAt = [&](int x, int z) { return glm::dvec3(x, surfaceAt(*base->World(), x, z) + 18, z) * unitsPerVoxel; };
+
+    // 1. Client 1 joins; the server edits on its own (a script: no limits).
+    addClient(1, true);
+    server.OnClientJoined(1);
+    serverHost.Positions[1] = { positionAt(20, 20) };
+    settle();
+    const bool firstSynchronized = clients[1]->IsSynchronized();
+    for (int i = 0; i < 10; ++i)
+        server.Apply(dig(-40 + i * 9, -30, 6.0), "");
+    settle();
+    const size_t afterServerEdits = differences(1);
+
+    // 2. Both clients dig and build where they stand, overlapping, while the server edits too; client 2 joins half-way.
+    addClient(2, true);
+    serverHost.Positions[2] = { positionAt(28, 24) };
+    const auto start = std::chrono::steady_clock::now();
+    uint64_t predictedRefused = 0;
+    for (int i = 0; i < 30; ++i)
+    {
+        std::string refused;
+        const int jx = static_cast<int>(random() % 30) - 15, jz = static_cast<int>(random() % 30) - 15;
+        clients[1]->Apply(i % 5 == 4 ? build(20 + jx, 20 + jz) : dig(20 + jx, 20 + jz, 4.0), i % 5 == 4 ? "Stone" : "", &refused);
+        predictedRefused += !refused.empty();
+        if (i == 12)
+            server.OnClientJoined(2);
+        if (i > 15)
+        {
+            refused.clear();
+            clients[2]->Apply(i % 3 == 0 ? build(26 + jz, 22 + jx) : dig(26 + jz, 22 + jx, 4.0), i % 3 == 0 ? "Stone" : "", &refused);
+            predictedRefused += !refused.empty();
+        }
+        if (i % 7 == 0)
+            server.Apply(dig(22 + jx, 18 + jz, 5.0), "");
+        step();
+    }
+    settle();
+    const double concurrentMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+    const size_t differ1 = differences(1), differ2 = differences(2);
+    const size_t pendingLeft = clients[1]->PendingCount() + clients[2]->PendingCount();
+
+    // 3. Refused brushes: out of reach (put back from the server's chunks), too big (refused before sending), too fast (a burst).
+    VoxelNetLimits limits;
+    limits.EditsPerSecond = 5.0f;
+    server.SetLimits(limits);
+    clients[1]->SetLimits(limits);
+    const uint64_t rejectedBefore = server.GetStats().Rejected;
+    clients[1]->Apply(dig(-60, -60, 4.0), "");           // ~110 m from its entity
+    std::string tooBig;
+    const VoxelSceneWorld::EditResult big = clients[1]->Apply(dig(20, 20, 40.0), "", &tooBig); // 4 m
+    settle();
+    const uint64_t reachRejected = server.GetStats().Rejected - rejectedBefore;
+    for (int i = 0; i < 20; ++i)
+        clients[1]->Apply(dig(18 + i % 5, 21, 3.0), "");
+    settle();
+    const uint64_t burstRejected = server.GetStats().Rejected - rejectedBefore - reachRejected;
+    const size_t differAfterRejects = differences(1);
+
+    // 4. A client whose chunk differs (a bug, a lost update): found by the next server edit there and replaced.
+    Host& host2 = clientHosts[2];
+    host2.EditableVoxelWorld()->Apply(VoxelBrush::Box(glm::dvec3(30, surfaceAt(*base->World(), 30, 30), 30), glm::dvec3(5.0), BrushOperation::Paint,
+                                                      stone));
+    const size_t corrupted = differences(2);
+    server.Apply(dig(31, 31, 3.0), "");
+    settle();
+    const size_t differAfterRepair = differences(2);
+    const uint64_t mismatches2 = clients[2]->GetStats().HashMismatches;
+
+    // 5. A late joiner whose generated terrain differs in one place (another compiler or CPU), its world still being built when the
+    // server's messages arrive.
+    addClient(3, false);
+    serverHost.Positions[3] = { positionAt(0, 0) };
+    clientHosts[3].Base = base->CloneForEditing();
+    clientHosts[3].Base->Apply(VoxelBrush::Sphere(glm::dvec3(-20, surfaceAt(*base->World(), -20, 10) - 20, 10), 8.0, BrushOperation::Subtract));
+    server.OnClientJoined(3);
+    for (int i = 0; i < 10; ++i)
+        step(); // (messages wait: its world is not ready)
+    const bool waited = !clients[3]->IsSynchronized();
+    clientHosts[3].Ready = true;
+    settle();
+    const bool joined3 = clients[3]->IsSynchronized();
+    const size_t differ3 = differences(3);
+    const uint64_t received3 = clients[3]->GetStats().ChunksReceived, mismatches3 = clients[3]->GetStats().HashMismatches;
+
+    // 6. Malformed messages are refused (the caller drops the connection).
+    const uint64_t malformedBefore = malformed;
+    {
+        const uint8_t truncated[] = { 7, 0, 0 }; // an edit request cut short
+        NoxNet::NetReader reader(truncated);
+        malformed += !server.OnMessage(1, static_cast<uint8_t>(VoxelNetMessage::EditRequest), reader);
+        const uint8_t oversized[] = { 0xff, 0x01 }; // a chunk request for 255 chunks
+        NoxNet::NetReader reader2(oversized);
+        malformed += !server.OnMessage(1, static_cast<uint8_t>(VoxelNetMessage::ChunkRequest), reader2);
+        const uint8_t garbage[] = { 1, 2, 3 };
+        NoxNet::NetReader reader3(garbage);
+        malformed += !clients[1]->OnMessage(0, static_cast<uint8_t>(VoxelNetMessage::Edit), reader3);
+    }
+    const uint64_t refusedMalformed = malformed - malformedBefore;
+
+    // Every client's packed (GPU) copy reads back its voxels, also in the chunks the server's copies replaced.
+    uint64_t packedWrong = 0;
+    for (auto& [id, host] : clientHosts)
+    {
+        namespace Gpu = Nox::Voxel::Gpu;
+        const Gpu::PackedWorld& gpu = host.EditableVoxelWorld()->Packed();
+        auto packedVoxel = [&gpu](const glm::ivec3& v) -> MaterialId
+        {
+            const glm::ivec3 g = ChunkOf(v) - gpu.GridMin;
+            if (glm::any(glm::lessThan(g, glm::ivec3(0))) || glm::any(glm::greaterThanEqual(g, gpu.GridSize)))
+                return Air;
+            const uint32_t slot = gpu.Grid[g.x + gpu.GridSize.x * (g.y + gpu.GridSize.y * static_cast<size_t>(g.z))];
+            if (slot == Gpu::NoChunk)
+                return Air;
+            const glm::ivec3 l = LocalOf(v);
+            const uint32_t entry = gpu.BrickTable[slot * Gpu::BricksPerChunk + BrickInChunk(l.x / 8, l.y / 8, l.z / 8)];
+            if (entry == Gpu::EntryEmpty)
+                return Air;
+            if ((entry & Gpu::EntryUniform) != 0u)
+                return static_cast<MaterialId>(entry & 0xffffu);
+            const uint32_t voxel = static_cast<uint32_t>(VoxelInBrick(l.x % 8, l.y % 8, l.z % 8));
+            const bool twoByte = (gpu.Chunks[slot].Flags & Gpu::ChunkTwoByteIndices) != 0u;
+            const uint32_t base = (entry & Gpu::EntryPayload) + Gpu::MaskWords;
+            const uint32_t index = twoByte ? (gpu.Pool[base + voxel / 2] >> ((voxel % 2) * 16)) & 0xffffu
+                                           : (gpu.Pool[base + voxel / 4] >> ((voxel % 4) * 8)) & 0xffu;
+            return static_cast<MaterialId>(gpu.Palettes[gpu.Chunks[slot].PaletteOffset + index]);
+        };
+        host.EditableVoxelWorld()->World()->ForEachChunk([&](const glm::ivec3& c, const VoxelChunk& chunk)
+        {
+            for (int32_t z = 0; z < ChunkSize; ++z)
+                for (int32_t y = 0; y < ChunkSize; ++y)
+                    for (int32_t x = 0; x < ChunkSize; ++x)
+                        packedWrong += packedVoxel(c * ChunkSize + glm::ivec3(x, y, z)) != chunk.Get(x, y, z);
+        });
+    }
+
+    const VoxelNetSync::Stats& stats = server.GetStats();
+    CHECK(packedWrong == 0 && firstSynchronized && afterServerEdits == 0 && differ1 == 0 && differ2 == 0 && pendingLeft == 0 && predictedRefused == 0 &&
+          reachRejected == 1 && !tooBig.empty() && big.Brush.ChangedVoxels == 0 && burstRejected >= 10 && burstRejected <= 19 &&
+          differAfterRejects == 0 && corrupted > 0 && differAfterRepair == 0 && mismatches2 > 0 && waited && joined3 && differ3 == 0 &&
+          mismatches3 > 0 && refusedMalformed == 3 && malformedBefore == 0,
+          "server + 3 clients, {}-tick latency: server edits reach client 1 ({} chunks differ); 30 concurrent overlapping digs and builds of "
+          "two clients and the server, client 2 joining half-way ({:.0f} ms): client 1 {} / client 2 {} chunks differ, {} pending left; "
+          "out of reach refused {} and put back, too big refused before sending ({}), a burst of 20 at 5 a second (at most 10 at once, "
+          "fewer after the 30 before): {} refused, then {} differ; a damaged chunk ({} differ) found by the next edit there ({} hash mismatches) and replaced: {} differ; a late joiner "
+          "with other terrain, its world built late (waited {}): synchronized {}, {} chunks received, {} mismatches, {} differ; malformed "
+          "refused {} of 3; the clients' packed copies read back ({} voxels wrong); server sent {} edits, {} chunks, {} KB",
+          Latency, afterServerEdits, concurrentMs, differ1, differ2, pendingLeft, reachRejected, tooBig, burstRejected, differAfterRejects,
+          corrupted, mismatches2, differAfterRepair, waited, joined3, received3, mismatches3, differ3, refusedMalformed, packedWrong, stats.Sequence,
+          stats.ChunksSent, stats.BytesSent / 1024);
 }

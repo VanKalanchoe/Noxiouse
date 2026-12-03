@@ -31,6 +31,7 @@
 #include "NoxCore/UI/GameUIManager.h"
 #include "NoxCore/Voxel/VoxelBrush.h"
 #include "NoxCore/Voxel/VoxelGpuData.h"
+#include "NoxCore/Voxel/VoxelNetSync.h"
 #include "NoxCore/Voxel/VoxelSceneWorld.h"
 
 #include <thread>
@@ -561,6 +562,18 @@ namespace Nox
             case Voxel::BrushShape::Box: brush = Voxel::VoxelBrush::Box(center, extent, op, id, noiseVoxels, seed); break;
             case Voxel::BrushShape::Cylinder: brush = Voxel::VoxelBrush::Cylinder(center, extent.x, extent.y, op, id, noiseVoxels, seed); break;
             default: brush = Voxel::VoxelBrush::Sphere(center, extent.x, op, id, noiseVoxels, seed); break;
+            }
+            // Multiplayer (VX5 part 3): through the voxel sync -- a client applies it at once and asks the server (which may refuse it
+            // and put the voxels back), the server applies it and sends it to every client.
+            if (Net::NetReplication* replication = Net::NetReplication::Get(); replication && replication->GetVoxelSync())
+            {
+                std::string refused;
+                const Voxel::VoxelSceneWorld::EditResult result =
+                    replication->GetVoxelSync()->Apply(brush, op == Voxel::BrushOperation::Subtract ? std::string() : std::string(material), &refused);
+                if (!refused.empty())
+                    NOX_CORE_WARN("[C#] VoxelWorld.Apply: {}", refused);
+                s_LastVoxelRemoved = result.Brush.Removed;
+                return result.Brush.ChangedVoxels;
             }
             const Scene::VoxelEditSummary summary = s_Scene->ApplyVoxelBrush(brush);
             s_LastVoxelRemoved = summary.Removed;

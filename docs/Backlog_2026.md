@@ -431,6 +431,12 @@ Built items many of which the user has not tested yet (marked "untested"); the p
   World card's Voxel Brush section, command V, Scene::ApplyEditorVoxelBrush with copy-on-first-edit and SetAppliedEdits; a two-world
   cache for undo / redo / reopening); NoxToolsTest "voxel saved edits". Not yet run in the editor. Limit: undo past the first edit
   after opening rebuilds the world (seconds).
+- 2026-12-03: **VX5 part 3, voxel edits in multiplayer** (Voxel/VoxelNetSync: client prediction, the server's checks -- reach, size,
+  rate; the Voxel World's Max Edit fields --, numbered edits with chunk hashes, refusals answered with the server's chunks, late joiners
+  get the edited chunks and every hash; VoxelSceneWorld::ReplaceChunks, ApplyBrush chunk filter; NetReplication message types 64-69,
+  early messages kept until the client's scene is set; Scene::EditableVoxelWorld / OnVoxelWorldEdited; C# VoxelWorld.Apply routed
+  through it; the content checksum covers the engine's message layers). NoxToolsTest "voxel network edits". Not yet run between
+  NoxEditor and NoxRuntime. Open: a server-side C# hook to check edits against game rules.
 
 - 2026-11-26 (user-tested 2026-11-27): **VX0 MagicaVoxel `.vox` models** (`Voxel_Plan_2026-11.md` §4): the Content Browser imports
   `.vox` with the **Import Voxel Model** window (Voxel Size, Pivot, Merge Faces, Combine Models) into static meshes with exact palette

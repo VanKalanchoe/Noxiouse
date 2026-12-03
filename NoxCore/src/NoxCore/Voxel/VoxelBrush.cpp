@@ -144,7 +144,8 @@ namespace Nox::Voxel
         }
     }
 
-    BrushResult ApplyBrush(VoxelWorld& world, const VoxelBrush& brush, const std::function<bool(const glm::ivec3& chunk)>& mayLoad)
+    BrushResult ApplyBrush(VoxelWorld& world, const VoxelBrush& brush, const std::function<bool(const glm::ivec3& chunk)>& mayLoad,
+                           const std::function<bool(const glm::ivec3& chunk)>& only)
     {
         BrushResult result;
         const glm::ivec3 lo = brush.MinVoxel(), hi = brush.MaxVoxel();
@@ -155,6 +156,8 @@ namespace Nox::Voxel
                 for (int32_t cx = chunkLo.x; cx <= chunkHi.x; ++cx)
                 {
                     const glm::ivec3 chunkPos(cx, cy, cz);
+                    if (only && !only(chunkPos))
+                        continue;
                     VoxelChunk* chunk = world.Find(chunkPos);
                     if (!chunk)
                     {

@@ -65,6 +65,8 @@ namespace Nox::Voxel
 
     // Applies the brush. Chunks it reaches that are not loaded are loaded (generated) first when `mayLoad` allows it (digging into the
     // ground below the loaded region must find rock there, not air); otherwise they are skipped. Subtract and Paint load only where a
-    // generator could put solid voxels; Add loads (an empty chunk without a generator) wherever it builds.
-    BrushResult ApplyBrush(VoxelWorld& world, const VoxelBrush& brush, const std::function<bool(const glm::ivec3& chunk)>& mayLoad = {});
+    // generator could put solid voxels; Add loads (an empty chunk without a generator) wherever it builds. `only`, when given, limits the
+    // brush to the chunks it accepts (loaded or not): a client re-applying its predicted brushes to chunks the server just sent.
+    BrushResult ApplyBrush(VoxelWorld& world, const VoxelBrush& brush, const std::function<bool(const glm::ivec3& chunk)>& mayLoad = {},
+                           const std::function<bool(const glm::ivec3& chunk)>& only = {});
 }

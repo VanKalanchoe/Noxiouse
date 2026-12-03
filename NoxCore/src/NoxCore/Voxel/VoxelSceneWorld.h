@@ -79,8 +79,16 @@ namespace Nox::Voxel
             bool Repacked = false;                  // everything repacked (a new generation)
             double Milliseconds = 0.0;
         };
-        // Applies a brush inside the region's columns (digging below the loaded chunks loads them: generated rock).
-        EditResult Apply(const VoxelBrush& brush);
+        // Applies a brush inside the region's columns (digging below the loaded chunks loads them: generated rock). `only`: limited to
+        // the chunks it accepts (ApplyBrush's).
+        EditResult Apply(const VoxelBrush& brush, const std::function<bool(const glm::ivec3& chunk)>& only = {});
+        // Chunks from elsewhere (the server's copies, VX5 part 3) replace these whole (a null one: generated again, what the sender has
+        // when it never loaded that chunk) -- outside the region's columns they are refused --
+        // and are repacked as an edit's are. Brush.ChangedChunks / LoadedChunks list them (replaced / new); `lo` / `hi` get the voxel
+        // box they cover (what the collision update takes).
+        EditResult ReplaceChunks(std::vector<std::pair<glm::ivec3, std::unique_ptr<VoxelChunk>>> chunks, glm::ivec3& lo, glm::ivec3& hi);
+        // Whether a chunk lies in the region's columns (where edits and replaced chunks may go).
+        bool InRegion(const glm::ivec3& chunk) const;
         // The editor edited this world in place and saved the edit in the component: the description says so (no rebuild).
         void SetAppliedEdits(std::shared_ptr<const VoxelEdits> edits) { m_Desc.Edits = std::move(edits); }
         // Every chunk the saved edits and Apply changed (what compacting the edits snapshots).
@@ -108,6 +116,8 @@ namespace Nox::Voxel
         void IndexSlots();
         void Repack();
         void RebuildSurfaceList();
+        // An edit's second half: the changed and loaded chunks (and the face neighbours [lo, hi] reaches) repacked into spare room.
+        void CommitEdit(EditResult& result, const glm::ivec3& lo, const glm::ivec3& hi);
 
         VoxelSceneWorldDesc m_Desc;
         std::unique_ptr<VoxelWorld> m_World;

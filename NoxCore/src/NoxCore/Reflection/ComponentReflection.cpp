@@ -392,7 +392,17 @@ namespace Nox
                     .Tooltip("Where the model's bottom centre goes, in voxels from the world origin")
                 .Field("StampOnTerrain",  &VoxelWorldComponent::StampOnTerrain)
                     .DisplayName("Stamp On Terrain")
-                    .Tooltip("Stamp Position Y counts from the terrain's surface");
+                    .Tooltip("Stamp Position Y counts from the terrain's surface")
+                .Field("NetEditReach",    &VoxelWorldComponent::NetEditReach)
+                    .DisplayName("Max Edit Reach (m)").Speed(0.1f).Range(0.0, 1000.0).Format("{:.1f}")
+                    .Tooltip("Multiplayer: how far from one of a player's own entities its brushes may be, in metres (0: anywhere)")
+                .Field("NetMaxEditSize",  &VoxelWorldComponent::NetMaxEditSize)
+                    .DisplayName("Max Edit Size (m)").Speed(0.05f).Range(0.0, 100.0).Format("{:.2f}")
+                    .Tooltip("Multiplayer: the largest brush a player may use -- its radius or half size with the noise, in metres (0: any)")
+                .Field("NetEditsPerSecond", &VoxelWorldComponent::NetEditsPerSecond)
+                    .DisplayName("Max Edits Per Second").Speed(0.5f).Range(0.0, 1000.0).Format("{:.1f}")
+                    .Tooltip("Multiplayer: brushes a player may apply each second (twice that in a burst; 0: no limit). The server's own "
+                             "scripts are not limited");
 
             ReflectComponent<TextComponent>("TextComponent", "Text Renderer", "Rendering")
                 .Flags(TypeFlags::Removable | TypeFlags::McpEditable)

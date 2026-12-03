@@ -18,6 +18,10 @@ namespace Nox::Net
         compatibility.ProjectName = Project::GetActive()->GetConfig().Name;
 
         uint64_t checksum = Hash::compute(compatibility.ProjectName);
+        // The engine's own message layers on top of NoxNet's (the voxel edits, Voxel/VoxelNetSync): raised when one of their layouts
+        // changes, so two builds that would misread each other are refused at the handshake (ContentMismatch).
+        constexpr uint32_t EngineMessageLayers = 1; // 1: voxel edits (VX5 part 3)
+        checksum = Hash::compute(&EngineMessageLayers, sizeof(EngineMessageLayers), checksum);
         std::filesystem::path coreAssembly, gameAssembly;
         if (ScriptEngine::FindAssemblies(coreAssembly, gameAssembly))
         {

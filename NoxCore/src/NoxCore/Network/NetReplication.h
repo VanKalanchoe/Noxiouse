@@ -19,6 +19,8 @@
 #include "NoxCore/Asset/Asset.h"
 #include "NoxCore/Core/UUID.h"
 
+#include <memory>
+
 // Replication (docs/Networking_Plan_2026-11.md, NET2; Unreal's replication driver): the scene's entities with a
 // NetworkIdentityComponent, from the server to its clients, and RPCs both ways.
 //
@@ -42,6 +44,12 @@ namespace Nox
 {
     class Scene;
     class Entity;
+}
+
+namespace Nox::Voxel
+{
+    class VoxelNetSync;
+    class IVoxelNetHost;
 }
 
 namespace NoxNet
@@ -144,6 +152,10 @@ namespace Nox::Net
         // inputs do not explain: with its ground). Both: the animation parameters starting and stopping (a float leaving or coming back to about 0, a
         // bool changing) as the server sends them and as a client applies them. Client: each correction of its own character. Both: a
         // frame that took more than 0.1 s (a frozen or dragged window).
+        // The scene's voxel world in the game (VX5 part 3): edits as brush operations the server checks and orders, chunks where a
+        // copy differs (Voxel/VoxelNetSync). Null while no scene is set. Scripts' VoxelWorld.Apply goes through it.
+        Voxel::VoxelNetSync* GetVoxelSync() { return m_Voxel.get(); }
+
         void SetDebugTrace(bool enabled);
         bool GetDebugTrace() const { return m_DebugTrace; }
         void TraceFrame(float deltaTime);
@@ -211,6 +223,12 @@ namespace Nox::Net
         void FlushDebugTrace(double now);
 
         static NetReplication* s_Current;
+
+        // Voxel edits (VX5 part 3)
+        void UpdateVoxelLimits();
+        std::unique_ptr<Voxel::IVoxelNetHost> m_VoxelHost;
+        std::unique_ptr<Voxel::VoxelNetSync> m_Voxel;
+        std::vector<std::pair<uint8_t, std::vector<uint8_t>>> m_VoxelEarly; // client: voxel messages that came before the scene
 
         Mode m_Mode;
         NetServer* m_Server = nullptr;

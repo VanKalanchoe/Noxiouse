@@ -18,6 +18,7 @@
 #include "NoxCore/Scene/Scene.h"
 #include "NoxCore/Scripting/IScriptBackend.h"
 #include "NoxCore/Scripting/ScriptEngine.h"
+#include "NoxCore/Voxel/VoxelNetSync.h"
 
 namespace Nox::Net
 {
@@ -115,6 +116,53 @@ namespace Nox::Net
         }
     }
 
+    namespace
+    {
+        // The voxel sync's view of the scene (VX5 part 3).
+        class SceneVoxelHost final : public Voxel::IVoxelNetHost
+        {
+        public:
+            explicit SceneVoxelHost(Scene& scene) : m_Scene(scene) {}
+            Voxel::VoxelSceneWorld* EditableVoxelWorld() override { return m_Scene.EditableVoxelWorld(); }
+            void VoxelWorldEdited(const Voxel::VoxelSceneWorld::EditResult& result, const glm::ivec3& lo, const glm::ivec3& hi) override
+            {
+                m_Scene.OnVoxelWorldEdited(result.Brush.ChangedChunks, result.Brush.LoadedChunks, lo, hi);
+            }
+            void ClientPositions(uint32_t client, std::vector<glm::dvec3>& positions) override
+            {
+                positions.clear();
+                for (auto handle : m_Scene.GetAllEntitiesWith<NetworkIdentityComponent>())
+                {
+                    Entity entity(handle, &m_Scene);
+                    if (entity.GetComponent<NetworkIdentityComponent>().Owner != client)
+                        continue;
+                    if (entity.HasComponent<WorldTransformComponent>())
+                        positions.push_back(entity.GetComponent<WorldTransformComponent>().GetPosition());
+                    else if (entity.HasComponent<TransformComponent>())
+                        positions.push_back(entity.GetComponent<TransformComponent>().Translation);
+                }
+            }
+            double UnitsPerMeter() const override { return static_cast<double>(WorldUnits::FromMeters(1.0f)); }
+            void Report(Level level, const std::string& text) override
+            {
+                switch (level)
+                {
+                case Level::Info: NOX_CORE_INFO("{}", text); break;
+                case Level::Warning: NOX_CORE_WARN("{}", text); break;
+                default: NOX_CORE_ERROR("{}", text); break;
+                }
+            }
+
+        private:
+            Scene& m_Scene;
+        };
+
+        bool IsVoxelMessage(uint8_t type)
+        {
+            return type >= Voxel::VoxelNetFirstMessage && type <= Voxel::VoxelNetLastMessage;
+        }
+    }
+
     NetReplication::NetReplication(NetServer& server)
         : m_Mode(Mode::Server), m_Server(&server)
     {
@@ -176,6 +224,39 @@ namespace Nox::Net
         m_HooksInstalled = false; // (the scene's physics is made when it starts: hooked on the first update)
         if (m_Scene && m_Mode == Mode::Client)
             m_Scene->SetNetLocalClient(GetLocalClientId());
+        // Voxel edits: a new sync per scene (the world is the scene's); the server's clients join it at once.
+        m_Voxel.reset();
+        m_VoxelHost.reset();
+        if (m_Scene)
+        {
+            m_VoxelHost = std::make_unique<SceneVoxelHost>(*m_Scene);
+            if (m_Mode == Mode::Server)
+                m_Voxel = std::make_unique<Voxel::VoxelNetSync>(Voxel::VoxelNetSync::Role::Server, *m_VoxelHost,
+                    [this](uint32_t to, std::span<const uint8_t> message) { m_Server->Send(to, message, Delivery::Reliable); });
+            else
+                m_Voxel = std::make_unique<Voxel::VoxelNetSync>(Voxel::VoxelNetSync::Role::Client, *m_VoxelHost,
+                    [this](uint32_t, std::span<const uint8_t> message) { m_Client->Send(message, Delivery::Reliable); });
+            UpdateVoxelLimits();
+            if (m_Mode == Mode::Client)
+            {
+                m_Voxel->SetLocalClient(GetLocalClientId());
+                for (auto& [type, bytes] : m_VoxelEarly)
+                {
+                    NetReader early(bytes);
+                    if (!m_Voxel->OnMessage(InvalidClientId, type, early))
+                    {
+                        m_Client->Disconnect(DisconnectReason::ProtocolError, "a malformed voxel message from the server");
+                        break;
+                    }
+                }
+                m_VoxelEarly.clear();
+            }
+            else
+                for (const auto& [client, _] : m_Clients)
+                    m_Voxel->OnClientJoined(client);
+        }
+        else
+            m_VoxelEarly.clear();
         // Server: the scene's own replicated entities (every client loads the same scene: they are matched by id, never spawned there).
         // Those of streamed levels and world cells are known by their LevelComponent.
         if (m_Scene && m_Mode == Mode::Server)
@@ -188,11 +269,37 @@ namespace Nox::Net
         return m_Client ? m_Client->GetWelcome().Client : InvalidClientId;
     }
 
+    void NetReplication::UpdateVoxelLimits()
+    {
+        if (!m_Voxel || !m_Scene)
+            return;
+        // The scene's first enabled Voxel World's fields (the world the scene builds).
+        for (auto handle : m_Scene->GetAllEntitiesWith<VoxelWorldComponent>())
+        {
+            const auto& component = Entity(handle, m_Scene).GetComponent<VoxelWorldComponent>();
+            if (!component.Enabled)
+                continue;
+            Voxel::VoxelNetLimits limits;
+            limits.ReachMeters = std::max(component.NetEditReach, 0.0f);
+            limits.MaxSizeMeters = std::max(component.NetMaxEditSize, 0.0f);
+            limits.EditsPerSecond = std::max(component.NetEditsPerSecond, 0.0f);
+            m_Voxel->SetLimits(limits);
+            return;
+        }
+    }
+
     void NetReplication::Update(float deltaTime)
     {
         if (!m_Scene)
             return;
         InstallTickHooks();
+        if (m_Voxel)
+        {
+            if (m_Mode == Mode::Client)
+                m_Voxel->SetLocalClient(GetLocalClientId());
+            UpdateVoxelLimits();
+            m_Voxel->Update();
+        }
         if (m_DebugTrace)
             FlushDebugTrace(NetNow());
         // Stats over the last second.
@@ -268,6 +375,8 @@ namespace Nox::Net
     void NetReplication::OnClientJoined(const NetClientInfo& client)
     {
         m_Clients.emplace(client.Id, ClientReplication{});
+        if (m_Voxel)
+            m_Voxel->OnClientJoined(client.Id);
         if (IScriptBackend* backend = ScriptEngine::GetBackend())
             backend->RaiseNetworkEvent(0, client.Id);
     }
@@ -275,6 +384,8 @@ namespace Nox::Net
     void NetReplication::OnClientLeft(const NetClientInfo& client)
     {
         m_Clients.erase(client.Id);
+        if (m_Voxel)
+            m_Voxel->OnClientLeft(client.Id);
         if (IScriptBackend* backend = ScriptEngine::GetBackend())
             backend->RaiseNetworkEvent(1, client.Id);
     }
@@ -301,7 +412,10 @@ namespace Nox::Net
             ReceiveLevelVisibility(client.Id, reader);
             break;
         default:
-            break; // (a message of a newer game layer: nothing to do with it)
+            // Voxel edits (VX5 part 3); anything else: a message of a newer game layer, nothing to do with it.
+            if (IsVoxelMessage(type) && m_Voxel && !m_Voxel->OnMessage(client.Id, type, reader))
+                m_Server->Kick(client.Id, "a malformed voxel message");
+            break;
         }
     }
 
@@ -605,6 +719,17 @@ namespace Nox::Net
             ReceiveRpc(InvalidClientId, reader);
             break;
         default:
+            if (!IsVoxelMessage(type))
+                break;
+            // Voxel edits (VX5 part 3). The server sends its world as this client joins, before the client has loaded the scene:
+            // kept until the scene is set (one-shot messages, unlike snapshots).
+            if (!m_Voxel)
+            {
+                const std::span<const uint8_t> rest = reader.ReadBytes(reader.GetRemaining());
+                m_VoxelEarly.push_back({ type, std::vector<uint8_t>(rest.begin(), rest.end()) });
+            }
+            else if (!m_Voxel->OnMessage(InvalidClientId, type, reader))
+                m_Client->Disconnect(DisconnectReason::ProtocolError, "a malformed voxel message from the server");
             break;
         }
     }

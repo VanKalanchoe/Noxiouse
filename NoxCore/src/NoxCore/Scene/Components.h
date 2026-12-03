@@ -1040,6 +1040,11 @@ namespace Nox
         AssetHandle StampModel = 0;      // a mesh imported from a .vox (its source file is stamped); 0: none
         glm::ivec3 StampPosition{ 0 };   // voxels: where the model's bottom centre goes
         bool StampOnTerrain = true;      // StampPosition.y counts from the terrain's surface
+        // Multiplayer (VX5 part 3): what the server allows a client's brushes (0: no limit). Brushes the server's own scripts apply are
+        // not limited.
+        float NetEditReach = 8.0f;       // metres from one of the client's own entities to the brush's centre
+        float NetMaxEditSize = 3.0f;     // metres: the brush's reach from its centre (radius or half size, noise included)
+        float NetEditsPerSecond = 15.0f; // sustained (twice that in a burst)
         // The edits made in the editor (VX5 part 2: the Voxel Brush tool), saved with the scene ("VoxelWorldEdits"), replayed when the
         // world is built. Immutable: each edit makes a new one (null: none).
         std::shared_ptr<const Voxel::VoxelEdits> Edits;
