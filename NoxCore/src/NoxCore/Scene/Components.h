@@ -34,6 +34,8 @@
 #include "NoxCore/Scripting/ScriptTypes.h"
 #include "NoxCore/Renderer/DataTypes.h"
 
+namespace Nox::Voxel { struct VoxelEdits; }
+
 namespace Nox
 {
     struct IDComponent
@@ -1038,6 +1040,9 @@ namespace Nox
         AssetHandle StampModel = 0;      // a mesh imported from a .vox (its source file is stamped); 0: none
         glm::ivec3 StampPosition{ 0 };   // voxels: where the model's bottom centre goes
         bool StampOnTerrain = true;      // StampPosition.y counts from the terrain's surface
+        // The edits made in the editor (VX5 part 2: the Voxel Brush tool), saved with the scene ("VoxelWorldEdits"), replayed when the
+        // world is built. Immutable: each edit makes a new one (null: none).
+        std::shared_ptr<const Voxel::VoxelEdits> Edits;
 
         VoxelWorldComponent() = default;
         VoxelWorldComponent(const VoxelWorldComponent&) = default;

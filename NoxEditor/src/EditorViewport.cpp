@@ -18,6 +18,8 @@
 #include "NoxCore/Renderer/Renderer.h"
 #include "NoxCore/Scene/Components.h"
 #include "NoxCore/Scene/EntityBounds.h"
+#include "NoxCore/Scene/Scene.h"
+#include "VoxelBrushTool.h"
 #include <NoxUI/Core/UIBuilder.h>
 #include <NoxUI/Core/UIContext.h>
 #include <NoxUI/Rendering/UIDrawList.h>
@@ -619,6 +621,36 @@ namespace Nox
         }
     }
 
+    void ViewportCanvas::VoxelBrushClick()
+    {
+        if (!m_Ctx.Render || !m_Ctx.Camera || !m_Ctx.ActiveScene || !*m_Ctx.ActiveScene)
+            return;
+        // The ray through the pointer (as PickWorldPoint's), from the camera, in world space.
+        const nri::Extent2D outputSize = m_Ctx.Render->getViewPortSize();
+        const glm::vec2 viewportSize(static_cast<float>(outputSize.width), static_cast<float>(outputSize.height));
+        if (viewportSize.x <= 0.0f || viewportSize.y <= 0.0f)
+            return;
+        const NoxUI::UIContext* ctx = NoxUI::UIContext::GetCurrent();
+        const glm::vec2 mouse = ctx ? ctx->GetLastMousePos() : Input::GetMousePosition();
+        const glm::vec2 pixel(mouse.x - GetBounds().Min.x, mouse.y - GetBounds().Min.y);
+        const glm::vec2 ndc((pixel.x / viewportSize.x) * 2.0f - 1.0f, 1.0f - (pixel.y / viewportSize.y) * 2.0f);
+        const glm::mat4 invVP = glm::inverse(m_Ctx.Camera->GetGizmoProjection() * m_Ctx.Camera->GetGizmoView(m_Ctx.Render->GetRenderOrigin()));
+        glm::vec4 nearPoint = invVP * glm::vec4(ndc, -1.0f, 1.0f);
+        glm::vec4 farPoint = invVP * glm::vec4(ndc, 1.0f, 1.0f);
+        nearPoint /= nearPoint.w;
+        farPoint /= farPoint.w;
+        const glm::dvec3 origin = m_Ctx.Render->FromRenderSpace(glm::vec3(nearPoint));
+        const glm::vec3 direction = glm::normalize(glm::vec3(farPoint - nearPoint));
+
+        VoxelBrushTool& tool = VoxelBrushTool::Get();
+        std::string message;
+        const bool applied = (*m_Ctx.ActiveScene)->ApplyEditorVoxelBrush(origin, direction, tool.Operation, tool.Shape,
+                                                                         WorldUnits::FromMeters(tool.SizeMeters), WorldUnits::FromMeters(tool.NoiseMeters),
+                                                                         tool.Material, tool.Seed++, message);
+        if (m_Ctx.OnVoxelBrush)
+            m_Ctx.OnVoxelBrush(applied, message);
+    }
+
     void ViewportCanvas::CommitClickSelection(bool shift, bool ctrl)
     {
         if (!m_Ctx.Selection || !m_Ctx.ActiveScene || !*m_Ctx.ActiveScene)
@@ -996,6 +1028,11 @@ namespace Nox
             return true;
         }
 
+        if (VoxelBrushTool::Get().Enabled && m_Ctx.IsEditModeFn && m_Ctx.IsEditModeFn())
+        {
+            VoxelBrushClick();
+            return true;
+        }
         if (m_Ctx.Tools->MeasureTool)
         {
             MeasureClick();
@@ -1720,6 +1757,8 @@ namespace Nox
                 m_Tools->MeasureTool = !m_Tools->MeasureTool;
                 if (!m_Tools->MeasureTool)
                     m_Tools->MeasureStage = 0;
+                else
+                    VoxelBrushTool::Get().Enabled = false; // one click tool at a time (the Inspector card shows it on its next refresh)
                 Sync();
             });
 

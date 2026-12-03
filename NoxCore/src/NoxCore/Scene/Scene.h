@@ -25,7 +25,7 @@
 namespace Nox
 {
     class Entity; // Forward declaration
-    namespace Voxel { class VoxelSceneWorld; class VoxelCollision; struct VoxelBrush; }
+    namespace Voxel { class VoxelSceneWorld; class VoxelCollision; struct VoxelBrush; struct VoxelSceneWorldDesc; }
     class VoxelChunkMeshes;
     struct AnimatorComponent;
     class IPhysics3DScene;
@@ -158,6 +158,18 @@ namespace Nox
             double Milliseconds = 0.0;                          // the edit, the collision rebuild and the physics bodies
         };
         VoxelEditSummary ApplyVoxelBrush(const Voxel::VoxelBrush& brush);
+        // The editor's Voxel Brush tool (VX5 part 2; Edit mode only): the brush where the ray from the viewport camera meets the world --
+        // Dig and Paint at the hit, Build half its size out along the face -- applied to the edited scene's world in place and saved in
+        // the Voxel World component's edits (an undo step: the scene's text changed). `operation` 0 dig, 1 build, 2 paint; `shape` 0
+        // sphere, 1 box, 2 cylinder; sizes in world units. False when nothing was hit or changed (`message` says why).
+        bool ApplyEditorVoxelBrush(const glm::dvec3& rayOrigin, const glm::vec3& rayDirection, int operation, int shape, float size, float noise,
+                                   const std::string& material, uint32_t seed, std::string& message);
+
+        struct VoxelWorldCacheEntry
+        {
+            std::shared_ptr<Voxel::VoxelSceneWorld> World;
+            std::shared_ptr<Voxel::VoxelCollision> Collision;
+        };
 
         // Runtime: places a prefab in the scene and spawns it at once (see PrefabInstance::Instantiate); physics bodies and scripts
         // of its entities start as if the scene had begun with them. Returns the instance root (invalid when it fails).
@@ -443,7 +455,12 @@ namespace Nox
         // Simulate start): the world and its collision are finished first, as a level load, so nothing falls through the ground.
         void UpdateVoxelWorld(bool wait = false);
         void UpdateVoxelCollision();
+        static const VoxelWorldCacheEntry* FindCachedVoxelWorld(const Voxel::VoxelSceneWorldDesc& desc);
+        static void RememberVoxelWorld(const std::shared_ptr<Voxel::VoxelSceneWorld>& world, const std::shared_ptr<Voxel::VoxelCollision>& collision);
         void SubmitVoxelWorld();
+        // Before the first edit: this scene's own copy of the world and its collision (`editsLogged`: the editor's, whose edits go into
+        // the component's log and the world's description).
+        void MakeVoxelWorldEditable(bool editsLogged);
         // Audio (docs/Audio_Architecture_Plan_2026.md): Play / Simulate start the Play On Start sources and stop every game voice at
         // the end; each frame the listener (an AudioListenerComponent, else the camera) and the playing sources' positions and
         // settings go to the AudioEngine, after the late update.
@@ -639,6 +656,7 @@ namespace Nox
         std::shared_ptr<Voxel::VoxelCollision> m_VoxelCollision;
         std::shared_ptr<Voxel::VoxelCollision> m_VoxelCollisionInPhysics;
         bool m_VoxelWorldEditable = false; // this scene's own copy (ApplyVoxelBrush)
+        bool m_VoxelWorldEditsLogged = false; // ... made by the editor's Voxel Brush: its description holds the edit log (the cache may keep it)
         bool m_VoxelChunkMeshEditWarned = false;
         entt::entity m_VoxelCollisionOwner = entt::null;
         // The world as chunk meshes while Renderer Settings > Voxel Primary Visibility is Chunk Meshes (SyncGpuScene; shared with Play).

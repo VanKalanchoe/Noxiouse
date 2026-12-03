@@ -1,4 +1,5 @@
 #include "EditorLayer.h"
+#include "VoxelBrushTool.h"
 #include <NoxUI/Rendering/UIFont.h>
 #if NOX_WITH_MCP
 #include "McpEditor.h"
@@ -311,6 +312,15 @@ namespace Nox
         m_InspectorPanel.SetSceneMutatedCallback([this]() { m_HistoryCheckRequested = true; });
         m_InspectorPanel.SetTagChangedCallback([this]() { m_SceneHierarchyPanel.MarkDirty(); });
         m_InspectorPanel.SetOpenAssetCallback([this](AssetHandle h) { OpenAsset(h); });
+        m_InspectorPanel.SetVoxelBrushToggledCallback([this]()
+        {
+            if (VoxelBrushTool::Get().Enabled)
+            {
+                m_ViewportTools.MeasureTool = false;
+                m_ViewportTools.MeasureStage = 0;
+            }
+            m_ViewportToolbar.Sync();
+        });
         m_InspectorPanel.SetSelectEntityCallback([this](Entity entity)
         {
             if (entity)
@@ -4110,7 +4120,18 @@ namespace Nox
             .ShowActiveFrameFn = [this]() { return OpenViewportCount() > 1; },
             .GridPlaneAxisFn = [this]() { return GridPlaneAxis(); },
             .OnSceneMutated = [this]() { m_HistoryCheckRequested = true; },
-            .OnCaptureChanged = [this](bool captured, int) { m_ViewportMouseCaptured = captured; }
+            .OnCaptureChanged = [this](bool captured, int) { m_ViewportMouseCaptured = captured; },
+            // The Voxel Brush's click: an undo step named after it (the component's edits changed), or why nothing happened.
+            .OnVoxelBrush = [this](bool applied, const std::string& message)
+            {
+                if (applied)
+                {
+                    m_HistoryExternalStep = m_HistoryExternalStep.empty() ? std::string("Voxel Brush") : m_HistoryExternalStep;
+                    m_HistoryCheckRequested = true;
+                }
+                else
+                    Notify(NoxUI::UINotificationSeverity::Info, "Voxel Brush", message);
+            }
         });
         // Assets dragged from the Content Browser: meshes and prefabs are placed where the pointer is (on the surface under it,
         // else on the ground plane); a scene opens.

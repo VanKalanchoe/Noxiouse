@@ -131,12 +131,16 @@ namespace Nox
             std::function<int()> GridPlaneAxisFn;
             std::function<void()> OnSceneMutated;
             std::function<void(bool captured, int button)> OnCaptureChanged;
+            // The Voxel Brush applied (true: an undo step to take) or not (the reason, for a notification).
+            std::function<void(bool applied, const std::string& message)> OnVoxelBrush;
         };
 
         void Bind(const Context& ctx) { m_Ctx = ctx; }
 
         bool PickWorldPoint(glm::dvec3& out) const;
         void MeasureClick();
+        // The Voxel Brush tool's click: the ray from the camera through the pointer into Scene::ApplyEditorVoxelBrush.
+        void VoxelBrushClick();
         bool GizmoTakesMouse() const;
 
         bool OnPointerMove(const NoxUI::UIPointerEvent& e) override;

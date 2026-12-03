@@ -48,6 +48,8 @@ namespace Nox
         void SetTagChangedCallback(std::function<void()> cb) { m_OnTagChanged = std::move(cb); }
         void SetSelectEntityCallback(std::function<void(Entity)> cb) { m_OnSelectEntity = std::move(cb); }
         void SetOpenAssetCallback(std::function<void(AssetHandle)> cb) { m_OnOpenAsset = std::move(cb); }
+        // The Voxel World card's Brush Tool box was ticked or cleared (the editor turns the Measure Tool off and syncs the toolbar).
+        void SetVoxelBrushToggledCallback(std::function<void()> cb) { m_OnVoxelBrushToggled = std::move(cb); }
 
     private:
         uint64_t ComputeEntitySignature() const;
@@ -88,5 +90,6 @@ namespace Nox
         std::function<void()> m_OnTagChanged;
         std::function<void(Entity)> m_OnSelectEntity;
         std::function<void(AssetHandle)> m_OnOpenAsset;
+        std::function<void()> m_OnVoxelBrushToggled;
     };
 }

@@ -42,6 +42,8 @@
 #include "NoxCore/Renderer/DynamicMesh.h"
 #include "NoxCore/Scripting/ScriptEngine.h"
 #include "NoxCore/Voxel/VoxelCollision.h"
+#include "NoxCore/Voxel/VoxelEdits.h"
+#include "NoxCore/Voxel/VoxelGpuData.h"
 #include "NoxCore/Voxel/VoxelSceneWorld.h"
 #include "NoxCore/Renderer/VoxelChunkMeshes.h"
 #include <NoxTasks/JobSystem.h>
@@ -2059,6 +2061,40 @@ namespace Nox
         }
     }
 
+    // The worlds built lately, with their collision (main thread): an undo, a redo or reopening a scene finds its world here instead of
+    // building it again (seconds for a large region). Two: the one shown and the one before (the state an undo goes back to).
+    namespace
+    {
+        std::vector<Scene::VoxelWorldCacheEntry>& VoxelWorldCache()
+        {
+            static std::vector<Scene::VoxelWorldCacheEntry> cache;
+            return cache;
+        }
+    }
+
+    const Scene::VoxelWorldCacheEntry* Scene::FindCachedVoxelWorld(const Voxel::VoxelSceneWorldDesc& desc)
+    {
+        for (const VoxelWorldCacheEntry& entry : VoxelWorldCache())
+            if (entry.World && entry.World->IsReady() && entry.World->Desc() == desc)
+                return &entry;
+        return nullptr;
+    }
+
+    void Scene::RememberVoxelWorld(const std::shared_ptr<Voxel::VoxelSceneWorld>& world, const std::shared_ptr<Voxel::VoxelCollision>& collision)
+    {
+        std::vector<VoxelWorldCacheEntry>& cache = VoxelWorldCache();
+        if (!cache.empty() && cache.front().World == world)
+        {
+            if (collision && collision->World() == world.get())
+                cache.front().Collision = collision;
+            return;
+        }
+        std::erase_if(cache, [&world](const VoxelWorldCacheEntry& entry) { return entry.World == world; });
+        cache.insert(cache.begin(), VoxelWorldCacheEntry{ world, collision && collision->World() == world.get() ? collision : nullptr });
+        if (cache.size() > 2)
+            cache.resize(2);
+    }
+
     void Scene::UpdateVoxelWorld(bool wait)
     {
         NOX_PROFILE_SCOPE("Voxel World");
@@ -2099,6 +2135,7 @@ namespace Nox
         desc.RegionRadius = std::clamp(component->RegionRadius, 1, 32);
         desc.StampPosition = component->StampPosition;
         desc.StampOnTerrain = component->StampOnTerrain;
+        desc.Edits = component->Edits;
         if (component->StampModel != 0 && AssetManager::IsAssetHandleValid(component->StampModel))
         {
             // A mesh imported from a .vox (its source file is stamped; VX0's import keeps it next to the mesh), or the .vox itself (the
@@ -2117,7 +2154,19 @@ namespace Nox
             m_VoxelWorldBuilding.reset();
         }
         if (!m_VoxelWorldBuilding && (!m_VoxelWorld || m_VoxelWorld->Desc() != desc))
-            m_VoxelWorldBuilding = std::make_shared<Voxel::VoxelSceneWorld>(desc);
+        {
+            // A world built for the same description lately (an undo or redo reloads the scene from its text into a new scene, so does
+            // reopening it): taken as it is, with its collision -- no build. Else a new build.
+            if (const VoxelWorldCacheEntry* cached = FindCachedVoxelWorld(desc))
+            {
+                m_VoxelWorld = cached->World;
+                m_VoxelWorldEditable = false;
+                if (cached->Collision && cached->Collision->World() == m_VoxelWorld.get())
+                    m_VoxelCollision = cached->Collision;
+            }
+            else
+                m_VoxelWorldBuilding = std::make_shared<Voxel::VoxelSceneWorld>(desc);
+        }
         const auto waitStart = std::chrono::steady_clock::now();
         while (wait && m_VoxelWorldBuilding && !m_VoxelWorldBuilding->IsReady())
             std::this_thread::sleep_for(std::chrono::milliseconds(2));
@@ -2134,6 +2183,10 @@ namespace Nox
         // Collision for the world drawn (a new world's replaces the old one's in the physics scene once built).
         if (m_VoxelWorld && (!m_VoxelCollision || m_VoxelCollision->World() != m_VoxelWorld.get()))
             m_VoxelCollision = std::make_shared<Voxel::VoxelCollision>(m_VoxelWorld);
+        // Kept for undo, redo and reopening: worlds whose description says what they hold -- built ones, and the editor's own copy (its
+        // description carries the edit log, SetAppliedEdits). A Play session's copy is not kept (its edits are in no description).
+        if (m_VoxelWorld && (!m_VoxelWorldEditable || m_VoxelWorldEditsLogged))
+            RememberVoxelWorld(m_VoxelWorld, m_VoxelCollision);
         while (wait && m_VoxelCollision && !m_VoxelCollision->IsReady())
             std::this_thread::sleep_for(std::chrono::milliseconds(2));
         if (wait && std::chrono::steady_clock::now() - waitStart > std::chrono::milliseconds(50))
@@ -2194,23 +2247,7 @@ namespace Nox
             return summary;
         }
         const auto start = std::chrono::steady_clock::now();
-        // The first edit: this scene's own copy (the editor's world, which Play started from, stays as it was), and of its collision.
-        if (!m_VoxelWorldEditable)
-        {
-            if (m_VoxelCollision)
-                while (!m_VoxelCollision->IsReady())
-                    std::this_thread::sleep_for(std::chrono::milliseconds(1));
-            std::shared_ptr<Voxel::VoxelSceneWorld> copy = m_VoxelWorld->CloneForEditing();
-            if (m_VoxelCollision)
-            {
-                std::shared_ptr<Voxel::VoxelCollision> collisionCopy = m_VoxelCollision->CloneFor(copy);
-                if (m_VoxelCollisionInPhysics == m_VoxelCollision)
-                    m_VoxelCollisionInPhysics = collisionCopy; // (the same triangles: the bodies stay)
-                m_VoxelCollision = collisionCopy;
-            }
-            m_VoxelWorld = copy;
-            m_VoxelWorldEditable = true;
-        }
+        MakeVoxelWorldEditable(false);
 
         const Voxel::VoxelSceneWorld::EditResult edit = m_VoxelWorld->Apply(brush);
         summary.Applied = true;
@@ -2234,6 +2271,120 @@ namespace Nox
         }
         summary.Milliseconds = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
         return summary;
+    }
+
+    void Scene::MakeVoxelWorldEditable(bool editsLogged)
+    {
+        // The first edit: this scene's own copy (the world it was handed -- the editor's, which Play started from, or one the world cache
+        // holds for other scenes -- stays as it was), and of its collision.
+        if (m_VoxelWorldEditable || !m_VoxelWorld)
+            return;
+        if (m_VoxelCollision)
+            while (!m_VoxelCollision->IsReady())
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        std::shared_ptr<Voxel::VoxelSceneWorld> copy = m_VoxelWorld->CloneForEditing();
+        if (m_VoxelCollision)
+        {
+            std::shared_ptr<Voxel::VoxelCollision> collisionCopy = m_VoxelCollision->CloneFor(copy);
+            if (m_VoxelCollisionInPhysics == m_VoxelCollision)
+                m_VoxelCollisionInPhysics = collisionCopy; // (the same triangles: the bodies stay)
+            m_VoxelCollision = collisionCopy;
+        }
+        m_VoxelWorld = copy;
+        m_VoxelWorldEditable = true;
+        m_VoxelWorldEditsLogged = editsLogged;
+    }
+
+    bool Scene::ApplyEditorVoxelBrush(const glm::dvec3& rayOrigin, const glm::vec3& rayDirection, int operation, int shape, float size, float noise,
+                                      const std::string& material, uint32_t seed, std::string& message)
+    {
+        if (m_IsRunning)
+        {
+            message = "the Voxel Brush edits the scene being edited, not Play";
+            return false;
+        }
+        if (!m_VoxelWorld || !m_VoxelWorld->IsReady() || m_VoxelWorldEntity < 0 || m_VoxelWorldBuilding)
+        {
+            message = m_VoxelWorldBuilding ? "the voxel world is still being built" : "the scene has no voxel world";
+            return false;
+        }
+        Entity owner(static_cast<entt::entity>(m_VoxelWorldEntity), this);
+        if (!owner || !owner.HasComponent<VoxelWorldComponent>())
+        {
+            message = "the scene has no voxel world";
+            return false;
+        }
+        if (m_renderer && m_renderer->GetVoxelVisibility() == Renderer::VoxelVisibility::ChunkMeshes)
+        {
+            message = "edits are not shown with Voxel Primary Visibility = Chunk Meshes yet (Renderer Settings)";
+            return false;
+        }
+        // The world's collision reads it on a worker thread while it builds: edits wait for it (MakeVoxelWorldEditable does).
+        MakeVoxelWorldEditable(true);
+
+        // Where the ray meets the voxels (walked voxel by voxel).
+        const double voxelSize = WorldUnits::FromMeters(m_VoxelWorld->Desc().VoxelSize);
+        const glm::dvec3 start = rayOrigin / voxelSize;
+        const glm::dvec3 cell = glm::floor(start);
+        const glm::vec3 direction = glm::normalize(rayDirection);
+        const Voxel::Gpu::Hit hit = Voxel::Gpu::TraceReference(*m_VoxelWorld->World(), glm::ivec3(cell), glm::vec3(start - cell), direction,
+                                                               static_cast<float>(WorldUnits::FromMeters(1000.0f) / voxelSize));
+        if (!hit.Found)
+        {
+            message = "nothing under the pointer (within 1 km)";
+            return false;
+        }
+        static constexpr glm::vec3 normals[6] = { { 1, 0, 0 }, { -1, 0, 0 }, { 0, 1, 0 }, { 0, -1, 0 }, { 0, 0, 1 }, { 0, 0, -1 } };
+        const glm::dvec3 normal(hit.Face >= 0 && hit.Face < 6 ? normals[hit.Face] : -direction);
+        const glm::dvec3 point = cell + glm::dvec3(start - cell) + glm::dvec3(direction) * static_cast<double>(hit.T); // voxels
+        const double extent = std::max(static_cast<double>(size), 0.0) / voxelSize;
+        const auto op = static_cast<Voxel::BrushOperation>(std::clamp(operation, 0, 2));
+        const glm::dvec3 center = op == Voxel::BrushOperation::Add ? point + normal * extent : point;
+        Voxel::MaterialId id = Voxel::Air;
+        if (op != Voxel::BrushOperation::Subtract)
+        {
+            id = m_VoxelWorld->MaterialTable().Find(material);
+            if (id == Voxel::Air)
+            {
+                message = "no voxel material '" + material + "'";
+                return false;
+            }
+        }
+        const double noiseVoxels = std::max(static_cast<double>(noise), 0.0) / voxelSize;
+        Voxel::VoxelBrush brush;
+        switch (std::clamp(shape, 0, 2))
+        {
+        case 1: brush = Voxel::VoxelBrush::Box(center, glm::dvec3(extent), op, id, noiseVoxels, seed); break;
+        case 2: brush = Voxel::VoxelBrush::Cylinder(center, extent, extent, op, id, noiseVoxels, seed); break;
+        default: brush = Voxel::VoxelBrush::Sphere(center, extent, op, id, noiseVoxels, seed); break;
+        }
+
+        // Applied in place (the editor's world is the scene's own), the collision follows, and the edit goes into the component's log
+        // -- compacted into chunk snapshots when the log outgrows them -- which the world's description then says it holds (no rebuild).
+        const Voxel::VoxelSceneWorld::EditResult edit = m_VoxelWorld->Apply(brush);
+        if (edit.Brush.ChangedVoxels == 0 && edit.Brush.LoadedChunks.empty())
+        {
+            message = "the brush changed nothing there";
+            return false;
+        }
+        if (m_VoxelCollision && m_VoxelCollision->IsReady())
+            m_VoxelCollision->Update(*m_VoxelWorld->World(), brush.MinVoxel(), brush.MaxVoxel(), edit.Brush.ChangedChunks, edit.Brush.LoadedChunks);
+        VoxelWorldComponent& component = owner.GetComponent<VoxelWorldComponent>();
+        std::shared_ptr<const Voxel::VoxelEdits> edits = component.Edits;
+        if (!edits)
+            edits = std::make_shared<const Voxel::VoxelEdits>(
+                Voxel::VoxelEdits{ m_VoxelWorld->GeneratorHash(), m_VoxelWorld->Desc().Seed, m_VoxelWorld->Desc().VoxelSize });
+        edits = edits->With(brush, op == Voxel::BrushOperation::Subtract ? std::string() : material);
+        if (edits->Edits.size() % 256 == 0) // (now and then: compacting encodes every edited chunk)
+        {
+            std::shared_ptr<const Voxel::VoxelEdits> compacted = edits->Compacted(*m_VoxelWorld->World(), m_VoxelWorld->EditedChunks());
+            if (compacted->Encode().size() < edits->Encode().size())
+                edits = std::move(compacted);
+        }
+        component.Edits = edits;
+        m_VoxelWorld->SetAppliedEdits(edits);
+        message = std::to_string(edit.Brush.ChangedVoxels) + " voxels";
+        return true;
     }
 
     void Scene::SubmitVoxelWorld()

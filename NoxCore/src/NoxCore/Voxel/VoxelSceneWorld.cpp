@@ -38,7 +38,11 @@ namespace Nox::Voxel
 
         std::shared_ptr<const VoxelGenerator> generator;
         if (m_Desc.Terrain)
-            generator = std::make_shared<VoxelGenerator>(MakeDefaultTerrain(m_Table), settings.VoxelSize, settings.Seed);
+        {
+            const VoxelGeneratorSettings terrain = MakeDefaultTerrain(m_Table);
+            m_GeneratorHash = terrain.Hash();
+            generator = std::make_shared<VoxelGenerator>(terrain, settings.VoxelSize, settings.Seed);
+        }
         m_World = std::make_unique<VoxelWorld>(settings, generator);
 
         // The region: every column of it, from one chunk below its lowest surface to its highest (chunks above are empty, chunks further
@@ -83,6 +87,22 @@ namespace Nox::Voxel
             }
         }
 
+        // The scene's saved edits (VX5 part 2): on the terrain and stamp they were made on -- on other terrain they are applied anyway,
+        // and the warning says so.
+        if (m_Desc.Edits && !m_Desc.Edits->Empty())
+        {
+            const VoxelEdits& edits = *m_Desc.Edits;
+            auto warn = [this](const std::string& text) { m_Warning += (m_Warning.empty() ? "" : "; ") + text; };
+            if (edits.GeneratorHash != m_GeneratorHash || edits.Seed != m_Desc.Seed || std::abs(edits.VoxelSize - settings.VoxelSize) > 1e-6f)
+                warn("the saved edits were made on other terrain (the generator, seed or voxel size changed since): they are applied on this one");
+            uint32_t missing = 0;
+            for (const glm::ivec3& chunk : edits.ApplyTo(*m_World, m_Table, [radius](const glm::ivec3& c)
+                 { return c.x >= -radius && c.x < radius && c.z >= -radius && c.z < radius; }, missing))
+                m_EditedChunks.insert(ChunkKey(chunk));
+            if (missing > 0)
+                warn(std::to_string(missing) + " saved edit(s) name a material the world does not have (skipped)");
+        }
+
         // Chunks nearest the origin first: they are uploaded first (a few a frame), so the middle of the world appears first.
         std::vector<glm::ivec3> positions;
         m_World->ForEachChunk([&positions](const glm::ivec3& chunk, const VoxelChunk& data)
@@ -116,7 +136,8 @@ namespace Nox::Voxel
         : m_Desc(source.m_Desc), m_World(source.m_World->Clone()), m_Table(source.m_Table), m_Packed(source.m_Packed),
           m_Materials(source.m_Materials), m_Warning(source.m_Warning), m_BuildMs(source.m_BuildMs), m_StampedVoxels(source.m_StampedVoxels),
           m_GpuSource(source.GpuSource()), m_Generation(source.m_Generation), m_EditRevision(source.m_EditRevision),
-          m_EditsSinceRepack(source.m_EditsSinceRepack), m_SlotOf(source.m_SlotOf), m_SurfaceOf(source.m_SurfaceOf)
+          m_EditsSinceRepack(source.m_EditsSinceRepack), m_SlotOf(source.m_SlotOf), m_EditedChunks(source.m_EditedChunks),
+          m_GeneratorHash(source.m_GeneratorHash), m_SurfaceOf(source.m_SurfaceOf)
     {
         m_Ready.store(true, std::memory_order_release);
     }
@@ -192,6 +213,9 @@ namespace Nox::Voxel
         });
         if (result.Brush.ChangedVoxels == 0 && result.Brush.LoadedChunks.empty())
             return result;
+        for (const std::vector<glm::ivec3>* list : { &result.Brush.ChangedChunks, &result.Brush.LoadedChunks })
+            for (const glm::ivec3& chunk : *list)
+                m_EditedChunks.insert(ChunkKey(chunk));
 
         // The chunks to repack: the changed and loaded ones, and the face neighbours whose bricks on the shared face may have become
         // visible or hidden (the surface test reads across): those of a changed chunk the brush reaches the face of, every neighbour of
@@ -382,5 +406,14 @@ namespace Nox::Voxel
                 m_SkyJob.wait();
             UpdateSkyLight();
         }
+    }
+
+    std::vector<glm::ivec3> VoxelSceneWorld::EditedChunks() const
+    {
+        std::vector<glm::ivec3> chunks;
+        chunks.reserve(m_EditedChunks.size());
+        for (uint64_t key : m_EditedChunks)
+            chunks.push_back(ChunkFromKey(key));
+        return chunks;
     }
 }
