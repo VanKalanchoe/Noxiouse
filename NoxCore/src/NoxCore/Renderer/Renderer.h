@@ -1484,6 +1484,9 @@ namespace Nox
         // Local lights' shadow maps (Passes/ShadowMapPasses.cpp): which lights, their views and tiles, culling per light, one depth pass
         // into the atlas; after Compile the atlas slot, the per-light view table and each view's copy of the uniforms.
         void addLocalShadowPasses();
+        // The voxel shadow self-check's passes (after the atlas): coverage of each light's first tile, then a copy of the counts and the
+        // coverage for readLocalShadowVoxelCheck; the CPU's expected counts at the start of each log window.
+        void addLocalShadowVoxelCheck(RGBuffer check, const std::array<RGBuffer, MaxLocalShadowLights>& counts, uint32_t atlasSize);
         // Screen-space reflections (Passes/ReflectionPasses.cpp): the trace before the deferred lighting, and the lit scene with blur
         // mips it reflects next frame, after the forward passes.
         void createSSRPipeline(bool forceCompile = false);
@@ -1968,6 +1971,34 @@ namespace Nox
         nri::Pipeline m_voxelRaysPipeline, m_voxelCompositePipeline;
         nri::Pipeline m_voxelShadowPipeline;     // the brick boxes into a shadow view (depth only, VX3)
         nri::Pipeline m_voxelShadowNearPipeline; // a local light's bricks around it (all faces, exact depth)
+        // The voxel shadow self-check (Passes/ShadowMapPasses.cpp): per shadowed light its culling counts (early / near bricks) and how many
+        // sampled texels of its first atlas tile hold a caster, read back every frame and logged when they change from frame to frame,
+        // next to the counts the CPU expects from the same world and light. Steady numbers mean the GPU drew the same shadow every frame.
+        nri::Pipeline m_voxelCoveragePipeline;
+        shaderio::GpuVoxelWorld m_voxelHeader{}; // this frame's header (the self-check's CPU side)
+        std::vector<nri::Buffer> m_localVoxelCheckReadback; // per frame slot: VoxelCullCounts per light slot, then uint4 coverage per slot
+        struct LocalVoxelCheckSlot
+        {
+            bool Pending = false;
+            uint32_t Lights = 0;
+            std::array<uint32_t, MaxLocalShadowLights> LightIndex{};
+        };
+        std::array<LocalVoxelCheckSlot, MAX_FRAMES_IN_FLIGHT> m_localVoxelCheckSlots{};
+        struct LocalVoxelCheckWindow
+        {
+            uint32_t LightIndex = ~0u;
+            uint32_t Frames = 0;
+            uint32_t MinEarly = ~0u, MaxEarly = 0, MinNear = ~0u, MaxNear = 0;
+            uint32_t MinTexels = ~0u, MaxTexels = 0, MinDepthSum = ~0u, MaxDepthSum = 0;
+            uint32_t ExpectedEarly = 0, ExpectedNear = 0; // the CPU's, from the same world, light and views
+            bool Expected = false;
+        };
+        std::array<LocalVoxelCheckWindow, MaxLocalShadowLights> m_localVoxelCheck{};
+        std::chrono::steady_clock::time_point m_localVoxelCheckLogTime{};
+        std::chrono::steady_clock::time_point m_localVoxelCheckStableTime{};
+        std::string m_localVoxelCheckStableLine; // the last steady report (logged again only when it changes, or after 30 s)
+        static constexpr uint32_t LocalVoxelCheckSamples = 256; // texels per side sampled in the tile
+        void readLocalShadowVoxelCheck(uint32_t frameSlot);
         // The voxel world casts into the sun's shadow maps this frame (brick boxes; Chunk Meshes cast as meshes).
         bool voxelShadowsActive() const;
         // Which voxel world and how much of it a sun map would hold now (0: none): a cached map drawn with another value is stale.

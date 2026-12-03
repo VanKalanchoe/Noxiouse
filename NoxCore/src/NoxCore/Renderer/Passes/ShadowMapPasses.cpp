@@ -18,6 +18,8 @@
 //   - The resolve (ShadowMapResolve.slang) writes the RT shadow mask's format into RawShadowMask; the deferred lighting reads it as
 //     it reads the ray traced one. The forward and particle passes look the cascades up themselves (ShadowMaps.slang).
 #include "NoxCore/Renderer/Renderer.h"
+#include "NoxCore/Core/Log.h"
+#include "NoxCore/Voxel/VoxelSceneWorld.h"
 
 #include <algorithm>
 #include <bit>
@@ -860,6 +862,7 @@ namespace Nox
             RGBuffer Counts, Early, Near, Late;
         };
         std::array<VoxelLightLists, MaxLocalShadowLights> voxelLists{};
+        RGBuffer voxelCheck;
         const uint32_t surface = m_voxels.ResidentSurface;
         if (voxels)
         {
@@ -871,16 +874,20 @@ namespace Nox
                 voxelLists[lightSlot].Late = m_renderGraph.CreateBuffer("Local Shadow Voxel Unused", { sizeof(uint32_t) * surface, NRI_BUFFER_USAGE_STORAGE });
             }
             const uint32_t lights = m_localShadowLightCount;
+            // The self-check's results (uint4 per light slot), zeroed with the counts.
+            voxelCheck = m_renderGraph.CreateBuffer("Local Shadow Voxel Check", { sizeof(uint32_t) * 4u * MaxLocalShadowLights, NRI_BUFFER_USAGE_STORAGE });
             m_renderGraph.AddPass("Local Shadow Voxel Clear", RGPassFlags::None,
                 [&](RGBuilder& builder)
                 {
                     for (uint32_t lightSlot = 0; lightSlot < lights; ++lightSlot)
                         builder.Write(voxelLists[lightSlot].Counts, RGBufferAccess::CopyDestination);
+                    builder.Write(voxelCheck, RGBufferAccess::CopyDestination);
                 },
-                [voxelLists, lights](RGPassContext& context)
+                [voxelLists, lights, voxelCheck](RGPassContext& context)
                 {
                     for (uint32_t lightSlot = 0; lightSlot < lights; ++lightSlot)
                         nriCmdFillBuffer(context.Cmd().handle(), context.Buffer(voxelLists[lightSlot].Counts), 0, sizeof(shaderio::VoxelCullCounts), 0);
+                    nriCmdFillBuffer(context.Cmd().handle(), context.Buffer(voxelCheck), 0, sizeof(uint32_t) * 4u * MaxLocalShadowLights, 0);
                 });
             m_renderGraph.AddPass("Local Shadow Voxel Culling", RGPassFlags::None,
                 [&](RGBuilder& builder)
@@ -1037,6 +1044,14 @@ namespace Nox
                 cmd.setViewportWithCount({ 0.0f, static_cast<float>(atlasSize), static_cast<float>(atlasSize), -static_cast<float>(atlasSize) }, 0.0f, 1.0f);
                 cmd.setScissorWithCount({ atlasSize, atlasSize });
             });
+
+        if (voxels && m_voxelCoveragePipeline)
+        {
+            std::array<RGBuffer, MaxLocalShadowLights> counts{};
+            for (uint32_t lightSlot = 0; lightSlot < m_localShadowLightCount; ++lightSlot)
+                counts[lightSlot] = voxelLists[lightSlot].Counts;
+            addLocalShadowVoxelCheck(voxelCheck, counts, atlasSize);
+        }
     }
 
     void Renderer::updateLocalShadowUniforms()
@@ -1080,5 +1095,246 @@ namespace Nox
         }
         uniformData.localShadowsReference = bufferReadRef(m_localShadowBuffers[frameIndex]);
         uniformData.localShadowLightViewsReference = bufferReadRef(m_localShadowLightViewBuffers[frameIndex]);
+    }
+    // --- The voxel shadow self-check -------------------------------------------------------------------------------------------------
+
+    namespace
+    {
+        // The CPU's version of Voxel.slang cullMain for a local light (useEye, phase 0, no occlusion): how many surface bricks go to the
+        // early list and how many to the near list. Same inputs as the GPU's -- the header, the packed world, the light's culling planes
+        // and its first view's inverse view-projection -- so the two agree up to float rounding on the planes.
+        glm::uvec2 ExpectedLocalVoxelCounts(const shaderio::GpuVoxelWorld& header, const Voxel::Gpu::PackedWorld& packed, const glm::vec3& eyeRender,
+                                            const shaderio::Frustum& frustum, bool cullPlanes, const glm::mat4& invViewProj, float nearMargin)
+        {
+            glm::uvec2 counts(0u);
+            const float voxelSize = header.voxelSize;
+            const glm::vec3 offset(header.originOffset);
+            const glm::ivec3 originVoxel(header.originVoxel);
+            const glm::vec3 eye = (eyeRender - offset) / voxelSize;
+            const glm::vec4 nearCorner = invViewProj * glm::vec4(1.0f);
+            const float nearReach = glm::length(glm::vec3(nearCorner) / nearCorner.w - eyeRender) / voxelSize;
+            const float nearLimit = std::max(nearMargin, nearReach + 1.0f);
+            const uint32_t entries = std::min<uint32_t>(header.surfaceCount, static_cast<uint32_t>(packed.SurfaceList.size()));
+            for (uint32_t i = 0; i < entries; ++i)
+            {
+                const uint32_t entry = packed.SurfaceList[i];
+                const uint32_t slot = entry >> 9u;
+                const uint32_t brick = entry & 511u;
+                if (slot >= packed.Chunks.size())
+                    continue;
+                const glm::ivec3 brickCoords(static_cast<int>(brick & 7u), static_cast<int>((brick >> 3u) & 7u), static_cast<int>(brick >> 6u));
+                const glm::vec3 brickMin(packed.Chunks[slot].Chunk * 64 + brickCoords * 8 - originVoxel);
+                const glm::vec3 outside = glm::max(glm::max(brickMin - eye, eye - (brickMin + 8.0f)), glm::vec3(0.0f));
+                if (glm::length(outside) <= nearLimit)
+                {
+                    ++counts.y;
+                    continue;
+                }
+                if (cullPlanes)
+                {
+                    const glm::vec3 boxMin = brickMin * voxelSize + offset;
+                    const glm::vec3 boxMax = boxMin + voxelSize * 8.0f;
+                    bool inside = true;
+                    for (uint32_t p = 0; p < 4 && inside; ++p)
+                    {
+                        const glm::vec4& plane = frustum.planes[p];
+                        const glm::vec3 positive(plane.x >= 0.0f ? boxMax.x : boxMin.x, plane.y >= 0.0f ? boxMax.y : boxMin.y,
+                                                 plane.z >= 0.0f ? boxMax.z : boxMin.z);
+                        inside = glm::dot(glm::vec3(plane), positive) + plane.w >= 0.0f;
+                    }
+                    if (!inside)
+                        continue;
+                }
+                ++counts.x;
+            }
+            return counts;
+        }
+
+        // Readback layout: VoxelCullCounts per light slot, then a uint4 of coverage per light slot.
+        constexpr uint64_t kVoxelCheckCoverageOffset = sizeof(shaderio::VoxelCullCounts) * Renderer::MaxLocalShadowLights;
+        constexpr uint64_t kVoxelCheckBytes = kVoxelCheckCoverageOffset + sizeof(uint32_t) * 4u * Renderer::MaxLocalShadowLights;
+    }
+
+    void Renderer::addLocalShadowVoxelCheck(RGBuffer check, const std::array<RGBuffer, MaxLocalShadowLights>& counts, uint32_t atlasSize)
+    {
+        if (!check.IsValid() || m_localShadowLightCount == 0 || !m_voxels.World)
+            return;
+        if (m_localVoxelCheckReadback.size() < MAX_FRAMES_IN_FLIGHT)
+        {
+            m_localVoxelCheckReadback.clear();
+            for (uint32_t i = 0; i < MAX_FRAMES_IN_FLIGHT; ++i)
+                m_localVoxelCheckReadback.push_back(m_device.createBuffer(nri::BufferDesc{ .size = kVoxelCheckBytes, .usage = NRI_BUFFER_USAGE_READBACK }));
+        }
+        FrameGraphResources& resources = m_renderGraph.GetBlackboard().Get<FrameGraphResources>();
+        const uint32_t lights = m_localShadowLightCount;
+
+        // The CPU's expected counts at the start of each light slot's log window (once per window: a walk over every surface brick).
+        const Voxel::Gpu::PackedWorld& packed = m_voxels.World->Packed();
+        for (uint32_t lightSlot = 0; lightSlot < lights; ++lightSlot)
+        {
+            const LocalShadowLight& entry = m_localShadowLights[lightSlot];
+            LocalVoxelCheckWindow& window = m_localVoxelCheck[lightSlot];
+            if (window.LightIndex != entry.LightIndex)
+                window = LocalVoxelCheckWindow{ .LightIndex = entry.LightIndex };
+            if (window.Expected)
+                continue;
+            const shaderio::LightData& light = m_lightBufferObjects[entry.LightIndex];
+            const glm::vec3 position(light.position);
+            const float range = light.direction.w;
+            shaderio::Frustum frustum{};
+            bool cullPlanes = false;
+            if (entry.ViewCount == 1)
+            {
+                frustum = shaderio::Frustum{ m_localShadows.views[entry.FirstView].viewProj };
+                cullPlanes = m_instanceCullingEnabled;
+            }
+            else
+            {
+                frustum.planes[0] = glm::vec4(1.0f, 0.0f, 0.0f, range - position.x);
+                frustum.planes[1] = glm::vec4(-1.0f, 0.0f, 0.0f, range + position.x);
+                frustum.planes[2] = glm::vec4(0.0f, 0.0f, 1.0f, range - position.z);
+                frustum.planes[3] = glm::vec4(0.0f, 0.0f, -1.0f, range + position.z);
+                cullPlanes = m_instanceCullingEnabled && range > 0.0f;
+            }
+            const glm::mat4 invViewProj = glm::inverse(m_localShadowProjections[entry.FirstView] * m_localShadowViews[entry.FirstView]);
+            const glm::uvec2 expected = ExpectedLocalVoxelCounts(m_voxelHeader, packed, position, frustum, cullPlanes, invViewProj, 2.0f);
+            window.ExpectedEarly = expected.x;
+            window.ExpectedNear = expected.y;
+            window.Expected = true;
+        }
+
+        // Coverage: of LocalVoxelCheckSamples^2 texels spread over each light's first tile, those holding a caster.
+        struct CoverageTile
+        {
+            uint32_t X = 0, Y = 0, Size = 0;
+        };
+        std::array<CoverageTile, MaxLocalShadowLights> tiles{};
+        for (uint32_t lightSlot = 0; lightSlot < lights; ++lightSlot)
+        {
+            const glm::vec4 rect = m_localShadows.views[m_localShadowLights[lightSlot].FirstView].atlasRect * static_cast<float>(atlasSize);
+            if (rect.z > 0.0f)
+                tiles[lightSlot] = { static_cast<uint32_t>(rect.x), static_cast<uint32_t>(rect.y), static_cast<uint32_t>(rect.z) };
+        }
+        m_renderGraph.AddPass("Local Shadow Voxel Check", RGPassFlags::None,
+            [&](RGBuilder& builder)
+            {
+                builder.Read(resources.LocalShadowAtlas);
+                builder.Write(check);
+            },
+            [this, res = &resources, check, tiles, lights](RGPassContext& context)
+            {
+                nri::CommandBuffer& cmd = context.Cmd();
+                cmd.bindPipeline(NRI_PIPELINE_BIND_POINT_COMPUTE, m_voxelCoveragePipeline);
+                for (uint32_t lightSlot = 0; lightSlot < lights; ++lightSlot)
+                {
+                    if (tiles[lightSlot].Size == 0)
+                        continue;
+                    shaderio::PushConstantVoxelCoverage push{};
+                    push.matrixReference = bufferReadRef(m_uniformBuffers[frameIndex]);
+                    push.resultReference = context.BufferWriteRef(check);
+                    push.atlasTextureIndex = context.Slot(res->LocalShadowAtlas);
+                    push.light = lightSlot;
+                    push.rectX = tiles[lightSlot].X;
+                    push.rectY = tiles[lightSlot].Y;
+                    push.rectSize = tiles[lightSlot].Size;
+                    push.samples = LocalVoxelCheckSamples;
+                    cmd.pushData(&push, sizeof(push));
+                    cmd.dispatch(LocalVoxelCheckSamples / 8u, LocalVoxelCheckSamples / 8u, 1);
+                }
+            });
+
+        // The counts and the coverage into this frame slot's readback (read once the slot comes round again: readLocalShadowVoxelCheck).
+        const RGBuffer staging = m_renderGraph.ImportBuffer("Local Shadow Voxel Check Staging", m_localVoxelCheckReadback[frameIndex]);
+        LocalVoxelCheckSlot& slot = m_localVoxelCheckSlots[frameIndex];
+        slot.Pending = true;
+        slot.Lights = lights;
+        for (uint32_t lightSlot = 0; lightSlot < lights; ++lightSlot)
+            slot.LightIndex[lightSlot] = m_localShadowLights[lightSlot].LightIndex;
+        m_renderGraph.AddPass("Local Shadow Voxel Check Readback", RGPassFlags::NeverCull,
+            [&](RGBuilder& builder)
+            {
+                for (uint32_t lightSlot = 0; lightSlot < lights; ++lightSlot)
+                    builder.Read(counts[lightSlot], RGBufferAccess::CopySource);
+                builder.Read(check, RGBufferAccess::CopySource);
+                builder.Write(staging, RGBufferAccess::CopyDestination);
+            },
+            [counts, check, staging, lights](RGPassContext& context)
+            {
+                for (uint32_t lightSlot = 0; lightSlot < lights; ++lightSlot)
+                {
+                    const nri::BufferCopyRegion region{ .dstOffset = sizeof(shaderio::VoxelCullCounts) * lightSlot, .size = sizeof(shaderio::VoxelCullCounts) };
+                    nriCmdCopyBuffer(context.Cmd().handle(), context.Buffer(counts[lightSlot]), context.Buffer(staging), &region);
+                }
+                const nri::BufferCopyRegion coverage{ .dstOffset = kVoxelCheckCoverageOffset, .size = sizeof(uint32_t) * 4u * MaxLocalShadowLights };
+                nriCmdCopyBuffer(context.Cmd().handle(), context.Buffer(check), context.Buffer(staging), &coverage);
+            });
+    }
+
+    void Renderer::readLocalShadowVoxelCheck(uint32_t frameSlot)
+    {
+        if (frameSlot >= m_localVoxelCheckReadback.size() || !m_localVoxelCheckSlots[frameSlot].Pending)
+            return;
+        LocalVoxelCheckSlot& slot = m_localVoxelCheckSlots[frameSlot];
+        slot.Pending = false;
+        const uint8_t* data = static_cast<const uint8_t*>(m_localVoxelCheckReadback[frameSlot].map(0, kVoxelCheckBytes));
+        if (!data)
+            return;
+        for (uint32_t lightSlot = 0; lightSlot < slot.Lights; ++lightSlot)
+        {
+            LocalVoxelCheckWindow& window = m_localVoxelCheck[lightSlot];
+            if (window.LightIndex != slot.LightIndex[lightSlot])
+                continue; // (the slot holds another light now: its window starts again)
+            shaderio::VoxelCullCounts counts{};
+            memcpy(&counts, data + sizeof(shaderio::VoxelCullCounts) * lightSlot, sizeof(counts));
+            uint32_t coverage[4]{};
+            memcpy(coverage, data + kVoxelCheckCoverageOffset + sizeof(coverage) * lightSlot, sizeof(coverage));
+            ++window.Frames;
+            window.MinEarly = std::min(window.MinEarly, counts.earlyCount);
+            window.MaxEarly = std::max(window.MaxEarly, counts.earlyCount);
+            window.MinNear = std::min(window.MinNear, counts.nearCount);
+            window.MaxNear = std::max(window.MaxNear, counts.nearCount);
+            window.MinTexels = std::min(window.MinTexels, coverage[0]);
+            window.MaxTexels = std::max(window.MaxTexels, coverage[0]);
+            window.MinDepthSum = std::min(window.MinDepthSum, coverage[1]);
+            window.MaxDepthSum = std::max(window.MaxDepthSum, coverage[1]);
+        }
+        m_localVoxelCheckReadback[frameSlot].unmap();
+
+        // A report every 2 s: each light's ranges over the window. Numbers that change from frame to frame are a warning, every time;
+        // steady ones are logged when they differ from the last steady report, or every 30 s.
+        const auto now = std::chrono::steady_clock::now();
+        if (now - m_localVoxelCheckLogTime < std::chrono::seconds(2))
+            return;
+        m_localVoxelCheckLogTime = now;
+        std::string report;
+        bool changes = false;
+        const uint32_t samples = LocalVoxelCheckSamples * LocalVoxelCheckSamples;
+        for (LocalVoxelCheckWindow& window : m_localVoxelCheck)
+        {
+            if (window.LightIndex == ~0u || window.Frames == 0)
+                continue;
+            const bool varies = window.MinEarly != window.MaxEarly || window.MinNear != window.MaxNear || window.MinTexels != window.MaxTexels ||
+                                window.MinDepthSum != window.MaxDepthSum;
+            changes = changes || varies;
+            auto range = [](uint32_t lo, uint32_t hi) { return lo == hi ? std::to_string(lo) : std::format("{}..{}", lo, hi); };
+            report += std::format("\n  light {}: early bricks {} (CPU expects {}), near bricks {} (CPU expects {}), sampled atlas texels with a caster {} of {}, "
+                                  "their depth sum {} -- over {} frames{}",
+                                  window.LightIndex, range(window.MinEarly, window.MaxEarly), window.ExpectedEarly, range(window.MinNear, window.MaxNear),
+                                  window.ExpectedNear, range(window.MinTexels, window.MaxTexels), samples, range(window.MinDepthSum, window.MaxDepthSum),
+                                  window.Frames, varies ? " CHANGES FROM FRAME TO FRAME" : "");
+            window = LocalVoxelCheckWindow{ .LightIndex = window.LightIndex };
+        }
+        if (report.empty())
+            return;
+        if (changes)
+        {
+            NOX_CORE_WARN("Voxel shadow check: the local light shadow maps changed while nothing moved (Voxel World, Local Light Shadows){}", report);
+            return;
+        }
+        if (report == m_localVoxelCheckStableLine && now - m_localVoxelCheckStableTime < std::chrono::seconds(30))
+            return;
+        m_localVoxelCheckStableLine = report;
+        m_localVoxelCheckStableTime = now;
+        NOX_CORE_INFO("Voxel shadow check: steady{}", report);
     }
 }
