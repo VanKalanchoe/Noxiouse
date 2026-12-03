@@ -383,7 +383,10 @@ per captured probe a voxel cull from its centre within its reach box (the "brick
 and probes: `addVoxelPointCulling` / `readVoxelPointLists` / `drawVoxelPointBricks`), drawn into its six capture faces by
 `brickCaptureFragMain` / `brickCaptureNearFragMain` (diffuse albedo, emission, octahedral normal as `captureFragMain` writes them, the
 voxel's depth); the capture runs without meshes, the automatic volume covers the surface bricks' bounds (computed once per world), and a
-new voxel revision captures every probe again. Next: reflection probes, extra views, picking / outline, sky visibility.
+new voxel revision captures every probe again. **Part 2b, picking and the selection outline (built 2026-12-03, not yet run):** the
+editor's Stable Entity/Depth pass (a jittered camera) draws the voxel world's IDs and depth without the jitter (`brickStableFragMain`,
+`jitterFree`), the selection mask draws a selected voxel world (`brickMaskFragMain`); both from `voxelCameraLists()` (the point culling
+from the camera, once a frame). Next: reflection probes, extra views, sky visibility.
 
 The voxel draw (box list + DDA, depth only) in every pass that draws geometry itself: sun shadow cascades (cascade caching invalidated
 by edits inside a cascade's bounds), the local-light shadow atlas, the irradiance volume and reflection probe captures, extra views

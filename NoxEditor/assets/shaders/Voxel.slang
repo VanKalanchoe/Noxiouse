@@ -187,12 +187,7 @@ void brickTaskMain(uint3 groupId : SV_GroupID, uniform PushConstantVoxelBricks p
     DispatchMesh((here + VOXEL_BRICKS_PER_MESH - 1u) / VOXEL_BRICKS_PER_MESH, 1, 1, gBrickPayload);
 }
 
-struct VoxelBrickVertex
-{
-    noperspective centroid float4 pos : SV_Position; // (centroid: DXIL wants it on SV_Position with SV_DepthLessEqual)
-    float3 renderPos : TEXCOORD0;                     // the box surface point, render space
-    nointerpolation uint entry : TEXCOORD1;           // slot << 9 | brick
-};
+// (VoxelBrickVertex: VoxelCommon.slang)
 
 struct VoxelBrickPrimitive
 {
@@ -224,7 +219,7 @@ void brickMeshMain(
     const uint bricks = first < count ? min(VOXEL_BRICKS_PER_MESH, count - first) : 0u;
     SetMeshOutputCounts(bricks * 8u, bricks * 12u);
 
-    const float4x4 viewProj = mul(ubo.proj, ubo.view);
+    const float4x4 viewProj = mul(pushConstant.jitterFree != 0u ? ubo.nonJitteredProj : ubo.proj, ubo.view);
     const BufferRef<uint> list = BufferRef<uint>(pushConstant.bricksReference);
     for (uint v = gtid.x; v < bricks * 8u; v += 32u)
     {
@@ -407,29 +402,14 @@ bool voxel_brick_capture(VoxelBrickVertex input, PushConstantVoxelBricks pushCon
     const UniformBufferObject ubo = loadUbo(pushConstant.matrixReference);
     const GpuVoxelWorld world = voxel_world(ubo);
     const float3 eye = float3(pushConstant.lightDirectionX, pushConstant.lightDirectionY, pushConstant.lightDirectionZ);
-    const float3 o = voxel_from_render(world, eye);
-    const float3 d = (input.renderPos - eye) / world.voxelSize;
-    const uint slot = input.entry >> 9u;
-    const uint brick = input.entry & 511u;
-    const uint entry = voxel_brick_entry(world, slot, brick);
-    if (entry == 0u)
+    VoxelSurfaceHit hit;
+    if (!voxel_hit_from_eye(world, input.entry, eye, input.renderPos, hit))
         return false;
-    const int3 base = voxel_surface_brick_base(world, input.entry);
-    const float3 invD = voxel_inverse_direction(d);
-    const VoxelBoxSpan span = voxel_intersect_box(o, invD, float3(base), float3(base + 8));
-    if (span.enter > span.exit || span.exit < 0.0)
-        return false;
-    const VoxelHit hit = voxel_walk_brick(world, entry, base, o, d, invD, max(span.enter, 0.0), span.enter < 0.0 ? -1 : span.axis, span.exit);
-    if (!hit.found)
-        return false;
-    const int3 local = voxel_brick_coords(brick) * 8 + hit.cell;
-    const GpuVoxelMaterial material = voxel_material(world, voxel_material_id(world, slot, local));
-    const float3 n = hit.face >= 0 ? voxel_face_normal(uint(hit.face)) : -normalize(d); // (the centre inside the voxel: facing it)
-    const float2 octahedral = oct_encode(n);
+    const GpuVoxelMaterial material = voxel_material(world, voxel_material_id(world, hit.slot, hit.local));
+    const float2 octahedral = oct_encode(hit.normal);
     result.albedo = float4(saturate(material.baseColor.rgb) * (1.0 - saturate(material.metallic)), octahedral.x);
     result.emission = float4(max(material.emission.rgb, float3(0.0)), octahedral.y);
-    const float4 clip = mul(mul(ubo.proj, ubo.view), float4(voxel_to_render(world, o + d * hit.t), 1.0));
-    result.depth = clip.w > 1e-6 ? clip.z / clip.w : 1.0;
+    result.depth = voxel_view_depth(ubo, hit.renderPos, false);
     return true;
 }
 
@@ -471,6 +451,69 @@ VoxelCaptureNearOutput brickCaptureNearFragMain(VoxelBrickVertex input, uniform 
     output.emission = sample.emission;
     output.depth = saturate(sample.depth);
     return output;
+}
+
+// The editor's jitter-free entity IDs and depth (VX3; Renderer::addStableEntityDepthPass, the camera's bricks from addVoxelCameraLists):
+// what picking, the selection outline and the 2D overlay's depth test read while the camera is jittered.
+struct VoxelStableOutput
+{
+    int entityID : SV_Target0;
+    float depth : SV_DepthLessEqual;
+};
+
+struct VoxelStableNearOutput
+{
+    int entityID : SV_Target0;
+    float depth : SV_Depth;
+};
+
+bool voxel_brick_stable(VoxelBrickVertex input, PushConstantVoxelBricks pushConstant, out int entityID, out float depth)
+{
+    entityID = -1;
+    depth = 0.0;
+    const UniformBufferObject ubo = loadUbo(pushConstant.matrixReference);
+    const GpuVoxelWorld world = voxel_world(ubo);
+    VoxelSurfaceHit hit;
+    if (!voxel_hit_from_eye(world, input.entry, ubo.cameraWorldPos.xyz, input.renderPos, hit))
+        return false;
+    entityID = world.entityID;
+    depth = voxel_view_depth(ubo, hit.renderPos, pushConstant.jitterFree != 0u);
+    return true;
+}
+
+[shader("fragment")]
+VoxelStableOutput brickStableFragMain(VoxelBrickVertex input, uniform PushConstantVoxelBricks pushConstant)
+{
+    VoxelStableOutput output;
+    float depth;
+    if (!voxel_brick_stable(input, pushConstant, output.entityID, depth))
+        discard;
+    output.depth = min(depth, input.pos.z);
+    return output;
+}
+
+[shader("fragment")]
+VoxelStableNearOutput brickStableNearFragMain(VoxelBrickVertex input, uniform PushConstantVoxelBricks pushConstant)
+{
+    VoxelStableNearOutput output;
+    float depth;
+    if (!voxel_brick_stable(input, pushConstant, output.entityID, depth))
+        discard;
+    output.depth = saturate(depth);
+    return output;
+}
+
+// The selection mask (Renderer::addSelectionMaskPass) while the voxel world's entity is selected: every pixel where a camera ray meets
+// one of its voxels (no depth: as the meshes' mask, covered pixels count in front of or behind other geometry).
+[shader("fragment")]
+float4 brickMaskFragMain(VoxelBrickVertex input, uniform PushConstantVoxelBricks pushConstant) : SV_Target0
+{
+    const UniformBufferObject ubo = loadUbo(pushConstant.matrixReference);
+    const GpuVoxelWorld world = voxel_world(ubo);
+    VoxelSurfaceHit hit;
+    if (!voxel_hit_from_eye(world, input.entry, ubo.cameraWorldPos.xyz, input.renderPos, hit))
+        discard;
+    return float4(1.0, 1.0, 1.0, 1.0);
 }
 
 // The self-check (Renderer::addLocalShadowPasses, logged by readLocalShadowVoxelCheck): of samples x samples texels spread over a local

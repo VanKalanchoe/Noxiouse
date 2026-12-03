@@ -91,6 +91,15 @@ namespace Nox
             m_voxelCapturePipeline = m_device.createPipeline(desc, m_shaderCompiler.handle());
             desc.shaders.back().entryPoint = "brickCaptureNearFragMain";
             m_voxelCaptureNearPipeline = m_device.createPipeline(desc, m_shaderCompiler.handle());
+            // The editor's jitter-free entity IDs (R32_SINT, with the display depth) and the selection mask (R16_SFLOAT).
+            desc.colorFormats = { NRI_FORMAT_R32_SINT };
+            desc.shaders.back().entryPoint = "brickStableFragMain";
+            m_voxelStablePipeline = m_device.createPipeline(desc, m_shaderCompiler.handle());
+            desc.shaders.back().entryPoint = "brickStableNearFragMain";
+            m_voxelStableNearPipeline = m_device.createPipeline(desc, m_shaderCompiler.handle());
+            desc.colorFormats = { NRI_FORMAT_R16_SFLOAT };
+            desc.shaders.back().entryPoint = "brickMaskFragMain";
+            m_voxelMaskPipeline = m_device.createPipeline(desc, m_shaderCompiler.handle());
         }
         m_voxelPipelinesCreated = true;
     }
@@ -567,6 +576,28 @@ namespace Nox
         return lists;
     }
 
+    Renderer::VoxelPointLists Renderer::voxelCameraLists()
+    {
+        if (m_voxelCameraListsFrame == m_sceneFrameCounter)
+            return m_voxelCameraLists;
+        m_voxelCameraListsFrame = m_sceneFrameCounter;
+        m_voxelCameraLists = {};
+        if (!m_voxelsDrawn)
+            return m_voxelCameraLists;
+        if (!m_voxelCameraCullViews[frameIndex])
+            m_voxelCameraCullViews[frameIndex] = m_device.createBuffer(nri::BufferDesc{ .size = sizeof(shaderio::CullView), .usage = NRI_BUFFER_USAGE_UNIFORM });
+        shaderio::CullView cull{};
+        cull.frustum = uniformData.frustum;
+        cull.flags = shaderio::CULL_INSTANCES;
+        memcpy(m_voxelCameraCullViews[frameIndex].map(0, sizeof(cull)), &cull, sizeof(cull));
+        m_voxelCameraCullViews[frameIndex].unmap();
+        const VoxelPointView camera{ &m_uniformBuffers[frameIndex], &m_voxelCameraCullViews[frameIndex], glm::vec3(uniformData.cameraWorldPos) };
+        static constexpr VoxelPointPassNames kCameraNames{ "Voxel Camera Point Clear", "Voxel Camera Point Culling", "Voxel Camera Point Counts",
+                                                           "Voxel Camera Point Bricks", "Voxel Camera Point Near Bricks", "Voxel Camera Point Unused" };
+        m_voxelCameraLists = addVoxelPointCulling(kCameraNames, std::span<const VoxelPointView>(&camera, 1))[0];
+        return m_voxelCameraLists;
+    }
+
     void Renderer::readVoxelPointLists(RGBuilder& builder, const VoxelPointLists& lists)
     {
         if (!lists.Counts.IsValid())
@@ -579,17 +610,20 @@ namespace Nox
     }
 
     void Renderer::drawVoxelPointBricks(RGPassContext& context, const VoxelPointLists& lists, uint64_t matrixReference, const glm::vec3& eye,
-                                        float shadowTexel, float slopeBias, const nri::Pipeline& nearPipeline, const nri::Pipeline& pipeline)
+                                        float shadowTexel, float slopeBias, const nri::Pipeline& nearPipeline, const nri::Pipeline& pipeline,
+                                        uint32_t options)
     {
         if (!lists.Counts.IsValid())
             return;
         nri::CommandBuffer& cmd = context.Cmd();
         // The state these draws rely on (the command buffer's baseline runs once per chunk, not per pass).
+        const bool depth = (options & VoxelDrawNoDepth) == 0;
         cmd.setCullMode(NRI_CULL_MODE_NONE);
-        cmd.setDepthTestEnable(true);
-        cmd.setDepthWriteEnable(true);
+        cmd.setDepthTestEnable(depth);
+        cmd.setDepthWriteEnable(depth);
         cmd.setDepthCompareOp(NRI_COMPARE_GREATER_OR_EQUAL);
         shaderio::PushConstantVoxelBricks push{};
+        push.jitterFree = (options & VoxelDrawJitterFree) != 0 ? 1u : 0u;
         push.matrixReference = matrixReference;
         push.countsReference = context.BufferReadRef(lists.Counts);
         push.shadow = 2; // faces towards the point (Voxel.slang brickMeshMain)

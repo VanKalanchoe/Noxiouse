@@ -319,7 +319,11 @@ namespace Nox
             slots[m_selectionTaskGroups.size()] = instanceSlot;
             m_selectionTaskGroups.push_back((meshletCount + shaderio::TASK_SHADER_DISPATCH_X - 1) / shaderio::TASK_SHADER_DISPATCH_X);
         }
-        if (m_selectionTaskGroups.empty())
+        // The voxel world while its entity is selected (VX3: Brick Boxes / Compute Rays draw it outside the draw list; Chunk Meshes are
+        // instances above).
+        const bool voxelSelected = m_voxelsDrawn && m_voxelMaskPipeline && std::binary_search(selected.begin(), selected.end(), m_voxelHeader.entityID);
+        const VoxelPointLists voxels = voxelSelected ? voxelCameraLists() : VoxelPointLists{};
+        if (m_selectionTaskGroups.empty() && !voxels.Counts.IsValid())
             return;
 
         FrameGraphResources& resources = m_renderGraph.GetBlackboard().Get<FrameGraphResources>();
@@ -336,8 +340,9 @@ namespace Nox
                 builder.SetRenderArea(m_frame.outputExtent);
                 ReadGpuScene(builder, resources);
                 ReadIfValid(builder, resources.SkinnedVertices);
+                readVoxelPointLists(builder, voxels);
             },
-            [this](RGPassContext& context)
+            [this, voxels](RGPassContext& context)
             {
                 nri::CommandBuffer& cmd = context.Cmd();
 
@@ -359,6 +364,9 @@ namespace Nox
                     cmd.pushData(&references, sizeof(shaderio::PushConstantMeshlets));
                     nri::drawMeshTasks(cmd, m_selectionTaskGroups[index], 1, 1);
                 }
+                // The selected voxel world: every pixel a camera ray meets one of its voxels (near and visible bricks, one pipeline).
+                drawVoxelPointBricks(context, voxels, bufferReadRef(m_uniformBuffers[frameIndex]), glm::vec3(uniformData.cameraWorldPos), 0.0f, 0.0f,
+                                     m_voxelMaskPipeline, m_voxelMaskPipeline, VoxelDrawJitterFree | VoxelDrawNoDepth);
             });
     }
 
