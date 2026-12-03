@@ -1,0 +1,65 @@
+Voxel visibility benchmark 2026-11-29 01:02:50
+Vulkan | build Release | output 1759x1259 | render 1173x839 | VSync off | voxel size 100.00 world units
+Camera -5051.9 4636.9 6758.6 (world units) | 192 of 192 chunks | 66839 brick boxes | 38.6 MB
+GPU ms averaged over 120 frames per candidate; the GPU frame compares all three (chunk meshes are drawn by the mesh passes, not voxel passes)
+
+Brick Boxes: GPU frame 4.451 ms (0.584 ms in the voxel passes)
+  Visibility                     0.004 avg   0.003 min   0.004 max
+  Hi-Z Build                     0.034 avg   0.032 min   0.035 max
+  G-Buffer                       0.157 avg   0.156 min   0.159 max
+  Voxel Cull Clear               0.002 avg   0.001 min   0.002 max
+  Voxel Brick Culling            0.012 avg   0.011 min   0.013 max
+  Voxel Bricks                   0.550 avg   0.536 min   0.578 max
+  Voxel Brick Culling Late       0.009 avg   0.009 min   0.010 max
+  Voxel Counts Readback          0.002 avg   0.002 min   0.003 max
+  Voxel Bricks Late              0.009 avg   0.003 min   0.015 max
+
+Compute Rays: GPU frame 4.607 ms (0.737 ms in the voxel passes)
+  Visibility                     0.004 avg   0.003 min   0.004 max
+  Hi-Z Build                     0.037 avg   0.035 min   0.038 max
+  G-Buffer                       0.158 avg   0.156 min   0.160 max
+  Voxel Rays                     0.700 avg   0.696 min   0.703 max
+  Voxel Ray Composite            0.037 avg   0.036 min   0.038 max
+
+Chunk Meshes: GPU frame 12.475 ms (drawn in the mesh passes: 1256 parts, 1542098 quads, 4949656 triangles)
+  Visibility                     0.290 avg   0.247 min   0.531 max
+  Hi-Z Build                     0.117 avg   0.032 min   0.313 max
+  Instance Culling               0.230 avg   0.146 min   0.467 max
+  Instance Culling Late          0.013 avg   0.008 min   0.281 max
+  Visibility Late                0.005 avg   0.004 min   0.007 max
+  G-Buffer                       0.445 avg   0.440 min   0.717 max
+
+Brick Boxes   GPU frame   4.451 ms  <- fastest here
+Compute Rays  GPU frame   4.607 ms
+Chunk Meshes  GPU frame  12.475 ms
+
+Passes whose time differs (ms; a pass a candidate does not run is 0)
+  Pass                               Brick Boxes Compute Rays Chunk Meshes
+    RT Reflections                         0.000        0.000        2.735
+    Irradiance Probe Capture               0.000        0.000        2.417
+    NRD Reflections                        0.000        0.000        1.897
+    Irradiance Volume Sun Shadow           0.000        0.000        1.362
+    Irradiance Probe 0 Culling             0.000        0.000        1.049
+    Irradiance Volume Clear                0.000        0.000        0.892
+    Voxel Rays                             0.000        0.700        0.000
+    Deferred Lighting                      0.396        0.397        1.036
+    Voxel Bricks                           0.550        0.000        0.000
+    G-Buffer                               0.157        0.158        0.445
+    Visibility                             0.004        0.004        0.290
+    Stable Entity/Depth                    0.000        0.000        0.255
+    Instance Culling                       0.000        0.000        0.230
+    SSGI                                   0.704        0.705        0.922
+    Irradiance Volume Sun Culling          0.000        0.000        0.195
+    Irradiance Probe 1 Culling             0.000        0.000        0.165
+    Sun Shadow Map Resolve                 0.000        0.000        0.138
+    SSR Filter                             0.088        0.088        0.000
+    Hi-Z Build                             0.034        0.037        0.117
+    NRD Guides                             0.000        0.000        0.061
+    Irradiance Probe Relight               0.000        0.000        0.057
+    GTAO                                   0.189        0.189        0.238
+    Entity/Depth Blit                      0.049        0.049        0.000
+    SSR Hi-Z                               0.037        0.037        0.000
+    Occlusion Blur                         0.090        0.091        0.128
+    Voxel Ray Composite                    0.000        0.037        0.000
+    SSR                                    0.036        0.036        0.000
+    SSGI Denoise                           0.218        0.218        0.248

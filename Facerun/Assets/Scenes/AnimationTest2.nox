@@ -1,19 +1,5 @@
 Scene: Untitled
 Entities:
-  - Entity: 11420592067141103643
-    TagComponent:
-      Tag: CubePDOTest
-    TransformComponent:
-      Translation: [-273.3090515136719, 45.474632263183594, 452.15191650390625]
-      Rotation: [0, 0, 0]
-      Scale: [1, 1, 1]
-    MeshComponent:
-      MeshHandle: 11025342519802008604
-      SubmeshIndex: 0
-      SubmeshCount: 1
-    MaterialComponent:
-      MaterialAssets:
-        - 8654792292855177873
   - Entity: 5243082542942906127
     TagComponent:
       Tag: SphereAOLightEffect
@@ -149,17 +135,12 @@ Entities:
       Translation: [0, 0, 0]
       Rotation: [-4.9131017, 0, 0]
       Scale: [1, 1, 1]
-    DirectionalLightComponent:
-      Color: [1, 1, 1]
-      Intensity: 1
-      AngularDiameter: 0.5357
-      ShadowSamples: 1
     EnvironmentLightComponent:
+      Enabled: true
+      RadianceScale: [1, 1, 1]
       Source: ProceduralSky
       TexturePath: ""
-      RadianceScale: [1, 1, 1]
       Rotation: 0
-      Enabled: true
       RayleighScale: 1
       MieScale: 1
       OzoneScale: 1
@@ -191,8 +172,8 @@ Entities:
       FogHeight: 0
       FogStartDistance: 0
       FogMaxOpacity: 1
-      FogColor: [1, 1, 1]
       FogFromEnvironment: true
+      FogColor: [1, 1, 1]
       FogSunScattering: 0.05
       FogSunExponent: 8
   - Entity: 10156721963444547918
@@ -961,3 +942,17 @@ Entities:
       SubmeshCount: 1
     MaterialComponent:
       {}
+  - Entity: 11420592067141103643
+    TagComponent:
+      Tag: CubePDOTest
+    TransformComponent:
+      Translation: [-273.3090515136719, 45.474632263183594, 452.15191650390625]
+      Rotation: [0, 0, 0]
+      Scale: [1, 1, 1]
+    MeshComponent:
+      MeshHandle: 11025342519802008604
+      SubmeshIndex: 0
+      SubmeshCount: 1
+    MaterialComponent:
+      MaterialAssets:
+        - 8654792292855177873

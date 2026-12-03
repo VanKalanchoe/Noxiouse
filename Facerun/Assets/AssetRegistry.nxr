@@ -7236,6 +7236,10 @@ AssetRegistry:
       SkeletalCombine: 0
       SourceMeshIndex: -1
       ImportScale: 1
+  - Handle: 845442381069800611
+    FilePath: Scenes/Voxel.nox
+    SourceFilePath: Scenes/Voxel.nox
+    Type: AssetType::Scene
   - Handle: 847824486371483866
     FilePath: StreamingTest/Meshes/Tile_35_41.nsmesh
     Type: AssetType::StaticMesh
@@ -83595,6 +83599,10 @@ AssetRegistry:
       Format: SRGBA8
       GenerateMips: true
       Flip: false
+  - Handle: 9508786314730693458
+    FilePath: NewUIScreen.nui
+    SourceFilePath: NewUIScreen.nui
+    Type: AssetType::UIDocument
   - Handle: 9509511637682085589
     FilePath: Models/bistro/Materials/bistro_LMBR_00000ec_Paris_LiquorBottle_01_Caps.nmat
     SourceFilePath: Models/bistro/Materials/bistro_LMBR_00000ec_Paris_LiquorBottle_01_Caps.nmat
