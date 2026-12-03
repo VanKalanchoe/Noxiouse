@@ -102,6 +102,7 @@ namespace Nox
         // No Irradiance Volume entity: an automatic one over the scene's bounds (refreshed every second; snapped to whole meters so
         // small changes do not capture it again). Probes at least 2 m apart, at most 32 per axis.
         IrradianceVolumeSubmission automatic;
+        const bool voxels = voxelShadowsActive() && m_voxelCapturePipeline && m_voxelCaptureNearPipeline;
         if (!m_irradianceVolumeSubmission.Valid)
         {
             if (!m_sceneBoundsValid || m_sceneFrameCounter - m_sceneBoundsFrame > 60)
@@ -109,11 +110,26 @@ namespace Nox
                 m_sceneBoundsValid = m_gpuScene.ComputeWorldBounds(m_sceneBoundsMin, m_sceneBoundsMax);
                 m_sceneBoundsFrame = m_sceneFrameCounter;
             }
-            if (!m_sceneBoundsValid)
+            // The meshes' bounds and the voxel world's surface (VX3: Brick Boxes / Compute Rays draw it outside the GPU scene; Chunk
+            // Meshes are meshes): a scene of voxels only gets its volume too.
+            const bool voxelBounds = voxels && m_voxels.SurfaceBoundsValid;
+            if (!m_sceneBoundsValid && !voxelBounds)
                 return;
+            glm::dvec3 boundsMin(std::numeric_limits<double>::max()), boundsMax(std::numeric_limits<double>::lowest());
+            if (m_sceneBoundsValid)
+            {
+                boundsMin = m_renderOrigin + glm::dvec3(m_sceneBoundsMin);
+                boundsMax = m_renderOrigin + glm::dvec3(m_sceneBoundsMax);
+            }
+            if (voxelBounds)
+            {
+                const double voxelSize = m_voxelSubmission.VoxelSizeWorldUnits;
+                boundsMin = glm::min(boundsMin, glm::dvec3(m_voxels.SurfaceMinVoxel) * voxelSize);
+                boundsMax = glm::max(boundsMax, glm::dvec3(m_voxels.SurfaceMaxVoxel) * voxelSize);
+            }
             const double meter = static_cast<double>(WorldUnits::FromMeters(1.0f));
-            const glm::dvec3 worldMin = glm::floor((m_renderOrigin + glm::dvec3(m_sceneBoundsMin)) / meter) * meter;
-            const glm::dvec3 worldMax = glm::ceil((m_renderOrigin + glm::dvec3(m_sceneBoundsMax)) / meter) * meter;
+            const glm::dvec3 worldMin = glm::floor(boundsMin / meter) * meter;
+            const glm::dvec3 worldMax = glm::ceil(boundsMax / meter) * meter;
             const glm::vec3 extents = glm::max(glm::vec3(0.5 * (worldMax - worldMin)), glm::vec3(WorldUnits::FromMeters(1.0f)));
             automatic.Valid = true;
             automatic.Id = ~0ull;
@@ -187,6 +203,11 @@ namespace Nox
             state.Queued[probe] = 1;
             state.CaptureQueue.push_back(probe);
         };
+
+        // The voxel world the probes saw (VX3): another world, more of it uploaded, or switched on / off captures every probe again.
+        const uint64_t captureVoxelRevision = voxels ? voxelShadowRevision() : 0ull;
+        if (std::exchange(state.CaptureVoxelRevision, captureVoxelRevision) != captureVoxelRevision)
+            state.RequeueAll = true;
 
         // Every probe into the capture queue, nearest the camera first (where the viewer is fills first).
         if (state.RequeueAll)
@@ -282,7 +303,7 @@ namespace Nox
         }
 
         const uint32_t entryCount = static_cast<uint32_t>(m_drawList.size());
-        const bool drawReady = entryCount > 0 && m_shadowDepthPipeline && m_shadowDepthMaskPipeline &&
+        const bool drawReady = (entryCount > 0 || voxels) && m_shadowDepthPipeline && m_shadowDepthMaskPipeline &&
             std::all_of(m_instanceCullingPipelines.begin(), m_instanceCullingPipelines.end(), [](const auto& pipeline) { return static_cast<bool>(pipeline); });
         if (!drawReady)
             return;
@@ -412,6 +433,8 @@ namespace Nox
                 nri::Buffer* cullViewBuffer = &m_irradianceCullViews[frameIndex][k];
                 memcpy(cullViewBuffer->map(0, sizeof(cull)), &cull, sizeof(cull));
                 cullViewBuffer->unmap();
+                if (entryCount == 0)
+                    continue; // (voxels only)
 
                 ViewDrawResources& probeDraws = draws[k];
                 probeDraws.VisibleInstances = m_renderGraph.CreateBuffer("Irradiance Probe Visible Instances", { sizeof(uint32_t) * entryCount, NRI_BUFFER_USAGE_STORAGE });
@@ -421,6 +444,19 @@ namespace Nox
                 const RGBuffer flags = m_renderGraph.CreateBuffer("Irradiance Probe Cull Flags", { sizeof(uint32_t) * entryCount, NRI_BUFFER_USAGE_STORAGE });
                 const RGBuffer blocks = m_renderGraph.CreateBuffer("Irradiance Probe Cull Blocks", { sizeof(shaderio::CullBlock) * blockCount, NRI_BUFFER_USAGE_STORAGE });
                 addCullingDispatchPass(kCaptureCullNames[k], probeDraws, flags, blocks, entryCount, RGTexture{}, &m_irradianceFaceUniforms[frameIndex][k * 6], cullViewBuffer);
+            }
+
+            // The voxel world's surface bricks per probe (VX3; addVoxelPointCulling: from its centre, within the same reach box).
+            VoxelPointListArray voxelLists{};
+            if (voxels)
+            {
+                std::array<VoxelPointView, shaderio::MaxIrradianceProbesPerFrame> points{};
+                for (uint32_t k = 0; k < count; ++k)
+                    points[k] = { &m_irradianceFaceUniforms[frameIndex][k * 6], &m_irradianceCullViews[frameIndex][k], m_irradianceCaptureFrame.Centers[k] };
+                static constexpr VoxelPointPassNames kCaptureVoxelNames{ "Irradiance Probe Voxel Clear", "Irradiance Probe Voxel Culling",
+                                                                         "Irradiance Probe Voxel Counts", "Irradiance Probe Voxel Bricks",
+                                                                         "Irradiance Probe Voxel Near Bricks", "Irradiance Probe Voxel Unused" };
+                voxelLists = addVoxelPointCulling(kCaptureVoxelNames, std::span<const VoxelPointView>(points.data(), count));
             }
 
             // The faces: row k holds probe k's six (+X, -X, +Y, -Y, +Z, -Z), unlit.
@@ -446,12 +482,17 @@ namespace Nox
                     ReadGpuScene(builder, resources);
                     ReadIfValid(builder, resources.SkinnedVertices);
                     for (uint32_t k = 0; k < count; ++k)
-                        ReadViewDraws(builder, draws[k]);
+                    {
+                        if (entryCount > 0)
+                            ReadViewDraws(builder, draws[k]);
+                        readVoxelPointLists(builder, voxelLists[k]);
+                    }
                 },
-                [this, draws, count, atlasExtent](RGPassContext& context)
+                [this, draws, count, atlasExtent, entryCount, voxelLists, centers = m_irradianceCaptureFrame.Centers](RGPassContext& context)
                 {
                     nri::CommandBuffer& cmd = context.Cmd();
                     cmd.setDepthTestEnable(true);
+                    cmd.setDepthWriteEnable(true);
                     cmd.setDepthCompareOp(NRI_COMPARE_GREATER_OR_EQUAL);
                     for (uint32_t attachment = 0; attachment < 2; ++attachment)
                     {
@@ -460,9 +501,13 @@ namespace Nox
                     }
                     for (uint32_t k = 0; k < count; ++k)
                     {
-                        MeshletDrawCursor cursor = beginMeshletDraws(context, draws[k]);
-                        cursor.references.ssaoTextureIndex = 0xFFFFFFFF;
-                        cursor.taskFlags = (cursor.taskFlags & ~shaderio::MESHLET_COUNT_TRIANGLES) | shaderio::MESHLET_CULL_FRUSTUM;
+                        MeshletDrawCursor cursor{};
+                        if (entryCount > 0)
+                        {
+                            cursor = beginMeshletDraws(context, draws[k]);
+                            cursor.references.ssaoTextureIndex = 0xFFFFFFFF;
+                            cursor.taskFlags = (cursor.taskFlags & ~shaderio::MESHLET_COUNT_TRIANGLES) | shaderio::MESHLET_CULL_FRUSTUM;
+                        }
                         for (uint32_t face = 0; face < 6; ++face)
                         {
                             const float x = static_cast<float>(face * faceSize);
@@ -470,6 +515,11 @@ namespace Nox
                             const float size = static_cast<float>(faceSize);
                             cmd.setViewportWithCount({ x, y + size, size, -size }, 0.0f, 1.0f); // the graph's flipped viewport on the face
                             cmd.setScissorRect(static_cast<int32_t>(x), static_cast<int32_t>(y), faceSize, faceSize);
+                            // The probe's voxel bricks first (walked from its centre: their albedo, emission, normal and depth).
+                            drawVoxelPointBricks(context, voxelLists[k], bufferReadRef(m_irradianceFaceUniforms[frameIndex][k * 6 + face]), centers[k], 0.0f,
+                                                 0.0f, m_voxelCaptureNearPipeline, m_voxelCapturePipeline);
+                            if (entryCount == 0)
+                                continue;
                             cursor.references.matrixReference = bufferReadRef(m_irradianceFaceUniforms[frameIndex][k * 6 + face]);
                             drawMeshletBucket(cmd, cursor, RenderBucket::Opaque, m_irradianceCapturePipeline, NRI_CULL_MODE_BACK, true, false);
                             drawMeshletBucket(cmd, cursor, RenderBucket::OpaqueDoubleSided, m_irradianceCapturePipeline, NRI_CULL_MODE_NONE, true, false);

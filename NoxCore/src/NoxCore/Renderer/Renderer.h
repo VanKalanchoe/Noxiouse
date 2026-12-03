@@ -1958,6 +1958,10 @@ namespace Nox
             uint32_t ResidentChunks = 0;
             uint32_t ResidentSurface = 0;
             uint64_t Bytes = 0;
+            // The surface bricks' bounds in world voxels (the automatic irradiance volume covers them; set with the world).
+            glm::ivec3 SurfaceMinVoxel{ 0 };
+            glm::ivec3 SurfaceMaxVoxel{ 0 };
+            bool SurfaceBoundsValid = false;
         };
         VoxelWorldSubmission m_voxelSubmission;
         VoxelGpuState m_voxels;
@@ -1975,6 +1979,42 @@ namespace Nox
         nri::Pipeline m_voxelRaysPipeline, m_voxelCompositePipeline;
         nri::Pipeline m_voxelShadowPipeline;     // the brick boxes into a shadow view (depth only, VX3)
         nri::Pipeline m_voxelShadowNearPipeline; // a local light's bricks around it (all faces, exact depth)
+        nri::Pipeline m_voxelCapturePipeline;     // the irradiance volume's probe faces (albedo, emission + normal, depth)
+        nri::Pipeline m_voxelCaptureNearPipeline; // a probe's bricks around its centre (all faces, exact depth)
+        // The surface bricks seen from points -- a local light's position, a probe's centre (VX3): per point, its culling (Voxel.slang
+        // cullMain with useEye: the point's culling planes, no occlusion, the bricks around it in a near list) into its own lists, all
+        // points in one pass (after one pass zeroing their counts), then drawn into the point's views by drawVoxelPointBricks.
+        static constexpr uint32_t MaxVoxelPointViews = 16;
+        struct VoxelPointView
+        {
+            const nri::Buffer* Uniforms = nullptr; // a view's uniforms (the culling's near-plane reach; the scene tables)
+            const nri::Buffer* CullView = nullptr; // the point's culling planes (shaderio::CullView)
+            glm::vec3 Eye{ 0.0f };                 // render space
+        };
+        struct VoxelPointLists
+        {
+            RGBuffer Counts, Early, Near, Late;
+        };
+        struct VoxelPointPassNames
+        {
+            const char* Clear;
+            const char* Culling;
+            const char* Counts;
+            const char* Early;
+            const char* Near;
+            const char* Late;
+        };
+        using VoxelPointListArray = std::array<VoxelPointLists, MaxVoxelPointViews>;
+        // `alsoClear` (optional): a buffer zeroed with the counts (the local lights' self-check results).
+        VoxelPointListArray addVoxelPointCulling(const VoxelPointPassNames& names, std::span<const VoxelPointView> views, RGBuffer alsoClear = {},
+                                                 uint64_t alsoClearBytes = 0);
+        // In a raster pass: the reads its draws need (the counts as indirect arguments and as the shaders' list lengths, the lists).
+        static void readVoxelPointLists(RGBuilder& builder, const VoxelPointLists& lists);
+        // The point's near bricks (all faces, exact depth) then its early ones (faces towards it, conservative depth) into the bound view;
+        // sets the state it relies on (cull mode none, depth writes on; depth bias is the caller's). shadowTexel / slopeBias: a shadow
+        // view's slope bias (0 elsewhere).
+        void drawVoxelPointBricks(RGPassContext& context, const VoxelPointLists& lists, uint64_t matrixReference, const glm::vec3& eye, float shadowTexel,
+                                  float slopeBias, const nri::Pipeline& nearPipeline, const nri::Pipeline& pipeline);
         // The voxel shadow self-check (Passes/ShadowMapPasses.cpp): per shadowed light its culling counts (early / near bricks) and how many
         // sampled texels of its first atlas tile hold a caster, read back every frame and logged when they change from frame to frame,
         // next to the counts the CPU expects from the same world and light. Steady numbers mean the GPU drew the same shadow every frame.
@@ -2325,6 +2365,7 @@ namespace Nox
             uint64_t SunDrawnFrame = 0;
             uint64_t SunPageEvents = 0;
             uint64_t SunVoxelRevision = 0; // voxelShadowRevision() it was drawn with
+            uint64_t CaptureVoxelRevision = 0; // voxelShadowRevision() the probes were captured with (another: every probe again)
             bool SunValid = false;
             bool SunDirty = true;
         } m_irradianceVolume;

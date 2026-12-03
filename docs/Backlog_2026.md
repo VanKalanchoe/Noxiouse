@@ -387,6 +387,12 @@ Built items many of which the user has not tested yet (marked "untested"); the p
 - 2026-12-03: **Quality presets in two families** (the user: "why is Low ray traced"): Raster Low / Medium / High (no ray tracing),
   Ray Traced Low / Medium / High / Ultra (the old Low / Medium / High / Ray Traced (All)). Raster High = the old Raster (All) without
   RT reflections (SSR). Old names in .nproj files map to the new presets (Renderer::ParseQualityName). Not yet run.
+- 2026-12-03: DX12 world grid: lines stayed after turning the grid off and piled up when it came back on; gone after a restart and not
+  seen again (the user will report it if it comes back). Ruled out by reading: the Post Process clear + full redraw of Scene, the present
+  clear, Renderer2D's per-frame data, the RTV heaps (per command buffer). If it returns: a Debug build's D3D12 validation lines + screenshot.
+- 2026-12-03: **VX3 part 2a, voxels in the irradiance volume's probe captures** (Raster presets): addVoxelPointCulling shared by local
+  lights and probes, brickCaptureFragMain / brickCaptureNearFragMain, voxel-only scenes, automatic bounds over the surface bricks,
+  recapture on a new voxel revision. Not yet run.
 
 - 2026-11-26 (user-tested 2026-11-27): **VX0 MagicaVoxel `.vox` models** (`Voxel_Plan_2026-11.md` §4): the Content Browser imports
   `.vox` with the **Import Voxel Model** window (Voxel Size, Pivot, Merge Faces, Combine Models) into static meshes with exact palette
