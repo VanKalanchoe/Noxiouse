@@ -5645,6 +5645,14 @@ namespace Nox
     {
         cmd.bindDescriptorHeaps(&m_resourceHeap, &m_samplerHeap);
 
+        // Input assembly, for the passes that draw with a vertex shader (full-screen triangles: Scene Outlines, OIT Composite; mesh
+        // shader pipelines ignore it). Without it such a draw in a chunk that set none ran with undefined vertex input, topology and
+        // primitive restart: Vulkan validation's "vkCmdSetPrimitiveTopology / vkCmdSetVertexInputEXT never called", D3D12's
+        // "primitive topology D3D_PRIMITIVE_TOPOLOGY_UNDEFINED" every frame. (Vertex fetch is by device address: the input is empty.)
+        cmd.setVertexInput();
+        cmd.setPrimitiveTopology(NRI_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST);
+        cmd.setPrimitiveRestartEnable(false);
+
         // Rasterization (most of these come from VK_EXT_extended_dynamic_state_3).
         cmd.setRasterizerDiscardEnable(false);
         cmd.setPolygonMode(NRI_POLYGON_MODE_FILL);

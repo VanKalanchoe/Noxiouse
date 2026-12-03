@@ -403,6 +403,12 @@ Built items many of which the user has not tested yet (marked "untested"); the p
 - 2026-12-03: **VX4, voxel collision + footsteps** (VoxelCollision, JoltVoxelShape, IPhysics3DScene::SetVoxelColliders,
   Scene::UpdateVoxelWorld headless, Play waits for the collision, GetPhysicalSurface by voxel material); NoxToolsTest "voxel collision"
   + "voxel collision in Jolt" (rays, dropped boxes, a character over chunk seams and a step, 40 materials). Not yet run in the editor.
+- 2026-12-03 (user report): **Vulkan device lost after Create > Shapes > Cube in Voxel.nox** (Debug, Raster High); DX12 the same steps
+  run fine, Chunk Meshes too. The DX12 run showed a D3D12 validation spam *DrawInstanced: primitive topology UNDEFINED* (start-up
+  scene): Scene Outlines and OIT Composite draw with a vertex shader and nothing set input assembly in their chunk (Vulkan validation
+  had reported the same as *vkCmdSetPrimitiveTopology / vkCmdSetVertexInputEXT never called*). Fixed: applyCommandBufferBaseline
+  sets vertex input, topology and primitive restart. Whether that was the Vulkan device loss is not yet known -- waits for a Vulkan
+  retest.
 
 - 2026-11-26 (user-tested 2026-11-27): **VX0 MagicaVoxel `.vox` models** (`Voxel_Plan_2026-11.md` §4): the Content Browser imports
   `.vox` with the **Import Voxel Model** window (Voxel Size, Pivot, Merge Faces, Combine Models) into static meshes with exact palette
