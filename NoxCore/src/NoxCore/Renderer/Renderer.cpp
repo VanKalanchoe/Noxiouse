@@ -6069,13 +6069,17 @@ namespace Nox
         const uint32_t firstEntry = m_drawBucketStarts[static_cast<size_t>(bucket)];
         cursor.references.instanceBaseIndex = firstEntry;
         cursor.references.meshletCulling = cursor.taskFlags;
-        cmd.pushData(&cursor.references, sizeof(shaderio::PushConstantMeshlets));
 
+        // The pipeline first, then its push data: pushed while another pipeline was bound (the voxel bricks' -- they draw first in a
+        // pass that draws both: Stable Entity/Depth, the probe captures, extra views), Vulkan (descriptor heap push data with shader
+        // objects) may not keep it across the bind -- the mesh stage then read buffer address 0 and lost the device (2026-12-03,
+        // Create > Shapes > Cube in a voxel scene). D3D12 keeps root constants across pipeline changes.
         if (cursor.boundPipeline != &pipeline)
         {
             cmd.bindPipeline(NRI_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
             cursor.boundPipeline = &pipeline;
         }
+        cmd.pushData(&cursor.references, sizeof(shaderio::PushConstantMeshlets));
 
         cmd.setCullMode(cullMode);
         cmd.setDepthWriteEnable(depthWrite);
