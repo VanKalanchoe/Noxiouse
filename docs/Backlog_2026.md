@@ -447,6 +447,11 @@ Built items many of which the user has not tested yet (marked "untested"); the p
   VoxelChunkMeshes per-part slots, edited parts re-meshed and swapped, copy-on-write sharing with Play, edits wait for a build reading
   the world; refusals with Chunk Meshes removed). NoxToolsTest "voxel chunk meshes after edits" (every part equal to a full build).
   Not yet run in the editor.
+  User test 2026-12-03: building made other parts vanish (holes in the floor) -- an edited part's old mesh was freed while its
+  instances were registered (UnloadMeshGeometry frees them in the GPU scene) and then removed again: instance ids freed twice, reused
+  by other parts. Fixed: instances removed before the mesh is freed. NoxRuntime window after the window fix: no longer garbage, but
+  the sky shows zoomed in / without clouds until a resize, and some voxels smear (motion vectors) until a second resize -- the runtime
+  renderer starts at its default 640x480 render size and changes size ~2 s later; something follows one size change late. Open.
 
 - 2026-11-26 (user-tested 2026-11-27): **VX0 MagicaVoxel `.vox` models** (`Voxel_Plan_2026-11.md` §4): the Content Browser imports
   `.vox` with the **Import Voxel Model** window (Voxel Size, Pivot, Merge Faces, Combine Models) into static meshes with exact palette

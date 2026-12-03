@@ -292,20 +292,25 @@ namespace Nox
             {
                 geometry[i] = MeshPart(*m_State, *m_World, parts[i]);
             });
+            // The old instances go first, then the old meshes: a mesh's geometry released while instances still use it frees those
+            // instances in the GPU scene itself (UnloadMeshGeometry), and removing them again afterwards freed their ids twice -- new
+            // instances then took ids other parts still used, and those parts vanished (the user's holes in the floor).
             std::vector<uint32_t> removed;
+            for (const Voxel::VoxelPart& part : parts)
+                if (auto found = m_Slots.find(PartKey(part)); found != m_Slots.end())
+                {
+                    removed.insert(removed.end(), found->second.Instances.begin(), found->second.Instances.end());
+                    found->second.Instances.clear();
+                }
+            if (!removed.empty())
+                renderer.RemoveMeshInstances(removed);
             for (size_t i = 0; i < parts.size(); ++i)
             {
                 const uint64_t key = PartKey(parts[i]);
-                if (auto found = m_Slots.find(key); found != m_Slots.end())
-                {
-                    removed.insert(removed.end(), found->second.Instances.begin(), found->second.Instances.end());
-                    m_Slots.erase(found); // (its mesh freed unless a copy still shares it)
-                }
+                m_Slots.erase(key); // (its mesh freed unless a copy still shares it; no instance uses it any more)
                 if (std::shared_ptr<PartMesh> mesh = Upload(geometry[i]))
                     m_Slots[key].Mesh = std::move(mesh);
             }
-            if (!removed.empty())
-                renderer.RemoveMeshInstances(removed);
             // A part still waiting for its first upload is stale now: the build's copy is skipped.
             if (m_NextUpload < m_Built.size())
                 m_Built.erase(std::remove_if(m_Built.begin() + static_cast<std::ptrdiff_t>(m_NextUpload), m_Built.end(),
