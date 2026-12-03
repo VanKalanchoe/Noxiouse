@@ -663,7 +663,6 @@ namespace Nox
         std::shared_ptr<Voxel::VoxelCollision> m_VoxelCollisionInPhysics;
         bool m_VoxelWorldEditable = false; // this scene's own copy (ApplyVoxelBrush)
         bool m_VoxelWorldEditsLogged = false; // ... made by the editor's Voxel Brush: its description holds the edit log (the cache may keep it)
-        bool m_VoxelChunkMeshEditWarned = false;
         entt::entity m_VoxelCollisionOwner = entt::null;
         // The world as chunk meshes while Renderer Settings > Voxel Primary Visibility is Chunk Meshes (SyncGpuScene; shared with Play).
         std::shared_ptr<VoxelChunkMeshes> m_VoxelChunkMeshes;

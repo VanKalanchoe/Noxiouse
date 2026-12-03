@@ -2244,12 +2244,9 @@ namespace Nox
     void Scene::OnVoxelWorldEdited(const std::vector<glm::ivec3>& changedChunks, const std::vector<glm::ivec3>& loadedChunks, const glm::ivec3& lo,
                                    const glm::ivec3& hi)
     {
-        if (m_renderer && m_renderer->GetVoxelVisibility() == Renderer::VoxelVisibility::ChunkMeshes && !m_VoxelChunkMeshEditWarned)
-        {
-            NOX_CORE_WARN("Voxel World: edits are not shown with Voxel Primary Visibility = Chunk Meshes yet (the chunk meshes are not "
-                          "rebuilt after edits; the collision is); switch to Brick Boxes or Compute Rays in Renderer Settings.");
-            m_VoxelChunkMeshEditWarned = true;
-        }
+        // The chunk meshes re-mesh the parts the edit changed at their next sync (VX5 part 4).
+        if (m_VoxelChunkMeshes && m_VoxelWorld)
+            m_VoxelChunkMeshes->OnWorldEdited(m_VoxelWorld, lo, hi, changedChunks, loadedChunks);
         if (!m_VoxelCollision || !m_VoxelCollision->IsReady() || !m_VoxelWorld)
             return;
         const std::vector<Voxel::VoxelCollision::Chunk> rebuilt = m_VoxelCollision->Update(*m_VoxelWorld->World(), lo, hi, changedChunks, loadedChunks);
@@ -2268,14 +2265,6 @@ namespace Nox
         VoxelEditSummary summary;
         if (!m_VoxelWorld || !m_VoxelWorld->IsReady() || m_VoxelWorldEntity < 0)
             return summary;
-        if (m_renderer && m_renderer->GetVoxelVisibility() == Renderer::VoxelVisibility::ChunkMeshes)
-        {
-            if (!m_VoxelChunkMeshEditWarned)
-                NOX_CORE_WARN("Voxel World: edits are not shown with Voxel Primary Visibility = Chunk Meshes yet (the chunk meshes are not "
-                              "rebuilt after edits); switch to Brick Boxes or Compute Rays in Renderer Settings. Edit refused.");
-            m_VoxelChunkMeshEditWarned = true;
-            return summary;
-        }
         const auto start = std::chrono::steady_clock::now();
         MakeVoxelWorldEditable(false);
 
@@ -2291,6 +2280,9 @@ namespace Nox
 
     void Scene::MakeVoxelWorldEditable(bool editsLogged)
     {
+        // A chunk-mesh build still reading the world finishes before it is edited.
+        if (m_VoxelChunkMeshes)
+            m_VoxelChunkMeshes->WaitForBuild();
         // The first edit: this scene's own copy (the world it was handed -- the editor's, which Play started from, or one the world cache
         // holds for other scenes -- stays as it was), and of its collision.
         if (m_VoxelWorldEditable || !m_VoxelWorld)
@@ -2309,6 +2301,17 @@ namespace Nox
         m_VoxelWorld = copy;
         m_VoxelWorldEditable = true;
         m_VoxelWorldEditsLogged = editsLogged;
+        // The chunk meshes follow (VX5 part 4): shared with the scene Play started from, this scene takes its own copy (sharing the parts
+        // it does not change); either way they are the copy's world's now -- no build.
+        if (m_VoxelChunkMeshes)
+        {
+            if (m_VoxelChunkMeshes.use_count() > 1)
+            {
+                std::shared_ptr<VoxelChunkMeshes> meshes = m_VoxelChunkMeshes->CloneForEditing();
+                m_VoxelChunkMeshes = meshes ? meshes : std::make_shared<VoxelChunkMeshes>();
+            }
+            m_VoxelChunkMeshes->AdoptWorld(m_VoxelWorld);
+        }
     }
 
     bool Scene::ApplyEditorVoxelBrush(const glm::dvec3& rayOrigin, const glm::vec3& rayDirection, int operation, int shape, float size, float noise,
@@ -2328,11 +2331,6 @@ namespace Nox
         if (!owner || !owner.HasComponent<VoxelWorldComponent>())
         {
             message = "the scene has no voxel world";
-            return false;
-        }
-        if (m_renderer && m_renderer->GetVoxelVisibility() == Renderer::VoxelVisibility::ChunkMeshes)
-        {
-            message = "edits are not shown with Voxel Primary Visibility = Chunk Meshes yet (Renderer Settings)";
             return false;
         }
         // The world's collision reads it on a worker thread while it builds: edits wait for it (MakeVoxelWorldEditable does).

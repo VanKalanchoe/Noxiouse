@@ -438,7 +438,11 @@ small (`VoxelChunk::BrickHash` stays for finer repairs). The edited chunks repla
 debris VFX in the removed voxels' colours, Chunk Meshes rebuilt after edits (edits refused there now), a server-side script hook for
 game rules (tools, costs), the secret layer's reveals (§3b). User test 2026-12-03 (Vulkan, listen server + one NoxRuntime client): the client's world
 matched the server's (0 of 304 chunks differed); refusals by the reach check as designed; the NoxRuntime window's garbage until a
-resize was its startup resize to the tile (fixed in NoxRuntime: created at the tile's size and place; to confirm).
+resize was its startup resize to the tile (fixed in NoxRuntime: created at the tile's size and place; to confirm). **Part 4a (2026-12-03, tested offline):** Chunk Meshes follow edits -- `Voxel/VoxelMeshState` (the parts' rectangles and the
+corner set, shared with the collision) says which parts' triangles an edit changed; `VoxelChunkMeshes` re-meshes and swaps only those
+(one slot per part, parts shared copy-on-write between the editor's and a Play session's meshes). Every part equal to a full build after
+80 edits; 5.2 parts and 3.8 ms an edit. Open (part 4b+): debris VFX, a server-side script hook for game rules, the secret layer's
+reveals (§3b).
 
 The voxel draw (box list + DDA, depth only) in every pass that draws geometry itself: sun shadow cascades (cascade caching invalidated
 by edits inside a cascade's bounds), the local-light shadow atlas, the irradiance volume and reflection probe captures, extra views

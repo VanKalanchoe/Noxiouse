@@ -8,6 +8,7 @@
 // edges split there too) -- from the rectangles and corner set kept from the build, so the result is the same as a full build.
 
 #include "VoxelChunkMesher.h"
+#include "VoxelMeshState.h"
 #include "VoxelTypes.h"
 
 #include <ankerl/unordered_dense.h>
@@ -63,13 +64,10 @@ namespace Nox::Voxel
         std::vector<Chunk> Update(const VoxelWorld& voxels, const glm::ivec3& editMin, const glm::ivec3& editMax,
                                   const std::vector<glm::ivec3>& changedChunks, const std::vector<glm::ivec3>& loadedChunks);
 
-        struct MeshState
-        {
-            float VoxelSize = 1.0f;
-            ankerl::unordered_dense::map<uint64_t, std::array<std::vector<VoxelQuad>, 8>> Quads; // per chunk key, per part
-            VoxelCornerSet Corners;
-        };
-        static std::vector<Chunk> Build(const VoxelWorld& voxels, float voxelSizeWorldUnits, const std::atomic<bool>* cancel, MeshState* state);
+        // The build with its meshing state kept (what Update needs; the chunk meshes keep their own, VoxelMeshState).
+        static std::vector<Chunk> Build(const VoxelWorld& voxels, float voxelSizeWorldUnits, const std::atomic<bool>* cancel, VoxelMeshState* state);
+        // One chunk's triangles from a meshing state (a full build's and Update's: the same result).
+        static Chunk BuildChunk(const VoxelMeshState& state, const glm::ivec3& chunk, float voxelSizeWorldUnits);
 
     private:
         struct CloneTag {};
@@ -80,7 +78,8 @@ namespace Nox::Voxel
         std::shared_ptr<const VoxelSceneWorld> m_World;
         std::vector<Chunk> m_Chunks;
         ankerl::unordered_dense::map<uint64_t, uint32_t> m_ChunkIndex; // chunk key -> index in m_Chunks
-        std::unique_ptr<MeshState> m_State;
+        std::unique_ptr<VoxelMeshState> m_State;
+        float m_VoxelSize = 1.0f;
         uint64_t m_Triangles = 0;
         double m_BuildMs = 0.0;
         std::atomic<bool> m_Ready{ false };

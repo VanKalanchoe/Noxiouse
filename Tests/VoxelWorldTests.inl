@@ -9,6 +9,7 @@
 #include "NoxCore/Voxel/VoxelGpuData.h"
 #include "NoxCore/Voxel/VoxelGenerator.h"
 #include "NoxCore/Voxel/VoxelMaterialTable.h"
+#include "NoxCore/Voxel/VoxelMeshState.h"
 #include "NoxCore/Voxel/VoxelNetSync.h"
 #include "NoxCore/Voxel/VoxelSceneWorld.h"
 #include "NoxCore/Voxel/VoxelStamp.h"
@@ -1836,4 +1837,121 @@ static void TestVoxelNetEdits()
           Latency, afterServerEdits, concurrentMs, differ1, differ2, pendingLeft, reachRejected, tooBig, burstRejected, differAfterRejects,
           corrupted, mismatches2, differAfterRepair, waited, joined3, received3, mismatches3, differ3, refusedMalformed, packedWrong, stats.Sequence,
           stats.ChunksSent, stats.BytesSent / 1024);
+}
+
+// Chunk meshes after edits (VX5 part 4): only the parts VoxelMeshState::Update names are meshed again, and every part's mesh then equals
+// a full build of the edited world (what Renderer/VoxelChunkMeshes does per part).
+static void TestVoxelChunkMeshEdits()
+{
+    using namespace VoxelWorldTest;
+    SECTION("voxel chunk meshes after edits (VX5)");
+
+    Nox::Voxel::VoxelSceneWorldDesc desc;
+    desc.RegionRadius = 2;
+    Nox::Voxel::VoxelSceneWorld original(desc);
+    while (!original.IsReady())
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    std::shared_ptr<Nox::Voxel::VoxelSceneWorld> world = original.CloneForEditing();
+    const float voxelSize = 10.0f; // world units (0.1 m at 100 a metre)
+    const MaterialId stone = world->MaterialTable().Find("Stone");
+
+    auto partKey = [](const VoxelPart& part) { return ChunkKey(part.Chunk) * 8u + static_cast<uint64_t>(part.Index); };
+    auto meshOf = [&](const VoxelMeshState& state, const VoxelPart& part)
+    {
+        return BuildPartMesh(state.Quads(part), world->MaterialTable(), voxelSize, part.Origin(), glm::ivec3(0), &state.Corners());
+    };
+    auto sameMesh = [](const VoxelPartMesh& a, const VoxelPartMesh& b)
+    {
+        if (a.Surfaces.size() != b.Surfaces.size() || a.Quads != b.Quads)
+            return false;
+        for (size_t i = 0; i < a.Surfaces.size(); ++i)
+        {
+            const VoxelMeshSurface& x = a.Surfaces[i];
+            const VoxelMeshSurface& y = b.Surfaces[i];
+            if (x.Positions != y.Positions || x.Normals != y.Normals || x.Colors != y.Colors || x.Indices != y.Indices || x.Roughness != y.Roughness ||
+                x.Metallic != y.Metallic || x.Emission != y.Emission)
+                return false;
+        }
+        return true;
+    };
+
+    VoxelMeshState state;
+    state.Build(*world->World());
+    std::map<uint64_t, VoxelPartMesh> meshes;
+    for (const glm::ivec3& chunk : state.Chunks())
+        for (int p = 0; p < 8; ++p)
+            if (!state.Quads({ chunk, p }).empty())
+                meshes[partKey({ chunk, p })] = meshOf(state, { chunk, p });
+    const size_t partsBefore = meshes.size();
+
+    auto surfaceAt = [](const VoxelWorld& voxels, int x, int z)
+    {
+        for (int y = 400; y > -400; --y)
+            if (voxels.GetVoxel({ x, y, z }) != Air)
+                return y;
+        return 0;
+    };
+    std::mt19937 random(11);
+    size_t dirtyTotal = 0, edits = 0;
+    double updateMs = 0.0, worstMs = 0.0;
+    for (int i = 0; i < 80; ++i)
+    {
+        // Digs and builds over chunk and part borders (x, z near multiples of 32), and a shaft down through several chunks.
+        const int x = static_cast<int>(random() % 5) * 32 - 64 + static_cast<int>(random() % 7) - 3;
+        const int z = static_cast<int>(random() % 5) * 32 - 64 + static_cast<int>(random() % 7) - 3;
+        const int y = surfaceAt(*world->World(), x, z);
+        VoxelBrush brush = i % 4 == 3 ? VoxelBrush::Box(glm::dvec3(x, y + 4, z), glm::dvec3(3.0), BrushOperation::Add, stone)
+                                      : VoxelBrush::Sphere(glm::dvec3(x, y - (i == 40 ? 60 : 0), z), i == 40 ? 12.0 : 5.0, BrushOperation::Subtract, Air,
+                                                           1.0, static_cast<uint32_t>(i));
+        if (i == 40)
+            brush = VoxelBrush::Cylinder(glm::dvec3(x, y - 60, z), 4.0, 64.0, BrushOperation::Subtract);
+        const Nox::Voxel::VoxelSceneWorld::EditResult result = world->Apply(brush);
+        if (result.Brush.ChangedVoxels == 0 && result.Brush.LoadedChunks.empty())
+            continue;
+        ++edits;
+        const auto start = std::chrono::steady_clock::now();
+        const std::vector<VoxelPart> dirty = state.Update(*world->World(), brush.MinVoxel(), brush.MaxVoxel(), result.Brush.ChangedChunks,
+                                                          result.Brush.LoadedChunks);
+        for (const VoxelPart& part : dirty)
+        {
+            if (state.Quads(part).empty())
+                meshes.erase(partKey(part));
+            else
+                meshes[partKey(part)] = meshOf(state, part);
+        }
+        const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+        updateMs += ms;
+        worstMs = std::max(worstMs, ms);
+        dirtyTotal += dirty.size();
+    }
+
+    // A full build of the edited world: every part's mesh the same, none missing, none left over.
+    VoxelMeshState full;
+    full.Build(*world->World());
+    size_t differ = 0, missing = 0, extra = 0, compared = 0;
+    std::set<uint64_t> fullParts;
+    for (const glm::ivec3& chunk : full.Chunks())
+        for (int p = 0; p < 8; ++p)
+        {
+            const VoxelPart part{ chunk, p };
+            if (full.Quads(part).empty())
+                continue;
+            fullParts.insert(partKey(part));
+            const auto found = meshes.find(partKey(part));
+            if (found == meshes.end())
+            {
+                ++missing;
+                continue;
+            }
+            ++compared;
+            differ += !sameMesh(found->second, meshOf(full, part));
+        }
+    for (const auto& [key, _] : meshes)
+        extra += !fullParts.contains(key);
+    CHECK(edits >= 60 && compared > 0 && differ == 0 && missing == 0 && extra == 0,
+          "{} edits over part and chunk borders (and a shaft through chunks): {:.1f} parts re-meshed per edit, the state's update + their "
+          "meshes {:.2f} ms an edit (worst {:.2f}); against a full build of the edited world: {} parts compared ({} before), {} differ, "
+          "{} missing, {} left over",
+          edits, edits ? static_cast<double>(dirtyTotal) / edits : 0.0, edits ? updateMs / edits : 0.0, worstMs, compared, partsBefore, differ,
+          missing, extra);
 }
