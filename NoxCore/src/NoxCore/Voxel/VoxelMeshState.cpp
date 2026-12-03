@@ -1,0 +1,195 @@
+#include "VoxelMeshState.h"
+
+#include "VoxelChunk.h"
+#include "VoxelWorld.h"
+
+#include <algorithm>
+#include <iterator>
+#include <thread>
+#include <tuple>
+
+namespace Nox::Voxel
+{
+    uint32_t VoxelBuildThreads()
+    {
+        return std::max(1u, std::min<uint32_t>(std::thread::hardware_concurrency(), 16u));
+    }
+
+    void VoxelParallelFor(size_t count, uint32_t threads, const std::function<void(size_t)>& job)
+    {
+        std::atomic<size_t> next{ 0 };
+        auto work = [&]()
+        {
+            for (size_t i = next++; i < count; i = next++)
+                job(i);
+        };
+        std::vector<std::thread> workers;
+        for (uint32_t t = 1; t < std::max(threads, 1u); ++t)
+            workers.emplace_back(work);
+        work();
+        for (std::thread& worker : workers)
+            worker.join();
+    }
+
+    namespace
+    {
+        bool PartOrder(const VoxelPart& a, const VoxelPart& b)
+        {
+            return std::tie(a.Chunk.y, a.Chunk.z, a.Chunk.x, a.Index) < std::tie(b.Chunk.y, b.Chunk.z, b.Chunk.x, b.Index);
+        }
+
+        bool SameQuads(const std::vector<VoxelQuad>& a, const std::vector<VoxelQuad>& b)
+        {
+            return a.size() == b.size() && std::equal(a.begin(), a.end(), b.begin(), [](const VoxelQuad& x, const VoxelQuad& y)
+            {
+                return x.Face == y.Face && x.Slice == y.Slice && x.A == y.A && x.B == y.B && x.W == y.W && x.H == y.H && x.Material == y.Material;
+            });
+        }
+    }
+
+    bool VoxelMeshState::Build(const VoxelWorld& voxels, const std::atomic<bool>* cancel, uint32_t threads)
+    {
+        auto cancelled = [cancel]() { return cancel && cancel->load(std::memory_order_relaxed); };
+        std::vector<glm::ivec3> chunks;
+        voxels.ForEachChunk([&chunks](const glm::ivec3& chunk, const VoxelChunk& data)
+        {
+            if (!data.IsEmpty())
+                chunks.push_back(chunk);
+        });
+        std::sort(chunks.begin(), chunks.end(), [](const glm::ivec3& a, const glm::ivec3& b) { return std::tie(a.y, a.z, a.x) < std::tie(b.y, b.z, b.x); });
+        std::vector<std::vector<VoxelQuad>> quads(chunks.size() * 8);
+        VoxelParallelFor(quads.size(), threads == 0 ? VoxelBuildThreads() : threads, [&](size_t i)
+        {
+            if (!cancelled())
+                MeshChunkPart(voxels, chunks[i / 8], VoxelPart{ chunks[i / 8], static_cast<int>(i % 8) }.Offset(), quads[i]);
+        });
+        if (cancelled())
+            return false;
+        m_Quads.clear();
+        m_Corners = {};
+        for (size_t c = 0; c < chunks.size(); ++c)
+        {
+            std::array<std::vector<VoxelQuad>, 8>& parts = m_Quads[ChunkKey(chunks[c])];
+            for (int p = 0; p < 8; ++p)
+            {
+                m_Corners.Add(chunks[c], VoxelPart{ chunks[c], p }.Offset(), quads[c * 8 + p]);
+                parts[p] = std::move(quads[c * 8 + p]);
+            }
+        }
+        return true;
+    }
+
+    const std::vector<VoxelQuad>& VoxelMeshState::Quads(const VoxelPart& part) const
+    {
+        static const std::vector<VoxelQuad> none;
+        const auto found = m_Quads.find(ChunkKey(part.Chunk));
+        return found == m_Quads.end() || part.Index < 0 || part.Index > 7 ? none : found->second[part.Index];
+    }
+
+    std::vector<glm::ivec3> VoxelMeshState::Chunks() const
+    {
+        std::vector<glm::ivec3> chunks;
+        chunks.reserve(m_Quads.size());
+        for (const auto& [key, _] : m_Quads)
+            chunks.push_back(ChunkFromKey(key));
+        std::sort(chunks.begin(), chunks.end(), [](const glm::ivec3& a, const glm::ivec3& b) { return std::tie(a.y, a.z, a.x) < std::tie(b.y, b.z, b.x); });
+        return chunks;
+    }
+
+    std::vector<VoxelPart> VoxelMeshState::Update(const VoxelWorld& voxels, const glm::ivec3& editMin, const glm::ivec3& editMax,
+                                                  const std::vector<glm::ivec3>& changedChunks, const std::vector<glm::ivec3>& loadedChunks)
+    {
+        // 1. The parts whose rectangles may have changed: a part's faces depend on its voxels and the one-voxel layer around it -- those
+        //    within a voxel of the edit; every part of a newly loaded chunk and of its neighbours (they had taken it for air).
+        ankerl::unordered_dense::set<uint64_t> fullChunks;
+        for (const glm::ivec3& chunk : loadedChunks)
+        {
+            fullChunks.insert(ChunkKey(chunk));
+            static constexpr glm::ivec3 faces[6] = { { 1, 0, 0 }, { -1, 0, 0 }, { 0, 1, 0 }, { 0, -1, 0 }, { 0, 0, 1 }, { 0, 0, -1 } };
+            for (const glm::ivec3& face : faces)
+                fullChunks.insert(ChunkKey(chunk + face));
+        }
+        std::vector<VoxelPart> candidates;
+        auto addParts = [&](const glm::ivec3& chunk)
+        {
+            const bool full = fullChunks.contains(ChunkKey(chunk));
+            for (int p = 0; p < 8; ++p)
+            {
+                const glm::ivec3 origin = VoxelPart{ chunk, p }.Origin();
+                const glm::ivec3 lo = origin - glm::ivec3(1), hi = origin + glm::ivec3(MeshPartSize);
+                if (full || !(glm::any(glm::lessThan(hi, editMin)) || glm::any(glm::greaterThan(lo, editMax))))
+                    candidates.push_back({ chunk, p });
+            }
+        };
+        // (Every chunk within a voxel of the edit, not only the changed ones: a face on a chunk's border depends on the voxel across
+        // it -- an edit of the neighbour's last layer changes this chunk's faces with none of its voxels.)
+        ankerl::unordered_dense::set<uint64_t> seen;
+        if (!changedChunks.empty() || !loadedChunks.empty())
+        {
+            const glm::ivec3 lo = ChunkOf(editMin - glm::ivec3(1)), hi = ChunkOf(editMax + glm::ivec3(1));
+            for (int z = lo.z; z <= hi.z; ++z)
+                for (int y = lo.y; y <= hi.y; ++y)
+                    for (int x = lo.x; x <= hi.x; ++x)
+                        if (seen.insert(ChunkKey(glm::ivec3(x, y, z))).second)
+                            addParts(glm::ivec3(x, y, z));
+        }
+        for (const glm::ivec3& chunk : loadedChunks)
+            if (seen.insert(ChunkKey(chunk)).second)
+                addParts(chunk);
+        for (uint64_t key : fullChunks)
+            if (seen.insert(key).second)
+                addParts(ChunkFromKey(key));
+
+        // 2. Each meshed again; its old rectangles' corners out of the set, the new ones in; the corners that came or went noted.
+        ankerl::unordered_dense::set<uint64_t> dirtyKeys; // chunk key * 8 + part (as a set of parts)
+        std::vector<VoxelPart> dirty;
+        auto markDirty = [&](const VoxelPart& part)
+        {
+            const uint64_t key = ChunkKey(part.Chunk) * 8u + static_cast<uint64_t>(part.Index);
+            if (dirtyKeys.insert(key).second)
+                dirty.push_back(part);
+        };
+        std::vector<glm::ivec3> changedCorners, oldCorners, newCorners;
+        std::vector<VoxelQuad> fresh;
+        for (const VoxelPart& part : candidates)
+        {
+            if (!voxels.Find(part.Chunk))
+                continue; // (not loaded: nothing to mesh)
+            std::array<std::vector<VoxelQuad>, 8>& cached = m_Quads[ChunkKey(part.Chunk)];
+            fresh.clear();
+            MeshChunkPart(voxels, part.Chunk, part.Offset(), fresh);
+            if (SameQuads(fresh, cached[part.Index]))
+                continue;
+            oldCorners.clear();
+            newCorners.clear();
+            VoxelCornerSet::Corners(part.Chunk, part.Offset(), cached[part.Index], oldCorners);
+            VoxelCornerSet::Corners(part.Chunk, part.Offset(), fresh, newCorners);
+            m_Corners.Remove(part.Chunk, part.Offset(), cached[part.Index]);
+            m_Corners.Add(part.Chunk, part.Offset(), fresh);
+            std::set_symmetric_difference(oldCorners.begin(), oldCorners.end(), newCorners.begin(), newCorners.end(), std::back_inserter(changedCorners),
+                                          [](const glm::ivec3& a, const glm::ivec3& b) { return std::tie(a.x, a.y, a.z) < std::tie(b.x, b.y, b.z); });
+            cached[part.Index] = fresh;
+            markDirty(part);
+        }
+        // 3. A corner that came or went splits (or no longer splits) the edges of every part whose closed box holds it -- also across
+        //    part and chunk boundaries.
+        for (const glm::ivec3& corner : changedCorners)
+        {
+            const glm::ivec3 lo(FloorDiv(corner.x - 1, MeshPartSize), FloorDiv(corner.y - 1, MeshPartSize), FloorDiv(corner.z - 1, MeshPartSize));
+            const glm::ivec3 hi(FloorDiv(corner.x, MeshPartSize), FloorDiv(corner.y, MeshPartSize), FloorDiv(corner.z, MeshPartSize));
+            for (int z = lo.z; z <= hi.z; ++z)
+                for (int y = lo.y; y <= hi.y; ++y)
+                    for (int x = lo.x; x <= hi.x; ++x)
+                    {
+                        const glm::ivec3 global(x, y, z); // in parts
+                        const glm::ivec3 chunk(FloorDiv(x, ChunkSize / MeshPartSize), FloorDiv(y, ChunkSize / MeshPartSize), FloorDiv(z, ChunkSize / MeshPartSize));
+                        if (!m_Quads.contains(ChunkKey(chunk)))
+                            continue;
+                        const glm::ivec3 offset = global - chunk * (ChunkSize / MeshPartSize);
+                        markDirty({ chunk, offset.x + 2 * offset.y + 4 * offset.z });
+                    }
+        }
+        std::sort(dirty.begin(), dirty.end(), PartOrder);
+        return dirty;
+    }
+}

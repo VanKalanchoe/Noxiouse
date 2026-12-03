@@ -35,6 +35,15 @@ namespace Nox
         }
     }
 
+    VoxelChunkMeshes::PartMesh::~PartMesh()
+    {
+        // (a mesh's geometry released without the renderer removing its instances first: UnloadMesh deactivates them)
+        if (Mesh)
+            Mesh->ReleaseGeometry();
+        if (Handle != 0 && Project::GetActive())
+            Project::GetActiveAssetManager().RemoveMemoryAsset(Handle);
+    }
+
     VoxelChunkMeshes::~VoxelChunkMeshes()
     {
         m_Cancel = true;
@@ -43,135 +52,180 @@ namespace Nox
         Release(nullptr);
     }
 
+    void VoxelChunkMeshes::RemoveInstances(Renderer& renderer)
+    {
+        std::vector<uint32_t> instances;
+        for (auto& [_, slot] : m_Slots)
+        {
+            instances.insert(instances.end(), slot.Instances.begin(), slot.Instances.end());
+            slot.Instances.clear();
+        }
+        if (!instances.empty())
+            renderer.RemoveMeshInstances(instances);
+    }
+
     void VoxelChunkMeshes::Release(Renderer* renderer)
     {
-        if (renderer && !m_Instances.empty())
-            renderer->RemoveMeshInstances(m_Instances);
-        m_Instances.clear();
-        m_Registered = 0;
-        // (a mesh's geometry released without the renderer removing its instances first: UnloadMesh deactivates them)
-        for (const Ref<StaticMesh>& mesh : m_Meshes)
-            mesh->ReleaseGeometry();
-        if (Project::GetActive())
-            for (AssetHandle handle : m_Handles)
-                Project::GetActiveAssetManager().RemoveMemoryAsset(handle);
-        m_Meshes.clear();
-        m_Handles.clear();
+        if (renderer)
+            RemoveInstances(*renderer);
+        m_Slots.clear(); // (each part's mesh is freed once no copy holds it)
+        m_Built.clear();
+        m_NextUpload = 0;
+        m_Dirty.clear();
+        m_Edits.clear();
+        m_State.reset();
+    }
+
+    VoxelChunkMeshes::PartGeometry VoxelChunkMeshes::MeshPart(const Voxel::VoxelMeshState& state, const Voxel::VoxelSceneWorld& world,
+                                                              const Voxel::VoxelPart& part)
+    {
+        PartGeometry geometry;
+        geometry.Part = part;
+        const std::vector<Voxel::VoxelQuad>& quads = state.Quads(part);
+        if (quads.empty())
+            return geometry;
+        // All parts share one anchor, the world origin: positions are whole voxels times the voxel size, so a vertex two parts share is
+        // bitwise the same in both and the GPU moves both the same (one instance transform for all). Each edge is split at the corners
+        // on it (the corner set over every part): watertight, no T-junction gaps (the user's first run showed them as holes everywhere).
+        const float voxelSize = WorldUnits::FromMeters(world.Desc().VoxelSize);
+        const glm::ivec3 origin = part.Origin();
+        const Voxel::VoxelPartMesh mesh = Voxel::BuildPartMesh(quads, world.MaterialTable(), voxelSize, origin, glm::ivec3(0), &state.Corners());
+        const glm::dvec3 corner = glm::dvec3(origin) * static_cast<double>(voxelSize);
+        geometry.Distance = corner.x * corner.x + corner.z * corner.z;
+        geometry.Quads = mesh.Quads;
+        for (const Voxel::VoxelMeshSurface& surface : mesh.Surfaces)
+        {
+            MeshData data;
+            data.Name = "Voxel Surface";
+            data.VertexColors = true;
+            data.Vertices.resize(surface.Positions.size());
+            for (size_t v = 0; v < surface.Positions.size(); ++v)
+            {
+                shaderio::Vertex& vertex = data.Vertices[v];
+                vertex.pos = surface.Positions[v];
+                vertex.normal = surface.Normals[v];
+                vertex.tangent = TangentFor(surface.Normals[v]);
+                vertex.color = surface.Colors[v];
+            }
+            geometry.Triangles += surface.Indices.size() / 3;
+            MeshImporter::BuildRuntimeGeometry(data, surface.Indices, false);
+            if (data.Draws.empty())
+                continue;
+            MaterialData material;
+            material.Name = "Voxel Surface";
+            material.BaseColorFactor = glm::vec4(1.0f); // (the colour is the vertices')
+            material.RoughnessFactor = std::clamp(surface.Roughness, 0.0f, 1.0f);
+            material.MetallicFactor = std::clamp(surface.Metallic, 0.0f, 1.0f);
+            material.EmissiveFactor = surface.Emission;
+            geometry.Submeshes.push_back(std::move(data));
+            geometry.Materials.push_back(material);
+        }
+        return geometry;
+    }
+
+    std::shared_ptr<VoxelChunkMeshes::PartMesh> VoxelChunkMeshes::Upload(PartGeometry& geometry)
+    {
+        if (geometry.Submeshes.empty() || !Project::GetActive())
+            return nullptr;
+        // A memory StaticMesh (as DynamicMeshes makes them).
+        auto part = std::make_shared<PartMesh>();
+        part->Mesh = CreateRef<StaticMesh>();
+        for (size_t s = 0; s < geometry.Submeshes.size(); ++s)
+        {
+            part->Mesh->m_SubMeshes.push_back(Renderer::UploadMesh(geometry.Submeshes[s], true));
+            part->Mesh->m_SubmeshNames.push_back(geometry.Submeshes[s].Name);
+        }
+        part->Mesh->m_Materials = geometry.Materials;
+        part->Mesh->m_MaterialAssets.assign(geometry.Submeshes.size(), AssetHandle(0));
+        geometry.Submeshes.clear(); // (on the GPU now; the CPU copy is not needed)
+        geometry.Submeshes.shrink_to_fit();
+        part->Handle = AssetHandle();
+        Project::GetActiveAssetManager().AddMemoryAsset(part->Handle, Ref<Asset>(part->Mesh));
+        part->Quads = geometry.Quads;
+        part->Triangles = geometry.Triangles;
+        return part;
     }
 
     void VoxelChunkMeshes::Build(std::shared_ptr<const Voxel::VoxelSceneWorld> world)
     {
         const auto start = std::chrono::steady_clock::now();
-        const Voxel::VoxelWorld& voxels = *world->World();
-        const Voxel::VoxelMaterialTable& materials = world->MaterialTable();
-        const float voxelSize = WorldUnits::FromMeters(world->Desc().VoxelSize);
-
-        // Every part of every chunk with voxels, meshed on worker threads (the world is read-only once built).
-        std::vector<std::pair<glm::ivec3, glm::ivec3>> jobs;
-        voxels.ForEachChunk([&jobs](const glm::ivec3& chunk, const Voxel::VoxelChunk& data)
-        {
-            if (!data.IsEmpty())
-                for (int32_t p = 0; p < 8; ++p)
-                    jobs.emplace_back(chunk, glm::ivec3(p & 1, (p >> 1) & 1, (p >> 2) & 1));
-        });
-        // Three steps, each on the worker threads: every part's quads; every quad corner (one set, so parts see across their borders);
-        // then the meshes, each edge split at the corners on it -- watertight, no T-junction gaps (the user's first run showed them as
-        // holes everywhere). All parts share one anchor, the world origin: positions are whole voxels times the voxel size, so a vertex
-        // two parts share is bitwise the same in both and the GPU moves both the same (one instance transform for all).
-        const uint32_t threads = std::max(1u, std::min<uint32_t>(std::thread::hardware_concurrency(), 16u));
-        auto parallel = [threads](size_t count, const std::function<void(size_t)>& job)
-        {
-            std::atomic<size_t> next{ 0 };
-            auto work = [&]()
-            {
-                for (size_t i = next++; i < count; i = next++)
-                    job(i);
-            };
-            std::vector<std::thread> workers;
-            for (uint32_t t = 1; t < threads; ++t)
-                workers.emplace_back(work);
-            work();
-            for (std::thread& worker : workers)
-                worker.join();
-        };
-        std::vector<std::vector<Voxel::VoxelQuad>> quads(jobs.size());
-        parallel(jobs.size(), [&](size_t i)
+        // Every part's rectangles and the corner set over them (worker threads), kept for edits; then every part with faces meshed.
+        auto state = std::make_unique<Voxel::VoxelMeshState>();
+        if (!state->Build(*world->World(), &m_Cancel))
+            return;
+        std::vector<Voxel::VoxelPart> parts;
+        for (const glm::ivec3& chunk : state->Chunks())
+            for (int p = 0; p < 8; ++p)
+                if (!state->Quads({ chunk, p }).empty())
+                    parts.push_back({ chunk, p });
+        std::vector<PartGeometry> built(parts.size());
+        Voxel::VoxelParallelFor(parts.size(), Voxel::VoxelBuildThreads(), [&](size_t i)
         {
             if (!m_Cancel)
-                Voxel::MeshChunkPart(voxels, jobs[i].first, jobs[i].second, quads[i]);
+                built[i] = MeshPart(*state, *world, parts[i]);
         });
-        Voxel::VoxelCornerSet corners;
-        for (size_t i = 0; i < jobs.size() && !m_Cancel; ++i)
-            corners.Add(jobs[i].first, jobs[i].second, quads[i]);
-
-        std::vector<PartGeometry> parts(jobs.size());
-        parallel(jobs.size(), [&](size_t i)
-        {
-            if (m_Cancel || quads[i].empty())
-                return;
-            const glm::ivec3 origin = Voxel::PartOrigin(jobs[i].first, jobs[i].second);
-            const Voxel::VoxelPartMesh mesh = Voxel::BuildPartMesh(quads[i], materials, voxelSize, origin, glm::ivec3(0), &corners);
-            quads[i] = {};
-            PartGeometry& part = parts[i];
-            part.Corner = glm::dvec3(0.0); // (the shared anchor)
-            part.Center = glm::dvec3(origin) * static_cast<double>(voxelSize);
-            part.Quads = mesh.Quads;
-            for (const Voxel::VoxelMeshSurface& surface : mesh.Surfaces)
-            {
-                MeshData data;
-                data.Name = "Voxel Surface";
-                data.VertexColors = true;
-                data.Vertices.resize(surface.Positions.size());
-                for (size_t v = 0; v < surface.Positions.size(); ++v)
-                {
-                    shaderio::Vertex& vertex = data.Vertices[v];
-                    vertex.pos = surface.Positions[v];
-                    vertex.normal = surface.Normals[v];
-                    vertex.tangent = TangentFor(surface.Normals[v]);
-                    vertex.color = surface.Colors[v];
-                }
-                part.Triangles += surface.Indices.size() / 3;
-                MeshImporter::BuildRuntimeGeometry(data, surface.Indices, false);
-                if (data.Draws.empty())
-                    continue;
-                MaterialData material;
-                material.Name = "Voxel Surface";
-                material.BaseColorFactor = glm::vec4(1.0f); // (the colour is the vertices')
-                material.RoughnessFactor = std::clamp(surface.Roughness, 0.0f, 1.0f);
-                material.MetallicFactor = std::clamp(surface.Metallic, 0.0f, 1.0f);
-                material.EmissiveFactor = surface.Emission;
-                part.Submeshes.push_back(std::move(data));
-                part.Materials.push_back(material);
-            }
-        });
-
-        std::erase_if(parts, [](const PartGeometry& part) { return part.Submeshes.empty(); });
+        if (m_Cancel)
+            return;
+        std::erase_if(built, [](const PartGeometry& part) { return part.Submeshes.empty(); });
         // Nearest the origin first (uploaded first, as the brick map's chunks).
-        std::sort(parts.begin(), parts.end(), [](const PartGeometry& a, const PartGeometry& b)
-        {
-            return a.Center.x * a.Center.x + a.Center.z * a.Center.z < b.Center.x * b.Center.x + b.Center.z * b.Center.z;
-        });
-        uint64_t quadTotal = 0, triangleTotal = 0;
-        for (const PartGeometry& part : parts)
-        {
-            quadTotal += part.Quads;
-            triangleTotal += part.Triangles;
-        }
-        m_Parts = std::move(parts);
-        m_Quads = quadTotal;
-        m_Triangles = triangleTotal;
+        std::sort(built.begin(), built.end(), [](const PartGeometry& a, const PartGeometry& b) { return a.Distance < b.Distance; });
+        m_State = std::move(state);
+        m_Built = std::move(built);
+        m_NextUpload = 0;
         m_BuildMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
         m_Ready.store(true, std::memory_order_release);
+    }
+
+    void VoxelChunkMeshes::WaitForBuild()
+    {
+        if (m_Thread.joinable())
+            m_Thread.join(); // (Sync logs the build: m_Ready is set)
+    }
+
+    void VoxelChunkMeshes::AdoptWorld(const std::shared_ptr<const Voxel::VoxelSceneWorld>& world)
+    {
+        if (world != m_World && world && m_World && world->GpuSource() == m_World->GpuSource())
+            m_World = world;
+    }
+
+    void VoxelChunkMeshes::OnWorldEdited(const std::shared_ptr<const Voxel::VoxelSceneWorld>& world, const glm::ivec3& editMin,
+                                         const glm::ivec3& editMax, const std::vector<glm::ivec3>& changedChunks,
+                                         const std::vector<glm::ivec3>& loadedChunks)
+    {
+        AdoptWorld(world); // (the scene's editable copy, made just before the edit)
+        // Not built yet (or for another world): a build reads the world as it is then, the edit included.
+        if (world != m_World || !m_Ready.load(std::memory_order_acquire))
+            return;
+        m_Edits.push_back({ editMin, editMax, changedChunks, loadedChunks });
+    }
+
+    std::shared_ptr<VoxelChunkMeshes> VoxelChunkMeshes::CloneForEditing()
+    {
+        WaitForBuild();
+        if (!m_Ready.load(std::memory_order_acquire) || !m_State)
+            return nullptr;
+        auto copy = std::make_shared<VoxelChunkMeshes>();
+        copy->m_World = m_World;
+        copy->m_State = std::make_unique<Voxel::VoxelMeshState>(*m_State);
+        copy->m_Built.assign(m_Built.begin() + static_cast<std::ptrdiff_t>(m_NextUpload), m_Built.end()); // (not uploaded yet: both need them)
+        copy->m_BuildMs = m_BuildMs;
+        copy->m_Slots = m_Slots;         // (the parts' meshes shared)
+        for (auto& [_, slot] : m_Slots)  // (the instances drawn now are the copy's: this one registers again when its scene is drawn)
+            slot.Instances.clear();
+        copy->m_Dirty = m_Dirty;
+        copy->m_Edits = m_Edits;
+        copy->m_EntityID = m_EntityID;
+        copy->m_PartsRemeshed = m_PartsRemeshed;
+        copy->m_Ready.store(true, std::memory_order_release);
+        return copy;
     }
 
     void VoxelChunkMeshes::Sync(Renderer& renderer, const std::shared_ptr<const Voxel::VoxelSceneWorld>& world, bool wanted, int32_t entityID,
                                 bool rebound)
     {
         if (rebound)
-        {
-            m_Instances.clear(); // (the renderer dropped them)
-            m_Registered = 0;
-        }
+            for (auto& [_, slot] : m_Slots)
+                slot.Instances.clear(); // (the renderer dropped them)
         // Another world (or none): the old meshes go.
         if (world != m_World)
         {
@@ -180,66 +234,112 @@ namespace Nox
                 m_Thread.join();
             m_Cancel = false;
             Release(&renderer);
-            m_Parts.clear();
             m_Ready = false;
             m_World = world;
         }
-        if (!wanted || !m_World || !m_World->IsReady())
+        if (!m_World || !m_World->IsReady())
         {
-            if (!m_Instances.empty())
-                renderer.RemoveMeshInstances(m_Instances);
-            m_Instances.clear();
-            m_Registered = 0;
+            RemoveInstances(renderer);
             return;
         }
-        if (!m_Ready && !m_Thread.joinable())
+        if (wanted && !m_Ready && !m_Thread.joinable())
             m_Thread = std::thread([this, built = m_World]() { Build(built); });
         if (!m_Ready.load(std::memory_order_acquire))
-            return;
-        if (m_Thread.joinable())
         {
+            RemoveInstances(renderer);
+            return;
+        }
+        if (m_Thread.joinable())
             m_Thread.join();
-            NOX_CORE_INFO("Voxel World chunk meshes: {} parts, {} quads ({} triangles) built in {:.0f} ms", m_Parts.size(), m_Quads, m_Triangles,
-                          m_BuildMs);
+        if (m_BuildMs > 0.0)
+        {
+            uint64_t quads = 0, triangles = 0;
+            for (const PartGeometry& part : m_Built)
+            {
+                quads += part.Quads;
+                triangles += part.Triangles;
+            }
+            NOX_CORE_INFO("Voxel World chunk meshes: {} parts, {} quads ({} triangles) built in {:.0f} ms", m_Built.size(), quads, triangles, m_BuildMs);
+            m_BuildMs = -m_BuildMs; // (logged; GetStats reports its magnitude)
         }
 
-        // A few parts a frame onto the GPU, each a memory StaticMesh (as DynamicMeshes makes them).
-        for (size_t uploads = 0; uploads < UploadsPerFrame && m_Meshes.size() < m_Parts.size() && Project::GetActive(); ++uploads)
+        // Edits into the meshing state (also while not drawn: the meshes stay current); the parts whose triangles changed noted.
+        for (const Edit& edit : m_Edits)
+            for (const Voxel::VoxelPart& part : m_State->Update(*m_World->World(), edit.Min, edit.Max, edit.Changed, edit.Loaded))
+                m_Dirty.insert(PartKey(part));
+        m_Edits.clear();
+
+        if (!wanted)
         {
-            PartGeometry& part = m_Parts[m_Meshes.size()];
-            Ref<StaticMesh> mesh = CreateRef<StaticMesh>();
-            for (size_t s = 0; s < part.Submeshes.size(); ++s)
+            RemoveInstances(renderer);
+            return;
+        }
+        if (entityID != m_EntityID)
+        {
+            RemoveInstances(renderer);
+            m_EntityID = entityID;
+        }
+
+        // Edited parts: meshed again (worker threads), each replacing its old mesh and instances -- removed and added in this frame.
+        if (!m_Dirty.empty())
+        {
+            const auto start = std::chrono::steady_clock::now();
+            std::vector<Voxel::VoxelPart> parts;
+            for (uint64_t key : m_Dirty)
+                parts.push_back({ Voxel::ChunkFromKey(key / 8u), static_cast<int>(key % 8u) });
+            std::vector<PartGeometry> geometry(parts.size());
+            Voxel::VoxelParallelFor(parts.size(), std::min<uint32_t>(Voxel::VoxelBuildThreads(), static_cast<uint32_t>(parts.size())), [&](size_t i)
             {
-                mesh->m_SubMeshes.push_back(Renderer::UploadMesh(part.Submeshes[s], true));
-                mesh->m_SubmeshNames.push_back(part.Submeshes[s].Name);
+                geometry[i] = MeshPart(*m_State, *m_World, parts[i]);
+            });
+            std::vector<uint32_t> removed;
+            for (size_t i = 0; i < parts.size(); ++i)
+            {
+                const uint64_t key = PartKey(parts[i]);
+                if (auto found = m_Slots.find(key); found != m_Slots.end())
+                {
+                    removed.insert(removed.end(), found->second.Instances.begin(), found->second.Instances.end());
+                    m_Slots.erase(found); // (its mesh freed unless a copy still shares it)
+                }
+                if (std::shared_ptr<PartMesh> mesh = Upload(geometry[i]))
+                    m_Slots[key].Mesh = std::move(mesh);
             }
-            mesh->m_Materials = part.Materials;
-            mesh->m_MaterialAssets.assign(part.Submeshes.size(), AssetHandle(0));
-            part.Submeshes.clear(); // (on the GPU now; the CPU copy is not needed)
-            part.Submeshes.shrink_to_fit();
-            const AssetHandle handle;
-            Project::GetActiveAssetManager().AddMemoryAsset(handle, Ref<Asset>(mesh));
-            m_Meshes.push_back(mesh);
-            m_Handles.push_back(handle);
+            if (!removed.empty())
+                renderer.RemoveMeshInstances(removed);
+            // A part still waiting for its first upload is stale now: the build's copy is skipped.
+            if (m_NextUpload < m_Built.size())
+                m_Built.erase(std::remove_if(m_Built.begin() + static_cast<std::ptrdiff_t>(m_NextUpload), m_Built.end(),
+                                             [this](const PartGeometry& part) { return m_Dirty.contains(PartKey(part.Part)); }),
+                              m_Built.end());
+            m_PartsRemeshed += parts.size();
+            m_Dirty.clear();
+            m_LastEditMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+        }
+
+        // The build's parts onto the GPU, a few a frame.
+        for (size_t uploads = 0; uploads < UploadsPerFrame && m_NextUpload < m_Built.size(); ++uploads)
+        {
+            PartGeometry& part = m_Built[m_NextUpload++];
+            if (std::shared_ptr<PartMesh> mesh = Upload(part))
+                m_Slots[PartKey(part.Part)].Mesh = std::move(mesh);
+        }
+        if (m_NextUpload >= m_Built.size() && !m_Built.empty())
+        {
+            m_Built.clear(); // (all uploaded)
+            m_NextUpload = 0;
         }
 
         // Their instances: the Voxel World entity's (picking selects it).
-        if (entityID != m_EntityID && !m_Instances.empty())
-        {
-            renderer.RemoveMeshInstances(m_Instances);
-            m_Instances.clear();
-            m_Registered = 0;
-        }
-        m_EntityID = entityID;
         std::vector<AssetHandle> missing;
-        for (; m_Registered < m_Meshes.size(); ++m_Registered)
+        for (auto& [_, slot] : m_Slots)
         {
-            const glm::dmat4 transform = glm::translate(glm::dmat4(1.0), m_Parts[m_Registered].Corner);
+            if (!slot.Mesh || !slot.Instances.empty())
+                continue;
             // Every submesh (each surface class): MeshComponent's default draws only the first -- which left every face but the grass out
             // on the user's first run (the dirt and stone faces showed as holes).
-            MeshComponent component(m_Handles[m_Registered]);
+            MeshComponent component(slot.Mesh->Handle);
             component.SubmeshCount = UINT32_MAX;
-            renderer.AddMeshInstances(transform, component, nullptr, entityID, m_Instances, missing);
+            renderer.AddMeshInstances(glm::dmat4(1.0), component, nullptr, entityID, slot.Instances, missing);
         }
     }
 
@@ -249,12 +349,27 @@ namespace Nox
         stats.Building = m_World && !m_Ready.load(std::memory_order_acquire) && m_Thread.joinable();
         if (!m_Ready.load(std::memory_order_acquire))
             return stats;
-        stats.Parts = static_cast<uint32_t>(m_Parts.size());
-        stats.Uploaded = static_cast<uint32_t>(m_Meshes.size());
-        stats.Quads = m_Quads;
-        stats.Triangles = m_Triangles;
-        stats.BuildMs = m_BuildMs;
-        stats.Drawn = stats.Uploaded == stats.Parts && m_Registered == m_Meshes.size() && !m_Instances.empty();
+        bool registered = !m_Slots.empty();
+        for (const auto& [_, slot] : m_Slots)
+        {
+            if (!slot.Mesh)
+                continue;
+            ++stats.Uploaded;
+            stats.Quads += slot.Mesh->Quads;
+            stats.Triangles += slot.Mesh->Triangles;
+            registered = registered && !slot.Instances.empty();
+        }
+        const size_t waiting = m_Built.size() - std::min(m_NextUpload, m_Built.size());
+        stats.Parts = stats.Uploaded + static_cast<uint32_t>(waiting);
+        for (size_t i = m_NextUpload; i < m_Built.size(); ++i)
+        {
+            stats.Quads += m_Built[i].Quads;
+            stats.Triangles += m_Built[i].Triangles;
+        }
+        stats.BuildMs = std::abs(m_BuildMs);
+        stats.Drawn = waiting == 0 && registered;
+        stats.PartsRemeshed = m_PartsRemeshed;
+        stats.LastEditMs = m_LastEditMs;
         return stats;
     }
 }

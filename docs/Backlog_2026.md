@@ -443,6 +443,10 @@ Built items many of which the user has not tested yet (marked "untested"); the p
   (--window-size) while the renderer, the scene and the voxel world started -- a swapchain / render target / DLSS rebuild in
   those frames. Fixed: NoxRuntime creates the window at its tile size and position (Main.cpp); not yet confirmed. If it
   persists, the next suspect is a render-resolution change during the voxel world's first upload.
+- 2026-12-03: **VX5 part 4a, Chunk Meshes after edits** (Voxel/VoxelMeshState shared by the collision and the chunk meshes;
+  VoxelChunkMeshes per-part slots, edited parts re-meshed and swapped, copy-on-write sharing with Play, edits wait for a build reading
+  the world; refusals with Chunk Meshes removed). NoxToolsTest "voxel chunk meshes after edits" (every part equal to a full build).
+  Not yet run in the editor.
 
 - 2026-11-26 (user-tested 2026-11-27): **VX0 MagicaVoxel `.vox` models** (`Voxel_Plan_2026-11.md` §4): the Content Browser imports
   `.vox` with the **Import Voxel Model** window (Voxel Size, Pivot, Merge Faces, Combine Models) into static meshes with exact palette

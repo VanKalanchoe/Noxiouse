@@ -5,9 +5,17 @@
 // colours -- registered as mesh instances of the Voxel World entity. So the chunk meshes get everything a mesh has: the visibility
 // buffer and its culling, shadow maps, ray tracing (BLAS per part), picking. Chosen with Renderer Settings > Voxel World > Voxel Primary
 // Visibility > Chunk Meshes. Main thread, except the build.
+//
+// Edits (VX5 part 4): the meshing state is kept (Voxel/VoxelMeshState, as the collision's); an edit re-meshes the parts whose triangles
+// it changed and replaces only those parts' meshes and instances at the next Sync -- the same triangles as a full build. A Play session
+// shares the editor's meshes until its first edit, then takes a copy (CloneForEditing) that shares the parts it has not changed, so Stop
+// shows the editor's meshes again without a build.
 
 #include "NoxCore/Asset/Asset.h"
 #include "NoxCore/Renderer/DataTypes.h"
+#include "NoxCore/Voxel/VoxelMeshState.h"
+
+#include <ankerl/unordered_dense.h>
 
 #include <atomic>
 #include <memory>
@@ -24,14 +32,29 @@ namespace Nox
     {
     public:
         VoxelChunkMeshes() = default;
-        ~VoxelChunkMeshes(); // waits for a build; the meshes' geometry is released (their instances stop drawing)
+        ~VoxelChunkMeshes(); // waits for a build; parts no other copy shares are released (their instances stop drawing)
         VoxelChunkMeshes(const VoxelChunkMeshes&) = delete;
         VoxelChunkMeshes& operator=(const VoxelChunkMeshes&) = delete;
 
         // Each frame the scene updates its GPU scene (Scene::SyncGpuScene). wanted: the meshes drawn -- built for `world` when not yet
-        // (a world of its own replaces the old meshes), a few parts uploaded and registered each frame; not wanted: their instances
-        // removed (the meshes kept for the next switch). rebound: the renderer dropped every instance (another scene rendered).
+        // (a world of its own replaces the old meshes), a few parts uploaded and registered each frame, edited parts replaced; not
+        // wanted: their instances removed (the meshes kept for the next switch; edits still followed). rebound: the renderer dropped
+        // every instance (another scene rendered).
         void Sync(Renderer& renderer, const std::shared_ptr<const Voxel::VoxelSceneWorld>& world, bool wanted, int32_t entityID, bool rebound);
+
+        // The world these meshes show was edited (Scene::OnVoxelWorldEdited: every edit path), or replaced by its editable copy with the
+        // same voxels before the edit (`world`: the scene's world now). The parts it changed are meshed again at the next Sync.
+        void OnWorldEdited(const std::shared_ptr<const Voxel::VoxelSceneWorld>& world, const glm::ivec3& editMin, const glm::ivec3& editMax,
+                           const std::vector<glm::ivec3>& changedChunks, const std::vector<glm::ivec3>& loadedChunks);
+        // The scene's editable copy of the world these meshes show (VoxelSceneWorld::CloneForEditing: the same voxels) replaces it: the
+        // meshes are the copy's (no build).
+        void AdoptWorld(const std::shared_ptr<const Voxel::VoxelSceneWorld>& world);
+        // Before the world is edited: a build still reading it finishes first.
+        void WaitForBuild();
+        // A copy for a scene that edits a world these meshes were shared with (a Play session's first edit): the parts are shared until
+        // replaced, the drawn instances move to the copy (this one registers its own again when its scene is drawn: `rebound`).
+        // Null while the first build has not finished (the copy then builds its own).
+        std::shared_ptr<VoxelChunkMeshes> CloneForEditing();
 
         struct Stats
         {
@@ -42,36 +65,62 @@ namespace Nox
             uint64_t Triangles = 0;
             double BuildMs = 0.0;   // meshing + clusters, all worker threads
             bool Drawn = false;     // every part uploaded and registered
+            uint64_t PartsRemeshed = 0; // by edits so far
+            double LastEditMs = 0.0;    // the last Sync's re-meshing and uploads for edits
         };
         Stats GetStats() const;
 
     private:
+        // One part's uploaded mesh: freed when no copy holds it any more.
+        struct PartMesh
+        {
+            Ref<StaticMesh> Mesh;
+            AssetHandle Handle = 0;
+            uint32_t Quads = 0;
+            uint64_t Triangles = 0;
+            ~PartMesh();
+        };
         struct PartGeometry
         {
-            glm::dvec3 Corner{ 0.0 }; // the instance's translation, world units (the shared anchor)
-            glm::dvec3 Center{ 0.0 }; // the part's corner, for the upload order
+            Voxel::VoxelPart Part;
+            double Distance = 0.0; // from the origin (the upload order)
             uint32_t Quads = 0;
             uint64_t Triangles = 0;
             std::vector<MeshData> Submeshes;
             std::vector<MaterialData> Materials;
         };
+        struct Slot
+        {
+            std::shared_ptr<PartMesh> Mesh;
+            std::vector<uint32_t> Instances; // registered with the renderer (empty: not drawn)
+        };
+        struct Edit
+        {
+            glm::ivec3 Min{ 0 }, Max{ 0 };
+            std::vector<glm::ivec3> Changed, Loaded;
+        };
 
+        static PartGeometry MeshPart(const Voxel::VoxelMeshState& state, const Voxel::VoxelSceneWorld& world, const Voxel::VoxelPart& part);
+        static std::shared_ptr<PartMesh> Upload(PartGeometry& geometry);
         void Release(Renderer* renderer);
         void Build(std::shared_ptr<const Voxel::VoxelSceneWorld> world);
+        void RemoveInstances(Renderer& renderer);
+        static uint64_t PartKey(const Voxel::VoxelPart& part) { return Voxel::ChunkKey(part.Chunk) * 8u + static_cast<uint64_t>(part.Index); }
 
         std::shared_ptr<const Voxel::VoxelSceneWorld> m_World;
         std::thread m_Thread;
         std::atomic<bool> m_Ready{ false };
         std::atomic<bool> m_Cancel{ false };
-        std::vector<PartGeometry> m_Parts; // the build's output (read once m_Ready)
+        std::unique_ptr<Voxel::VoxelMeshState> m_State; // the build's (read once m_Ready)
+        std::vector<PartGeometry> m_Built;              // the build's output, uploaded a few a frame
+        size_t m_NextUpload = 0;
         double m_BuildMs = 0.0;
-        uint64_t m_Quads = 0;
-        uint64_t m_Triangles = 0;
 
-        std::vector<Ref<StaticMesh>> m_Meshes; // uploaded parts, in m_Parts order
-        std::vector<AssetHandle> m_Handles;
-        size_t m_Registered = 0;               // meshes whose instances are registered
-        std::vector<uint32_t> m_Instances;
+        ankerl::unordered_dense::map<uint64_t, Slot> m_Slots;   // part key -> its mesh and instances
+        ankerl::unordered_dense::set<uint64_t> m_Dirty;         // parts to mesh again (edits)
+        std::vector<Edit> m_Edits;                              // edits not yet in the meshing state
         int32_t m_EntityID = -1;
+        uint64_t m_PartsRemeshed = 0;
+        double m_LastEditMs = 0.0;
     };
 }
