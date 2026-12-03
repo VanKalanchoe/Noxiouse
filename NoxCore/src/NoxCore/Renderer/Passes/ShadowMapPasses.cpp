@@ -976,6 +976,11 @@ namespace Nox
             {
                 nri::CommandBuffer& cmd = context.Cmd();
                 cmd.setDepthTestEnable(true);
+                // Depth writes on: the command buffer's baseline runs once per render graph chunk, so a pass recorded before this one in
+                // the same chunk may have turned them off -- the mesh draws below set them (drawMeshletBucket), the voxel bricks drawn first
+                // did not, and wrote nothing on those frames (the user's flicker: the self-check saw the light's tile empty, then full,
+                // with the same culled bricks; chunk boundaries move with the passes' recording times, so it changed with the view).
+                cmd.setDepthWriteEnable(true);
                 cmd.setDepthCompareOp(NRI_COMPARE_GREATER_OR_EQUAL);
                 cmd.setDepthClampEnable(true); // casters nearer than the near plane still cast (depth 1)
                 cmd.setDepthBiasEnable(slopeBias > 0.0f);
