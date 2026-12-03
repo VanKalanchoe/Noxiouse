@@ -1,3 +1,4 @@
+#pragma once
 // The voxel world's data and its ray walk (docs/Voxel_Plan_2026-11.md §5, VX2; the layout in shaderIO.h, GpuVoxelWorld). Included by
 // Voxel.slang (the culling, the brick boxes, the compute rays) and GBufferMaterial.slang (the resolve reads a voxel pixel's material).
 // The CPU copy of the walk is NoxCore/Voxel/VoxelGpuData.cpp -- the same steps, checked against a plain one-voxel-at-a-time walk in

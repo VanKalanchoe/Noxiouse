@@ -100,6 +100,17 @@ namespace Nox
             desc.colorFormats = { NRI_FORMAT_R16_SFLOAT };
             desc.shaders.back().entryPoint = "brickMaskFragMain";
             m_voxelMaskPipeline = m_device.createPipeline(desc, m_shaderCompiler.handle());
+            // The forward views' targets (HDR colour, entity IDs): unlit from Voxel.slang, lit by the forward shader's lighting
+            // (Material_TransparentLit_Mesh.slang voxelForwardFragMain: shadeSurface with the voxel's material).
+            desc.colorFormats = { NRI_FORMAT_R16G16B16A16_SFLOAT, NRI_FORMAT_R32_SINT };
+            desc.shaders.back().entryPoint = "brickUnlitFragMain";
+            m_voxelUnlitPipeline = m_device.createPipeline(desc, m_shaderCompiler.handle());
+            desc.shaders.back().entryPoint = "brickUnlitNearFragMain";
+            m_voxelUnlitNearPipeline = m_device.createPipeline(desc, m_shaderCompiler.handle());
+            desc.shaders.back() = { .stage = NRI_SHADER_STAGE_FRAGMENT, .entryPoint = "voxelForwardFragMain", .sourcePath = "assets/shaders/Material_TransparentLit_Mesh.slang" };
+            m_voxelForwardPipeline = m_device.createPipeline(desc, m_shaderCompiler.handle());
+            desc.shaders.back().entryPoint = "voxelForwardNearFragMain";
+            m_voxelForwardNearPipeline = m_device.createPipeline(desc, m_shaderCompiler.handle());
         }
         m_voxelPipelinesCreated = true;
     }

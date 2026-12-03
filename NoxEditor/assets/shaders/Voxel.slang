@@ -503,6 +503,61 @@ VoxelStableNearOutput brickStableNearFragMain(VoxelBrickVertex input, uniform Pu
     return output;
 }
 
+// An unlit extra view (VX3; Renderer::addExtraViewPasses with ExtraViewUnlit): the voxels' base colours as they are, as the meshes' unlit
+// pipeline shows theirs (with the emission added, as an unlit surface's colour is what it emits).
+struct VoxelUnlitOutput
+{
+    float4 color : SV_Target0;
+    int entityID : SV_Target1;
+    float depth : SV_DepthLessEqual;
+};
+
+struct VoxelUnlitNearOutput
+{
+    float4 color : SV_Target0;
+    int entityID : SV_Target1;
+    float depth : SV_Depth;
+};
+
+bool voxel_brick_unlit(VoxelBrickVertex input, PushConstantVoxelBricks pushConstant, out float4 color, out int entityID, out float depth)
+{
+    color = float4(0.0);
+    entityID = -1;
+    depth = 0.0;
+    const UniformBufferObject ubo = loadUbo(pushConstant.matrixReference);
+    const GpuVoxelWorld world = voxel_world(ubo);
+    VoxelSurfaceHit hit;
+    if (!voxel_hit_from_eye(world, input.entry, ubo.cameraWorldPos.xyz, input.renderPos, hit))
+        return false;
+    const GpuVoxelMaterial material = voxel_material(world, voxel_material_id(world, hit.slot, hit.local));
+    color = float4(saturate(material.baseColor.rgb) + max(material.emission.rgb, float3(0.0)), 1.0);
+    entityID = world.entityID;
+    depth = voxel_view_depth(ubo, hit.renderPos, false);
+    return true;
+}
+
+[shader("fragment")]
+VoxelUnlitOutput brickUnlitFragMain(VoxelBrickVertex input, uniform PushConstantVoxelBricks pushConstant)
+{
+    VoxelUnlitOutput output;
+    float depth;
+    if (!voxel_brick_unlit(input, pushConstant, output.color, output.entityID, depth))
+        discard;
+    output.depth = min(depth, input.pos.z);
+    return output;
+}
+
+[shader("fragment")]
+VoxelUnlitNearOutput brickUnlitNearFragMain(VoxelBrickVertex input, uniform PushConstantVoxelBricks pushConstant)
+{
+    VoxelUnlitNearOutput output;
+    float depth;
+    if (!voxel_brick_unlit(input, pushConstant, output.color, output.entityID, depth))
+        discard;
+    output.depth = saturate(depth);
+    return output;
+}
+
 // The selection mask (Renderer::addSelectionMaskPass) while the voxel world's entity is selected: every pixel where a camera ray meets
 // one of its voxels (no depth: as the meshes' mask, covered pixels count in front of or behind other geometry).
 [shader("fragment")]

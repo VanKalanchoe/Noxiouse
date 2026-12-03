@@ -395,6 +395,8 @@ Built items many of which the user has not tested yet (marked "untested"); the p
   recapture on a new voxel revision. Not yet run.
 - 2026-12-03: **VX3 part 2b, voxel picking and selection outline** with a jittered editor camera (Stable Entity/Depth + selection mask);
   voxelCameraLists() shared. Not yet run.
+- 2026-12-03: **VX3 part 2c, voxels in extra viewports and reflection probe captures** (voxelForwardFragMain through the split
+  shadeSurface; brickUnlitFragMain for unlit views). Not yet run.
 
 - 2026-11-26 (user-tested 2026-11-27): **VX0 MagicaVoxel `.vox` models** (`Voxel_Plan_2026-11.md` §4): the Content Browser imports
   `.vox` with the **Import Voxel Model** window (Voxel Size, Pivot, Merge Faces, Combine Models) into static meshes with exact palette

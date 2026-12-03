@@ -95,6 +95,9 @@ namespace Nox
         const shaderio::PushConstantSkybox skyboxSun = makeSkyboxSunPush();
         const bool ddgi = m_frame.ddgiAdded;
         const uint32_t ddgiIndex = m_frame.ddgiWriteIndex;
+        // The voxel world (VX3: Brick Boxes / Compute Rays draw it outside the draw list): per view its bricks from the view's camera,
+        // drawn lit as meshes are (voxelForwardFragMain) or, in an unlit view, in its base colours.
+        const bool voxels = m_voxelsDrawn && m_voxelForwardPipeline && m_voxelForwardNearPipeline && m_voxelUnlitPipeline && m_voxelUnlitNearPipeline;
 
         for (uint32_t index = 0; index < MaxExtraViews; ++index)
         {
@@ -114,7 +117,7 @@ namespace Nox
 
             // What this camera sees of the draw list: the frustum test only (no depth pyramid of its own).
             ViewDrawResources draws;
-            if (cullingReady)
+            if (cullingReady || (voxels && !view.Preview))
             {
                 shaderio::CullView cull{};
                 cull.frustum = shaderio::Frustum{ viewProjection };
@@ -126,6 +129,17 @@ namespace Nox
                 cull.flags = m_instanceCullingEnabled ? shaderio::CULL_INSTANCES : 0u;
                 memcpy(cullViewBuffer->map(0, sizeof(cull)), &cull, sizeof(cull));
                 cullViewBuffer->unmap();
+            }
+            VoxelPointLists viewVoxels;
+            if (voxels && !view.Preview) // (an asset preview shows its asset, not the scene's world)
+            {
+                const VoxelPointView point{ uniformBuffer, cullViewBuffer, view.Position };
+                static constexpr VoxelPointPassNames kViewVoxelNames{ "Extra View Voxel Clear", "Extra View Voxel Culling", "Extra View Voxel Counts",
+                                                                      "Extra View Voxel Bricks", "Extra View Voxel Near Bricks", "Extra View Voxel Unused" };
+                viewVoxels = addVoxelPointCulling(kViewVoxelNames, std::span<const VoxelPointView>(&point, 1))[0];
+            }
+            if (cullingReady)
+            {
 
                 draws.VisibleInstances = m_renderGraph.CreateBuffer("Extra View Visible Instances", { sizeof(uint32_t) * entryCount, NRI_BUFFER_USAGE_STORAGE });
                 draws.Commands = m_renderGraph.CreateBuffer("Extra View Draw Commands", { sizeof(shaderio::MeshTasksIndirectCommand) * entryCount, NRI_BUFFER_USAGE_INDIRECT });
@@ -171,6 +185,7 @@ namespace Nox
                     builder.SetRenderArea(extent);
                     ReadGpuScene(builder, resources);
                     ReadViewDraws(builder, draws);
+                    readVoxelPointLists(builder, viewVoxels);
                     // Texture streaming feedback (the lit shader's): read and written, between the frame's clear and its readback.
                     if (resources.MipFeedback.IsValid())
                     {
@@ -178,10 +193,17 @@ namespace Nox
                         builder.Write(resources.MipFeedback);
                     }
                 },
-                [this, draws, uniformBuffer, skyboxSun, preview = view.Preview, flags, unlit](RGPassContext& context)
+                [this, draws, uniformBuffer, skyboxSun, preview = view.Preview, flags, unlit, viewVoxels, eye = view.Position](RGPassContext& context)
                 {
                     nri::CommandBuffer& cmd = context.Cmd();
                     const uint64_t uniforms = bufferReadRef(*uniformBuffer);
+                    // The voxel world first: lit as meshes are, or in its base colours in an unlit view (its pipelines set their state).
+                    cmd.setColorBlendEnable(0, false);
+                    cmd.setColorWriteMask(0, nri::ColorComponent::All);
+                    cmd.setColorBlendEnable(1, false);
+                    cmd.setColorWriteMask(1, nri::ColorComponent::All);
+                    drawVoxelPointBricks(context, viewVoxels, uniforms, eye, 0.0f, 0.0f, unlit ? m_voxelUnlitNearPipeline : m_voxelForwardNearPipeline,
+                                         unlit ? m_voxelUnlitPipeline : m_voxelForwardPipeline);
                     const bool hasDraws = draws.Commands.IsValid();
                     MeshletDrawCursor cursor = hasDraws ? beginMeshletDraws(context, draws) : MeshletDrawCursor{};
                     cursor.references.matrixReference = uniforms;

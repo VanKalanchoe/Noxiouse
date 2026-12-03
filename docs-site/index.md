@@ -113,6 +113,7 @@ file-reference
 
 ## What's New (November 2026)
 
+- **Voxel world in every view (Voxel plan VX3, parts 2b-2c, 2026-12-03):** pickable with a selection outline also with TAA / DLSS, drawn in the other viewports and the reflection probe captures, lit as meshes are. See Assets & Streaming section 5.
 - **Voxel world in the irradiance volume (Voxel plan VX3, part 2a, 2026-12-03):** the Raster presets' probes capture the voxel world (Brick Boxes, Compute Rays), so it bounces light and is lit by its surroundings; a scene of voxels only gets its automatic volume. See Assets & Streaming section 5.
 - **Quality presets in two families (2026-12-03):** **Raster Low / Medium / High** trace no rays at all, **Ray Traced Low / Medium / High / Ultra** are the hybrid renderer's rungs (Window > Project Settings > Rendering > Render Quality). Before, Low / Medium / High were all ray traced; old project names map to the new presets. See Renderer, Quality presets.
 - **Voxel world casts the sun's shadow (Voxel plan VX3, part 1):** the brick boxes are drawn into every sun shadow cascade (depth only, walked along the light), with Brick Boxes and Compute Rays; the sun switches to shadow maps while such a world is drawn (ray tracing does not see those voxels before VX7). Point, spot, rect and disc lights with shadow maps cast voxel shadows too (part 1b); their flicker was the voxel draw relying on depth writes a previous pass could turn off (found with a self-check in Nox.log, *Voxel shadow check*), fixed. See Assets & Streaming section 5.

@@ -457,14 +457,19 @@ namespace Nox
 
         // Which probe to capture this frame: the first one that is new, moved, resized or asked to.
         const uint32_t entryCount = static_cast<uint32_t>(m_drawList.size());
-        const bool cullingReady = entryCount > 0 && m_transparentLitPipeline && m_unlitPipeline &&
+        const bool meshes = entryCount > 0 &&
             std::all_of(m_instanceCullingPipelines.begin(), m_instanceCullingPipelines.end(), [](const auto& pipeline) { return static_cast<bool>(pipeline); });
+        // The voxel world (VX3: Brick Boxes / Compute Rays draw it outside the draw list), lit as the meshes are (voxelForwardFragMain).
+        const bool voxels = m_voxelsDrawn && m_voxelForwardPipeline && m_voxelForwardNearPipeline;
+        const uint64_t voxelRevision = voxels ? voxelShadowRevision() : 0ull;
+        const bool cullingReady = (meshes || voxels) && m_transparentLitPipeline && m_unlitPipeline;
         const ReflectionProbeSubmission* toCapture = nullptr;
         for (const ReflectionProbeSubmission& submission : m_probeSubmissions)
         {
             const ReflectionProbeCapture& capture = m_probeCaptures[submission.Id];
             if (!capture.Captured || capture.Resolution != submission.Resolution || capture.CapturedWorld != submission.World ||
-                capture.CapturedExtents != submission.Extents || capture.CapturedRevision != submission.Revision)
+                capture.CapturedExtents != submission.Extents || capture.CapturedRevision != submission.Revision ||
+                capture.CapturedVoxelRevision != voxelRevision) // (another voxel world, more of it uploaded, or switched on / off)
             {
                 toCapture = &submission;
                 break;
@@ -499,6 +504,7 @@ namespace Nox
             capture.CapturedWorld = toCapture->World;
             capture.CapturedExtents = toCapture->Extents;
             capture.CapturedRevision = toCapture->Revision;
+            capture.CapturedVoxelRevision = voxelRevision;
 
             // The six faces: 90-degree views along the axes from the probe (its entity's position).
             const glm::vec3 center = ToRenderSpace(glm::dvec3(toCapture->World[3]));
@@ -526,6 +532,17 @@ namespace Nox
             const bool ddgi = m_frame.ddgiAdded;
             const uint32_t ddgiIndex = m_frame.ddgiWriteIndex;
             std::array<RGTexture, 6> faceHdr{};
+            // The voxel world's surface bricks per face (addVoxelPointCulling: from the probe's centre, the face's frustum).
+            VoxelPointListArray voxelLists{};
+            if (voxels)
+            {
+                std::array<VoxelPointView, 6> points{};
+                for (uint32_t face = 0; face < 6; ++face)
+                    points[face] = { &m_probeFaceUniforms[frameIndex][face], &m_probeFaceCullViews[frameIndex][face], center };
+                static constexpr VoxelPointPassNames kProbeVoxelNames{ "Probe Capture Voxel Clear", "Probe Capture Voxel Culling", "Probe Capture Voxel Counts",
+                                                                       "Probe Capture Voxel Bricks", "Probe Capture Voxel Near Bricks", "Probe Capture Voxel Unused" };
+                voxelLists = addVoxelPointCulling(kProbeVoxelNames, points);
+            }
             for (uint32_t face = 0; face < 6; ++face)
             {
                 nri::Buffer* uniformBuffer = &m_probeFaceUniforms[frameIndex][face];
@@ -542,13 +559,17 @@ namespace Nox
                 cullViewBuffer->unmap();
 
                 ViewDrawResources draws;
-                draws.VisibleInstances = m_renderGraph.CreateBuffer("Probe Visible Instances", { sizeof(uint32_t) * entryCount, NRI_BUFFER_USAGE_STORAGE });
-                draws.Commands = m_renderGraph.CreateBuffer("Probe Draw Commands", { sizeof(shaderio::MeshTasksIndirectCommand) * entryCount, NRI_BUFFER_USAGE_INDIRECT });
-                draws.Counts = m_renderGraph.CreateBuffer("Probe Draw Counts", { sizeof(shaderio::CullCounts), NRI_BUFFER_USAGE_INDIRECT });
-                draws.LateInstances = m_renderGraph.CreateBuffer("Probe Late Instances", { sizeof(uint32_t) * entryCount, NRI_BUFFER_USAGE_STORAGE });
-                const RGBuffer flags = m_renderGraph.CreateBuffer("Probe Cull Flags", { sizeof(uint32_t) * entryCount, NRI_BUFFER_USAGE_STORAGE });
-                const RGBuffer blocks = m_renderGraph.CreateBuffer("Probe Cull Blocks", { sizeof(shaderio::CullBlock) * blockCount, NRI_BUFFER_USAGE_STORAGE });
-                addCullingDispatchPass(kProbeCullNames[face], draws, flags, blocks, entryCount, RGTexture{}, uniformBuffer, cullViewBuffer);
+                if (meshes)
+                {
+                    draws.VisibleInstances = m_renderGraph.CreateBuffer("Probe Visible Instances", { sizeof(uint32_t) * entryCount, NRI_BUFFER_USAGE_STORAGE });
+                    draws.Commands = m_renderGraph.CreateBuffer("Probe Draw Commands", { sizeof(shaderio::MeshTasksIndirectCommand) * entryCount, NRI_BUFFER_USAGE_INDIRECT });
+                    draws.Counts = m_renderGraph.CreateBuffer("Probe Draw Counts", { sizeof(shaderio::CullCounts), NRI_BUFFER_USAGE_INDIRECT });
+                    draws.LateInstances = m_renderGraph.CreateBuffer("Probe Late Instances", { sizeof(uint32_t) * entryCount, NRI_BUFFER_USAGE_STORAGE });
+                    const RGBuffer flags = m_renderGraph.CreateBuffer("Probe Cull Flags", { sizeof(uint32_t) * entryCount, NRI_BUFFER_USAGE_STORAGE });
+                    const RGBuffer blocks = m_renderGraph.CreateBuffer("Probe Cull Blocks", { sizeof(shaderio::CullBlock) * blockCount, NRI_BUFFER_USAGE_STORAGE });
+                    addCullingDispatchPass(kProbeCullNames[face], draws, flags, blocks, entryCount, RGTexture{}, uniformBuffer, cullViewBuffer);
+                }
+                const VoxelPointLists faceVoxels = voxelLists[face];
 
                 RGTextureDesc targetDesc;
                 targetDesc.Size = RGSize::Absolute;
@@ -577,18 +598,26 @@ namespace Nox
                         ReadShadowMaps(builder, resources); // the lit faces use the shadow maps the frame has
                         builder.SetRenderArea(faceExtent);
                         ReadGpuScene(builder, resources);
-                        ReadViewDraws(builder, draws);
+                        if (meshes)
+                            ReadViewDraws(builder, draws);
+                        readVoxelPointLists(builder, faceVoxels);
                         if (resources.MipFeedback.IsValid())
                         {
                             builder.Read(resources.MipFeedback);
                             builder.Write(resources.MipFeedback);
                         }
                     },
-                    [this, draws, uniformBuffer, skyboxSun](RGPassContext& context)
+                    [this, draws, uniformBuffer, skyboxSun, meshes, faceVoxels, center](RGPassContext& context)
                     {
                         nri::CommandBuffer& cmd = context.Cmd();
                         const uint64_t uniforms = bufferReadRef(*uniformBuffer);
-                        MeshletDrawCursor cursor = beginMeshletDraws(context, draws);
+                        // The voxel world first, lit as meshes are (its own pipelines set the state they need).
+                        cmd.setColorBlendEnable(0, false);
+                        cmd.setColorWriteMask(0, nri::ColorComponent::All);
+                        cmd.setColorBlendEnable(1, false);
+                        cmd.setColorWriteMask(1, nri::ColorComponent::All);
+                        drawVoxelPointBricks(context, faceVoxels, uniforms, center, 0.0f, 0.0f, m_voxelForwardNearPipeline, m_voxelForwardPipeline);
+                        MeshletDrawCursor cursor = meshes ? beginMeshletDraws(context, draws) : MeshletDrawCursor{};
                         cursor.references.matrixReference = uniforms;
                         cursor.references.ssaoTextureIndex = 0xFFFFFFFF;
                         cursor.taskFlags &= ~shaderio::MESHLET_COUNT_TRIANGLES;
@@ -600,17 +629,20 @@ namespace Nox
                         cmd.setColorBlendEnable(1, false);
                         cmd.setColorWriteMask(1, nri::ColorComponent::All);
 
-                        cursor.taskFlags = taskFlags | shaderio::MESHLET_SHADE_OPAQUE;
-                        // The forward shader with the project's Material Shaders and material graphs (their surface and Opacity Mask) once
-                        // built, as the editor's other viewports draw: a probe used to capture a dissolved graph surface whole.
-                        const nri::Pipeline& lit = *forwardLitPipeline();
-                        drawMeshletBucket(cmd, cursor, RenderBucket::Opaque, lit, NRI_CULL_MODE_BACK, true, false);
-                        drawMeshletBucket(cmd, cursor, RenderBucket::OpaqueDoubleSided, lit, NRI_CULL_MODE_NONE, true, false);
-                        drawMeshletBucket(cmd, cursor, RenderBucket::Mask, lit, NRI_CULL_MODE_BACK, true, false);
-                        drawMeshletBucket(cmd, cursor, RenderBucket::MaskDoubleSided, lit, NRI_CULL_MODE_NONE, true, false);
-                        cursor.taskFlags = taskFlags;
-                        drawMeshletBucket(cmd, cursor, RenderBucket::Unlit, m_unlitPipeline, NRI_CULL_MODE_BACK, true, false);
-                        drawMeshletBucket(cmd, cursor, RenderBucket::UnlitDoubleSided, m_unlitPipeline, NRI_CULL_MODE_NONE, true, false);
+                        if (meshes)
+                        {
+                            cursor.taskFlags = taskFlags | shaderio::MESHLET_SHADE_OPAQUE;
+                            // The forward shader with the project's Material Shaders and material graphs (their surface and Opacity Mask) once
+                            // built, as the editor's other viewports draw: a probe used to capture a dissolved graph surface whole.
+                            const nri::Pipeline& lit = *forwardLitPipeline();
+                            drawMeshletBucket(cmd, cursor, RenderBucket::Opaque, lit, NRI_CULL_MODE_BACK, true, false);
+                            drawMeshletBucket(cmd, cursor, RenderBucket::OpaqueDoubleSided, lit, NRI_CULL_MODE_NONE, true, false);
+                            drawMeshletBucket(cmd, cursor, RenderBucket::Mask, lit, NRI_CULL_MODE_BACK, true, false);
+                            drawMeshletBucket(cmd, cursor, RenderBucket::MaskDoubleSided, lit, NRI_CULL_MODE_NONE, true, false);
+                            cursor.taskFlags = taskFlags;
+                            drawMeshletBucket(cmd, cursor, RenderBucket::Unlit, m_unlitPipeline, NRI_CULL_MODE_BACK, true, false);
+                            drawMeshletBucket(cmd, cursor, RenderBucket::UnlitDoubleSided, m_unlitPipeline, NRI_CULL_MODE_NONE, true, false);
+                        }
 
                         if (m_skyboxPipeline && m_environmentCubemap)
                         {

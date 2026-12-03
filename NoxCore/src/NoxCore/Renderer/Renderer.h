@@ -1984,6 +1984,10 @@ namespace Nox
         nri::Pipeline m_voxelStablePipeline;      // the editor's jitter-free entity IDs + depth (picking, outline, overlay depth)
         nri::Pipeline m_voxelStableNearPipeline;
         nri::Pipeline m_voxelMaskPipeline;        // the selection mask while the voxel world is selected
+        nri::Pipeline m_voxelForwardPipeline;     // the forward views (extra viewports, reflection probe faces): lit as meshes are
+        nri::Pipeline m_voxelForwardNearPipeline;
+        nri::Pipeline m_voxelUnlitPipeline;       // an unlit extra view: the base colours
+        nri::Pipeline m_voxelUnlitNearPipeline;
         // The surface bricks seen from points -- a local light's position, a probe's centre (VX3): per point, its culling (Voxel.slang
         // cullMain with useEye: the point's culling planes, no occlusion, the bricks around it in a near list) into its own lists, all
         // points in one pass (after one pass zeroing their counts), then drawn into the point's views by drawVoxelPointBricks.
@@ -2223,6 +2227,7 @@ namespace Nox
             glm::dmat4 CapturedWorld{ 0.0 };
             glm::vec3 CapturedExtents{ 0.0f };
             uint32_t CapturedRevision = ~0u;
+            uint64_t CapturedVoxelRevision = 0; // voxelShadowRevision() it was captured with (another: captured again)
             uint64_t LastSubmittedFrame = 0;
         };
         std::vector<ReflectionProbeSubmission> m_probeSubmissions;
