@@ -36,6 +36,7 @@
 #include "IrradianceVolumeCommon.slang"
 #include "SSRCommon.slang"
 #include "OITShared.slang"
+#include "VoxelCommon.slang" // (the voxel world in the forward views: voxelForwardFragMain)
 
 import Math;
 
@@ -318,6 +319,9 @@ struct FSOutputOIT
 // extinction) -- its uncovered share plus, for glass, the transmission tinted by its base color, its volume's absorption and less its
 // Fresnel reflection, as the refraction path tints what it shows.
 FSOutput shadeTransparent(VSOutput vertIn, bool isFrontFace, PushConstantMeshlets pushConstant, out float3 transmittance, bool transmittanceOnly = false);
+// The same with the surface's material given (shadeTransparent reads the instance's): what a voxel's forward shading passes in (VX3).
+FSOutput shadeSurface(VSOutput vertIn, bool isFrontFace, PushConstantMeshlets pushConstant, InstanceData instance, GpuMaterial gpuMaterial,
+                      out float3 transmittance, bool transmittanceOnly);
 
 [shader("fragment")]
 FSOutput fragMain(VSOutput vertIn, bool isFrontFace : SV_IsFrontFace, uniform PushConstantMeshlets pushConstant)
@@ -370,12 +374,17 @@ void fragMainAVBOITSplat(VSOutput vertIn, bool isFrontFace : SV_IsFrontFace, uni
 
 FSOutput shadeTransparent(VSOutput vertIn, bool isFrontFace, PushConstantMeshlets pushConstant, out float3 transmittance, bool transmittanceOnly)
 {
+    SceneInstances instances = SceneInstances(loadUbo(pushConstant.matrixReference));
+    return shadeSurface(vertIn, isFrontFace, pushConstant, instances[vertIn.drawID], instances.material(vertIn.drawID), transmittance, transmittanceOnly);
+}
+
+FSOutput shadeSurface(VSOutput vertIn, bool isFrontFace, PushConstantMeshlets pushConstant, InstanceData instance, GpuMaterial gpuMaterial,
+                      out float3 transmittance, bool transmittanceOnly)
+{
     FSOutput output;
     transmittance = float3(1.0);
 
     UniformBufferObject ubo = loadUbo(pushConstant.matrixReference);
-    SceneInstances instances = SceneInstances(ubo);
-    InstanceData instance = instances[vertIn.drawID];
 
     SamplerState sampLinearHandle = SamplerState.Handle(uint2(SamplerIndex::SAMPLER_LINEAR_REPEAT, 0));
 #ifdef NOX_CUSTOM_LIT
@@ -441,7 +450,7 @@ FSOutput shadeTransparent(VSOutput vertIn, bool isFrontFace, PushConstantMeshlet
         }
         graphIn.time = ubo.timeSeconds;
         graphIn.cameraPosition = ubo.cameraWorldPos.xyz + ubo.renderOrigin;
-        graphIn.material = instances.material(vertIn.drawID);
+        graphIn.material = gpuMaterial;
         graphIn.mipFeedback = ubo.mipFeedbackReference != 0 && isMipFeedbackPixel(int2(vertIn.pos.xy), ubo.mipFeedbackFrame);
         graphIn.ubo = ubo;
     }
@@ -614,7 +623,6 @@ FSOutput shadeTransparent(VSOutput vertIn, bool isFrontFace, PushConstantMeshlet
     // The lobes past the core model (MaterialLobes.slang), as the G-buffer evaluates them for opaque surfaces.
     GBufferLobes lobes = gbuffer_default_lobes();
     float3 anisotropicT = float3(0.0);
-    GpuMaterial gpuMaterial = instances.material(vertIn.drawID);
     if (gpuMaterial.lobes != 0u && instance.shadingModel == ShadingModelDefaultLit && instance.workflow == PBR_WORKFLOW_METALLIC_ROUGHNESS)
     {
         const float lodScale = exp2(ubo.textureLodBias); // as SampleMaterialTextureBias reads the base textures
@@ -1382,6 +1390,116 @@ FSOutputProbeCapture captureFragMain(VSOutput vertIn, bool isFrontFace : SV_IsFr
     FSOutputProbeCapture output;
     output.albedo = float4(albedo, octahedral.x);
     output.emission = float4(emission, octahedral.y);
+    return output;
+}
+#endif
+
+#if !defined(NOX_CUSTOM_LIT) && !defined(NOX_MATERIAL_GRAPH)
+// --- The voxel world in the forward views (VX3; Renderer::addExtraViewPasses, addReflectionProbePasses) ----------------------------
+// The brick boxes (Voxel.slang brickTaskMain / brickMeshMain) walked from the view's camera; the voxel hit shaded by shadeSurface with its
+// material as an instance's (its base color, roughness, metallic, emission; no textures): the light meshes get in these views -- the
+// sun and the local lights with their shadows, GI, the sky.
+struct VoxelForwardOutput
+{
+    float4 color : SV_TARGET0;
+    int entityID : SV_TARGET1;
+    float depth : SV_DepthLessEqual; // reverse-Z: the voxel lies behind the box face that was rasterized
+};
+
+struct VoxelForwardNearOutput
+{
+    float4 color : SV_TARGET0;
+    int entityID : SV_TARGET1;
+    float depth : SV_Depth; // a near brick may be drawn from its far side (the camera inside it): any depth
+};
+
+bool voxel_forward(VoxelBrickVertex input, PushConstantVoxelBricks pushConstant, out FSOutput shaded, out float depth)
+{
+    shaded = (FSOutput)0;
+    depth = 0.0;
+    const UniformBufferObject ubo = loadUbo(pushConstant.matrixReference);
+    const GpuVoxelWorld world = voxel_world(ubo);
+    VoxelSurfaceHit hit;
+    if (!voxel_hit_from_eye(world, input.entry, ubo.cameraWorldPos.xyz, input.renderPos, hit))
+        return false;
+    const GpuVoxelMaterial material = voxel_material(world, voxel_material_id(world, hit.slot, hit.local));
+
+    InstanceData instance = (InstanceData)0;
+    instance.modelMatrix = float4x4(1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0);
+    instance.normalMatrix = instance.modelMatrix;
+    instance.previousModelMatrix = instance.modelMatrix;
+    instance.workflow = PBR_WORKFLOW_METALLIC_ROUGHNESS;
+    instance.baseColorFactor = float4(saturate(material.baseColor.rgb), 1.0);
+    instance.diffuseFactor = instance.baseColorFactor;
+    instance.metallicFactor = saturate(material.metallic);
+    instance.roughnessFactor = saturate(material.roughness);
+    instance.emissiveFactor = max(material.emission.rgb, float3(0.0));
+    instance.emissiveStrength = 1.0;
+    instance.baseColorTextureIndex = 0xFFFFFFFF;
+    instance.metallicRoughnessTextureIndex = 0xFFFFFFFF;
+    instance.normalTextureIndex = 0xFFFFFFFF;
+    instance.occlusionTextureIndex = 0xFFFFFFFF;
+    instance.emissiveTextureIndex = 0xFFFFFFFF;
+    instance.transmissionTextureIndex = 0xFFFFFFFF;
+    instance.ior = 1.5;
+    instance.shadingModel = ShadingModelDefaultLit;
+    instance.normalScale = 1.0;
+    instance.occlusionStrength = 1.0;
+    for (uint channel = 0; channel < MaterialUVChannels; ++channel)
+    {
+        instance.uvRow0[channel] = float3(1.0, 0.0, 0.0);
+        instance.uvRow1[channel] = float3(0.0, 1.0, 0.0);
+    }
+    instance.entityID = world.entityID;
+    GpuMaterial gpuMaterial = (GpuMaterial)0;
+    gpuMaterial.graphSlot = 0xFFFFFFFFu;
+
+    // The hit as the mesh stage would hand it over (a tangent along the face, for the parts that read one).
+    VSOutput vertIn = (VSOutput)0;
+    vertIn.pos = input.pos;
+    vertIn.worldPos = hit.renderPos;
+    vertIn.normal = hit.normal;
+    vertIn.color = float4(1.0);
+    vertIn.entityID = world.entityID;
+    vertIn.tangent = float4(abs(hit.normal.x) > 0.5 ? float3(0.0, 0.0, 1.0) : float3(1.0, 0.0, 0.0), 1.0);
+
+    PushConstantMeshlets meshlets = (PushConstantMeshlets)0;
+    meshlets.matrixReference = pushConstant.matrixReference;
+    meshlets.ssaoTextureIndex = 0xFFFFFFFF;
+    meshlets.refractionTextureIndex = 0xFFFFFFFF;
+    meshlets.meshletCulling = MESHLET_SHADE_OPAQUE;
+    float3 transmittance;
+    shaded = shadeSurface(vertIn, true, meshlets, instance, gpuMaterial, transmittance, false);
+    shaded.entityID = world.entityID;
+    depth = voxel_view_depth(ubo, hit.renderPos, false);
+    return true;
+}
+
+[shader("fragment")]
+VoxelForwardOutput voxelForwardFragMain(VoxelBrickVertex input, uniform PushConstantVoxelBricks pushConstant)
+{
+    FSOutput shaded;
+    float depth;
+    if (!voxel_forward(input, pushConstant, shaded, depth))
+        discard;
+    VoxelForwardOutput output;
+    output.color = shaded.color;
+    output.entityID = shaded.entityID;
+    output.depth = min(depth, input.pos.z);
+    return output;
+}
+
+[shader("fragment")]
+VoxelForwardNearOutput voxelForwardNearFragMain(VoxelBrickVertex input, uniform PushConstantVoxelBricks pushConstant)
+{
+    FSOutput shaded;
+    float depth;
+    if (!voxel_forward(input, pushConstant, shaded, depth))
+        discard;
+    VoxelForwardNearOutput output;
+    output.color = shaded.color;
+    output.entityID = shaded.entityID;
+    output.depth = saturate(depth);
     return output;
 }
 #endif
