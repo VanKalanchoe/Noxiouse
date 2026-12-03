@@ -121,14 +121,7 @@ namespace Nox
             const bool windowed = args.HasSwitch("--windowed");
             if (!windowed)
                 Application::Get().getWindow()->SetMode(ParseWindowMode(Project::GetActive()->GetConfig().WindowMode));
-            // --window-pos=x,y / --window-size=w,h (pixels; the editor's multiplayer Play tiles its players' windows this way).
-            SDL_Window* handle = Application::Get().getWindow() ? Application::Get().getWindow()->getHandle() : nullptr;
-            int first = 0, second = 0;
-            if (const char* size = args.Value("--window-size"); handle && windowed && size && std::sscanf(size, "%d,%d", &first, &second) == 2 &&
-                first >= 320 && second >= 240)
-                SDL_SetWindowSize(handle, first, second);
-            if (const char* position = args.Value("--window-pos"); handle && windowed && position && std::sscanf(position, "%d,%d", &first, &second) == 2)
-                SDL_SetWindowPosition(handle, first, second);
+            // (--window-size / --window-pos: the window was created there -- Main.cpp.)
         }
 
         // The RuntimeAssetManager (Project::Load(path, true)): the cooked assets as they are, nothing on disk is ever written.

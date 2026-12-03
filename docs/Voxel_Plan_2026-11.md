@@ -436,7 +436,9 @@ CPUs are repaired the same way). Chunk hashes, not brick hashes: a chunk is the 
 small (`VoxelChunk::BrickHash` stays for finer repairs). The edited chunks replace the plan's edit logs for late joiners (exact, and
 2-20 KB a chunk); NetReplication carries the messages (engine types 64-69 on NoxNet's reliable lane, NoxNet unchanged). Open (part 4+):
 debris VFX in the removed voxels' colours, Chunk Meshes rebuilt after edits (edits refused there now), a server-side script hook for
-game rules (tools, costs), the secret layer's reveals (§3b).
+game rules (tools, costs), the secret layer's reveals (§3b). User test 2026-12-03 (Vulkan, listen server + one NoxRuntime client): the client's world
+matched the server's (0 of 304 chunks differed); refusals by the reach check as designed; the NoxRuntime window's garbage until a
+resize was its startup resize to the tile (fixed in NoxRuntime: created at the tile's size and place; to confirm).
 
 The voxel draw (box list + DDA, depth only) in every pass that draws geometry itself: sun shadow cascades (cascade caching invalidated
 by edits inside a cascade's bounds), the local-light shadow atlas, the irradiance volume and reflection probe captures, extra views

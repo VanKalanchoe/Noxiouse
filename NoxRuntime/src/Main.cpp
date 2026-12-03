@@ -2,7 +2,9 @@
 
 #include "RuntimeLayer.h"
 
+#include <algorithm>
 #include <cstdint>
+#include <cstdio>
 #include <cstdlib>
 #include <string>
 #include <string_view>
@@ -35,6 +37,28 @@ namespace Nox
         specification.WindowSpec.Height = 1080;
         specification.CommandLineArgs = args;
         specification.isEditor = false;
+        // --window-size=w,h / --window-pos=x,y with --windowed (screen coordinates; the editor's multiplayer Play tiles its players'
+        // windows this way): the window is created there at that size. (Resizing it after the renderer started rebuilt the swapchain,
+        // the render targets and DLSS in the frames the scene and its voxel world were loading -- the window showed garbage until
+        // the next resize.)
+        if (args.HasSwitch("--windowed"))
+        {
+            int first = 0, second = 0;
+            if (const char* size = args.Value("--window-size"); size && std::sscanf(size, "%d,%d", &first, &second) == 2 && first >= 320 && second >= 240)
+            {
+                specification.WindowSpec.Width = static_cast<uint32_t>(first);
+                specification.WindowSpec.Height = static_cast<uint32_t>(second);
+                specification.WindowSpec.ScaleByDisplay = false; // (already screen coordinates)
+                specification.WindowSpec.MinWidth = std::min(specification.WindowSpec.MinWidth, first);
+                specification.WindowSpec.MinHeight = std::min(specification.WindowSpec.MinHeight, second);
+            }
+            if (const char* position = args.Value("--window-pos"); position && std::sscanf(position, "%d,%d", &first, &second) == 2)
+            {
+                specification.WindowSpec.HasPosition = true;
+                specification.WindowSpec.PosX = first;
+                specification.WindowSpec.PosY = second;
+            }
+        }
         if (args.IsDedicatedServer())
         {
             specification.Name = "NoxServer";
