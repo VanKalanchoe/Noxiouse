@@ -126,7 +126,7 @@ namespace Nox::Net
             Voxel::VoxelSceneWorld* EditableVoxelWorld() override { return m_Scene.EditableVoxelWorld(); }
             void VoxelWorldEdited(const Voxel::VoxelSceneWorld::EditResult& result, const glm::ivec3& lo, const glm::ivec3& hi) override
             {
-                m_Scene.OnVoxelWorldEdited(result.Brush.ChangedChunks, result.Brush.LoadedChunks, lo, hi);
+                m_Scene.OnVoxelWorldEdited(result.Brush.ChangedChunks, result.Brush.LoadedChunks, lo, hi, &result.Brush);
             }
             void ClientPositions(uint32_t client, std::vector<glm::dvec3>& positions) override
             {

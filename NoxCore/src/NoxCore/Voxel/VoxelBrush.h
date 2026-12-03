@@ -61,6 +61,10 @@ namespace Nox::Voxel
         std::vector<glm::ivec3> LoadedChunks;           // chunks the edit had to load (generate) first: new to the world
         uint64_t ChangedVoxels = 0;
         std::vector<std::pair<MaterialId, uint32_t>> Removed; // Subtract: voxels removed per material (sorted by material)
+        // Subtract: a sample of the removed voxels (world voxel, its material before), at most MaxRemovedSamples, each removed voxel as
+        // likely as any other (reservoir sampling with an integer hash: the same on every machine) -- where debris comes from (VX5).
+        static constexpr size_t MaxRemovedSamples = 96;
+        std::vector<std::pair<glm::ivec3, MaterialId>> RemovedSamples;
     };
 
     // Applies the brush. Chunks it reaches that are not loaded are loaded (generated) first when `mayLoad` allows it (digging into the

@@ -4,6 +4,7 @@
 #include "NoxCore/Voxel/VoxelChunk.h"
 #include "NoxCore/Core/WorldUnits.h"
 #include "NoxCore/Voxel/VoxelChunkMesher.h"
+#include "NoxCore/Voxel/VoxelDebris.h"
 #include "NoxCore/Voxel/VoxelCollision.h"
 #include "NoxCore/Voxel/VoxelEdits.h"
 #include "NoxCore/Voxel/VoxelGpuData.h"
@@ -1954,4 +1955,91 @@ static void TestVoxelChunkMeshEdits()
           "{} missing, {} left over",
           edits, edits ? static_cast<double>(dirtyTotal) / edits : 0.0, edits ? updateMs / edits : 0.0, worstMs, compared, partsBefore, differ,
           missing, extra);
+}
+
+// Debris (VX5 part 4b): the removed voxels a dig samples are real (solid with that material before, air after) and the same on every
+// machine; the pieces thrown from them fall, rest on the voxels, never end up inside one, stay within the budget and fade out.
+static void TestVoxelDebris()
+{
+    using namespace VoxelWorldTest;
+    SECTION("voxel debris (VX5)");
+
+    Nox::Voxel::VoxelSceneWorldDesc desc;
+    desc.RegionRadius = 2;
+    Nox::Voxel::VoxelSceneWorld original(desc);
+    while (!original.IsReady())
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    std::shared_ptr<Nox::Voxel::VoxelSceneWorld> world = original.CloneForEditing();
+    std::shared_ptr<Nox::Voxel::VoxelSceneWorld> twin = original.CloneForEditing();
+    auto surfaceAt = [](const VoxelWorld& voxels, int x, int z)
+    {
+        for (int y = 400; y > -400; --y)
+            if (voxels.GetVoxel({ x, y, z }) != Air)
+                return y;
+        return 0;
+    };
+
+    // The samples of a dig.
+    const int y0 = surfaceAt(*original.World(), 10, 12);
+    const VoxelBrush dig = VoxelBrush::Sphere(glm::dvec3(10, y0, 12), 7.0, BrushOperation::Subtract, Air, 1.0, 5);
+    const Nox::Voxel::VoxelSceneWorld::EditResult a = world->Apply(dig);
+    const Nox::Voxel::VoxelSceneWorld::EditResult b = twin->Apply(dig);
+    uint64_t removedTotal = 0;
+    for (const auto& [material, count] : a.Brush.Removed)
+        removedTotal += count;
+    size_t wrong = 0;
+    for (const auto& [voxel, material] : a.Brush.RemovedSamples)
+        wrong += original.World()->GetVoxel(voxel) != material || material == Air || world->World()->GetVoxel(voxel) != Air;
+    const bool sameOnTwin = a.Brush.RemovedSamples == b.Brush.RemovedSamples;
+    const bool sampleCount = a.Brush.RemovedSamples.size() == std::min<uint64_t>(removedTotal, BrushResult::MaxRemovedSamples);
+
+    // The pieces: 5 s at 60 steps a second, three more digs in the first 1.5 s (the longest life is 2.6 s).
+    VoxelDebris debris;
+    VoxelDebris::Settings settings;
+    settings.MaxPieces = 120;
+    debris.SetSettings(settings);
+    const float voxelsPerMeter = 1.0f / desc.VoxelSize;
+    debris.Spawn(a.Brush.RemovedSamples, removedTotal, glm::dvec3(dig.Center) / 256.0, world->MaterialTable(), voxelsPerMeter);
+    const size_t firstSpawn = debris.Pieces().size();
+    double startHeight = 0.0;
+    for (const VoxelDebris::Piece& piece : debris.Pieces())
+        startHeight += piece.Position.y;
+    startHeight /= std::max<size_t>(firstSpawn, 1);
+    size_t inside = 0, maxAlive = 0, restedEver = 0;
+    double lowestEnd = 1e9;
+    for (int step = 0; step < 300; ++step)
+    {
+        if (step == 30 || step == 60 || step == 90)
+        {
+            const int x = 10 + step / 10, z = 12 - step / 15;
+            const VoxelBrush more = VoxelBrush::Sphere(glm::dvec3(x, surfaceAt(*world->World(), x, z), z), 6.0, BrushOperation::Subtract, Air, 1.0,
+                                                       static_cast<uint32_t>(step));
+            const Nox::Voxel::VoxelSceneWorld::EditResult result = world->Apply(more);
+            uint64_t total = 0;
+            for (const auto& [material, count] : result.Brush.Removed)
+                total += count;
+            debris.Spawn(result.Brush.RemovedSamples, total, glm::dvec3(more.Center) / 256.0, world->MaterialTable(), voxelsPerMeter);
+        }
+        debris.Update(1.0f / 60.0f, *world->World(), voxelsPerMeter);
+        maxAlive = std::max(maxAlive, debris.Pieces().size());
+        size_t resting = 0;
+        for (const VoxelDebris::Piece& piece : debris.Pieces())
+        {
+            inside += world->World()->GetVoxel(glm::ivec3(glm::floor(piece.Position))) != Air;
+            resting += piece.Resting;
+            if (step == 100)
+                lowestEnd = std::min(lowestEnd, piece.Position.y);
+        }
+        restedEver = std::max(restedEver, resting);
+    }
+    const size_t leftAtEnd = debris.Pieces().size();
+    CHECK(wrong == 0 && sameOnTwin && sampleCount && firstSpawn >= 4 && firstSpawn <= settings.MaxPiecesPerEdit && inside == 0 &&
+          maxAlive <= settings.MaxPieces && restedEver > 0 && leftAtEnd == 0,
+          "a dig removed {} voxels: {} sampled ({} wrong -- solid with that material before, air after), the same on a second world {}; "
+          "{} pieces thrown (at most {} an edit), 5 s with three more digs: {} ever inside a voxel, at most {} alive (budget {}), up to "
+          "{} resting on the ground at once, all faded after their life ({} left)",
+          removedTotal, a.Brush.RemovedSamples.size(), wrong, sameOnTwin, firstSpawn, settings.MaxPiecesPerEdit, inside, maxAlive,
+          settings.MaxPieces, restedEver, leftAtEnd);
+    (void)startHeight;
+    (void)lowestEnd;
 }

@@ -43,6 +43,7 @@
 #include "NoxCore/Scripting/ScriptEngine.h"
 #include "NoxCore/Voxel/VoxelCollision.h"
 #include "NoxCore/Voxel/VoxelEdits.h"
+#include "NoxCore/Voxel/VoxelDebris.h"
 #include "NoxCore/Voxel/VoxelGpuData.h"
 #include "NoxCore/Voxel/VoxelSceneWorld.h"
 #include "NoxCore/Renderer/VoxelChunkMeshes.h"
@@ -2242,8 +2243,19 @@ namespace Nox
     }
 
     void Scene::OnVoxelWorldEdited(const std::vector<glm::ivec3>& changedChunks, const std::vector<glm::ivec3>& loadedChunks, const glm::ivec3& lo,
-                                   const glm::ivec3& hi)
+                                   const glm::ivec3& hi, const Voxel::BrushResult* brush)
     {
+        // Debris from the voxels a dig removed (VX5 part 4b): while the game runs, where something draws it (a dedicated server: none).
+        if (brush && !brush->RemovedSamples.empty() && m_IsRunning && m_renderer && m_VoxelWorld)
+        {
+            if (!m_VoxelDebris)
+                m_VoxelDebris = std::make_unique<Voxel::VoxelDebris>();
+            uint64_t removedTotal = 0;
+            for (const auto& [material, count] : brush->Removed)
+                removedTotal += count;
+            const glm::dvec3 center = (glm::dvec3(lo) + glm::dvec3(hi) + glm::dvec3(1.0)) * 0.5; // (the brush's bounds' centre: its centre)
+            m_VoxelDebris->Spawn(brush->RemovedSamples, removedTotal, center, m_VoxelWorld->MaterialTable(), 1.0f / m_VoxelWorld->Desc().VoxelSize);
+        }
         // The chunk meshes re-mesh the parts the edit changed at their next sync (VX5 part 4).
         if (m_VoxelChunkMeshes && m_VoxelWorld)
             m_VoxelChunkMeshes->OnWorldEdited(m_VoxelWorld, lo, hi, changedChunks, loadedChunks);
@@ -2273,7 +2285,7 @@ namespace Nox
         summary.ChangedVoxels = edit.Brush.ChangedVoxels;
         summary.Removed = edit.Brush.Removed;
         if (edit.Brush.ChangedVoxels > 0 || !edit.Brush.LoadedChunks.empty())
-            OnVoxelWorldEdited(edit.Brush.ChangedChunks, edit.Brush.LoadedChunks, brush.MinVoxel(), brush.MaxVoxel());
+            OnVoxelWorldEdited(edit.Brush.ChangedChunks, edit.Brush.LoadedChunks, brush.MinVoxel(), brush.MaxVoxel(), &edit.Brush);
         summary.Milliseconds = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
         return summary;
     }
@@ -3375,6 +3387,33 @@ namespace Nox
                     break;
                 }
             }
+        }
+
+        // The voxel world's debris (VX5 part 4b): stepped here (gravity, the voxels as obstacles) and drawn lit, one batch.
+        if (m_VoxelDebris && !m_VoxelDebris->Pieces().empty() && m_VoxelWorld && m_VoxelWorld->IsReady() && m_VoxelWorld->World())
+        {
+            const float voxelSize = m_VoxelWorld->Desc().VoxelSize;
+            m_VoxelDebris->Update(std::clamp(m_FrameInput.Timestep, 0.0f, 0.1f), *m_VoxelWorld->World(), 1.0f / voxelSize);
+            const double unitsPerVoxel = static_cast<double>(WorldUnits::FromMeters(voxelSize));
+            const glm::dvec3 origin = m_renderer->GetRenderOrigin();
+            particles.clear();
+            particles.reserve(m_VoxelDebris->Pieces().size());
+            for (const Voxel::VoxelDebris::Piece& piece : m_VoxelDebris->Pieces())
+            {
+                shaderio::GpuParticle gpu{};
+                gpu.position = glm::vec3(piece.Position * unitsPerVoxel - origin);
+                gpu.previousPosition = glm::vec3(piece.Previous * unitsPerVoxel - origin);
+                gpu.size = static_cast<float>(m_VoxelDebris->SizeOf(piece) * unitsPerVoxel);
+                gpu.color = glm::vec4(glm::vec3(piece.Color), m_VoxelDebris->OpacityOf(piece));
+                if (gpu.size > 0.0f && gpu.color.a > 0.0f)
+                    particles.push_back(gpu);
+            }
+            Renderer::ParticleBatchSettings settings;
+            settings.Additive = false; // (opaque-looking bits of ground, lit as the scene)
+            settings.Lit = true;
+            settings.Soft = false;
+            if (!particles.empty())
+                m_renderer->SubmitParticles(settings, particles);
         }
     }
 

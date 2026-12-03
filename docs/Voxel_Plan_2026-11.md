@@ -441,8 +441,11 @@ matched the server's (0 of 304 chunks differed); refusals by the reach check as 
 resize was its startup resize to the tile (fixed in NoxRuntime: created at the tile's size and place; to confirm). **Part 4a (2026-12-03, tested offline):** Chunk Meshes follow edits -- `Voxel/VoxelMeshState` (the parts' rectangles and the
 corner set, shared with the collision) says which parts' triangles an edit changed; `VoxelChunkMeshes` re-meshes and swaps only those
 (one slot per part, parts shared copy-on-write between the editor's and a Play session's meshes). Every part equal to a full build after
-80 edits; 5.2 parts and 3.8 ms an edit. Open (part 4b+): debris VFX, a server-side script hook for game rules, the secret layer's
-reveals (§3b).
+80 edits; 5.2 parts and 3.8 ms an edit. User-tested 2026-12-03 (with the instance fix below): parts 2, 3 and 4a work, the
+NoxRuntime picture too (NoxRHI ec92b32). **Part 4b (2026-12-03, tested offline):** debris -- `BrushResult::RemovedSamples` (96 of
+the removed voxels, the same on every machine), `Voxel/VoxelDebris` (pieces in their colours: thrown, gravity, voxel collision,
+rest, fade; at most 3000), spawned by Scene::OnVoxelWorldEdited while the game runs, one lit particle batch. Open: a server-side
+script hook for game rules (tools, costs), the secret layer's reveals (§3b) -- the rest of VX5.
 
 The voxel draw (box list + DDA, depth only) in every pass that draws geometry itself: sun shadow cascades (cascade caching invalidated
 by edits inside a cascade's bounds), the local-light shadow atlas, the irradiance volume and reflection probe captures, extra views
