@@ -7,8 +7,8 @@ binary greedy meshing on 32^3 parts. **VX2 part 1 built (2026-11-28, not yet run
 and both primary-visibility candidates into the visibility buffer** (§5 Built VX2); measured by the user on Vulkan and D3D12 -- a tie at this
 world size, the choice moves to VX5 / VX6 worlds. **VX2 part 2 built (2026-11-28, not yet run on a GPU): Chunk Meshes from binary
 greedy meshing**, the block preset's candidate (§5 Built VX2 part 2). **VX3 built and user-tested (2026-12-03): the voxel world in every pass**
-(shadows, probes, picking, views, dark caves). **VX4 built (2026-12-03, tested offline in real Jolt, not yet run in the editor):
-collision and footsteps** (VX4 status after the VX3 notes). Backlog item **VX** (`Backlog_2026.md`).
+(shadows, probes, picking, views, dark caves). **VX4 built and user-tested (2026-12-03: falling boxes in Simulate, the UAL1
+character walking on the terrain): collision and footsteps** (VX4 status after the VX3 notes). Backlog item **VX** (`Backlog_2026.md`).
 
 Goal: tiny voxels (10 cm by default) in Noxiouse, two ways at once:
 
@@ -397,7 +397,8 @@ uniform ones solid), uploaded with the chunk prefixes; `voxel_sky_visibility` mu
 deferred and forward lighting (off with the path tracer, and with Chunk Meshes under traced GI). Coarse by design (80 cm bricks at 10 cm
 voxels); recomputed with the world (edits in VX5 update it around them). VX3 complete: next VX4 (collision).
 
-**VX4 status (built 2026-12-03; tested offline in real Jolt, not yet run in the editor):** `Voxel/VoxelCollision.*` builds per chunk the
+**VX4 status (built 2026-12-03; tested offline in real Jolt; user-tested 2026-12-03 -- boxes fall onto the terrain in Simulate, the
+character walks on it -- after a Vulkan device loss in the irradiance probe capture was fixed, see the backlog):** `Voxel/VoxelCollision.*` builds per chunk the
 same watertight triangles as the chunk meshes (`TriangulateQuad` shared with `BuildPartMesh`), welded, a voxel material per triangle, on a
 worker thread once the world is ready; `IPhysics3DScene::SetVoxelColliders` makes one static Jolt body per chunk (`CreateVoxelChunkShape`,
 Physics/Jolt/JoltVoxelShape.cpp: a MeshShape, split under a StaticCompoundShape past 32 materials; shapes built on worker threads, bodies

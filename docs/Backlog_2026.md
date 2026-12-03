@@ -416,7 +416,8 @@ Built items many of which the user has not tested yet (marked "untested"); the p
   six faces; drawVoxelPointBricks bound the voxel capture pipelines, and from face 2 on drawMeshletBucket skipped the bind
   (cursor.boundPipeline still the capture pipeline) -- the meshes ran the voxel shaders on meshlet push data. Fixed (boundPipeline
   reset after the voxel draw; the local light shadows' six point-light views had the same bug); drawMeshletBucket now binds before it
-  pushes. NoxRHI 9e8a697: the report's markers name passes and shaders (driver automatic checkpoints off). Waits for the Vulkan retest.
+  pushes. NoxRHI 9e8a697: the report's markers name passes and shaders (driver automatic checkpoints off). User-tested 2026-12-03:
+  Vulkan works; VX4 user-tested the same day (falling boxes in Simulate, the character walking on the voxels).
 
 - 2026-11-26 (user-tested 2026-11-27): **VX0 MagicaVoxel `.vox` models** (`Voxel_Plan_2026-11.md` §4): the Content Browser imports
   `.vox` with the **Import Voxel Model** window (Voxel Size, Pivot, Merge Faces, Combine Models) into static meshes with exact palette
