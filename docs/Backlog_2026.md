@@ -451,7 +451,12 @@ Built items many of which the user has not tested yet (marked "untested"); the p
   instances were registered (UnloadMeshGeometry frees them in the GPU scene) and then removed again: instance ids freed twice, reused
   by other parts. Fixed: instances removed before the mesh is freed. NoxRuntime window after the window fix: no longer garbage, but
   the sky shows zoomed in / without clouds until a resize, and some voxels smear (motion vectors) until a second resize -- the runtime
-  renderer starts at its default 640x480 render size and changes size ~2 s later; something follows one size change late. Open.
+  renderer starts at its default 640x480 render size and changes size ~2 s later; something follows one size change late.
+  Found 2026-12-03 (the user: NoxRuntime alone, fullscreen, any scene, showed the motion vectors -- green toward the camera, red
+  away): applyRenderResolution unregisters the final image's bindless slot by hand and registers the new image, which takes the same
+  slot; the old image's TextureVK, destroyed later (nriDestroyTexture defers), unregistered the slot again -- free while in use -- and
+  the next render-graph target overwrote the final image's descriptor. Fixed in NoxRHI ec92b32 (the Vulkan heap tells a texture when
+  its slot is unregistered; D3D12 textures never unregister themselves). To confirm in NoxRuntime.
 
 - 2026-11-26 (user-tested 2026-11-27): **VX0 MagicaVoxel `.vox` models** (`Voxel_Plan_2026-11.md` §4): the Content Browser imports
   `.vox` with the **Import Voxel Model** window (Voxel Size, Pivot, Merge Faces, Combine Models) into static meshes with exact palette
