@@ -1,7 +1,9 @@
 // Voxel world (docs/Voxel_Plan_2026-11.md §5, VX1): chunks, palettes, encoding, the material table, the generator, the world map and
 // stamping a .vox. Included by ToolsTest.cpp (CHECK as there).
 #include "NoxCore/Voxel/VoxelChunk.h"
+#include "NoxCore/Core/WorldUnits.h"
 #include "NoxCore/Voxel/VoxelChunkMesher.h"
+#include "NoxCore/Voxel/VoxelCollision.h"
 #include "NoxCore/Voxel/VoxelGpuData.h"
 #include "NoxCore/Voxel/VoxelGenerator.h"
 #include "NoxCore/Voxel/VoxelMaterialTable.h"
@@ -988,3 +990,88 @@ static void TestVoxelSkyLight()
           airLit, rockSolid, caveDark, shaftBottom, caveSide, caveFar, cap, underCap);
 }
 
+
+// Collision (VX4, VoxelCollision::Build): a scene world's chunks as static triangle meshes. Every triangle has a real voxel material --
+// the voxel just behind it (its footstep surface); the meshes are welded (an edge two triangles share has the same indices: what Jolt
+// needs to slide over a floor's inner edges); and the world's mesh is closed -- every directed edge, across chunks too, is matched by its
+// reverse (no T-junction gap for a foot or a ray to fall through).
+static void TestVoxelCollision()
+{
+    using namespace VoxelWorldTest;
+    SECTION("voxel collision (VX4)");
+
+    Nox::Voxel::VoxelSceneWorldDesc desc;
+    desc.RegionRadius = 2;
+    Nox::Voxel::VoxelSceneWorld scene(desc);
+    while (!scene.IsReady())
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    const auto start = std::chrono::steady_clock::now();
+    const std::vector<Nox::Voxel::VoxelCollision::Chunk> chunks = Nox::Voxel::VoxelCollision::Build(scene);
+    const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+    const VoxelWorld& world = *scene.World();
+    const double voxelSize = Nox::WorldUnits::FromMeters(desc.VoxelSize);
+
+    uint64_t triangles = 0, vertices = 0, badIndex = 0, badMaterial = 0, notFlat = 0, unwelded = 0, degenerate = 0;
+    std::map<std::tuple<int, int, int, int, int, int>, int> edges; // directed, in half voxels, world space
+    for (const auto& chunk : chunks)
+    {
+        vertices += chunk.Positions.size();
+        badIndex += chunk.Materials.size() * 3 != chunk.Indices.size();
+        // Welded: no two vertices at one position.
+        std::set<std::tuple<int, int, int>> seen;
+        for (const glm::vec3& p : chunk.Positions)
+        {
+            const glm::ivec3 h(glm::round(glm::dvec3(p) / voxelSize * 2.0));
+            unwelded += !seen.insert({ h.x, h.y, h.z }).second;
+        }
+        for (size_t t = 0; t + 2 < chunk.Indices.size(); t += 3)
+        {
+            ++triangles;
+            glm::dvec3 v[3];
+            bool ok = true;
+            for (int e = 0; e < 3; ++e)
+            {
+                ok = ok && chunk.Indices[t + e] < chunk.Positions.size();
+                v[e] = ok ? chunk.Origin + glm::dvec3(chunk.Positions[chunk.Indices[t + e]]) : glm::dvec3(0.0);
+            }
+            if (!ok)
+            {
+                ++badIndex;
+                continue;
+            }
+            for (int e = 0; e < 3; ++e)
+            {
+                const glm::ivec3 a(glm::round(v[e] / voxelSize * 2.0)), b(glm::round(v[(e + 1) % 3] / voxelSize * 2.0));
+                ++edges[{ a.x, a.y, a.z, b.x, b.y, b.z }];
+            }
+            // An axis-aligned face (the voxels' sides), counter-clockwise from outside: the voxel half a voxel behind its centre is solid
+            // and is the triangle's material, the one in front is air.
+            const glm::dvec3 cross = glm::cross(v[1] - v[0], v[2] - v[0]);
+            const double length = glm::length(cross);
+            if (length <= 1e-9)
+            {
+                ++degenerate;
+                continue;
+            }
+            const glm::dvec3 normal = cross / length;
+            notFlat += std::abs(std::abs(normal.x) + std::abs(normal.y) + std::abs(normal.z) - 1.0) > 1e-6;
+            const glm::dvec3 centre = (v[0] + v[1] + v[2]) / 3.0 / voxelSize;
+            const MaterialId behind = world.GetVoxel(glm::ivec3(glm::floor(centre - normal * 0.5)));
+            const MaterialId front = world.GetVoxel(glm::ivec3(glm::floor(centre + normal * 0.5)));
+            const MaterialId material = chunk.Materials[t / 3];
+            badMaterial += material == Air || material != behind || front != Air || material >= scene.MaterialTable().Size();
+        }
+    }
+    uint64_t unmatched = 0;
+    for (const auto& [edge, count] : edges)
+    {
+        const auto [ax, ay, az, bx, by, bz] = edge;
+        const auto reverse = edges.find({ bx, by, bz, ax, ay, az });
+        unmatched += reverse == edges.end() || reverse->second != count;
+    }
+    CHECK(!chunks.empty() && triangles > 0 && badIndex == 0 && badMaterial == 0 && notFlat == 0 && degenerate == 0 && unwelded == 0 &&
+              unmatched == 0 && vertices < triangles,
+          "{} chunk bodies, {} triangles, {} vertices (welded: {} duplicates), built in {:.0f} ms; bad indices {}, wrong material / not facing air {}, "
+          "not axis-aligned {}, degenerate {}; closed: {} unmatched edges",
+          chunks.size(), triangles, vertices, unwelded, ms, badIndex, badMaterial, notFlat, degenerate, unmatched);
+}

@@ -213,6 +213,45 @@ namespace Nox::Voxel
         }
     }
 
+    void TriangulateQuad(const VoxelQuad& quad, const glm::ivec3& partOriginVoxel, const VoxelCornerSet* corners, std::vector<glm::vec3>& points,
+                         std::vector<uint32_t>& triangles)
+    {
+        points.clear();
+        triangles.clear();
+        glm::vec3 c[4];
+        QuadCorners(quad, c);
+        // The boundary, counter-clockwise: each edge with the corners of other quads that lie on it.
+        for (int e = 0; e < 4; ++e)
+        {
+            const glm::vec3 from = c[e], to = c[(e + 1) % 4];
+            points.push_back(from);
+            if (!corners)
+                continue;
+            const glm::vec3 step = glm::sign(to - from);
+            const int32_t length = static_cast<int32_t>(std::abs((to - from).x + (to - from).y + (to - from).z));
+            for (int32_t k = 1; k < length; ++k)
+            {
+                const glm::vec3 point = from + step * static_cast<float>(k);
+                if (corners->Contains(partOriginVoxel + glm::ivec3(point)))
+                    points.push_back(point);
+            }
+        }
+        if (points.size() == 4)
+        {
+            triangles.assign({ 0u, 1u, 2u, 0u, 2u, 3u });
+            return;
+        }
+        // A fan around the centre: every boundary segment is the edge of exactly one triangle (none degenerate).
+        const uint32_t count = static_cast<uint32_t>(points.size());
+        points.insert(points.begin(), (c[0] + c[2]) * 0.5f);
+        for (uint32_t k = 0; k < count; ++k)
+        {
+            triangles.push_back(0u);
+            triangles.push_back(1u + k);
+            triangles.push_back(1u + (k + 1) % count);
+        }
+    }
+
     VoxelPartMesh BuildPartMesh(const std::vector<VoxelQuad>& quads, const VoxelMaterialTable& materials, float voxelSizeWorldUnits,
                                 const glm::ivec3& partOriginVoxel, const glm::ivec3& anchorVoxel, const VoxelCornerSet* corners)
     {
@@ -222,7 +261,8 @@ namespace Nox::Voxel
         // Surface classes: materials with the same roughness, metallic and emission share a submesh (the colour is per vertex).
         std::vector<std::tuple<float, float, glm::vec3>> classes;
         ankerl::unordered_dense::map<MaterialId, uint32_t> classOf;
-        std::vector<glm::vec3> boundary;
+        std::vector<glm::vec3> points;
+        std::vector<uint32_t> triangles;
         for (const VoxelQuad& quad : quads)
         {
             auto [found, inserted] = classOf.try_emplace(quad.Material, 0u);
@@ -243,58 +283,51 @@ namespace Nox::Voxel
                 }
             }
             VoxelMeshSurface& surface = mesh.Surfaces[found->second];
-            glm::vec3 c[4];
-            QuadCorners(quad, c);
             const glm::vec3 normal = QuadNormal(quad.Face);
             const glm::vec4 color(glm::vec3(materials.Get(quad.Material).BaseColor), 1.0f);
-
-            // The boundary, counter-clockwise: each edge with the corners of other quads that lie on it.
-            boundary.clear();
-            for (int e = 0; e < 4; ++e)
-            {
-                const glm::vec3 from = c[e], to = c[(e + 1) % 4];
-                boundary.push_back(from);
-                if (!corners)
-                    continue;
-                const glm::vec3 step = glm::sign(to - from);
-                const int32_t length = static_cast<int32_t>(std::abs((to - from).x + (to - from).y + (to - from).z));
-                for (int32_t k = 1; k < length; ++k)
-                {
-                    const glm::vec3 point = from + step * static_cast<float>(k);
-                    if (corners->Contains(partOriginVoxel + glm::ivec3(point)))
-                        boundary.push_back(point);
-                }
-            }
-
+            TriangulateQuad(quad, partOriginVoxel, corners, points, triangles);
             const uint32_t first = static_cast<uint32_t>(surface.Positions.size());
-            auto push = [&](const glm::vec3& partLocal)
+            for (const glm::vec3& point : points)
             {
-                surface.Positions.push_back((partLocal + offset) * voxelSizeWorldUnits);
+                surface.Positions.push_back((point + offset) * voxelSizeWorldUnits);
                 surface.Normals.push_back(normal);
                 surface.Colors.push_back(color);
-            };
-            if (boundary.size() == 4)
-            {
-                for (const glm::vec3& corner : boundary)
-                    push(corner);
-                for (uint32_t i : { 0u, 1u, 2u, 0u, 2u, 3u })
-                    surface.Indices.push_back(first + i);
             }
-            else
-            {
-                // A fan around the centre: every boundary segment is the edge of exactly one triangle (none degenerate).
-                push((c[0] + c[2]) * 0.5f);
-                for (const glm::vec3& point : boundary)
-                    push(point);
-                const uint32_t count = static_cast<uint32_t>(boundary.size());
-                for (uint32_t k = 0; k < count; ++k)
-                {
-                    surface.Indices.push_back(first);
-                    surface.Indices.push_back(first + 1 + k);
-                    surface.Indices.push_back(first + 1 + (k + 1) % count);
-                }
-            }
+            for (uint32_t index : triangles)
+                surface.Indices.push_back(first + index);
         }
         return mesh;
+    }
+
+    void BuildCollision(const std::vector<VoxelQuad>& quads, const glm::ivec3& partOriginVoxel, const glm::ivec3& anchorVoxel, const VoxelCornerSet* corners,
+                        float voxelSizeWorldUnits, VoxelCollisionMesh& out)
+    {
+        const glm::vec3 offset(partOriginVoxel - anchorVoxel);
+        std::vector<glm::vec3> points;
+        std::vector<uint32_t> triangles;
+        std::vector<uint32_t> welded;
+        for (const VoxelQuad& quad : quads)
+        {
+            TriangulateQuad(quad, partOriginVoxel, corners, points, triangles);
+            welded.resize(points.size());
+            for (size_t k = 0; k < points.size(); ++k)
+            {
+                // Welded by position (half voxels: the fans' centres): an edge two triangles share has the same two indices in both, which
+                // Jolt needs to tell the inner edges of a flat floor from real ones (a character slides over them instead of catching).
+                const glm::vec3 local = points[k] + offset;
+                const glm::ivec3 key(glm::round(local * 2.0f));
+                auto [found, inserted] = out.VertexOf.try_emplace(key, static_cast<uint32_t>(out.Positions.size()));
+                if (inserted)
+                    out.Positions.push_back(local * voxelSizeWorldUnits);
+                welded[k] = found->second;
+            }
+            for (size_t t = 0; t + 2 < triangles.size(); t += 3)
+            {
+                out.Indices.push_back(welded[triangles[t]]);
+                out.Indices.push_back(welded[triangles[t + 1]]);
+                out.Indices.push_back(welded[triangles[t + 2]]);
+                out.Materials.push_back(quad.Material);
+            }
+        }
     }
 }

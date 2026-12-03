@@ -113,6 +113,7 @@ file-reference
 
 ## What's New (November 2026)
 
+- **Walk on voxel worlds (Voxel plan VX4, 2026-12-03):** the voxel world is solid in Play and Simulate -- characters walk and climb its voxel steps, bodies fall onto it, rays hit it -- with watertight per-chunk collision built on worker threads (also on a dedicated server), and footsteps pick their sound from the voxel's material (Grass, Dirt, Stone). See Assets & Streaming section 5.
 - **Dark caves in voxel worlds (Voxel plan VX3, part 3, 2026-12-03):** every brick carries a sky light (Minecraft-style light levels), and the ambient light underground fades with it -- caves stay dark even where the probes saw the outdoors. VX3 is complete. See Assets & Streaming section 5.
 - **Voxel world in every view (Voxel plan VX3, parts 2b-2c, 2026-12-03):** pickable with a selection outline also with TAA / DLSS, drawn in the other viewports and the reflection probe captures, lit as meshes are. See Assets & Streaming section 5.
 - **Voxel world in the irradiance volume (Voxel plan VX3, part 2a, 2026-12-03):** the Raster presets' probes capture the voxel world (Brick Boxes, Compute Rays), so it bounces light and is lit by its surroundings; a scene of voxels only gets its automatic volume. See Assets & Streaming section 5.

@@ -41,6 +41,7 @@
 #include "NoxCore/Project/Project.h"
 #include "NoxCore/Renderer/DynamicMesh.h"
 #include "NoxCore/Scripting/ScriptEngine.h"
+#include "NoxCore/Voxel/VoxelCollision.h"
 #include "NoxCore/Voxel/VoxelSceneWorld.h"
 #include "NoxCore/Renderer/VoxelChunkMeshes.h"
 #include <NoxTasks/JobSystem.h>
@@ -379,6 +380,7 @@ namespace Nox
         newScene->m_VoxelWorld = other->m_VoxelWorld;
         newScene->m_VoxelChunkMeshes = other->m_VoxelChunkMeshes;
         newScene->m_VoxelWorldEntity = other->m_VoxelWorldEntity;
+        newScene->m_VoxelCollision = other->m_VoxelCollision;
         newScene->m_Folders = other->m_Folders;
         newScene->m_CollapsedFolders = other->m_CollapsedFolders;
         // A world: its settings and index, and the cells the editor has fully loaded (their entities are in the copy; Play / Simulate
@@ -1279,6 +1281,7 @@ namespace Nox
             StartPendingScripts();
             FlushPendingDestroy();
         }
+        UpdateVoxelWorld();
         RunUpdateSystems(ts, step, step);
         if (step)
         {
@@ -1355,6 +1358,7 @@ namespace Nox
             UpdateLevelStreaming(&source, static_cast<float>(ts));
             AdvanceTicks(static_cast<float>(ts)); // the physics' ticks (no scripts run in Simulate)
         }
+        UpdateVoxelWorld();
         RunUpdateSystems(ts, step, step);
         SyncGpuScene();
         UpdateAudio(glm::translate(glm::dmat4(1.0), camera.GetPosition()) * glm::dmat4(glm::toMat4(camera.GetOrientation())));
@@ -1374,6 +1378,7 @@ namespace Nox
             if (!m_Levels.empty())
                 UpdateLevelStreaming(nullptr, static_cast<float>(ts));
         }
+        UpdateVoxelWorld();
         RunUpdateSystems(ts, false, true);
         SyncGpuScene();
 
@@ -2054,8 +2059,9 @@ namespace Nox
         }
     }
 
-    void Scene::SubmitVoxelWorld()
+    void Scene::UpdateVoxelWorld(bool wait)
     {
+        NOX_PROFILE_SCOPE("Voxel World");
         std::erase_if(m_VoxelWorldsRetiring, [](const std::shared_ptr<Voxel::VoxelSceneWorld>& world) { return world->IsReady(); });
 
         const VoxelWorldComponent* component = nullptr;
@@ -2078,10 +2084,12 @@ namespace Nox
                 m_VoxelWorldsRetiring.push_back(std::move(m_VoxelWorldBuilding));
             m_VoxelWorldBuilding.reset();
             m_VoxelWorld.reset();
-            if (m_renderer)
-                m_renderer->SubmitVoxelWorld({}); // (every frame says which world, or none: the renderer keeps the last)
+            m_VoxelWorldEntity = -1;
+            m_VoxelCollision.reset();
+            UpdateVoxelCollision();
             return;
         }
+        m_VoxelWorldEntity = static_cast<int32_t>(owner);
 
         Voxel::VoxelSceneWorldDesc desc;
         desc.VoxelSize = std::clamp(component->VoxelSize, 0.05f, 1.0f);
@@ -2109,6 +2117,9 @@ namespace Nox
         }
         if (!m_VoxelWorldBuilding && (!m_VoxelWorld || m_VoxelWorld->Desc() != desc))
             m_VoxelWorldBuilding = std::make_shared<Voxel::VoxelSceneWorld>(desc);
+        const auto waitStart = std::chrono::steady_clock::now();
+        while (wait && m_VoxelWorldBuilding && !m_VoxelWorldBuilding->IsReady())
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
         if (m_VoxelWorldBuilding && m_VoxelWorldBuilding->IsReady())
         {
             const Voxel::VoxelSceneWorld& built = *m_VoxelWorldBuilding;
@@ -2118,15 +2129,66 @@ namespace Nox
             m_VoxelWorld = std::move(m_VoxelWorldBuilding);
         }
 
-        if (m_renderer)
+        // Collision for the world drawn (a new world's replaces the old one's in the physics scene once built).
+        if (m_VoxelWorld && (!m_VoxelCollision || m_VoxelCollision->World() != m_VoxelWorld.get()))
+            m_VoxelCollision = std::make_shared<Voxel::VoxelCollision>(m_VoxelWorld);
+        while (wait && m_VoxelCollision && !m_VoxelCollision->IsReady())
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        if (wait && std::chrono::steady_clock::now() - waitStart > std::chrono::milliseconds(50))
+            NOX_CORE_INFO("Voxel World: start waited {:.0f} ms for the world and its collision",
+                          std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - waitStart).count());
+        UpdateVoxelCollision();
+    }
+
+    void Scene::UpdateVoxelCollision()
+    {
+        // Into the physics scene: the newest built collision, replacing the bodies of the one before (no physics scene: nothing kept).
+        if (!m_Physics3DScene)
         {
-            Renderer::VoxelWorldSubmission submission; // (none until the first build is ready)
+            m_VoxelCollisionInPhysics.reset();
+            return;
+        }
+        const bool ready = m_VoxelCollision && m_VoxelCollision->IsReady();
+        if (m_VoxelCollisionInPhysics == m_VoxelCollision || (m_VoxelCollision && !ready))
+            return;
+        if (m_VoxelCollisionInPhysics && m_VoxelCollisionOwner != entt::null)
+            m_Physics3DScene->RemoveVoxelColliders(Entity(m_VoxelCollisionOwner, this));
+        m_VoxelCollisionInPhysics = m_VoxelCollision;
+        m_VoxelCollisionOwner = entt::null;
+        if (!m_VoxelCollision || m_VoxelWorldEntity < 0)
+            return;
+        m_VoxelCollisionOwner = static_cast<entt::entity>(m_VoxelWorldEntity);
+        std::vector<IPhysics3DScene::VoxelChunkCollider> chunks;
+        chunks.reserve(m_VoxelCollision->Chunks().size());
+        uint64_t bytes = 0;
+        for (const Voxel::VoxelCollision::Chunk& chunk : m_VoxelCollision->Chunks())
+        {
+            IPhysics3DScene::VoxelChunkCollider& collider = chunks.emplace_back();
+            collider.Chunk = chunk.Coord;
+            collider.Origin = chunk.Origin;
+            collider.Positions = chunk.Positions;
+            collider.Indices = chunk.Indices;
+            collider.Materials = chunk.Materials;
+            bytes += chunk.Positions.size() * sizeof(glm::vec3) + chunk.Indices.size() * sizeof(uint32_t) + chunk.Materials.size() * sizeof(uint16_t);
+        }
+        NOX_CORE_INFO("Voxel World collision: {} chunks, {} triangles ({:.1f} MB) built in {:.0f} ms", chunks.size(), m_VoxelCollision->Triangles(),
+                      static_cast<double>(bytes) / (1024.0 * 1024.0), m_VoxelCollision->BuildMilliseconds());
+        m_Physics3DScene->SetVoxelColliders(Entity(m_VoxelCollisionOwner, this), chunks);
+    }
+
+    void Scene::SubmitVoxelWorld()
+    {
+        if (!m_renderer)
+            return;
+        // (Every frame says which world, or none: the renderer keeps the last. None until the first build is ready.)
+        Renderer::VoxelWorldSubmission submission;
+        if (m_VoxelWorldEntity >= 0)
+        {
             submission.World = m_VoxelWorld;
             submission.VoxelSizeWorldUnits = m_VoxelWorld ? WorldUnits::FromMeters(m_VoxelWorld->Desc().VoxelSize) : 10.0f;
-            submission.EntityID = static_cast<int32_t>(owner);
-            m_VoxelWorldEntity = submission.EntityID;
-            m_renderer->SubmitVoxelWorld(submission);
+            submission.EntityID = m_VoxelWorldEntity;
         }
+        m_renderer->SubmitVoxelWorld(submission);
     }
 
     void Scene::SubmitPostProcess()
@@ -3308,6 +3370,15 @@ namespace Nox
                     return body->PhysicalSurface;
                 break;
             }
+        }
+        // The voxel world (VX4): its chunk bodies' triangles carry their voxel material -- that material's Footstep Surface (the
+        // material ids of the world those bodies were built from).
+        if (m_VoxelCollisionInPhysics && static_cast<entt::entity>(entity) == m_VoxelCollisionOwner && submesh >= 0)
+        {
+            const Voxel::VoxelMaterialTable& table = m_VoxelCollisionInPhysics->World()->MaterialTable();
+            if (static_cast<size_t>(submesh) < table.Size() && !table.Get(static_cast<Voxel::MaterialId>(submesh)).FootstepSurface.empty())
+                return table.Get(static_cast<Voxel::MaterialId>(submesh)).FootstepSurface;
+            return "Default";
         }
         // The material hit: a mesh collider's triangle's submesh, else the entity's first drawn submesh.
         const auto* meshComponent = m_Registry.try_get<MeshComponent>(entity);
@@ -4935,11 +5006,14 @@ namespace Nox
     {
         m_Physics3DScene = IPhysics3DScene::Create(this);
         m_Physics3DScene->Init();
+        m_VoxelCollisionInPhysics.reset();
+        UpdateVoxelWorld(true); // the voxel world's chunk bodies, before anything moves
     }
 
     void Scene::OnPhysics3DStop()
     {
         m_Physics3DScene.reset();
+        m_VoxelCollisionInPhysics.reset();
         m_PendingPhysics3D.clear();
     }
 

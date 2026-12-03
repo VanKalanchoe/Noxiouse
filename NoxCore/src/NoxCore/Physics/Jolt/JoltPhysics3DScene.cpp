@@ -2,6 +2,7 @@
 #include <NoxNet/NetPhysicsReplication.h>
 #include "NoxCore/Math/Math.h"
 #include "JoltUtils.h"
+#include "JoltVoxelShape.h"
 #include "NoxCore/Physics/PhysicsEngine.h"
 #include "NoxCore/Physics/MeshColliderGeometry.h"
 #include "NoxCore/Scene/Scene.h"
@@ -37,7 +38,11 @@
 #include <Jolt/Physics/Body/BodyFilter.h>
 
 #include <spdlog/spdlog.h>
+#include <algorithm>
+#include <atomic>
+#include <chrono>
 #include <functional>
+#include <thread>
 #include <set>
 #ifndef GLM_ENABLE_EXPERIMENTAL
 #define GLM_ENABLE_EXPERIMENTAL
@@ -172,6 +177,13 @@ namespace Nox {
                 bodyInterface.DestroyBody(bodyId);
             }
             m_MeshColliders.clear();
+            for (auto& [owner, chunks] : m_VoxelColliders)
+                for (auto& [chunk, bodyId] : chunks)
+                {
+                    bodyInterface.RemoveBody(bodyId);
+                    bodyInterface.DestroyBody(bodyId);
+                }
+            m_VoxelColliders.clear();
             m_BodyPoses.clear();
             m_EntityToCharacterMap.clear();
             m_BodyToEntityMap.clear();
@@ -898,6 +910,123 @@ namespace Nox {
         bodyInterface.DestroyBody(found->second);
         m_BodyToEntityMap.erase(found->second.GetIndexAndSequenceNumber());
         m_MeshColliders.erase(found);
+    }
+
+    void JoltPhysics3DScene::RemoveVoxelBody(JPH::BodyID body)
+    {
+        JPH::BodyInterface& bodyInterface = m_PhysicsSystem->GetBodyInterface();
+        bodyInterface.RemoveBody(body);
+        bodyInterface.DestroyBody(body);
+        m_BodyToEntityMap.erase(body.GetIndexAndSequenceNumber());
+    }
+
+    void JoltPhysics3DScene::SetVoxelColliders(Entity owner, std::span<const VoxelChunkCollider> chunks, float friction)
+    {
+        if (!m_PhysicsSystem || !owner || chunks.empty())
+            return;
+        const auto start = std::chrono::steady_clock::now();
+        auto keyOf = [](const glm::ivec3& c)
+        {
+            return (static_cast<uint64_t>(static_cast<uint32_t>(c.x) & 0x1FFFFFu) << 42) | (static_cast<uint64_t>(static_cast<uint32_t>(c.y) & 0x1FFFFFu) << 21) |
+                   static_cast<uint64_t>(static_cast<uint32_t>(c.z) & 0x1FFFFFu);
+        };
+        std::unordered_map<uint64_t, JPH::BodyID>& bodies = m_VoxelColliders[static_cast<uint32_t>(owner)];
+
+        // The Jolt material of each voxel material id the chunks use (shared with the mesh colliders' submesh materials: a hit's Submesh
+        // is the id), made here on this thread; then the shapes on worker threads (building a mesh shape's tree is the slow part, and it
+        // needs nothing of the physics system).
+        struct Work
+        {
+            const VoxelChunkCollider* Source = nullptr;
+            JoltVoxelChunkShape Result;
+        };
+        std::vector<Work> work;
+        work.reserve(chunks.size());
+        std::vector<const JPH::PhysicsMaterial*> joltMaterialOf;
+        for (const VoxelChunkCollider& chunk : chunks)
+        {
+            if (const auto found = bodies.find(keyOf(chunk.Chunk)); found != bodies.end())
+            {
+                RemoveVoxelBody(found->second);
+                bodies.erase(found);
+            }
+            if (chunk.Indices.empty())
+                continue;
+            work.push_back({ &chunk, {} });
+            for (uint16_t material : chunk.Materials)
+            {
+                if (material >= joltMaterialOf.size())
+                    joltMaterialOf.resize(material + 1u, nullptr);
+                if (!joltMaterialOf[material])
+                    joltMaterialOf[material] = SubmeshMaterial(material);
+            }
+        }
+        const float nativePerWorld = PhysicsScale();
+        {
+            std::atomic<size_t> next{ 0 };
+            auto worker = [&]()
+            {
+                for (size_t i = next++; i < work.size(); i = next++)
+                {
+                    const VoxelChunkCollider& chunk = *work[i].Source;
+                    work[i].Result = CreateVoxelChunkShape(chunk.Positions, chunk.Indices, chunk.Materials, joltMaterialOf, nativePerWorld);
+                }
+            };
+            const uint32_t threads = std::clamp<uint32_t>(std::thread::hardware_concurrency(), 1u, 16u);
+            std::vector<std::thread> pool;
+            for (uint32_t t = 1; t < threads && t < work.size(); ++t)
+                pool.emplace_back(worker);
+            worker();
+            for (std::thread& thread : pool)
+                thread.join();
+        }
+
+        // The bodies, added in one batch.
+        JPH::BodyInterface& bodyInterface = m_PhysicsSystem->GetBodyInterface();
+        std::vector<JPH::BodyID> added;
+        added.reserve(work.size());
+        for (Work& w : work)
+        {
+            if (!w.Result.Shape)
+            {
+                SPDLOG_ERROR("Voxel World collision, chunk {} {} {}: {}", w.Source->Chunk.x, w.Source->Chunk.y, w.Source->Chunk.z, w.Result.Error);
+                continue;
+            }
+            JPH::BodyCreationSettings bodySettings(w.Result.Shape, JoltUtils::ToJoltPosition(ToNative(w.Source->Origin)), JPH::Quat::sIdentity(),
+                                                   JPH::EMotionType::Static, PhysicsLayers::NON_MOVING);
+            bodySettings.mFriction = friction;
+            bodySettings.mUserData = static_cast<uint64_t>(static_cast<uint32_t>(owner));
+            JPH::Body* body = bodyInterface.CreateBody(bodySettings);
+            if (!body)
+            {
+                SPDLOG_ERROR("Voxel World collision: no body for chunk {} {} {} (too many bodies?)", w.Source->Chunk.x, w.Source->Chunk.y, w.Source->Chunk.z);
+                continue;
+            }
+            bodies[keyOf(w.Source->Chunk)] = body->GetID();
+            m_BodyToEntityMap[body->GetID().GetIndexAndSequenceNumber()] = owner;
+            added.push_back(body->GetID());
+        }
+        if (!added.empty())
+        {
+            JPH::BodyInterface::AddState state = bodyInterface.AddBodiesPrepare(added.data(), static_cast<int>(added.size()));
+            bodyInterface.AddBodiesFinalize(added.data(), static_cast<int>(added.size()), state, JPH::EActivation::DontActivate);
+        }
+        if (added.size() > 8)
+            m_PhysicsSystem->OptimizeBroadPhase();
+        SPDLOG_INFO("Voxel World collision: {} chunk bodies added in {:.0f} ms", added.size(),
+                    std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count());
+    }
+
+    void JoltPhysics3DScene::RemoveVoxelColliders(Entity owner)
+    {
+        if (!m_PhysicsSystem)
+            return;
+        const auto found = m_VoxelColliders.find(static_cast<uint32_t>(owner));
+        if (found == m_VoxelColliders.end())
+            return;
+        for (auto& [chunk, body] : found->second)
+            RemoveVoxelBody(body);
+        m_VoxelColliders.erase(found);
     }
 
     // Ported from Jolt's Samples/Tests/Character/CharacterVirtualTest.cpp: the capsule shape is offset so the

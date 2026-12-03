@@ -60,6 +60,8 @@ namespace Nox
         virtual void SetMeshCollider(Entity entity, std::span<const glm::vec3> positions, std::span<const uint32_t> indices,
                                      float friction, float restitution) override;
         virtual void RemoveMeshCollider(Entity entity) override;
+        virtual void SetVoxelColliders(Entity owner, std::span<const VoxelChunkCollider> chunks, float friction) override;
+        virtual void RemoveVoxelColliders(Entity owner) override;
 
         virtual bool RayCast(const glm::dvec3& origin, const glm::vec3& direction, float maxDistance,
                              RayCastHit& outHit, uint16_t layerMask = PhysicsLayers::MASK_ALL) override;
@@ -149,6 +151,9 @@ namespace Nox
         void MoveFollowers(uint32_t ticks);
         std::unordered_map<uint32_t, Entity> m_BodyToEntityMap;
         std::unordered_map<uint32_t, JPH::BodyID> m_MeshColliders; // SetMeshCollider: static bodies, apart from the rigid bodies
+        // SetVoxelColliders: owner entity -> chunk (packed coordinate) -> its static body.
+        std::unordered_map<uint32_t, std::unordered_map<uint64_t, JPH::BodyID>> m_VoxelColliders;
+        void RemoveVoxelBody(JPH::BodyID body);
         // A character and its positions at the last two fixed steps: the entity is drawn interpolated between them, so
         // motion is smooth however many steps a frame ran (0, 1 or 2 -- unevenly stepped movement made a follow camera flicker).
         struct CharacterState

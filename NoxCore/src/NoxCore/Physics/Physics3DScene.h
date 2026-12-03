@@ -112,6 +112,21 @@ namespace Nox {
                                      float friction = 0.5f, float restitution = 0.0f) = 0;
         virtual void RemoveMeshCollider(Entity entity) = 0;
 
+        // A voxel world's collision (VX4, Voxel::VoxelCollision): one static body per chunk, standing at `Origin` (world units, double:
+        // the triangles stay small and precise far from the origin), each triangle with its voxel material -- a ray's hit reports it as
+        // RayCastHit::Submesh and the owner as HitEntity (Scene::GetPhysicalSurface: the material's footstep surface). Each listed chunk
+        // replaces the owner's body for that chunk (no triangles: removes it), so an edit can send just the chunks it changed.
+        struct VoxelChunkCollider
+        {
+            glm::ivec3 Chunk{ 0 };
+            glm::dvec3 Origin{ 0.0 };
+            std::span<const glm::vec3> Positions; // world units relative to Origin
+            std::span<const uint32_t> Indices;    // counter-clockwise from outside
+            std::span<const uint16_t> Materials;  // one per triangle
+        };
+        virtual void SetVoxelColliders(Entity owner, std::span<const VoxelChunkCollider> chunks, float friction = 0.5f) {}
+        virtual void RemoveVoxelColliders(Entity owner) {}
+
         // Queries
         virtual bool RayCast(const glm::dvec3& origin, const glm::vec3& direction, float maxDistance,
                              RayCastHit& outHit, uint16_t layerMask = PhysicsLayers::MASK_ALL) = 0;

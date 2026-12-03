@@ -6,7 +6,9 @@ onward planned. 2026-11-28: binary greedy meshing v2 chosen for world chunks (co
 binary greedy meshing on 32^3 parts. **VX2 part 1 built (2026-11-28, not yet run on a GPU): the Voxel World component, the GPU layout
 and both primary-visibility candidates into the visibility buffer** (§5 Built VX2); measured by the user on Vulkan and D3D12 -- a tie at this
 world size, the choice moves to VX5 / VX6 worlds. **VX2 part 2 built (2026-11-28, not yet run on a GPU): Chunk Meshes from binary
-greedy meshing**, the block preset's candidate (§5 Built VX2 part 2). Backlog item **VX** (`Backlog_2026.md`).
+greedy meshing**, the block preset's candidate (§5 Built VX2 part 2). **VX3 built and user-tested (2026-12-03): the voxel world in every pass**
+(shadows, probes, picking, views, dark caves). **VX4 built (2026-12-03, tested offline in real Jolt, not yet run in the editor):
+collision and footsteps** (VX4 status after the VX3 notes). Backlog item **VX** (`Backlog_2026.md`).
 
 Goal: tiny voxels (10 cm by default) in Noxiouse, two ways at once:
 
@@ -394,6 +396,17 @@ light byte per brick (columns from the top, then a breadth-first flood through e
 uniform ones solid), uploaded with the chunk prefixes; `voxel_sky_visibility` multiplies the ambient light of voxel and mesh pixels in the
 deferred and forward lighting (off with the path tracer, and with Chunk Meshes under traced GI). Coarse by design (80 cm bricks at 10 cm
 voxels); recomputed with the world (edits in VX5 update it around them). VX3 complete: next VX4 (collision).
+
+**VX4 status (built 2026-12-03; tested offline in real Jolt, not yet run in the editor):** `Voxel/VoxelCollision.*` builds per chunk the
+same watertight triangles as the chunk meshes (`TriangulateQuad` shared with `BuildPartMesh`), welded, a voxel material per triangle, on a
+worker thread once the world is ready; `IPhysics3DScene::SetVoxelColliders` makes one static Jolt body per chunk (`CreateVoxelChunkShape`,
+Physics/Jolt/JoltVoxelShape.cpp: a MeshShape, split under a StaticCompoundShape past 32 materials; shapes built on worker threads, bodies
+added in one batch); `Scene::UpdateVoxelWorld` runs every frame on the main thread, headless too (the world build moved out of the render
+submission); Play / Simulate start waits for the world and its collision; `GetPhysicalSurface` gives the hit voxel material's Footstep
+Surface. Offline: closed mesh across chunks, rays hit the top voxel with its material, boxes never inside the terrain, a character crosses
+three chunk seams, a material change and a 10 cm step without catching (separate bodies per chunk: Jolt's internal edge removal does not
+cross bodies, measured harmless for the capsule). Open: async rebuild of edited chunks (VX5 -- `SetVoxelColliders` already replaces single
+chunks), footstep surfaces for stamped colours, collision near the players only (VX6). Next: VX5 (brushes).
 
 The voxel draw (box list + DDA, depth only) in every pass that draws geometry itself: sun shadow cascades (cascade caching invalidated
 by edits inside a cascade's bounds), the local-light shadow atlas, the irradiance volume and reflection probe captures, extra views

@@ -97,4 +97,34 @@ namespace Nox::Voxel
     VoxelPartMesh BuildPartMesh(const std::vector<VoxelQuad>& quads, const VoxelMaterialTable& materials, float voxelSizeWorldUnits,
                                 const glm::ivec3& partOriginVoxel = glm::ivec3(0), const glm::ivec3& anchorVoxel = glm::ivec3(0),
                                 const VoxelCornerSet* corners = nullptr);
+
+    // A quad's watertight triangles in part-local voxel units (BuildPartMesh, BuildCollision): `points` its vertices -- its 4 corners, or
+    // (with corners of other quads on its edges) the centre and then the boundary counter-clockwise with those points -- and `triangles`
+    // index triples into them.
+    void TriangulateQuad(const VoxelQuad& quad, const glm::ivec3& partOriginVoxel, const VoxelCornerSet* corners, std::vector<glm::vec3>& points,
+                         std::vector<uint32_t>& triangles);
+
+    // Collision (VX4): the same watertight triangles as the meshes, welded (one index per position) and with each triangle's voxel material
+    // (footsteps: the material's surface). Positions in world units relative to the anchor voxel; several parts append to one mesh (a chunk).
+    struct VoxelCollisionMesh
+    {
+        struct KeyHash
+        {
+            using is_avalanching = void;
+            uint64_t operator()(const glm::ivec3& p) const noexcept
+            {
+                uint64_t h = static_cast<uint32_t>(p.x) * 0x9E3779B97F4A7C15ull ^ static_cast<uint32_t>(p.y) * 0xC2B2AE3D27D4EB4Full ^
+                             static_cast<uint32_t>(p.z) * 0x165667B19E3779F9ull;
+                h = (h ^ (h >> 30)) * 0xBF58476D1CE4E5B9ull;
+                h = (h ^ (h >> 27)) * 0x94D049BB133111EBull;
+                return h ^ (h >> 31);
+            }
+        };
+        std::vector<glm::vec3> Positions;
+        std::vector<uint32_t> Indices;
+        std::vector<MaterialId> Materials; // one per triangle
+        ankerl::unordered_dense::map<glm::ivec3, uint32_t, KeyHash> VertexOf; // (half-voxel position -> index; cleared once built)
+    };
+    void BuildCollision(const std::vector<VoxelQuad>& quads, const glm::ivec3& partOriginVoxel, const glm::ivec3& anchorVoxel, const VoxelCornerSet* corners,
+                        float voxelSizeWorldUnits, VoxelCollisionMesh& out);
 }
