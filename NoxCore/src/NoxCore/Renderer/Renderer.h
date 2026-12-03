@@ -1954,7 +1954,7 @@ namespace Nox
         struct VoxelGpuState
         {
             std::shared_ptr<const Voxel::VoxelSceneWorld> World; // resident (or still uploading)
-            nri::Buffer Chunks, BrickTable, Pool, Palettes, Materials, Grid, SurfaceList;
+            nri::Buffer Chunks, BrickTable, Pool, Palettes, Materials, Grid, SurfaceList, SkyLight;
             uint32_t ResidentChunks = 0;
             uint32_t ResidentSurface = 0;
             uint64_t Bytes = 0;

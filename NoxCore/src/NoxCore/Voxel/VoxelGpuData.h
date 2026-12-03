@@ -34,6 +34,11 @@ namespace Nox::Voxel
         inline constexpr uint32_t ChunkTwoByteIndices = 1u; // GpuVoxelChunk::flags
         inline constexpr uint32_t NoChunk = 0xffffffffu;    // a chunk grid cell without a resident chunk
         inline constexpr uint32_t BricksPerChunk = static_cast<uint32_t>(BrickCount);
+        // Sky light per brick (VX3, Minecraft's sky light at brick size): 15 under the open sky, one less per brick away from it through air;
+        // a byte per brick, 4 to a word, SkyLightWordsPerChunk words per chunk slot; SkyLightSolid for a solid (uniform) brick.
+        inline constexpr uint8_t SkyLightMax = 15;
+        inline constexpr uint8_t SkyLightSolid = 255;
+        inline constexpr uint32_t SkyLightWordsPerChunk = BricksPerChunk / 4u;
 
         constexpr uint32_t FullBrickWords(bool twoByteIndices) { return MaskWords + (twoByteIndices ? 256u : 128u); }
 
@@ -96,10 +101,18 @@ namespace Nox::Voxel
             glm::ivec3 GridMin{ 0 };
             glm::ivec3 GridSize{ 0 };
             std::vector<uint32_t> Grid;
+            // Sky light (ComputeSkyLight): SkyLightWordsPerChunk words per chunk slot, a byte per brick.
+            std::vector<uint32_t> SkyLight;
         };
         PackedWorld AssembleWorld(const std::vector<PackedChunk>& chunks);
         // The chunk grid over the chunks' bounds; GridSize 0 when there are none.
         void BuildChunkGrid(PackedWorld& world);
+        // The sky light of every brick (AssembleWorld runs it after the grid): each grid column's bricks from the top get SkyLightMax down to
+        // the first that is not empty; from those it spreads through empty bricks, one less per brick in every direction. A partial brick
+        // (some voxels solid) takes light but does not pass it on (a cave's ceiling bricks are partial: the cave stays dark); a solid
+        // (uniform) brick neither. Missing chunks inside the grid are empty (all air).
+        void ComputeSkyLight(PackedWorld& world);
+        uint8_t SkyLightAt(const PackedWorld& world, uint32_t slot, uint32_t brick);
 
         // The first solid voxel along a ray. Positions in voxel units relative to `originVoxel` (an integer voxel): world voxel
         // v = floor(position) + originVoxel. Face: the side of the voxel the ray entered through, 0..5 = +X, -X, +Y, -Y, +Z, -Z (its

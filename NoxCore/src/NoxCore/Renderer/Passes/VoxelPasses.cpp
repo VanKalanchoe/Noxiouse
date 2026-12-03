@@ -126,7 +126,7 @@ namespace Nox
         {
             std::scoped_lock lock(m_deferredReleasesMutex);
             for (nri::Buffer* buffer : { &m_voxels.Chunks, &m_voxels.BrickTable, &m_voxels.Pool, &m_voxels.Palettes, &m_voxels.Materials,
-                                         &m_voxels.Grid, &m_voxels.SurfaceList })
+                                         &m_voxels.Grid, &m_voxels.SurfaceList, &m_voxels.SkyLight })
                 if (*buffer)
                     m_deferredReleases.push_back({ MAX_FRAMES_IN_FLIGHT, std::move(*buffer) });
         }
@@ -193,6 +193,7 @@ namespace Nox
             m_voxels.Materials = make(sizeof(Gpu::Material) * uint64_t(materials.size()));
             m_voxels.Grid = make(sizeof(uint32_t) * uint64_t(packed.Grid.size()));
             m_voxels.SurfaceList = make(sizeof(uint32_t) * uint64_t(packed.SurfaceList.size()));
+            m_voxels.SkyLight = make(sizeof(uint32_t) * uint64_t(packed.SkyLight.size()));
             upload(m_voxels.Materials, materials.data(), sizeof(Gpu::Material) * materials.size(), 0);
             upload(m_voxels.Grid, packed.Grid.data(), sizeof(uint32_t) * packed.Grid.size(), 0);
             // The surface bricks' bounds (world voxels): what the automatic irradiance volume covers in a scene of voxels.
@@ -227,7 +228,7 @@ namespace Nox
             uint64_t bytes = 0;
             while (last < chunkCount)
             {
-                const uint64_t cost = sizeof(Gpu::ChunkRecord) + sizeof(uint32_t) * (Gpu::BricksPerChunk + (packed.PoolEnd[last] - poolStart(last)) +
+                const uint64_t cost = sizeof(Gpu::ChunkRecord) + sizeof(uint32_t) * (Gpu::BricksPerChunk + Gpu::SkyLightWordsPerChunk + (packed.PoolEnd[last] - poolStart(last)) +
                                                                                       (packed.PaletteEnd[last] - paletteStart(last)) +
                                                                                       (packed.SurfaceEnd[last] - surfaceStart(last)));
                 if (last > first && bytes + cost > budget)
@@ -244,6 +245,9 @@ namespace Nox
                    sizeof(uint32_t) * uint64_t(paletteStart(first)));
             upload(m_voxels.SurfaceList, packed.SurfaceList.data() + surfaceStart(first), sizeof(uint32_t) * uint64_t(packed.SurfaceEnd[last - 1] - surfaceStart(first)),
                    sizeof(uint32_t) * uint64_t(surfaceStart(first)));
+            if (!packed.SkyLight.empty())
+                upload(m_voxels.SkyLight, packed.SkyLight.data() + uint64_t(first) * Gpu::SkyLightWordsPerChunk,
+                       sizeof(uint32_t) * uint64_t(last - first) * Gpu::SkyLightWordsPerChunk, sizeof(uint32_t) * uint64_t(first) * Gpu::SkyLightWordsPerChunk);
             // Drawn from the next frame on: this frame's copies complete before it (Commit with nextFrameReads), not before this one.
             m_voxels.ResidentChunks = last;
             if (first == 0)
@@ -275,6 +279,14 @@ namespace Nox
         header.materialsReference = bufferReadRef(m_voxels.Materials);
         header.gridReference = bufferReadRef(m_voxels.Grid);
         header.surfaceListReference = bufferReadRef(m_voxels.SurfaceList);
+        header.skyLightReference = packed.SkyLight.empty() ? 0ull : bufferReadRef(m_voxels.SkyLight);
+        // Sky visibility darkens the ambient light underground (VX3) wherever the GI cannot see the voxels to do it itself: IBL only and
+        // the raster probe volume always (its probes were captured before a cave was dug); the ray traced GI (DDGI, screen probes, ReSTIR
+        // GI) while Brick Boxes / Compute Rays draw the world (not in the ray tracing scene before VX7). Chunk Meshes are traced as meshes:
+        // there the traced GI darkens a cave itself, and both would darken it twice. The path tracer needs none.
+        const bool tracedGI = m_diffuseGIMode == 1 || m_diffuseGIMode == 2 || m_diffuseGIMode == 3;
+        const bool voxelsTraced = m_voxelVisibility == VoxelVisibility::ChunkMeshes;
+        header.skyVisibility = (!m_pathTracingEnabled && !(tracedGI && voxelsTraced)) ? 1u : 0u;
         header.gridMin = packed.GridMin;
         header.gridSize = packed.GridSize;
         header.chunkCount = resident;

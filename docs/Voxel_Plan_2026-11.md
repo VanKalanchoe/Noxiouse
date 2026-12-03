@@ -389,7 +389,11 @@ editor's Stable Entity/Depth pass (a jittered camera) draws the voxel world's ID
 from the camera, once a frame). **Part 2c, the forward views (built 2026-12-03, not yet run):** extra viewports and reflection probe
 faces draw the voxel world lit by `voxelForwardFragMain` (the forward shading split into `shadeSurface` with the material given; the
 voxel passes its material as an instance's), unlit views by `brickUnlitFragMain`; previews leave it out; probes recapture on a new voxel
-revision. Next: sky visibility.
+revision. **Part 3, sky visibility (built 2026-12-03, not yet run; the flood fill tested offline):** `Gpu::ComputeSkyLight` -- a sky
+light byte per brick (columns from the top, then a breadth-first flood through empty bricks, partial bricks take but do not pass light,
+uniform ones solid), uploaded with the chunk prefixes; `voxel_sky_visibility` multiplies the ambient light of voxel and mesh pixels in the
+deferred and forward lighting (off with the path tracer, and with Chunk Meshes under traced GI). Coarse by design (80 cm bricks at 10 cm
+voxels); recomputed with the world (edits in VX5 update it around them). VX3 complete: next VX4 (collision).
 
 The voxel draw (box list + DDA, depth only) in every pass that draws geometry itself: sun shadow cascades (cascade caching invalidated
 by edits inside a cascade's bounds), the local-light shadow atlas, the irradiance volume and reflection probe captures, extra views

@@ -250,7 +250,86 @@ namespace Nox::Voxel::Gpu
             world.SurfaceEnd.push_back(static_cast<uint32_t>(world.SurfaceList.size()));
         }
         BuildChunkGrid(world);
+        ComputeSkyLight(world);
         return world;
+    }
+
+    void ComputeSkyLight(PackedWorld& world)
+    {
+        world.SkyLight.assign(world.Chunks.size() * SkyLightWordsPerChunk, 0u);
+        if (world.Grid.empty())
+            return;
+        const glm::ivec3 dims = world.GridSize * BricksPerAxis;
+        const size_t count = static_cast<size_t>(dims.x) * dims.y * dims.z;
+        enum : uint8_t { Air = 0, Partial = 1, Solid = 2 };
+        std::vector<uint8_t> kind(count, Air);
+        std::vector<uint8_t> level(count, 0);
+        auto indexOf = [&dims](const glm::ivec3& b) { return b.x + static_cast<size_t>(dims.x) * (b.y + static_cast<size_t>(dims.y) * b.z); };
+        auto brickCoords = [](uint32_t brick) { return glm::ivec3(static_cast<int>(brick & 7u), static_cast<int>((brick >> 3u) & 7u), static_cast<int>(brick >> 6u)); };
+        for (uint32_t slot = 0; slot < world.Chunks.size(); ++slot)
+        {
+            const glm::ivec3 base = (world.Chunks[slot].Chunk - world.GridMin) * BricksPerAxis;
+            for (uint32_t brick = 0; brick < BricksPerChunk; ++brick)
+            {
+                const uint32_t entry = world.BrickTable[slot * BricksPerChunk + brick];
+                kind[indexOf(base + brickCoords(brick))] = entry == EntryEmpty ? Air : ((entry & EntryUniform) != 0u ? Solid : Partial);
+            }
+        }
+
+        // The open sky: each column from the top down to its first brick that is not empty (which takes the light too).
+        std::vector<uint32_t> queue;
+        queue.reserve(static_cast<size_t>(dims.x) * dims.z * 4);
+        for (int z = 0; z < dims.z; ++z)
+            for (int x = 0; x < dims.x; ++x)
+                for (int y = dims.y - 1; y >= 0; --y)
+                {
+                    const size_t i = indexOf(glm::ivec3(x, y, z));
+                    if (kind[i] == Solid)
+                        break;
+                    level[i] = SkyLightMax;
+                    if (kind[i] == Partial)
+                        break;
+                    queue.push_back(static_cast<uint32_t>(i));
+                }
+        // Through the empty bricks, one less per brick (a breadth-first flood: each brick once at its highest level).
+        constexpr glm::ivec3 kSteps[6] = { { 1, 0, 0 }, { -1, 0, 0 }, { 0, 1, 0 }, { 0, -1, 0 }, { 0, 0, 1 }, { 0, 0, -1 } };
+        for (size_t head = 0; head < queue.size(); ++head)
+        {
+            const size_t i = queue[head];
+            const uint8_t light = level[i];
+            if (light <= 1)
+                continue;
+            const glm::ivec3 b(static_cast<int>(i % dims.x), static_cast<int>((i / dims.x) % dims.y), static_cast<int>(i / (static_cast<size_t>(dims.x) * dims.y)));
+            for (const glm::ivec3& step : kSteps)
+            {
+                const glm::ivec3 n = b + step;
+                if (n.x < 0 || n.y < 0 || n.z < 0 || n.x >= dims.x || n.y >= dims.y || n.z >= dims.z)
+                    continue;
+                const size_t j = indexOf(n);
+                if (kind[j] == Solid || level[j] >= light - 1)
+                    continue;
+                level[j] = static_cast<uint8_t>(light - 1);
+                if (kind[j] == Air)
+                    queue.push_back(static_cast<uint32_t>(j));
+            }
+        }
+
+        for (uint32_t slot = 0; slot < world.Chunks.size(); ++slot)
+        {
+            const glm::ivec3 base = (world.Chunks[slot].Chunk - world.GridMin) * BricksPerAxis;
+            for (uint32_t brick = 0; brick < BricksPerChunk; ++brick)
+            {
+                const size_t i = indexOf(base + brickCoords(brick));
+                const uint32_t value = kind[i] == Solid ? SkyLightSolid : level[i];
+                world.SkyLight[slot * SkyLightWordsPerChunk + brick / 4u] |= value << ((brick % 4u) * 8u);
+            }
+        }
+    }
+
+    uint8_t SkyLightAt(const PackedWorld& world, uint32_t slot, uint32_t brick)
+    {
+        const size_t word = static_cast<size_t>(slot) * SkyLightWordsPerChunk + brick / 4u;
+        return word < world.SkyLight.size() ? static_cast<uint8_t>((world.SkyLight[word] >> ((brick % 4u) * 8u)) & 0xffu) : SkyLightMax;
     }
 
     void BuildChunkGrid(PackedWorld& world)

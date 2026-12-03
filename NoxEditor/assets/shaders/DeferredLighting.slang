@@ -7,6 +7,7 @@
 #include "HeightFog.slang"
 #include "ShadowMaps.slang"
 #include "IrradianceVolumeCommon.slang"
+#include "VoxelCommon.slang" // (voxel_sky_visibility)
 
     import Tonemapping;
     import Math;
@@ -800,6 +801,17 @@
             float ddgiLuma = dot(ddgiIrradiance, float3(0.2126, 0.7152, 0.0722));
             specularOcclusion = saturate(ddgiLuma / skyIrradianceLuma(ubo, n));
             ambientSpecular *= specularOcclusion;
+        }
+
+        // Underground in a voxel world (VX3): the ambient light so far -- the sky's, the probes' -- as much as the sky reaches the point
+        // (voxel_sky_visibility: the bricks' sky light; a cave dug after the probes were captured stays dark). SSGI and the reflections
+        // below are light really found on screen or by rays.
+        if (ubo.voxelWorldReference != 0)
+        {
+            const float voxelSkyVisibility = voxel_sky_visibility(voxel_world(ubo), worldPos, n);
+            ambientDiffuse *= voxelSkyVisibility;
+            ambientSpecular *= voxelSkyVisibility;
+            specularOcclusion *= voxelSkyVisibility;
         }
 
         // Screen-space GI (Settings > Screen-Space GI): the light its rays found on screen, the frame's other ambient for the share

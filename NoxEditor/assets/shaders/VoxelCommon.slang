@@ -336,3 +336,53 @@ float voxel_view_depth(UniformBufferObject ubo, float3 renderPos, bool jitterFre
     return clip.w > 1e-6 ? clip.z / clip.w : 1.0;
 }
 
+// --- Sky visibility (VX3; Gpu::ComputeSkyLight, the plan's "underground darkness in the raster preset") ----------------------------
+// A brick's sky light byte (0..15; VOXEL_SKY_SOLID for a solid brick); outside the chunk grid or in a missing chunk the open sky (15).
+static const uint VOXEL_SKY_SOLID = 255u;
+
+uint voxel_sky_brick(GpuVoxelWorld world, int3 brick) // brick: world brick coordinates (world voxel / 8)
+{
+    const int3 chunk = brick >> 3; // (arithmetic shift: floor for negative bricks too)
+    const int3 g = chunk - world.gridMin;
+    if (any(g < 0) || any(g >= world.gridSize))
+        return 15u;
+    const uint slot = BufferRef<uint>(world.gridReference)[uint(g.x + world.gridSize.x * (g.y + world.gridSize.y * g.z))];
+    if (slot == VOXEL_NO_CHUNK || slot >= world.chunkCount)
+        return 15u;
+    const int3 local = brick - chunk * 8;
+    const uint index = uint(local.x + local.y * 8 + local.z * 64);
+    const uint word = BufferRef<uint>(world.skyLightReference)[slot * 128u + (index >> 2u)];
+    return (word >> ((index & 3u) * 8u)) & 0xffu;
+}
+
+// How much of the sky's light reaches a surface point (render space, normal n): 1 in the open, 0 deep in a closed cave. The bricks'
+// sky light (80 cm at 10 cm voxels) filtered trilinearly around the point half a brick out along the normal, solid bricks left out
+// (a surface lies against them); squared, so the light fades in like Minecraft's light levels. 1 without sky light data or switched
+// off (GpuVoxelWorld::skyVisibility).
+float voxel_sky_visibility(GpuVoxelWorld world, float3 renderPos, float3 n)
+{
+    if (world.skyVisibility == 0u || world.skyLightReference == 0ull)
+        return 1.0;
+    const float3 voxel = voxel_from_render(world, renderPos) + n * 4.0 + float3(world.originVoxel);
+    const float3 brickPos = voxel / 8.0 - 0.5;
+    const int3 base = int3(floor(brickPos));
+    const float3 f = brickPos - float3(base);
+    float sum = 0.0;
+    float weights = 0.0;
+    for (uint corner = 0u; corner < 8u; ++corner)
+    {
+        const int3 offset = int3(int(corner & 1u), int((corner >> 1u) & 1u), int(corner >> 2u));
+        const uint light = voxel_sky_brick(world, base + offset);
+        if (light == VOXEL_SKY_SOLID)
+            continue;
+        const float3 w3 = lerp(1.0 - f, f, float3(offset));
+        const float w = w3.x * w3.y * w3.z;
+        sum += w * float(light);
+        weights += w;
+    }
+    if (weights <= 1e-5)
+        return 0.0; // (every brick around solid: inside the rock)
+    const float visibility = saturate(sum / weights / 15.0);
+    return visibility * visibility;
+}
+
