@@ -1017,6 +1017,7 @@ struct GpuVoxelWorld
     uint64_t materialsReference;   // GpuVoxelMaterial per material id
     uint64_t gridReference;        // uint chunk slot per grid cell (VOXEL_NO_CHUNK), x fastest: the compute rays' chunk lookup
     uint64_t surfaceListReference; // uint slot << 9 | brick: the brick boxes the culling tests
+    uint64_t skyLightReference;    // uint per 4 bricks, 128 per chunk slot: each brick's sky light byte (0..15, 255 solid; VX3)
     ivec3 gridMin;                 // chunk coordinates of grid cell 0
     uint32_t chunkCount;           // resident chunk slots
     ivec3 gridSize;
@@ -1026,7 +1027,7 @@ struct GpuVoxelWorld
     vec3 originOffset;             // render-space position of originVoxel's corner (originVoxel x voxelSize - render origin)
     int32_t entityID;              // the Voxel World component's entity (editor picking)
     uint32_t materialCount;
-    uint32_t padding0;
+    uint32_t skyVisibility;        // 1: the lighting multiplies the ambient light by the sky visibility (voxel_sky_visibility; raster GI only)
     uint32_t padding1;
     uint32_t padding2;
 };

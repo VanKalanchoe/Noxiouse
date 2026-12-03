@@ -1066,6 +1066,15 @@ FSOutput shadeSurface(VSOutput vertIn, bool isFrontFace, PushConstantMeshlets pu
             }
         }
     }
+    // Underground in a voxel world (VX3): the ambient light so far as much as the sky reaches the point, as the deferred lighting
+    // applies it (voxel_sky_visibility).
+    if (ubo.voxelWorldReference != 0)
+    {
+        const float voxelSkyVisibility = voxel_sky_visibility(voxel_world(ubo), vertIn.worldPos, n);
+        ambientDiffuse *= voxelSkyVisibility;
+        ambientSpecular *= voxelSkyVisibility;
+        sceneSpecularOcclusion *= voxelSkyVisibility;
+    }
     // Screen-space GI: what its rays found for the opaque surface right behind -- a decal's wall (the same point along the pixel's
     // ray: 1 %, at least 3 cm), as the deferred lighting applies it there; glass and what stands in front keeps the above.
     if (ubo.ssgiTextureIndex != 0xFFFFFFFF && ubo.ssgiDepthTextureIndex != 0xFFFFFFFF && transmission <= 0.0)

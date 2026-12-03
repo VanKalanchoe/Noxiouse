@@ -939,3 +939,52 @@ static void TestVoxelChunkMesher()
           "a part as {} surface class submeshes",
           parts, quads, faces, quads ? double(faces) / double(quads) : 0.0, parts ? ms * 1000.0 / double(parts) : 0.0, mesh.Surfaces.size());
 }
+
+// Sky light per brick (VX3, Gpu::ComputeSkyLight): a hand-made world of two stacked chunks -- the lower one solid rock (uniform bricks)
+// with a cave of empty bricks inside, the upper one all air -- then a shaft from the cave to the sky, then a partial brick on the shaft.
+static void TestVoxelSkyLight()
+{
+    namespace Gpu = Nox::Voxel::Gpu;
+    SECTION("voxel sky light (cave darkness)");
+    auto brickOf = [](int x, int y, int z) { return static_cast<uint32_t>(x + y * 8 + z * 64); };
+    auto makeWorld = [&](bool shaft, bool partialCap)
+    {
+        Gpu::PackedWorld world;
+        world.Chunks.resize(2);
+        world.Chunks[0].Chunk = glm::ivec3(0, 0, 0); // rock
+        world.Chunks[1].Chunk = glm::ivec3(0, 1, 0); // air above
+        world.BrickTable.assign(2 * Gpu::BricksPerChunk, Gpu::EntryEmpty);
+        for (uint32_t brick = 0; brick < Gpu::BricksPerChunk; ++brick)
+            world.BrickTable[brick] = Gpu::EntryUniform | 1u;
+        for (int z = 3; z <= 4; ++z) // the cave: 2 x 2 x 2 bricks in the middle of the rock
+            for (int y = 2; y <= 3; ++y)
+                for (int x = 3; x <= 4; ++x)
+                    world.BrickTable[brickOf(x, y, z)] = Gpu::EntryEmpty;
+        if (shaft)
+            for (int y = 4; y <= 7; ++y)
+                world.BrickTable[brickOf(3, y, 3)] = (partialCap && y == 7) ? (Gpu::EntryFull | 0u) : Gpu::EntryEmpty;
+        Gpu::BuildChunkGrid(world);
+        Gpu::ComputeSkyLight(world);
+        return world;
+    };
+
+    const Gpu::PackedWorld closed = makeWorld(false, false);
+    const bool airLit = Gpu::SkyLightAt(closed, 1, brickOf(0, 0, 0)) == Gpu::SkyLightMax && Gpu::SkyLightAt(closed, 1, brickOf(5, 7, 2)) == Gpu::SkyLightMax;
+    const bool rockSolid = Gpu::SkyLightAt(closed, 0, brickOf(0, 7, 0)) == Gpu::SkyLightSolid;
+    const bool caveDark = Gpu::SkyLightAt(closed, 0, brickOf(3, 2, 3)) == 0 && Gpu::SkyLightAt(closed, 0, brickOf(4, 3, 4)) == 0;
+
+    const Gpu::PackedWorld open = makeWorld(true, false);
+    const uint8_t shaftBottom = Gpu::SkyLightAt(open, 0, brickOf(3, 3, 3)); // under the open column: the sky straight down
+    const uint8_t caveSide = Gpu::SkyLightAt(open, 0, brickOf(4, 3, 3));    // one brick sideways
+    const uint8_t caveFar = Gpu::SkyLightAt(open, 0, brickOf(4, 2, 4));     // two bricks from the lit column (x, z; the column reaches the floor)
+
+    const Gpu::PackedWorld capped = makeWorld(true, true);
+    const uint8_t cap = Gpu::SkyLightAt(capped, 0, brickOf(3, 7, 3));
+    const uint8_t underCap = Gpu::SkyLightAt(capped, 0, brickOf(3, 6, 3));
+
+    CHECK(airLit && rockSolid && caveDark && shaftBottom == 15 && caveSide == 14 && caveFar == 13 && cap == 15 && underCap == 0,
+          "sky light: open air {}, rock marked solid {}, a closed cave dark {}; with a shaft the cave under it {} (15), beside it {} (14), "
+          "two bricks from the lit column {} (13); a partial brick on the shaft takes {} (15) and passes none on ({} below)",
+          airLit, rockSolid, caveDark, shaftBottom, caveSide, caveFar, cap, underCap);
+}
+

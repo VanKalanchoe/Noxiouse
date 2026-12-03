@@ -113,6 +113,7 @@ file-reference
 
 ## What's New (November 2026)
 
+- **Dark caves in voxel worlds (Voxel plan VX3, part 3, 2026-12-03):** every brick carries a sky light (Minecraft-style light levels), and the ambient light underground fades with it -- caves stay dark even where the probes saw the outdoors. VX3 is complete. See Assets & Streaming section 5.
 - **Voxel world in every view (Voxel plan VX3, parts 2b-2c, 2026-12-03):** pickable with a selection outline also with TAA / DLSS, drawn in the other viewports and the reflection probe captures, lit as meshes are. See Assets & Streaming section 5.
 - **Voxel world in the irradiance volume (Voxel plan VX3, part 2a, 2026-12-03):** the Raster presets' probes capture the voxel world (Brick Boxes, Compute Rays), so it bounces light and is lit by its surroundings; a scene of voxels only gets its automatic volume. See Assets & Streaming section 5.
 - **Quality presets in two families (2026-12-03):** **Raster Low / Medium / High** trace no rays at all, **Ray Traced Low / Medium / High / Ultra** are the hybrid renderer's rungs (Window > Project Settings > Rendering > Render Quality). Before, Low / Medium / High were all ray traced; old project names map to the new presets. See Renderer, Quality presets.
