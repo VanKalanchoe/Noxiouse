@@ -53,6 +53,7 @@ namespace
 #endif
 #include "VoxTests.inl"
 #include "VoxelWorldTests.inl"
+#include "VoxelPhysicsTests.inl"
 #include "ReflectionTests.inl"
 
 using namespace Nox;
@@ -780,6 +781,8 @@ int main()
     TestVoxelGpuData();
     TestVoxelChunkMesher();
     TestVoxelSkyLight();
+    TestVoxelCollision();
+    TestVoxelPhysics();
 #ifdef NOX_TOOLS_TEST_MCP
     TestMcp();
     TestMcpValidation();

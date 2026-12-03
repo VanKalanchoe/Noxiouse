@@ -25,7 +25,7 @@
 namespace Nox
 {
     class Entity; // Forward declaration
-    namespace Voxel { class VoxelSceneWorld; }
+    namespace Voxel { class VoxelSceneWorld; class VoxelCollision; }
     class VoxelChunkMeshes;
     struct AnimatorComponent;
     class IPhysics3DScene;
@@ -423,7 +423,12 @@ namespace Nox
         // handed to the renderer -- or none (its Renderer Settings apply).
         void SubmitPostProcess();
         // The scene's voxel world (VoxelWorldComponent; the first enabled one): built on a worker thread from the component's fields,
-        // rebuilt when they change (the old world stays drawn until the new one is ready), handed to the renderer once ready.
+        // rebuilt when they change (the old world stays drawn until the new one is ready), handed to the renderer once ready
+        // (SubmitVoxelWorld). Main thread, every frame (headless too: a dedicated server needs the collision). Its collision (VX4) is
+        // built on a worker thread once the world is ready and goes to the physics scene while Play / Simulate runs; `wait` (Play /
+        // Simulate start): the world and its collision are finished first, as a level load, so nothing falls through the ground.
+        void UpdateVoxelWorld(bool wait = false);
+        void UpdateVoxelCollision();
         void SubmitVoxelWorld();
         // Audio (docs/Audio_Architecture_Plan_2026.md): Play / Simulate start the Play On Start sources and stop every game voice at
         // the end; each frame the listener (an AudioListenerComponent, else the camera) and the playing sources' positions and
@@ -616,6 +621,10 @@ namespace Nox
         std::shared_ptr<Voxel::VoxelSceneWorld> m_VoxelWorldBuilding;
         std::vector<std::shared_ptr<Voxel::VoxelSceneWorld>> m_VoxelWorldsRetiring;
         int32_t m_VoxelWorldEntity = -1; // the component's entity (the chunk meshes' instances are its)
+        // The world's collision (shared with Play), and the one in the physics scene now (its bodies' material ids are its world's).
+        std::shared_ptr<Voxel::VoxelCollision> m_VoxelCollision;
+        std::shared_ptr<Voxel::VoxelCollision> m_VoxelCollisionInPhysics;
+        entt::entity m_VoxelCollisionOwner = entt::null;
         // The world as chunk meshes while Renderer Settings > Voxel Primary Visibility is Chunk Meshes (SyncGpuScene; shared with Play).
         std::shared_ptr<VoxelChunkMeshes> m_VoxelChunkMeshes;
         SystemFrameInput m_FrameInput;

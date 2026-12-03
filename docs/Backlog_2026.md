@@ -398,7 +398,11 @@ Built items many of which the user has not tested yet (marked "untested"); the p
 - 2026-12-03: **VX3 part 2c, voxels in extra viewports and reflection probe captures** (voxelForwardFragMain through the split
   shadeSurface; brickUnlitFragMain for unlit views). Not yet run.
 - 2026-12-03: **VX3 part 3, sky visibility (dark caves)**: Gpu::ComputeSkyLight + voxel_sky_visibility in the deferred and forward
-  ambient; NoxToolsTest check (closed cave 0, shaft 15/14/13, partial cap blocks). GPU part not yet run. VX3 complete.
+  ambient; NoxToolsTest check (closed cave 0, shaft 15/14/13, partial cap blocks). VX3 complete; the user tested VX3 (parts 2a-3)
+  on 2026-12-03: works.
+- 2026-12-03: **VX4, voxel collision + footsteps** (VoxelCollision, JoltVoxelShape, IPhysics3DScene::SetVoxelColliders,
+  Scene::UpdateVoxelWorld headless, Play waits for the collision, GetPhysicalSurface by voxel material); NoxToolsTest "voxel collision"
+  + "voxel collision in Jolt" (rays, dropped boxes, a character over chunk seams and a step, 40 materials). Not yet run in the editor.
 
 - 2026-11-26 (user-tested 2026-11-27): **VX0 MagicaVoxel `.vox` models** (`Voxel_Plan_2026-11.md` §4): the Content Browser imports
   `.vox` with the **Import Voxel Model** window (Voxel Size, Pivot, Merge Faces, Combine Models) into static meshes with exact palette

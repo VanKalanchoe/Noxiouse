@@ -286,10 +286,13 @@ window.NOX_FILE_DATABASE = [
     { path: "NoxCore/src/NoxCore/Voxel/VoxelSceneWorld.cpp", category: "Assets & Streaming", type: "C++ Source", desc: "Generates the region, stamps the model, packs every chunk for the GPU (nearest the origin first)." },
     { path: "NoxCore/src/NoxCore/Voxel/VoxelChunkMesher.h", category: "Assets & Streaming", type: "C++ Header", desc: "Declares binary greedy meshing of 32^3 chunk parts (quads per direction, depth and material) and the part mesh by surface class." },
     { path: "NoxCore/src/NoxCore/Voxel/VoxelChunkMesher.cpp", category: "Assets & Streaming", type: "C++ Source", desc: "Binary greedy meshing: column masks from brick occupancy, 64x64 bit transposes, bitwise face culling, greedy merge with bit operations." },
+    { path: "NoxCore/src/NoxCore/Voxel/VoxelCollision.h", category: "Assets & Streaming", type: "C++ Header", desc: "Declares the voxel world's collision (VX4): per chunk a welded, watertight triangle mesh with a voxel material per triangle, built on a worker thread." },
+    { path: "NoxCore/src/NoxCore/Voxel/VoxelCollision.cpp", category: "Assets & Streaming", type: "C++ Source", desc: "Builds the collision: every chunk part meshed in parallel, one corner set over all of them, then each chunk's watertight triangles welded with their materials." },
     { path: "NoxCore/src/NoxCore/Renderer/VoxelChunkMeshes.h", category: "Renderer", type: "C++ Header", desc: "Declares the voxel world drawn as ordinary meshes (the block preset's Chunk Meshes candidate)." },
     { path: "NoxCore/src/NoxCore/Renderer/VoxelChunkMeshes.cpp", category: "Renderer", type: "C++ Source", desc: "Meshes every part on worker threads, uploads them as memory StaticMeshes and registers them as the Voxel World entity's instances." },
     { path: "NoxCore/src/NoxCore/Renderer/Passes/VoxelPasses.cpp", category: "Renderer", type: "C++ Source", desc: "The voxel world's uploads and primary visibility into the visibility buffer: brick-box culling in two phases and draws, or compute rays and their composite." },
     { path: "Tests/VoxelWorldTests.inl", category: "Assets & Streaming", type: "C++ Source", desc: "NoxToolsTest: voxel chunks, palettes, encoding, material table, generator determinism and rules, world, stamping (16 checks)." },
+    { path: "Tests/VoxelPhysicsTests.inl", category: "Physics", type: "C++ Source", desc: "NoxToolsTest: the voxel world's chunk bodies in real Jolt -- rays hit the top voxel with its material, dropped boxes stay out of the terrain, a character walks over chunk seams and a step; more than 32 materials in a chunk." },
     { path: "Tests/VoxTests.inl", category: "Assets & Streaming", type: "C++ Source", desc: "NoxToolsTest checks of the .vox reader and mesher on .vox files built byte by byte (31 checks)." },
     { path: "NoxCore/src/NoxCore/Asset/MeshSerializer.h", category: "Assets & Streaming", type: "C++ Header", desc: "Binary serializers for .nskel (NSKL), .nanim (NAN2), and .nsmesh (NSM; v11)." },
     { path: "NoxCore/src/NoxCore/Asset/Material.h", category: "Assets & Streaming", type: "C++ Header", desc: "Defines Material asset holding PBR and OpenPBR/glTF multi-lobe properties." },
@@ -348,6 +351,8 @@ window.NOX_FILE_DATABASE = [
     { path: "NoxCore/src/NoxCore/Physics/Jolt/NoxJoltJobSystem.cpp", category: "Physics", type: "C++ Source", desc: "Implements JPH::JobSystemWithBarrier over Nox::JobSystem Frame Workers." },
     { path: "NoxCore/src/NoxCore/Physics/Jolt/JoltPhysics3DScene.h", category: "Physics", type: "C++ Header", desc: "Declares JoltPhysics3DScene wrapping JPH::PhysicsSystem." },
     { path: "NoxCore/src/NoxCore/Physics/Jolt/JoltPhysics3DScene.cpp", category: "Physics", type: "C++ Source", desc: "Full Jolt implementation: compound shapes, 7 joint types, CharacterVirtual, pose interpolation." },
+    { path: "NoxCore/src/NoxCore/Physics/Jolt/JoltVoxelShape.h", category: "Physics", type: "C++ Header", desc: "Declares CreateVoxelChunkShape: a voxel chunk's collision triangles as a Jolt shape with a physics material per voxel material (thread-safe)." },
+    { path: "NoxCore/src/NoxCore/Physics/Jolt/JoltVoxelShape.cpp", category: "Physics", type: "C++ Source", desc: "Makes the chunk's MeshShape, split into shapes of 32 materials under a StaticCompoundShape when the chunk has more." },
 
     // --- Animation & NodeGraph (22 files) ---
     { path: "NoxCore/src/NoxCore/Animation/Skeleton.h", category: "Animation", type: "C++ Header", desc: "Defines SkeletonNode, SkeletonSkin, and Skeleton asset." },
