@@ -426,6 +426,11 @@ Built items many of which the user has not tested yet (marked "untested"); the p
   (2) it digs at the view's centre, not under the cursor -- C# has no cursor position or screen-to-ray API yet: add
   Input.MousePosition (game-view pixels; the editor maps the UI mouse minus the viewport's top-left, NoxRuntime the window) and
   CameraComponent.ScreenPointToRay, then VoxelDigTest aims at the cursor (deferred by the user until the phases are done).
+- 2026-12-03: **VX5 part 2, the editor's Voxel Brush and saved edits** (Voxel/VoxelEdits: edit log with chunk snapshots, terrain
+  hash / seed / voxel size, zstd + checksum, scene key VoxelWorldEdits, replay in the world's build, compaction; VoxelBrushTool, the Voxel
+  World card's Voxel Brush section, command V, Scene::ApplyEditorVoxelBrush with copy-on-first-edit and SetAppliedEdits; a two-world
+  cache for undo / redo / reopening); NoxToolsTest "voxel saved edits". Not yet run in the editor. Limit: undo past the first edit
+  after opening rebuilds the world (seconds).
 
 - 2026-11-26 (user-tested 2026-11-27): **VX0 MagicaVoxel `.vox` models** (`Voxel_Plan_2026-11.md` §4): the Content Browser imports
   `.vox` with the **Import Voxel Model** window (Voxel Size, Pivot, Merge Faces, Combine Models) into static meshes with exact palette

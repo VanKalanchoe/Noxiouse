@@ -1,4 +1,5 @@
 // EditorLayer: its commands (what the menus and the keys run), the key dispatch and the Keyboard Shortcuts window (E4).
+#include "VoxelBrushTool.h"
 #include "EditorLayer.h"
 
 #include <SDL3/SDL_keyboard.h>
@@ -122,9 +123,24 @@ namespace Nox
                 m_ViewportTools.MeasureTool = !m_ViewportTools.MeasureTool;
                 if (!m_ViewportTools.MeasureTool)
                     m_ViewportTools.MeasureStage = 0;
+                else if (VoxelBrushTool::Get().Enabled)
+                {
+                    VoxelBrushTool::Get().Enabled = false; // one click tool at a time
+                    m_InspectorPanel.MarkDirty();
+                }
                 m_ViewportToolbar.Sync();
             },
             editing, "Click two points in the viewport to measure the distance (Esc ends it).");
+        add("Viewport.VoxelBrush", "Voxel Brush", "Viewport", CommandScope::Viewport, Chord(SDL_SCANCODE_V),
+            [this]()
+            {
+                VoxelBrushTool::Get().Enabled = !VoxelBrushTool::Get().Enabled;
+                if (VoxelBrushTool::Get().Enabled)
+                    m_ViewportTools.MeasureTool = false;
+                m_ViewportToolbar.Sync();
+                m_InspectorPanel.MarkDirty();
+            },
+            editing, "Dig, build or paint the voxel world with a left click in the viewport (settings on the Voxel World card; V again ends it).");
         add("Viewport.CancelMeasure", "End the Measure Tool", "Viewport", CommandScope::Level, Chord(SDL_SCANCODE_ESCAPE),
             [this]()
             {

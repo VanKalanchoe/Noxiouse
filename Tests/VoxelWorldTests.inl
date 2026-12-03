@@ -5,6 +5,7 @@
 #include "NoxCore/Core/WorldUnits.h"
 #include "NoxCore/Voxel/VoxelChunkMesher.h"
 #include "NoxCore/Voxel/VoxelCollision.h"
+#include "NoxCore/Voxel/VoxelEdits.h"
 #include "NoxCore/Voxel/VoxelGpuData.h"
 #include "NoxCore/Voxel/VoxelGenerator.h"
 #include "NoxCore/Voxel/VoxelMaterialTable.h"
@@ -1419,4 +1420,124 @@ static void TestVoxelCollisionEdits()
           "{} edits: {:.2f} ms an update on average, worst {:.2f} ms, {:.1f} chunks rebuilt per edit; the result against a full build: {} of {} "
           "chunks differ, {} triangles (full build {})",
           edits, updateMs / edits, worstMs, static_cast<double>(rebuiltChunks) / edits, differing, full.size(), live->Triangles(), fullTriangles);
+}
+
+// Saved edits (VX5 part 2, VoxelEdits): the log round-trips through its binary and text forms and refuses damage; a world built from
+// the scene's description with the log equals the world the edits were made in, chunk for chunk -- and so does one built from the
+// log compacted into chunk snapshots; edits made on other terrain are applied with a warning.
+static void TestVoxelSavedEdits()
+{
+    using namespace VoxelWorldTest;
+    SECTION("voxel saved edits (VX5)");
+
+    Nox::Voxel::VoxelSceneWorldDesc desc;
+    desc.RegionRadius = 2;
+    auto edited = std::make_shared<Nox::Voxel::VoxelSceneWorld>(desc);
+    while (!edited->IsReady())
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+
+    auto surfaceAt = [](const VoxelWorld& world, int x, int z)
+    {
+        int y = 400;
+        while (y > -400 && world.GetVoxel(glm::ivec3(x, y, z)) == Air)
+            --y;
+        return y;
+    };
+    // The editor's way: each brush applied to the world in place, and appended to the log.
+    auto log = std::make_shared<const VoxelEdits>(VoxelEdits{ edited->GeneratorHash(), desc.Seed, desc.VoxelSize });
+    std::mt19937 rng(31);
+    for (int i = 0; i < 40; ++i)
+    {
+        const int x = static_cast<int>(rng() % 220) - 110, z = static_cast<int>(rng() % 220) - 110;
+        const int y = surfaceAt(*edited->World(), x, z);
+        VoxelBrush brush;
+        std::string material;
+        if (i % 5 == 4)
+        {
+            material = "Stone";
+            brush = VoxelBrush::Box(glm::dvec3(x, y + 4, z), glm::dvec3(3.0, 3.0, 3.0), BrushOperation::Add, edited->MaterialTable().Find(material));
+        }
+        else if (i % 5 == 3)
+        {
+            material = "Iron Ore";
+            brush = VoxelBrush::Sphere(glm::dvec3(x, y, z), 5.0, BrushOperation::Paint, edited->MaterialTable().Find(material));
+        }
+        else
+            brush = VoxelBrush::Sphere(glm::dvec3(x, y, z), 7.5, BrushOperation::Subtract, Air, 2.0, static_cast<uint32_t>(i));
+        edited->Apply(brush);
+        log = log->With(brush, material);
+    }
+    // A shaft below the loaded chunks (chunks the edits load).
+    const int deepY = surfaceAt(*edited->World(), 30, 30);
+    for (int depth = 0; depth < 200; depth += 10)
+    {
+        const VoxelBrush brush = VoxelBrush::Cylinder(glm::dvec3(30.5, deepY - depth, 30.5), 5.0, 6.0, BrushOperation::Subtract);
+        edited->Apply(brush);
+        log = log->With(brush, std::string());
+    }
+    edited->SetAppliedEdits(log);
+
+    // Binary and text round trips; damage refused.
+    VoxelEdits decoded, fromText, damaged;
+    std::string error;
+    const std::vector<uint8_t> bytes = log->Encode();
+    const bool binary = VoxelEdits::Decode(bytes, decoded, error) && decoded.Hash() == log->Hash();
+    const std::string text = log->EncodeText();
+    const bool textual = VoxelEdits::DecodeText(text, fromText, error) && fromText.Hash() == log->Hash();
+    std::vector<uint8_t> broken = bytes;
+    broken[broken.size() / 2] ^= 0x5a;
+    const bool refused = !VoxelEdits::Decode(broken, damaged, error) && !VoxelEdits::Decode(std::vector<uint8_t>(bytes.begin(), bytes.begin() + 12), damaged, error);
+
+    // Chunk-for-chunk equality of two worlds (every chunk either has; air chunks equal missing ones).
+    auto sameWorld = [](const VoxelWorld& a, const VoxelWorld& b, uint64_t& differing)
+    {
+        differing = 0;
+        auto check = [&](const VoxelWorld& one, const VoxelWorld& other)
+        {
+            one.ForEachChunk([&](const glm::ivec3& c, const VoxelChunk& chunk)
+            {
+                const VoxelChunk* twin = other.Find(c);
+                if (twin ? twin->Hash() != chunk.Hash() : !chunk.IsEmpty())
+                    ++differing;
+            });
+        };
+        check(a, b);
+        check(b, a);
+        return differing == 0;
+    };
+
+    // 1. The description with the log: the world built from it equals the edited one.
+    Nox::Voxel::VoxelSceneWorldDesc withLog = desc;
+    withLog.Edits = std::make_shared<const VoxelEdits>(fromText);
+    auto replayed = std::make_shared<Nox::Voxel::VoxelSceneWorld>(withLog);
+    while (!replayed->IsReady())
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    uint64_t differingReplay = 0;
+    const bool replayEqual = sameWorld(*edited->World(), *replayed->World(), differingReplay) && replayed->Warning().empty() &&
+                             edited->Desc() == replayed->Desc();
+
+    // 2. Compacted into chunk snapshots: the same world again.
+    const std::shared_ptr<const VoxelEdits> compacted = log->Compacted(*edited->World(), edited->EditedChunks());
+    Nox::Voxel::VoxelSceneWorldDesc withSnapshots = desc;
+    withSnapshots.Edits = compacted;
+    auto fromSnapshots = std::make_shared<Nox::Voxel::VoxelSceneWorld>(withSnapshots);
+    while (!fromSnapshots->IsReady())
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    uint64_t differingSnapshots = 0;
+    const bool snapshotsEqual = sameWorld(*edited->World(), *fromSnapshots->World(), differingSnapshots) && compacted->Edits.empty();
+
+    // 3. Another seed: applied, with a warning.
+    Nox::Voxel::VoxelSceneWorldDesc otherSeed = withLog;
+    otherSeed.Seed = desc.Seed + 1;
+    Nox::Voxel::VoxelSceneWorld warned(otherSeed);
+    while (!warned.IsReady())
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    const bool warns = warned.Warning().find("other terrain") != std::string::npos;
+
+    CHECK(binary && textual && refused && replayEqual && snapshotsEqual && warns,
+          "{} edits ({} chunks touched): {} bytes encoded, {} as text; round trips binary {} text {}, damage refused {}; the world rebuilt "
+          "from the log equals the edited one ({} chunks differ); compacted into {} chunk snapshots ({} bytes) equal too ({} differ); "
+          "edits on another seed applied with a warning {}",
+          log->Edits.size(), edited->EditedChunks().size(), bytes.size(), text.size(), binary, textual, refused, differingReplay,
+          compacted->Chunks.size(), compacted->Encode().size(), differingSnapshots, warns);
 }

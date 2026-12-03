@@ -11,6 +11,7 @@
 // (a new generation: new GPU buffers).
 
 #include "VoxelBrush.h"
+#include "VoxelEdits.h"
 #include "VoxelGpuData.h"
 #include "VoxelMaterialTable.h"
 
@@ -34,7 +35,14 @@ namespace Nox::Voxel
         std::filesystem::path StampFile; // a .vox (absolute); empty: none
         glm::ivec3 StampPosition{ 0 };  // world voxels: the model's bottom centre
         bool StampOnTerrain = true;     // StampPosition.y is added to the terrain's surface height below the model's centre
-        bool operator==(const VoxelSceneWorldDesc&) const = default;
+        std::shared_ptr<const VoxelEdits> Edits; // the scene's saved edits (VX5 part 2), replayed after generation and stamping
+        bool operator==(const VoxelSceneWorldDesc& other) const
+        {
+            const bool editsEqual = Edits == other.Edits || ((!Edits || Edits->Empty()) && (!other.Edits || other.Edits->Empty())) ||
+                                    (Edits && other.Edits && Edits->Hash() == other.Edits->Hash());
+            return VoxelSize == other.VoxelSize && Seed == other.Seed && Terrain == other.Terrain && RegionRadius == other.RegionRadius &&
+                   StampFile == other.StampFile && StampPosition == other.StampPosition && StampOnTerrain == other.StampOnTerrain && editsEqual;
+        }
     };
 
     class VoxelSceneWorld
@@ -73,6 +81,12 @@ namespace Nox::Voxel
         };
         // Applies a brush inside the region's columns (digging below the loaded chunks loads them: generated rock).
         EditResult Apply(const VoxelBrush& brush);
+        // The editor edited this world in place and saved the edit in the component: the description says so (no rebuild).
+        void SetAppliedEdits(std::shared_ptr<const VoxelEdits> edits) { m_Desc.Edits = std::move(edits); }
+        // Every chunk the saved edits and Apply changed (what compacting the edits snapshots).
+        std::vector<glm::ivec3> EditedChunks() const;
+        // The terrain generator's settings hash (0: no terrain) -- saved with the edits.
+        uint64_t GeneratorHash() const { return m_GeneratorHash; }
         // Repacks (new GPU buffers): 0 for a world never repacked.
         uint64_t Generation() const { return m_Generation; }
         // Edits since the world was built (the small tables change with each).
@@ -109,6 +123,8 @@ namespace Nox::Voxel
         uint64_t m_EditRevision = 0;
         uint64_t m_EditsSinceRepack = 0;
         ankerl::unordered_dense::map<uint64_t, uint32_t> m_SlotOf;  // chunk key -> slot
+        ankerl::unordered_dense::set<uint64_t> m_EditedChunks;      // chunk keys
+        uint64_t m_GeneratorHash = 0;
         std::vector<std::vector<uint16_t>> m_SurfaceOf;              // per slot its surface bricks
         struct SkyJobResult
         {

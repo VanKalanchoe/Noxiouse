@@ -8,8 +8,9 @@ and both primary-visibility candidates into the visibility buffer** (§5 Built V
 world size, the choice moves to VX5 / VX6 worlds. **VX2 part 2 built (2026-11-28, not yet run on a GPU): Chunk Meshes from binary
 greedy meshing**, the block preset's candidate (§5 Built VX2 part 2). **VX3 built and user-tested (2026-12-03): the voxel world in every pass**
 (shadows, probes, picking, views, dark caves). **VX4 built and user-tested (2026-12-03: falling boxes in Simulate, the UAL1
-character walking on the terrain): collision and footsteps** (VX4 status after the VX3 notes). **VX5 part 1 built (2026-12-03, tested offline, not yet run
-in the editor): digging and building from scripts in Play** (VX5 status after the VX4 status). Backlog item **VX** (`Backlog_2026.md`).
+character walking on the terrain): collision and footsteps** (VX4 status after the VX3 notes). **VX5 part 1 built (2026-12-03, user-tested the same
+day): digging and building from scripts in Play; part 2 built (2026-12-03, tested offline, not yet run in the editor): the editor's
+Voxel Brush and edit logs saved with the scene** (VX5 status after the VX4 status). Backlog item **VX** (`Backlog_2026.md`).
 
 Goal: tiny voxels (10 cm by default) in Noxiouse, two ways at once:
 
@@ -410,17 +411,23 @@ three chunk seams, a material change and a 10 cm step without catching (separate
 cross bodies, measured harmless for the capsule). Open: async rebuild of edited chunks (VX5 -- `SetVoxelColliders` already replaces single
 chunks), footstep surfaces for stamped colours, collision near the players only (VX6). Next: VX5 (brushes).
 
-**VX5 status (part 1 built 2026-12-03; offline tests pass, not yet run in the editor):** brushes (`Voxel/VoxelBrush.*`: sphere / box /
+**VX5 status (part 1 built 2026-12-03, user-tested the same day; part 2 built 2026-12-03, offline tests pass, not yet run in the
+editor):** brushes (`Voxel/VoxelBrush.*`: sphere / box /
 cylinder, subtract / add / paint, edge noise; integer fixed point and integer value noise -- deterministic); a Play session edits its own
 copy of the scene world (`CloneForEditing`; the renderer adopts its buffers); `VoxelSceneWorld::Apply` appends only changed bricks to
 spare GPU capacity (a quarter more slots / pool / palettes, grid margin 2 chunks), tables uploaded whole into one of three copies (the
 header switches a frame later), sky light on a worker thread, a full repack when out of room; collision rebuilt incrementally
 (`VoxelCollision::Update`, equal to a full build bit for bit); C# `Nox.VoxelWorld` (Apply, LastRemoved, Raycast, GetMaterial; script API
 24) and the test script `VoxelDigTest`. Measured offline (release, radius-2 world): an edit 2.4 ms, a collision update 2.6 ms (1.6
-chunks), a full repack ~80-90 ms (rare: out of room or outside the grid). Open (part 2+): edit logs saved per cell with compaction,
-the generator version stored in the world, brush operations over the network validated by the server with brick hashes, debris VFX in
-the removed voxels' colours, the editor's brush tool, Chunk Meshes rebuilt after edits (edits refused there now), the secret layer's
-reveals (§3b).
+chunks), a full repack ~80-90 ms (rare: out of room or outside the grid). **Part 2:** the edit log `Voxel/VoxelEdits.*` (chunk
+snapshots, then brushes; Add / Paint by material name; the generator settings' hash, seed and voxel size it was made on; zstd with a
+versioned header and an XXH3 checksum; base64 under the scene key `VoxelWorldEdits`), replayed by the world's build after the stamp
+(a warning when made on other terrain), compacted into chunk snapshots when smaller (tried every 256 brushes); the editor's Voxel Brush
+(`VoxelBrushTool`, the Voxel World card's section, command V, `Scene::ApplyEditorVoxelBrush`: copy on the first edit, applied in place,
+`SetAppliedEdits` so the description matches without a rebuild; one undo step per click); a cache of the last two worlds for undo /
+redo / reopening. Saved per scene, not per cell: cells come with streaming (VX6). Limit: undo past the first edit after opening builds
+the world again (seconds). Open (part 3+): brush operations over the network validated by the server with brick hashes, debris VFX in
+the removed voxels' colours, Chunk Meshes rebuilt after edits (edits refused there now), the secret layer's reveals (§3b).
 
 The voxel draw (box list + DDA, depth only) in every pass that draws geometry itself: sun shadow cascades (cascade caching invalidated
 by edits inside a cascade's bounds), the local-light shadow atlas, the irradiance volume and reflection probe captures, extra views

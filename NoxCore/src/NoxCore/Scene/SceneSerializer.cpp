@@ -1,3 +1,4 @@
+#include "NoxCore/Voxel/VoxelEdits.h"
 #include "SceneSerializer.h"
 #include "NoxCore/Core/VirtualFileSystem.h"
 
@@ -723,6 +724,11 @@ namespace Nox
         SerializeReflectedComponent<VolumeComponent>(out, entity);
         SerializeReflectedComponent<LocalFogVolumeComponent>(out, entity);
         SerializeReflectedComponent<VoxelWorldComponent>(out, entity);
+        // The editor's edits of the voxel world (VX5 part 2): binary (zstd) as base64 -- the scene text carries them, so undo and packaged
+        // games have them too.
+        if (entity.HasComponent<VoxelWorldComponent>())
+            if (const auto& edits = entity.GetComponent<VoxelWorldComponent>().Edits; edits && !edits->Empty())
+                out << YAML::Key << "VoxelWorldEdits" << YAML::Value << edits->EncodeText();
 
         if (entity.HasComponent<VfxComponent>())
         {
@@ -1962,6 +1968,15 @@ namespace Nox
         DeserializeReflectedComponent<DistortionComponent>(entity, deserializedEntity);
         DeserializeReflectedComponent<VolumeComponent>(entity, deserializedEntity);
         DeserializeReflectedComponent<VoxelWorldComponent>(entity, deserializedEntity);
+        if (const YAML::Node edits = entity["VoxelWorldEdits"]; edits && deserializedEntity.HasComponent<VoxelWorldComponent>())
+        {
+            auto decoded = std::make_shared<Voxel::VoxelEdits>();
+            std::string error;
+            if (Voxel::VoxelEdits::DecodeText(edits.as<std::string>(), *decoded, error))
+                deserializedEntity.GetComponent<VoxelWorldComponent>().Edits = std::move(decoded);
+            else
+                NOX_CORE_ERROR("Voxel World: the scene's saved voxel edits cannot be read ({}); the world is built without them", error);
+        }
         DeserializeReflectedComponent<LocalFogVolumeComponent>(entity, deserializedEntity);
 
         if (auto vfxNode = entity["VfxComponent"])

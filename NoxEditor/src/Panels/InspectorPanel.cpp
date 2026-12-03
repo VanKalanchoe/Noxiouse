@@ -37,6 +37,9 @@
 #include "NoxCore/Scene/PrefabInstance.h"
 #include "NoxCore/Scripting/IScriptBackend.h"
 #include "NoxCore/Scripting/ScriptEngine.h"
+#include "NoxCore/Voxel/VoxelEdits.h"
+#include "NoxCore/Voxel/VoxelSceneWorld.h"
+#include "VoxelBrushTool.h"
 #include <NoxUI/Core/UIBuilder.h>
 #include <NoxUI/Core/UIContext.h>
 #include <NoxUI/Widgets/UIButton.h>
@@ -2750,9 +2753,66 @@ namespace Nox
         makeReflectedCard(TypeRegistry::Get().Find<DistortionComponent>());
         makeReflectedCard(TypeRegistry::Get().Find<VolumeComponent>());
         makeReflectedCard(TypeRegistry::Get().Find<LocalFogVolumeComponent>());
-        makeReflectedCard(TypeRegistry::Get().Find<VoxelWorldComponent>(), [](CardBuilder& c)
+        makeReflectedCard(TypeRegistry::Get().Find<VoxelWorldComponent>(), [this, entity](CardBuilder& c) mutable
         {
             c.AddStatusNote("Changing a field builds the world again on a worker thread (the Output Log says when it is ready).");
+
+            // The Voxel Brush tool (VX5 part 2): editor state, not saved; the edits it makes are (the component's Edits).
+            VoxelBrushTool& tool = VoxelBrushTool::Get();
+            c.AddSubheader("Voxel Brush", "Dig, build and paint the world in the viewport while editing (not in Play). Each click is an "
+                                          "undo step; the edits are saved with the scene.");
+            c.AddBool("Brush Tool", &tool.Enabled, [this]() { if (m_OnVoxelBrushToggled) m_OnVoxelBrushToggled(); },
+                      "On: a left click in the viewport applies the brush where the pointer aims (V toggles it). Off: clicks select.");
+            c.AddEnum("Operation", { "Dig", "Build", "Paint" }, std::clamp(tool.Operation, 0, 2), [](int i) { VoxelBrushTool::Get().Operation = i; },
+                      "Dig: solid voxels become air. Build: air becomes the material, on the face you click. Paint: solid voxels take the "
+                      "material, their shape stays.");
+            c.AddEnum("Shape", { "Sphere", "Box", "Cylinder" }, std::clamp(tool.Shape, 0, 2), [](int i) { VoxelBrushTool::Get().Shape = i; },
+                      "Box: axis-aligned. Cylinder: upright.");
+            c.AddFloat("Size (m)", &tool.SizeMeters, 0.01f, 0.05f, 20.0f, "{:.2f}", {},
+                       "Radius (sphere, cylinder) or half size (box) in metres: 0.4 makes an 80 cm wide hole.");
+            c.AddFloat("Noise (m)", &tool.NoiseMeters, 0.01f, 0.0f, 5.0f, "{:.2f}", {},
+                       "How far the edge moves in and out, in metres (0: an exact shape).");
+
+            // Materials by name, from the world's table (id 0 is air); a text field while no world is built.
+            std::vector<std::string> materials;
+            if (m_Context)
+                if (const Voxel::VoxelSceneWorld* world = m_Context->GetVoxelWorld())
+                    for (size_t id = 1; id < world->MaterialTable().Size(); ++id)
+                        materials.push_back(world->MaterialTable().Get(static_cast<Voxel::MaterialId>(id)).Name);
+            const std::string materialTip = "What Build and Paint put down (Dig ignores it).";
+            if (materials.empty())
+                c.AddString("Material", &tool.Material, "Stone", {}, materialTip);
+            else
+            {
+                auto found = std::find(materials.begin(), materials.end(), tool.Material);
+                if (found == materials.end())
+                {
+                    tool.Material = materials.front();
+                    found = materials.begin();
+                }
+                c.AddEnum("Material", materials, static_cast<int>(found - materials.begin()),
+                          [materials](int i) { if (i >= 0 && i < static_cast<int>(materials.size())) VoxelBrushTool::Get().Material = materials[i]; },
+                          materialTip);
+            }
+
+            const auto& comp = entity.GetComponent<VoxelWorldComponent>();
+            if (!comp.Edits || comp.Edits->Empty())
+                c.AddReadonly("Saved Edits", "None");
+            else
+            {
+                c.AddReadonly("Saved Edits", std::to_string(comp.Edits->Edits.size()) + " brushes, " + std::to_string(comp.Edits->Chunks.size()) +
+                                                 " chunk snapshots");
+                auto clearBtn = NoxUI::Button("Clear Edits", [this, entity]() mutable
+                {
+                    if (!entity.HasComponent<VoxelWorldComponent>())
+                        return;
+                    entity.GetComponent<VoxelWorldComponent>().Edits.reset();
+                    NotifyMutated(true);
+                }).Tooltip("Removes every edit made with the brush: the world is built again from the terrain and the stamp (Ctrl+Z brings "
+                           "them back).");
+                clearBtn->Padding = NoxUI::UIThickness::Symmetric(8.0f, 4.0f);
+                c.AddRow("Actions", clearBtn);
+            }
         });
 
         if (entity.HasComponent<VfxComponent>())
