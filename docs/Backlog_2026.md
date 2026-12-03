@@ -408,7 +408,10 @@ Built items many of which the user has not tested yet (marked "untested"); the p
   scene): Scene Outlines and OIT Composite draw with a vertex shader and nothing set input assembly in their chunk (Vulkan validation
   had reported the same as *vkCmdSetPrimitiveTopology / vkCmdSetVertexInputEXT never called*). Fixed: applyCommandBufferBaseline
   sets vertex input, topology and primitive restart. Whether that was the Vulkan device loss is not yet known -- waits for a Vulkan
-  retest.
+  retest. Retest: DX12 spam gone, **Vulkan still crashes**. Likely an out-of-range buffer-address read (D3D12 reads through bounds-checked
+  descriptors and gets 0, Vulkan faults -- NoxRHI README) in a path that first runs with a mesh in a voxel scene. NoxRHI fe8b3d1 adds
+  GPU crash diagnostics (checkpoints per pass on NVIDIA, VK_EXT_device_fault addresses mapped to named buffers, buffer debug names,
+  NOXRHI_VK_GPU_VALIDATION / NOXRHI_VK_DEBUG_PRINTF); the engine names its voxel buffers. Waits for the report from a Debug run.
 
 - 2026-11-26 (user-tested 2026-11-27): **VX0 MagicaVoxel `.vox` models** (`Voxel_Plan_2026-11.md` §4): the Content Browser imports
   `.vox` with the **Import Voxel Model** window (Voxel Size, Pivot, Merge Faces, Combine Models) into static meshes with exact palette

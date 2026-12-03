@@ -81,5 +81,10 @@ with them; reference them by handle or path, and say that the files live only on
   draw must set the depth / blend / cull state it relies on (the voxel shadow flicker of 2026-12 was a draw relying on depth writes).
   The baseline sets input assembly (empty vertex input, triangle list, no primitive restart) since 2026-12-03: vertex-shader draws
   (Scene Outlines, OIT Composite) had none -- D3D12 "topology UNDEFINED" spam, Vulkan undefined state.
+- GPU crashes: a Debug build (validation) prints a NoxRHI GPU crash report on a lost device -- Vulkan: the pass each queue was in
+  (NVIDIA checkpoints), VK_EXT_device_fault addresses mapped to named buffers; D3D12: DRED. Name buffers with `setDebugName` (render
+  graph buffers are named automatically). `NOXRHI_VK_DIAGNOSTICS=1` (any build), `NOXRHI_VK_GPU_VALIDATION=1` (out-of-range buffer
+  reads as validation errors), `NOXRHI_VK_DEBUG_PRINTF=1` (shader printf). "Fine on DX12, device lost on Vulkan" usually means an
+  out-of-range buffer-address read: D3D12 bounds-checks it, Vulkan faults.
 - Networking plan: `docs/Networking_Plan_2026-11.md` (NET0-NET5 built; NET6 part 1 built: editor multiplayer Play, NetSession, Package Server; Steam backend and NoxServer target open). Offline network tests: `Tests/NetTest.cpp`
   (NoxNetTest; `--offline` skips the socket tests).

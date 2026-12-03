@@ -179,21 +179,23 @@ namespace Nox
         {
             releaseVoxelWorld();
             m_voxels.World = submission.World;
-            auto make = [this](uint64_t bytes)
+            auto make = [this](uint64_t bytes, const char* name)
             {
                 m_voxels.Bytes += std::max<uint64_t>(bytes, 16);
                 // (written on the transfer queue while graphics reads the parts already there)
-                return m_device.createBuffer(nri::BufferDesc{ .size = std::max<uint64_t>(bytes, 16), .usage = NRI_BUFFER_USAGE_STORAGE, .sharedAcrossQueues = true });
+                nri::Buffer buffer = m_device.createBuffer(nri::BufferDesc{ .size = std::max<uint64_t>(bytes, 16), .usage = NRI_BUFFER_USAGE_STORAGE, .sharedAcrossQueues = true });
+                buffer.setDebugName(name); // (validation messages and the GPU crash report name it; free without diagnostics)
+                return buffer;
             };
             const std::vector<Gpu::Material>& materials = submission.World->Materials();
-            m_voxels.Chunks = make(sizeof(Gpu::ChunkRecord) * uint64_t(chunkCount));
-            m_voxels.BrickTable = make(sizeof(uint32_t) * uint64_t(packed.BrickTable.size()));
-            m_voxels.Pool = make(sizeof(uint32_t) * uint64_t(packed.Pool.size()));
-            m_voxels.Palettes = make(sizeof(uint32_t) * uint64_t(packed.Palettes.size()));
-            m_voxels.Materials = make(sizeof(Gpu::Material) * uint64_t(materials.size()));
-            m_voxels.Grid = make(sizeof(uint32_t) * uint64_t(packed.Grid.size()));
-            m_voxels.SurfaceList = make(sizeof(uint32_t) * uint64_t(packed.SurfaceList.size()));
-            m_voxels.SkyLight = make(sizeof(uint32_t) * uint64_t(packed.SkyLight.size()));
+            m_voxels.Chunks = make(sizeof(Gpu::ChunkRecord) * uint64_t(chunkCount), "Voxel Chunks");
+            m_voxels.BrickTable = make(sizeof(uint32_t) * uint64_t(packed.BrickTable.size()), "Voxel Brick Table");
+            m_voxels.Pool = make(sizeof(uint32_t) * uint64_t(packed.Pool.size()), "Voxel Brick Pool");
+            m_voxels.Palettes = make(sizeof(uint32_t) * uint64_t(packed.Palettes.size()), "Voxel Palettes");
+            m_voxels.Materials = make(sizeof(Gpu::Material) * uint64_t(materials.size()), "Voxel Materials");
+            m_voxels.Grid = make(sizeof(uint32_t) * uint64_t(packed.Grid.size()), "Voxel Chunk Grid");
+            m_voxels.SurfaceList = make(sizeof(uint32_t) * uint64_t(packed.SurfaceList.size()), "Voxel Surface List");
+            m_voxels.SkyLight = make(sizeof(uint32_t) * uint64_t(packed.SkyLight.size()), "Voxel Sky Light");
             upload(m_voxels.Materials, materials.data(), sizeof(Gpu::Material) * materials.size(), 0);
             upload(m_voxels.Grid, packed.Grid.data(), sizeof(uint32_t) * packed.Grid.size(), 0);
             // The surface bricks' bounds (world voxels): what the automatic irradiance volume covers in a scene of voxels.
@@ -263,6 +265,7 @@ namespace Nox
             for (uint32_t i = 0; i < MAX_FRAMES_IN_FLIGHT; ++i)
             {
                 m_voxelHeaderBuffers.push_back(m_device.createBuffer(nri::BufferDesc{ .size = sizeof(shaderio::GpuVoxelWorld), .usage = NRI_BUFFER_USAGE_UNIFORM }));
+                m_voxelHeaderBuffers.back().setDebugName("Voxel World Header");
                 m_voxelHeaderMapped.push_back(m_voxelHeaderBuffers.back().map(0, sizeof(shaderio::GpuVoxelWorld)));
                 m_voxelCountsReadback.push_back(m_device.createBuffer(nri::BufferDesc{ .size = sizeof(shaderio::VoxelCullCounts), .usage = NRI_BUFFER_USAGE_READBACK }));
             }
