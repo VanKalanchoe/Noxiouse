@@ -25,7 +25,7 @@
 namespace Nox
 {
     class Entity; // Forward declaration
-    namespace Voxel { class VoxelSceneWorld; class VoxelCollision; struct VoxelBrush; struct VoxelSceneWorldDesc; }
+    namespace Voxel { class VoxelSceneWorld; class VoxelCollision; struct VoxelBrush; struct VoxelSceneWorldDesc; struct BrushResult; class VoxelDebris; }
     class VoxelChunkMeshes;
     struct AnimatorComponent;
     class IPhysics3DScene;
@@ -162,8 +162,9 @@ namespace Nox
         // call; null while none is built), and what follows a change made to it directly -- the collision of the chunks it touched
         // (`lo` / `hi`: the voxel box) and their physics bodies.
         Voxel::VoxelSceneWorld* EditableVoxelWorld();
+        // `brush`: the brush's result when a brush made the change (its removed voxels throw debris while the game runs).
         void OnVoxelWorldEdited(const std::vector<glm::ivec3>& changedChunks, const std::vector<glm::ivec3>& loadedChunks, const glm::ivec3& lo,
-                                const glm::ivec3& hi);
+                                const glm::ivec3& hi, const Voxel::BrushResult* brush = nullptr);
         // The editor's Voxel Brush tool (VX5 part 2; Edit mode only): the brush where the ray from the viewport camera meets the world --
         // Dig and Paint at the hit, Build half its size out along the face -- applied to the edited scene's world in place and saved in
         // the Voxel World component's edits (an undo step: the scene's text changed). `operation` 0 dig, 1 build, 2 paint; `shape` 0
@@ -663,6 +664,7 @@ namespace Nox
         std::shared_ptr<Voxel::VoxelCollision> m_VoxelCollisionInPhysics;
         bool m_VoxelWorldEditable = false; // this scene's own copy (ApplyVoxelBrush)
         bool m_VoxelWorldEditsLogged = false; // ... made by the editor's Voxel Brush: its description holds the edit log (the cache may keep it)
+        std::unique_ptr<Voxel::VoxelDebris> m_VoxelDebris; // the edits' debris (VX5 part 4b; while the game runs)
         entt::entity m_VoxelCollisionOwner = entt::null;
         // The world as chunk meshes while Renderer Settings > Voxel Primary Visibility is Chunk Meshes (SyncGpuScene; shared with Play).
         std::shared_ptr<VoxelChunkMeshes> m_VoxelChunkMeshes;

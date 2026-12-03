@@ -120,6 +120,8 @@ namespace Nox::Voxel
         VoxelSceneWorld::EditResult result = world.Apply(brush, only);
         if (result.Brush.ChangedVoxels == 0 && result.Brush.LoadedChunks.empty())
             return result;
+        if (only)
+            result.Brush.RemovedSamples.clear(); // (a pending brush applied again on the server's chunks: its debris flew already)
         m_Host.VoxelWorldEdited(result, brush.MinVoxel(), brush.MaxVoxel());
         ++m_Stats.Applied;
         if (m_Role == Role::Server)

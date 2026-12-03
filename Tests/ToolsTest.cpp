@@ -788,6 +788,7 @@ int main()
     TestVoxelSavedEdits();
     TestVoxelNetEdits();
     TestVoxelChunkMeshEdits();
+    TestVoxelDebris();
     TestVoxelPhysics();
 #ifdef NOX_TOOLS_TEST_MCP
     TestMcp();

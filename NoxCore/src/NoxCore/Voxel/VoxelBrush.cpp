@@ -53,6 +53,15 @@ namespace Nox::Voxel
             return Lerp(Lerp(x00, x10, wy), Lerp(x01, x11, wy), wz);
         }
 
+        // splitmix64 of the removed voxel's ordinal (and the brush's seed): the reservoir's choices.
+        uint64_t SampleHash(uint64_t n, uint32_t seed)
+        {
+            uint64_t z = n * 0x9E3779B97F4A7C15ull + seed;
+            z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ull;
+            z = (z ^ (z >> 27)) * 0x94D049BB133111EBull;
+            return z ^ (z >> 31);
+        }
+
         glm::ivec3 ExtentOf(const VoxelBrush& brush)
         {
             switch (brush.Shape)
@@ -148,6 +157,7 @@ namespace Nox::Voxel
                            const std::function<bool(const glm::ivec3& chunk)>& only)
     {
         BrushResult result;
+        uint64_t removedCount = 0;
         const glm::ivec3 lo = brush.MinVoxel(), hi = brush.MaxVoxel();
         const glm::ivec3 chunkLo = ChunkOf(lo), chunkHi = ChunkOf(hi);
         std::map<MaterialId, uint32_t> removed;
@@ -184,11 +194,21 @@ namespace Nox::Voxel
                                 switch (brush.Operation)
                                 {
                                 case BrushOperation::Subtract:
+                                {
                                     if (current == Air)
                                         continue;
                                     ++removed[current];
                                     chunk->Set(x, y, z, Air);
+                                    // Reservoir sampling: the n-th removed voxel replaces a kept one with probability capacity / n.
+                                    ++removedCount;
+                                    const glm::ivec3 voxel = base + glm::ivec3(x, y, z);
+                                    if (result.RemovedSamples.size() < BrushResult::MaxRemovedSamples)
+                                        result.RemovedSamples.emplace_back(voxel, current);
+                                    else if (const uint64_t pick = SampleHash(removedCount, brush.NoiseSeed) % removedCount;
+                                             pick < BrushResult::MaxRemovedSamples)
+                                        result.RemovedSamples[pick] = { voxel, current };
                                     break;
+                                }
                                 case BrushOperation::Add:
                                     if (current != Air || brush.Material == Air)
                                         continue;
