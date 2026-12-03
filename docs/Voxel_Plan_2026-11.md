@@ -378,7 +378,12 @@ tile empty (0 of 65536 sampled texels) or full (65418) from frame to frame. Caus
 setDepthWriteEnable -- the command buffer baseline runs once per render graph chunk, a pass recorded earlier in the chunk could leave
 depth writes off, and chunk boundaries move with the passes' smoothed recording times (so it changed with the view); the mesh draws set
 them through drawMeshletBucket, which is why Chunk Meshes were fine. Fixed: the pass sets depth writes first (2026-12-03, not yet
-re-run). The self-check stays until the user's run shows it steady. Next: probe captures, extra views, picking / outline, sky visibility.
+re-run). The self-check stays until the user's run shows it steady. **Part 2a, the irradiance volume (built 2026-12-03, not yet run):**
+per captured probe a voxel cull from its centre within its reach box (the "bricks around a point" culling, now one helper for local lights
+and probes: `addVoxelPointCulling` / `readVoxelPointLists` / `drawVoxelPointBricks`), drawn into its six capture faces by
+`brickCaptureFragMain` / `brickCaptureNearFragMain` (diffuse albedo, emission, octahedral normal as `captureFragMain` writes them, the
+voxel's depth); the capture runs without meshes, the automatic volume covers the surface bricks' bounds (computed once per world), and a
+new voxel revision captures every probe again. Next: reflection probes, extra views, picking / outline, sky visibility.
 
 The voxel draw (box list + DDA, depth only) in every pass that draws geometry itself: sun shadow cascades (cascade caching invalidated
 by edits inside a cascade's bounds), the local-light shadow atlas, the irradiance volume and reflection probe captures, extra views

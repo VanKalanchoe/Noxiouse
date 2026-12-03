@@ -85,6 +85,12 @@ namespace Nox
             m_voxelShadowPipeline = m_device.createPipeline(desc, m_shaderCompiler.handle());
             desc.shaders.back().entryPoint = "brickShadowNearFragMain";
             m_voxelShadowNearPipeline = m_device.createPipeline(desc, m_shaderCompiler.handle());
+            // The irradiance volume's probe faces: the capture atlases' formats (Renderer::createIrradianceVolumePipelines).
+            desc.colorFormats = { NRI_FORMAT_R16G16B16A16_SFLOAT, NRI_FORMAT_R16G16B16A16_SFLOAT };
+            desc.shaders.back().entryPoint = "brickCaptureFragMain";
+            m_voxelCapturePipeline = m_device.createPipeline(desc, m_shaderCompiler.handle());
+            desc.shaders.back().entryPoint = "brickCaptureNearFragMain";
+            m_voxelCaptureNearPipeline = m_device.createPipeline(desc, m_shaderCompiler.handle());
         }
         m_voxelPipelinesCreated = true;
     }
@@ -169,6 +175,22 @@ namespace Nox
             m_voxels.SurfaceList = make(sizeof(uint32_t) * uint64_t(packed.SurfaceList.size()));
             upload(m_voxels.Materials, materials.data(), sizeof(Gpu::Material) * materials.size(), 0);
             upload(m_voxels.Grid, packed.Grid.data(), sizeof(uint32_t) * packed.Grid.size(), 0);
+            // The surface bricks' bounds (world voxels): what the automatic irradiance volume covers in a scene of voxels.
+            glm::ivec3 lo(std::numeric_limits<int>::max()), hi(std::numeric_limits<int>::min());
+            for (const uint32_t entry : packed.SurfaceList)
+            {
+                const uint32_t slot = entry >> 9u;
+                const uint32_t brick = entry & 511u;
+                if (slot >= packed.Chunks.size())
+                    continue;
+                const glm::ivec3 base = packed.Chunks[slot].Chunk * 64 +
+                                        glm::ivec3(static_cast<int>(brick & 7u), static_cast<int>((brick >> 3u) & 7u), static_cast<int>(brick >> 6u)) * 8;
+                lo = glm::min(lo, base);
+                hi = glm::max(hi, base + 8);
+            }
+            m_voxels.SurfaceBoundsValid = !packed.SurfaceList.empty();
+            m_voxels.SurfaceMinVoxel = lo;
+            m_voxels.SurfaceMaxVoxel = hi;
             if (!submission.World->Warning().empty())
                 NOX_CORE_WARN("Voxel World: {}", submission.World->Warning());
         }
@@ -458,6 +480,135 @@ namespace Nox
         return voxelShadowsActive()
             ? (reinterpret_cast<uintptr_t>(m_voxels.World.get()) * 0x9E3779B97F4A7C15ull) ^ (static_cast<uint64_t>(m_voxels.ResidentChunks) << 1) ^ 1ull
             : 0ull;
+    }
+
+    // --- The surface bricks seen from points (VX3: local lights, probes) ---
+
+    Renderer::VoxelPointListArray Renderer::addVoxelPointCulling(const VoxelPointPassNames& names, std::span<const VoxelPointView> views,
+                                                                 RGBuffer alsoClear, uint64_t alsoClearBytes)
+    {
+        VoxelPointListArray lists{};
+        const uint32_t count = static_cast<uint32_t>(std::min<size_t>(views.size(), MaxVoxelPointViews));
+        const uint32_t surface = m_voxels.ResidentSurface;
+        if (count == 0 || surface == 0 || !m_voxelCullPipeline || !m_voxelArgsPipeline)
+            return lists;
+        for (uint32_t view = 0; view < count; ++view)
+        {
+            lists[view].Counts = m_renderGraph.CreateBuffer(names.Counts, { sizeof(shaderio::VoxelCullCounts), NRI_BUFFER_USAGE_INDIRECT });
+            lists[view].Early = m_renderGraph.CreateBuffer(names.Early, { sizeof(uint32_t) * surface, NRI_BUFFER_USAGE_STORAGE });
+            lists[view].Near = m_renderGraph.CreateBuffer(names.Near, { sizeof(uint32_t) * surface, NRI_BUFFER_USAGE_STORAGE });
+            lists[view].Late = m_renderGraph.CreateBuffer(names.Late, { sizeof(uint32_t) * surface, NRI_BUFFER_USAGE_STORAGE });
+        }
+        m_renderGraph.AddPass(names.Clear, RGPassFlags::None,
+            [&](RGBuilder& builder)
+            {
+                for (uint32_t view = 0; view < count; ++view)
+                    builder.Write(lists[view].Counts, RGBufferAccess::CopyDestination);
+                if (alsoClear.IsValid())
+                    builder.Write(alsoClear, RGBufferAccess::CopyDestination);
+            },
+            [lists, count, alsoClear, alsoClearBytes](RGPassContext& context)
+            {
+                for (uint32_t view = 0; view < count; ++view)
+                    nriCmdFillBuffer(context.Cmd().handle(), context.Buffer(lists[view].Counts), 0, sizeof(shaderio::VoxelCullCounts), 0);
+                if (alsoClear.IsValid())
+                    nriCmdFillBuffer(context.Cmd().handle(), context.Buffer(alsoClear), 0, alsoClearBytes, 0);
+            });
+
+        std::array<VoxelPointView, MaxVoxelPointViews> points{};
+        std::copy_n(views.begin(), count, points.begin());
+        m_renderGraph.AddPass(names.Culling, RGPassFlags::None,
+            [&](RGBuilder& builder)
+            {
+                for (uint32_t view = 0; view < count; ++view)
+                {
+                    builder.Write(lists[view].Counts);
+                    builder.Write(lists[view].Early);
+                    builder.Write(lists[view].Near);
+                    builder.Write(lists[view].Late);
+                }
+            },
+            [this, lists, points, count, surface](RGPassContext& context)
+            {
+                nri::CommandBuffer& cmd = context.Cmd();
+                std::array<shaderio::PushConstantVoxelCull, MaxVoxelPointViews> pushes{};
+                cmd.bindPipeline(NRI_PIPELINE_BIND_POINT_COMPUTE, m_voxelCullPipeline);
+                for (uint32_t view = 0; view < count; ++view)
+                {
+                    shaderio::PushConstantVoxelCull& push = pushes[view];
+                    push.matrixReference = bufferReadRef(*points[view].Uniforms);
+                    push.viewReference = bufferReadRef(*points[view].CullView);
+                    push.countsReference = context.BufferWriteRef(lists[view].Counts);
+                    push.earlyReference = context.BufferWriteRef(lists[view].Early);
+                    push.nearReference = context.BufferWriteRef(lists[view].Near);
+                    push.lateReference = context.BufferWriteRef(lists[view].Late);
+                    push.hiZTextureIndex = 0xFFFFFFFF; // (no occlusion from a point)
+                    push.nearMargin = 2.0f;
+                    push.phase = 0; // with the near list
+                    push.eyeX = points[view].Eye.x;
+                    push.eyeY = points[view].Eye.y;
+                    push.eyeZ = points[view].Eye.z;
+                    push.useEye = 1;
+                    cmd.pushData(&push, sizeof(push));
+                    cmd.dispatch((surface + 63) / 64, 1, 1);
+                }
+                std::array<nri::BufferBarrierDesc, MaxVoxelPointViews> barriers{};
+                for (uint32_t view = 0; view < count; ++view)
+                    barriers[view] = { context.Buffer(lists[view].Counts), { nri::AccessBits::ShaderWrite, nri::StageBits::Compute },
+                                       { nri::AccessBits::ShaderRead | nri::AccessBits::ShaderWrite, nri::StageBits::Compute } };
+                cmd.resourceBarriers({}, std::span<const nri::BufferBarrierDesc>(barriers.data(), count));
+                cmd.bindPipeline(NRI_PIPELINE_BIND_POINT_COMPUTE, m_voxelArgsPipeline);
+                for (uint32_t view = 0; view < count; ++view)
+                {
+                    cmd.pushData(&pushes[view], sizeof(shaderio::PushConstantVoxelCull));
+                    cmd.dispatch(1, 1, 1);
+                }
+            });
+        return lists;
+    }
+
+    void Renderer::readVoxelPointLists(RGBuilder& builder, const VoxelPointLists& lists)
+    {
+        if (!lists.Counts.IsValid())
+            return;
+        // The counts twice: the indirect draw's arguments and the task / mesh shaders' list lengths (voxel_list_count).
+        builder.Read(lists.Counts, RGBufferAccess::IndirectRead);
+        builder.Read(lists.Counts);
+        builder.Read(lists.Early);
+        builder.Read(lists.Near);
+    }
+
+    void Renderer::drawVoxelPointBricks(RGPassContext& context, const VoxelPointLists& lists, uint64_t matrixReference, const glm::vec3& eye,
+                                        float shadowTexel, float slopeBias, const nri::Pipeline& nearPipeline, const nri::Pipeline& pipeline)
+    {
+        if (!lists.Counts.IsValid())
+            return;
+        nri::CommandBuffer& cmd = context.Cmd();
+        // The state these draws rely on (the command buffer's baseline runs once per chunk, not per pass).
+        cmd.setCullMode(NRI_CULL_MODE_NONE);
+        cmd.setDepthTestEnable(true);
+        cmd.setDepthWriteEnable(true);
+        cmd.setDepthCompareOp(NRI_COMPARE_GREATER_OR_EQUAL);
+        shaderio::PushConstantVoxelBricks push{};
+        push.matrixReference = matrixReference;
+        push.countsReference = context.BufferReadRef(lists.Counts);
+        push.shadow = 2; // faces towards the point (Voxel.slang brickMeshMain)
+        push.lightDirectionX = eye.x;
+        push.lightDirectionY = eye.y;
+        push.lightDirectionZ = eye.z;
+        push.shadowTexel = shadowTexel;
+        push.shadowSlopeBias = slopeBias;
+        const NriBuffer counts = context.Buffer(lists.Counts);
+        push.bricksReference = context.BufferReadRef(lists.Near);
+        push.list = 2;
+        cmd.bindPipeline(NRI_PIPELINE_BIND_POINT_GRAPHICS, nearPipeline);
+        cmd.pushData(&push, sizeof(push));
+        nriCmdDrawMeshTasksIndirect(cmd.handle(), counts, sizeof(uint32_t) * 6u, 1, 3 * sizeof(uint32_t)); // nearGroups
+        push.bricksReference = context.BufferReadRef(lists.Early);
+        push.list = 0;
+        cmd.bindPipeline(NRI_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
+        cmd.pushData(&push, sizeof(push));
+        nriCmdDrawMeshTasksIndirect(cmd.handle(), counts, 0, 1, 3 * sizeof(uint32_t)); // earlyGroups
     }
 
     // --- (a) Brick boxes ---

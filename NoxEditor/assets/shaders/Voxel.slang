@@ -1,5 +1,6 @@
 #include "shaderIO.h"
 #include "VoxelCommon.slang"
+#include "DDGICommon.slang" // (oct_encode: the probe capture's normals, as captureFragMain packs them)
 
 // The voxel world's primary visibility (docs/Voxel_Plan_2026-11.md §5, VX2; Renderer::addVoxelPasses in Passes/VoxelPasses.cpp). Voxel
 // pixels go into the same visibility buffer and depth as meshes (VOXEL_VISIBILITY_TAG in .x), so the depth test orders meshes and voxels,
@@ -388,6 +389,88 @@ void brickShadowNearFragMain(VoxelBrickVertex input, uniform PushConstantVoxelBr
     if (!voxel_brick_shadow_depth(input, pushConstant, depth))
         discard;
     depthOut = saturate(depth);
+}
+
+// The irradiance volume's probe capture (VX3; Renderer::addIrradianceVolumePasses): each capture face's brick boxes walked from the probe's
+// centre (push lightDirection = the centre; shadow 2: the faces towards it), writing what Material_TransparentLit_Mesh.slang captureFragMain
+// writes for a mesh -- the diffuse albedo, the emission and the normal (octahedral, in the two alpha channels) -- and the voxel's depth.
+struct VoxelCaptureSample
+{
+    float4 albedo;
+    float4 emission;
+    float depth;
+};
+
+bool voxel_brick_capture(VoxelBrickVertex input, PushConstantVoxelBricks pushConstant, out VoxelCaptureSample result)
+{
+    result = (VoxelCaptureSample)0;
+    const UniformBufferObject ubo = loadUbo(pushConstant.matrixReference);
+    const GpuVoxelWorld world = voxel_world(ubo);
+    const float3 eye = float3(pushConstant.lightDirectionX, pushConstant.lightDirectionY, pushConstant.lightDirectionZ);
+    const float3 o = voxel_from_render(world, eye);
+    const float3 d = (input.renderPos - eye) / world.voxelSize;
+    const uint slot = input.entry >> 9u;
+    const uint brick = input.entry & 511u;
+    const uint entry = voxel_brick_entry(world, slot, brick);
+    if (entry == 0u)
+        return false;
+    const int3 base = voxel_surface_brick_base(world, input.entry);
+    const float3 invD = voxel_inverse_direction(d);
+    const VoxelBoxSpan span = voxel_intersect_box(o, invD, float3(base), float3(base + 8));
+    if (span.enter > span.exit || span.exit < 0.0)
+        return false;
+    const VoxelHit hit = voxel_walk_brick(world, entry, base, o, d, invD, max(span.enter, 0.0), span.enter < 0.0 ? -1 : span.axis, span.exit);
+    if (!hit.found)
+        return false;
+    const int3 local = voxel_brick_coords(brick) * 8 + hit.cell;
+    const GpuVoxelMaterial material = voxel_material(world, voxel_material_id(world, slot, local));
+    const float3 n = hit.face >= 0 ? voxel_face_normal(uint(hit.face)) : -normalize(d); // (the centre inside the voxel: facing it)
+    const float2 octahedral = oct_encode(n);
+    result.albedo = float4(saturate(material.baseColor.rgb) * (1.0 - saturate(material.metallic)), octahedral.x);
+    result.emission = float4(max(material.emission.rgb, float3(0.0)), octahedral.y);
+    const float4 clip = mul(mul(ubo.proj, ubo.view), float4(voxel_to_render(world, o + d * hit.t), 1.0));
+    result.depth = clip.w > 1e-6 ? clip.z / clip.w : 1.0;
+    return true;
+}
+
+struct VoxelCaptureOutput
+{
+    float4 albedo : SV_Target0;
+    float4 emission : SV_Target1;
+    float depth : SV_DepthLessEqual; // reverse-Z: the voxel lies behind the face towards the centre
+};
+
+[shader("fragment")]
+VoxelCaptureOutput brickCaptureFragMain(VoxelBrickVertex input, uniform PushConstantVoxelBricks pushConstant)
+{
+    VoxelCaptureSample sample;
+    if (!voxel_brick_capture(input, pushConstant, sample))
+        discard;
+    VoxelCaptureOutput output;
+    output.albedo = sample.albedo;
+    output.emission = sample.emission;
+    output.depth = min(sample.depth, input.pos.z);
+    return output;
+}
+
+struct VoxelCaptureNearOutput
+{
+    float4 albedo : SV_Target0;
+    float4 emission : SV_Target1;
+    float depth : SV_Depth; // a near brick may be drawn from its far side (the centre inside it): any depth
+};
+
+[shader("fragment")]
+VoxelCaptureNearOutput brickCaptureNearFragMain(VoxelBrickVertex input, uniform PushConstantVoxelBricks pushConstant)
+{
+    VoxelCaptureSample sample;
+    if (!voxel_brick_capture(input, pushConstant, sample))
+        discard;
+    VoxelCaptureNearOutput output;
+    output.albedo = sample.albedo;
+    output.emission = sample.emission;
+    output.depth = saturate(sample.depth);
+    return output;
 }
 
 // The self-check (Renderer::addLocalShadowPasses, logged by readLocalShadowVoxelCheck): of samples x samples texels spread over a local
