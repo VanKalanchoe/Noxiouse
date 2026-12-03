@@ -1167,50 +1167,62 @@ namespace Nox
         QualityPresetSettings GetQualityPresetSettings(Renderer::RenderQuality quality)
         {
             QualityPresetSettings preset;
+            // The raster rungs: no ray tracing at all -- the TLAS is not built, every effect has its raster version.
+            auto raster = [&preset]()
+            {
+                preset.RayTracing = false;
+                preset.RTShadows = false;
+                preset.RTReflections = false;
+                preset.RTAO = false;
+                preset.DiffuseGI = 4; // the raster probe volume (an Irradiance Volume component over the area; IBL elsewhere)
+                preset.SunShadows = Renderer::SunShadowMode::ShadowMaps;
+                preset.LocalShadows = Renderer::LocalShadowMode::ShadowMaps;
+                preset.SSR = true; // screen-space reflections (reflection probes off screen)
+                preset.RayReconstruction = false;
+            };
             switch (quality)
             {
+            case Renderer::RenderQuality::RasterLow:
+                raster();
+                preset.AmbientOcclusion = Renderer::SSAOMethod::Classic;
+                preset.Upscale = NRI_UPSCALER_MODE_PERFORMANCE;
+                break;
+            case Renderer::RenderQuality::RasterMedium:
+                raster();
+                preset.ContactShadows = true;
+                preset.AmbientOcclusion = Renderer::SSAOMethod::GTAO;
+                preset.Upscale = NRI_UPSCALER_MODE_BALANCED;
+                break;
+            case Renderer::RenderQuality::RasterHigh:
+                // (The old Raster (All) without its ray traced reflections: a raster rung traces nothing. Turning Ray Traced
+                // Reflections on in Renderer Settings brings them back, as Custom.)
+                raster();
+                preset.ContactShadows = true;
+                preset.AmbientOcclusion = Renderer::SSAOMethod::GTAO;
+                preset.SSGI = true;
+                preset.AutoExposure = 1;
+                preset.OIT = 2; // AVBOIT
+                break;
             // Direct light: the loop on every rung (ReSTIR DI stays selectable; the user found it broken, 2026-10-19).
-            case Renderer::RenderQuality::Low:
+            case Renderer::RenderQuality::RayTracedLow:
                 preset.RTReflections = false;
                 preset.ScreenProbeTile = 24;
                 preset.Upscale = NRI_UPSCALER_MODE_PERFORMANCE;
                 preset.RTDivisor = 2;
                 preset.ShadowRayLights = 4;
                 break;
-            case Renderer::RenderQuality::Medium:
+            case Renderer::RenderQuality::RayTracedMedium:
                 preset.Upscale = NRI_UPSCALER_MODE_BALANCED;
                 preset.ShadowRayLights = 8;
                 break;
-            case Renderer::RenderQuality::High:
+            case Renderer::RenderQuality::RayTracedHigh:
                 preset.RTAO = true;
                 preset.RTRefraction = true;
                 break;
-            case Renderer::RenderQuality::RayTracedAll:
+            case Renderer::RenderQuality::RayTracedUltra:
                 // Everything traced at full resolution, DLSS Ray Reconstruction, Auto Exposure (High's features, every light shadowed).
                 preset.RTAO = true;
                 preset.RTRefraction = true;
-                preset.AutoExposure = 1;
-                preset.OIT = 2; // AVBOIT
-                break;
-            case Renderer::RenderQuality::RasterAll:
-                // Every raster version (shadow maps + contact shadows, GTAO, the raster probe volume + SSGI), DLSS Super Resolution,
-                // Auto Exposure -- and the RT reflections (denoised by NRD REBLUR): SSR reflects only what is on screen, so its
-                // reflections change as the camera moves and vanish towards the screen's edges (most at the top, looking down at floors
-                // and awnings that reflect what is above). Every Nox GPU traces rays; commercial PC games with good reflections trace them.
-                // SSR stays selectable.
-                preset.RayTracing = true;
-                preset.RTShadows = false;
-                preset.RTReflections = true;
-                // Full resolution: at half, the smooth reflections (roughness < 0.35, RTFullResolutionSmoothRoughness) are traced at full
-                // resolution anyway and the reflections stop at 0.4 -- measured slower (3.18 ms vs 2.90).
-                preset.DiffuseGI = 4;
-                preset.SunShadows = Renderer::SunShadowMode::ShadowMaps;
-                preset.LocalShadows = Renderer::LocalShadowMode::ShadowMaps;
-                preset.ContactShadows = true;
-                preset.AmbientOcclusion = Renderer::SSAOMethod::GTAO;
-                preset.SSR = true; // (the RT reflections above take precedence; SSR when they are turned off)
-                preset.SSGI = true;
-                preset.RayReconstruction = false;
                 preset.AutoExposure = 1;
                 preset.OIT = 2; // AVBOIT
                 break;
@@ -1275,15 +1287,16 @@ namespace Nox
         }
         // DDGI's probes trace in turn: a quarter a frame on the fallback rung, half on the others; two cascades on the fallback rung.
         // Under the screen probes DDGI is only the second bounce: a quarter of its probes a frame is plenty.
-        m_ddgiUpdateStride = (quality == RenderQuality::Low || preset.DiffuseGI == 3) ? 4u : 2u;
-        m_ddgiCascadeCount = quality == RenderQuality::Low ? 2u : 3u;
+        m_ddgiUpdateStride = (quality == RenderQuality::RayTracedLow || preset.DiffuseGI == 3) ? 4u : 2u;
+        m_ddgiCascadeCount = quality == RenderQuality::RayTracedLow ? 2u : 3u;
         NOX_CORE_INFO("Render quality: {}", GetQualityName(quality));
     }
 
     Renderer::RenderQuality Renderer::GetCurrentQuality() const
     {
-        // The most specific first (Ray Traced (All) differs from High only by Ray Reconstruction and Auto Exposure).
-        for (RenderQuality quality : { RenderQuality::RayTracedAll, RenderQuality::RasterAll, RenderQuality::Low, RenderQuality::Medium, RenderQuality::High })
+        // The most specific first (Ray Traced Ultra differs from Ray Traced High only by Ray Reconstruction, Auto Exposure and OIT).
+        for (RenderQuality quality : { RenderQuality::RayTracedUltra, RenderQuality::RasterHigh, RenderQuality::RasterMedium, RenderQuality::RasterLow,
+                                       RenderQuality::RayTracedLow, RenderQuality::RayTracedMedium, RenderQuality::RayTracedHigh })
         {
             const QualityPresetSettings preset = GetQualityPresetSettings(quality);
             const bool upscaleMatches = !isDLSSSupported() || (m_dlssEnabled && m_dlssMode == preset.Upscale);
@@ -1327,30 +1340,44 @@ namespace Nox
             --rung;
         if (pixels > 2560ull * 1440ull * 3 / 2 && gigabytes < 20.0)
             --rung;
-        return rung <= 0 ? RenderQuality::Low : rung == 1 ? RenderQuality::Medium : RenderQuality::High;
+        return rung <= 0 ? RenderQuality::RayTracedLow : rung == 1 ? RenderQuality::RayTracedMedium : RenderQuality::RayTracedHigh;
     }
 
     const char* Renderer::GetQualityName(RenderQuality quality)
     {
         switch (quality)
         {
-        case RenderQuality::Low: return "Low";
-        case RenderQuality::Medium: return "Medium";
-        case RenderQuality::High: return "High";
-        case RenderQuality::RayTracedAll: return "Ray Traced (All)";
-        case RenderQuality::RasterAll: return "Raster (All)";
+        case RenderQuality::RasterLow: return "Raster Low";
+        case RenderQuality::RasterMedium: return "Raster Medium";
+        case RenderQuality::RasterHigh: return "Raster High";
+        case RenderQuality::RayTracedLow: return "Ray Traced Low";
+        case RenderQuality::RayTracedMedium: return "Ray Traced Medium";
+        case RenderQuality::RayTracedHigh: return "Ray Traced High";
+        case RenderQuality::RayTracedUltra: return "Ray Traced Ultra";
         default: return "Custom";
         }
     }
 
     Renderer::RenderQuality Renderer::ParseQualityName(const std::string& name, RenderQuality fallback)
     {
-        for (RenderQuality quality : { RenderQuality::Low, RenderQuality::Medium, RenderQuality::High, RenderQuality::RayTracedAll,
-                                       RenderQuality::RasterAll, RenderQuality::Custom })
+        for (RenderQuality quality : QualityPresets)
         {
             if (name == GetQualityName(quality))
                 return quality;
         }
+        if (name == GetQualityName(RenderQuality::Custom))
+            return RenderQuality::Custom;
+        // The names projects saved before 2026-12-03 (the first three rungs were ray traced).
+        if (name == "Low")
+            return RenderQuality::RayTracedLow;
+        if (name == "Medium")
+            return RenderQuality::RayTracedMedium;
+        if (name == "High")
+            return RenderQuality::RayTracedHigh;
+        if (name == "Ray Traced (All)")
+            return RenderQuality::RayTracedUltra;
+        if (name == "Raster (All)")
+            return RenderQuality::RasterHigh;
         return fallback;
     }
 

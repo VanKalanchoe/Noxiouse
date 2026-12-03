@@ -38,8 +38,7 @@ namespace Nox
             return scenes;
         }
 
-        constexpr Renderer::RenderQuality kQualities[] = { Renderer::RenderQuality::Low, Renderer::RenderQuality::Medium, Renderer::RenderQuality::High,
-                                                           Renderer::RenderQuality::RayTracedAll, Renderer::RenderQuality::RasterAll };
+        constexpr auto kQualities = Renderer::QualityPresets;
     }
 
     const Ref<NoxUI::UIElement>& ProjectSettingsPanel::BuildUI(NoxUI::UIContext* context)
@@ -117,8 +116,10 @@ namespace Nox
                     const ProjectConfig* c = Config();
                     if (!c || c->RenderQuality == "Auto")
                         return 0;
+                    // (by the preset it means: a project saved with an old name -- "Low", "Raster (All)" -- shows its new one)
+                    const Renderer::RenderQuality saved = Renderer::ParseQualityName(c->RenderQuality, Renderer::RenderQuality::Custom);
                     for (size_t i = 0; i < std::size(kQualities); ++i)
-                        if (c->RenderQuality == Renderer::GetQualityName(kQualities[i]))
+                        if (saved == kQualities[i])
                             return static_cast<int>(i) + 1;
                     return static_cast<int>(std::size(kQualities)) + 1;
                 },
@@ -144,10 +145,12 @@ namespace Nox
                         c->RenderQuality = "Custom";
                     Project::SaveActive();
                 },
-                "Each preset sets every feature on or off. Low: RT sun shadows, screen-probe GI (24 px), SSAO, DLSS Performance. Medium: + RT "
-                "reflections, probes 16 px, DLSS Balanced. High: + RTAO, RT glass, DLSS Quality. Ray Traced (All): High with every light "
-                "shadowed, Ray Reconstruction, Auto Exposure, OIT. Raster (All): raster except reflections. The project opens with it; "
-                "changing a setting in Renderer Settings makes it Custom for this session.");
+                "Each preset sets every feature on or off. Raster rungs trace no rays: Raster Low: shadow maps, SSAO, SSR, raster probe "
+                "volume GI, DLSS Performance. Raster Medium: + contact shadows, GTAO, DLSS Balanced. Raster High: + SSGI, Auto Exposure, OIT. "
+                "Ray Traced Low: RT sun shadows, screen-probe GI (24 px), SSAO, DLSS Performance. Ray Traced Medium: + RT reflections, probes "
+                "16 px, DLSS Balanced. Ray Traced High: + RTAO, RT glass, DLSS Quality. Ray Traced Ultra: High with every light shadowed, Ray "
+                "Reconstruction, Auto Exposure, OIT. The project opens with it; changing a setting in Renderer Settings makes it Custom for "
+                "this session.");
             rendering.Text([r]() { return std::string("The renderer's settings now equal: ") + Renderer::GetQualityName(r->GetCurrentQuality()); });
 
             // Step 6: Rendering Style (Physical / Stylized) + async project audit of non-physical materials (Toon / Custom Lit).

@@ -749,3 +749,10 @@ Measured: half resolution was slower (RT reflections 0.67 + upsample 0.10 + the 
 vs 1.81 + 1.09 = 2.90 at full): smooth reflections (roughness < 0.35) are always traced at full resolution and the reflections end at
 0.4, so half resolution only covers 0.35-0.4. Reverted to full resolution. The cached emissive grid saved its ~0.7 ms: Raster (All)
 now 8.44 ms (118 fps) in the editor; without the editor's passes (Stable Entity/Depth 0.41, ImGui 0.16) ~7.9 ms (~127 fps).
+
+**Presets in two families (2026-12-03).** The user found Low / Medium / High misleading (all three ray traced next to Raster (All)).
+Now, as games offer them: Raster Low / Medium / High trace no rays at all (shadow maps, SSAO -> GTAO, contact shadows from Medium,
+SSR, the raster probe volume, SSGI on High) and Ray Traced Low / Medium / High / Ultra are the old Low / Medium / High / Ray Traced
+(All). Raster High is the old Raster (All) without its RT reflections (a raster rung traces nothing; Ray Traced Reflections in
+Renderer Settings brings them back as Custom). `Renderer::QualityPresets` lists them for the menus; ParseQualityName reads the old
+names. Not yet run by the user.

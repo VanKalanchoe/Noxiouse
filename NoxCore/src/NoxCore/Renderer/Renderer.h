@@ -1134,14 +1134,18 @@ namespace Nox
         // jitter instead of blitted, so the grid, gizmo lines, collider wireframes and picking hold still. Costs a depth-only pass.
         void setStableEditorDepth(bool enabled) { m_stableEditorDepth = enabled; }
         bool getStableEditorDepth() const { return m_stableEditorDepth; }
-        // Quality presets (docs/Hybrid_Renderer_Plan_2026-10.md §2): the hybrid renderer's toggles as one set, every rung ray traced (no
-        // shadow maps). Low is the fallback for smaller RT GPUs (RT shadows, the 4 strongest lights' a pixel, at half ray tracing
-        // resolution; screen probes, SSAO, DLSS Performance), High the closest
-        // to the path tracer (RT shadows of every light through ReSTIR DI, RT reflections, RTAO, ReSTIR GI, DLSS Quality). Custom: the
-        // settings were changed one by one.
-        // Low / Medium / High: the ray traced rungs. Ray Traced (All): every RT feature, Ray Reconstruction, Auto Exposure. Raster (All): no
-        // ray tracing, every raster version on -- the two to compare. Custom: whatever the settings are.
-        enum class RenderQuality : uint8_t { Low, Medium, High, RayTracedAll, RasterAll, Custom };
+        // Quality presets (docs/Hybrid_Renderer_Plan_2026-10.md §2), as games offer them: two families of rungs.
+        // Raster Low / Medium / High: no ray tracing at all (shadow maps, SSAO or GTAO, contact shadows, SSR, the raster probe volume, SSGI
+        // on High) -- what a GPU without ray tracing to spare runs. Ray Traced Low / Medium / High / Ultra: the hybrid renderer's rungs
+        // (Low: RT sun shadows, the 4 strongest lights a pixel at half ray tracing resolution, screen probes, SSAO, DLSS Performance; up to
+        // Ultra: every RT feature, Ray Reconstruction, Auto Exposure). Custom: the settings were changed one by one.
+        // (Until 2026-12-03 the rungs were Low / Medium / High / Ray Traced (All) / Raster (All) -- the first three ray traced, which the
+        // user found misleading; ParseQualityName reads those names as Ray Traced Low / Medium / High / Ultra and Raster High.)
+        enum class RenderQuality : uint8_t { RasterLow, RasterMedium, RasterHigh, RayTracedLow, RayTracedMedium, RayTracedHigh, RayTracedUltra, Custom };
+        // Every preset, in the order the menus list them.
+        static constexpr std::array<RenderQuality, 7> QualityPresets = { RenderQuality::RasterLow, RenderQuality::RasterMedium, RenderQuality::RasterHigh,
+                                                                         RenderQuality::RayTracedLow, RenderQuality::RayTracedMedium,
+                                                                         RenderQuality::RayTracedHigh, RenderQuality::RayTracedUltra };
         void ApplyQualityPreset(RenderQuality quality);
         RenderQuality GetCurrentQuality() const; // the preset the settings equal now, or Custom
         RenderQuality GetRecommendedQuality() const; // from this GPU's memory budget, its output resolution and DLSS

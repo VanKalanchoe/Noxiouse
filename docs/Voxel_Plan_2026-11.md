@@ -373,7 +373,12 @@ if the casters were gone) -- voxel casters near the light missing from the map o
 (the clear stays), D3D12's compute fill (its UAV barrier is emitted), transient aliasing across async compute (lifetimes extended to
 the join), push-constant sizes, the indirect argument offsets, light jitter, the filter noise (per pixel). Added a self-check that logs
 per light the GPU's early / near counts beside the CPU's expected ones and the atlas tile's caster coverage, so the next run shows
-whether culling or drawing loses them. Still open. Next: probe captures, extra views, picking / outline, sky visibility.
+whether culling or drawing loses them. The user's run with it: counts steady and equal to the CPU's (early 6674, near 5), the light's
+tile empty (0 of 65536 sampled texels) or full (65418) from frame to frame. Cause: the atlas pass drew the voxel bricks before any
+setDepthWriteEnable -- the command buffer baseline runs once per render graph chunk, a pass recorded earlier in the chunk could leave
+depth writes off, and chunk boundaries move with the passes' smoothed recording times (so it changed with the view); the mesh draws set
+them through drawMeshletBucket, which is why Chunk Meshes were fine. Fixed: the pass sets depth writes first (2026-12-03, not yet
+re-run). The self-check stays until the user's run shows it steady. Next: probe captures, extra views, picking / outline, sky visibility.
 
 The voxel draw (box list + DDA, depth only) in every pass that draws geometry itself: sun shadow cascades (cascade caching invalidated
 by edits inside a cascade's bounds), the local-light shadow atlas, the irradiance volume and reflection probe captures, extra views

@@ -24,6 +24,10 @@
   5. pages opened in Chromium (no script errors, no raw `|` rows), then commit, push, and a test guide naming every program.
 - Branch: develop on `claude/read-future-md-6zyo6c`, push with `git push -u origin claude/read-future-md-6zyo6c`. No pull requests
   unless asked. No model ids in commits, code or docs.
+- **NoxRHI (`NoxCore/vendors/NoxRHI`, github.com/VanKalanchoe/NoxRHI) is the user's own library, and the user has given standing
+  permission to fix it and push to its `main`** (said again 2026-12-03: "its my library so you can push in it"). Attach it with the
+  add_repo tool (push access), commit there, push, then point the Noxiouse submodule at the new commit in the same change. Do not
+  call a bug "outside this session" because it is in NoxRHI. (NoxUI, NoxTasks, NoxNet, NoxMCP, NoxAudio are the user's libraries too.)
 
 ## The user's local test assets (on their machine, NOT in git -- never assume they are missing)
 `.gitignore` excludes `Facerun/Assets/Models` and `*.nanim`, and some test scenes are not committed, so a fresh clone (this cloud
@@ -71,5 +75,9 @@ with them; reference them by handle or path, and say that the files live only on
   deferred lighting (G-buffer model bits 0xC0) and the forward variant (`forwardLitPipeline()`); push-constant vec4s sit on 16 bytes. Post effects + outlines live in `PostProcessSettings`; a scene's
   `PostProcessVolumeComponent` (saved, ships) replaces the editor's Renderer Settings copy (not saved); outlines: `SceneOutline.slang`. `MaterialData::ShadingModel` (Default Lit / Unlit / Toon) replaced `Unlit`; toon pixels use G-buffer flag 0x40 and carry
   their settings in the lobe target; lighting in `ToonShading.slang`. Material Editor labels use Unreal's names (labels only).
+- Quality presets (`Renderer::RenderQuality`, Project Settings > Rendering > Render Quality): Raster Low / Medium / High (no ray
+  tracing) and Ray Traced Low / Medium / High / Ultra; old names ("Low", "Raster (All)", ...) still parse.
+- Render graph dynamic state: `applyCommandBufferBaseline` runs once per command buffer (render graph chunk), not per pass -- every
+  draw must set the depth / blend / cull state it relies on (the voxel shadow flicker of 2026-12 was a draw relying on depth writes).
 - Networking plan: `docs/Networking_Plan_2026-11.md` (NET0-NET5 built; NET6 part 1 built: editor multiplayer Play, NetSession, Package Server; Steam backend and NoxServer target open). Offline network tests: `Tests/NetTest.cpp`
   (NoxNetTest; `--offline` skips the socket tests).

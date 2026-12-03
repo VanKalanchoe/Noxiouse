@@ -117,19 +117,20 @@ Noxiouse supports multiple combinable real-time ray-tracing and global illuminat
 Ray tracing stays required, but every ray-traced effect now has a **raster version** next to it, built to be measured against
 it in the same scene. Each one is selectable on its own in **Settings**, and the quality presets switch them together.
 
-### Quality presets (Settings > Quality Preset, saved in the `.nproj`)
+### Quality presets (Window > Project Settings > Rendering > Render Quality, saved in the `.nproj`)
 
 | Preset | What it turns on |
 | :--- | :--- |
-| **Low** | RT sun shadows, screen-probe GI (24 px probes), SSAO, DLSS Performance |
-| **Medium** | + RT reflections, screen-probe GI (16 px), DLSS Balanced |
-| **High** | + RTAO, RT glass, DLSS Quality |
-| **Ray Traced (All)** | High with every light shadowed, DLSS Ray Reconstruction, Auto Exposure, OIT |
-| **Raster (All)** | Raster everything except reflections: shadow maps + contact shadows, GTAO, raster probe volume GI + SSGI, RT reflections (NRD REBLUR), DLSS Quality, Auto Exposure, OIT |
+| **Raster Low** | No ray tracing: shadow maps (sun cascades, local light atlas), SSAO, SSR, raster probe volume GI, DLSS Performance |
+| **Raster Medium** | + contact shadows, GTAO, DLSS Balanced |
+| **Raster High** | + SSGI, Auto Exposure, OIT (AVBOIT), DLSS Quality |
+| **Ray Traced Low** | RT sun shadows (the 4 strongest lights a pixel, half RT resolution), screen-probe GI (24 px probes), SSAO, DLSS Performance |
+| **Ray Traced Medium** | + RT reflections, screen-probe GI (16 px), DLSS Balanced |
+| **Ray Traced High** | + RTAO, RT glass, DLSS Quality |
+| **Ray Traced Ultra** | High with every light shadowed, DLSS Ray Reconstruction, Auto Exposure, OIT |
 | **Custom** | Keeps the settings as they are (no preset at start) |
 
-Raster (All) uses ray-traced reflections rather than SSR: screen-space reflections change with what is on screen (they move
-and vanish at the screen edges), which no amount of filtering fixes.
+Two families, as games offer them: the **Raster** rungs trace no rays at all, the **Ray Traced** rungs are the hybrid renderer's. Until 2026-12-03 the presets were Low / Medium / High (all three ray traced) / Ray Traced (All) / Raster (All); a project saved with those names opens with Ray Traced Low / Medium / High / Ultra and Raster High. Raster High is the old Raster (All) without its ray-traced reflections: it uses SSR, which reflects only what is on screen (reflections move and vanish at the screen edges); turning **Ray Traced Reflections** on in Renderer Settings brings them back (the preset then shows Custom).
 
 ### The raster features
 

@@ -59,8 +59,7 @@ namespace Nox
         std::vector<std::string> QualityChoices()
         {
             std::vector<std::string> choices{ "Auto" };
-            for (Renderer::RenderQuality quality : { Renderer::RenderQuality::Low, Renderer::RenderQuality::Medium, Renderer::RenderQuality::High,
-                                                     Renderer::RenderQuality::RayTracedAll, Renderer::RenderQuality::RasterAll })
+            for (Renderer::RenderQuality quality : Renderer::QualityPresets)
                 choices.push_back(Renderer::GetQualityName(quality));
             return choices;
         }
