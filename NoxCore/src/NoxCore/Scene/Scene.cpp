@@ -2233,6 +2233,36 @@ namespace Nox
         m_Physics3DScene->SetVoxelColliders(Entity(m_VoxelCollisionOwner, this), chunks);
     }
 
+    Voxel::VoxelSceneWorld* Scene::EditableVoxelWorld()
+    {
+        if (!m_VoxelWorld || !m_VoxelWorld->IsReady() || m_VoxelWorldEntity < 0 || m_VoxelWorldBuilding)
+            return nullptr;
+        MakeVoxelWorldEditable(false);
+        return m_VoxelWorld.get();
+    }
+
+    void Scene::OnVoxelWorldEdited(const std::vector<glm::ivec3>& changedChunks, const std::vector<glm::ivec3>& loadedChunks, const glm::ivec3& lo,
+                                   const glm::ivec3& hi)
+    {
+        if (m_renderer && m_renderer->GetVoxelVisibility() == Renderer::VoxelVisibility::ChunkMeshes && !m_VoxelChunkMeshEditWarned)
+        {
+            NOX_CORE_WARN("Voxel World: edits are not shown with Voxel Primary Visibility = Chunk Meshes yet (the chunk meshes are not "
+                          "rebuilt after edits; the collision is); switch to Brick Boxes or Compute Rays in Renderer Settings.");
+            m_VoxelChunkMeshEditWarned = true;
+        }
+        if (!m_VoxelCollision || !m_VoxelCollision->IsReady() || !m_VoxelWorld)
+            return;
+        const std::vector<Voxel::VoxelCollision::Chunk> rebuilt = m_VoxelCollision->Update(*m_VoxelWorld->World(), lo, hi, changedChunks, loadedChunks);
+        if (m_Physics3DScene && m_VoxelCollisionInPhysics == m_VoxelCollision && m_VoxelCollisionOwner != entt::null && !rebuilt.empty())
+        {
+            std::vector<IPhysics3DScene::VoxelChunkCollider> chunks;
+            chunks.reserve(rebuilt.size());
+            for (const Voxel::VoxelCollision::Chunk& chunk : rebuilt)
+                chunks.push_back({ chunk.Coord, chunk.Origin, chunk.Positions, chunk.Indices, chunk.Materials });
+            m_Physics3DScene->SetVoxelColliders(Entity(m_VoxelCollisionOwner, this), chunks);
+        }
+    }
+
     Scene::VoxelEditSummary Scene::ApplyVoxelBrush(const Voxel::VoxelBrush& brush)
     {
         VoxelEditSummary summary;
@@ -2254,21 +2284,7 @@ namespace Nox
         summary.ChangedVoxels = edit.Brush.ChangedVoxels;
         summary.Removed = edit.Brush.Removed;
         if (edit.Brush.ChangedVoxels > 0 || !edit.Brush.LoadedChunks.empty())
-        {
-            if (m_VoxelCollision && m_VoxelCollision->IsReady())
-            {
-                const std::vector<Voxel::VoxelCollision::Chunk> rebuilt = m_VoxelCollision->Update(
-                    *m_VoxelWorld->World(), brush.MinVoxel(), brush.MaxVoxel(), edit.Brush.ChangedChunks, edit.Brush.LoadedChunks);
-                if (m_Physics3DScene && m_VoxelCollisionInPhysics == m_VoxelCollision && m_VoxelCollisionOwner != entt::null && !rebuilt.empty())
-                {
-                    std::vector<IPhysics3DScene::VoxelChunkCollider> chunks;
-                    chunks.reserve(rebuilt.size());
-                    for (const Voxel::VoxelCollision::Chunk& chunk : rebuilt)
-                        chunks.push_back({ chunk.Coord, chunk.Origin, chunk.Positions, chunk.Indices, chunk.Materials });
-                    m_Physics3DScene->SetVoxelColliders(Entity(m_VoxelCollisionOwner, this), chunks);
-                }
-            }
-        }
+            OnVoxelWorldEdited(edit.Brush.ChangedChunks, edit.Brush.LoadedChunks, brush.MinVoxel(), brush.MaxVoxel());
         summary.Milliseconds = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
         return summary;
     }
@@ -2367,8 +2383,7 @@ namespace Nox
             message = "the brush changed nothing there";
             return false;
         }
-        if (m_VoxelCollision && m_VoxelCollision->IsReady())
-            m_VoxelCollision->Update(*m_VoxelWorld->World(), brush.MinVoxel(), brush.MaxVoxel(), edit.Brush.ChangedChunks, edit.Brush.LoadedChunks);
+        OnVoxelWorldEdited(edit.Brush.ChangedChunks, edit.Brush.LoadedChunks, brush.MinVoxel(), brush.MaxVoxel());
         VoxelWorldComponent& component = owner.GetComponent<VoxelWorldComponent>();
         std::shared_ptr<const Voxel::VoxelEdits> edits = component.Edits;
         if (!edits)

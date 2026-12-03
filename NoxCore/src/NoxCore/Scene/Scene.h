@@ -158,6 +158,12 @@ namespace Nox
             double Milliseconds = 0.0;                          // the edit, the collision rebuild and the physics bodies
         };
         VoxelEditSummary ApplyVoxelBrush(const Voxel::VoxelBrush& brush);
+        // Multiplayer's voxel sync (VX5 part 3, Voxel/VoxelNetSync): the ready world this scene edits (its own copy, made on the first
+        // call; null while none is built), and what follows a change made to it directly -- the collision of the chunks it touched
+        // (`lo` / `hi`: the voxel box) and their physics bodies.
+        Voxel::VoxelSceneWorld* EditableVoxelWorld();
+        void OnVoxelWorldEdited(const std::vector<glm::ivec3>& changedChunks, const std::vector<glm::ivec3>& loadedChunks, const glm::ivec3& lo,
+                                const glm::ivec3& hi);
         // The editor's Voxel Brush tool (VX5 part 2; Edit mode only): the brush where the ray from the viewport camera meets the world --
         // Dig and Paint at the hit, Build half its size out along the face -- applied to the edited scene's world in place and saved in
         // the Voxel World component's edits (an undo step: the scene's text changed). `operation` 0 dig, 1 build, 2 paint; `shape` 0

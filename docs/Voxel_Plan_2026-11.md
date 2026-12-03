@@ -10,7 +10,8 @@ greedy meshing**, the block preset's candidate (§5 Built VX2 part 2). **VX3 bui
 (shadows, probes, picking, views, dark caves). **VX4 built and user-tested (2026-12-03: falling boxes in Simulate, the UAL1
 character walking on the terrain): collision and footsteps** (VX4 status after the VX3 notes). **VX5 part 1 built (2026-12-03, user-tested the same
 day): digging and building from scripts in Play; part 2 built (2026-12-03, tested offline, not yet run in the editor): the editor's
-Voxel Brush and edit logs saved with the scene** (VX5 status after the VX4 status). Backlog item **VX** (`Backlog_2026.md`).
+Voxel Brush and edit logs saved with the scene; part 3 built (2026-12-03, tested offline): edits in multiplayer** (VX5 status after the
+VX4 status). Backlog item **VX** (`Backlog_2026.md`).
 
 Goal: tiny voxels (10 cm by default) in Noxiouse, two ways at once:
 
@@ -426,8 +427,16 @@ versioned header and an XXH3 checksum; base64 under the scene key `VoxelWorldEdi
 (`VoxelBrushTool`, the Voxel World card's section, command V, `Scene::ApplyEditorVoxelBrush`: copy on the first edit, applied in place,
 `SetAppliedEdits` so the description matches without a rebuild; one undo step per click); a cache of the last two worlds for undo /
 redo / reopening. Saved per scene, not per cell: cells come with streaming (VX6). Limit: undo past the first edit after opening builds
-the world again (seconds). Open (part 3+): brush operations over the network validated by the server with brick hashes, debris VFX in
-the removed voxels' colours, Chunk Meshes rebuilt after edits (edits refused there now), the secret layer's reveals (§3b).
+the world again (seconds). **Part 3:** `Voxel/VoxelNetSync.*` -- brush operations over the network: a client predicts its brush and
+sends it; the server checks it (reach from the client's own entities, size, rate per client: the Voxel World's Max Edit fields),
+applies and numbers it, sends it to every client with the hashes of the chunks it can reach; clients compare the chunks no pending
+brush reaches and ask for those that differ; a refused brush is answered with the server's chunks (the client re-applies its other
+pending brushes on them); a joining client gets the edited chunks and every chunk's hash (generation differences on other compilers /
+CPUs are repaired the same way). Chunk hashes, not brick hashes: a chunk is the unit sent, and one hash per chunk keeps the messages
+small (`VoxelChunk::BrickHash` stays for finer repairs). The edited chunks replace the plan's edit logs for late joiners (exact, and
+2-20 KB a chunk); NetReplication carries the messages (engine types 64-69 on NoxNet's reliable lane, NoxNet unchanged). Open (part 4+):
+debris VFX in the removed voxels' colours, Chunk Meshes rebuilt after edits (edits refused there now), a server-side script hook for
+game rules (tools, costs), the secret layer's reveals (§3b).
 
 The voxel draw (box list + DDA, depth only) in every pass that draws geometry itself: sun shadow cascades (cascade caching invalidated
 by edits inside a cascade's bounds), the local-light shadow atlas, the irradiance volume and reflection probe captures, extra views
