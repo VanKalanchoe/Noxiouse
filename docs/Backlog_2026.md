@@ -418,6 +418,10 @@ Built items many of which the user has not tested yet (marked "untested"); the p
   reset after the voxel draw; the local light shadows' six point-light views had the same bug); drawMeshletBucket now binds before it
   pushes. NoxRHI 9e8a697: the report's markers name passes and shaders (driver automatic checkpoints off). User-tested 2026-12-03:
   Vulkan works; VX4 user-tested the same day (falling boxes in Simulate, the character walking on the voxels).
+- 2026-12-03: **VX5 part 1, digging and building from scripts** (VoxelBrush, VoxelSceneWorld::CloneForEditing / Apply with spare GPU
+  capacity and a triple-buffered table upload, sky light on a worker thread, VoxelCollision::Update incremental and exact,
+  Scene::ApplyVoxelBrush, C# Nox.VoxelWorld, script API 24, VoxelDigTest.cs); NoxToolsTest "voxel brushes", "voxel world editing",
+  "voxel collision after edits". Not yet run in the editor (C# not compiled offline: no .NET SDK in the build container).
 
 - 2026-11-26 (user-tested 2026-11-27): **VX0 MagicaVoxel `.vox` models** (`Voxel_Plan_2026-11.md` §4): the Content Browser imports
   `.vox` with the **Import Voxel Model** window (Voxel Size, Pivot, Merge Faces, Combine Models) into static meshes with exact palette

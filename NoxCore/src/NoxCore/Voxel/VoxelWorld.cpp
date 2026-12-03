@@ -139,6 +139,17 @@ namespace Nox::Voxel
         return bytes;
     }
 
+    std::unique_ptr<VoxelWorld> VoxelWorld::Clone() const
+    {
+        auto copy = std::make_unique<VoxelWorld>(m_Settings, m_Generator);
+        copy->m_Chunks.reserve(m_Chunks.size());
+        for (const auto& [key, chunk] : m_Chunks)
+            copy->m_Chunks.emplace(key, std::make_unique<VoxelChunk>(*chunk));
+        for (const auto& [key, column] : m_Columns)
+            copy->m_Columns.emplace(key, std::make_unique<ColumnHeights>(*column));
+        return copy;
+    }
+
     void VoxelWorld::ForEachChunk(const std::function<void(const glm::ivec3&, const VoxelChunk&)>& visit) const
     {
         for (const auto& [key, chunk] : m_Chunks)

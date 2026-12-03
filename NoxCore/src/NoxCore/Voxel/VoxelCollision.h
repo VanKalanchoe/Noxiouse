@@ -3,11 +3,17 @@
 // same watertight triangles as the chunk meshes (corners of neighbouring rectangles inserted on every edge: no T-junction gaps for a
 // character's foot or a ray), welded, each triangle with its voxel material (a hit's surface: footsteps). Built on worker threads once
 // the world is ready; Scene hands the chunks to the physics scene as static bodies (IPhysics3DScene::SetVoxelChunkCollider) while Play or
-// Simulate runs. Edits (VX5) will rebuild the chunks they touch.
+// Simulate runs. Edits (VX5): Update rebuilds only what an edit changed -- the parts within a voxel of it meshed again, and the chunks
+// whose triangles that changes (its own, and a neighbour when a rectangle corner on their shared boundary came or went: the neighbour's
+// edges split there too) -- from the rectangles and corner set kept from the build, so the result is the same as a full build.
 
+#include "VoxelChunkMesher.h"
 #include "VoxelTypes.h"
 
+#include <ankerl/unordered_dense.h>
 #include <glm/glm.hpp>
+
+#include <array>
 
 #include <atomic>
 #include <memory>
@@ -48,9 +54,33 @@ namespace Nox::Voxel
         static std::vector<Chunk> Build(const VoxelSceneWorld& world, const std::atomic<bool>* cancel = nullptr);
         static std::vector<Chunk> Build(const VoxelWorld& voxels, float voxelSizeWorldUnits, const std::atomic<bool>* cancel = nullptr);
 
+        // ---- Edits (VX5; the world's thread, once ready) ----
+        // A ready copy for another world with the same voxels (VoxelSceneWorld::CloneForEditing): the same chunks and meshing state.
+        std::shared_ptr<VoxelCollision> CloneFor(std::shared_ptr<const VoxelSceneWorld> world) const;
+        // After an edit of `voxels` (the world this collision was built from, edited): the voxels in [editMin, editMax] changed, in
+        // `changedChunks`, and `loadedChunks` are new. Returns the chunks whose triangles changed, new (an empty one: none left) --
+        // what goes to the physics scene (IPhysics3DScene::SetVoxelColliders); Chunks() holds them too.
+        std::vector<Chunk> Update(const VoxelWorld& voxels, const glm::ivec3& editMin, const glm::ivec3& editMax,
+                                  const std::vector<glm::ivec3>& changedChunks, const std::vector<glm::ivec3>& loadedChunks);
+
+        struct MeshState
+        {
+            float VoxelSize = 1.0f;
+            ankerl::unordered_dense::map<uint64_t, std::array<std::vector<VoxelQuad>, 8>> Quads; // per chunk key, per part
+            VoxelCornerSet Corners;
+        };
+        static std::vector<Chunk> Build(const VoxelWorld& voxels, float voxelSizeWorldUnits, const std::atomic<bool>* cancel, MeshState* state);
+
     private:
+        struct CloneTag {};
+    public:
+        VoxelCollision(CloneTag, const VoxelCollision& source, std::shared_ptr<const VoxelSceneWorld> world); // (CloneFor's)
+    private:
+        void IndexChunks();
         std::shared_ptr<const VoxelSceneWorld> m_World;
         std::vector<Chunk> m_Chunks;
+        ankerl::unordered_dense::map<uint64_t, uint32_t> m_ChunkIndex; // chunk key -> index in m_Chunks
+        std::unique_ptr<MeshState> m_State;
         uint64_t m_Triangles = 0;
         double m_BuildMs = 0.0;
         std::atomic<bool> m_Ready{ false };

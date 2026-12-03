@@ -209,8 +209,38 @@ namespace Nox::Voxel
             glm::vec3 corners[4];
             QuadCorners(quad, corners);
             for (const glm::vec3& corner : corners)
-                m_Points.insert(origin + glm::ivec3(corner));
+                ++m_Points[origin + glm::ivec3(corner)];
         }
+    }
+
+    void VoxelCornerSet::Remove(const glm::ivec3& chunk, const glm::ivec3& part, const std::vector<VoxelQuad>& quads)
+    {
+        const glm::ivec3 origin = PartOrigin(chunk, part);
+        for (const VoxelQuad& quad : quads)
+        {
+            glm::vec3 corners[4];
+            QuadCorners(quad, corners);
+            for (const glm::vec3& corner : corners)
+            {
+                const auto found = m_Points.find(origin + glm::ivec3(corner));
+                if (found != m_Points.end() && --found->second == 0)
+                    m_Points.erase(found);
+            }
+        }
+    }
+
+    void VoxelCornerSet::Corners(const glm::ivec3& chunk, const glm::ivec3& part, const std::vector<VoxelQuad>& quads, std::vector<glm::ivec3>& out)
+    {
+        const glm::ivec3 origin = PartOrigin(chunk, part);
+        for (const VoxelQuad& quad : quads)
+        {
+            glm::vec3 corners[4];
+            QuadCorners(quad, corners);
+            for (const glm::vec3& corner : corners)
+                out.push_back(origin + glm::ivec3(corner));
+        }
+        std::sort(out.begin(), out.end(), [](const glm::ivec3& a, const glm::ivec3& b) { return std::tie(a.x, a.y, a.z) < std::tie(b.x, b.y, b.z); });
+        out.erase(std::unique(out.begin(), out.end()), out.end());
     }
 
     void TriangulateQuad(const VoxelQuad& quad, const glm::ivec3& partOriginVoxel, const VoxelCornerSet* corners, std::vector<glm::vec3>& points,

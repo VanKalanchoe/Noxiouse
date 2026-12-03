@@ -2,13 +2,23 @@
 // A scene's voxel world (docs/Voxel_Plan_2026-11.md §5, VX2): what a Voxel World component describes -- generated terrain in a region
 // around the world origin, a MagicaVoxel model stamped into it -- built on a worker thread (generation, stamping, packing for the GPU),
 // then handed to the renderer whole. One build per description: a changed description starts a new build, the old world stays drawn
-// until the new one is ready. Streaming by distance replaces the fixed region in VX6, edits arrive in VX5.
+// until the new one is ready. Streaming by distance replaces the fixed region in VX6.
+//
+// Editing (VX5): a Play session edits its own copy (CloneForEditing: the editor's world stays as it was when Play stops); Apply runs a
+// brush, repacks the chunks it changed and appends their bricks and palettes to the GPU buffers' spare room (PackedWorld capacities --
+// what is already on the GPU is never overwritten, so a frame in flight reads valid data), rebuilds the small tables (brick table,
+// chunk records, surface list, sky light) and counts a revision; out of room, or reaching outside the chunk grid, it repacks everything
+// (a new generation: new GPU buffers).
 
+#include "VoxelBrush.h"
 #include "VoxelGpuData.h"
 #include "VoxelMaterialTable.h"
 
+#include <ankerl/unordered_dense.h>
+
 #include <atomic>
 #include <filesystem>
+#include <future>
 #include <memory>
 #include <string>
 #include <thread>
@@ -49,8 +59,41 @@ namespace Nox::Voxel
         double BuildMilliseconds() const { return m_BuildMs; }
         uint64_t StampedVoxels() const { return m_StampedVoxels; }
 
+        // ---- Editing (VX5; on one thread -- the scene's -- while nothing else reads this world) ----
+        // A ready copy with the same contents and GPU layout: the renderer keeps the buffers it uploaded for GpuSource().
+        std::shared_ptr<VoxelSceneWorld> CloneForEditing() const;
+        // The world whose GPU buffers hold this one's contents as uploaded (itself, or the world it was cloned from).
+        const VoxelSceneWorld* GpuSource() const { return m_GpuSource ? m_GpuSource : this; }
+        struct EditResult
+        {
+            BrushResult Brush;
+            std::vector<glm::ivec3> RepackedChunks; // the chunks whose voxels or surface changed (their collision is rebuilt)
+            bool Repacked = false;                  // everything repacked (a new generation)
+            double Milliseconds = 0.0;
+        };
+        // Applies a brush inside the region's columns (digging below the loaded chunks loads them: generated rock).
+        EditResult Apply(const VoxelBrush& brush);
+        // Repacks (new GPU buffers): 0 for a world never repacked.
+        uint64_t Generation() const { return m_Generation; }
+        // Edits since the world was built (the small tables change with each).
+        uint64_t EditRevision() const { return m_EditRevision; }
+        // Whether chunk slots [0, n) still hold a prefix of every buffer (PackedWorld::PoolEnd ...: the renderer's few-chunks-a-frame
+        // upload). False once an edit appended a chunk's data at the end.
+        bool PrefixLayoutValid() const { return m_EditsSinceRepack == 0; }
+        // Each frame (the scene's thread): takes the sky light a worker computed after the last edits (true: it changed -- the revision
+        // counted), and starts the next computation when edits came since. FinishSkyLight waits for it (tests, saving).
+        bool UpdateSkyLight();
+        void FinishSkyLight();
+
+    private:
+        struct CloneTag {};
+    public:
+        VoxelSceneWorld(CloneTag, const VoxelSceneWorld& source); // (CloneForEditing's)
     private:
         void Build();
+        void IndexSlots();
+        void Repack();
+        void RebuildSurfaceList();
 
         VoxelSceneWorldDesc m_Desc;
         std::unique_ptr<VoxelWorld> m_World;
@@ -60,6 +103,20 @@ namespace Nox::Voxel
         std::string m_Warning;
         double m_BuildMs = 0.0;
         uint64_t m_StampedVoxels = 0;
+        // Editing.
+        const VoxelSceneWorld* m_GpuSource = nullptr;
+        uint64_t m_Generation = 0;
+        uint64_t m_EditRevision = 0;
+        uint64_t m_EditsSinceRepack = 0;
+        ankerl::unordered_dense::map<uint64_t, uint32_t> m_SlotOf;  // chunk key -> slot
+        std::vector<std::vector<uint16_t>> m_SurfaceOf;              // per slot its surface bricks
+        struct SkyJobResult
+        {
+            uint64_t Generation = 0;
+            std::vector<uint32_t> SkyLight;
+        };
+        std::future<SkyJobResult> m_SkyJob;
+        bool m_SkyLightStale = false;
         std::atomic<bool> m_Ready{ false };
         std::thread m_Thread;
     };
