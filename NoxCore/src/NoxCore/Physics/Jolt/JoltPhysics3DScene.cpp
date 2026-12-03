@@ -1013,8 +1013,9 @@ namespace Nox {
         }
         if (added.size() > 8)
             m_PhysicsSystem->OptimizeBroadPhase();
-        SPDLOG_INFO("Voxel World collision: {} chunk bodies added in {:.0f} ms", added.size(),
-                    std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count());
+        if (chunks.size() > 8) // (the whole world at Play start; an edit's few chunks are not logged)
+            SPDLOG_INFO("Voxel World collision: {} chunk bodies added in {:.0f} ms", added.size(),
+                        std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count());
     }
 
     void JoltPhysics3DScene::RemoveVoxelColliders(Entity owner)

@@ -125,10 +125,13 @@ namespace Nox
         }
         {
             std::scoped_lock lock(m_deferredReleasesMutex);
-            for (nri::Buffer* buffer : { &m_voxels.Chunks, &m_voxels.BrickTable, &m_voxels.Pool, &m_voxels.Palettes, &m_voxels.Materials,
-                                         &m_voxels.Grid, &m_voxels.SurfaceList, &m_voxels.SkyLight })
+            for (nri::Buffer* buffer : { &m_voxels.Pool, &m_voxels.Palettes, &m_voxels.Materials })
                 if (*buffer)
                     m_deferredReleases.push_back({ MAX_FRAMES_IN_FLIGHT, std::move(*buffer) });
+            for (std::array<nri::Buffer, 3>* tables : { &m_voxels.Chunks, &m_voxels.BrickTable, &m_voxels.Grid, &m_voxels.SurfaceList, &m_voxels.SkyLight })
+                for (nri::Buffer& buffer : *tables)
+                    if (buffer)
+                        m_deferredReleases.push_back({ MAX_FRAMES_IN_FLIGHT, std::move(buffer) });
         }
         m_voxels = VoxelGpuState{};
         m_voxelCounts = {};
@@ -174,30 +177,86 @@ namespace Nox
             m_uploads.Commit(staging, true); // the next frame reads them (it waits for the copies)
         };
 
-        // A new world: buffers of its size (static until VX5 edits it), the materials and the chunk grid at once, the chunks below.
-        if (m_voxels.World != submission.World)
+        // The Play copy of the world this one was cloned from, with nothing changed yet: the same contents -- the buffers stay (VX5).
+        if (m_voxels.World && submission.World != m_voxels.World && submission.World->GpuSource() == m_voxels.World->GpuSource() &&
+            submission.World->Generation() == m_voxels.Generation && submission.World->EditRevision() == m_voxels.EditRevision)
+            m_voxels.World = submission.World;
+
+        auto make = [this](uint64_t bytes, const char* name)
+        {
+            m_voxels.Bytes += std::max<uint64_t>(bytes, 16);
+            // (written on the transfer queue while graphics reads the parts already there)
+            nri::Buffer buffer = m_device.createBuffer(nri::BufferDesc{ .size = std::max<uint64_t>(bytes, 16), .usage = NRI_BUFFER_USAGE_STORAGE, .sharedAcrossQueues = true });
+            buffer.setDebugName(name); // (validation messages and the GPU crash report name it; free without diagnostics)
+            return buffer;
+        };
+        const uint32_t chunkCapacity = std::max<uint32_t>(packed.ChunkCapacity, chunkCount);
+        // Copy `table` of the tables (sized for the world's chunk capacity), made when first needed.
+        auto ensureTables = [&](uint32_t table)
+        {
+            static constexpr const char* kNames[3][5] = { { "Voxel Chunks", "Voxel Brick Table", "Voxel Chunk Grid", "Voxel Surface List", "Voxel Sky Light" },
+                                                         { "Voxel Chunks (2)", "Voxel Brick Table (2)", "Voxel Chunk Grid (2)", "Voxel Surface List (2)", "Voxel Sky Light (2)" },
+                                                         { "Voxel Chunks (3)", "Voxel Brick Table (3)", "Voxel Chunk Grid (3)", "Voxel Surface List (3)", "Voxel Sky Light (3)" } };
+            if (!m_voxels.Chunks[table])
+            {
+                m_voxels.Chunks[table] = make(sizeof(Gpu::ChunkRecord) * uint64_t(chunkCapacity), kNames[table][0]);
+                m_voxels.BrickTable[table] = make(sizeof(uint32_t) * uint64_t(chunkCapacity) * Gpu::BricksPerChunk, kNames[table][1]);
+                m_voxels.Grid[table] = make(sizeof(uint32_t) * uint64_t(packed.Grid.size()), kNames[table][2]);
+                m_voxels.SurfaceList[table] = make(sizeof(uint32_t) * uint64_t(chunkCapacity) * Gpu::BricksPerChunk, kNames[table][3]);
+                m_voxels.SkyLight[table] = make(sizeof(uint32_t) * uint64_t(chunkCapacity) * Gpu::SkyLightWordsPerChunk, kNames[table][4]);
+            }
+        };
+        // Every table of the world whole into copy `table` (an edit's upload, or a world that was edited before it was uploaded).
+        auto uploadTables = [&](uint32_t table)
+        {
+            ensureTables(table);
+            upload(m_voxels.Chunks[table], packed.Chunks.data(), sizeof(Gpu::ChunkRecord) * packed.Chunks.size(), 0);
+            upload(m_voxels.BrickTable[table], packed.BrickTable.data(), sizeof(uint32_t) * packed.BrickTable.size(), 0);
+            upload(m_voxels.Grid[table], packed.Grid.data(), sizeof(uint32_t) * packed.Grid.size(), 0);
+            upload(m_voxels.SurfaceList[table], packed.SurfaceList.data(), sizeof(uint32_t) * packed.SurfaceList.size(), 0);
+            upload(m_voxels.SkyLight[table], packed.SkyLight.data(), sizeof(uint32_t) * packed.SkyLight.size(), 0);
+            m_voxels.CopyChunks[table] = chunkCount;
+            m_voxels.CopySurface[table] = static_cast<uint32_t>(packed.SurfaceList.size());
+        };
+        // The pool and palettes' words not on the GPU yet (an edit appends at their end).
+        auto uploadAppended = [&]()
+        {
+            const uint32_t pool = static_cast<uint32_t>(packed.Pool.size()), palettes = static_cast<uint32_t>(packed.Palettes.size());
+            if (pool > m_voxels.PoolUploaded)
+                upload(m_voxels.Pool, packed.Pool.data() + m_voxels.PoolUploaded, sizeof(uint32_t) * uint64_t(pool - m_voxels.PoolUploaded),
+                       sizeof(uint32_t) * uint64_t(m_voxels.PoolUploaded));
+            if (palettes > m_voxels.PaletteUploaded)
+                upload(m_voxels.Palettes, packed.Palettes.data() + m_voxels.PaletteUploaded, sizeof(uint32_t) * uint64_t(palettes - m_voxels.PaletteUploaded),
+                       sizeof(uint32_t) * uint64_t(m_voxels.PaletteUploaded));
+            m_voxels.PoolUploaded = pool;
+            m_voxels.PaletteUploaded = palettes;
+        };
+
+        // A new world, or the world repacked: buffers of its capacity (room for edits), the materials and the chunk grid at once, the
+        // chunks below a few a frame -- or, for a world already edited or repacked (its slots no longer a prefix of every buffer, or a
+        // world on screen), everything now.
+        if (m_voxels.World != submission.World || m_voxels.Generation != submission.World->Generation())
         {
             releaseVoxelWorld();
             m_voxels.World = submission.World;
-            auto make = [this](uint64_t bytes, const char* name)
-            {
-                m_voxels.Bytes += std::max<uint64_t>(bytes, 16);
-                // (written on the transfer queue while graphics reads the parts already there)
-                nri::Buffer buffer = m_device.createBuffer(nri::BufferDesc{ .size = std::max<uint64_t>(bytes, 16), .usage = NRI_BUFFER_USAGE_STORAGE, .sharedAcrossQueues = true });
-                buffer.setDebugName(name); // (validation messages and the GPU crash report name it; free without diagnostics)
-                return buffer;
-            };
+            m_voxels.Generation = submission.World->Generation();
+            m_voxels.EditRevision = submission.World->EditRevision();
             const std::vector<Gpu::Material>& materials = submission.World->Materials();
-            m_voxels.Chunks = make(sizeof(Gpu::ChunkRecord) * uint64_t(chunkCount), "Voxel Chunks");
-            m_voxels.BrickTable = make(sizeof(uint32_t) * uint64_t(packed.BrickTable.size()), "Voxel Brick Table");
-            m_voxels.Pool = make(sizeof(uint32_t) * uint64_t(packed.Pool.size()), "Voxel Brick Pool");
-            m_voxels.Palettes = make(sizeof(uint32_t) * uint64_t(packed.Palettes.size()), "Voxel Palettes");
+            m_voxels.Pool = make(sizeof(uint32_t) * uint64_t(std::max<size_t>(packed.PoolCapacity, packed.Pool.size())), "Voxel Brick Pool");
+            m_voxels.Palettes = make(sizeof(uint32_t) * uint64_t(std::max<size_t>(packed.PaletteCapacity, packed.Palettes.size())), "Voxel Palettes");
             m_voxels.Materials = make(sizeof(Gpu::Material) * uint64_t(materials.size()), "Voxel Materials");
-            m_voxels.Grid = make(sizeof(uint32_t) * uint64_t(packed.Grid.size()), "Voxel Chunk Grid");
-            m_voxels.SurfaceList = make(sizeof(uint32_t) * uint64_t(packed.SurfaceList.size()), "Voxel Surface List");
-            m_voxels.SkyLight = make(sizeof(uint32_t) * uint64_t(packed.SkyLight.size()), "Voxel Sky Light");
             upload(m_voxels.Materials, materials.data(), sizeof(Gpu::Material) * materials.size(), 0);
-            upload(m_voxels.Grid, packed.Grid.data(), sizeof(uint32_t) * packed.Grid.size(), 0);
+            // (A repacked world -- an edit ran out of room -- is shown already: everything now, no chunks missing for a few frames.)
+            if (!submission.World->PrefixLayoutValid() || submission.World->Generation() > 0)
+            {
+                uploadTables(0);
+                uploadAppended();
+                m_voxels.ResidentChunks = chunkCount;
+                return; // (drawn from the next frame on, when the copies are done)
+            }
+            ensureTables(0);
+            upload(m_voxels.Grid[0], packed.Grid.data(), sizeof(uint32_t) * packed.Grid.size(), 0); // (the rest as chunks become resident)
+            m_voxels.ResidentChunks = 0;
             // The surface bricks' bounds (world voxels): what the automatic irradiance volume covers in a scene of voxels.
             glm::ivec3 lo(std::numeric_limits<int>::max()), hi(std::numeric_limits<int>::min());
             for (const uint32_t entry : packed.SurfaceList)
@@ -216,6 +275,35 @@ namespace Nox
             m_voxels.SurfaceMaxVoxel = hi;
             if (!submission.World->Warning().empty())
                 NOX_CORE_WARN("Voxel World: {}", submission.World->Warning());
+        }
+        else
+        {
+            // A copy an edit uploaded in an earlier frame: its copies are done -- drawn from now on.
+            const uint64_t frame = m_sceneFrameCounter;
+            if (m_voxels.Pending >= 0 && m_voxels.PendingFrame < frame)
+            {
+                m_voxels.Table = static_cast<uint32_t>(m_voxels.Pending);
+                m_voxels.Pending = -1;
+            }
+            // Edited (VX5): the appended pool and palette words, and the tables whole into a copy neither this frame nor the one in
+            // flight reads; this frame still draws the current copy (it holds what it says: the old tables, the old counts).
+            // (Still uploading the first time: everything now -- the copy's remaining chunks too.)
+            if (submission.World->EditRevision() != m_voxels.EditRevision && m_voxels.Pending < 0)
+            {
+                int32_t free = -1;
+                for (uint32_t copy = 0; copy < 3 && free < 0; ++copy)
+                    if (copy != m_voxels.Table && m_voxels.ReadFrame[copy] + 1 < frame) // (not drawn by this frame or the one in flight)
+                        free = static_cast<int32_t>(copy);
+                if (free >= 0) // (none: the edit waits a frame)
+                {
+                    m_voxels.EditRevision = submission.World->EditRevision();
+                    uploadTables(static_cast<uint32_t>(free));
+                    uploadAppended();
+                    m_voxels.ResidentChunks = chunkCount;
+                    m_voxels.Pending = free;
+                    m_voxels.PendingFrame = frame;
+                }
+            }
         }
 
         // The next chunks within this frame's budget (at least one): every buffer's prefix grows by their data.
@@ -238,27 +326,33 @@ namespace Nox
                 bytes += cost;
                 ++last;
             }
-            upload(m_voxels.Chunks, packed.Chunks.data() + first, sizeof(Gpu::ChunkRecord) * (last - first), sizeof(Gpu::ChunkRecord) * uint64_t(first));
-            upload(m_voxels.BrickTable, packed.BrickTable.data() + uint64_t(first) * Gpu::BricksPerChunk, sizeof(uint32_t) * uint64_t(last - first) * Gpu::BricksPerChunk,
+            const uint32_t t = m_voxels.Table;
+            upload(m_voxels.Chunks[t], packed.Chunks.data() + first, sizeof(Gpu::ChunkRecord) * (last - first), sizeof(Gpu::ChunkRecord) * uint64_t(first));
+            upload(m_voxels.BrickTable[t], packed.BrickTable.data() + uint64_t(first) * Gpu::BricksPerChunk, sizeof(uint32_t) * uint64_t(last - first) * Gpu::BricksPerChunk,
                    sizeof(uint32_t) * uint64_t(first) * Gpu::BricksPerChunk);
             upload(m_voxels.Pool, packed.Pool.data() + poolStart(first), sizeof(uint32_t) * uint64_t(packed.PoolEnd[last - 1] - poolStart(first)),
                    sizeof(uint32_t) * uint64_t(poolStart(first)));
             upload(m_voxels.Palettes, packed.Palettes.data() + paletteStart(first), sizeof(uint32_t) * uint64_t(packed.PaletteEnd[last - 1] - paletteStart(first)),
                    sizeof(uint32_t) * uint64_t(paletteStart(first)));
-            upload(m_voxels.SurfaceList, packed.SurfaceList.data() + surfaceStart(first), sizeof(uint32_t) * uint64_t(packed.SurfaceEnd[last - 1] - surfaceStart(first)),
+            upload(m_voxels.SurfaceList[t], packed.SurfaceList.data() + surfaceStart(first), sizeof(uint32_t) * uint64_t(packed.SurfaceEnd[last - 1] - surfaceStart(first)),
                    sizeof(uint32_t) * uint64_t(surfaceStart(first)));
             if (!packed.SkyLight.empty())
-                upload(m_voxels.SkyLight, packed.SkyLight.data() + uint64_t(first) * Gpu::SkyLightWordsPerChunk,
+                upload(m_voxels.SkyLight[t], packed.SkyLight.data() + uint64_t(first) * Gpu::SkyLightWordsPerChunk,
                        sizeof(uint32_t) * uint64_t(last - first) * Gpu::SkyLightWordsPerChunk, sizeof(uint32_t) * uint64_t(first) * Gpu::SkyLightWordsPerChunk);
+            m_voxels.PoolUploaded = packed.PoolEnd[last - 1];
+            m_voxels.PaletteUploaded = packed.PaletteEnd[last - 1];
+            m_voxels.CopyChunks[t] = last; // (drawn from the next frame on)
+            m_voxels.CopySurface[t] = packed.SurfaceEnd[last - 1];
             // Drawn from the next frame on: this frame's copies complete before it (Commit with nextFrameReads), not before this one.
             m_voxels.ResidentChunks = last;
             if (first == 0)
                 return;
         }
-        // What the GPU holds after last frame's copies.
-        const uint32_t resident = first < chunkCount ? first : chunkCount;
+        // What the GPU holds after last frame's copies (the copy drawn: its own counts -- an edit's new copy is drawn from the next frame).
+        const uint32_t resident = first < chunkCount ? first : m_voxels.CopyChunks[m_voxels.Table];
         if (resident == 0)
             return;
+        m_voxels.ReadFrame[m_voxels.Table] = m_sceneFrameCounter;
 
         if (m_voxelHeaderBuffers.empty())
         {
@@ -275,14 +369,15 @@ namespace Nox
         const double voxelSize = submission.VoxelSizeWorldUnits;
         const glm::dvec3 origin = glm::floor(GetRenderOrigin() / voxelSize);
         shaderio::GpuVoxelWorld header{};
-        header.chunksReference = bufferReadRef(m_voxels.Chunks);
-        header.brickTableReference = bufferReadRef(m_voxels.BrickTable);
+        const uint32_t table = m_voxels.Table;
+        header.chunksReference = bufferReadRef(m_voxels.Chunks[table]);
+        header.brickTableReference = bufferReadRef(m_voxels.BrickTable[table]);
         header.poolReference = bufferReadRef(m_voxels.Pool);
         header.palettesReference = bufferReadRef(m_voxels.Palettes);
         header.materialsReference = bufferReadRef(m_voxels.Materials);
-        header.gridReference = bufferReadRef(m_voxels.Grid);
-        header.surfaceListReference = bufferReadRef(m_voxels.SurfaceList);
-        header.skyLightReference = packed.SkyLight.empty() ? 0ull : bufferReadRef(m_voxels.SkyLight);
+        header.gridReference = bufferReadRef(m_voxels.Grid[table]);
+        header.surfaceListReference = bufferReadRef(m_voxels.SurfaceList[table]);
+        header.skyLightReference = packed.SkyLight.empty() ? 0ull : bufferReadRef(m_voxels.SkyLight[table]);
         // Sky visibility darkens the ambient light underground (VX3) wherever the GI cannot see the voxels to do it itself: IBL only and
         // the raster probe volume always (its probes were captured before a cave was dug); the ray traced GI (DDGI, screen probes, ReSTIR
         // GI) while Brick Boxes / Compute Rays draw the world (not in the ray tracing scene before VX7). Chunk Meshes are traced as meshes:
@@ -293,7 +388,7 @@ namespace Nox
         header.gridMin = packed.GridMin;
         header.gridSize = packed.GridSize;
         header.chunkCount = resident;
-        header.surfaceCount = packed.SurfaceEnd[resident - 1];
+        header.surfaceCount = first < chunkCount ? packed.SurfaceEnd[resident - 1] : m_voxels.CopySurface[m_voxels.Table];
         header.originVoxel = glm::ivec3(origin);
         header.voxelSize = static_cast<float>(voxelSize);
         header.originOffset = glm::vec3(origin * voxelSize - GetRenderOrigin());
@@ -513,7 +608,8 @@ namespace Nox
     uint64_t Renderer::voxelShadowRevision() const
     {
         return voxelShadowsActive()
-            ? (reinterpret_cast<uintptr_t>(m_voxels.World.get()) * 0x9E3779B97F4A7C15ull) ^ (static_cast<uint64_t>(m_voxels.ResidentChunks) << 1) ^ 1ull
+            ? (reinterpret_cast<uintptr_t>(m_voxels.World->GpuSource()) * 0x9E3779B97F4A7C15ull) ^ (static_cast<uint64_t>(m_voxels.ResidentChunks) << 1) ^
+                  (m_voxels.Generation * 0xC2B2AE3D27D4EB4Full) ^ (m_voxels.EditRevision * 0x165667B19E3779F9ull) ^ 1ull // (edits: shadows and probes again)
             : 0ull;
     }
 

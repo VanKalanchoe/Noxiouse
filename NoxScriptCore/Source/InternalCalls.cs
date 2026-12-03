@@ -43,6 +43,12 @@ internal static unsafe class InternalCalls
     private static delegate*<ulong, ulong, void> Entity_SetMesh;
     private static delegate*<ulong, ulong, float, float, void> Entity_SetMeshCollider;
     private static delegate*<double, double, double, float, float, float, float, RaycastHit*, uint> Physics_Raycast;
+    private static delegate*<float> Voxel_GetVoxelSize;
+    private static delegate*<int, int, double, double, double, float, float, float, NativeString, float, uint, ulong> Voxel_Apply;
+    private static delegate*<NativeString, uint> Voxel_LastRemoved;
+    private static delegate*<double, double, double, float, float, float, float, VoxelHit*, uint> Voxel_Raycast;
+    private static delegate*<double, double, double, uint> Voxel_GetMaterialAt;
+    private static delegate*<uint, byte*, int, int> Voxel_GetMaterialName;
     private static delegate*<ulong, float, float, float, void> RigidBody_SetLinearVelocity;
     private static delegate*<ulong, float, float, float, void> RigidBody_AddForce;
     private static delegate*<ulong, float, float, float, void> RigidBody_AddImpulse;
@@ -285,6 +291,43 @@ internal static unsafe class InternalCalls
 
     internal static void SetEntityMeshCollider(ulong entityID, ulong mesh, float friction, float restitution) =>
         Entity_SetMeshCollider(entityID, mesh, friction, restitution);
+
+    internal static float VoxelSize() => Voxel_GetVoxelSize();
+
+    internal static ulong VoxelApply(in VoxelBrush brush)
+    {
+        using NativeString material = new(brush.Material ?? string.Empty);
+        return Voxel_Apply((int)brush.Shape, (int)brush.Operation, brush.Center.X, brush.Center.Y, brush.Center.Z, brush.Size.X, brush.Size.Y,
+                           brush.Size.Z, material, brush.Noise, brush.Seed);
+    }
+
+    internal static uint VoxelLastRemoved(string material)
+    {
+        using NativeString name = new(material ?? string.Empty);
+        return Voxel_LastRemoved(name);
+    }
+
+    internal static bool VoxelRaycast(Vector3d origin, Vector3 direction, float maxDistance, out VoxelHit hit)
+    {
+        VoxelHit result = default;
+        bool found = Voxel_Raycast(origin.X, origin.Y, origin.Z, direction.X, direction.Y, direction.Z, maxDistance, &result) != 0;
+        hit = result;
+        return found;
+    }
+
+    internal static uint VoxelMaterialAt(Vector3d point) => Voxel_GetMaterialAt(point.X, point.Y, point.Z);
+
+    // The engine writes the name as UTF-8 into a buffer of ours (as GetMetadata).
+    internal static string VoxelMaterialName(uint material)
+    {
+        int length = Voxel_GetMaterialName(material, null, 0);
+        if (length <= 0)
+            return string.Empty;
+        byte[] bytes = new byte[length];
+        fixed (byte* buffer = bytes)
+            length = Voxel_GetMaterialName(material, buffer, bytes.Length);
+        return length <= 0 ? string.Empty : Encoding.UTF8.GetString(bytes, 0, Math.Min(length, bytes.Length));
+    }
 
     internal static bool Raycast(Vector3d origin, Vector3 direction, float maxDistance, out RaycastHit hit)
     {

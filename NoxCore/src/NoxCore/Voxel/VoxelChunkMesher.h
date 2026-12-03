@@ -49,8 +49,12 @@ namespace Nox::Voxel
     {
     public:
         void Add(const glm::ivec3& chunk, const glm::ivec3& part, const std::vector<VoxelQuad>& quads);
+        // Takes a part's quads out again (a corner stays while another quad still has it: the points are counted). (Edits, VX5.)
+        void Remove(const glm::ivec3& chunk, const glm::ivec3& part, const std::vector<VoxelQuad>& quads);
         bool Contains(const glm::ivec3& point) const { return m_Points.contains(point); }
         size_t Size() const { return m_Points.size(); }
+        // A part's corner points (world voxels), each once.
+        static void Corners(const glm::ivec3& chunk, const glm::ivec3& part, const std::vector<VoxelQuad>& quads, std::vector<glm::ivec3>& out);
 
     private:
         struct Hash
@@ -66,7 +70,7 @@ namespace Nox::Voxel
                 return h ^ (h >> 31);
             }
         };
-        ankerl::unordered_dense::set<glm::ivec3, Hash> m_Points;
+        ankerl::unordered_dense::map<glm::ivec3, uint32_t, Hash> m_Points; // point -> how many quad corners lie there
     };
 
     // The world voxel of part `part`'s corner (chunk * 64 + part * 32).

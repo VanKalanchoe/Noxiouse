@@ -1,5 +1,6 @@
 // Voxel world (docs/Voxel_Plan_2026-11.md §5, VX1): chunks, palettes, encoding, the material table, the generator, the world map and
 // stamping a .vox. Included by ToolsTest.cpp (CHECK as there).
+#include "NoxCore/Voxel/VoxelBrush.h"
 #include "NoxCore/Voxel/VoxelChunk.h"
 #include "NoxCore/Core/WorldUnits.h"
 #include "NoxCore/Voxel/VoxelChunkMesher.h"
@@ -1074,4 +1075,348 @@ static void TestVoxelCollision()
           "{} chunk bodies, {} triangles, {} vertices (welded: {} duplicates), built in {:.0f} ms; bad indices {}, wrong material / not facing air {}, "
           "not axis-aligned {}, degenerate {}; closed: {} unmatched edges",
           chunks.size(), triangles, vertices, unwelded, ms, badIndex, badMaterial, notFlat, degenerate, unmatched);
+}
+
+// Brushes (VX5, VoxelBrush.h): integer fixed-point shapes against a plain floating-point count; subtract / add / paint; the removed voxels
+// counted per material; edge noise deterministic and inside the brush's bounds; a brush over a chunk corner reaches all 8 chunks; digging
+// below the loaded region loads (generates) the chunk first, unless forbidden.
+static void TestVoxelBrush()
+{
+    using namespace VoxelWorldTest;
+    SECTION("voxel brushes (VX5)");
+
+    // The plain answer: voxel centres within the shape (centre and radius exact in 1/256 voxels, so both agree to the last voxel).
+    auto sphereCount = [](const glm::dvec3& c, double r)
+    {
+        uint64_t n = 0;
+        for (int z = int(std::floor(c.z - r)) - 1; z <= int(std::ceil(c.z + r)) + 1; ++z)
+            for (int y = int(std::floor(c.y - r)) - 1; y <= int(std::ceil(c.y + r)) + 1; ++y)
+                for (int x = int(std::floor(c.x - r)) - 1; x <= int(std::ceil(c.x + r)) + 1; ++x)
+                {
+                    const glm::dvec3 d = glm::dvec3(x + 0.5, y + 0.5, z + 0.5) - c;
+                    n += glm::dot(d, d) <= r * r;
+                }
+        return n;
+    };
+
+    VoxelWorldSettings settings;
+    VoxelWorld world(settings); // no generator: unloaded chunks are air
+    const glm::dvec3 centre(10.25, 20.5, -3.75);
+    const BrushResult added = ApplyBrush(world, VoxelBrush::Sphere(centre, 6.5, BrushOperation::Add, 3));
+    const uint64_t expectedAdd = sphereCount(centre, 6.5);
+    uint64_t counted = 0;
+    world.ForEachChunk([&](const glm::ivec3& c, const VoxelChunk& data)
+    {
+        for (int z = 0; z < ChunkSize; ++z)
+            for (int y = 0; y < ChunkSize; ++y)
+                for (int x = 0; x < ChunkSize; ++x)
+                    counted += data.Get(x, y, z) == 3;
+    });
+    // Subtract a smaller sphere inside; paint a box over what is left (only solid voxels change colour).
+    const BrushResult dug = ApplyBrush(world, VoxelBrush::Sphere(centre, 3.0, BrushOperation::Subtract));
+    const uint64_t expectedDug = sphereCount(centre, 3.0);
+    const BrushResult painted = ApplyBrush(world, VoxelBrush::Box(centre + glm::dvec3(0.0, 4.0, 0.0), glm::dvec3(10.0, 2.0, 10.0), BrushOperation::Paint, 5));
+    uint64_t paintedOk = 0, paintedWrong = 0;
+    for (int z = -20; z <= 20; ++z)
+        for (int y = 0; y <= 40; ++y)
+            for (int x = -10; x <= 30; ++x)
+            {
+                const glm::ivec3 v(x, y, z);
+                const MaterialId m = world.GetVoxel(v);
+                const glm::dvec3 d = glm::dvec3(v) + 0.5 - centre;
+                const bool inSphere = glm::dot(d, d) <= 6.5 * 6.5 && glm::dot(d, d) > 9.0;
+                const bool inBox = std::abs(d.x) <= 10.0 && std::abs(d.y - 4.0) <= 2.0 && std::abs(d.z) <= 10.0;
+                const MaterialId expected = inSphere ? (inBox ? MaterialId(5) : MaterialId(3)) : Air;
+                (m == expected ? paintedOk : paintedWrong)++;
+            }
+    const bool removedRight = dug.Removed.size() == 1 && dug.Removed[0].first == 3 && dug.Removed[0].second == expectedDug;
+
+    // Edge noise: two worlds, the same brush, the same voxels (hashes); a different shape from the exact one; nothing outside its bounds.
+    VoxelWorld a(settings), b(settings);
+    const VoxelBrush noisy = VoxelBrush::Sphere(glm::dvec3(0.0, 0.0, 0.0), 4.0, BrushOperation::Add, 7, 1.5, 1234);
+    const BrushResult na = ApplyBrush(a, noisy);
+    const BrushResult nb = ApplyBrush(b, noisy);
+    bool sameHashes = na.ChangedChunks == nb.ChangedChunks;
+    for (const glm::ivec3& c : na.ChangedChunks)
+        sameHashes = sameHashes && a.Find(c) && b.Find(c) && a.Find(c)->Hash() == b.Find(c)->Hash();
+    uint64_t outside = 0;
+    const glm::ivec3 lo = noisy.MinVoxel(), hi = noisy.MaxVoxel();
+    a.ForEachChunk([&](const glm::ivec3& c, const VoxelChunk& data)
+    {
+        for (int z = 0; z < ChunkSize; ++z)
+            for (int y = 0; y < ChunkSize; ++y)
+                for (int x = 0; x < ChunkSize; ++x)
+                {
+                    const glm::ivec3 v = c * ChunkSize + glm::ivec3(x, y, z);
+                    outside += data.Get(x, y, z) != Air && (glm::any(glm::lessThan(v, lo)) || glm::any(glm::greaterThan(v, hi)));
+                }
+    });
+    const bool noiseShapes = na.ChangedVoxels != sphereCount(glm::dvec3(0.0), 4.0) && na.ChangedChunks.size() == 8; // (a corner of 8 chunks)
+
+    // Digging below the loaded region: the chunk is generated first (rock there), unless mayLoad says no.
+    VoxelMaterialTable table;
+    const VoxelGeneratorSettings terrain = MakeDefaultTerrain(table);
+    VoxelWorld generated(settings, std::make_shared<VoxelGenerator>(terrain, settings.VoxelSize, settings.Seed));
+    const BrushResult refused = ApplyBrush(generated, VoxelBrush::Sphere(glm::dvec3(0.0, -300.0, 0.0), 5.0, BrushOperation::Subtract),
+                                           [](const glm::ivec3&) { return false; });
+    const BrushResult deep = ApplyBrush(generated, VoxelBrush::Sphere(glm::dvec3(0.0, -300.0, 0.0), 5.0, BrushOperation::Subtract));
+    const bool loadsFirst = refused.ChangedVoxels == 0 && refused.LoadedChunks.empty() && !deep.LoadedChunks.empty() && deep.ChangedVoxels > 0;
+
+    // Speed: a 1.5 m hand-tool blob (radius 15 voxels, noise 4) into the generated ground.
+    const auto start = std::chrono::steady_clock::now();
+    const BrushResult blob = ApplyBrush(generated, VoxelBrush::Sphere(glm::dvec3(0.0, -300.0, 0.0), 15.0, BrushOperation::Subtract, Air, 4.0, 9));
+    const double blobMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+
+    CHECK(added.ChangedVoxels == expectedAdd && counted == expectedAdd && dug.ChangedVoxels == expectedDug && removedRight && paintedWrong == 0 &&
+              painted.ChangedVoxels > 0 && sameHashes && outside == 0 && noiseShapes && loadsFirst,
+          "sphere r 6.5: {} voxels (plain count {}); dug {} (plain {}), removed counted per material {}; paint: {} voxels right, {} wrong; "
+          "noisy brush: same voxels in two worlds {}, {} voxels in {} chunks, none outside its bounds ({}); digging below the region loads "
+          "the chunk first {} ({} loaded); a 1.5 m noisy blob: {} voxels in {:.2f} ms",
+          added.ChangedVoxels, expectedAdd, dug.ChangedVoxels, expectedDug, removedRight, paintedOk, paintedWrong, sameHashes, na.ChangedVoxels,
+          na.ChangedChunks.size(), outside, loadsFirst, deep.LoadedChunks.size(), blob.ChangedVoxels, blobMs);
+}
+
+// Editing a scene's world (VX5, VoxelSceneWorld::Apply): a Play copy is edited, the editor's world stays as it was; after many digs and
+// builds every voxel read through the packed GPU layout (brick table -> pool -> palette) is the world's voxel, every exposed brick is in
+// the surface list, and the GPU walk hits what a plain voxel walk hits; edits append to the spare room until it runs out, then
+// everything is repacked (a new generation) -- still exact.
+static void TestVoxelEditing()
+{
+    using namespace VoxelWorldTest;
+    namespace Gpu = Nox::Voxel::Gpu;
+    SECTION("voxel world editing (VX5)");
+
+    Nox::Voxel::VoxelSceneWorldDesc desc;
+    desc.RegionRadius = 2;
+    Nox::Voxel::VoxelSceneWorld original(desc);
+    while (!original.IsReady())
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    const auto cloneStart = std::chrono::steady_clock::now();
+    std::shared_ptr<Nox::Voxel::VoxelSceneWorld> edited = original.CloneForEditing();
+    const double cloneMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - cloneStart).count();
+    const bool adopts = edited->GpuSource() == &original && edited->Packed().Pool == original.Packed().Pool;
+
+    // The packed world's view of a voxel (the G-buffer resolve's read).
+    auto packedVoxel = [](const Gpu::PackedWorld& gpu, const glm::ivec3& v) -> MaterialId
+    {
+        const glm::ivec3 g = ChunkOf(v) - gpu.GridMin;
+        if (glm::any(glm::lessThan(g, glm::ivec3(0))) || glm::any(glm::greaterThanEqual(g, gpu.GridSize)))
+            return Air;
+        const uint32_t slot = gpu.Grid[g.x + gpu.GridSize.x * (g.y + gpu.GridSize.y * static_cast<size_t>(g.z))];
+        if (slot == Gpu::NoChunk)
+            return Air;
+        const glm::ivec3 l = LocalOf(v);
+        const uint32_t entry = gpu.BrickTable[slot * Gpu::BricksPerChunk + BrickInChunk(l.x / 8, l.y / 8, l.z / 8)];
+        if (entry == Gpu::EntryEmpty)
+            return Air;
+        if ((entry & Gpu::EntryUniform) != 0u)
+            return static_cast<MaterialId>(entry & 0xffffu);
+        const uint32_t voxel = static_cast<uint32_t>(VoxelInBrick(l.x % 8, l.y % 8, l.z % 8));
+        const bool twoByte = (gpu.Chunks[slot].Flags & Gpu::ChunkTwoByteIndices) != 0u;
+        const uint32_t base = (entry & Gpu::EntryPayload) + Gpu::MaskWords;
+        const uint32_t index = twoByte ? (gpu.Pool[base + voxel / 2] >> ((voxel % 2) * 16)) & 0xffffu : (gpu.Pool[base + voxel / 4] >> ((voxel % 4) * 8)) & 0xffu;
+        return static_cast<MaterialId>(gpu.Palettes[gpu.Chunks[slot].PaletteOffset + index]);
+    };
+    // Every voxel of every loaded chunk, and every exposed brick listed.
+    auto verify = [&](const Nox::Voxel::VoxelSceneWorld& scene, uint64_t& wrong, uint64_t& missingSurface)
+    {
+        const Gpu::PackedWorld& gpu = scene.Packed();
+        const VoxelWorld& world = *scene.World();
+        std::set<std::tuple<int, int, int, int>> listed;
+        for (uint32_t entry : gpu.SurfaceList)
+        {
+            const glm::ivec3 c = gpu.Chunks[entry >> 9].Chunk;
+            listed.insert({ c.x, c.y, c.z, static_cast<int>(entry & 511u) });
+        }
+        wrong = missingSurface = 0;
+        world.ForEachChunk([&](const glm::ivec3& c, const VoxelChunk& chunk)
+        {
+            for (int32_t z = 0; z < ChunkSize; ++z)
+                for (int32_t y = 0; y < ChunkSize; ++y)
+                    for (int32_t x = 0; x < ChunkSize; ++x)
+                        wrong += packedVoxel(gpu, c * ChunkSize + glm::ivec3(x, y, z)) != chunk.Get(x, y, z);
+            for (int32_t brick = 0; brick < BrickCount; ++brick)
+            {
+                if (chunk.GetBrickKind(brick) == BrickKind::Empty)
+                    continue;
+                const glm::ivec3 b(brick % 8, (brick / 8) % 8, brick / 64);
+                bool exposed = false;
+                for (int32_t i = 0; i < 512 && !exposed; ++i)
+                {
+                    const glm::ivec3 v = c * ChunkSize + b * 8 + glm::ivec3(i % 8, (i / 8) % 8, i / 64);
+                    if (world.GetVoxel(v) == Air)
+                        continue;
+                    static constexpr int n[6][3] = { { 1, 0, 0 }, { -1, 0, 0 }, { 0, 1, 0 }, { 0, -1, 0 }, { 0, 0, 1 }, { 0, 0, -1 } };
+                    for (int k = 0; k < 6 && !exposed; ++k)
+                        exposed = world.GetVoxel(v + glm::ivec3(n[k][0], n[k][1], n[k][2])) == Air;
+                }
+                missingSurface += exposed && !listed.contains({ c.x, c.y, c.z, brick });
+            }
+        });
+    };
+    // The surface height at a column (the first solid voxel from above).
+    auto surfaceAt = [](const VoxelWorld& world, int x, int z)
+    {
+        int y = 400;
+        while (y > -400 && world.GetVoxel(glm::ivec3(x, y, z)) == Air)
+            --y;
+        return y;
+    };
+
+    // 1. Many edits: hand-tool digs (1.5 m noisy blobs) along the ground, a tunnel down below the loaded chunks, builds of stone boxes.
+    std::mt19937 rng(77);
+    double editMs = 0.0, worstMs = 0.0;
+    int edits = 0, repacks = 0;
+    uint64_t removed = 0;
+    const int surfaceBefore = surfaceAt(*original.World(), 5, 5);
+    for (int i = 0; i < 120; ++i)
+    {
+        const int x = static_cast<int>(rng() % 200) - 100, z = static_cast<int>(rng() % 200) - 100;
+        const int y = surfaceAt(*edited->World(), x, z);
+        Nox::Voxel::VoxelBrush brush;
+        if (i % 3 == 2)
+            brush = VoxelBrush::Box(glm::dvec3(x, y + 6, z), glm::dvec3(4.0, 4.0, 4.0), BrushOperation::Add, 3);
+        else
+            brush = VoxelBrush::Sphere(glm::dvec3(x, y, z), 7.5, BrushOperation::Subtract, Air, 2.0, static_cast<uint32_t>(i));
+        const Nox::Voxel::VoxelSceneWorld::EditResult r = edited->Apply(brush);
+        editMs += r.Milliseconds;
+        worstMs = std::max(worstMs, r.Milliseconds);
+        repacks += r.Repacked;
+        for (const auto& [material, count] : r.Brush.Removed)
+            removed += count;
+        ++edits;
+    }
+    // A shaft straight down from the surface at (5, 5), 40 m: below the loaded chunks (they load as it goes).
+    size_t loadedByShaft = 0;
+    for (int depth = 0; depth < 400; depth += 10)
+    {
+        const Nox::Voxel::VoxelSceneWorld::EditResult r =
+            edited->Apply(VoxelBrush::Cylinder(glm::dvec3(5.5, surfaceBefore - depth, 5.5), 6.0, 6.0, BrushOperation::Subtract));
+        loadedByShaft += r.Brush.LoadedChunks.size();
+        repacks += r.Repacked;
+        editMs += r.Milliseconds;
+        worstMs = std::max(worstMs, r.Milliseconds);
+        ++edits;
+    }
+    uint64_t wrong = 0, missing = 0;
+    verify(*edited, wrong, missing);
+    // The sky light the worker thread computed after the edits equals a full computation now.
+    edited->FinishSkyLight();
+    Gpu::PackedWorld fresh = edited->Packed();
+    Gpu::ComputeSkyLight(fresh);
+    const bool skyCurrent = fresh.SkyLight == edited->Packed().SkyLight;
+    const bool originalIntact = surfaceAt(*original.World(), 5, 5) == surfaceBefore && original.EditRevision() == 0 &&
+                                edited->World()->GetVoxel(glm::ivec3(5, surfaceBefore - 100, 5)) == Air;
+
+    // 2. Rays: the packed world's walk hits what the plain walk hits (cameras above the dug ground, looking down and around).
+    uint64_t rays = 0, rayWrong = 0;
+    for (int i = 0; i < 2000; ++i)
+    {
+        const int x = static_cast<int>(rng() % 200) - 100, z = static_cast<int>(rng() % 200) - 100;
+        const glm::ivec3 originVoxel(x, surfaceAt(*edited->World(), x, z) + 30, z);
+        const glm::vec3 direction = glm::normalize(glm::vec3(static_cast<float>(rng() % 2001) / 1000.0f - 1.0f, -1.0f,
+                                                             static_cast<float>(rng() % 2001) / 1000.0f - 1.0f));
+        const glm::vec3 origin(0.37f, 0.61f, 0.23f);
+        const Gpu::Hit a = Gpu::TraceWorld(edited->Packed(), originVoxel, origin, direction, 400.0f);
+        const Gpu::Hit b = Gpu::TraceReference(*edited->World(), originVoxel, origin, direction, 400.0f);
+        ++rays;
+        rayWrong += a.Found != b.Found || (a.Found && (a.Voxel != b.Voxel || std::abs(a.T - b.T) > 1e-3f * std::max(1.0f, b.T)));
+    }
+
+    // 3. Out of room: building a tower far above the grid's margin repacks everything (a new generation) -- still exact.
+    const uint64_t generationBefore = edited->Generation();
+    const Nox::Voxel::VoxelSceneWorld::EditResult tower = edited->Apply(VoxelBrush::Box(glm::dvec3(0.0, 800.0, 0.0), glm::dvec3(3.0, 40.0, 3.0), BrushOperation::Add, 3));
+    uint64_t wrongAfterRepack = 0, missingAfterRepack = 0;
+    verify(*edited, wrongAfterRepack, missingAfterRepack);
+
+    CHECK(adopts && wrong == 0 && missing == 0 && skyCurrent && originalIntact && rayWrong == 0 && tower.Repacked && edited->Generation() == generationBefore + 1 &&
+              wrongAfterRepack == 0 && missingAfterRepack == 0 && loadedByShaft > 0 && edited->PrefixLayoutValid(),
+          "clone for Play in {:.1f} ms (keeps the GPU layout {}); {} edits ({} voxels removed, {} chunks loaded by a 40 m shaft): {:.2f} ms an "
+          "edit on average, worst {:.2f} ms, {} repacks; every voxel reads back ({} wrong), surface list complete ({} missing), sky light "
+          "(worker thread) current {}; the editor's "
+          "world untouched {}; {} rays, {} disagree; a tower above the grid repacks (generation {}) and stays exact ({} wrong, {} missing)",
+          cloneMs, adopts, edits, removed, loadedByShaft, editMs / edits, worstMs, repacks, wrong, missing, skyCurrent, originalIntact, rays, rayWrong,
+          edited->Generation(), wrongAfterRepack, missingAfterRepack);
+}
+
+// Collision after edits (VX5, VoxelCollision::Update): only the parts near an edit meshed again and the chunks whose triangles that
+// changes rebuilt -- and the result is the full build's, chunk for chunk, bit for bit (positions, indices, materials).
+static void TestVoxelCollisionEdits()
+{
+    using namespace VoxelWorldTest;
+    SECTION("voxel collision after edits (VX5)");
+
+    Nox::Voxel::VoxelSceneWorldDesc desc;
+    desc.RegionRadius = 2;
+    auto scene = std::make_shared<Nox::Voxel::VoxelSceneWorld>(desc);
+    while (!scene->IsReady())
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    Nox::Voxel::VoxelCollision collision(scene);
+    while (!collision.IsReady())
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    std::shared_ptr<Nox::Voxel::VoxelSceneWorld> edited = scene->CloneForEditing();
+    std::shared_ptr<Nox::Voxel::VoxelCollision> live = collision.CloneFor(edited);
+
+    auto surfaceAt = [](const VoxelWorld& world, int x, int z)
+    {
+        int y = 400;
+        while (y > -400 && world.GetVoxel(glm::ivec3(x, y, z)) == Air)
+            --y;
+        return y;
+    };
+    std::mt19937 rng(5);
+    double updateMs = 0.0, worstMs = 0.0;
+    size_t rebuiltChunks = 0;
+    int edits = 0;
+    auto edit = [&](const VoxelBrush& brush)
+    {
+        const Nox::Voxel::VoxelSceneWorld::EditResult r = edited->Apply(brush);
+        const auto start = std::chrono::steady_clock::now();
+        const std::vector<Nox::Voxel::VoxelCollision::Chunk> rebuilt =
+            live->Update(*edited->World(), brush.MinVoxel(), brush.MaxVoxel(), r.Brush.ChangedChunks, r.Brush.LoadedChunks);
+        const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+        updateMs += ms;
+        worstMs = std::max(worstMs, ms);
+        rebuiltChunks += rebuilt.size();
+        ++edits;
+    };
+    for (int i = 0; i < 60; ++i)
+    {
+        const int x = static_cast<int>(rng() % 220) - 110, z = static_cast<int>(rng() % 220) - 110;
+        const int y = surfaceAt(*edited->World(), x, z);
+        if (i % 4 == 3)
+            edit(VoxelBrush::Box(glm::dvec3(x, y + 5, z), glm::dvec3(3.0, 3.0, 3.0), BrushOperation::Add, 2));
+        else
+            edit(VoxelBrush::Sphere(glm::dvec3(x, y, z), 7.5, BrushOperation::Subtract, Air, 2.0, static_cast<uint32_t>(i)));
+    }
+    // Over chunk corners and down below the loaded chunks (new chunks).
+    edit(VoxelBrush::Sphere(glm::dvec3(0.0, surfaceAt(*edited->World(), 0, 0), 0.0), 12.0, BrushOperation::Subtract));
+    const int deepY = surfaceAt(*edited->World(), 20, 20);
+    for (int depth = 0; depth < 300; depth += 10)
+        edit(VoxelBrush::Cylinder(glm::dvec3(20.5, deepY - depth, 20.5), 5.0, 6.0, BrushOperation::Subtract));
+
+    // The full build of the edited world, compared chunk by chunk.
+    const std::vector<Nox::Voxel::VoxelCollision::Chunk> full = Nox::Voxel::VoxelCollision::Build(*edited);
+    std::map<std::tuple<int, int, int>, const Nox::Voxel::VoxelCollision::Chunk*> fullOf, liveOf;
+    for (const auto& chunk : full)
+        fullOf[{ chunk.Coord.x, chunk.Coord.y, chunk.Coord.z }] = &chunk;
+    for (const auto& chunk : live->Chunks())
+        if (!chunk.Indices.empty())
+            liveOf[{ chunk.Coord.x, chunk.Coord.y, chunk.Coord.z }] = &chunk;
+    uint64_t differing = 0;
+    for (const auto& [coord, chunk] : fullOf)
+    {
+        const auto found = liveOf.find(coord);
+        differing += found == liveOf.end() || found->second->Positions != chunk->Positions || found->second->Indices != chunk->Indices ||
+                     found->second->Materials != chunk->Materials;
+    }
+    differing += liveOf.size() > fullOf.size() ? liveOf.size() - fullOf.size() : 0;
+    uint64_t fullTriangles = 0;
+    for (const auto& chunk : full)
+        fullTriangles += chunk.Indices.size() / 3;
+
+    CHECK(differing == 0 && live->Triangles() == fullTriangles && rebuiltChunks < static_cast<size_t>(edits) * 4,
+          "{} edits: {:.2f} ms an update on average, worst {:.2f} ms, {:.1f} chunks rebuilt per edit; the result against a full build: {} of {} "
+          "chunks differ, {} triangles (full build {})",
+          edits, updateMs / edits, worstMs, static_cast<double>(rebuiltChunks) / edits, differing, full.size(), live->Triangles(), fullTriangles);
 }

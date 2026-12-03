@@ -113,6 +113,7 @@ file-reference
 
 ## What's New (November 2026)
 
+- **Dig and build in voxel worlds (Voxel plan VX5, part 1, 2026-12-03):** C# `VoxelWorld.Apply(brush)` digs holes, tunnels and craters and builds walls in Play -- deterministic brushes with rough edges; the picture, the collision and the sky light follow each edit, Stop puts the editor's world back. Test script `VoxelDigTest`. See Assets & Streaming section 5.
 - **Walk on voxel worlds (Voxel plan VX4, 2026-12-03):** the voxel world is solid in Play and Simulate -- characters walk and climb its voxel steps, bodies fall onto it, rays hit it -- with watertight per-chunk collision built on worker threads (also on a dedicated server), and footsteps pick their sound from the voxel's material (Grass, Dirt, Stone). See Assets & Streaming section 5.
 - **Dark caves in voxel worlds (Voxel plan VX3, part 3, 2026-12-03):** every brick carries a sky light (Minecraft-style light levels), and the ambient light underground fades with it -- caves stay dark even where the probes saw the outdoors. VX3 is complete. See Assets & Streaming section 5.
 - **Voxel world in every view (Voxel plan VX3, parts 2b-2c, 2026-12-03):** pickable with a selection outline also with TAA / DLSS, drawn in the other viewports and the reflection probe captures, lit as meshes are. See Assets & Streaming section 5.

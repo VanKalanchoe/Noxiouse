@@ -2084,6 +2084,7 @@ namespace Nox
                 m_VoxelWorldsRetiring.push_back(std::move(m_VoxelWorldBuilding));
             m_VoxelWorldBuilding.reset();
             m_VoxelWorld.reset();
+            m_VoxelWorldEditable = false;
             m_VoxelWorldEntity = -1;
             m_VoxelCollision.reset();
             UpdateVoxelCollision();
@@ -2127,6 +2128,7 @@ namespace Nox
                           built.BuildMilliseconds(), built.StampedVoxels() > 0 ? ", " + std::to_string(built.StampedVoxels()) + " voxels stamped" : std::string(),
                           built.Warning().empty() ? std::string() : " -- " + built.Warning());
             m_VoxelWorld = std::move(m_VoxelWorldBuilding);
+            m_VoxelWorldEditable = false; // (a new world: edits start a copy of it again)
         }
 
         // Collision for the world drawn (a new world's replaces the old one's in the physics scene once built).
@@ -2137,6 +2139,8 @@ namespace Nox
         if (wait && std::chrono::steady_clock::now() - waitStart > std::chrono::milliseconds(50))
             NOX_CORE_INFO("Voxel World: start waited {:.0f} ms for the world and its collision",
                           std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - waitStart).count());
+        if (m_VoxelWorldEditable && m_VoxelWorld)
+            m_VoxelWorld->UpdateSkyLight(); // (the sky light a worker computed after the last edits)
         UpdateVoxelCollision();
     }
 
@@ -2174,6 +2178,62 @@ namespace Nox
         NOX_CORE_INFO("Voxel World collision: {} chunks, {} triangles ({:.1f} MB) built in {:.0f} ms", chunks.size(), m_VoxelCollision->Triangles(),
                       static_cast<double>(bytes) / (1024.0 * 1024.0), m_VoxelCollision->BuildMilliseconds());
         m_Physics3DScene->SetVoxelColliders(Entity(m_VoxelCollisionOwner, this), chunks);
+    }
+
+    Scene::VoxelEditSummary Scene::ApplyVoxelBrush(const Voxel::VoxelBrush& brush)
+    {
+        VoxelEditSummary summary;
+        if (!m_VoxelWorld || !m_VoxelWorld->IsReady() || m_VoxelWorldEntity < 0)
+            return summary;
+        if (m_renderer && m_renderer->GetVoxelVisibility() == Renderer::VoxelVisibility::ChunkMeshes)
+        {
+            if (!m_VoxelChunkMeshEditWarned)
+                NOX_CORE_WARN("Voxel World: edits are not shown with Voxel Primary Visibility = Chunk Meshes yet (the chunk meshes are not "
+                              "rebuilt after edits); switch to Brick Boxes or Compute Rays in Renderer Settings. Edit refused.");
+            m_VoxelChunkMeshEditWarned = true;
+            return summary;
+        }
+        const auto start = std::chrono::steady_clock::now();
+        // The first edit: this scene's own copy (the editor's world, which Play started from, stays as it was), and of its collision.
+        if (!m_VoxelWorldEditable)
+        {
+            if (m_VoxelCollision)
+                while (!m_VoxelCollision->IsReady())
+                    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            std::shared_ptr<Voxel::VoxelSceneWorld> copy = m_VoxelWorld->CloneForEditing();
+            if (m_VoxelCollision)
+            {
+                std::shared_ptr<Voxel::VoxelCollision> collisionCopy = m_VoxelCollision->CloneFor(copy);
+                if (m_VoxelCollisionInPhysics == m_VoxelCollision)
+                    m_VoxelCollisionInPhysics = collisionCopy; // (the same triangles: the bodies stay)
+                m_VoxelCollision = collisionCopy;
+            }
+            m_VoxelWorld = copy;
+            m_VoxelWorldEditable = true;
+        }
+
+        const Voxel::VoxelSceneWorld::EditResult edit = m_VoxelWorld->Apply(brush);
+        summary.Applied = true;
+        summary.ChangedVoxels = edit.Brush.ChangedVoxels;
+        summary.Removed = edit.Brush.Removed;
+        if (edit.Brush.ChangedVoxels > 0 || !edit.Brush.LoadedChunks.empty())
+        {
+            if (m_VoxelCollision && m_VoxelCollision->IsReady())
+            {
+                const std::vector<Voxel::VoxelCollision::Chunk> rebuilt = m_VoxelCollision->Update(
+                    *m_VoxelWorld->World(), brush.MinVoxel(), brush.MaxVoxel(), edit.Brush.ChangedChunks, edit.Brush.LoadedChunks);
+                if (m_Physics3DScene && m_VoxelCollisionInPhysics == m_VoxelCollision && m_VoxelCollisionOwner != entt::null && !rebuilt.empty())
+                {
+                    std::vector<IPhysics3DScene::VoxelChunkCollider> chunks;
+                    chunks.reserve(rebuilt.size());
+                    for (const Voxel::VoxelCollision::Chunk& chunk : rebuilt)
+                        chunks.push_back({ chunk.Coord, chunk.Origin, chunk.Positions, chunk.Indices, chunk.Materials });
+                    m_Physics3DScene->SetVoxelColliders(Entity(m_VoxelCollisionOwner, this), chunks);
+                }
+            }
+        }
+        summary.Milliseconds = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+        return summary;
     }
 
     void Scene::SubmitVoxelWorld()

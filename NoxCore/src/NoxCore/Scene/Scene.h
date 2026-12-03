@@ -25,7 +25,7 @@
 namespace Nox
 {
     class Entity; // Forward declaration
-    namespace Voxel { class VoxelSceneWorld; class VoxelCollision; }
+    namespace Voxel { class VoxelSceneWorld; class VoxelCollision; struct VoxelBrush; }
     class VoxelChunkMeshes;
     struct AnimatorComponent;
     class IPhysics3DScene;
@@ -144,6 +144,20 @@ namespace Nox
         bool DumpSystemGraphs(const std::filesystem::path& directory);
 
         IPhysics3DScene* GetPhysics3DScene() { return m_Physics3DScene.get(); }
+
+        // The scene's voxel world (VX5: digging and building). Null without one, or until its first build is ready.
+        const Voxel::VoxelSceneWorld* GetVoxelWorld() const { return m_VoxelWorld.get(); }
+        // A brush edit (Play / Simulate; the main thread): the first one gives this scene its own copy of the world (Stop discards the
+        // edits, the editor's world stays), the GPU world and the collision follow. Refused (a warning, once) while Renderer Settings >
+        // Voxel Primary Visibility is Chunk Meshes -- they are not rebuilt after edits yet.
+        struct VoxelEditSummary
+        {
+            bool Applied = false;
+            uint64_t ChangedVoxels = 0;
+            std::vector<std::pair<uint16_t, uint32_t>> Removed; // material id, voxels removed
+            double Milliseconds = 0.0;                          // the edit, the collision rebuild and the physics bodies
+        };
+        VoxelEditSummary ApplyVoxelBrush(const Voxel::VoxelBrush& brush);
 
         // Runtime: places a prefab in the scene and spawns it at once (see PrefabInstance::Instantiate); physics bodies and scripts
         // of its entities start as if the scene had begun with them. Returns the instance root (invalid when it fails).
@@ -624,6 +638,8 @@ namespace Nox
         // The world's collision (shared with Play), and the one in the physics scene now (its bodies' material ids are its world's).
         std::shared_ptr<Voxel::VoxelCollision> m_VoxelCollision;
         std::shared_ptr<Voxel::VoxelCollision> m_VoxelCollisionInPhysics;
+        bool m_VoxelWorldEditable = false; // this scene's own copy (ApplyVoxelBrush)
+        bool m_VoxelChunkMeshEditWarned = false;
         entt::entity m_VoxelCollisionOwner = entt::null;
         // The world as chunk meshes while Renderer Settings > Voxel Primary Visibility is Chunk Meshes (SyncGpuScene; shared with Play).
         std::shared_ptr<VoxelChunkMeshes> m_VoxelChunkMeshes;

@@ -1954,7 +1954,19 @@ namespace Nox
         struct VoxelGpuState
         {
             std::shared_ptr<const Voxel::VoxelSceneWorld> World; // resident (or still uploading)
-            nri::Buffer Chunks, BrickTable, Pool, Palettes, Materials, Grid, SurfaceList, SkyLight;
+            // Pool and palettes grow at their end only (an edit appends: what a frame in flight reads stays); the tables three times -- an
+            // edit (VX5) writes them whole into a copy neither this frame nor the one in flight reads (its copies finish before the next
+            // frame: it is drawn from then on, Pending), so the header switches copies a frame after the upload.
+            nri::Buffer Pool, Palettes, Materials;
+            std::array<nri::Buffer, 3> Chunks, BrickTable, Grid, SurfaceList, SkyLight;
+            uint32_t Table = 0;                       // the copy this frame's header points at
+            int32_t Pending = -1;                     // a copy uploaded this frame, drawn from the next
+            uint64_t PendingFrame = 0;
+            std::array<uint64_t, 3> ReadFrame{};      // the last frame each copy was drawn (+1: 0 never)
+            std::array<uint32_t, 3> CopyChunks{}, CopySurface{}; // the chunk and surface brick counts each copy holds
+            uint64_t Generation = 0;   // the world's repack count these buffers were made for
+            uint64_t EditRevision = 0; // its edits uploaded
+            uint32_t PoolUploaded = 0, PaletteUploaded = 0; // words on the GPU
             uint32_t ResidentChunks = 0;
             uint32_t ResidentSurface = 0;
             uint64_t Bytes = 0;

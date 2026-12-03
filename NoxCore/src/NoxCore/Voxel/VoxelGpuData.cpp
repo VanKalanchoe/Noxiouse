@@ -220,7 +220,7 @@ namespace Nox::Voxel::Gpu
         return materials;
     }
 
-    PackedWorld AssembleWorld(const std::vector<PackedChunk>& chunks)
+    PackedWorld AssembleWorld(const std::vector<PackedChunk>& chunks, int32_t gridMargin)
     {
         PackedWorld world;
         world.Chunks.resize(chunks.size());
@@ -249,9 +249,19 @@ namespace Nox::Voxel::Gpu
             world.PaletteEnd.push_back(static_cast<uint32_t>(world.Palettes.size()));
             world.SurfaceEnd.push_back(static_cast<uint32_t>(world.SurfaceList.size()));
         }
-        BuildChunkGrid(world);
+        BuildChunkGrid(world, gridMargin);
         ComputeSkyLight(world);
         return world;
+    }
+
+    void ReserveCapacity(PackedWorld& world)
+    {
+        const uint32_t chunks = static_cast<uint32_t>(world.Chunks.size());
+        const uint32_t pool = static_cast<uint32_t>(world.Pool.size());
+        const uint32_t palettes = static_cast<uint32_t>(world.Palettes.size());
+        world.ChunkCapacity = chunks + std::max(chunks / 4u, 16u);
+        world.PoolCapacity = pool + std::max(pool / 4u, 1u << 20);
+        world.PaletteCapacity = palettes + std::max(palettes / 4u, 1u << 16);
     }
 
     void ComputeSkyLight(PackedWorld& world)
@@ -332,7 +342,7 @@ namespace Nox::Voxel::Gpu
         return word < world.SkyLight.size() ? static_cast<uint8_t>((world.SkyLight[word] >> ((brick % 4u) * 8u)) & 0xffu) : SkyLightMax;
     }
 
-    void BuildChunkGrid(PackedWorld& world)
+    void BuildChunkGrid(PackedWorld& world, int32_t margin)
     {
         world.Grid.clear();
         world.GridMin = world.GridSize = glm::ivec3(0);
@@ -344,6 +354,8 @@ namespace Nox::Voxel::Gpu
             lo = glm::min(lo, c.Chunk);
             hi = glm::max(hi, c.Chunk);
         }
+        lo -= glm::ivec3(margin);
+        hi += glm::ivec3(margin);
         world.GridMin = lo;
         world.GridSize = hi - lo + 1;
         world.Grid.assign(static_cast<size_t>(world.GridSize.x) * world.GridSize.y * world.GridSize.z, NoChunk);

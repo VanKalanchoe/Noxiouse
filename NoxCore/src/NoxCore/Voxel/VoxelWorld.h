@@ -55,6 +55,8 @@ namespace Nox::Voxel
         const ColumnHeights* Column(int32_t chunkX, int32_t chunkZ);
 
         size_t ChunkCount() const { return m_Chunks.size(); }
+        // A deep copy (chunks, column heights; the generator shared): the editable world of a Play session (VX5).
+        std::unique_ptr<VoxelWorld> Clone() const;
         size_t MemoryBytes() const;
         void ForEachChunk(const std::function<void(const glm::ivec3& chunk, const VoxelChunk& data)>& visit) const;
 

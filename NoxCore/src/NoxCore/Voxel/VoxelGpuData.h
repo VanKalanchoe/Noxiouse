@@ -103,10 +103,19 @@ namespace Nox::Voxel
             std::vector<uint32_t> Grid;
             // Sky light (ComputeSkyLight): SkyLightWordsPerChunk words per chunk slot, a byte per brick.
             std::vector<uint32_t> SkyLight;
+            // The GPU buffers' sizes (ReserveCapacity; 0: exactly the data): room for edits (VX5) -- chunk slots (the brick table, chunk
+            // records, sky light and surface list follow them), pool words and palette words -- so an edit appends instead of needing
+            // new buffers.
+            uint32_t ChunkCapacity = 0;
+            uint32_t PoolCapacity = 0;
+            uint32_t PaletteCapacity = 0;
         };
-        PackedWorld AssembleWorld(const std::vector<PackedChunk>& chunks);
-        // The chunk grid over the chunks' bounds; GridSize 0 when there are none.
-        void BuildChunkGrid(PackedWorld& world);
+        // `gridMargin`: chunks of room around the chunks' bounds in the chunk grid (chunks an edit loads there need no new grid).
+        PackedWorld AssembleWorld(const std::vector<PackedChunk>& chunks, int32_t gridMargin = 0);
+        // The chunk grid over the chunks' bounds (grown by `margin` chunks on every side); GridSize 0 when there are none.
+        void BuildChunkGrid(PackedWorld& world, int32_t margin = 0);
+        // Room for edits: a quarter more chunk slots, pool and palette words (at least 16 slots, 1 M pool words, 64 K palette words).
+        void ReserveCapacity(PackedWorld& world);
         // The sky light of every brick (AssembleWorld runs it after the grid): each grid column's bricks from the top get SkyLightMax down to
         // the first that is not empty; from those it spreads through empty bricks, one less per brick in every direction. A partial brick
         // (some voxels solid) takes light but does not pass it on (a cave's ceiling bricks are partial: the cave stays dark); a solid

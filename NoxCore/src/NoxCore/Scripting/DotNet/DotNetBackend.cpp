@@ -29,6 +29,9 @@
 #include "NoxCore/Scene/MaterialVariants.h"
 #include "NoxCore/Scene/ParticleSystem.h"
 #include "NoxCore/UI/GameUIManager.h"
+#include "NoxCore/Voxel/VoxelBrush.h"
+#include "NoxCore/Voxel/VoxelGpuData.h"
+#include "NoxCore/Voxel/VoxelSceneWorld.h"
 
 #include <thread>
 
@@ -55,6 +58,16 @@ namespace Nox
         };
         static_assert(sizeof(ManagedVector3) == sizeof(glm::vec3) && sizeof(glm::vec2) == 8, "Nox.Vector3 / Vector2 are passed as glm vectors");
         static_assert(sizeof(ManagedTransform) == 48 && sizeof(ManagedRaycastHit) == 48, "Nox.Transform / RaycastHit: C# sequential layout");
+        // Nox.VoxelHit (VX5).
+        struct ManagedVoxelHit
+        {
+            ManagedVector3d Point;
+            ManagedVector3 Normal;
+            float Distance;
+            int32_t VoxelX, VoxelY, VoxelZ;
+            uint32_t Material;
+        };
+        static_assert(sizeof(ManagedVoxelHit) == 56, "Nox.VoxelHit: C# sequential layout");
         Scene* s_Scene = nullptr;
         std::thread::id s_MainThread;
         using ManagedUICallbackFn = void(*)(uint64_t callbackId, const uint8_t* utf8Param, int32_t paramLen);
@@ -500,6 +513,121 @@ namespace Nox
             outHit->Normal = { hit.Normal.x, hit.Normal.y, hit.Normal.z };
             outHit->Distance = hit.Distance;
             return true;
+        }
+
+        // Nox.VoxelWorld (VX5): the scene's voxel world -- brushes in world units, materials by name, an exact voxel ray walk.
+        std::vector<std::pair<uint16_t, uint32_t>> s_LastVoxelRemoved; // (the last Apply's, per material)
+
+        const Voxel::VoxelSceneWorld* VoxelWorldOf(const char* call)
+        {
+            if (!s_Scene || !OnMainThread(call))
+                return nullptr;
+            const Voxel::VoxelSceneWorld* world = s_Scene->GetVoxelWorld();
+            return world && world->IsReady() && world->World() ? world : nullptr;
+        }
+
+        float VoxelGetVoxelSize()
+        {
+            const Voxel::VoxelSceneWorld* world = VoxelWorldOf("VoxelWorld.VoxelSize");
+            return world ? WorldUnits::FromMeters(world->Desc().VoxelSize) : 0.0f;
+        }
+
+        uint64_t VoxelApply(int32_t shape, int32_t operation, double centerX, double centerY, double centerZ, float sizeX, float sizeY, float sizeZ,
+                            Coral::String material, float noise, uint32_t seed)
+        {
+            s_LastVoxelRemoved.clear();
+            const Voxel::VoxelSceneWorld* world = VoxelWorldOf("VoxelWorld.Apply");
+            if (!world || shape < 0 || shape > 2 || operation < 0 || operation > 2)
+                return 0;
+            const double size = WorldUnits::FromMeters(world->Desc().VoxelSize);
+            const auto op = static_cast<Voxel::BrushOperation>(operation);
+            Voxel::MaterialId id = Voxel::Air;
+            if (op != Voxel::BrushOperation::Subtract)
+            {
+                const std::string name(material);
+                id = world->MaterialTable().Find(name);
+                if (id == Voxel::Air)
+                {
+                    NOX_CORE_ERROR("[C#] VoxelWorld.Apply: no voxel material '{}' (the default terrain has Grass, Dirt, Stone, Iron Ore)", name);
+                    return 0;
+                }
+            }
+            const glm::dvec3 center = glm::dvec3(centerX, centerY, centerZ) / size;
+            const glm::dvec3 extent = glm::dvec3(sizeX, sizeY, sizeZ) / size;
+            const double noiseVoxels = std::max(static_cast<double>(noise), 0.0) / size;
+            Voxel::VoxelBrush brush;
+            switch (static_cast<Voxel::BrushShape>(shape))
+            {
+            case Voxel::BrushShape::Box: brush = Voxel::VoxelBrush::Box(center, extent, op, id, noiseVoxels, seed); break;
+            case Voxel::BrushShape::Cylinder: brush = Voxel::VoxelBrush::Cylinder(center, extent.x, extent.y, op, id, noiseVoxels, seed); break;
+            default: brush = Voxel::VoxelBrush::Sphere(center, extent.x, op, id, noiseVoxels, seed); break;
+            }
+            const Scene::VoxelEditSummary summary = s_Scene->ApplyVoxelBrush(brush);
+            s_LastVoxelRemoved = summary.Removed;
+            return summary.ChangedVoxels;
+        }
+
+        uint32_t VoxelLastRemoved(Coral::String material)
+        {
+            const Voxel::VoxelSceneWorld* world = VoxelWorldOf("VoxelWorld.LastRemoved");
+            const std::string name(material);
+            const Voxel::MaterialId id = world && !name.empty() ? world->MaterialTable().Find(name) : Voxel::Air;
+            uint32_t count = 0;
+            for (const auto& [removed, voxels] : s_LastVoxelRemoved)
+                if (name.empty() || removed == id)
+                    count += voxels;
+            return count;
+        }
+
+        Coral::Bool32 VoxelRaycast(double originX, double originY, double originZ, float directionX, float directionY, float directionZ, float maxDistance,
+                                   ManagedVoxelHit* outHit)
+        {
+            *outHit = {};
+            const Voxel::VoxelSceneWorld* world = VoxelWorldOf("VoxelWorld.Raycast");
+            const glm::vec3 direction(directionX, directionY, directionZ);
+            if (!world || glm::length(direction) < 1e-6f || maxDistance <= 0.0f)
+                return false;
+            const double size = WorldUnits::FromMeters(world->Desc().VoxelSize);
+            const glm::dvec3 start = glm::dvec3(originX, originY, originZ) / size;
+            const glm::dvec3 cell = glm::floor(start);
+            const glm::ivec3 originVoxel(cell);
+            const glm::vec3 inCell(start - cell);
+            const glm::vec3 unit = glm::normalize(direction);
+            const Voxel::Gpu::Hit hit = Voxel::Gpu::TraceReference(*world->World(), originVoxel, inCell, unit, static_cast<float>(maxDistance / size));
+            if (!hit.Found)
+                return false;
+            const glm::dvec3 point = (cell + glm::dvec3(inCell) + glm::dvec3(unit) * static_cast<double>(hit.T)) * size;
+            static constexpr glm::vec3 normals[6] = { { 1, 0, 0 }, { -1, 0, 0 }, { 0, 1, 0 }, { 0, -1, 0 }, { 0, 0, 1 }, { 0, 0, -1 } };
+            const glm::vec3 normal = hit.Face >= 0 && hit.Face < 6 ? normals[hit.Face] : -unit;
+            outHit->Point = { point.x, point.y, point.z };
+            outHit->Normal = { normal.x, normal.y, normal.z };
+            outHit->Distance = static_cast<float>(hit.T * size);
+            outHit->VoxelX = hit.Voxel.x;
+            outHit->VoxelY = hit.Voxel.y;
+            outHit->VoxelZ = hit.Voxel.z;
+            outHit->Material = world->World()->GetVoxel(hit.Voxel);
+            return true;
+        }
+
+        uint32_t VoxelGetMaterialAt(double x, double y, double z)
+        {
+            const Voxel::VoxelSceneWorld* world = VoxelWorldOf("VoxelWorld.GetMaterial");
+            if (!world)
+                return 0;
+            const double size = WorldUnits::FromMeters(world->Desc().VoxelSize);
+            return world->World()->GetVoxel(glm::ivec3(glm::floor(glm::dvec3(x, y, z) / size)));
+        }
+
+        // The material's name as UTF-8 into the caller's buffer (Entity_GetMetadata's way): its length, -1 for no such material.
+        int32_t VoxelGetMaterialName(uint32_t id, uint8_t* buffer, int32_t capacity)
+        {
+            const Voxel::VoxelSceneWorld* world = VoxelWorldOf("VoxelWorld.MaterialName");
+            if (!world || id == 0 || id >= world->MaterialTable().Size())
+                return -1;
+            const std::string& name = world->MaterialTable().Get(static_cast<Voxel::MaterialId>(id)).Name;
+            if (buffer && capacity > 0)
+                std::memcpy(buffer, name.data(), std::min<size_t>(name.size(), static_cast<size_t>(capacity)));
+            return static_cast<int32_t>(name.size());
         }
 
         // Nox.ParticleEmitterComponent.
@@ -2030,6 +2158,12 @@ namespace Nox
         assembly.AddInternalCall("Nox.InternalCalls", "Entity_SetMesh", reinterpret_cast<void*>(&EntitySetMesh));
         assembly.AddInternalCall("Nox.InternalCalls", "Entity_SetMeshCollider", reinterpret_cast<void*>(&EntitySetMeshCollider));
         assembly.AddInternalCall("Nox.InternalCalls", "Physics_Raycast", reinterpret_cast<void*>(&PhysicsRaycast));
+        assembly.AddInternalCall("Nox.InternalCalls", "Voxel_GetVoxelSize", reinterpret_cast<void*>(&VoxelGetVoxelSize));
+        assembly.AddInternalCall("Nox.InternalCalls", "Voxel_Apply", reinterpret_cast<void*>(&VoxelApply));
+        assembly.AddInternalCall("Nox.InternalCalls", "Voxel_LastRemoved", reinterpret_cast<void*>(&VoxelLastRemoved));
+        assembly.AddInternalCall("Nox.InternalCalls", "Voxel_Raycast", reinterpret_cast<void*>(&VoxelRaycast));
+        assembly.AddInternalCall("Nox.InternalCalls", "Voxel_GetMaterialAt", reinterpret_cast<void*>(&VoxelGetMaterialAt));
+        assembly.AddInternalCall("Nox.InternalCalls", "Voxel_GetMaterialName", reinterpret_cast<void*>(&VoxelGetMaterialName));
         assembly.AddInternalCall("Nox.InternalCalls", "RigidBody_SetLinearVelocity", reinterpret_cast<void*>(&RigidBodySetLinearVelocity));
         assembly.AddInternalCall("Nox.InternalCalls", "RigidBody_AddForce", reinterpret_cast<void*>(&RigidBodyAddForce));
         assembly.AddInternalCall("Nox.InternalCalls", "RigidBody_AddImpulse", reinterpret_cast<void*>(&RigidBodyAddImpulse));
