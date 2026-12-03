@@ -520,6 +520,10 @@ namespace Nox
                                                  0.0f, m_voxelCaptureNearPipeline, m_voxelCapturePipeline);
                             if (entryCount == 0)
                                 continue;
+                            // The voxel draw bound its own pipelines: the meshes' is bound again. (Without this, from the second face on
+                            // the cursor still thought the capture pipeline bound and drew the meshes with the voxel shaders -- reading
+                            // the meshlet push data as voxel data: garbage on D3D12, a read of address 0 and a lost device on Vulkan.)
+                            cursor.boundPipeline = nullptr;
                             cursor.references.matrixReference = bufferReadRef(m_irradianceFaceUniforms[frameIndex][k * 6 + face]);
                             drawMeshletBucket(cmd, cursor, RenderBucket::Opaque, m_irradianceCapturePipeline, NRI_CULL_MODE_BACK, true, false);
                             drawMeshletBucket(cmd, cursor, RenderBucket::OpaqueDoubleSided, m_irradianceCapturePipeline, NRI_CULL_MODE_NONE, true, false);

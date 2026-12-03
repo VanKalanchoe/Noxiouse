@@ -941,6 +941,7 @@ namespace Nox
                                                  glm::vec3(m_lightBufferObjects[entry.LightIndex].position), m_localShadows.views[view].texelPerDepth,
                                                  slopeBias, m_voxelShadowNearPipeline, m_voxelShadowPipeline);
                             cmd.setDepthBiasEnable(slopeBias > 0.0f);
+                            cursor.boundPipeline = nullptr; // (it bound the voxel pipelines: the meshes' is bound again -- see the probe capture)
                         }
                         if (entryCount == 0)
                             continue;
