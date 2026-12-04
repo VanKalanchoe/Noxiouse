@@ -1095,6 +1095,22 @@ static void TestVoxelBrush()
     using namespace VoxelWorldTest;
     SECTION("voxel brushes (VX5)");
 
+    // One block (VoxelDigTest in a block world: a brush smaller than a voxel takes none, so it digs, paints and builds a block -- a sphere
+    // or box 0.45 voxels across its centre at the voxel's centre): exactly that voxel.
+    {
+        VoxelWorld blocks(VoxelWorldSettings{});
+        VoxelChunk* chunk = blocks.Load(glm::ivec3(0));
+        if (chunk)
+            chunk->Fill(1);
+        const glm::dvec3 centre(10.5, 20.5, 30.5);
+        const BrushResult dig = ApplyBrush(blocks, VoxelBrush::Sphere(centre, 0.45, BrushOperation::Subtract));
+        const bool dugOne = dig.ChangedVoxels == 1 && blocks.GetVoxel({ 10, 20, 30 }) == Air;
+        const BrushResult build = ApplyBrush(blocks, VoxelBrush::Box(centre, glm::dvec3(0.45), BrushOperation::Add, 2));
+        const bool builtOne = build.ChangedVoxels == 1 && blocks.GetVoxel({ 10, 20, 30 }) == 2;
+        CHECK(chunk && dugOne && builtOne, "a block-sized dig changes {} voxel(s) (1: the aimed one), a block-sized build {}", dig.ChangedVoxels,
+              build.ChangedVoxels);
+    }
+
     // The plain answer: voxel centres within the shape (centre and radius exact in 1/256 voxels, so both agree to the last voxel).
     auto sphereCount = [](const glm::dvec3& c, double r)
     {
@@ -2037,7 +2053,7 @@ static void TestVoxelChunkMeshStreaming()
         if (changes.Empty() || inFlight)
             return;
         const auto start = std::chrono::steady_clock::now();
-        inFlight = changes.TakeTask(*world->World());
+        inFlight = changes.TakeTask(*world->World(), 4); // (at most 4 streamed chunks a task, as the engine's 16: the rest wait)
         const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
         takeMs += ms;
         worstTakeMs = std::max(worstTakeMs, ms);
@@ -2082,9 +2098,11 @@ static void TestVoxelChunkMeshStreaming()
         takeTask();
         std::this_thread::sleep_for(std::chrono::milliseconds(2));
     }
-    finishTask();
-    takeTask();
-    finishTask();
+    while (!changes.Empty() || inFlight)
+    {
+        finishTask();
+        takeTask();
+    }
 
     VoxelMeshState full;
     full.Build(*world->World());

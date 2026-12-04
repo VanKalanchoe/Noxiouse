@@ -51,14 +51,24 @@ public sealed class VoxelDigTest : EntityBehaviour
             return;
         }
 
+        // A brush takes the voxels whose centres it holds: one smaller than a voxel (a 40 cm dig in a world of 1 m blocks) would take
+        // none. Then it is one block -- centred on the voxel aimed at (dig, paint) or the one in front of the face (build), a little
+        // smaller than a voxel so it holds exactly that centre.
+        float voxel = VoxelWorld.VoxelSize;
+        Vector3d aimed = new Vector3d((hit.VoxelX + 0.5) * voxel, (hit.VoxelY + 0.5) * voxel, (hit.VoxelZ + 0.5) * voxel);
+        bool blockDig = DigRadius < voxel * 0.87f, blockBuild = BuildHalfSize < voxel * 0.5f;
         VoxelBrush brush = kind switch
         {
-            EditKind.Dig => VoxelBrush.Sphere(hit.Point, DigRadius, VoxelBrushOperation.Subtract, null, DigNoise, m_Seed++),
+            EditKind.Dig => blockDig ? VoxelBrush.Sphere(aimed, voxel * 0.45f, VoxelBrushOperation.Subtract)
+                                     : VoxelBrush.Sphere(hit.Point, DigRadius, VoxelBrushOperation.Subtract, null, DigNoise, m_Seed++),
             EditKind.Blast => VoxelBrush.Sphere(hit.Point, BlastRadius, VoxelBrushOperation.Subtract, null, BlastRadius * 0.2f, m_Seed++),
-            EditKind.Paint => VoxelBrush.Sphere(hit.Point, BuildHalfSize * 2.0f, VoxelBrushOperation.Paint, PaintMaterial),
-            // On the face aimed at: the cube's centre half its size out along the normal.
-            _ => VoxelBrush.Box(hit.Point + hit.Normal * BuildHalfSize, new Vector3(BuildHalfSize, BuildHalfSize, BuildHalfSize),
-                                VoxelBrushOperation.Add, BuildMaterial)
+            EditKind.Paint => blockBuild ? VoxelBrush.Sphere(aimed, voxel * 0.45f, VoxelBrushOperation.Paint, PaintMaterial)
+                                         : VoxelBrush.Sphere(hit.Point, BuildHalfSize * 2.0f, VoxelBrushOperation.Paint, PaintMaterial),
+            // On the face aimed at: the cube's centre half its size out along the normal (a block: the voxel in front of the face).
+            _ => blockBuild ? VoxelBrush.Box(aimed + hit.Normal * voxel, new Vector3(voxel * 0.45f, voxel * 0.45f, voxel * 0.45f), VoxelBrushOperation.Add,
+                                             BuildMaterial)
+                            : VoxelBrush.Box(hit.Point + hit.Normal * BuildHalfSize, new Vector3(BuildHalfSize, BuildHalfSize, BuildHalfSize),
+                                             VoxelBrushOperation.Add, BuildMaterial)
         };
         Stopwatch watch = Stopwatch.StartNew();
         long changed = VoxelWorld.Apply(brush);

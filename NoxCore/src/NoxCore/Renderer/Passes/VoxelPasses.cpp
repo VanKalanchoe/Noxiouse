@@ -567,9 +567,8 @@ namespace Nox
         header.entityID = submission.EntityID;
         header.materialCount = static_cast<uint32_t>(std::max<size_t>(submission.World->Materials().size(), 1));
         // Brick mips (VX6): the camera's point (every view of the frame chooses the levels from it) and the two distances in voxels.
-        const float lodVoxels = m_voxelLodDistanceMeters > 0.0f ? static_cast<float>(WorldUnits::FromMeters(m_voxelLodDistanceMeters) / voxelSize) : 3.0e38f;
-        header.lod1Distance = lodVoxels;
-        header.lod2Distance = m_voxelLodDistanceMeters > 0.0f ? 2.0f * lodVoxels : 3.0e38f;
+        header.lod1Distance = m_voxelLodDistanceVoxels > 0.0f ? m_voxelLodDistanceVoxels : 3.0e38f;
+        header.lod2Distance = m_voxelLodDistanceVoxels > 0.0f ? 2.0f * m_voxelLodDistanceVoxels : 3.0e38f;
         header.lodEye = glm::vec3(GetCameraWorldPosition() / voxelSize - origin);
         header.lodTint = m_voxelShowLod ? 1u : 0u;
         header.lodFrame = static_cast<uint32_t>(m_sceneFrameCounter);
