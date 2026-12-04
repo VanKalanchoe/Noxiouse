@@ -219,8 +219,8 @@ namespace Nox
             if (!m_voxels.Chunks[table])
             {
                 m_voxels.Chunks[table] = make(sizeof(Gpu::ChunkRecord) * uint64_t(chunkCapacity), kNames[table][0]);
-                m_voxels.BrickTable[table] = make(sizeof(uint32_t) * uint64_t(chunkCapacity) * Gpu::BricksPerChunk, kNames[table][1]);
-                m_voxels.SurfaceList[table] = make(sizeof(uint32_t) * uint64_t(chunkCapacity) * Gpu::BricksPerChunk, kNames[table][3]);
+                m_voxels.BrickTable[table] = make(sizeof(uint32_t) * uint64_t(chunkCapacity) * Gpu::BrickTableStride, kNames[table][1]);
+                m_voxels.SurfaceList[table] = make(sizeof(uint32_t) * uint64_t(chunkCapacity) * Gpu::BrickTableStride, kNames[table][3]);
                 m_voxels.SkyLight[table] = make(sizeof(uint32_t) * uint64_t(chunkCapacity) * Gpu::SkyLightWordsPerChunk, kNames[table][4]);
             }
         };
@@ -401,14 +401,13 @@ namespace Nox
             glm::ivec3 lo(std::numeric_limits<int>::max()), hi(std::numeric_limits<int>::min());
             for (const uint32_t entry : packed.SurfaceList)
             {
-                const uint32_t slot = entry >> 9u;
-                const uint32_t brick = entry & 511u;
-                if (slot >= packed.Chunks.size())
+                const uint32_t slot = Gpu::SurfaceSlot(entry);
+                const uint32_t brick = Gpu::SurfaceBrick(entry);
+                if (entry == Gpu::SurfaceHole || slot >= packed.Chunks.size())
                     continue;
-                const glm::ivec3 base = packed.Chunks[slot].Chunk * 64 +
-                                        glm::ivec3(static_cast<int>(brick & 7u), static_cast<int>((brick >> 3u) & 7u), static_cast<int>(brick >> 6u)) * 8;
+                const glm::ivec3 base = packed.Chunks[slot].Chunk * 64 + Gpu::BrickOrigin(brick);
                 lo = glm::min(lo, base);
-                hi = glm::max(hi, base + 8);
+                hi = glm::max(hi, base + Gpu::BrickExtent(brick));
             }
             m_voxels.SurfaceBoundsValid = !packed.SurfaceList.empty();
             m_voxels.SurfaceMinVoxel = lo;
@@ -491,7 +490,7 @@ namespace Nox
             uint64_t bytes = 0;
             while (last < chunkCount)
             {
-                const uint64_t cost = sizeof(Gpu::ChunkRecord) + sizeof(uint32_t) * (Gpu::BricksPerChunk + Gpu::SkyLightWordsPerChunk + (packed.PoolEnd[last] - poolStart(last)) +
+                const uint64_t cost = sizeof(Gpu::ChunkRecord) + sizeof(uint32_t) * (Gpu::BrickTableStride + Gpu::SkyLightWordsPerChunk + (packed.PoolEnd[last] - poolStart(last)) +
                                                                                       (packed.PaletteEnd[last] - paletteStart(last)) +
                                                                                       (packed.SurfaceEnd[last] - surfaceStart(last)));
                 if (last > first && bytes + cost > budget)
@@ -501,8 +500,8 @@ namespace Nox
             }
             const uint32_t t = m_voxels.Table;
             upload(m_voxels.Chunks[t], packed.Chunks.data() + first, sizeof(Gpu::ChunkRecord) * (last - first), sizeof(Gpu::ChunkRecord) * uint64_t(first));
-            upload(m_voxels.BrickTable[t], packed.BrickTable.data() + uint64_t(first) * Gpu::BricksPerChunk, sizeof(uint32_t) * uint64_t(last - first) * Gpu::BricksPerChunk,
-                   sizeof(uint32_t) * uint64_t(first) * Gpu::BricksPerChunk);
+            upload(m_voxels.BrickTable[t], packed.BrickTable.data() + uint64_t(first) * Gpu::BrickTableStride,
+                   sizeof(uint32_t) * uint64_t(last - first) * Gpu::BrickTableStride, sizeof(uint32_t) * uint64_t(first) * Gpu::BrickTableStride);
             upload(m_voxels.Pool, packed.Pool.data() + poolStart(first), sizeof(uint32_t) * uint64_t(packed.PoolEnd[last - 1] - poolStart(first)),
                    sizeof(uint32_t) * uint64_t(poolStart(first)));
             upload(m_voxels.Palettes, packed.Palettes.data() + paletteStart(first), sizeof(uint32_t) * uint64_t(packed.PaletteEnd[last - 1] - paletteStart(first)),
@@ -567,6 +566,12 @@ namespace Nox
         header.originOffset = glm::vec3(origin * voxelSize - GetRenderOrigin());
         header.entityID = submission.EntityID;
         header.materialCount = static_cast<uint32_t>(std::max<size_t>(submission.World->Materials().size(), 1));
+        // Brick mips (VX6): the camera's point (every view of the frame chooses the levels from it) and the two distances in voxels.
+        const float lodVoxels = m_voxelLodDistanceMeters > 0.0f ? static_cast<float>(WorldUnits::FromMeters(m_voxelLodDistanceMeters) / voxelSize) : 3.0e38f;
+        header.lod1Distance = lodVoxels;
+        header.lod2Distance = m_voxelLodDistanceMeters > 0.0f ? 2.0f * lodVoxels : 3.0e38f;
+        header.lodEye = glm::vec3(GetCameraWorldPosition() / voxelSize - origin);
+        header.lodTint = m_voxelShowLod ? 1u : 0u;
         memcpy(m_voxelHeaderMapped[currentImage], &header, sizeof(header));
         m_voxelHeader = header;
         uniformData.voxelWorldReference = bufferReadRef(m_voxelHeaderBuffers[currentImage]);

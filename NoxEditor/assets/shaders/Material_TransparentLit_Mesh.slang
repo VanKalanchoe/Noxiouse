@@ -1431,7 +1431,7 @@ bool voxel_forward(VoxelBrickVertex input, PushConstantVoxelBricks pushConstant,
     VoxelSurfaceHit hit;
     if (!voxel_hit_from_eye(world, input.entry, ubo.cameraWorldPos.xyz, input.renderPos, hit))
         return false;
-    const GpuVoxelMaterial material = voxel_material(world, voxel_material_id(world, hit.slot, hit.local));
+    const GpuVoxelMaterial material = voxel_material(world, voxel_material_id_lod(world, hit.slot, hit.local, hit.lod));
 
     InstanceData instance = (InstanceData)0;
     instance.modelMatrix = float4x4(1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0);

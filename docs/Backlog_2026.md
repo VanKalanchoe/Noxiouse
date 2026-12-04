@@ -479,6 +479,10 @@ Built items many of which the user has not tested yet (marked "untested"); the p
   User test 3: still 60-70 fps moving, Stop ~1 s -- fixed the same day (changed boxes into m_frameChangedBounds instead of a
   revision that redrew all cascades and probes; dirty pages for Stop's write-back). Not yet re-run by the user. That build
   crashed in voxelShadowRevision without a voxel world (null World read before the active check) -- fixed the same day.
+  User-tested 2026-12-05 ("ok go next step").
+- 2026-12-05: **VX6 part 2, brick mips and LOD by distance** (coarse bricks of 2^3 / 4^3-voxel cells per chunk, culling picks each
+  chunk's level by its distance to the camera, resolve reads the coarse material; Renderer Settings > Voxel World > LOD Distance /
+  Show LOD; Brick Boxes only). NoxToolsTest "voxel brick mips". Not yet run in the editor.
 
 - 2026-11-26 (user-tested 2026-11-27): **VX0 MagicaVoxel `.vox` models** (`Voxel_Plan_2026-11.md` §4): the Content Browser imports
   `.vox` with the **Import Voxel Model** window (Voxel Size, Pivot, Merge Faces, Combine Models) into static meshes with exact palette

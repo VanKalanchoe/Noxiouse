@@ -76,7 +76,7 @@ void voxel_brick_box(GpuVoxelWorld world, uint entry, out float3 boxMin, out flo
 {
     const int3 base = voxel_surface_brick_base(world, entry);
     boxMin = voxel_to_render(world, float3(base));
-    boxMax = boxMin + world.voxelSize * 8.0;
+    boxMax = boxMin + world.voxelSize * float(voxel_surface_brick_extent(entry));
 }
 
 // Phase 1: every surface brick -- near (drawn with all faces), culled, visible (drawn now) or occluded (phase 2 tests it again).
@@ -89,8 +89,12 @@ void cullMain(uint3 id : SV_DispatchThreadID, uniform PushConstantVoxelCull push
     if (id.x >= world.surfaceCount)
         return;
     const uint entry = BufferRef<uint>(world.surfaceListReference)[id.x];
-    if (entry == 0xffffffffu)
+    if (entry == VOXEL_SURFACE_HOLE)
         return; // (a hole: a slot's unused room in the surface list, VX6 -- Gpu::SurfaceHole)
+    // The brick mips (VX6): only the bricks of the level the chunk is drawn with this frame (from the camera, in every view).
+    const GpuVoxelChunk chunkRecord = BufferRef<GpuVoxelChunk>(world.chunksReference)[voxel_entry_slot(entry)];
+    if (voxel_brick_lod(voxel_entry_brick(entry)) != voxel_chunk_lod(world, chunkRecord.chunk))
+        return;
     const CullView view = BufferRef<CullView>(pushConstant.viewReference).Load(0);
     float3 boxMin, boxMax;
     voxel_brick_box(world, entry, boxMin, boxMax);
@@ -101,7 +105,7 @@ void cullMain(uint3 id : SV_DispatchThreadID, uniform PushConstantVoxelCull push
     const float3 eyeRender = pushConstant.useEye != 0u ? float3(pushConstant.eyeX, pushConstant.eyeY, pushConstant.eyeZ) : ubo.cameraWorldPos.xyz;
     const float3 camera = voxel_from_render(world, eyeRender);
     const float3 brickMin = voxel_from_render(world, boxMin);
-    const float3 outside = max(max(brickMin - camera, camera - (brickMin + 8.0)), float3(0.0));
+    const float3 outside = max(max(brickMin - camera, camera - (brickMin + float(voxel_surface_brick_extent(entry)))), float3(0.0));
     // The near plane's farthest point from the camera (its corner, unprojected from reverse-Z depth 1), in voxels: anything closer may be cut.
     const float4 nearCorner = mul(ubo.invViewProj, float4(1.0, 1.0, 1.0, 1.0));
     const float nearReach = length(nearCorner.xyz / nearCorner.w - eyeRender) / world.voxelSize;
@@ -227,7 +231,8 @@ void brickMeshMain(
     {
         const uint entry = list[first + v / 8u];
         const uint corner = v & 7u;
-        const float3 cornerVoxel = float3(voxel_surface_brick_base(world, entry)) + float3(float(corner & 1u), float((corner >> 1u) & 1u), float((corner >> 2u) & 1u)) * 8.0;
+        const float3 cornerVoxel = float3(voxel_surface_brick_base(world, entry)) +
+                                   float3(float(corner & 1u), float((corner >> 1u) & 1u), float((corner >> 2u) & 1u)) * float(voxel_surface_brick_extent(entry));
         const float3 p = voxel_to_render(world, cornerVoxel);
         vertices[v].pos = mul(viewProj, float4(p, 1.0));
         vertices[v].renderPos = p;
@@ -245,12 +250,13 @@ void brickMeshMain(
         const uint local = t % 12u;
         const uint face = local / 2u;
         const float3 brickMin = float3(voxel_surface_brick_base(world, list[first + brick]));
+        const float extent = float(voxel_surface_brick_extent(list[first + brick]));
         const uint axis = face / 2u;
         const bool positive = (face & 1u) == 0u;
         // A shadow view: the faces turned towards the sun (an orthographic view has no camera position).
         const float towardsSun = -(axis == 0u ? pushConstant.lightDirectionX : (axis == 1u ? pushConstant.lightDirectionY : pushConstant.lightDirectionZ));
         const bool facing = pushConstant.shadow == 1u ? (positive ? towardsSun > 0.0 : towardsSun < 0.0)
-                                                       : (positive ? camera[axis] > brickMin[axis] + 8.0 : camera[axis] < brickMin[axis]);
+                                                       : (positive ? camera[axis] > brickMin[axis] + extent : camera[axis] < brickMin[axis]);
         triangles[t] = uint3(VoxelBoxTriangles[local * 3u], VoxelBoxTriangles[local * 3u + 1u], VoxelBoxTriangles[local * 3u + 2u]) + brick * 8u;
         primitives[t].cull = !(facing || pushConstant.list == 2u);
     }
@@ -265,22 +271,10 @@ bool voxel_brick_pixel(VoxelBrickVertex input, PushConstantVoxelBricks pushConst
     const GpuVoxelWorld world = voxel_world(ubo);
     const float3 o = voxel_from_render(world, ubo.cameraWorldPos.xyz);
     const float3 d = (input.renderPos - ubo.cameraWorldPos.xyz) / world.voxelSize; // through this pixel (the box point it rasterized)
-    const uint slot = input.entry >> 9u;
-    const uint brick = input.entry & 511u;
-    const uint entry = voxel_brick_entry(world, slot, brick);
-    if (entry == 0u)
+    VoxelBrickRayHit hit;
+    if (!voxel_brick_ray(world, input.entry, o, d, hit))
         return false;
-    const int3 base = voxel_surface_brick_base(world, input.entry);
-    const float3 invD = voxel_inverse_direction(d);
-    const VoxelBoxSpan span = voxel_intersect_box(o, invD, float3(base), float3(base + 8));
-    if (span.enter > span.exit || span.exit < 0.0)
-        return false;
-    const bool inside = span.enter < 0.0;
-    const VoxelHit hit = voxel_walk_brick(world, entry, base, o, d, invD, inside ? 0.0 : span.enter, inside ? -1 : span.axis, span.exit);
-    if (!hit.found)
-        return false;
-    const int3 local = voxel_brick_coords(brick) * 8 + hit.cell;
-    visibility = uint2(VOXEL_VISIBILITY_TAG | slot, voxel_index_in_chunk(local) | (voxel_face_bits(hit.face) << 18u));
+    visibility = uint2(VOXEL_VISIBILITY_TAG | hit.slot, voxel_index_in_chunk(hit.local) | (voxel_face_bits(hit.face) << 18u) | (hit.lod << 21u));
     const float4 clip = mul(mul(ubo.proj, ubo.view), float4(voxel_to_render(world, o + d * hit.t), 1.0));
     depth = clip.w > 1e-6 ? saturate(clip.z / clip.w) : 1.0; // (the camera inside the voxel: at the near plane)
     return true;
@@ -337,18 +331,8 @@ bool voxel_brick_shadow_depth(VoxelBrickVertex input, PushConstantVoxelBricks pu
         o = voxel_from_render(world, light);
         d = (input.renderPos - light) / world.voxelSize;
     }
-    const uint slot = input.entry >> 9u;
-    const uint brick = input.entry & 511u;
-    const uint entry = voxel_brick_entry(world, slot, brick);
-    if (entry == 0u)
-        return false;
-    const int3 base = voxel_surface_brick_base(world, input.entry);
-    const float3 invD = voxel_inverse_direction(d);
-    const VoxelBoxSpan span = voxel_intersect_box(o, invD, float3(base), float3(base + 8));
-    if (span.enter > span.exit || span.exit < 0.0)
-        return false;
-    const VoxelHit hit = voxel_walk_brick(world, entry, base, o, d, invD, max(span.enter, 0.0), span.enter < 0.0 ? -1 : span.axis, span.exit);
-    if (!hit.found)
+    VoxelBrickRayHit hit;
+    if (!voxel_brick_ray(world, input.entry, o, d, hit))
         return false;
     // The slope-scaled bias (shaderIO.h PushConstantVoxelBricks::shadowSlopeBias): without it a lit face's stored depth is its own, and the
     // lookup's noisy filter flips between lit and shadowed from frame to frame (the user saw it flicker; meshes get the rasterizer's bias).
@@ -407,7 +391,7 @@ bool voxel_brick_capture(VoxelBrickVertex input, PushConstantVoxelBricks pushCon
     VoxelSurfaceHit hit;
     if (!voxel_hit_from_eye(world, input.entry, eye, input.renderPos, hit))
         return false;
-    const GpuVoxelMaterial material = voxel_material(world, voxel_material_id(world, hit.slot, hit.local));
+    const GpuVoxelMaterial material = voxel_material(world, voxel_material_id_lod(world, hit.slot, hit.local, hit.lod));
     const float2 octahedral = oct_encode(hit.normal);
     result.albedo = float4(saturate(material.baseColor.rgb) * (1.0 - saturate(material.metallic)), octahedral.x);
     result.emission = float4(max(material.emission.rgb, float3(0.0)), octahedral.y);
@@ -531,7 +515,7 @@ bool voxel_brick_unlit(VoxelBrickVertex input, PushConstantVoxelBricks pushConst
     VoxelSurfaceHit hit;
     if (!voxel_hit_from_eye(world, input.entry, ubo.cameraWorldPos.xyz, input.renderPos, hit))
         return false;
-    const GpuVoxelMaterial material = voxel_material(world, voxel_material_id(world, hit.slot, hit.local));
+    const GpuVoxelMaterial material = voxel_material(world, voxel_material_id_lod(world, hit.slot, hit.local, hit.lod));
     color = float4(saturate(material.baseColor.rgb) + max(material.emission.rgb, float3(0.0)), 1.0);
     entityID = world.entityID;
     depth = voxel_view_depth(ubo, hit.renderPos, false);

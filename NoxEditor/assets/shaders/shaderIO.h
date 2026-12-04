@@ -970,18 +970,24 @@ struct CullView
 // The voxel world (docs/Voxel_Plan_2026-11.md §5 GPU side, VX2; Voxel.slang, NoxCore/Voxel/VoxelGpuData.h, which packs it and walks
 // rays the same way on the CPU for the tests). Positions: world voxels are integers; the shaders work in voxel units relative to
 // GpuVoxelWorld::originVoxel (a voxel near the render origin), render space = voxel space x voxelSize + originOffset.
-// Brick table entry (per chunk slot 512, BrickInChunk order): 0 empty; VOXEL_ENTRY_UNIFORM | material id; VOXEL_ENTRY_FULL | the brick's
-// first word in the pool -- 16 words of occupancy (word pair z, bit y * 8 + x), then its palette indices, 4 to a word (2 for a chunk
-// with VOXEL_CHUNK_TWO_BYTE).
+// Brick table entry (per chunk slot VOXEL_BRICK_TABLE_STRIDE: its 512 bricks in BrickInChunk order, then the coarse bricks of the brick
+// mips -- VX6: 64 of LOD 1 from 512, 8 of LOD 2 from 576, each 8^3 cells of 2^3 / 4^3 voxels stored as a brick): 0 empty;
+// VOXEL_ENTRY_UNIFORM | material id; VOXEL_ENTRY_FULL | the brick's first word in the pool -- 16 words of occupancy (word pair z, bit
+// y * 8 + x), then its palette indices, 4 to a word (2 for a chunk with VOXEL_CHUNK_TWO_BYTE). Surface list entries: slot <<
+// VOXEL_SURFACE_SHIFT | brick index; VOXEL_SURFACE_HOLE: none (a slot's unused room).
 STATIC_CONST uint32_t VOXEL_ENTRY_UNIFORM = 0x80000000u;
 STATIC_CONST uint32_t VOXEL_ENTRY_FULL = 0x40000000u;
 STATIC_CONST uint32_t VOXEL_ENTRY_PAYLOAD = 0x3fffffffu;
 STATIC_CONST uint32_t VOXEL_MASK_WORDS = 16;
 STATIC_CONST uint32_t VOXEL_CHUNK_TWO_BYTE = 1u;
 STATIC_CONST uint32_t VOXEL_NO_CHUNK = 0xffffffffu;
+STATIC_CONST uint32_t VOXEL_BRICK_TABLE_STRIDE = 584u;
+STATIC_CONST uint32_t VOXEL_SURFACE_SHIFT = 10u;
+STATIC_CONST uint32_t VOXEL_SURFACE_HOLE = 0xffffffffu;
 // A voxel pixel in the visibility buffer: .x = VOXEL_VISIBILITY_TAG | chunk slot (instance slots + 1 stay far below the tag), .y = the
 // voxel's index in its chunk (x + 64 y + 4096 z) | the face it was entered through << 18 (0..5: +X, -X, +Y, -Y, +Z, -Z; 7: the camera
-// is inside it). The G-buffer resolve reads its material from the world; every other reader only asks .x != 0.
+// is inside it) | the brick mip level << 21 (VX6: 0 the voxel itself; 1 / 2 the coarse cell whose lowest corner is that voxel). The
+// G-buffer resolve reads its material from the world; every other reader only asks .x != 0.
 STATIC_CONST uint32_t VOXEL_VISIBILITY_TAG = 0x80000000u;
 STATIC_CONST uint32_t VOXEL_FACE_INSIDE = 7u;
 // Brick boxes per task group (each task group launches VOXEL_BRICKS_PER_TASK / VOXEL_BRICKS_PER_MESH mesh groups).
@@ -1011,12 +1017,12 @@ struct GpuVoxelMaterial
 struct GpuVoxelWorld
 {
     uint64_t chunksReference;      // GpuVoxelChunk per chunk slot
-    uint64_t brickTableReference;  // uint per brick (512 per chunk slot)
+    uint64_t brickTableReference;  // uint per brick (VOXEL_BRICK_TABLE_STRIDE per chunk slot: 512 bricks, then the coarse ones)
     uint64_t poolReference;        // uint words of the full bricks
     uint64_t palettesReference;    // uint material id per palette entry
     uint64_t materialsReference;   // GpuVoxelMaterial per material id
     uint64_t gridReference;        // uint chunk slot per grid cell (VOXEL_NO_CHUNK), x fastest: the compute rays' chunk lookup
-    uint64_t surfaceListReference; // uint slot << 9 | brick: the brick boxes the culling tests
+    uint64_t surfaceListReference; // uint slot << VOXEL_SURFACE_SHIFT | brick: the brick boxes the culling tests (every level)
     uint64_t skyLightReference;    // uint per 4 bricks, 128 per chunk slot: each brick's sky light byte (0..15, 255 solid; VX3)
     ivec3 gridMin;                 // chunk coordinates of grid cell 0
     uint32_t chunkCount;           // resident chunk slots
@@ -1028,8 +1034,12 @@ struct GpuVoxelWorld
     int32_t entityID;              // the Voxel World component's entity (editor picking)
     uint32_t materialCount;
     uint32_t skyVisibility;        // 1: the lighting multiplies the ambient light by the sky visibility (voxel_sky_visibility; raster GI only)
-    uint32_t padding1;
-    uint32_t padding2;
+    // Brick mips (VX6): a chunk whose box is at least lod1Distance voxels from lodEye is drawn with its LOD 1 bricks, from lod2Distance
+    // on with its LOD 2 bricks (voxel_chunk_lod; every view of the frame uses the camera's point, so shadows match what is drawn).
+    float lod1Distance;
+    float lod2Distance;
+    vec3 lodEye;                   // the camera, voxel units relative to originVoxel
+    uint32_t lodTint;              // 1: the resolve tints the coarse levels (Renderer Settings > Voxel World > Show LOD)
 };
 
 // Brick box culling (Voxel.slang cullMain / cullLateMain), in the two phases of the meshlets (§5.6.4): phase 1 tests every surface brick

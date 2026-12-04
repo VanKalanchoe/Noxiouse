@@ -1033,13 +1033,17 @@ namespace Nox
             for (uint32_t i = 0; i < entries; ++i)
             {
                 const uint32_t entry = packed.SurfaceList[i];
-                const uint32_t slot = entry >> 9u;
-                const uint32_t brick = entry & 511u;
-                if (slot >= packed.Chunks.size())
+                const uint32_t slot = Voxel::Gpu::SurfaceSlot(entry);
+                const uint32_t brick = Voxel::Gpu::SurfaceBrick(entry);
+                if (entry == Voxel::Gpu::SurfaceHole || slot >= packed.Chunks.size())
                     continue;
-                const glm::ivec3 brickCoords(static_cast<int>(brick & 7u), static_cast<int>((brick >> 3u) & 7u), static_cast<int>(brick >> 6u));
-                const glm::vec3 brickMin(packed.Chunks[slot].Chunk * 64 + brickCoords * 8 - originVoxel);
-                const glm::vec3 outside = glm::max(glm::max(brickMin - eye, eye - (brickMin + 8.0f)), glm::vec3(0.0f));
+                // (the level the chunk is drawn with this frame: only that level's bricks -- VX6 brick mips)
+                if (Voxel::Gpu::ChunkLod(packed.Chunks[slot].Chunk, originVoxel, glm::vec3(header.lodEye), header.lod1Distance, header.lod2Distance) !=
+                    Voxel::Gpu::BrickLod(brick))
+                    continue;
+                const float extent = static_cast<float>(Voxel::Gpu::BrickExtent(brick));
+                const glm::vec3 brickMin(packed.Chunks[slot].Chunk * 64 + Voxel::Gpu::BrickOrigin(brick) - originVoxel);
+                const glm::vec3 outside = glm::max(glm::max(brickMin - eye, eye - (brickMin + extent)), glm::vec3(0.0f));
                 if (glm::length(outside) <= nearLimit)
                 {
                     ++counts.y;
@@ -1048,7 +1052,7 @@ namespace Nox
                 if (cullPlanes)
                 {
                     const glm::vec3 boxMin = brickMin * voxelSize + offset;
-                    const glm::vec3 boxMax = boxMin + voxelSize * 8.0f;
+                    const glm::vec3 boxMax = boxMin + voxelSize * extent;
                     bool inside = true;
                     for (uint32_t p = 0; p < 4 && inside; ++p)
                     {

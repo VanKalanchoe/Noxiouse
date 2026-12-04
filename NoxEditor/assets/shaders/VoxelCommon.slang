@@ -18,7 +18,56 @@ int3 voxel_brick_coords(uint brick)
 
 uint voxel_brick_entry(GpuVoxelWorld world, uint slot, uint brick)
 {
-    return BufferRef<uint>(world.brickTableReference)[slot * 512u + brick];
+    return BufferRef<uint>(world.brickTableReference)[slot * VOXEL_BRICK_TABLE_STRIDE + brick];
+}
+
+// --- Brick mips (VX6 part 2; VoxelGpuData.h BrickLod / BrickOrigin / BrickExtent / ChunkLod -- the same arithmetic) ---
+// Brick index 0..511: the chunk's bricks; 512..575: its LOD 1 bricks (4^3, cells of 2^3 voxels); 576..583: its LOD 2 bricks (2^3, cells
+// of 4^3 voxels). Every brick is 8^3 cells.
+uint voxel_brick_lod(uint index)
+{
+    return index < 512u ? 0u : (index < 576u ? 1u : 2u);
+}
+
+// A brick's corner in its chunk, in voxels.
+int3 voxel_brick_origin(uint index)
+{
+    const uint lod = voxel_brick_lod(index);
+    const uint n = 8u >> lod;
+    const uint i = index - (lod == 0u ? 0u : (lod == 1u ? 512u : 576u));
+    return int3(int(i % n), int((i / n) % n), int(i / (n * n))) * int(8u << lod);
+}
+
+// A brick's edge in voxels (8, 16, 32).
+int voxel_brick_extent(uint index)
+{
+    return int(8u << voxel_brick_lod(index));
+}
+
+uint voxel_lod_brick_index(uint lod, int3 coords)
+{
+    const uint n = 8u >> lod;
+    return (lod == 0u ? 0u : (lod == 1u ? 512u : 576u)) + uint(coords.x) + uint(coords.y) * n + uint(coords.z) * n * n;
+}
+
+// The level chunk `chunk` (chunk coordinates) is drawn with this frame: the distance from the camera's point to its box.
+uint voxel_chunk_lod(GpuVoxelWorld world, int3 chunk)
+{
+    const float3 boxMin = float3(chunk * 64 - world.originVoxel);
+    const float3 boxMax = boxMin + 64.0;
+    const float distance = length(max(max(boxMin - world.lodEye, world.lodEye - boxMax), float3(0.0)));
+    return distance >= world.lod2Distance ? 2u : (distance >= world.lod1Distance ? 1u : 0u);
+}
+
+// Surface list entries: slot << VOXEL_SURFACE_SHIFT | brick index.
+uint voxel_entry_slot(uint surfaceEntry)
+{
+    return surfaceEntry >> VOXEL_SURFACE_SHIFT;
+}
+
+uint voxel_entry_brick(uint surfaceEntry)
+{
+    return surfaceEntry & ((1u << VOXEL_SURFACE_SHIFT) - 1u);
 }
 
 // A full brick's occupancy bit for brick-local voxel `local` (0..7).
@@ -29,21 +78,28 @@ bool voxel_solid(GpuVoxelWorld world, uint poolOffset, int3 local)
     return ((word >> (bit & 31u)) & 1u) != 0u;
 }
 
-// The material id of chunk-local voxel `local` (0..63) of chunk slot `slot`; 0 is air.
-uint voxel_material_id(GpuVoxelWorld world, uint slot, int3 local)
+// The material id of chunk-local voxel `local` (0..63) of chunk slot `slot` -- at level `lod` (VX6 brick mips) the cell holding it; 0 is
+// air.
+uint voxel_material_id_lod(GpuVoxelWorld world, uint slot, int3 local, uint lod)
 {
-    const uint entry = voxel_brick_entry(world, slot, uint((local.x >> 3) + (local.y >> 3) * 8 + (local.z >> 3) * 64));
+    const int3 cell = local >> int(lod); // (in the level's cells: 0..63, 0..31 or 0..15)
+    const uint entry = voxel_brick_entry(world, slot, voxel_lod_brick_index(lod, cell >> 3));
     if (entry == 0u)
         return 0u;
     if ((entry & VOXEL_ENTRY_UNIFORM) != 0u)
         return entry & 0xffffu;
     const GpuVoxelChunk chunk = BufferRef<GpuVoxelChunk>(world.chunksReference)[slot];
-    const uint voxel = uint((local.x & 7) + (local.y & 7) * 8 + (local.z & 7) * 64);
+    const uint voxel = uint((cell.x & 7) + (cell.y & 7) * 8 + (cell.z & 7) * 64);
     const uint base = (entry & VOXEL_ENTRY_PAYLOAD) + VOXEL_MASK_WORDS;
     const BufferRef<uint> pool = BufferRef<uint>(world.poolReference);
     const uint index = (chunk.flags & VOXEL_CHUNK_TWO_BYTE) != 0u ? (pool[base + voxel / 2u] >> ((voxel & 1u) * 16u)) & 0xffffu
                                                                  : (pool[base + voxel / 4u] >> ((voxel & 3u) * 8u)) & 0xffu;
     return BufferRef<uint>(world.palettesReference)[chunk.paletteOffset + index];
+}
+
+uint voxel_material_id(GpuVoxelWorld world, uint slot, int3 local)
+{
+    return voxel_material_id_lod(world, slot, local, 0u);
 }
 
 GpuVoxelMaterial voxel_material(GpuVoxelWorld world, uint id)
@@ -147,8 +203,10 @@ struct VoxelHit
     float t;
 };
 
-// The voxels of one brick (brick entry `entry`, its corner at `brickBase` relative to the origin voxel) from t on.
-VoxelHit voxel_walk_brick(GpuVoxelWorld world, uint entry, int3 brickBase, float3 o, float3 d, float3 invD, float t, int enteredAxis, float tEnd)
+// The cells of one brick (brick entry `entry`, its corner at `brickBase` relative to the origin voxel, cells of `cellSize` voxels: 1, or 2
+// and 4 for the brick mips) from t on; hit.cell in cells.
+VoxelHit voxel_walk_brick(GpuVoxelWorld world, uint entry, int3 brickBase, float3 o, float3 d, float3 invD, float t, int enteredAxis, float tEnd,
+                          float cellSize = 1.0)
 {
     VoxelHit hit;
     hit.found = false;
@@ -156,7 +214,7 @@ VoxelHit voxel_walk_brick(GpuVoxelWorld world, uint entry, int3 brickBase, float
     hit.face = -1;
     hit.t = 0.0;
     const int3 kMin = int3(0), kMax = int3(7);
-    VoxelWalk walk = voxel_begin_walk(o, d, invD, t, enteredAxis, brickBase, 1.0, kMin, kMax);
+    VoxelWalk walk = voxel_begin_walk(o, d, invD, t, enteredAxis, brickBase, cellSize, kMin, kMax);
     if ((entry & VOXEL_ENTRY_UNIFORM) != 0u)
     {
         hit.found = true;
@@ -264,11 +322,54 @@ VoxelWorldHit voxel_trace_world(GpuVoxelWorld world, float3 o, float3 d, float m
     return result;
 }
 
-// The brick of surface entry `entry` (slot << 9 | brick): its chunk slot, brick index, and its corner relative to the origin voxel.
+// The brick of surface entry `entry` (voxel_entry_slot / voxel_entry_brick): its corner relative to the origin voxel; its edge in voxels.
 int3 voxel_surface_brick_base(GpuVoxelWorld world, uint entry)
 {
-    const GpuVoxelChunk chunk = BufferRef<GpuVoxelChunk>(world.chunksReference)[entry >> 9u];
-    return chunk.chunk * 64 + voxel_brick_coords(entry & 511u) * 8 - world.originVoxel;
+    const GpuVoxelChunk chunk = BufferRef<GpuVoxelChunk>(world.chunksReference)[voxel_entry_slot(entry)];
+    return chunk.chunk * 64 + voxel_brick_origin(voxel_entry_brick(entry)) - world.originVoxel;
+}
+
+int voxel_surface_brick_extent(uint entry)
+{
+    return voxel_brick_extent(voxel_entry_brick(entry));
+}
+
+// The first solid cell of a surface brick along the ray o + d t (voxel units relative to the origin voxel): its chunk slot, the chunk-local
+// voxel of the cell's lowest corner, the level, the face it was entered through (-1: the ray started in it) and t. false: the ray passes it.
+struct VoxelBrickRayHit
+{
+    uint slot;
+    int3 local;
+    uint lod;
+    int face;
+    float t;
+};
+
+bool voxel_brick_ray(GpuVoxelWorld world, uint surfaceEntry, float3 o, float3 d, out VoxelBrickRayHit result)
+{
+    result = (VoxelBrickRayHit)0;
+    const uint slot = voxel_entry_slot(surfaceEntry);
+    const uint brick = voxel_entry_brick(surfaceEntry);
+    const uint entry = voxel_brick_entry(world, slot, brick);
+    if (entry == 0u)
+        return false;
+    const int3 base = voxel_surface_brick_base(world, surfaceEntry);
+    const int extent = voxel_brick_extent(brick);
+    const float3 invD = voxel_inverse_direction(d);
+    const VoxelBoxSpan span = voxel_intersect_box(o, invD, float3(base), float3(base + extent));
+    if (span.enter > span.exit || span.exit < 0.0)
+        return false;
+    const bool inside = span.enter < 0.0;
+    const int cellSize = extent / 8;
+    const VoxelHit hit = voxel_walk_brick(world, entry, base, o, d, invD, inside ? 0.0 : span.enter, inside ? -1 : span.axis, span.exit, float(cellSize));
+    if (!hit.found)
+        return false;
+    result.slot = slot;
+    result.local = voxel_brick_origin(brick) + hit.cell * cellSize;
+    result.lod = voxel_brick_lod(brick);
+    result.face = hit.face;
+    result.t = hit.t;
+    return true;
 }
 
 // Voxel space <-> render space.
@@ -288,7 +389,7 @@ struct VoxelBrickVertex
 {
     noperspective centroid float4 pos : SV_Position; // (centroid: DXIL wants it on SV_Position with SV_DepthLessEqual)
     float3 renderPos : TEXCOORD0;                     // the box surface point, render space
-    nointerpolation uint entry : TEXCOORD1;           // slot << 9 | brick
+    nointerpolation uint entry : TEXCOORD1;           // a surface list entry (voxel_entry_slot / voxel_entry_brick)
 };
 
 // The first solid voxel of a surface brick along the ray from an eye (render space) through a point on the brick's box: its chunk slot,
@@ -297,7 +398,8 @@ struct VoxelBrickVertex
 struct VoxelSurfaceHit
 {
     uint slot;
-    int3 local;
+    int3 local; // a coarse level's hit: its cell's lowest corner voxel
+    uint lod;   // the brick mip level of the brick hit (voxel_material_id_lod)
     int face;
     float3 renderPos;
     float3 normal;
@@ -308,21 +410,12 @@ bool voxel_hit_from_eye(GpuVoxelWorld world, uint surfaceEntry, float3 eyeRender
     result = (VoxelSurfaceHit)0;
     const float3 o = voxel_from_render(world, eyeRender);
     const float3 d = (throughRender - eyeRender) / world.voxelSize;
-    const uint slot = surfaceEntry >> 9u;
-    const uint brick = surfaceEntry & 511u;
-    const uint entry = voxel_brick_entry(world, slot, brick);
-    if (entry == 0u)
+    VoxelBrickRayHit hit;
+    if (!voxel_brick_ray(world, surfaceEntry, o, d, hit))
         return false;
-    const int3 base = voxel_surface_brick_base(world, surfaceEntry);
-    const float3 invD = voxel_inverse_direction(d);
-    const VoxelBoxSpan span = voxel_intersect_box(o, invD, float3(base), float3(base + 8));
-    if (span.enter > span.exit || span.exit < 0.0)
-        return false;
-    const VoxelHit hit = voxel_walk_brick(world, entry, base, o, d, invD, max(span.enter, 0.0), span.enter < 0.0 ? -1 : span.axis, span.exit);
-    if (!hit.found)
-        return false;
-    result.slot = slot;
-    result.local = voxel_brick_coords(brick) * 8 + hit.cell;
+    result.slot = hit.slot;
+    result.local = hit.local;
+    result.lod = hit.lod;
     result.face = hit.face;
     result.renderPos = voxel_to_render(world, o + d * hit.t);
     result.normal = hit.face >= 0 ? voxel_face_normal(uint(hit.face)) : -normalize(d); // (the eye inside the voxel: facing it)

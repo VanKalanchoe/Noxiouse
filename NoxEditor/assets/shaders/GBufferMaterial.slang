@@ -144,8 +144,11 @@
         const uint slot = visData.x & ~VOXEL_VISIBILITY_TAG;
         const uint voxelIndex = visData.y & 0x3ffffu;
         const uint face = (visData.y >> 18u) & 7u;
+        const uint lod = (visData.y >> 21u) & 3u; // (VX6 brick mips: a coarse cell, its lowest corner voxel above)
         const int3 local = int3(int(voxelIndex & 63u), int((voxelIndex >> 6u) & 63u), int(voxelIndex >> 12u));
-        const GpuVoxelMaterial material = voxel_material(world, voxel_material_id(world, slot, local));
+        const GpuVoxelMaterial material = voxel_material(world, voxel_material_id_lod(world, slot, local, lod));
+        // Renderer Settings > Voxel World > Show LOD: the coarse levels tinted (green: cells of 2^3 voxels, red: 4^3).
+        const float3 lodTint = world.lodTint == 0u || lod == 0u ? float3(1.0) : (lod == 1u ? float3(0.45, 1.0, 0.45) : float3(1.0, 0.4, 0.4));
 
         const float2 invViewport = 1.0 / pushConstant.viewportSize;
         const float2 uvScreen = (float2(pixelCoord) + 0.5) * invViewport;
@@ -158,7 +161,7 @@
 
         const float roughness = clamp(material.roughness, c_MinRoughness, 1.0);
         const GBufferLobes lobes = gbuffer_default_lobes();
-        output.albedo = float4(saturate(material.baseColor.rgb), 1.0);
+        output.albedo = float4(saturate(material.baseColor.rgb * lodTint), 1.0);
         output.normal = (pushConstant.debugMode == 2) ? float4(normal * 0.5 + 0.5, roughness) : float4(normal, roughness);
         output.material = float4(roughness, saturate(material.metallic), gbuffer_encode_flags(lobes.flags, ShadingModelDefaultLit),
                                  gbuffer_encode_back_light(false, 0.0));

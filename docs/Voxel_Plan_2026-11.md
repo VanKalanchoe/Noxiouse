@@ -474,8 +474,14 @@ Stop writes back only the Play copy's pool / palette ranges (GpuWritesOfCopy) in
 Play copy takes ~1 s to make at 128 m. **User test 3:** still 180 / 60-70 fps (standing / moving), Stop ~1 s (a whole upload). **Fixed
 the same day (offline-tested):** edits and streaming no longer change voxelShadowRevision; the world logs changed boxes per revision
 and the renderer feeds them to m_frameChangedBounds when the copy holding them is drawn (cascades, irradiance volume, reflection
-probes redraw only there); the Play copy marks written 4096-word pages for Stop's write-back (the write log is trimmed). Next: part 2
-(brick mips, LOD by distance), Chunk Meshes streaming.
+probes redraw only there); the Play copy marks written 4096-word pages for Stop's write-back (the write log is trimmed). User-tested
+2026-12-05 ("ok go next step"). **Part 2 (built 2026-12-05, tested offline; not run on a GPU yet):** brick mips -- per chunk 64 LOD 1
+and 8 LOD 2 bricks (cells of 2^3 / 4^3 voxels: solid when any voxel is, the most common material) after its 512 bricks in the brick
+table (stride 584) and in the pool (+30%); coarse surface bricks where a child is listed; surface entries slot << 10 | brick. The
+culling keeps each chunk's level by the camera's distance to its box (Renderer Settings > Voxel World > LOD Distance, default 64 m,
+LOD 2 at twice it; every view uses the camera, so shadows match); the walk takes a cell size; the visibility buffer carries the level
+and the resolve reads the coarse material; Show LOD tints the levels. At 128 m: 2.5x (64 m) to 8.4x (32 m) fewer brick boxes. Brick
+Boxes only (Compute Rays and Chunk Meshes full detail). Next: Chunk Meshes streaming, LOD for Chunk Meshes / Compute Rays, VX7.
 
 The voxel draw (box list + DDA, depth only) in every pass that draws geometry itself: sun shadow cascades (cascade caching invalidated
 by edits inside a cascade's bounds), the local-light shadow atlas, the irradiance volume and reflection probe captures, extra views
