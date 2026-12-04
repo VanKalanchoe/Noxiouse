@@ -492,12 +492,15 @@ namespace Nox::Voxel
     {
         const auto start = std::chrono::steady_clock::now();
         EditResult result;
-        // (Streaming: chunks kept while streamed out come back first -- an edit changes them as they were left.)
+        // (Streaming: chunks kept while streamed out come back first -- an edit changes them as they were left. They count as loaded by
+        // the edit: the scene's collision and chunk meshes learn of them from the result -- before, they never did.)
+        std::vector<glm::ivec3> restored;
         if (m_Desc.Streaming && !m_Retained.empty())
-            RestoreRetained(ChunkOf(brush.MinVoxel()), ChunkOf(brush.MaxVoxel()));
+            restored = RestoreRetained(ChunkOf(brush.MinVoxel()), ChunkOf(brush.MaxVoxel()));
         // Inside the region's columns only (outside them nothing was generated: no half-chunks of terrain appear beyond its edge).
         result.Brush = ApplyBrush(*m_World, brush, [this](const glm::ivec3& chunk) { return InRegion(chunk); }, only);
         NoteChunks(result.Brush.LoadedChunks);
+        result.Brush.LoadedChunks.insert(result.Brush.LoadedChunks.end(), restored.begin(), restored.end());
         if (result.Brush.ChangedVoxels == 0 && result.Brush.LoadedChunks.empty())
             return result;
         CommitEdit(result, brush.MinVoxel(), brush.MaxVoxel());
@@ -992,7 +995,7 @@ namespace Nox::Voxel
                 column->second.push_back(chunk.y);
     }
 
-    void VoxelSceneWorld::RestoreRetained(const glm::ivec3& chunkMin, const glm::ivec3& chunkMax)
+    std::vector<glm::ivec3> VoxelSceneWorld::RestoreRetained(const glm::ivec3& chunkMin, const glm::ivec3& chunkMax)
     {
         std::vector<std::pair<glm::ivec3, std::unique_ptr<VoxelChunk>>> back;
         for (int32_t z = chunkMin.z; z <= chunkMax.z; ++z)
@@ -1010,13 +1013,14 @@ namespace Nox::Voxel
                     m_Retained.erase(found);
                 }
         if (back.empty())
-            return;
+            return {};
         std::vector<glm::ivec3> positions;
         for (const auto& [position, chunk] : back)
             positions.push_back(position);
         glm::ivec3 lo, hi;
         ReplaceChunks(std::move(back), lo, hi, true);
         NoteChunks(positions);
+        return positions;
     }
 
     VoxelSceneWorld::StreamResult VoxelSceneWorld::Stream(const std::vector<glm::dvec3>& sources, uint32_t maxColumns, uint32_t maxJobs)
@@ -1056,6 +1060,20 @@ namespace Nox::Voxel
             if (distance2(job->Column) <= keep2 && !m_Columns.contains(key))
             {
                 std::vector<int32_t>& ys = m_Columns[key];
+                // Kept chunks of this column outside the heights it was generated at (an edit loaded them below it, or built above
+                // it): back too -- before, a dig's bottom chunk stayed away until the next edit there (the hole opened to nothing).
+                if (!m_Retained.empty())
+                    for (int32_t y = m_World->MinChunkY(); y <= m_World->MaxChunkY(); ++y)
+                    {
+                        const glm::ivec3 position(job->Column.x, y, job->Column.y);
+                        if (std::any_of(chunks.begin(), chunks.end(), [&](const StreamedChunk& c) { return c.Position.y == y; }) ||
+                            !m_Retained.contains(ChunkKey(position)))
+                            continue;
+                        StreamedChunk extra;
+                        extra.Position = position;
+                        extra.Data = std::make_unique<VoxelChunk>(); // (decoded below with the others: Retained)
+                        chunks.push_back(std::move(extra));
+                    }
                 for (StreamedChunk& chunk : chunks)
                 {
                     ys.push_back(chunk.Position.y);

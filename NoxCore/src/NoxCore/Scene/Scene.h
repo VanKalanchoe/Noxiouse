@@ -681,7 +681,6 @@ namespace Nox
         };
         std::vector<VoxelEditBox> m_VoxelNearBuildEdits; // edits since the build's snapshot: applied to its result before it is used
         ankerl::unordered_dense::map<uint64_t, uint64_t> m_VoxelPhysicsHashes;
-        bool m_VoxelChunkMeshStreamWarned = false;
         entt::entity m_VoxelCollisionOwner = entt::null;
         // The world as chunk meshes while Renderer Settings > Voxel Primary Visibility is Chunk Meshes (SyncGpuScene; shared with Play).
         std::shared_ptr<VoxelChunkMeshes> m_VoxelChunkMeshes;

@@ -1966,6 +1966,160 @@ static void TestVoxelChunkMeshEdits()
           missing, extra);
 }
 
+// Chunk meshes in an endless world (VX6 part 3): the meshing state follows streaming and digs as VoxelChunkMeshes runs it -- changes
+// queued (VoxelMeshChanges), taken into a task with a snapshot, the task run (as on a worker) one step later while the world has moved on.
+// Every part's mesh then equals a full build of the world as it is.
+static void TestVoxelChunkMeshStreaming()
+{
+    using namespace VoxelWorldTest;
+    SECTION("voxel chunk meshes in an endless world (VX6)");
+
+    Nox::Voxel::VoxelSceneWorldDesc desc;
+    desc.Streaming = true;
+    desc.ViewDistance = 3;
+    Nox::Voxel::VoxelSceneWorld original(desc);
+    while (!original.IsReady())
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    std::shared_ptr<Nox::Voxel::VoxelSceneWorld> world = original.CloneForEditing();
+    const float voxelSize = 10.0f;
+    auto partKey = [](const VoxelPart& part) { return ChunkKey(part.Chunk) * 8u + static_cast<uint64_t>(part.Index); };
+    auto meshOf = [&](const VoxelMeshState& state, const VoxelPart& part)
+    {
+        return BuildPartMesh(state.Quads(part), world->MaterialTable(), voxelSize, part.Origin(), glm::ivec3(0), &state.Corners());
+    };
+    auto sameMesh = [](const VoxelPartMesh& a, const VoxelPartMesh& b)
+    {
+        if (a.Surfaces.size() != b.Surfaces.size() || a.Quads != b.Quads)
+            return false;
+        for (size_t i = 0; i < a.Surfaces.size(); ++i)
+            if (a.Surfaces[i].Positions != b.Surfaces[i].Positions || a.Surfaces[i].Indices != b.Surfaces[i].Indices ||
+                a.Surfaces[i].Colors != b.Surfaces[i].Colors || a.Surfaces[i].Normals != b.Surfaces[i].Normals)
+                return false;
+        return true;
+    };
+
+    VoxelMeshState state;
+    state.Build(*world->World());
+    std::map<uint64_t, VoxelPartMesh> meshes;
+    for (const glm::ivec3& chunk : state.Chunks())
+        for (int p = 0; p < 8; ++p)
+            if (!state.Quads({ chunk, p }).empty())
+                meshes[partKey({ chunk, p })] = meshOf(state, { chunk, p });
+
+    VoxelMeshChanges changes;
+    std::optional<VoxelMeshChanges::Task> inFlight;
+    uint64_t tasks = 0, partsMeshed = 0, dirtyTotal = 0, removedTotal = 0, snapshotChunks = 0;
+    double takeMs = 0.0, worstTakeMs = 0.0, runMs = 0.0;
+    auto finishTask = [&]()
+    {
+        if (!inFlight)
+            return;
+        const auto start = std::chrono::steady_clock::now();
+        std::vector<VoxelPart> removed;
+        const std::vector<VoxelPart> dirty = VoxelMeshChanges::Run(state, *inFlight, &removed);
+        runMs += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+        for (const VoxelPart& part : removed)
+            meshes.erase(partKey(part));
+        for (const VoxelPart& part : dirty)
+        {
+            if (state.Quads(part).empty())
+                meshes.erase(partKey(part));
+            else
+                meshes[partKey(part)] = meshOf(state, part);
+        }
+        partsMeshed += inFlight->Parts.size();
+        dirtyTotal += dirty.size();
+        removedTotal += removed.size();
+        inFlight.reset();
+    };
+    auto takeTask = [&]()
+    {
+        if (changes.Empty() || inFlight)
+            return;
+        const auto start = std::chrono::steady_clock::now();
+        inFlight = changes.TakeTask(*world->World());
+        const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+        takeMs += ms;
+        worstTakeMs = std::max(worstTakeMs, ms);
+        snapshotChunks += inFlight->SnapshotChunks;
+        ++tasks;
+    };
+
+    int surface = 0;
+    for (int y = 400; y > -400; --y)
+        if (world->World()->GetVoxel({ 5, y, 5 }) != Air)
+        {
+            surface = y;
+            break;
+        }
+    uint64_t digs = 0;
+    for (int i = 0; i < 200; ++i)
+    {
+        world->BeginFrame();
+        // Out 1200 voxels and back, a dig every 25 steps (some deep enough to load the chunk below, and kept while away).
+        const glm::dvec3 at(i < 100 ? 5.0 + i * 12.0 : 5.0 + (200 - i) * 12.0, surface, 5.0);
+        const Nox::Voxel::VoxelSceneWorld::StreamResult result = world->Stream({ at }, 2, 32);
+        changes.AddStream(result.Loaded.Brush.LoadedChunks, result.Unloaded.Brush.ChangedChunks);
+        if (i % 25 == 10)
+        {
+            const VoxelBrush brush = VoxelBrush::Cylinder(at - glm::dvec3(0.0, 70.0, 0.0), 6.0, 72.0, BrushOperation::Subtract);
+            const Nox::Voxel::VoxelSceneWorld::EditResult edit = world->Apply(brush);
+            changes.AddEdit(brush.MinVoxel(), brush.MaxVoxel(), edit.Brush.ChangedChunks, edit.Brush.LoadedChunks);
+            ++digs;
+        }
+        // The worker's task of the last step done, the next one taken (one in flight, as the engine).
+        finishTask();
+        takeTask();
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
+    world->FinishStreaming();
+    for (int i = 0; i < 40; ++i)
+    {
+        world->BeginFrame();
+        const Nox::Voxel::VoxelSceneWorld::StreamResult result = world->Stream({ glm::dvec3(5.0, surface, 5.0) }, 64, 32);
+        changes.AddStream(result.Loaded.Brush.LoadedChunks, result.Unloaded.Brush.ChangedChunks);
+        finishTask();
+        takeTask();
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
+    finishTask();
+    takeTask();
+    finishTask();
+
+    VoxelMeshState full;
+    full.Build(*world->World());
+    size_t differ = 0, missing = 0, extra = 0, compared = 0;
+    std::set<uint64_t> fullParts;
+    for (const glm::ivec3& chunk : full.Chunks())
+        for (int p = 0; p < 8; ++p)
+        {
+            const VoxelPart part{ chunk, p };
+            if (full.Quads(part).empty())
+                continue;
+            fullParts.insert(partKey(part));
+            const auto found = meshes.find(partKey(part));
+            if (found == meshes.end())
+            {
+                ++missing;
+                continue;
+            }
+            ++compared;
+            differ += !sameMesh(found->second, meshOf(full, part));
+        }
+    for (const auto& [key, _] : meshes)
+        extra += !fullParts.contains(key);
+    size_t stateDiffer = 0;
+    for (const glm::ivec3& chunk : full.Chunks())
+        for (int p = 0; p < 8; ++p)
+            stateDiffer += full.Quads({ chunk, p }).size() != state.Quads({ chunk, p }).size();
+    CHECK(tasks > 0 && digs > 0 && compared > 0 && differ == 0 && missing == 0 && extra == 0 && stateDiffer == 0 && removedTotal > 0,
+          "{} tasks run a step late ({} parts meshed from snapshots of {} chunks in all; the scene's thread {:.2f} ms a task to take it, worst "
+          "{:.2f}; the worker {:.1f} ms a task), {} deep digs among them; {} parts' triangles changed, {} parts left with their chunks; against "
+          "a full build of the world at the end: {} parts compared, {} differ, {} missing, {} left over, {} parts with other rectangles",
+          tasks, partsMeshed, snapshotChunks, takeMs / std::max<uint64_t>(tasks, 1), worstTakeMs, runMs / std::max<uint64_t>(tasks, 1), digs,
+          dirtyTotal, removedTotal, compared, differ, missing, extra, stateDiffer);
+}
+
 // Debris (VX5 part 4b): the removed voxels a dig samples are real (solid with that material before, air after) and the same on every
 // machine; the pieces thrown from them fall, rest on the voxels, never end up inside one, stay within the budget and fade out.
 static void TestVoxelDebris()

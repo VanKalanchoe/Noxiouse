@@ -1614,16 +1614,8 @@ namespace Nox
         // 2c. The voxel world as chunk meshes (Renderer Settings > Voxel World > Voxel Primary Visibility > Chunk Meshes; VX2 part 2):
         // built on worker threads, uploaded a few parts a frame, registered as the Voxel World entity's instances.
         {
-            // (Not for an endless world yet, VX6: the renderer draws it with Brick Boxes then.)
-            const bool chunkMeshes = m_VoxelWorld && m_renderer->GetVoxelVisibility() == Renderer::VoxelVisibility::ChunkMeshes &&
-                                     !m_VoxelWorld->Desc().Streaming;
-            if (m_VoxelWorld && m_VoxelWorld->Desc().Streaming && m_renderer->GetVoxelVisibility() == Renderer::VoxelVisibility::ChunkMeshes &&
-                !m_VoxelChunkMeshStreamWarned)
-            {
-                NOX_CORE_WARN("Voxel World: Chunk Meshes do not follow an endless world yet -- it is drawn with Brick Boxes (Renderer Settings > "
-                              "Voxel Primary Visibility)");
-                m_VoxelChunkMeshStreamWarned = true;
-            }
+            // (An endless world too, VX6 part 3: the chunk meshes follow its streaming -- UpdateVoxelStreaming hands them each step.)
+            const bool chunkMeshes = m_VoxelWorld && m_renderer->GetVoxelVisibility() == Renderer::VoxelVisibility::ChunkMeshes;
             if (chunkMeshes && !m_VoxelChunkMeshes)
                 m_VoxelChunkMeshes = std::make_shared<VoxelChunkMeshes>();
             if (m_VoxelChunkMeshes)
@@ -2241,7 +2233,10 @@ namespace Nox
         // description holds the same world: the world cache may keep it).
         MakeVoxelWorldEditable(!m_IsRunning);
         const std::vector<glm::dvec3> sources = VoxelStreamSources();
-        m_VoxelWorld->Stream(sources, wait ? 64 : 4, 32);
+        const Voxel::VoxelSceneWorld::StreamResult streamed = m_VoxelWorld->Stream(sources, wait ? 64 : 4, 32);
+        // The chunk meshes follow (VX6 part 3: the chunks put in and taken out, meshed on a worker).
+        if (m_VoxelChunkMeshes)
+            m_VoxelChunkMeshes->OnWorldStreamed(m_VoxelWorld, streamed.Loaded.Brush.LoadedChunks, streamed.Unloaded.Brush.ChangedChunks);
 
         // Collision near the sources (VX6): only where physics runs. The chunks within the collision distance (all their loaded heights)
         // and a ring of one chunk around them are copied into a world of their own, built on a worker thread, and the result goes into

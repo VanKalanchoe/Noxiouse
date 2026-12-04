@@ -484,6 +484,10 @@ Built items many of which the user has not tested yet (marked "untested"); the p
   chunk's level by its distance to the camera, resolve reads the coarse material; Renderer Settings > Voxel World > LOD Distance /
   Show LOD; Brick Boxes only). NoxToolsTest "voxel brick mips". User-tested 2026-12-05 ("works", ~4 fps more); the hard line
   between levels replaced the same day by a dithered cross-fade (camera views; TAA blends it). Not yet re-run.
+- 2026-12-05: **VX6 part 3, Chunk Meshes in endless worlds** (VoxelMeshChanges: edits + stream steps into worker tasks from snapshots;
+  the first build from a snapshot; the Brick Boxes fallback gone). Fixed on the way: kept chunks restored by edits now reported as
+  loaded (collision, chunk meshes, multiplayer), a returning column restores its kept chunks outside its generated heights.
+  NoxToolsTest "voxel chunk meshes in an endless world". Not yet run in the editor.
 
 - 2026-11-26 (user-tested 2026-11-27): **VX0 MagicaVoxel `.vox` models** (`Voxel_Plan_2026-11.md` §4): the Content Browser imports
   `.vox` with the **Import Voxel Model** window (Voxel Size, Pivot, Merge Faces, Combine Models) into static meshes with exact palette

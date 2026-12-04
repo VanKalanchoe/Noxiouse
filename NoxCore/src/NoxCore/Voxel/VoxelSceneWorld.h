@@ -255,7 +255,8 @@ namespace Nox::Voxel
             glm::ivec2 Column{ 0 };
             std::future<std::vector<StreamedChunk>> Chunks;
         };
-        void RestoreRetained(const glm::ivec3& chunkMin, const glm::ivec3& chunkMax);
+        // The kept chunks in [chunkMin, chunkMax] back into the world (packed); returns their positions.
+        std::vector<glm::ivec3> RestoreRetained(const glm::ivec3& chunkMin, const glm::ivec3& chunkMax);
         void NoteChunks(const std::vector<glm::ivec3>& chunks);
 
         VoxelSceneWorldDesc m_Desc;
