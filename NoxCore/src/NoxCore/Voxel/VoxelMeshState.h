@@ -101,9 +101,12 @@ namespace Nox::Voxel
             std::unique_ptr<VoxelWorld> Snapshot; // the parts' chunks and their face neighbours, copied
             size_t SnapshotChunks = 0;
         };
-        // The task for everything queued (the queue empties): the candidates in the world as it is now (a chunk unloaded and loaded
-        // again since: loaded), the chunks they need copied.
-        Task TakeTask(const VoxelWorld& world);
+        // The task for what is queued: the candidates in the world as it is now (a chunk unloaded and loaded again since: loaded), the
+        // chunks they need copied. Everything when an edit is queued (it waits for no other task); otherwise at most `maxChunks` streamed
+        // chunks (0: all), the rest left for the next task -- short tasks keep an edit's wait short. (The world as it is now is what is
+        // meshed, so taking part of the queue changes nothing in the end: a chunk left over is meshed again with its neighbours later.)
+        Task TakeTask(const VoxelWorld& world, size_t maxChunks = 0);
+        bool HasEdits() const { return !m_Edits.empty(); }
         // A task into a state (any thread; one task at a time per state, in order): returns the parts whose triangles change;
         // `removed`: the parts that left with their chunks.
         static std::vector<VoxelPart> Run(VoxelMeshState& state, Task& task, std::vector<VoxelPart>* removed = nullptr, uint32_t threads = 0);

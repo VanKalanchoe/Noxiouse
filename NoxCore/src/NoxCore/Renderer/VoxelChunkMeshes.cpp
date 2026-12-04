@@ -21,8 +21,12 @@ namespace Nox
 {
     namespace
     {
-        // Parts uploaded per frame (their clusters are built already; this is the copy into the geometry streams and the BLAS queue).
-        constexpr size_t UploadsPerFrame = 48;
+        // Parts uploaded per frame (their clusters are built already; this is the copy into the geometry streams and the BLAS queue): up
+        // to this many triangles (at least one part) -- a block world's parts are heavy, a count of parts stuttered (the user's 1 m world:
+        // 15 million triangles in 3825 parts).
+        constexpr uint64_t UploadTrianglesPerFrame = 200'000;
+        // Streamed chunks a worker task takes at most (an edit takes everything queued): short tasks, so a dig waits little.
+        constexpr size_t ChunksPerTask = 16;
 
         // A tangent for an axis-aligned face (no UVs to derive one from): the next axis around.
         glm::vec4 TangentFor(const glm::vec3& normal)
@@ -240,7 +244,10 @@ namespace Nox
         if (m_Task.valid() || m_Changes.Empty() || !m_State || !m_World)
             return;
         // The candidates and the snapshot here (the world as it is now), the meshing, the state and the changed parts' meshes on a worker.
-        auto task = std::make_shared<Voxel::VoxelMeshChanges::Task>(m_Changes.TakeTask(*m_World->World()));
+        const auto takeStart = std::chrono::steady_clock::now();
+        auto task = std::make_shared<Voxel::VoxelMeshChanges::Task>(m_Changes.TakeTask(*m_World->World(), ChunksPerTask));
+        m_FrameTakeMs += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - takeStart).count();
+        m_FrameSnapshotChunks += task->SnapshotChunks;
         m_Task = std::async(std::launch::async, [state = m_State.get(), world = m_World, task]()
         {
             const auto start = std::chrono::steady_clock::now();
@@ -263,14 +270,19 @@ namespace Nox
         // the old meshes: a mesh's geometry released while instances still use it frees those instances in the GPU scene itself
         // (UnloadMeshGeometry), and removing them again afterwards freed their ids twice -- new instances then took ids other parts still
         // used, and those parts vanished (the user's holes in the floor).
+        const auto replaceStart = std::chrono::steady_clock::now();
         std::vector<uint64_t> keys(m_Remove.begin(), m_Remove.end());
         std::vector<uint64_t> replaced;
-        for (const auto& [key, _] : m_Replace)
+        uint64_t triangles = 0;
+        for (const auto& [key, geometry] : m_Replace)
         {
-            if (replaced.size() >= UploadsPerFrame)
+            if (!replaced.empty() && triangles + geometry.Triangles > UploadTrianglesPerFrame)
                 break;
             replaced.push_back(key);
+            triangles += geometry.Triangles;
         }
+        m_FrameReplacedParts += replaced.size();
+        m_FrameReplacedTriangles += triangles;
         std::vector<uint32_t> instances;
         for (const std::vector<uint64_t>* list : { &keys, &replaced })
             for (uint64_t key : *list)
@@ -302,6 +314,7 @@ namespace Nox
                                                     std::find(replaced.begin(), replaced.end(), key) != replaced.end() || m_Replace.contains(key);
                                          }),
                           m_Built.end());
+        m_FrameReplaceMs += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - replaceStart).count();
     }
 
     std::shared_ptr<VoxelChunkMeshes> VoxelChunkMeshes::CloneForEditing()
@@ -330,6 +343,9 @@ namespace Nox
     void VoxelChunkMeshes::Sync(Renderer& renderer, const std::shared_ptr<const Voxel::VoxelSceneWorld>& world, bool wanted, int32_t entityID,
                                 bool rebound)
     {
+        m_FrameTakeMs = m_FrameReplaceMs = 0.0; // (this frame's cost, logged at the end when high)
+        m_FrameSnapshotChunks = m_FrameReplacedParts = 0;
+        m_FrameReplacedTriangles = 0;
         if (rebound)
             for (auto& [_, slot] : m_Slots)
                 slot.Instances.clear(); // (the renderer dropped them)
@@ -411,9 +427,13 @@ namespace Nox
         ReplaceParts(renderer);
 
         // The build's parts onto the GPU, a few a frame.
-        for (size_t uploads = 0; uploads < UploadsPerFrame && m_NextUpload < m_Built.size(); ++uploads)
+        for (uint64_t triangles = 0; m_NextUpload < m_Built.size();)
         {
-            PartGeometry& part = m_Built[m_NextUpload++];
+            PartGeometry& part = m_Built[m_NextUpload];
+            if (triangles > 0 && triangles + part.Triangles > UploadTrianglesPerFrame)
+                break;
+            triangles += part.Triangles;
+            ++m_NextUpload;
             if (std::shared_ptr<PartMesh> mesh = Upload(part))
                 m_Slots[PartKey(part.Part)].Mesh = std::move(mesh);
         }
@@ -434,6 +454,16 @@ namespace Nox
             MeshComponent component(slot.Mesh->Handle);
             component.SubmeshCount = UINT32_MAX;
             renderer.AddMeshInstances(glm::dmat4(1.0), component, nullptr, entityID, slot.Instances, missing);
+        }
+
+        // A slow frame said in the Output Log (at most once a second): where the scene thread's time went.
+        const double frameMs = m_FrameTakeMs + m_FrameReplaceMs;
+        if (frameMs > 6.0 && std::chrono::steady_clock::now() - m_LastSlowLog > std::chrono::seconds(1))
+        {
+            m_LastSlowLog = std::chrono::steady_clock::now();
+            NOX_CORE_INFO("Voxel World chunk meshes: {:.1f} ms this frame -- snapshot of {} chunks {:.1f} ms, {} parts ({} triangles) replaced "
+                          "{:.1f} ms; the last worker task {:.0f} ms; {} parts waiting", frameMs, m_FrameSnapshotChunks, m_FrameTakeMs,
+                          m_FrameReplacedParts, m_FrameReplacedTriangles, m_FrameReplaceMs, m_LastEditMs, m_Replace.size());
         }
     }
 

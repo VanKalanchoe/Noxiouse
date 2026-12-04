@@ -317,16 +317,42 @@ namespace Nox::Voxel
         m_Unloaded.clear();
     }
 
-    VoxelMeshChanges::Task VoxelMeshChanges::TakeTask(const VoxelWorld& world)
+    VoxelMeshChanges::Task VoxelMeshChanges::TakeTask(const VoxelWorld& world, size_t maxChunks)
     {
         Task task;
+        // A part of the streamed chunks (no edit queued): the first maxChunks of them, every event of a chunk taken goes with it.
+        std::vector<glm::ivec3> takeLoaded, takeUnloaded;
+        if (maxChunks > 0 && m_Edits.empty() && m_Loaded.size() + m_Unloaded.size() > maxChunks)
+        {
+            ankerl::unordered_dense::set<uint64_t> taken;
+            for (const std::vector<glm::ivec3>* list : { &m_Unloaded, &m_Loaded }) // (out first: the state stays smaller)
+                for (const glm::ivec3& chunk : *list)
+                    if (taken.size() < maxChunks)
+                        taken.insert(ChunkKey(chunk));
+            auto split = [&taken](std::vector<glm::ivec3>& from, std::vector<glm::ivec3>& into)
+            {
+                std::vector<glm::ivec3> rest;
+                for (const glm::ivec3& chunk : from)
+                    (taken.contains(ChunkKey(chunk)) ? into : rest).push_back(chunk);
+                from = std::move(rest);
+            };
+            split(m_Loaded, takeLoaded);
+            split(m_Unloaded, takeUnloaded);
+        }
+        else
+        {
+            takeLoaded = std::move(m_Loaded);
+            takeUnloaded = std::move(m_Unloaded);
+            m_Loaded.clear();
+            m_Unloaded.clear();
+        }
         // Net of what happened since the last task: a chunk there now counts as loaded, one gone as unloaded.
         std::vector<glm::ivec3> loaded, unloaded;
         ankerl::unordered_dense::set<uint64_t> seen;
-        for (const glm::ivec3& chunk : m_Loaded)
+        for (const glm::ivec3& chunk : takeLoaded)
             if (world.Find(chunk) && seen.insert(ChunkKey(chunk)).second)
                 loaded.push_back(chunk);
-        for (const glm::ivec3& chunk : m_Unloaded)
+        for (const glm::ivec3& chunk : takeUnloaded)
         {
             if (!world.Find(chunk))
             {
@@ -350,7 +376,7 @@ namespace Nox::Voxel
         for (const glm::ivec3& chunk : VoxelMeshState::SnapshotChunks(world, task.Parts))
             task.Snapshot->Insert(chunk, std::make_unique<VoxelChunk>(*world.Find(chunk)));
         task.SnapshotChunks = task.Snapshot->ChunkCount();
-        Clear();
+        m_Edits.clear(); // (the streamed chunks not taken stay queued)
         return task;
     }
 

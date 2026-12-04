@@ -21,6 +21,7 @@
 #include <ankerl/unordered_dense.h>
 
 #include <atomic>
+#include <chrono>
 #include <future>
 #include <memory>
 #include <thread>
@@ -138,6 +139,11 @@ namespace Nox
         ankerl::unordered_dense::map<uint64_t, PartGeometry> m_Replace; // parts whose new geometry waits (a few replaced a frame)
         ankerl::unordered_dense::set<uint64_t> m_Remove;        // parts that left with their chunks (removed at once)
         bool m_SnapshotBuild = false;                           // the build reads a snapshot: changes are queued from its start
+        // The scene thread's cost (logged when a frame's is high: what to look at).
+        double m_FrameTakeMs = 0.0, m_FrameReplaceMs = 0.0;
+        size_t m_FrameSnapshotChunks = 0, m_FrameReplacedParts = 0;
+        uint64_t m_FrameReplacedTriangles = 0;
+        std::chrono::steady_clock::time_point m_LastSlowLog{};
         int32_t m_EntityID = -1;
         uint64_t m_PartsRemeshed = 0;
         double m_LastEditMs = 0.0;
