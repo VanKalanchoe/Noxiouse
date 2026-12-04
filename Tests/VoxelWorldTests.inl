@@ -2661,18 +2661,52 @@ static void TestVoxelBrickMips()
         else
             ++wrongWalk;
     }
+    // The camera's cross-fade (Gpu::ChunkLodFade / LodFadeKeep, the shaders' voxel_chunk_lod_fade / voxel_lod_fade_keep): for chunks out to
+    // three LOD-2 distances and dither values across [0, 1), every pixel shows exactly one level; the single-level views (ChunkLod) switch
+    // where the fade passes one half; the fade moves at most 64 / (half the LOD distance) between neighbouring chunks.
+    uint64_t fadeChecks = 0, notOne = 0, mismatch = 0, jumps = 0, fading = 0;
+    {
+        const float lod1 = 640.0f, lod2 = 1280.0f; // (64 m and 128 m at 10 cm)
+        float previous = -1.0f;
+        uint32_t previousLevel = 0;
+        for (int cx = 0; cx < 64; ++cx)
+        {
+            uint32_t level = 0;
+            float fade = 0.0f;
+            Gpu::ChunkLodFade(glm::ivec3(cx, 0, 0), glm::ivec3(0), glm::vec3(0.0f), lod1, lod2, level, fade);
+            fading += fade > 0.0f;
+            mismatch += Gpu::ChunkLod(glm::ivec3(cx, 0, 0), glm::ivec3(0), glm::vec3(0.0f), lod1, lod2) != level + (fade >= 0.5f ? 1u : 0u);
+            const float position = static_cast<float>(level) + fade;
+            jumps += previous >= 0.0f && (position - previous > 64.0f / (lod1 * 0.5f) + 1e-4f || level < previousLevel);
+            previous = position;
+            previousLevel = level;
+            for (int n = 0; n < 100; ++n)
+            {
+                const float noise = static_cast<float>(n) / 100.0f;
+                int shown = 0;
+                for (uint32_t brickLevel = 0; brickLevel < Gpu::LodLevels; ++brickLevel)
+                    shown += Gpu::LodFadeKeep(level, fade, brickLevel, noise) ? 1 : 0;
+                notOne += shown != 1;
+                ++fadeChecks;
+            }
+        }
+    }
     // What the coarse bricks cost: their pool words (full ones) against the fine bricks'.
     uint64_t fineWords = 0, coarseWords = 0;
     for (uint32_t slot = 0; slot < gpu.Chunks.size(); ++slot)
         for (uint32_t brick = 0; brick < Gpu::BrickTableStride; ++brick)
             if ((gpu.BrickTable[slot * Gpu::BrickTableStride + brick] & Gpu::EntryFull) != 0u)
                 (brick < Gpu::BricksPerChunk ? fineWords : coarseWords) += Gpu::FullBrickWords((gpu.Chunks[slot].Flags & Gpu::ChunkTwoByteIndices) != 0u);
-    CHECK(cells > 0 && wrongSolid == 0 && wrongMaterial == 0 && surfaceWrong == 0 && wrongWalk == 0 && surface[1] > 0 && surface[2] > 0,
+    CHECK(cells > 0 && wrongSolid == 0 && wrongMaterial == 0 && surfaceWrong == 0 && wrongWalk == 0 && surface[1] > 0 && surface[2] > 0 &&
+              notOne == 0 && mismatch == 0 && jumps == 0 && fading > 0,
           "{} coarse cells of {} chunks ({} solid): {} solid where the voxels are not or the reverse, {} with another material than the most "
           "common one; surface brick boxes: {} full detail, {} at LOD 1, {} at LOD 2 ({} wrong); coarse walk: {} rays ({} hit), {} same, {} "
-          "ties at a cell border, {} wrong; pool {:.1f} MB, of it the coarse bricks {:.1f} MB ({:.0f}% more than the full-detail bricks)",
+          "ties at a cell border, {} wrong; pool {:.1f} MB, of it the coarse bricks {:.1f} MB ({:.0f}% more than the full-detail bricks); "
+          "cross-fade: {} pixel cases, {} not showing exactly one level, {} chunks whose single level is not the fade's half way, {} jumps, "
+          "{} of 64 chunks fading",
           cells, gpu.Chunks.size(), solidCells, wrongSolid, wrongMaterial, surface[0], surface[1], surface[2], surfaceWrong, rays, hits, same, ties,
-          wrongWalk, gpu.Pool.size() * 4.0 / (1024.0 * 1024.0), coarseWords * 4.0 / (1024.0 * 1024.0), 100.0 * double(coarseWords) / double(std::max<uint64_t>(fineWords, 1)));
+          wrongWalk, gpu.Pool.size() * 4.0 / (1024.0 * 1024.0), coarseWords * 4.0 / (1024.0 * 1024.0), 100.0 * double(coarseWords) / double(std::max<uint64_t>(fineWords, 1)),
+          fadeChecks, notOne, mismatch, jumps, fading);
 }
 
 // Stop after a Play session in an endless world (VX6 part 1b): the Play copy streams and digs into the GPU pool and palettes it shares

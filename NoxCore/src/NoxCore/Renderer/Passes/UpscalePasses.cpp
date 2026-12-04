@@ -300,7 +300,7 @@ namespace Nox
                 cmd.setColorBlendEnable(0, false);
                 cmd.setColorWriteMask(0, nri::ColorComponent::All);
                 drawVoxelPointBricks(context, voxels, bufferReadRef(m_uniformBuffers[frameIndex]), glm::vec3(uniformData.cameraWorldPos), 0.0f, 0.0f,
-                                     m_voxelStableNearPipeline, m_voxelStablePipeline, VoxelDrawJitterFree);
+                                     m_voxelStableNearPipeline, m_voxelStablePipeline, VoxelDrawJitterFree | VoxelDrawLodFade);
                 cmd.setDepthTestEnable(true);
                 cmd.setDepthCompareOp(NRI_COMPARE_GREATER_OR_EQUAL);
                 cmd.setColorBlendEnable(0, false);

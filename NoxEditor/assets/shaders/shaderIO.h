@@ -1040,6 +1040,13 @@ struct GpuVoxelWorld
     float lod2Distance;
     vec3 lodEye;                   // the camera, voxel units relative to originVoxel
     uint32_t lodTint;              // 1: the resolve tints the coarse levels (Renderer Settings > Voxel World > Show LOD)
+    // The camera's views cross-fade two levels in a band half a LOD distance wide around each distance (voxel_chunk_lod_fade): both levels'
+    // bricks are drawn there, each pixel shows one of them by a dither that changes every frame (lodFrame) -- the temporal AA turns it
+    // into a fade. Every other view takes one level (the band's middle: the LOD distance itself).
+    uint32_t lodFrame;
+    uint32_t lodPadding0;
+    uint32_t lodPadding1;
+    uint32_t lodPadding2;
 };
 
 // Brick box culling (Voxel.slang cullMain / cullLateMain), in the two phases of the meshlets (§5.6.4): phase 1 tests every surface brick
@@ -1080,6 +1087,8 @@ struct PushConstantVoxelCull
     float eyeY;
     float eyeZ;
     uint32_t useEye;
+    uint32_t lodFade;            // 1: the camera's views -- both levels of a chunk in a fade band (GpuVoxelWorld::lodFrame); 0: one level
+    uint32_t padding0;
 };
 
 // The voxel shadow self-check (Voxel.slang shadowCoverageMain; Renderer::addLocalShadowPasses): how many sampled texels of a local light's
@@ -1116,7 +1125,7 @@ struct PushConstantVoxelBricks
     float shadowSlopeBias;
     uint32_t jitterFree;         // 1: the view's projection without the camera jitter (nonJitteredProj: the editor's stable entity IDs / depth,
                                  // the selection mask)
-    float padding1;
+    uint32_t lodFade;            // 1: lists culled with lodFade -- each pixel keeps one of a chunk's two levels (voxel_lod_fade_keep)
     float padding2;
 };
 
