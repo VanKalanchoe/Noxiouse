@@ -49,6 +49,8 @@ namespace Nox
         m_Cancel = true;
         if (m_Thread.joinable())
             m_Thread.join();
+        if (m_Task.valid())
+            m_Task.wait();
         Release(nullptr);
     }
 
@@ -68,11 +70,16 @@ namespace Nox
     {
         if (renderer)
             RemoveInstances(*renderer);
+        if (m_Task.valid())
+            m_Task.wait(); // (it reads m_State)
+        m_Task = {};
         m_Slots.clear(); // (each part's mesh is freed once no copy holds it)
         m_Built.clear();
         m_NextUpload = 0;
-        m_Dirty.clear();
-        m_Edits.clear();
+        m_Changes.Clear();
+        m_Replace.clear();
+        m_Remove.clear();
+        m_SnapshotBuild = false;
         m_State.reset();
     }
 
@@ -146,12 +153,13 @@ namespace Nox
         return part;
     }
 
-    void VoxelChunkMeshes::Build(std::shared_ptr<const Voxel::VoxelSceneWorld> world)
+    void VoxelChunkMeshes::Build(std::shared_ptr<const Voxel::VoxelSceneWorld> world, std::shared_ptr<const Voxel::VoxelWorld> snapshot)
     {
         const auto start = std::chrono::steady_clock::now();
         // Every part's rectangles and the corner set over them (worker threads), kept for edits; then every part with faces meshed.
+        // (An endless world: from a snapshot -- the scene's thread keeps streaming the world meanwhile.)
         auto state = std::make_unique<Voxel::VoxelMeshState>();
-        if (!state->Build(*world->World(), &m_Cancel))
+        if (!state->Build(snapshot ? *snapshot : *world->World(), &m_Cancel))
             return;
         std::vector<Voxel::VoxelPart> parts;
         for (const glm::ivec3& chunk : state->Chunks())
@@ -178,7 +186,7 @@ namespace Nox
 
     void VoxelChunkMeshes::WaitForBuild()
     {
-        if (m_Thread.joinable())
+        if (m_Thread.joinable() && !m_SnapshotBuild)
             m_Thread.join(); // (Sync logs the build: m_Ready is set)
     }
 
@@ -193,10 +201,107 @@ namespace Nox
                                          const std::vector<glm::ivec3>& loadedChunks)
     {
         AdoptWorld(world); // (the scene's editable copy, made just before the edit)
-        // Not built yet (or for another world): a build reads the world as it is then, the edit included.
-        if (world != m_World || !m_Ready.load(std::memory_order_acquire))
+        // Not built yet (or for another world): a build reads the world as it is then, the edit included -- unless it reads a snapshot.
+        if (world != m_World || (!m_Ready.load(std::memory_order_acquire) && !m_SnapshotBuild))
             return;
-        m_Edits.push_back({ editMin, editMax, changedChunks, loadedChunks });
+        m_Changes.AddEdit(editMin, editMax, changedChunks, loadedChunks);
+    }
+
+    void VoxelChunkMeshes::OnWorldStreamed(const std::shared_ptr<const Voxel::VoxelSceneWorld>& world, const std::vector<glm::ivec3>& loaded,
+                                           const std::vector<glm::ivec3>& unloaded)
+    {
+        AdoptWorld(world);
+        if (world != m_World || (!m_Ready.load(std::memory_order_acquire) && !m_SnapshotBuild) || (loaded.empty() && unloaded.empty()))
+            return;
+        m_Changes.AddStream(loaded, unloaded);
+    }
+
+    void VoxelChunkMeshes::TakeTaskResult()
+    {
+        if (!m_Task.valid())
+            return;
+        TaskResult result = m_Task.get();
+        for (const Voxel::VoxelPart& part : result.Removed)
+        {
+            m_Replace.erase(PartKey(part));
+            m_Remove.insert(PartKey(part));
+        }
+        for (PartGeometry& geometry : result.Geometry)
+        {
+            m_Remove.erase(PartKey(geometry.Part));
+            m_Replace[PartKey(geometry.Part)] = std::move(geometry); // (a later task's geometry replaces an earlier one still waiting)
+        }
+        m_PartsRemeshed += result.Parts;
+        m_LastEditMs = result.Milliseconds;
+    }
+
+    void VoxelChunkMeshes::LaunchTask()
+    {
+        if (m_Task.valid() || m_Changes.Empty() || !m_State || !m_World)
+            return;
+        // The candidates and the snapshot here (the world as it is now), the meshing, the state and the changed parts' meshes on a worker.
+        auto task = std::make_shared<Voxel::VoxelMeshChanges::Task>(m_Changes.TakeTask(*m_World->World()));
+        m_Task = std::async(std::launch::async, [state = m_State.get(), world = m_World, task]()
+        {
+            const auto start = std::chrono::steady_clock::now();
+            TaskResult result;
+            const std::vector<Voxel::VoxelPart> dirty = Voxel::VoxelMeshChanges::Run(*state, *task, &result.Removed);
+            result.Geometry.resize(dirty.size());
+            Voxel::VoxelParallelFor(dirty.size(), std::min<uint32_t>(Voxel::VoxelBuildThreads(), static_cast<uint32_t>(std::max<size_t>(dirty.size(), 1))),
+                                    [&](size_t i) { result.Geometry[i] = MeshPart(*state, *world, dirty[i]); });
+            result.Parts = task->Parts.size();
+            result.Milliseconds = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+            return result;
+        });
+    }
+
+    void VoxelChunkMeshes::ReplaceParts(Renderer& renderer)
+    {
+        if (m_Remove.empty() && m_Replace.empty())
+            return;
+        // A few parts a frame (each an upload into the geometry streams); those that left all at once. The old instances go first, then
+        // the old meshes: a mesh's geometry released while instances still use it frees those instances in the GPU scene itself
+        // (UnloadMeshGeometry), and removing them again afterwards freed their ids twice -- new instances then took ids other parts still
+        // used, and those parts vanished (the user's holes in the floor).
+        std::vector<uint64_t> keys(m_Remove.begin(), m_Remove.end());
+        std::vector<uint64_t> replaced;
+        for (const auto& [key, _] : m_Replace)
+        {
+            if (replaced.size() >= UploadsPerFrame)
+                break;
+            replaced.push_back(key);
+        }
+        std::vector<uint32_t> instances;
+        for (const std::vector<uint64_t>* list : { &keys, &replaced })
+            for (uint64_t key : *list)
+                if (auto found = m_Slots.find(key); found != m_Slots.end())
+                {
+                    instances.insert(instances.end(), found->second.Instances.begin(), found->second.Instances.end());
+                    found->second.Instances.clear();
+                }
+        if (!instances.empty())
+            renderer.RemoveMeshInstances(instances);
+        for (uint64_t key : keys)
+            m_Slots.erase(key); // (its mesh freed unless a copy still shares it)
+        m_Remove.clear();
+        for (uint64_t key : replaced)
+        {
+            m_Slots.erase(key);
+            auto node = m_Replace.find(key);
+            if (std::shared_ptr<PartMesh> mesh = Upload(node->second))
+                m_Slots[key].Mesh = std::move(mesh);
+            m_Replace.erase(node);
+        }
+        // A part still waiting for its first upload is stale now: the build's copy is skipped.
+        if (m_NextUpload < m_Built.size())
+            m_Built.erase(std::remove_if(m_Built.begin() + static_cast<std::ptrdiff_t>(m_NextUpload), m_Built.end(),
+                                         [&](const PartGeometry& part)
+                                         {
+                                             const uint64_t key = PartKey(part.Part);
+                                             return std::find(keys.begin(), keys.end(), key) != keys.end() ||
+                                                    std::find(replaced.begin(), replaced.end(), key) != replaced.end() || m_Replace.contains(key);
+                                         }),
+                          m_Built.end());
     }
 
     std::shared_ptr<VoxelChunkMeshes> VoxelChunkMeshes::CloneForEditing()
@@ -204,6 +309,7 @@ namespace Nox
         WaitForBuild();
         if (!m_Ready.load(std::memory_order_acquire) || !m_State)
             return nullptr;
+        TakeTaskResult(); // (the task in flight changes m_State: done first; its parts wait in m_Replace for both)
         auto copy = std::make_shared<VoxelChunkMeshes>();
         copy->m_World = m_World;
         copy->m_State = std::make_unique<Voxel::VoxelMeshState>(*m_State);
@@ -212,8 +318,9 @@ namespace Nox
         copy->m_Slots = m_Slots;         // (the parts' meshes shared)
         for (auto& [_, slot] : m_Slots)  // (the instances drawn now are the copy's: this one registers again when its scene is drawn)
             slot.Instances.clear();
-        copy->m_Dirty = m_Dirty;
-        copy->m_Edits = m_Edits;
+        copy->m_Changes = m_Changes;
+        copy->m_Replace = m_Replace;
+        copy->m_Remove = m_Remove;
         copy->m_EntityID = m_EntityID;
         copy->m_PartsRemeshed = m_PartsRemeshed;
         copy->m_Ready.store(true, std::memory_order_release);
@@ -243,7 +350,26 @@ namespace Nox
             return;
         }
         if (wanted && !m_Ready && !m_Thread.joinable())
-            m_Thread = std::thread([this, built = m_World]() { Build(built); });
+        {
+            // An endless world keeps changing while the build runs: it reads a copy of the chunks (made here, once), and the changes from
+            // now on are queued for the first task.
+            std::shared_ptr<const Voxel::VoxelWorld> snapshot;
+            if (m_World->Desc().Streaming)
+            {
+                const auto copyStart = std::chrono::steady_clock::now();
+                auto voxels = std::make_shared<Voxel::VoxelWorld>(m_World->World()->Settings());
+                m_World->World()->ForEachChunk([&voxels](const glm::ivec3& position, const Voxel::VoxelChunk& chunk)
+                {
+                    voxels->Insert(position, std::make_unique<Voxel::VoxelChunk>(chunk));
+                });
+                snapshot = voxels;
+                m_SnapshotBuild = true;
+                m_Changes.Clear();
+                NOX_CORE_INFO("Voxel World chunk meshes: an endless world's {} chunks copied for the build in {:.0f} ms", voxels->ChunkCount(),
+                              std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - copyStart).count());
+            }
+            m_Thread = std::thread([this, built = m_World, snapshot]() { Build(built, snapshot); });
+        }
         if (!m_Ready.load(std::memory_order_acquire))
         {
             RemoveInstances(renderer);
@@ -251,6 +377,7 @@ namespace Nox
         }
         if (m_Thread.joinable())
             m_Thread.join();
+        m_SnapshotBuild = false;
         if (m_BuildMs > 0.0)
         {
             uint64_t quads = 0, triangles = 0;
@@ -263,11 +390,11 @@ namespace Nox
             m_BuildMs = -m_BuildMs; // (logged; GetStats reports its magnitude)
         }
 
-        // Edits into the meshing state (also while not drawn: the meshes stay current); the parts whose triangles changed noted.
-        for (const Edit& edit : m_Edits)
-            for (const Voxel::VoxelPart& part : m_State->Update(*m_World->World(), edit.Min, edit.Max, edit.Changed, edit.Loaded))
-                m_Dirty.insert(PartKey(part));
-        m_Edits.clear();
+        // Edits and stream steps into the meshing state on a worker (also while not drawn: the meshes stay current): the task in flight
+        // taken when done, the next one launched with everything queued since.
+        if (m_Task.valid() && m_Task.wait_for(std::chrono::seconds(0)) == std::future_status::ready)
+            TakeTaskResult();
+        LaunchTask();
 
         if (!wanted)
         {
@@ -280,46 +407,8 @@ namespace Nox
             m_EntityID = entityID;
         }
 
-        // Edited parts: meshed again (worker threads), each replacing its old mesh and instances -- removed and added in this frame.
-        if (!m_Dirty.empty())
-        {
-            const auto start = std::chrono::steady_clock::now();
-            std::vector<Voxel::VoxelPart> parts;
-            for (uint64_t key : m_Dirty)
-                parts.push_back({ Voxel::ChunkFromKey(key / 8u), static_cast<int>(key % 8u) });
-            std::vector<PartGeometry> geometry(parts.size());
-            Voxel::VoxelParallelFor(parts.size(), std::min<uint32_t>(Voxel::VoxelBuildThreads(), static_cast<uint32_t>(parts.size())), [&](size_t i)
-            {
-                geometry[i] = MeshPart(*m_State, *m_World, parts[i]);
-            });
-            // The old instances go first, then the old meshes: a mesh's geometry released while instances still use it frees those
-            // instances in the GPU scene itself (UnloadMeshGeometry), and removing them again afterwards freed their ids twice -- new
-            // instances then took ids other parts still used, and those parts vanished (the user's holes in the floor).
-            std::vector<uint32_t> removed;
-            for (const Voxel::VoxelPart& part : parts)
-                if (auto found = m_Slots.find(PartKey(part)); found != m_Slots.end())
-                {
-                    removed.insert(removed.end(), found->second.Instances.begin(), found->second.Instances.end());
-                    found->second.Instances.clear();
-                }
-            if (!removed.empty())
-                renderer.RemoveMeshInstances(removed);
-            for (size_t i = 0; i < parts.size(); ++i)
-            {
-                const uint64_t key = PartKey(parts[i]);
-                m_Slots.erase(key); // (its mesh freed unless a copy still shares it; no instance uses it any more)
-                if (std::shared_ptr<PartMesh> mesh = Upload(geometry[i]))
-                    m_Slots[key].Mesh = std::move(mesh);
-            }
-            // A part still waiting for its first upload is stale now: the build's copy is skipped.
-            if (m_NextUpload < m_Built.size())
-                m_Built.erase(std::remove_if(m_Built.begin() + static_cast<std::ptrdiff_t>(m_NextUpload), m_Built.end(),
-                                             [this](const PartGeometry& part) { return m_Dirty.contains(PartKey(part.Part)); }),
-                              m_Built.end());
-            m_PartsRemeshed += parts.size();
-            m_Dirty.clear();
-            m_LastEditMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
-        }
+        // Changed parts: each replacing its old mesh and instances, a few a frame; parts that left with their chunks at once.
+        ReplaceParts(renderer);
 
         // The build's parts onto the GPU, a few a frame.
         for (size_t uploads = 0; uploads < UploadsPerFrame && m_NextUpload < m_Built.size(); ++uploads)

@@ -113,6 +113,7 @@ file-reference
 
 ## What's New (November 2026)
 
+- **Chunk Meshes in endless worlds (Voxel plan VX6, part 3, 2026-12-05):** streamed columns are meshed on worker threads (the same triangles as a full build); kept chunks under a dig now come back with collision. See Assets & Streaming section 5.
 - **Voxel LOD levels fade into each other (Voxel plan VX6, part 2 fix, 2026-12-05):** no hard line where the detail changes -- a dithered cross-fade over half a LOD distance, blended by the temporal anti-aliasing. See Assets & Streaming section 5.
 - **Voxel level of detail (Voxel plan VX6, part 2, 2026-12-05):** far chunks are drawn with 2x and 4x coarser bricks (Renderer Settings > Voxel World > LOD Distance, Show LOD): a 128 m world keeps 2.5x to 8x fewer brick boxes. See Assets & Streaming section 5.
 - **Voxel edits and streaming redraw shadows and probes only where they change (Voxel plan VX6, part 1b fix 3, 2026-12-04):** moving through an endless world no longer redraws every shadow cascade and probe each frame; Stop writes back only the pages Play changed, however far you went. See Assets & Streaming section 5.

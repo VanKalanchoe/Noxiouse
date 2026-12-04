@@ -147,7 +147,7 @@ namespace Nox
     {
         m_voxelsDrawn = false;
         m_voxelFrameSpheres.clear();
-        m_voxelDrawMode = m_voxelVisibility == VoxelVisibility::ChunkMeshes && m_voxelSubmission.Streaming ? VoxelVisibility::BrickBoxes : m_voxelVisibility;
+        m_voxelDrawMode = m_voxelVisibility; // (an endless world with Chunk Meshes too, VX6 part 3)
         uniformData.voxelWorldReference = 0;
         // The scene submits every frame it updates (its world, or none); a frame drawn without a scene update keeps the last one.
         const VoxelWorldSubmission submission = m_voxelSubmission;

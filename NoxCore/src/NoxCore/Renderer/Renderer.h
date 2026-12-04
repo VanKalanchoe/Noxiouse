@@ -506,7 +506,7 @@ namespace Nox
             std::shared_ptr<const Voxel::VoxelSceneWorld> World;
             float VoxelSizeWorldUnits = 10.0f;
             int32_t EntityID = -1; // the G-buffer's entity id of voxel pixels (picking)
-            bool Streaming = false; // an endless world (VX6): Chunk Meshes do not follow streaming yet -- drawn as Brick Boxes then
+            bool Streaming = false; // an endless world (VX6)
         };
         void SubmitVoxelWorld(const VoxelWorldSubmission& submission) { m_voxelSubmission = submission; }
         // Primary visibility (Renderer Settings > Voxel World): VX2 measures both candidates before one is kept.

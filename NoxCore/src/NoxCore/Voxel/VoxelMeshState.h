@@ -45,6 +45,23 @@ namespace Nox::Voxel
         std::vector<VoxelPart> Update(const VoxelWorld& voxels, const glm::ivec3& editMin, const glm::ivec3& editMax,
                                       const std::vector<glm::ivec3>& changedChunks, const std::vector<glm::ivec3>& loadedChunks);
 
+        // Streaming (VX6 part 3), in three steps so the meshing runs on worker threads: (1) StreamCandidates (the scene's thread, reads
+        // `voxels` only to know which chunks are there) -- every part of a loaded chunk and of the face neighbours of loaded and unloaded
+        // chunks; (2) MeshParts (any thread) -- their rectangles from a world holding those chunks and their face neighbours (a snapshot);
+        // (3) ApplyStream (the scene's thread) -- the unloaded chunks out of the state, the parts' new rectangles in. Returns the parts whose
+        // triangles change, as Update; `removed`: the parts that left with their chunks. The result equals a full Build of the world then.
+        static std::vector<VoxelPart> StreamCandidates(const VoxelWorld& voxels, const std::vector<glm::ivec3>& loaded, const std::vector<glm::ivec3>& unloaded);
+        // The parts an edit may change (Update's first step): those within a voxel of [editMin, editMax] in the chunks there, every part of
+        // a loaded chunk and of its face neighbours -- only chunks `voxels` holds. MeshParts + ApplyStream (no unloaded chunks) then do what
+        // Update does, off the scene's thread.
+        static std::vector<VoxelPart> EditCandidates(const VoxelWorld& voxels, const glm::ivec3& editMin, const glm::ivec3& editMax,
+                                                     const std::vector<glm::ivec3>& changedChunks, const std::vector<glm::ivec3>& loadedChunks);
+        // The chunks a snapshot for MeshParts must hold: the candidates' chunks and their face neighbours (those `voxels` holds).
+        static std::vector<glm::ivec3> SnapshotChunks(const VoxelWorld& voxels, const std::vector<VoxelPart>& parts);
+        static std::vector<std::vector<VoxelQuad>> MeshParts(const VoxelWorld& voxels, const std::vector<VoxelPart>& parts, uint32_t threads = 0);
+        std::vector<VoxelPart> ApplyStream(const std::vector<glm::ivec3>& unloaded, const std::vector<VoxelPart>& parts,
+                                           std::vector<std::vector<VoxelQuad>> quads, std::vector<VoxelPart>* removed = nullptr);
+
         // A part's rectangles (empty: no faces, or a chunk it does not know).
         const std::vector<VoxelQuad>& Quads(const VoxelPart& part) const;
         const VoxelCornerSet& Corners() const { return m_Corners; }
@@ -53,8 +70,52 @@ namespace Nox::Voxel
         bool HasChunk(const glm::ivec3& chunk) const { return m_Quads.contains(ChunkKey(chunk)); }
 
     private:
+        // A part's new rectangles into the state (the corner set follows); the corners that came or went collected, the part noted dirty
+        // when its rectangles changed.
+        void SetPartQuads(const VoxelPart& part, std::vector<VoxelQuad>&& fresh, std::vector<glm::ivec3>& changedCorners,
+                          const std::function<void(const VoxelPart&)>& markDirty);
+        // Every part whose closed box holds one of the corners (their edges split differently now).
+        void MarkCornerParts(const std::vector<glm::ivec3>& corners, const std::function<void(const VoxelPart&)>& markDirty) const;
+
         ankerl::unordered_dense::map<uint64_t, std::array<std::vector<VoxelQuad>, 8>> m_Quads; // per chunk key, per part
         VoxelCornerSet m_Corners;
+    };
+
+    // What a meshing state that follows a world still has to take in (VX6 part 3): edits and stream steps queued on the scene's thread,
+    // taken all together into one task -- its candidate parts and a snapshot of the chunks they need made there (TakeTask), meshed and
+    // applied on a worker (Run). Tasks run one at a time, in the order they were taken: the state then equals a full build of the world
+    // as it was when the last task was taken (NoxToolsTest "voxel chunk meshes in an endless world").
+    class VoxelMeshChanges
+    {
+    public:
+        void AddEdit(const glm::ivec3& editMin, const glm::ivec3& editMax, const std::vector<glm::ivec3>& changedChunks,
+                     const std::vector<glm::ivec3>& loadedChunks);
+        void AddStream(const std::vector<glm::ivec3>& loaded, const std::vector<glm::ivec3>& unloaded);
+        bool Empty() const { return m_Edits.empty() && m_Loaded.empty() && m_Unloaded.empty(); }
+        void Clear();
+
+        struct Task
+        {
+            std::vector<VoxelPart> Parts;        // to mesh again
+            std::vector<glm::ivec3> Unloaded;    // to take out (not in the world any more)
+            std::unique_ptr<VoxelWorld> Snapshot; // the parts' chunks and their face neighbours, copied
+            size_t SnapshotChunks = 0;
+        };
+        // The task for everything queued (the queue empties): the candidates in the world as it is now (a chunk unloaded and loaded
+        // again since: loaded), the chunks they need copied.
+        Task TakeTask(const VoxelWorld& world);
+        // A task into a state (any thread; one task at a time per state, in order): returns the parts whose triangles change;
+        // `removed`: the parts that left with their chunks.
+        static std::vector<VoxelPart> Run(VoxelMeshState& state, Task& task, std::vector<VoxelPart>* removed = nullptr, uint32_t threads = 0);
+
+    private:
+        struct Edit
+        {
+            glm::ivec3 Min{ 0 }, Max{ 0 };
+            std::vector<glm::ivec3> Changed, Loaded;
+        };
+        std::vector<Edit> m_Edits;
+        std::vector<glm::ivec3> m_Loaded, m_Unloaded;
     };
 
     // The worker-thread loop the voxel builds share: job(i) for i in [0, count) on `threads` threads (the caller's one of them).

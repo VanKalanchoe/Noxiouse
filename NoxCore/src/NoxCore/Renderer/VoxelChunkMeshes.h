@@ -6,10 +6,13 @@
 // buffer and its culling, shadow maps, ray tracing (BLAS per part), picking. Chosen with Renderer Settings > Voxel World > Voxel Primary
 // Visibility > Chunk Meshes. Main thread, except the build.
 //
-// Edits (VX5 part 4): the meshing state is kept (Voxel/VoxelMeshState, as the collision's); an edit re-meshes the parts whose triangles
-// it changed and replaces only those parts' meshes and instances at the next Sync -- the same triangles as a full build. A Play session
-// shares the editor's meshes until its first edit, then takes a copy (CloneForEditing) that shares the parts it has not changed, so Stop
-// shows the editor's meshes again without a build.
+// Edits (VX5 part 4) and streaming (VX6 part 3): the meshing state is kept (Voxel/VoxelMeshState, as the collision's). Edits and stream
+// steps are queued (Voxel::VoxelMeshChanges) and taken together into a task -- the parts they can change and a snapshot of the chunks
+// those need, made on the scene's thread -- that a worker meshes, applies to the state and turns into the changed parts' meshes; the
+// scene's thread then replaces those parts' meshes and instances, a few a frame. One task at a time, in order: the same triangles as a
+// full build. An endless world's first build reads a snapshot too (the world keeps changing meanwhile). A Play session shares the
+// editor's meshes until its first edit, then takes a copy (CloneForEditing) that shares the parts it has not changed, so Stop shows the
+// editor's meshes again without a build.
 
 #include "NoxCore/Asset/Asset.h"
 #include "NoxCore/Renderer/DataTypes.h"
@@ -18,6 +21,7 @@
 #include <ankerl/unordered_dense.h>
 
 #include <atomic>
+#include <future>
 #include <memory>
 #include <thread>
 #include <vector>
@@ -46,10 +50,15 @@ namespace Nox
         // same voxels before the edit (`world`: the scene's world now). The parts it changed are meshed again at the next Sync.
         void OnWorldEdited(const std::shared_ptr<const Voxel::VoxelSceneWorld>& world, const glm::ivec3& editMin, const glm::ivec3& editMax,
                            const std::vector<glm::ivec3>& changedChunks, const std::vector<glm::ivec3>& loadedChunks);
+        // An endless world streamed (Scene::UpdateVoxelStreaming): the chunks put in and taken out; their parts and their neighbours' are
+        // meshed again on a worker.
+        void OnWorldStreamed(const std::shared_ptr<const Voxel::VoxelSceneWorld>& world, const std::vector<glm::ivec3>& loaded,
+                             const std::vector<glm::ivec3>& unloaded);
         // The scene's editable copy of the world these meshes show (VoxelSceneWorld::CloneForEditing: the same voxels) replaces it: the
         // meshes are the copy's (no build).
         void AdoptWorld(const std::shared_ptr<const Voxel::VoxelSceneWorld>& world);
-        // Before the world is edited: a build still reading it finishes first.
+        // Before the world is edited: a build still reading it finishes first (a build from a snapshot -- an endless world's -- reads no
+        // world: not waited for).
         void WaitForBuild();
         // A copy for a scene that edits a world these meshes were shared with (a Play session's first edit): the parts are shared until
         // replaced, the drawn instances move to the copy (this one registers its own again when its scene is drawn: `rebound`).
@@ -65,8 +74,8 @@ namespace Nox
             uint64_t Triangles = 0;
             double BuildMs = 0.0;   // meshing + clusters, all worker threads
             bool Drawn = false;     // every part uploaded and registered
-            uint64_t PartsRemeshed = 0; // by edits so far
-            double LastEditMs = 0.0;    // the last Sync's re-meshing and uploads for edits
+            uint64_t PartsRemeshed = 0; // by edits and streaming so far
+            double LastEditMs = 0.0;    // the last task's meshing on the worker
         };
         Stats GetStats() const;
 
@@ -94,17 +103,24 @@ namespace Nox
             std::shared_ptr<PartMesh> Mesh;
             std::vector<uint32_t> Instances; // registered with the renderer (empty: not drawn)
         };
-        struct Edit
+        // A worker's task done: the parts that left with their chunks, the changed parts' new geometry (none: the part has no faces now).
+        struct TaskResult
         {
-            glm::ivec3 Min{ 0 }, Max{ 0 };
-            std::vector<glm::ivec3> Changed, Loaded;
+            std::vector<Voxel::VoxelPart> Removed;
+            std::vector<PartGeometry> Geometry;
+            size_t Parts = 0;
+            double Milliseconds = 0.0;
         };
 
         static PartGeometry MeshPart(const Voxel::VoxelMeshState& state, const Voxel::VoxelSceneWorld& world, const Voxel::VoxelPart& part);
         static std::shared_ptr<PartMesh> Upload(PartGeometry& geometry);
         void Release(Renderer* renderer);
-        void Build(std::shared_ptr<const Voxel::VoxelSceneWorld> world);
+        void Build(std::shared_ptr<const Voxel::VoxelSceneWorld> world, std::shared_ptr<const Voxel::VoxelWorld> snapshot);
         void RemoveInstances(Renderer& renderer);
+        // The task in flight finished (waits for it): its result into the parts waiting to be replaced.
+        void TakeTaskResult();
+        void LaunchTask();
+        void ReplaceParts(Renderer& renderer);
         static uint64_t PartKey(const Voxel::VoxelPart& part) { return Voxel::ChunkKey(part.Chunk) * 8u + static_cast<uint64_t>(part.Index); }
 
         std::shared_ptr<const Voxel::VoxelSceneWorld> m_World;
@@ -117,8 +133,11 @@ namespace Nox
         double m_BuildMs = 0.0;
 
         ankerl::unordered_dense::map<uint64_t, Slot> m_Slots;   // part key -> its mesh and instances
-        ankerl::unordered_dense::set<uint64_t> m_Dirty;         // parts to mesh again (edits)
-        std::vector<Edit> m_Edits;                              // edits not yet in the meshing state
+        Voxel::VoxelMeshChanges m_Changes;                      // edits and stream steps not yet in a task
+        std::future<TaskResult> m_Task;                         // the task in flight (it alone touches m_State meanwhile)
+        ankerl::unordered_dense::map<uint64_t, PartGeometry> m_Replace; // parts whose new geometry waits (a few replaced a frame)
+        ankerl::unordered_dense::set<uint64_t> m_Remove;        // parts that left with their chunks (removed at once)
+        bool m_SnapshotBuild = false;                           // the build reads a snapshot: changes are queued from its start
         int32_t m_EntityID = -1;
         uint64_t m_PartsRemeshed = 0;
         double m_LastEditMs = 0.0;

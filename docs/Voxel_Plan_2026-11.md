@@ -483,7 +483,12 @@ LOD 2 at twice it; every view uses the camera, so shadows match); the walk takes
 and the resolve reads the coarse material; Show LOD tints the levels. At 128 m: 2.5x (64 m) to 8.4x (32 m) fewer brick boxes. Brick
 Boxes only (Compute Rays and Chunk Meshes full detail). User-tested 2026-12-05 ("works", ~4 fps more at 64 m than off); the hard
 line between levels then replaced by a dithered cross-fade in the camera's views (a band half a LOD distance wide; shadows and probes
-keep one level, switching at the band's middle) -- not yet re-run. Next: Chunk Meshes streaming, LOD for Chunk Meshes / Compute Rays, VX7.
+keep one level, switching at the band's middle) -- not yet re-run. **Part 3 (built 2026-12-05, tested offline; not run on a GPU yet):**
+Chunk Meshes follow an endless world -- edits and stream steps queued (VoxelMeshChanges), taken into a task with a snapshot of the
+chunks it needs, meshed + applied to the meshing state + turned into part meshes on a worker (one task in flight), parts replaced 48 a
+frame; the first build from a snapshot. Equal to a full build after 172 tasks with deep digs (NoxToolsTest). Fixed on the way: kept
+chunks restored by an edit were not reported (collision / chunk meshes / multiplayer missed them), and a column streaming back in left
+its kept chunks outside its generated heights away. VX6's rows are built; open: LOD for Chunk Meshes and Compute Rays. Next: VX7.
 
 The voxel draw (box list + DDA, depth only) in every pass that draws geometry itself: sun shadow cascades (cascade caching invalidated
 by edits inside a cascade's bounds), the local-light shadow atlas, the irradiance volume and reflection probe captures, extra views
