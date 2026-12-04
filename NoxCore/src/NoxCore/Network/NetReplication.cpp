@@ -283,6 +283,8 @@ namespace Nox::Net
             limits.ReachMeters = std::max(component.NetEditReach, 0.0f);
             limits.MaxSizeMeters = std::max(component.NetMaxEditSize, 0.0f);
             limits.EditsPerSecond = std::max(component.NetEditsPerSecond, 0.0f);
+            limits.HideSecretLayer = component.HideUndergroundContent;
+            limits.RevealDistanceMeters = std::max(component.NetRevealDistance, 0.0f);
             m_Voxel->SetLimits(limits);
             return;
         }

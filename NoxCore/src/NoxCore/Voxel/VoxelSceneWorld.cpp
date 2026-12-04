@@ -44,6 +44,7 @@ namespace Nox::Voxel
             generator = std::make_shared<VoxelGenerator>(terrain, settings.VoxelSize, settings.Seed);
         }
         m_World = std::make_unique<VoxelWorld>(settings, generator);
+        m_World->SetSecretLayer(m_Desc.SecretLayer); // (a client that hides underground content: the public layer only, §3b)
 
         // The region: every column of it, from one chunk below its lowest surface to its highest (chunks above are empty, chunks further
         // down solid and enclosed -- nothing to draw until digging reaches them, VX5).
@@ -250,6 +251,55 @@ namespace Nox::Voxel
         {
             lo = hi = glm::ivec3(0);
             return result;
+        }
+        CommitEdit(result, lo, hi);
+        result.Milliseconds = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+        return result;
+    }
+
+    VoxelSceneWorld::EditResult VoxelSceneWorld::SetVoxels(const std::vector<std::pair<glm::ivec3, MaterialId>>& voxels, glm::ivec3& lo, glm::ivec3& hi)
+    {
+        const auto start = std::chrono::steady_clock::now();
+        EditResult result;
+        lo = glm::ivec3(std::numeric_limits<int32_t>::max());
+        hi = glm::ivec3(std::numeric_limits<int32_t>::min());
+        ankerl::unordered_dense::set<uint64_t> changed, loaded;
+        for (const auto& [voxel, material] : voxels)
+        {
+            const glm::ivec3 chunkPos = ChunkOf(voxel);
+            if (!InRegion(chunkPos))
+                continue;
+            VoxelChunk* chunk = m_World->Find(chunkPos);
+            if (!chunk)
+            {
+                chunk = m_World->Load(chunkPos);
+                if (!chunk)
+                    continue; // (outside the vertical limits)
+                loaded.insert(ChunkKey(chunkPos));
+            }
+            const glm::ivec3 local = LocalOf(voxel);
+            if (chunk->Get(local.x, local.y, local.z) == material)
+                continue;
+            chunk->Set(local.x, local.y, local.z, material);
+            ++result.Brush.ChangedVoxels;
+            changed.insert(ChunkKey(chunkPos));
+            lo = glm::min(lo, voxel);
+            hi = glm::max(hi, voxel);
+        }
+        for (uint64_t key : loaded)
+            result.Brush.LoadedChunks.push_back(ChunkFromKey(key));
+        for (uint64_t key : changed)
+            if (!loaded.contains(key))
+                result.Brush.ChangedChunks.push_back(ChunkFromKey(key));
+        if (result.Brush.ChangedVoxels == 0 && result.Brush.LoadedChunks.empty())
+        {
+            lo = hi = glm::ivec3(0);
+            return result;
+        }
+        if (lo.x > hi.x) // (only loaded chunks, nothing set)
+        {
+            lo = result.Brush.LoadedChunks.front() * ChunkSize;
+            hi = lo + glm::ivec3(ChunkSize - 1);
         }
         CommitEdit(result, lo, hi);
         result.Milliseconds = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();

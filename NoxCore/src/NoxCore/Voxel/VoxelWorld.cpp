@@ -142,6 +142,7 @@ namespace Nox::Voxel
     std::unique_ptr<VoxelWorld> VoxelWorld::Clone() const
     {
         auto copy = std::make_unique<VoxelWorld>(m_Settings, m_Generator);
+        copy->m_SecretLayer = m_SecretLayer;
         copy->m_Chunks.reserve(m_Chunks.size());
         for (const auto& [key, chunk] : m_Chunks)
             copy->m_Chunks.emplace(key, std::make_unique<VoxelChunk>(*chunk));

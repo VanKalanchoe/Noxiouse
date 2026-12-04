@@ -444,8 +444,13 @@ corner set, shared with the collision) says which parts' triangles an edit chang
 80 edits; 5.2 parts and 3.8 ms an edit. User-tested 2026-12-03 (with the instance fix below): parts 2, 3 and 4a work, the
 NoxRuntime picture too (NoxRHI ec92b32). **Part 4b (2026-12-03, tested offline):** debris -- `BrushResult::RemovedSamples` (96 of
 the removed voxels, the same on every machine), `Voxel/VoxelDebris` (pieces in their colours: thrown, gravity, voxel collision,
-rest, fade; at most 3000), spawned by Scene::OnVoxelWorldEdited while the game runs, one lit particle batch. Open: a server-side
-script hook for game rules (tools, costs), the secret layer's reveals (§3b) -- the rest of VX5.
+rest, fade; at most 3000), spawned by Scene::OnVoxelWorldEdited while the game runs, one lit particle batch (user-tested
+2026-12-04). **Part 5 (2026-12-04, tested offline):** the secret layer in multiplayer (§3b) -- clients generate the public layer
+only (Hide Underground Content, default on); the server works out its secret voxels per chunk (both generations), sends hashes and
+chunks of the public view, settles secrets an edit digs or paints, and reveals exposed ones (26 neighbours) after an edit and within
+Reveal Distance of a client's entities (message Reveal, type 70). Deviations from §3b: a reveal goes to every client (not per player
+yet), the reveal shell is one voxel (not 1-2 m ahead: an ore appears one round trip after the dig exposes it). Open: per-player reveal
+sets, a reveal shell ahead of the digger, a server-side script hook for game rules (tools, costs). VX5 is complete apart from those.
 
 The voxel draw (box list + DDA, depth only) in every pass that draws geometry itself: sun shadow cascades (cascade caching invalidated
 by edits inside a cascade's bounds), the local-light shadow atlas, the irradiance volume and reflection probe captures, extra views

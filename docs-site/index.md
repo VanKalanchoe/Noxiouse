@@ -113,6 +113,7 @@ file-reference
 
 ## What's New (November 2026)
 
+- **Hidden ores in multiplayer (Voxel plan VX5, part 5, 2026-12-04):** with Hide Underground Content (on by default) players' games generate no ores; the server reveals one once it is exposed -- by a dig, or near a player -- so X-ray cheats see nothing nobody has reached. See Assets & Streaming section 5.
 - **Debris when digging (Voxel plan VX5, part 4b, 2026-12-03):** every dig throws small pieces in the removed voxels' colours that fall, bounce on the voxels and fade -- on every player's screen, nothing sent over the network. See Assets & Streaming section 5.
 - **Chunk Meshes follow voxel edits (Voxel plan VX5, part 4a, 2026-12-03):** digging and building work with Voxel Primary Visibility = Chunk Meshes: only the parts an edit changed are meshed again (a few milliseconds), the same triangles as a full build; Play shares the editor's meshes and Stop needs no rebuild. See Assets & Streaming section 5.
 - **Dig and build together in multiplayer (Voxel plan VX5, part 3, 2026-12-03):** `VoxelWorld.Apply` in a networked game: a client's edit shows at once and goes to the server, which checks it (reach, size, rate: new fields on the Voxel World card), applies it and sends it to every player; refused edits are put back, late joiners get the edited world, and chunks that differ between machines are sent. See Assets & Streaming section 5.

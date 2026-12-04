@@ -2043,3 +2043,220 @@ static void TestVoxelDebris()
     (void)startHeight;
     (void)lowestEnd;
 }
+
+// The secret layer in multiplayer (VX5 part 5, §3b): clients generate the public layer only; the server's hashes and chunks hide its
+// unrevealed ores, and it reveals one once exposed -- by a dig, or within the reveal distance of a player. A client never holds an ore
+// the server has not revealed (what an X-ray client could draw), and holds every revealed one.
+static void TestVoxelNetSecrets()
+{
+    using namespace VoxelWorldTest;
+    using namespace VoxelNetTest;
+    SECTION("voxel secret layer in multiplayer (VX5)");
+
+    Nox::Voxel::VoxelSceneWorldDesc desc;
+    desc.RegionRadius = 2;
+    auto serverBase = std::make_shared<Nox::Voxel::VoxelSceneWorld>(desc);
+    Nox::Voxel::VoxelSceneWorldDesc publicDesc = desc;
+    publicDesc.SecretLayer = false;
+    auto clientBase = std::make_shared<Nox::Voxel::VoxelSceneWorld>(publicDesc);
+    while (!serverBase->IsReady() || !clientBase->IsReady())
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    const MaterialId ore = serverBase->MaterialTable().Find("Iron Ore");
+    const double unitsPerVoxel = desc.VoxelSize * 100.0;
+
+    int tick = 0;
+    Host serverHost;
+    serverHost.Base = serverBase;
+    std::map<uint32_t, Host> clientHosts;
+    std::map<uint32_t, std::deque<Message>> toServer, toClient;
+    std::map<uint32_t, std::unique_ptr<VoxelNetSync>> clients;
+    VoxelNetSync server(VoxelNetSync::Role::Server, serverHost, [&](uint32_t to, std::span<const uint8_t> message)
+    {
+        toClient[to].push_back({ tick + 2, std::vector<uint8_t>(message.begin(), message.end()) });
+    });
+    VoxelNetLimits limits;
+    limits.ReachMeters = 0.0f;
+    limits.HideSecretLayer = true;
+    limits.RevealDistanceMeters = 6.0f;
+    server.SetLimits(limits);
+    uint64_t malformed = 0;
+    auto addClient = [&](uint32_t id)
+    {
+        Host& host = clientHosts[id];
+        host.Base = clientBase;
+        clients[id] = std::make_unique<VoxelNetSync>(VoxelNetSync::Role::Client, host, [&, id](uint32_t, std::span<const uint8_t> message)
+        {
+            toServer[id].push_back({ tick + 2, std::vector<uint8_t>(message.begin(), message.end()) });
+        });
+        clients[id]->SetLocalClient(id);
+        clients[id]->SetLimits(limits);
+    };
+    auto settle = [&]()
+    {
+        for (int i = 0; i < 200; ++i)
+        {
+            ++tick;
+            for (auto& [id, queue] : toServer)
+                while (!queue.empty() && queue.front().DeliverAt <= tick)
+                {
+                    Message message = std::move(queue.front());
+                    queue.pop_front();
+                    NoxNet::NetReader reader(message.Bytes);
+                    const uint8_t type = reader.ReadU8();
+                    malformed += !server.OnMessage(id, type, reader);
+                }
+            for (auto& [id, queue] : toClient)
+                while (!queue.empty() && queue.front().DeliverAt <= tick)
+                {
+                    Message message = std::move(queue.front());
+                    queue.pop_front();
+                    NoxNet::NetReader reader(message.Bytes);
+                    const uint8_t type = reader.ReadU8();
+                    malformed += !clients[id]->OnMessage(0, type, reader);
+                }
+            server.Update();
+            for (auto& [id, client] : clients)
+                client->Update();
+            bool quiet = true;
+            for (auto& [id, queue] : toServer)
+                quiet = quiet && queue.empty();
+            for (auto& [id, queue] : toClient)
+                quiet = quiet && queue.empty();
+            if (quiet && i > 2)
+                return;
+        }
+    };
+    // Every voxel where the client differs from the server: each must be an ore the server has and the client does not (unrevealed);
+    // `leaked`: ores the client has that the server has not revealed (the server's own count tells how many it still hides).
+    struct Diff
+    {
+        size_t Differ = 0, NotSecret = 0, ClientOre = 0;
+    };
+    auto diff = [&](uint32_t id)
+    {
+        Diff result;
+        const VoxelWorld& s = *serverHost.EditableVoxelWorld()->World();
+        const VoxelWorld& c = *clientHosts[id].EditableVoxelWorld()->World();
+        s.ForEachChunk([&](const glm::ivec3& chunk, const VoxelChunk& data)
+        {
+            const VoxelChunk* other = c.Find(chunk);
+            for (int32_t z = 0; z < ChunkSize; ++z)
+                for (int32_t y = 0; y < ChunkSize; ++y)
+                    for (int32_t x = 0; x < ChunkSize; ++x)
+                    {
+                        const MaterialId mine = other ? other->Get(x, y, z) : Air, theirs = data.Get(x, y, z);
+                        result.ClientOre += mine == ore;
+                        if (mine == theirs)
+                            continue;
+                        ++result.Differ;
+                        result.NotSecret += theirs != ore || mine == ore;
+                    }
+        });
+        return result;
+    };
+
+    // 0. The server works out its secret voxels (generating each chunk's public and secret layers on worker threads).
+    const auto prepareStart = std::chrono::steady_clock::now();
+    server.PrepareSecrets();
+    const double prepareMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - prepareStart).count();
+
+    // 1. A client joins far from everything: it holds no ore at all, and nothing but the server's secrets differs.
+    addClient(1);
+    serverHost.Positions[1] = { glm::dvec3(-120.0, 200.0, -120.0) * unitsPerVoxel }; // (high above a corner: nothing within 6 m)
+    server.OnClientJoined(1);
+    settle();
+    const Diff joined = diff(1);
+    const uint64_t secretsAtStart = server.GetStats().SecretVoxels + server.GetStats().Revealed;
+    const uint64_t revealedAtJoin = server.GetStats().Revealed;
+
+    // 2. A buried ore (every neighbour solid on the server, the client has the public layer's material there): the client digs next to
+    //    it, the server reveals it.
+    const VoxelWorld& sw = *serverHost.EditableVoxelWorld()->World();
+    const VoxelWorld& cw = *clientHosts[1].EditableVoxelWorld()->World();
+    glm::ivec3 buried(0);
+    bool foundBuried = false;
+    sw.ForEachChunk([&](const glm::ivec3& chunk, const VoxelChunk& data)
+    {
+        if (foundBuried || chunk.x < -1 || chunk.x > 0 || chunk.z < -1 || chunk.z > 0)
+            return;
+        for (int32_t z = 4; z < ChunkSize - 4 && !foundBuried; ++z)
+            for (int32_t y = 4; y < ChunkSize - 4 && !foundBuried; ++y)
+                for (int32_t x = 4; x < ChunkSize - 4 && !foundBuried; ++x)
+                {
+                    if (data.Get(x, y, z) != ore)
+                        continue;
+                    const glm::ivec3 v = chunk * ChunkSize + glm::ivec3(x, y, z);
+                    bool solid = true;
+                    for (int d = -3; d <= 3 && solid; ++d)
+                        solid = sw.GetVoxel(v + glm::ivec3(d, 0, 0)) != Air && sw.GetVoxel(v + glm::ivec3(0, d, 0)) != Air && sw.GetVoxel(v + glm::ivec3(0, 0, d)) != Air;
+                    if (solid && cw.GetVoxel(v) != ore)
+                    {
+                        buried = v;
+                        foundBuried = true;
+                    }
+                }
+    });
+    const bool hiddenBeforeDig = foundBuried && cw.GetVoxel(buried) != ore;
+    clients[1]->Apply(VoxelBrush::Sphere(glm::dvec3(buried) + glm::dvec3(0.5, 3.5, 0.5), 2.6, BrushOperation::Subtract), "");
+    settle();
+    const bool revealedByDig = foundBuried && cw.GetVoxel(buried) == ore;
+
+    // 3. An ore exposed where nobody is (a cave wall, or the dig's neighbourhood far away): revealed only once a player comes near.
+    std::this_thread::sleep_for(std::chrono::milliseconds(300)); // (the server's reveal scan runs four times a second)
+    settle();
+    glm::ivec3 exposed(0);
+    bool foundExposed = false;
+    sw.ForEachChunk([&](const glm::ivec3& chunk, const VoxelChunk& data)
+    {
+        for (int32_t z = 1; z < ChunkSize - 1 && !foundExposed; ++z)
+            for (int32_t y = 1; y < ChunkSize - 1 && !foundExposed; ++y)
+                for (int32_t x = 1; x < ChunkSize - 1 && !foundExposed; ++x)
+                {
+                    const glm::ivec3 v = chunk * ChunkSize + glm::ivec3(x, y, z);
+                    if (data.Get(x, y, z) != ore || cw.GetVoxel(v) == ore || glm::distance(glm::dvec3(v), glm::dvec3(buried)) < 20.0)
+                        continue;
+                    bool air = false;
+                    for (int d = 0; d < 6 && !air; ++d)
+                    {
+                        static constexpr int n[6][3] = { { 1, 0, 0 }, { -1, 0, 0 }, { 0, 1, 0 }, { 0, -1, 0 }, { 0, 0, 1 }, { 0, 0, -1 } };
+                        air = sw.GetVoxel(v + glm::ivec3(n[d][0], n[d][1], n[d][2])) == Air;
+                    }
+                    if (air)
+                    {
+                        exposed = v;
+                        foundExposed = true;
+                    }
+                }
+    });
+    const bool hiddenWhileFar = !foundExposed || cw.GetVoxel(exposed) != ore;
+    if (foundExposed)
+        serverHost.Positions[1] = { (glm::dvec3(exposed) + glm::dvec3(0.5, 10.5, 0.5)) * unitsPerVoxel }; // 1 m above it
+    std::this_thread::sleep_for(std::chrono::milliseconds(300));
+    settle();
+    const bool revealedWhenNear = !foundExposed || cw.GetVoxel(exposed) == ore;
+
+    // The server's cost of an edit with the secret bookkeeping (settle, exposure, reveals): 20 digs of its own.
+    const auto editStart = std::chrono::steady_clock::now();
+    for (int i = 0; i < 20; ++i)
+        server.Apply(VoxelBrush::Sphere(glm::dvec3(buried) + glm::dvec3(i * 3 - 30, -2, 8), 4.0, BrushOperation::Subtract, Air, 1.0, i), "");
+    const double editMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - editStart).count() / 20.0;
+    settle();
+
+    // 4. The end state, and a late joiner.
+    const Diff end1 = diff(1);
+    addClient(2);
+    serverHost.Positions[2] = { glm::dvec3(120.0, 200.0, 120.0) * unitsPerVoxel };
+    server.OnClientJoined(2);
+    settle();
+    const Diff end2 = diff(2);
+    const VoxelNetSync::Stats& stats = server.GetStats();
+    CHECK(secretsAtStart > 0 && joined.ClientOre == 0 && joined.NotSecret == 0 && joined.Differ == secretsAtStart - revealedAtJoin &&
+          hiddenBeforeDig && revealedByDig && hiddenWhileFar && revealedWhenNear && end1.NotSecret == 0 && end1.Differ == stats.SecretVoxels &&
+          end2.NotSecret == 0 && end2.Differ == stats.SecretVoxels && end2.ClientOre == end1.ClientOre && malformed == 0,
+          "server {} secret ore voxels; client 1 joins: {} ores, {} voxels differ ({} revealed by then; {} not secret); a buried ore hidden {}, revealed "
+          "by a dig beside it {}; a naturally exposed ore {} hidden while the player is far {}, revealed when near {}; end: {} revealed, "
+          "client 1 differs in {} voxels (server still hides {}; {} not secret), late joiner {} ({} not secret, {} ores like client 1's {}); the server worked its secrets out in {:.0f} ms, an edit with them {:.2f} ms",
+          secretsAtStart, joined.ClientOre, joined.Differ, revealedAtJoin, joined.NotSecret, hiddenBeforeDig, revealedByDig,
+          foundExposed ? "found:" : "(none found)", hiddenWhileFar, revealedWhenNear, stats.Revealed, end1.Differ, stats.SecretVoxels,
+          end1.NotSecret, end2.Differ, end2.NotSecret, end2.ClientOre, end1.ClientOre, prepareMs, editMs);
+}

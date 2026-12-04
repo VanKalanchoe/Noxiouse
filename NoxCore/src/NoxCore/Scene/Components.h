@@ -1045,6 +1045,10 @@ namespace Nox
         float NetEditReach = 8.0f;       // metres from one of the client's own entities to the brush's centre
         float NetMaxEditSize = 3.0f;     // metres: the brush's reach from its centre (radius or half size, noise included)
         float NetEditsPerSecond = 15.0f; // sustained (twice that in a burst)
+        // The secret layer (ores; §3b): clients generate the public layer only, the server reveals a secret voxel once it is exposed --
+        // by a dig, or within NetRevealDistance of a player's own entity. Off: every machine generates everything (a friends' server).
+        bool HideUndergroundContent = true;
+        float NetRevealDistance = 32.0f; // metres
         // The edits made in the editor (VX5 part 2: the Voxel Brush tool), saved with the scene ("VoxelWorldEdits"), replayed when the
         // world is built. Immutable: each edit makes a new one (null: none).
         std::shared_ptr<const Voxel::VoxelEdits> Edits;

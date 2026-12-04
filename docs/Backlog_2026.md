@@ -459,7 +459,11 @@ Built items many of which the user has not tested yet (marked "untested"); the p
   its slot is unregistered; D3D12 textures never unregister themselves). Confirmed by the user 2026-12-03 ("everything runs"),
   together with the Chunk Meshes instance fix and multiplayer digging.
 - 2026-12-03: **VX5 part 4b, debris** (BrushResult::RemovedSamples, Voxel/VoxelDebris, spawned on every edit path while the game
-  runs, one lit particle batch). NoxToolsTest "voxel debris". Not yet run in the editor.
+  runs, one lit particle batch). NoxToolsTest "voxel debris". User-tested 2026-12-04 ("works").
+- 2026-12-04: **VX5 part 5, the secret layer in multiplayer** (clients generate the public layer only; the server's public view in
+  hashes and chunks; settle on dig / paint; reveals of exposed secret voxels after edits and near clients' entities; message Reveal;
+  VoxelSceneWorld::SetVoxels; component Hide Underground Content / Reveal Distance). NoxToolsTest "voxel secret layer in
+  multiplayer". Not yet run between NoxEditor and NoxRuntime. Open: per-player reveals, a reveal shell ahead of the digger.
 
 - 2026-11-26 (user-tested 2026-11-27): **VX0 MagicaVoxel `.vox` models** (`Voxel_Plan_2026-11.md` §4): the Content Browser imports
   `.vox` with the **Import Voxel Model** window (Voxel Size, Pivot, Merge Faces, Combine Models) into static meshes with exact palette

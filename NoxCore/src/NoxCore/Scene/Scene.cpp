@@ -2137,6 +2137,8 @@ namespace Nox
         desc.StampPosition = component->StampPosition;
         desc.StampOnTerrain = component->StampOnTerrain;
         desc.Edits = component->Edits;
+        // A multiplayer client that hides underground content generates the public layer only (the server reveals the rest, §3b).
+        desc.SecretLayer = !(component->HideUndergroundContent && m_NetMode == NetMode::Client);
         if (component->StampModel != 0 && AssetManager::IsAssetHandleValid(component->StampModel))
         {
             // A mesh imported from a .vox (its source file is stamped; VX0's import keeps it next to the mesh), or the .vox itself (the
