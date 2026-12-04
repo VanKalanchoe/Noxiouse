@@ -24,10 +24,17 @@ namespace Nox
 {
     namespace
     {
-        // Parts uploaded per frame (their clusters are built already; this is the copy into the geometry streams and the BLAS queue): up
+        // Parts begun per frame (their clusters are built already; this is the copy into the geometry streams and the BLAS queue): up
         // to this many triangles (at least one part) -- a block world's parts are heavy, a count of parts stuttered (the user's 1 m world:
-        // 15 million triangles in 3825 parts).
+        // 15 million triangles in 3825 parts) -- and for at most this long on the scene's thread (reserving ranges reads every vertex for
+        // the bounds).
         constexpr uint64_t UploadTrianglesPerFrame = 200'000;
+        constexpr double BeginUploadsMs = 2.0;
+        // Batches in flight (begun, their vertices being packed): one a frame begun, published in order once packed. Each holds its
+        // staging until published (about 25 MB for 200 000 triangles of a 128 MB ring shared with every upload): two keep the packing
+        // ahead of the publishing without crowding the others out. (One batch packed by one job loaded four times slower -- the user's
+        // second 1 m test.)
+        constexpr size_t UploadBatchesInFlight = 2;
         // Streamed chunks a worker task takes at most (an edit takes everything queued): short tasks, so a dig waits little.
         constexpr size_t ChunksPerTask = 16;
 
@@ -53,8 +60,17 @@ namespace Nox
             bool Dropped = false;            // its part left meanwhile: discarded
         };
         std::vector<Entry> Entries;
-        NoxTasks::TaskFuture<bool> Write;
+        std::vector<NoxTasks::TaskFuture<bool>> Writes; // one job per part: they pack in parallel
         uint64_t Triangles = 0;
+        bool Written() const
+        {
+            return std::all_of(Writes.begin(), Writes.end(), [](const NoxTasks::TaskFuture<bool>& write) { return write.IsReady(); });
+        }
+        void Wait() const
+        {
+            for (const NoxTasks::TaskFuture<bool>& write : Writes)
+                write.Wait();
+        }
     };
 
     VoxelChunkMeshes::PartMesh::~PartMesh()
@@ -80,13 +96,14 @@ namespace Nox
 
     void VoxelChunkMeshes::DropUploads()
     {
-        if (!m_Upload)
-            return;
-        m_Upload->Write.Wait(); // (it writes the staging)
-        for (const UploadBatch::Entry& entry : m_Upload->Entries)
-            for (const MeshUpload& upload : entry.Uploads)
-                Renderer::AbandonMeshUpload(upload);
-        m_Upload.reset();
+        for (const std::unique_ptr<UploadBatch>& batch : m_Uploads)
+        {
+            batch->Wait(); // (they write the staging)
+            for (const UploadBatch::Entry& entry : batch->Entries)
+                for (const MeshUpload& upload : entry.Uploads)
+                    Renderer::AbandonMeshUpload(upload);
+        }
+        m_Uploads.clear();
     }
 
     void VoxelChunkMeshes::RemoveInstances(Renderer& renderer)
@@ -310,8 +327,8 @@ namespace Nox
                 renderer.RemoveMeshInstances(instances);
             for (uint64_t key : m_Remove)
                 m_Slots.erase(key); // (its mesh freed unless a copy still shares it)
-            if (m_Upload)
-                for (UploadBatch::Entry& entry : m_Upload->Entries)
+            for (const std::unique_ptr<UploadBatch>& batch : m_Uploads)
+                for (UploadBatch::Entry& entry : batch->Entries)
                     entry.Dropped = entry.Dropped || m_Remove.contains(entry.Key);
             m_Remove.clear();
         }
@@ -322,111 +339,136 @@ namespace Nox
 
     void VoxelChunkMeshes::BeginUploads(Renderer& renderer)
     {
-        if (m_Upload || (m_Replace.empty() && m_NextUpload >= m_Built.size()) || !Project::GetActive())
+        if (m_Uploads.size() >= UploadBatchesInFlight || (m_Replace.empty() && m_NextUpload >= m_Built.size()) || !Project::GetActive())
             return;
         NOX_PROFILE_SCOPE("Voxel Chunk Meshes: Begin Uploads");
-        // Up to UploadTrianglesPerFrame (at least one part): the changed parts first (they replace what is drawn), then the build's.
+        const auto start = std::chrono::steady_clock::now();
         auto batch = std::make_unique<UploadBatch>();
-        auto add = [&](uint64_t key, PartGeometry&& geometry)
+        // A part's ranges and staging; none taken when the staging ring is full (it is tried again next frame -- never a wait here).
+        auto begin = [&](const PartGeometry& geometry) -> bool
         {
+            if (!batch->Entries.empty() && (batch->Triangles + geometry.Triangles > UploadTrianglesPerFrame ||
+                                            std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count() > BeginUploadsMs))
+                return false;
+            std::vector<MeshUpload> uploads;
+            for (const MeshData& data : geometry.Submeshes)
+            {
+                std::optional<MeshUpload> upload = renderer.BeginMeshUpload(data, true, false);
+                if (!upload)
+                {
+                    for (const MeshUpload& begun : uploads)
+                        Renderer::AbandonMeshUpload(begun);
+                    return false;
+                }
+                uploads.push_back(std::move(*upload));
+            }
             UploadBatch::Entry& entry = batch->Entries.emplace_back();
-            entry.Key = key;
-            entry.Geometry = std::move(geometry);
-            for (const MeshData& data : entry.Geometry.Submeshes)
-                entry.Uploads.push_back(*renderer.BeginMeshUpload(data, true, true));
-            batch->Triangles += entry.Geometry.Triangles;
+            entry.Key = PartKey(geometry.Part);
+            entry.Uploads = std::move(uploads);
+            batch->Triangles += geometry.Triangles;
+            return true;
         };
+        // The changed parts first (they replace what is drawn), then the build's.
+        bool full = false;
         std::vector<uint64_t> taken;
         for (auto& [key, geometry] : m_Replace)
         {
-            if (!batch->Entries.empty() && batch->Triangles + geometry.Triangles > UploadTrianglesPerFrame)
+            if (!begin(geometry))
+            {
+                full = true;
                 break;
-            add(key, std::move(geometry));
+            }
+            batch->Entries.back().Geometry = std::move(geometry);
             taken.push_back(key);
         }
         for (uint64_t key : taken)
             m_Replace.erase(key);
-        while (m_NextUpload < m_Built.size())
+        while (!full && m_NextUpload < m_Built.size())
         {
-            PartGeometry& part = m_Built[m_NextUpload];
-            if (!batch->Entries.empty() && batch->Triangles + part.Triangles > UploadTrianglesPerFrame)
+            if (!begin(m_Built[m_NextUpload]))
                 break;
+            batch->Entries.back().Geometry = std::move(m_Built[m_NextUpload]);
             ++m_NextUpload;
-            add(PartKey(part.Part), std::move(part));
         }
         if (m_NextUpload >= m_Built.size() && !m_Built.empty())
         {
             m_Built.clear(); // (all begun)
             m_NextUpload = 0;
         }
-        // The vertices packed into the staging (and the CPU copies freed) on a worker: the job owns the entries until it is done.
-        UploadBatch* written = batch.get();
-        batch->Write = NoxTasks::JobSystem::Get().Async("Write Voxel Chunk Meshes", NoxTasks::JobPriority::Normal,
-                                                        [written](const NoxTasks::CancellationToken&)
+        if (batch->Entries.empty())
+            return;
+        // Each part's vertices packed into its staging (and its CPU copy freed) by a job of its own: the jobs own the entries until done.
+        batch->Writes.reserve(batch->Entries.size());
+        for (UploadBatch::Entry& entry : batch->Entries)
         {
-            NOX_PROFILE_SCOPE("Write Voxel Chunk Meshes");
-            for (UploadBatch::Entry& entry : written->Entries)
+            UploadBatch::Entry* written = &entry;
+            batch->Writes.push_back(NoxTasks::JobSystem::Get().Async("Write Voxel Chunk Mesh", NoxTasks::JobPriority::Normal,
+                                                                     [written](const NoxTasks::CancellationToken&)
             {
-                for (size_t s = 0; s < entry.Uploads.size(); ++s)
-                    Renderer::WriteMeshUpload(entry.Geometry.Submeshes[s], entry.Uploads[s]);
-                entry.Geometry.Submeshes = {};
-            }
-            return true;
-        });
-        m_Upload = std::move(batch);
+                NOX_PROFILE_SCOPE("Write Voxel Chunk Mesh");
+                for (size_t s = 0; s < written->Uploads.size(); ++s)
+                    Renderer::WriteMeshUpload(written->Geometry.Submeshes[s], written->Uploads[s]);
+                written->Geometry.Submeshes = {};
+                return true;
+            }));
+        }
+        m_Uploads.push_back(std::move(batch));
     }
 
     void VoxelChunkMeshes::FinishUploads(Renderer& renderer, bool wait)
     {
-        if (!m_Upload || (!wait && !m_Upload->Write.IsReady()))
-            return;
-        NOX_PROFILE_SCOPE("Voxel Chunk Meshes: Publish Uploads");
-        m_Upload->Write.Get();
-        std::unique_ptr<UploadBatch> batch = std::move(m_Upload);
-        // The replaced parts' old instances first, then their old meshes (as for removed parts above).
-        std::vector<uint32_t> instances;
-        for (const UploadBatch::Entry& entry : batch->Entries)
-            if (!entry.Dropped)
-                if (auto found = m_Slots.find(entry.Key); found != m_Slots.end())
-                {
-                    instances.insert(instances.end(), found->second.Instances.begin(), found->second.Instances.end());
-                    found->second.Instances.clear();
-                }
-        if (!instances.empty())
-            renderer.RemoveMeshInstances(instances);
-        for (UploadBatch::Entry& entry : batch->Entries)
+        // In order (a later batch may hold newer geometry of the same part), each once all its parts are packed.
+        while (!m_Uploads.empty() && (wait || m_Uploads.front()->Written()))
         {
-            if (entry.Dropped)
+            NOX_PROFILE_SCOPE("Voxel Chunk Meshes: Publish Uploads");
+            std::unique_ptr<UploadBatch> batch = std::move(m_Uploads.front());
+            m_Uploads.pop_front();
+            batch->Wait();
+            // The replaced parts' old instances first, then their old meshes (as for removed parts above).
+            std::vector<uint32_t> instances;
+            for (const UploadBatch::Entry& entry : batch->Entries)
+                if (!entry.Dropped)
+                    if (auto found = m_Slots.find(entry.Key); found != m_Slots.end())
+                    {
+                        instances.insert(instances.end(), found->second.Instances.begin(), found->second.Instances.end());
+                        found->second.Instances.clear();
+                    }
+            if (!instances.empty())
+                renderer.RemoveMeshInstances(instances);
+            for (UploadBatch::Entry& entry : batch->Entries)
             {
-                for (const MeshUpload& upload : entry.Uploads)
-                    Renderer::AbandonMeshUpload(upload);
-                continue;
-            }
-            // A memory StaticMesh (as DynamicMeshes makes them); none when the part has no faces now.
-            std::shared_ptr<PartMesh> part;
-            if (!entry.Uploads.empty())
-            {
-                part = std::make_shared<PartMesh>();
-                part->Mesh = CreateRef<StaticMesh>();
-                for (const MeshUpload& upload : entry.Uploads)
+                if (entry.Dropped)
                 {
-                    renderer.EndMeshUpload(upload, true); // (the next frame waits for the copies: published now)
-                    part->Mesh->m_SubMeshes.push_back(renderer.PublishMesh(upload));
-                    part->Mesh->m_SubmeshNames.push_back("Voxel Surface");
+                    for (const MeshUpload& upload : entry.Uploads)
+                        Renderer::AbandonMeshUpload(upload);
+                    continue;
                 }
-                part->Mesh->m_Materials = entry.Geometry.Materials;
-                part->Mesh->m_MaterialAssets.assign(entry.Uploads.size(), AssetHandle(0));
-                part->Handle = AssetHandle();
-                Project::GetActiveAssetManager().AddMemoryAsset(part->Handle, Ref<Asset>(part->Mesh));
-                part->Quads = entry.Geometry.Quads;
-                part->Triangles = entry.Geometry.Triangles;
+                // A memory StaticMesh (as DynamicMeshes makes them); none when the part has no faces now.
+                std::shared_ptr<PartMesh> part;
+                if (!entry.Uploads.empty())
+                {
+                    part = std::make_shared<PartMesh>();
+                    part->Mesh = CreateRef<StaticMesh>();
+                    for (const MeshUpload& upload : entry.Uploads)
+                    {
+                        renderer.EndMeshUpload(upload, true); // (the next frame waits for the copies: published now)
+                        part->Mesh->m_SubMeshes.push_back(renderer.PublishMesh(upload));
+                        part->Mesh->m_SubmeshNames.push_back("Voxel Surface");
+                    }
+                    part->Mesh->m_Materials = entry.Geometry.Materials;
+                    part->Mesh->m_MaterialAssets.assign(entry.Uploads.size(), AssetHandle(0));
+                    part->Handle = AssetHandle();
+                    Project::GetActiveAssetManager().AddMemoryAsset(part->Handle, Ref<Asset>(part->Mesh));
+                    part->Quads = entry.Geometry.Quads;
+                    part->Triangles = entry.Geometry.Triangles;
+                }
+                m_Slots.erase(entry.Key); // (the old mesh freed unless a copy still shares it)
+                if (part)
+                    m_Slots[entry.Key].Mesh = std::move(part);
             }
-            m_Slots.erase(entry.Key); // (the old mesh freed unless a copy still shares it)
-            if (part)
-                m_Slots[entry.Key].Mesh = std::move(part);
+            m_FrameReplacedParts += batch->Entries.size();
+            m_FrameReplacedTriangles += batch->Triangles;
         }
-        m_FrameReplacedParts += batch->Entries.size();
-        m_FrameReplacedTriangles += batch->Triangles;
     }
 
     std::shared_ptr<VoxelChunkMeshes> VoxelChunkMeshes::CloneForEditing(Renderer* renderer)
@@ -586,8 +628,8 @@ namespace Nox
             registered = registered && !slot.Instances.empty();
         }
         size_t waiting = m_Built.size() - std::min(m_NextUpload, m_Built.size());
-        if (m_Upload)
-            for (const UploadBatch::Entry& entry : m_Upload->Entries)
+        for (const std::unique_ptr<UploadBatch>& batch : m_Uploads)
+            for (const UploadBatch::Entry& entry : batch->Entries)
                 if (!entry.Dropped && !entry.Uploads.empty() && !m_Slots.contains(entry.Key))
                 {
                     ++waiting; // (a new part in flight)

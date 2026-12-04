@@ -6222,14 +6222,24 @@ namespace Nox
 
     void Renderer::updateGpuScene(uint32_t currentImage)
     {
-        refreshGpuMaterials();
+        // (Scopes inside: the user's 1 m Chunk Meshes profile had 20 ms "GPU Scene" frames while streaming -- which part.)
+        {
+            NOX_PROFILE_SCOPE("GPU Materials");
+            refreshGpuMaterials();
+        }
         m_gpuScene.SetGeometryBases(bufferReadRef(m_vertexStream.GetBuffer()), bufferReadRef(m_rtIndexStream.GetBuffer()), bufferReadRef(m_colorStream.GetBuffer()));
 
-        if (m_gpuScene.UpdateDrawList(glm::vec3(uniformData.cameraWorldPos), m_drawList, m_drawBucketStarts))
-            m_drawListStale.fill(true);
-        updateDrawListBuffers(currentImage);
+        {
+            NOX_PROFILE_SCOPE("Draw List");
+            if (m_gpuScene.UpdateDrawList(glm::vec3(uniformData.cameraWorldPos), m_drawList, m_drawBucketStarts))
+                m_drawListStale.fill(true);
+            updateDrawListBuffers(currentImage);
+        }
         updateSkinningLayout(currentImage);
-        updateAnimatedBLAS(currentImage);
+        {
+            NOX_PROFILE_SCOPE("Animated BLAS Update");
+            updateAnimatedBLAS(currentImage);
+        }
 
         // The camera view: the frozen frustum while culling is frozen (BeginScene keeps it equal to the camera otherwise).
         // The occlusion test compares against the pyramid of the previous frame, so it uses that frame's view; while the
@@ -6250,7 +6260,10 @@ namespace Nox
         m_gpuScene.TakeChangedBounds(m_frameChangedBounds, m_frameChangedBoundsStatic, m_frameOriginMoved, m_frameBoundsLost);
 
         std::vector<nri::Buffer> releasedBuffers;
-        m_gpuScene.PrepareUploads(currentImage, releasedBuffers);
+        {
+            NOX_PROFILE_SCOPE("GPU Scene Uploads");
+            m_gpuScene.PrepareUploads(currentImage, releasedBuffers);
+        }
         for (nri::Buffer& buffer : releasedBuffers)
             {
                 std::scoped_lock lock(m_deferredReleasesMutex);
@@ -6271,7 +6284,10 @@ namespace Nox
         uniformData.geometryMeshletVerticesReference = bufferReadRef(m_meshletVertexStream.GetBuffer());
         uniformData.geometryMeshletTrianglesReference = bufferReadRef(m_meshletTriangleStream.GetBuffer());
         uniformData.geometryPagesReference = bufferWriteRef(m_geometryPageStream.GetBuffer());
-        updateVoxelWorld(currentImage);
+        {
+            NOX_PROFILE_SCOPE("Voxel World Upload");
+            updateVoxelWorld(currentImage);
+        }
 
     }
 
