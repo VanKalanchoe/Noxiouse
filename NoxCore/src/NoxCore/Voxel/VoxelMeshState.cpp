@@ -213,15 +213,40 @@ namespace Nox::Voxel
         return dirty;
     }
 
+    namespace
+    {
+        // A part's corner points on its border (world voxels; a coordinate on a part boundary), sorted, each once.
+        void BorderCorners(const VoxelPart& part, const std::vector<VoxelQuad>& quads, std::vector<glm::ivec3>& out)
+        {
+            const glm::ivec3 origin = PartOrigin(part.Chunk, part.Offset());
+            for (const VoxelQuad& quad : quads)
+            {
+                glm::vec3 corners[4];
+                QuadCorners(quad, corners);
+                for (const glm::vec3& corner : corners)
+                {
+                    const glm::ivec3 local(corner); // (0..32 in the part)
+                    if (local.x % MeshPartSize == 0 || local.y % MeshPartSize == 0 || local.z % MeshPartSize == 0)
+                        out.push_back(origin + local);
+                }
+            }
+            std::sort(out.begin(), out.end(), [](const glm::ivec3& a, const glm::ivec3& b) { return std::tie(a.x, a.y, a.z) < std::tie(b.x, b.y, b.z); });
+            out.erase(std::unique(out.begin(), out.end()), out.end());
+        }
+    }
+
     void VoxelMeshState::SetPartQuads(const VoxelPart& part, std::vector<VoxelQuad>&& fresh, std::vector<glm::ivec3>& changedCorners,
                                       const std::function<void(const VoxelPart&)>& markDirty)
     {
         std::array<std::vector<VoxelQuad>, 8>& cached = m_Quads[ChunkKey(part.Chunk)];
         if (SameQuads(fresh, cached[part.Index]))
             return;
+        // Only the corners on the part's border can split another part's edges: one inside it lies in no other part's box, and this part
+        // is marked below anyway. (Every corner was collected and sorted before: a 1 m chunk's parts have thousands each, and that was
+        // half of a streaming task -- the user's chunks loaded slower than flight.)
         std::vector<glm::ivec3> oldCorners, newCorners;
-        VoxelCornerSet::Corners(part.Chunk, part.Offset(), cached[part.Index], oldCorners);
-        VoxelCornerSet::Corners(part.Chunk, part.Offset(), fresh, newCorners);
+        BorderCorners(part, cached[part.Index], oldCorners);
+        BorderCorners(part, fresh, newCorners);
         m_Corners.Remove(part.Chunk, part.Offset(), cached[part.Index]);
         m_Corners.Add(part.Chunk, part.Offset(), fresh);
         std::set_symmetric_difference(oldCorners.begin(), oldCorners.end(), newCorners.begin(), newCorners.end(), std::back_inserter(changedCorners),
@@ -442,7 +467,7 @@ namespace Nox::Voxel
             {
                 const glm::ivec3 offset = VoxelPart{ chunk, p }.Offset();
                 partCorners.clear();
-                VoxelCornerSet::Corners(chunk, offset, found->second[p], partCorners);
+                BorderCorners({ chunk, p }, found->second[p], partCorners); // (the chunk's faces are part borders)
                 for (const glm::ivec3& corner : partCorners)
                     if (glm::any(glm::equal(corner, lo)) || glm::any(glm::equal(corner, hi)))
                         changedCorners.push_back(corner);

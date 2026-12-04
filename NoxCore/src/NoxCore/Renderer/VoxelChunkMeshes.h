@@ -23,6 +23,7 @@
 
 #include <atomic>
 #include <chrono>
+#include <deque>
 #include <future>
 #include <memory>
 #include <thread>
@@ -128,7 +129,7 @@ namespace Nox
         struct UploadBatch;
         void BeginUploads(Renderer& renderer);
         void FinishUploads(Renderer& renderer, bool wait);
-        void DropUploads(); // (waits for the job)
+        void DropUploads(); // (waits for the jobs)
         static uint64_t PartKey(const Voxel::VoxelPart& part) { return Voxel::ChunkKey(part.Chunk) * 8u + static_cast<uint64_t>(part.Index); }
 
         std::shared_ptr<const Voxel::VoxelSceneWorld> m_World;
@@ -145,7 +146,7 @@ namespace Nox
         std::future<TaskResult> m_Task;                         // the task in flight (it alone touches m_State meanwhile)
         ankerl::unordered_dense::map<uint64_t, PartGeometry> m_Replace; // parts whose new geometry waits (a few replaced a frame)
         ankerl::unordered_dense::set<uint64_t> m_Remove;        // parts that left with their chunks (removed at once)
-        std::unique_ptr<UploadBatch> m_Upload;                  // the parts whose vertices a job packs (one batch at a time)
+        std::deque<std::unique_ptr<UploadBatch>> m_Uploads;     // batches whose vertices jobs pack (published in order, a few in flight)
         bool m_SnapshotBuild = false;                           // the build reads a snapshot: changes are queued from its start
         // The scene thread's cost (logged when a frame's is high: what to look at).
         double m_FrameTakeMs = 0.0, m_FrameReplaceMs = 0.0;

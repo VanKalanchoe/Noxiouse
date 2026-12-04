@@ -207,6 +207,7 @@ namespace Nox
                 return false;
 
             const uint64_t value = overlapping->value;
+            NOX_PROFILE_SCOPE("Wait For Upload Ring"); // (the ring wrapped onto copies the GPU has not finished)
             if (value > m_submittedValue)
                 Flush();
             m_timeline.wait(value);
