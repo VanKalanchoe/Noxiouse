@@ -627,11 +627,12 @@ void raysMain(uint3 id : SV_DispatchThreadID, uniform PushConstantVoxelRays push
     }
 
     const float3 o = voxel_from_render(world, camera);
-    const VoxelWorldHit hit = voxel_trace_world(world, o, direction, maxT); // direction has unit length: t in voxels
+    // (The brick mips as the Brick Boxes draw them, VX6 part 5: each chunk at its level, the fade bands dithered per pixel.)
+    const VoxelWorldHit hit = voxel_trace_world(world, o, direction, maxT, true, float2(id.xy)); // direction has unit length: t in voxels
     if (!hit.found)
         return;
     const float4 clip = mul(mul(ubo.proj, ubo.view), float4(voxel_to_render(world, o + direction * hit.t), 1.0));
-    visibilityOut[id.xy] = uint2(VOXEL_VISIBILITY_TAG | hit.slot, hit.voxelIndex | (voxel_face_bits(hit.face) << 18u));
+    visibilityOut[id.xy] = uint2(VOXEL_VISIBILITY_TAG | hit.slot, hit.voxelIndex | (voxel_face_bits(hit.face) << 18u) | (hit.lod << 21u));
     depthOut[id.xy] = clip.w > 1e-6 ? max(saturate(clip.z / clip.w), 1e-7) : 1.0;
 }
 

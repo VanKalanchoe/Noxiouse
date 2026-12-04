@@ -296,7 +296,8 @@ VoxelHit voxel_walk_brick(GpuVoxelWorld world, uint entry, int3 brickBase, float
     return hit;
 }
 
-// A hit with where it is: chunk slot, the voxel's index in its chunk (x + 64 y + 4096 z), the face.
+// A hit with where it is: chunk slot, the voxel's index in its chunk (x + 64 y + 4096 z; a coarse cell: its lowest corner), the face, the
+// brick level it was found at (VX6: 0 full detail, 1 and 2 the brick mips).
 struct VoxelWorldHit
 {
     bool found;
@@ -304,7 +305,20 @@ struct VoxelWorldHit
     uint voxelIndex;
     int face;
     float t;
+    uint lod;
 };
+
+// The level a chunk is traced at for a camera pixel (Compute Rays, VX6 part 5): as the Brick Boxes draw it -- voxel_chunk_lod, and in a
+// fade band the pixels split between the two levels by the same dither (voxel_lod_fade_keep), so both candidates look alike.
+uint voxel_chunk_pixel_lod(GpuVoxelWorld world, int3 chunk, float2 pixel)
+{
+    uint level;
+    float fade;
+    voxel_chunk_lod_fade(world, chunk, level, fade);
+    if (fade <= 0.0)
+        return level;
+    return voxel_lod_fade_keep(world, chunk, level, pixel) ? level : level + 1u;
+}
 
 uint voxel_index_in_chunk(int3 local)
 {
@@ -316,8 +330,10 @@ uint voxel_face_bits(int face)
     return face >= 0 ? uint(face) : VOXEL_FACE_INSIDE;
 }
 
-// Candidate (b): chunk grid -> bricks -> voxels, empty chunks and bricks skipped whole, stopping at maxT.
-VoxelWorldHit voxel_trace_world(GpuVoxelWorld world, float3 o, float3 d, float maxT)
+// Candidate (b): chunk grid -> bricks -> voxels, empty chunks and bricks skipped whole, stopping at maxT. With `lod` (a camera pixel at
+// `pixel`) each chunk is walked at the brick level it is drawn at (VX6 part 5: 8^3 bricks of 8^3 voxels, 4^3 of 16^3 voxels in cells of
+// 2^3, or 2^3 of 32^3 in cells of 4^3 -- far fewer steps far away); without, at full detail.
+VoxelWorldHit voxel_trace_world(GpuVoxelWorld world, float3 o, float3 d, float maxT, bool lod = false, float2 pixel = float2(0.0, 0.0))
 {
     VoxelWorldHit result;
     result.found = false;
@@ -325,6 +341,7 @@ VoxelWorldHit voxel_trace_world(GpuVoxelWorld world, float3 o, float3 d, float m
     result.voxelIndex = 0u;
     result.face = -1;
     result.t = 0.0;
+    result.lod = 0u;
     if (world.chunkCount == 0u || world.gridSize.x == 0)
         return result;
     const float3 invD = voxel_inverse_direction(d);
@@ -344,26 +361,28 @@ VoxelWorldHit voxel_trace_world(GpuVoxelWorld world, float3 o, float3 d, float m
         const uint slot = grid[uint(g.x + world.gridSize.x * (g.y + world.gridSize.y * g.z))];
         if (slot != VOXEL_NO_CHUNK && slot < world.chunkCount) // (slots at or past the resident count are still uploading)
         {
-            const int3 brickBase = chunks.cell * 64 - world.originVoxel;
-            const int3 kMin = int3(0), kMax = int3(7);
-            VoxelWalk bricks = voxel_begin_walk(o, d, invD, chunks.t, chunks.face >= 0 ? chunks.face / 2 : -1, brickBase, 8.0, kMin, kMax);
+            const int3 chunkBase = chunks.cell * 64 - world.originVoxel;
+            const uint level = lod ? min(voxel_chunk_pixel_lod(world, chunks.cell, pixel), 2u) : 0u;
+            const int bricksPerAxis = 8 >> int(level), brickSize = 8 << int(level), cellSize = 1 << int(level);
+            const int3 kMin = int3(0), kMax = int3(bricksPerAxis - 1);
+            VoxelWalk bricks = voxel_begin_walk(o, d, invD, chunks.t, chunks.face >= 0 ? chunks.face / 2 : -1, chunkBase, float(brickSize), kMin, kMax);
             for (int b = 0; b < 24 && bricks.t <= maxT; ++b)
             {
-                const uint brick = uint(bricks.cell.x + bricks.cell.y * 8 + bricks.cell.z * 64);
-                const uint entry = voxel_brick_entry(world, slot, brick);
+                const uint entry = voxel_brick_entry(world, slot, voxel_lod_brick_index(level, bricks.cell));
                 if (entry != 0u)
                 {
-                    const VoxelHit hit = voxel_walk_brick(world, entry, brickBase + bricks.cell * 8, o, d, invD, bricks.t,
-                                                          bricks.face >= 0 ? bricks.face / 2 : -1, min(voxel_walk_exit(bricks), maxT));
+                    const VoxelHit hit = voxel_walk_brick(world, entry, chunkBase + bricks.cell * brickSize, o, d, invD, bricks.t,
+                                                          bricks.face >= 0 ? bricks.face / 2 : -1, min(voxel_walk_exit(bricks), maxT), float(cellSize));
                     if (hit.found)
                     {
                         if (hit.t <= maxT)
                         {
                             result.found = true;
                             result.slot = slot;
-                            result.voxelIndex = voxel_index_in_chunk(bricks.cell * 8 + hit.cell);
+                            result.voxelIndex = voxel_index_in_chunk(bricks.cell * brickSize + hit.cell * cellSize);
                             result.face = hit.face;
                             result.t = hit.t;
+                            result.lod = level;
                         }
                         return result;
                     }

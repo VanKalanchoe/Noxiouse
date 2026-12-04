@@ -211,10 +211,16 @@ namespace Nox::Voxel
         // is then the cell's lowest corner voxel.
         Hit TraceBrick(const PackedWorld& world, uint32_t slot, uint32_t brick, const glm::ivec3& originVoxel, const glm::vec3& origin,
                        const glm::vec3& direction, float maxT);
-        // Candidate (b), the whole world (Voxel.slang primaryRayMain): chunk grid -> bricks -> voxels, empty chunks and bricks skipped
-        // whole, stopping at maxT.
+        // Candidate (b), the whole world (Voxel.slang raysMain): chunk grid -> bricks -> voxels, empty chunks and bricks skipped
+        // whole, stopping at maxT. With `levels` (VX6 part 5: Voxel.slang voxel_trace_world with lod, outside the fade bands) each chunk
+        // is walked at the brick level ChunkLod gives it; a coarse hit's Voxel is its cell's lowest corner.
+        struct TraceLevels
+        {
+            glm::vec3 Eye{ 0.0f }; // voxel units relative to originVoxel
+            float Lod1Distance = 3.0e38f, Lod2Distance = 3.0e38f;
+        };
         Hit TraceWorld(const PackedWorld& world, const glm::ivec3& originVoxel, const glm::vec3& origin, const glm::vec3& direction,
-                       float maxT);
+                       float maxT, const TraceLevels* levels = nullptr);
         // The reference: one voxel at a time through VoxelWorld::GetVoxel (no bricks, no packing).
         Hit TraceReference(const VoxelWorld& world, const glm::ivec3& originVoxel, const glm::vec3& origin, const glm::vec3& direction,
                            float maxT);

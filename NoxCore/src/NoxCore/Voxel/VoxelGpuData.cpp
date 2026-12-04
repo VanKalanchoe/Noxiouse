@@ -592,7 +592,8 @@ namespace Nox::Voxel::Gpu
                          std::min(span.Exit, maxT), extent / BrickSize);
     }
 
-    Hit TraceWorld(const PackedWorld& world, const glm::ivec3& originVoxel, const glm::vec3& origin, const glm::vec3& direction, float maxT)
+    Hit TraceWorld(const PackedWorld& world, const glm::ivec3& originVoxel, const glm::vec3& origin, const glm::vec3& direction, float maxT,
+                   const TraceLevels* levels)
     {
         if (world.Grid.empty())
             return {};
@@ -613,18 +614,19 @@ namespace Nox::Voxel::Gpu
             const uint32_t slot = world.Grid[g.x + world.GridSize.x * (g.y + world.GridSize.y * static_cast<size_t>(g.z))];
             if (slot != NoChunk)
             {
-                const glm::ivec3 brickBase = chunks.Cell * ChunkSize - originVoxel;
-                const glm::ivec3 kMin(0), kMax(BricksPerAxis - 1);
-                Walk bricks = BeginWalk(origin, direction, invD, chunks.T, chunks.Face >= 0 ? chunks.Face / 2 : -1, brickBase,
-                                        static_cast<float>(BrickSize), kMin, kMax);
-                for (int32_t b = 0; b < 3 * BricksPerAxis && bricks.T <= maxT; ++b)
+                const glm::ivec3 chunkBase = chunks.Cell * ChunkSize - originVoxel;
+                const uint32_t lod = levels ? ChunkLod(chunks.Cell, originVoxel, levels->Eye, levels->Lod1Distance, levels->Lod2Distance) : 0u;
+                const int32_t perAxis = static_cast<int32_t>(LodBricksPerAxis[lod]), brickSize = BrickSize << lod, cellSize = 1 << lod;
+                const glm::ivec3 kMin(0), kMax(perAxis - 1);
+                Walk bricks = BeginWalk(origin, direction, invD, chunks.T, chunks.Face >= 0 ? chunks.Face / 2 : -1, chunkBase,
+                                        static_cast<float>(brickSize), kMin, kMax);
+                for (int32_t b = 0; b < 3 * perAxis && bricks.T <= maxT; ++b)
                 {
-                    const uint32_t brick = static_cast<uint32_t>(BrickInChunk(bricks.Cell.x, bricks.Cell.y, bricks.Cell.z));
-                    const uint32_t entry = world.BrickTable[slot * BrickTableStride + brick];
+                    const uint32_t entry = world.BrickTable[slot * BrickTableStride + LodBrickIndex(lod, bricks.Cell)];
                     if (entry != EntryEmpty)
                     {
-                        const Hit hit = WalkBrick(world, entry, brickBase + bricks.Cell * BrickSize, originVoxel, origin, direction, invD,
-                                                  bricks.T, bricks.Face >= 0 ? bricks.Face / 2 : -1, std::min(ExitT(bricks), maxT));
+                        const Hit hit = WalkBrick(world, entry, chunkBase + bricks.Cell * brickSize, originVoxel, origin, direction, invD,
+                                                  bricks.T, bricks.Face >= 0 ? bricks.Face / 2 : -1, std::min(ExitT(bricks), maxT), cellSize);
                         if (hit.Found)
                             return hit.T <= maxT ? hit : Hit{};
                     }

@@ -2884,6 +2884,78 @@ static void TestVoxelStreaming()
           changedChunks, uncovered, boxesSeen);
 }
 
+// Compute Rays at the brick levels (VX6 part 5): the world walk taking each chunk at its level (Gpu::TraceWorld with levels, the shader's
+// voxel_trace_world outside the fade bands) finds what the Brick Boxes draw at those levels -- every surface brick of each chunk's level
+// tested, the nearest hit.
+static void TestVoxelRaysLod()
+{
+    using namespace VoxelWorldTest;
+    namespace Gpu = Nox::Voxel::Gpu;
+    SECTION("voxel compute rays at the brick levels (VX6)");
+
+    Nox::Voxel::VoxelSceneWorldDesc desc;
+    desc.RegionRadius = 3;
+    Nox::Voxel::VoxelSceneWorld scene(desc);
+    while (!scene.IsReady())
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    const Gpu::PackedWorld& gpu = scene.Packed();
+    const VoxelWorld& world = *scene.World();
+    const glm::ivec3 originVoxel(0);
+    Gpu::TraceLevels levels;
+    levels.Lod1Distance = 64.0f; // (one chunk: all three levels within the region)
+    levels.Lod2Distance = 128.0f;
+    std::mt19937 rng(77);
+    std::uniform_real_distribution<float> unit(-1.0f, 1.0f);
+    int rays = 0, hits = 0, same = 0, ties = 0, wrong = 0;
+    std::array<int, 3> hitLevels{};
+    for (int i = 0; i < 1500; ++i)
+    {
+        // Cameras in the air above the terrain, looking about.
+        glm::vec3 origin(unit(rng) * 60.0f, 0.0f, unit(rng) * 60.0f);
+        int top = 600;
+        while (top > -600 && world.GetVoxel(glm::ivec3(glm::floor(origin)) + glm::ivec3(0, top, 0)) == Air)
+            --top;
+        origin.y = float(top) + 20.0f + (unit(rng) + 1.0f) * 30.0f;
+        glm::vec3 direction(unit(rng), unit(rng) * 0.8f - 0.4f, unit(rng));
+        if (glm::length(direction) < 0.05f)
+            continue;
+        direction = glm::normalize(direction);
+        levels.Eye = origin;
+        const float maxT = 600.0f;
+        ++rays;
+        const Gpu::Hit traced = Gpu::TraceWorld(gpu, originVoxel, origin, direction, maxT, &levels);
+        Gpu::Hit nearest;
+        uint32_t nearestLevel = 0;
+        for (uint32_t entry : gpu.SurfaceList)
+        {
+            if (entry == Gpu::SurfaceHole)
+                continue;
+            const uint32_t slot = Gpu::SurfaceSlot(entry), brick = Gpu::SurfaceBrick(entry);
+            const uint32_t level = Gpu::ChunkLod(gpu.Chunks[slot].Chunk, originVoxel, origin, levels.Lod1Distance, levels.Lod2Distance);
+            if (Gpu::BrickLod(brick) != level)
+                continue; // (the Brick Boxes draw only the chunk's level)
+            const Gpu::Hit h = Gpu::TraceBrick(gpu, slot, brick, originVoxel, origin, direction, maxT);
+            if (h.Found && (!nearest.Found || h.T < nearest.T))
+            {
+                nearest = h;
+                nearestLevel = level;
+            }
+        }
+        hits += nearest.Found;
+        if (nearest.Found)
+            ++hitLevels[nearestLevel];
+        if (traced.Found == nearest.Found && (!traced.Found || (traced.Voxel == nearest.Voxel && traced.Face == nearest.Face)))
+            ++same;
+        else if (traced.Found && nearest.Found && std::abs(traced.T - nearest.T) < 1e-3f * std::max(1.0f, traced.T))
+            ++ties; // (a ray along an edge: both cells touch it at the same t)
+        else
+            ++wrong;
+    }
+    CHECK(wrong == 0 && hits > rays / 4 && same > rays * 98 / 100 && hitLevels[1] > 0 && hitLevels[2] > 0,
+          "{} rays ({} hit: {} at full detail, {} at 2^3 cells, {} at 4^3 cells): the world walk at the chunks' levels finds the Brick Boxes' hit "
+          "{} times, {} edge ties, {} wrong", rays, hits, hitLevels[0], hitLevels[1], hitLevels[2], same, ties, wrong);
+}
+
 // Brick mips (VX6 part 2): every coarse cell of levels 1 and 2 against the voxels it covers -- solid when any of them is, the most common
 // material of the solid ones (ties: the lower palette index); the coarse surface bricks (one per listed child); the coarse ray walk (the
 // shaders' walk with a cell size) against a fine sampling of the cells along the ray.

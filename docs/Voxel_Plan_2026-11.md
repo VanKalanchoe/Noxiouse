@@ -508,7 +508,9 @@ caves meshed) -- hidden-cave culling or LOD for Chunk Meshes. Not yet re-run. **
 level and all other phases, then we test"):** LOD for Chunk Meshes -- chunks beyond LOD Distance meshed as one coarse part (2^3 / 4^3
 cells, MeshCoarseChunk), the meshing state holds only the full-detail chunks (ChunkFilter), a coarse worker task, level changes
 without holes (held parts / retired coarse meshes). Offline: coarse = fine mesher on the cells, watertight; the filtered state follows
-a moving set exactly. Renderer side not yet run. Next: LOD for Compute Rays, then VX7.
+a moving set exactly. Renderer side not yet run. **Part 5 (built 2026-12-05):** LOD for Compute Rays -- the world walk takes each chunk
+at its brick level (the Brick Boxes' fade dither per pixel); CPU mirror equal to the Brick Boxes' hits at the levels. VX6 is complete
+(not yet run on a GPU since part 3's fixes). Next: VX7.
 
 The voxel draw (box list + DDA, depth only) in every pass that draws geometry itself: sun shadow cascades (cascade caching invalidated
 by edits inside a cascade's bounds), the local-light shadow atlas, the irradiance volume and reflection probe captures, extra views

@@ -916,7 +916,7 @@ window.NOX_MANUAL_PAGES = [
             "",
             "Since 2026-12-05 (voxel plan **VX6 part 2**, brick mips) the voxel world is drawn with less detail far from the camera, so a big or endless world costs much less to draw. Each chunk (64 x 64 x 64 voxels) also has two coarser copies: one whose cells are 2 x 2 x 2 voxels and one whose cells are 4 x 4 x 4 voxels. A coarse cell is solid if any of its voxels is (so nothing far away gets holes) and takes the most common material of its voxels. Far chunks are drawn with a coarse copy -- the same hills and colours from afar, with far fewer boxes for the GPU to cull and draw. Shadows, the irradiance volume and reflection probes use the same levels as the picture.",
             "",
-            "It works with **Voxel Primary Visibility: Brick Boxes** (the default) and, since 2026-12-05 (voxel plan **VX6 part 4**), with **Chunk Meshes** (see *Level of detail with Chunk Meshes* below). Compute Rays always draw full detail. It works in every voxel world, endless or not, and in NoxRuntime too (build NoxRuntime as well).",
+            "It works with every **Voxel Primary Visibility**: **Brick Boxes** (the default), **Compute Rays** (since 2026-12-05, voxel plan **VX6 part 5**: the rays walk each chunk at the same level, with the same fade -- both look alike) and **Chunk Meshes** (since 2026-12-05, **VX6 part 4**; see *Level of detail with Chunk Meshes* below). It works in every voxel world, endless or not, and in NoxRuntime too (build NoxRuntime as well).",
             "",
             "**Renderer Settings > Voxel World** (NoxEditor: top menu **Window > Renderer Settings**, then click the section header **Voxel World**):",
             "",
