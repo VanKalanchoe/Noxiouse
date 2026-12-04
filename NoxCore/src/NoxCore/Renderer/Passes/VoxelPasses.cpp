@@ -800,11 +800,11 @@ namespace Nox
     {
         // (Another world, more of it uploaded while it first fills, a repack or anything else that may change it everywhere. Not edits
         // and streaming, VX6: they redraw only where they changed -- their boxes are in m_frameChangedBounds the frame they are drawn.)
+        if (!voxelShadowsActive()) // (also: no voxel world at all -- m_voxels.World is null then)
+            return 0ull;
         const bool filling = m_voxels.ResidentChunks < m_voxels.World->Packed().Chunks.size() && m_voxels.World->PrefixLayoutValid();
-        return voxelShadowsActive()
-            ? (reinterpret_cast<uintptr_t>(m_voxels.World->GpuSource()) * 0x9E3779B97F4A7C15ull) ^ ((filling ? uint64_t(m_voxels.ResidentChunks) : ~0ull) << 1) ^
-                  (m_voxels.Generation * 0xC2B2AE3D27D4EB4Full) ^ (m_voxelContentEpoch * 0x165667B19E3779F9ull) ^ 1ull
-            : 0ull;
+        return (reinterpret_cast<uintptr_t>(m_voxels.World->GpuSource()) * 0x9E3779B97F4A7C15ull) ^ ((filling ? uint64_t(m_voxels.ResidentChunks) : ~0ull) << 1) ^
+               (m_voxels.Generation * 0xC2B2AE3D27D4EB4Full) ^ (m_voxelContentEpoch * 0x165667B19E3779F9ull) ^ 1ull;
     }
 
     // --- The surface bricks seen from points (VX3: local lights, probes) ---
