@@ -1231,6 +1231,8 @@ namespace Nox
         MeshHandle PublishMesh(const MeshUpload& upload);
         // Staging of a Begin* whose copies were never recorded.
         void AbandonUpload(const StagingSpan& staging) { m_uploads.ReleaseStaging(staging); }
+        // A mesh upload begun but never published (its copies not recorded): the staging and the ranges go back. Without a renderer: nothing.
+        static void AbandonMeshUpload(const MeshUpload& upload);
         uint64_t GetCompletedUploadValue() const { return m_uploads.GetCompletedValue(); }
         // Meshes that draw but are not ray traced yet (their BLAS waits for a frame's build budget).
         size_t GetPendingBlasBuilds() const { return m_blasBuilds.size(); }

@@ -489,7 +489,8 @@ Built items many of which the user has not tested yet (marked "untested"); the p
   loaded (collision, chunk meshes, multiplayer), a returning column restores its kept chunks outside its generated heights.
   NoxToolsTest "voxel chunk meshes in an endless world". User test 2026-12-05 (1 m, 512 m): stutter, no digs, ghost blocks -- fixed
   the same day (LOD Distance in voxels; 16-chunk stream tasks, edits at once; triangle upload budget; slow frames logged; VoxelDigTest
-  digs whole blocks). Not yet re-run.
+  digs whole blocks). Re-run: ghost blocks gone; Chunk Meshes still hitched (main-thread upload packing) and loaded slowly -- second
+  fixes the same day (uploads packed by a job, face-only neighbour parts, profiler scopes). Not yet re-run.
 
 - 2026-11-26 (user-tested 2026-11-27): **VX0 MagicaVoxel `.vox` models** (`Voxel_Plan_2026-11.md` §4): the Content Browser imports
   `.vox` with the **Import Voxel Model** window (Voxel Size, Pivot, Merge Faces, Combine Models) into static meshes with exact palette

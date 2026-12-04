@@ -258,25 +258,44 @@ namespace Nox::Voxel
     std::vector<VoxelPart> VoxelMeshState::StreamCandidates(const VoxelWorld& voxels, const std::vector<glm::ivec3>& loaded,
                                                             const std::vector<glm::ivec3>& unloaded)
     {
-        ankerl::unordered_dense::set<uint64_t> chunks;
-        auto add = [&](const glm::ivec3& chunk)
+        // A loaded chunk: all its parts. A face neighbour of a loaded or unloaded chunk: only its 4 parts on the shared face (a part's
+        // faces read one voxel beyond it; the other 4 are 32 voxels away from the chunk that came or went) -- half the meshing and the
+        // uploads of a streamed column's neighbours.
+        // (Parts kept as parts: a chunk key uses nearly all 64 bits, so "key * 8 + part" cannot be decoded again.)
+        ankerl::unordered_dense::map<uint64_t, uint8_t> masks; // chunk key -> which of its 8 parts
+        ankerl::unordered_dense::map<uint64_t, glm::ivec3> positions;
+        auto add = [&](const glm::ivec3& chunk, int part)
         {
-            if (voxels.Find(chunk))
-                chunks.insert(ChunkKey(chunk));
+            masks[ChunkKey(chunk)] |= static_cast<uint8_t>(1u << part);
+            positions.try_emplace(ChunkKey(chunk), chunk);
         };
         for (const glm::ivec3& chunk : loaded)
+            if (voxels.Find(chunk))
+                for (int p = 0; p < 8; ++p)
+                    add(chunk, p);
+        auto addFace = [&](const glm::ivec3& changed)
         {
-            add(chunk);
             for (const glm::ivec3& step : FaceSteps)
-                add(chunk + step);
-        }
+            {
+                const glm::ivec3 neighbour = changed + step;
+                if (!voxels.Find(neighbour))
+                    continue;
+                const int axis = step.x != 0 ? 0 : (step.y != 0 ? 1 : 2);
+                const int side = step[axis] > 0 ? 0 : 1; // (the neighbour lies on the + side: its low parts face the chunk)
+                for (int p = 0; p < 8; ++p)
+                    if (VoxelPart{ neighbour, p }.Offset()[axis] == side)
+                        add(neighbour, p);
+            }
+        };
+        for (const glm::ivec3& chunk : loaded)
+            addFace(chunk);
         for (const glm::ivec3& chunk : unloaded)
-            for (const glm::ivec3& step : FaceSteps)
-                add(chunk + step);
+            addFace(chunk);
         std::vector<VoxelPart> parts;
-        for (uint64_t key : chunks)
+        for (const auto& [key, mask] : masks)
             for (int p = 0; p < 8; ++p)
-                parts.push_back({ ChunkFromKey(key), p });
+                if ((mask >> p) & 1u)
+                    parts.push_back({ positions[key], p });
         std::sort(parts.begin(), parts.end(), PartOrder);
         return parts;
     }
