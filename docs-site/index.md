@@ -113,6 +113,7 @@ file-reference
 
 ## What's New (November 2026)
 
+- **Level of detail for Chunk Meshes (Voxel plan VX6, part 4, 2026-12-05):** chunks beyond LOD Distance are one coarse mesh each (2^3 / 4^3 cells), meshed on their own worker task; level changes without holes. See Assets & Streaming section 5.
 - **Endless voxel worlds without upload hitches (Voxel plan VX6, part 3 fifth fixes, 2026-12-05):** brick writes uploaded joined in one block (16-20 ms per streaming step gone, Brick Boxes too), voxel meshing threads below normal priority (no more main-thread stalls). See Assets & Streaming section 5.
 - **Chunk Meshes skip the brick uploads, faster part meshes (Voxel plan VX6, part 3 fourth fixes, 2026-12-05):** no brick uploads while Chunk Meshes draw (16-18 ms hitches gone from each streaming step), clusters cut along the triangle order (~40% faster part meshes). See Assets & Streaming section 5.
 - **Chunk Meshes load at full speed again (Voxel plan VX6, part 3 third fixes, 2026-12-05):** parts packed by parallel jobs with two batches in flight (the second fix's single job had slowed loading), the streaming worker twice as fast (border corners only), profiler scopes inside GPU Scene. See Assets & Streaming section 5.

@@ -504,7 +504,11 @@ back), scan clusters for voxel parts (~40% faster part meshes). **Re-run with a 
 at 1 m too (per-brick pool write uploads, quadratic in the upload manager: 16-20 ms a step); Chunk Meshes had empty 25-31 ms main-thread
 frames (16 normal-priority meshing threads). **Fifth fixes the same day:** writes joined into one staging block, tables too; voxel
 meshing threads below normal priority; scopes in the scene's streaming. Open: the chunk meshes' volume (15 M triangles at 1 m / 512 m,
-caves meshed) -- hidden-cave culling or LOD for Chunk Meshes. Not yet re-run. Next: VX7.
+caves meshed) -- hidden-cave culling or LOD for Chunk Meshes. Not yet re-run. **Part 4 (built 2026-12-05, the user: "do the planned
+level and all other phases, then we test"):** LOD for Chunk Meshes -- chunks beyond LOD Distance meshed as one coarse part (2^3 / 4^3
+cells, MeshCoarseChunk), the meshing state holds only the full-detail chunks (ChunkFilter), a coarse worker task, level changes
+without holes (held parts / retired coarse meshes). Offline: coarse = fine mesher on the cells, watertight; the filtered state follows
+a moving set exactly. Renderer side not yet run. Next: LOD for Compute Rays, then VX7.
 
 The voxel draw (box list + DDA, depth only) in every pass that draws geometry itself: sun shadow cascades (cascade caching invalidated
 by edits inside a cascade's bounds), the local-light shadow atlas, the irradiance volume and reflection probe captures, extra views

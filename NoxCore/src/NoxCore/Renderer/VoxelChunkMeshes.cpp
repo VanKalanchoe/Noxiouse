@@ -37,6 +37,10 @@ namespace Nox
         constexpr size_t UploadBatchesInFlight = 2;
         // Streamed chunks a worker task takes at most (an edit takes everything queued): short tasks, so a dig waits little.
         constexpr size_t ChunksPerTask = 16;
+        // Coarse chunks a coarse task meshes at most (nearest the camera first), and the levels' hysteresis and update step (voxels).
+        constexpr size_t CoarseChunksPerTask = 64;
+        constexpr double LevelHysteresis = 4.0;
+        constexpr double LevelUpdateStep = 4.0;
 
         // A tangent for an axis-aligned face (no UVs to derive one from): the next axis around.
         glm::vec4 TangentFor(const glm::vec3& normal)
@@ -82,7 +86,14 @@ namespace Nox
             Project::GetActiveAssetManager().RemoveMemoryAsset(Handle);
     }
 
-    VoxelChunkMeshes::VoxelChunkMeshes() = default;
+    VoxelChunkMeshes::VoxelChunkMeshes()
+    {
+        m_FineFilter = [this](const glm::ivec3& chunk)
+        {
+            const auto found = m_Levels.find(Voxel::ChunkKey(chunk));
+            return found != m_Levels.end() && found->second.Level == 0;
+        };
+    }
 
     VoxelChunkMeshes::~VoxelChunkMeshes()
     {
@@ -91,6 +102,8 @@ namespace Nox
             m_Thread.join();
         if (m_Task.valid())
             m_Task.wait();
+        if (m_CoarseTask.valid())
+            m_CoarseTask.wait();
         Release(nullptr);
     }
 
@@ -133,6 +146,16 @@ namespace Nox
         m_Replace.clear();
         m_Remove.clear();
         m_SnapshotBuild = false;
+        if (m_CoarseTask.valid())
+            m_CoarseTask.wait();
+        m_CoarseTask = {};
+        m_Levels.clear();
+        m_CoarseQueue.clear();
+        m_ToCoarse.clear();
+        m_Held.clear();
+        m_Retire.clear();
+        m_LevelsEye = glm::dvec3(1.0e30);
+        m_LevelsLod = -1.0f;
         m_State.reset();
     }
 
@@ -141,6 +164,7 @@ namespace Nox
     {
         PartGeometry geometry;
         geometry.Part = part;
+        geometry.Key = PartKey(part);
         const std::vector<Voxel::VoxelQuad>& quads = state.Quads(part);
         if (quads.empty())
             return geometry;
@@ -150,7 +174,35 @@ namespace Nox
         const float voxelSize = WorldUnits::FromMeters(world.Desc().VoxelSize);
         const glm::ivec3 origin = part.Origin();
         const Voxel::VoxelPartMesh mesh = Voxel::BuildPartMesh(quads, world.MaterialTable(), voxelSize, origin, glm::ivec3(0), &state.Corners());
-        const glm::dvec3 corner = glm::dvec3(origin) * static_cast<double>(voxelSize);
+        FillGeometry(geometry, mesh, glm::dvec3(origin) * static_cast<double>(voxelSize));
+        return geometry;
+    }
+
+    VoxelChunkMeshes::PartGeometry VoxelChunkMeshes::MeshCoarse(const Voxel::VoxelSceneWorld& world, const glm::ivec3& chunk,
+                                                                const Voxel::VoxelChunk& data, int level)
+    {
+        PartGeometry geometry;
+        geometry.Part = { chunk, 0 };
+        geometry.Key = CoarseKey(chunk);
+        geometry.Level = level;
+        std::vector<Voxel::VoxelQuad> quads;
+        Voxel::MeshCoarseChunk(data, level, quads);
+        if (quads.empty())
+            return geometry;
+        // In cells: the chunk's first cell is chunk * 64 / cell; its own corner set makes it watertight within itself (a coarse chunk
+        // meets its neighbours with whole faces on its border: it always draws them).
+        const int cell = 1 << level;
+        const glm::ivec3 origin = chunk * (Voxel::ChunkSize / cell);
+        Voxel::VoxelCornerSet corners;
+        corners.AddAt(origin, quads);
+        const float cellSize = WorldUnits::FromMeters(world.Desc().VoxelSize) * static_cast<float>(cell);
+        const Voxel::VoxelPartMesh mesh = Voxel::BuildPartMesh(quads, world.MaterialTable(), cellSize, origin, glm::ivec3(0), &corners);
+        FillGeometry(geometry, mesh, glm::dvec3(origin) * static_cast<double>(cellSize));
+        return geometry;
+    }
+
+    void VoxelChunkMeshes::FillGeometry(PartGeometry& geometry, const Voxel::VoxelPartMesh& mesh, const glm::dvec3& corner)
+    {
         geometry.Distance = corner.x * corner.x + corner.z * corner.z;
         geometry.Quads = mesh.Quads;
         for (const Voxel::VoxelMeshSurface& surface : mesh.Surfaces)
@@ -180,27 +232,33 @@ namespace Nox
             geometry.Submeshes.push_back(std::move(data));
             geometry.Materials.push_back(material);
         }
-        return geometry;
     }
 
-    void VoxelChunkMeshes::Build(std::shared_ptr<const Voxel::VoxelSceneWorld> world, std::shared_ptr<const Voxel::VoxelWorld> snapshot)
+    void VoxelChunkMeshes::Build(std::shared_ptr<const Voxel::VoxelSceneWorld> world, std::shared_ptr<const Voxel::VoxelWorld> snapshot,
+                                 std::shared_ptr<const ankerl::unordered_dense::set<uint64_t>> fine, std::vector<std::pair<glm::ivec3, int>> coarse)
     {
         const auto start = std::chrono::steady_clock::now();
-        // Every part's rectangles and the corner set over them (worker threads), kept for edits; then every part with faces meshed.
-        // (An endless world: from a snapshot -- the scene's thread keeps streaming the world meanwhile.)
+        // Every full-detail part's rectangles and the corner set over them (worker threads), kept for edits; then every part with faces
+        // meshed, and the coarse chunks' meshes. (An endless world: from a snapshot -- the scene's thread keeps streaming the world.)
+        const Voxel::VoxelWorld& voxels = snapshot ? *snapshot : *world->World();
+        const Voxel::ChunkFilter filter = [fine](const glm::ivec3& chunk) { return !fine || fine->contains(Voxel::ChunkKey(chunk)); };
         auto state = std::make_unique<Voxel::VoxelMeshState>();
-        if (!state->Build(snapshot ? *snapshot : *world->World(), &m_Cancel))
+        if (!state->Build(voxels, &m_Cancel, 0, &filter))
             return;
         std::vector<Voxel::VoxelPart> parts;
         for (const glm::ivec3& chunk : state->Chunks())
             for (int p = 0; p < 8; ++p)
                 if (!state->Quads({ chunk, p }).empty())
                     parts.push_back({ chunk, p });
-        std::vector<PartGeometry> built(parts.size());
-        Voxel::VoxelParallelFor(parts.size(), Voxel::VoxelBuildThreads(), [&](size_t i)
+        std::vector<PartGeometry> built(parts.size() + coarse.size());
+        Voxel::VoxelParallelFor(built.size(), Voxel::VoxelBuildThreads(), [&](size_t i)
         {
-            if (!m_Cancel)
+            if (m_Cancel)
+                return;
+            if (i < parts.size())
                 built[i] = MeshPart(*state, *world, parts[i]);
+            else if (const Voxel::VoxelChunk* data = voxels.Find(coarse[i - parts.size()].first))
+                built[i] = MeshCoarse(*world, coarse[i - parts.size()].first, *data, coarse[i - parts.size()].second);
         });
         if (m_Cancel)
             return;
@@ -234,6 +292,15 @@ namespace Nox
         // Not built yet (or for another world): a build reads the world as it is then, the edit included -- unless it reads a snapshot.
         if (world != m_World || (!m_Ready.load(std::memory_order_acquire) && !m_SnapshotBuild))
             return;
+        // Chunks the edit loaded get their level first (the full-detail state takes those at level 0 with this edit); coarse chunks it
+        // changed are meshed coarse again.
+        for (const glm::ivec3& chunk : loadedChunks)
+            if (!m_Levels.contains(Voxel::ChunkKey(chunk)))
+                m_Levels[Voxel::ChunkKey(chunk)] = { chunk, DesiredLevel(chunk, -1) };
+        for (const std::vector<glm::ivec3>* list : { &changedChunks, &loadedChunks })
+            for (const glm::ivec3& chunk : *list)
+                if (const auto found = m_Levels.find(Voxel::ChunkKey(chunk)); found != m_Levels.end() && found->second.Level > 0)
+                    m_CoarseQueue.insert(found->first);
         m_Changes.AddEdit(editMin, editMax, changedChunks, loadedChunks);
     }
 
@@ -243,7 +310,242 @@ namespace Nox
         AdoptWorld(world);
         if (world != m_World || (!m_Ready.load(std::memory_order_acquire) && !m_SnapshotBuild) || (loaded.empty() && unloaded.empty()))
             return;
-        m_Changes.AddStream(loaded, unloaded);
+        for (const glm::ivec3& chunk : unloaded)
+            ChunkUnloaded(chunk);
+        for (const glm::ivec3& chunk : loaded)
+            ChunkLoaded(chunk);
+    }
+
+    int VoxelChunkMeshes::DesiredLevel(const glm::ivec3& chunk, int current) const
+    {
+        if (m_LodVoxels <= 0.0f)
+            return 0;
+        // The camera's distance to the chunk's box, in voxels; a chunk moves to a finer level a little inside the boundary and to a coarser
+        // one a little outside it (no flicker for a camera standing on it).
+        const glm::dvec3 lo = glm::dvec3(chunk) * double(Voxel::ChunkSize), hi = lo + double(Voxel::ChunkSize);
+        const double d = glm::length(glm::max(glm::max(lo - m_Eye, m_Eye - hi), glm::dvec3(0.0)));
+        const double d1 = m_LodVoxels, d2 = 2.0 * m_LodVoxels;
+        auto plain = [&](double slack1, double slack2) { return d < d1 + slack1 ? 0 : (d < d2 + slack2 ? 1 : 2); };
+        if (current < 0)
+            return plain(0.0, 0.0);
+        const int finer = plain(-LevelHysteresis, -LevelHysteresis), coarser = plain(LevelHysteresis, LevelHysteresis);
+        if (finer < current)
+            return finer;
+        if (coarser > current)
+            return coarser;
+        return current;
+    }
+
+    void VoxelChunkMeshes::ChunkLoaded(const glm::ivec3& chunk)
+    {
+        const uint64_t key = Voxel::ChunkKey(chunk);
+        const int level = DesiredLevel(chunk, -1);
+        m_Levels[key] = { chunk, level };
+        if (level == 0)
+            m_Changes.AddStream({ chunk }, {});
+        else
+        {
+            m_CoarseQueue.insert(key);
+            m_Changes.AddStream({}, { chunk }); // (not in the state: its full-detail neighbours mesh their faces against its voxels)
+        }
+    }
+
+    void VoxelChunkMeshes::ChunkUnloaded(const glm::ivec3& chunk)
+    {
+        const uint64_t key = Voxel::ChunkKey(chunk);
+        RemoveCoarse(key, chunk);
+        ReleaseHeld(key);
+        m_Retire.erase(key);
+        m_ToCoarse.erase(key);
+        m_Levels.erase(key);
+        m_Changes.AddStream({}, { chunk });
+    }
+
+    void VoxelChunkMeshes::RemoveCoarse(uint64_t chunkKey, const glm::ivec3& chunk)
+    {
+        const uint64_t coarseKey = CoarseKey(chunk);
+        m_CoarseQueue.erase(chunkKey);
+        m_Replace.erase(coarseKey);
+        if (m_Slots.contains(coarseKey))
+            m_Remove.insert(coarseKey);
+        if (m_NextUpload < m_Built.size()) // (the build's copy, not uploaded yet)
+            m_Built.erase(std::remove_if(m_Built.begin() + static_cast<std::ptrdiff_t>(m_NextUpload), m_Built.end(),
+                                         [coarseKey](const PartGeometry& part) { return part.Key == coarseKey; }),
+                          m_Built.end());
+        for (const std::unique_ptr<UploadBatch>& batch : m_Uploads)
+            for (UploadBatch::Entry& entry : batch->Entries)
+                entry.Dropped = entry.Dropped || entry.Key == coarseKey;
+    }
+
+    void VoxelChunkMeshes::ReleaseHeld(uint64_t chunkKey)
+    {
+        if (const auto held = m_Held.find(chunkKey); held != m_Held.end())
+        {
+            m_Remove.insert(held->second.begin(), held->second.end());
+            m_Held.erase(held);
+        }
+    }
+
+    void VoxelChunkMeshes::UpdateLevels()
+    {
+        // Again when the camera moved a few voxels or the distance changed.
+        if (glm::length(m_Eye - m_LevelsEye) < LevelUpdateStep && m_LodVoxels == m_LevelsLod)
+            return;
+        m_LevelsEye = m_Eye;
+        m_LevelsLod = m_LodVoxels;
+        for (auto& [key, entry] : m_Levels)
+        {
+            const int level = DesiredLevel(entry.Chunk, entry.Level);
+            if (level == entry.Level)
+                continue;
+            const int was = entry.Level;
+            entry.Level = level;
+            if (was == 0)
+            {
+                // Out of the state (its neighbours mesh against its voxels); its parts stay drawn until its coarse mesh is.
+                m_Changes.AddStream({}, { entry.Chunk });
+                m_ToCoarse.insert(key);
+                m_Retire.erase(key);
+                m_CoarseQueue.insert(key);
+            }
+            else if (level == 0)
+            {
+                // Into the state; the coarse mesh stays drawn until its parts are.
+                m_Changes.AddStream({ entry.Chunk }, {});
+                m_CoarseQueue.erase(key);
+                m_Replace.erase(CoarseKey(entry.Chunk));
+                ReleaseHeld(key);
+                m_ToCoarse.erase(key);
+                m_Retire[key] = { entry.Chunk, 0, false };
+            }
+            else
+                m_CoarseQueue.insert(key); // (the other coarse level: replaced when made)
+        }
+        DropStaleBuilt();
+    }
+
+    void VoxelChunkMeshes::UpdateRetirements()
+    {
+        if (m_Retire.empty())
+            return;
+        ankerl::unordered_dense::set<uint64_t> inFlight;
+        for (const std::unique_ptr<UploadBatch>& batch : m_Uploads)
+            for (const UploadBatch::Entry& entry : batch->Entries)
+                if (!entry.Dropped)
+                    inFlight.insert(entry.Key);
+        for (auto it = m_Retire.begin(); it != m_Retire.end();)
+        {
+            bool pending = !it->second.Taken;
+            for (int p = 0; p < 8 && !pending; ++p)
+            {
+                const uint64_t key = PartKey({ it->second.Chunk, p });
+                pending = m_Replace.contains(key) || inFlight.contains(key);
+            }
+            if (pending)
+            {
+                ++it;
+                continue;
+            }
+            RemoveCoarse(it->first, it->second.Chunk);
+            it = m_Retire.erase(it);
+        }
+    }
+
+    void VoxelChunkMeshes::DropStaleBuilt()
+    {
+        if (m_NextUpload >= m_Built.size())
+            return;
+        m_Built.erase(std::remove_if(m_Built.begin() + static_cast<std::ptrdiff_t>(m_NextUpload), m_Built.end(),
+                                     [&](const PartGeometry& part)
+                                     {
+                                         if (m_Remove.contains(part.Key) || m_Replace.contains(part.Key))
+                                             return true;
+                                         if (part.Level == 0)
+                                             return false;
+                                         // A coarse chunk's: only while the chunk is still drawn at that level.
+                                         const auto found = m_Levels.find(Voxel::ChunkKey(part.Part.Chunk));
+                                         return found == m_Levels.end() || found->second.Level != part.Level;
+                                     }),
+                      m_Built.end());
+    }
+
+    void VoxelChunkMeshes::LaunchCoarseTask()
+    {
+        if (m_CoarseTask.valid() || m_CoarseQueue.empty() || !m_World)
+            return;
+        // The nearest first; each chunk copied with its level (meshed on a worker below normal priority, all its helper threads too).
+        struct Job
+        {
+            glm::ivec3 Chunk{ 0 };
+            int Level = 0;
+            double Distance = 0.0;
+            std::unique_ptr<Voxel::VoxelChunk> Data;
+        };
+        std::vector<Job> jobs;
+        for (uint64_t key : m_CoarseQueue)
+            if (const auto found = m_Levels.find(key); found != m_Levels.end() && found->second.Level > 0)
+            {
+                const glm::dvec3 centre = (glm::dvec3(found->second.Chunk) + 0.5) * double(Voxel::ChunkSize);
+                jobs.push_back({ found->second.Chunk, found->second.Level, glm::length(centre - m_Eye), nullptr });
+            }
+        m_CoarseQueue.clear();
+        std::sort(jobs.begin(), jobs.end(), [](const Job& a, const Job& b) { return a.Distance < b.Distance; });
+        for (size_t i = CoarseChunksPerTask; i < jobs.size(); ++i)
+            m_CoarseQueue.insert(Voxel::ChunkKey(jobs[i].Chunk)); // (the rest: next time)
+        if (jobs.size() > CoarseChunksPerTask)
+            jobs.resize(CoarseChunksPerTask);
+        const Voxel::VoxelWorld& voxels = *m_World->World();
+        std::erase_if(jobs, [&voxels](Job& job)
+        {
+            const Voxel::VoxelChunk* data = voxels.Find(job.Chunk);
+            if (data)
+                job.Data = std::make_unique<Voxel::VoxelChunk>(*data);
+            return !data;
+        });
+        if (jobs.empty())
+            return;
+        auto shared = std::make_shared<std::vector<Job>>(std::move(jobs));
+        m_CoarseTask = std::async(std::launch::async, [world = m_World, shared]()
+        {
+            Voxel::VoxelLowerThreadPriority();
+            NOX_PROFILE_SCOPE("Voxel Chunk Meshes: Coarse Chunks");
+            const auto start = std::chrono::steady_clock::now();
+            CoarseResult result;
+            result.Geometry.resize(shared->size());
+            Voxel::VoxelParallelFor(shared->size(), std::min<uint32_t>(Voxel::VoxelBuildThreads(), static_cast<uint32_t>(shared->size())), [&](size_t i)
+            {
+                const Job& job = (*shared)[i];
+                result.Geometry[i] = MeshCoarse(*world, job.Chunk, *job.Data, job.Level);
+            });
+            result.Milliseconds = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+            return result;
+        });
+    }
+
+    void VoxelChunkMeshes::TakeCoarseResult()
+    {
+        if (!m_CoarseTask.valid())
+            return;
+        CoarseResult result = m_CoarseTask.get();
+        m_LastCoarseMs = result.Milliseconds;
+        for (PartGeometry& geometry : result.Geometry)
+        {
+            // Only for a chunk still drawn at that level (it may have changed level or gone meanwhile: a newer request is queued then).
+            const uint64_t chunkKey = Voxel::ChunkKey(geometry.Part.Chunk);
+            const auto found = m_Levels.find(chunkKey);
+            if (found == m_Levels.end() || found->second.Level != geometry.Level || geometry.Level == 0)
+                continue;
+            if (geometry.Submeshes.empty())
+            {
+                RemoveCoarse(chunkKey, geometry.Part.Chunk); // (no faces at this level)
+                ReleaseHeld(chunkKey);
+                m_ToCoarse.erase(chunkKey);
+                continue;
+            }
+            m_Remove.erase(geometry.Key);
+            m_Replace[geometry.Key] = std::move(geometry);
+        }
+        DropStaleBuilt();
     }
 
     void VoxelChunkMeshes::TakeTaskResult()
@@ -254,8 +556,15 @@ namespace Nox
         for (const Voxel::VoxelPart& part : result.Removed)
         {
             m_Replace.erase(PartKey(part));
-            m_Remove.insert(PartKey(part));
+            const uint64_t chunkKey = Voxel::ChunkKey(part.Chunk);
+            if (m_ToCoarse.contains(chunkKey) && m_Slots.contains(PartKey(part)))
+                m_Held[chunkKey].push_back(PartKey(part)); // (drawn until the chunk's coarse mesh is)
+            else
+                m_Remove.insert(PartKey(part));
         }
+        for (auto& [_, retire] : m_Retire)
+            if (retire.Task == result.Serial)
+                retire.Taken = true;
         for (PartGeometry& geometry : result.Geometry)
         {
             m_Remove.erase(PartKey(geometry.Part));
@@ -263,14 +572,8 @@ namespace Nox
         }
         // A part still waiting for its first upload is stale now: the build's copy is skipped (an upload in flight is older: the new
         // geometry is published after it).
-        if (m_NextUpload < m_Built.size() && (!result.Removed.empty() || !result.Geometry.empty()))
-            m_Built.erase(std::remove_if(m_Built.begin() + static_cast<std::ptrdiff_t>(m_NextUpload), m_Built.end(),
-                                         [&](const PartGeometry& part)
-                                         {
-                                             const uint64_t key = PartKey(part.Part);
-                                             return m_Remove.contains(key) || m_Replace.contains(key);
-                                         }),
-                          m_Built.end());
+        if (!result.Removed.empty() || !result.Geometry.empty())
+            DropStaleBuilt();
         m_PartsRemeshed += result.Parts;
         m_LastEditMs = result.Milliseconds;
         m_LastMeshingMs = result.MeshingMs;
@@ -283,10 +586,14 @@ namespace Nox
             return;
         // The candidates and the snapshot here (the world as it is now), the meshing, the state and the changed parts' meshes on a worker.
         const auto takeStart = std::chrono::steady_clock::now();
-        auto task = std::make_shared<Voxel::VoxelMeshChanges::Task>(m_Changes.TakeTask(*m_World->World(), ChunksPerTask));
+        auto task = std::make_shared<Voxel::VoxelMeshChanges::Task>(m_Changes.TakeTask(*m_World->World(), ChunksPerTask, &m_FineFilter));
         m_FrameTakeMs += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - takeStart).count();
         m_FrameSnapshotChunks += task->SnapshotChunks;
-        m_Task = std::async(std::launch::async, [state = m_State.get(), world = m_World, task]()
+        const uint64_t serial = ++m_TaskSerial;
+        for (const glm::ivec3& chunk : task->Loaded) // (a coarse mesh waiting for these chunks' parts: they come with this task)
+            if (const auto retire = m_Retire.find(Voxel::ChunkKey(chunk)); retire != m_Retire.end() && retire->second.Task == 0)
+                retire->second.Task = serial;
+        m_Task = std::async(std::launch::async, [state = m_State.get(), world = m_World, task, serial]()
         {
             Voxel::VoxelLowerThreadPriority(); // (and its helper threads: the main thread keeps its core)
             const auto start = std::chrono::steady_clock::now();
@@ -302,6 +609,7 @@ namespace Nox
             Voxel::VoxelParallelFor(dirty.size(), std::min<uint32_t>(Voxel::VoxelBuildThreads(), static_cast<uint32_t>(std::max<size_t>(dirty.size(), 1))),
                                     [&](size_t i) { result.Geometry[i] = MeshPart(*state, *world, dirty[i]); });
             result.Parts = task->Parts.size();
+            result.Serial = serial;
             result.Milliseconds = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
             return result;
         });
@@ -334,6 +642,7 @@ namespace Nox
             m_Remove.clear();
         }
         FinishUploads(renderer, false);
+        UpdateRetirements();
         BeginUploads(renderer);
         m_FrameReplaceMs += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - replaceStart).count();
     }
@@ -364,7 +673,7 @@ namespace Nox
                 uploads.push_back(std::move(*upload));
             }
             UploadBatch::Entry& entry = batch->Entries.emplace_back();
-            entry.Key = PartKey(geometry.Part);
+            entry.Key = geometry.Key;
             entry.Uploads = std::move(uploads);
             batch->Triangles += geometry.Triangles;
             return true;
@@ -466,6 +775,12 @@ namespace Nox
                 m_Slots.erase(entry.Key); // (the old mesh freed unless a copy still shares it)
                 if (part)
                     m_Slots[entry.Key].Mesh = std::move(part);
+                if ((entry.Key & CoarseBit) != 0) // (a coarse mesh drawn: the full-detail parts kept for it go next frame)
+                {
+                    const uint64_t chunkKey = Voxel::ChunkKey(entry.Geometry.Part.Chunk);
+                    ReleaseHeld(chunkKey);
+                    m_ToCoarse.erase(chunkKey);
+                }
             }
             m_FrameReplacedParts += batch->Entries.size();
             m_FrameReplacedTriangles += batch->Triangles;
@@ -478,6 +793,7 @@ namespace Nox
         if (!m_Ready.load(std::memory_order_acquire) || !m_State)
             return nullptr;
         TakeTaskResult(); // (the task in flight changes m_State: done first; its parts wait in m_Replace for both)
+        TakeCoarseResult();
         // The uploads in flight: published into the shared slots (the copy then shares them too).
         if (renderer)
             FinishUploads(*renderer, true);
@@ -496,6 +812,18 @@ namespace Nox
         copy->m_Remove = m_Remove;
         copy->m_EntityID = m_EntityID;
         copy->m_PartsRemeshed = m_PartsRemeshed;
+        copy->m_Levels = m_Levels; // (its own m_FineFilter reads its own levels)
+        copy->m_LodVoxels = m_LodVoxels;
+        copy->m_Eye = m_Eye;
+        copy->m_LevelsEye = m_LevelsEye;
+        copy->m_LevelsLod = m_LevelsLod;
+        copy->m_CoarseQueue = m_CoarseQueue;
+        copy->m_ToCoarse = m_ToCoarse;
+        copy->m_Held = m_Held;
+        copy->m_Retire = m_Retire;
+        for (auto& [_, retire] : copy->m_Retire) // (no task of the copy's own carries them yet: taken as soon as its first task is)
+            retire.Taken = retire.Taken || retire.Task != 0;
+        copy->m_TaskSerial = m_TaskSerial;
         copy->m_Ready.store(true, std::memory_order_release);
         return copy;
     }
@@ -509,6 +837,11 @@ namespace Nox
         if (rebound)
             for (auto& [_, slot] : m_Slots)
                 slot.Instances.clear(); // (the renderer dropped them)
+        if (world)
+        {
+            m_LodVoxels = renderer.GetVoxelLodDistance();
+            m_Eye = renderer.GetCameraWorldPosition() / static_cast<double>(WorldUnits::FromMeters(world->Desc().VoxelSize));
+        }
         // Another world (or none): the old meshes go.
         if (world != m_World)
         {
@@ -544,10 +877,25 @@ namespace Nox
                 NOX_CORE_INFO("Voxel World chunk meshes: an endless world's {} chunks copied for the build in {:.0f} ms", voxels->ChunkCount(),
                               std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - copyStart).count());
             }
-            m_Thread = std::thread([this, built = m_World, snapshot]()
+            // Every chunk's level for the camera now: the build meshes the full-detail ones into the state, the others coarse.
+            m_Levels.clear();
+            auto fine = std::make_shared<ankerl::unordered_dense::set<uint64_t>>();
+            std::vector<std::pair<glm::ivec3, int>> coarse;
+            (snapshot ? *snapshot : *m_World->World()).ForEachChunk([&](const glm::ivec3& chunk, const Voxel::VoxelChunk&)
+            {
+                const int level = DesiredLevel(chunk, -1);
+                m_Levels[Voxel::ChunkKey(chunk)] = { chunk, level };
+                if (level == 0)
+                    fine->insert(Voxel::ChunkKey(chunk));
+                else
+                    coarse.emplace_back(chunk, level);
+            });
+            m_LevelsEye = m_Eye;
+            m_LevelsLod = m_LodVoxels;
+            m_Thread = std::thread([this, built = m_World, snapshot, fine, coarse = std::move(coarse)]() mutable
             {
                 Voxel::VoxelLowerThreadPriority(); // (the editor stays responsive while it builds)
-                Build(built, snapshot);
+                Build(built, snapshot, fine, std::move(coarse));
             });
         }
         if (!m_Ready.load(std::memory_order_acquire))
@@ -566,7 +914,11 @@ namespace Nox
                 quads += part.Quads;
                 triangles += part.Triangles;
             }
-            NOX_CORE_INFO("Voxel World chunk meshes: {} parts, {} quads ({} triangles) built in {:.0f} ms", m_Built.size(), quads, triangles, m_BuildMs);
+            size_t coarse = 0;
+            for (const auto& [_, entry] : m_Levels)
+                coarse += entry.Level > 0;
+            NOX_CORE_INFO("Voxel World chunk meshes: {} meshes ({} chunks coarse, LOD Distance {:.0f} voxels), {} quads ({} triangles) built in {:.0f} ms",
+                          m_Built.size(), coarse, m_LodVoxels, quads, triangles, m_BuildMs);
             m_BuildMs = -m_BuildMs; // (logged; GetStats reports its magnitude)
         }
 
@@ -574,7 +926,11 @@ namespace Nox
         // taken when done, the next one launched with everything queued since.
         if (m_Task.valid() && m_Task.wait_for(std::chrono::seconds(0)) == std::future_status::ready)
             TakeTaskResult();
+        UpdateLevels();
         LaunchTask();
+        if (m_CoarseTask.valid() && m_CoarseTask.wait_for(std::chrono::seconds(0)) == std::future_status::ready)
+            TakeCoarseResult();
+        LaunchCoarseTask();
 
         if (!wanted)
         {
@@ -651,6 +1007,8 @@ namespace Nox
         stats.Drawn = waiting == 0 && registered;
         stats.PartsRemeshed = m_PartsRemeshed;
         stats.LastEditMs = m_LastEditMs;
+        for (const auto& [_, entry] : m_Levels)
+            stats.CoarseChunks += entry.Level > 0 ? 1u : 0u;
         return stats;
     }
 }

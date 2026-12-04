@@ -496,6 +496,9 @@ Built items many of which the user has not tested yet (marked "untested"); the p
   while Chunk Meshes draw: 16-18 ms per streaming step gone; scan clusters for voxel parts). Re-run with Brick Boxes to compare: both
   stuttered -- fifth fixes the same day (per-brick write uploads joined into one block; meshing threads below normal priority). Open:
   Chunk Meshes' triangle volume at 1 m / 512 m (hidden caves, LOD). Not yet re-run.
+- 2026-12-05: **VX6 part 4, LOD for Chunk Meshes** (coarse chunk meshes beyond LOD Distance, ChunkFilter state, coarse worker task,
+  no holes on level changes). NoxToolsTest "coarse chunks for the level of detail", "the full-detail set follows the camera". Not yet
+  run in the editor (the user asked to build the remaining phases first and test them together).
 
 - 2026-11-26 (user-tested 2026-11-27): **VX0 MagicaVoxel `.vox` models** (`Voxel_Plan_2026-11.md` §4): the Content Browser imports
   `.vox` with the **Import Voxel Model** window (Voxel Size, Pivot, Merge Faces, Combine Models) into static meshes with exact palette

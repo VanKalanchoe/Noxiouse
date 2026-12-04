@@ -755,7 +755,8 @@ namespace Nox
                 "cells, farther than twice this with 4 x 4 x 4-voxel cells -- far fewer boxes to cull and draw, the same outline from afar "
                 "(a cell is solid where any of its voxels is). In voxels, so it suits any voxel size: 640 = 64 m at 10 cm, 640 m for 1 m "
                 "blocks. The levels fade into each other over half this distance. Shadows and probes use the same levels. 0: always full "
-                "detail. Compute Rays and Chunk Meshes always draw full detail.");
+                "detail. Chunk Meshes: chunks farther than this become one coarse mesh each (2 x 2 x 2 cells, 4 x 4 x 4 beyond twice it) -- "
+                "far less to mesh and upload while an endless world streams; for 1 m blocks try 192.");
             vx.Check("Show LOD", [r]() { return r->GetVoxelShowLod(); }, [r](bool v) { r->SetVoxelShowLod(v); },
                 "Tints the coarse levels: green = 2 x 2 x 2-voxel cells, red = 4 x 4 x 4-voxel cells (Brick Boxes).");
             vx.Text([r]()
@@ -784,8 +785,9 @@ namespace Nox
                     return std::string("Chunk meshes: building on worker threads...");
                 if (m.Parts == 0)
                     return std::string();
-                return Format("chunk meshes: %u of %u parts on the GPU | %llu quads (%llu triangles) | built in %.0f ms", m.Uploaded, m.Parts,
-                              static_cast<unsigned long long>(m.Quads), static_cast<unsigned long long>(m.Triangles), m.BuildMs);
+                return Format("chunk meshes: %u of %u meshes on the GPU | %llu quads (%llu triangles) | %u chunks coarse (LOD) | built in %.0f ms",
+                              m.Uploaded, m.Parts, static_cast<unsigned long long>(m.Quads), static_cast<unsigned long long>(m.Triangles),
+                              m.CoarseChunks, m.BuildMs);
             }, kInfo);
         }
 

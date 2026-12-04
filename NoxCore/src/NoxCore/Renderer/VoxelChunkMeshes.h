@@ -14,6 +14,11 @@
 // by a job, the copies recorded and the meshes published when it is done -- the old mesh of a part drawn until its new one is there. An endless world's first build reads a snapshot too (the world keeps changing meanwhile). A Play session shares the
 // editor's meshes until its first edit, then takes a copy (CloneForEditing) that shares the parts it has not changed, so Stop shows the
 // editor's meshes again without a build.
+//
+// Level of detail (VX6 part 4): with Renderer Settings > Voxel World > LOD Distance (voxels) above 0, the chunks nearer than it are drawn
+// at full detail (the meshing state holds only them: Voxel::ChunkFilter), the others as one coarse mesh per chunk -- 2^3-voxel cells
+// up to twice the distance, 4^3 beyond (Voxel::MeshCoarseChunk) -- meshed by a second worker task. A chunk changes level as the camera
+// moves (half a brick of hysteresis); the mesh it had stays drawn until the new one is on the GPU, so it never leaves a hole.
 
 #include "NoxCore/Asset/Asset.h"
 #include "NoxCore/Renderer/DataTypes.h"
@@ -80,6 +85,7 @@ namespace Nox
             bool Drawn = false;     // every part uploaded and registered
             uint64_t PartsRemeshed = 0; // by edits and streaming so far
             double LastEditMs = 0.0;    // the last task's meshing on the worker
+            uint32_t CoarseChunks = 0;  // chunks drawn coarse (level of detail)
         };
         Stats GetStats() const;
 
@@ -95,7 +101,9 @@ namespace Nox
         };
         struct PartGeometry
         {
-            Voxel::VoxelPart Part;
+            Voxel::VoxelPart Part;     // (a coarse chunk: its chunk, index 0)
+            uint64_t Key = 0;          // PartKey, or CoarseKey for a coarse chunk
+            int Level = 0;             // 0: a full-detail part; 1, 2: a coarse chunk
             double Distance = 0.0; // from the origin (the upload order)
             uint32_t Quads = 0;
             uint64_t Triangles = 0;
@@ -113,13 +121,20 @@ namespace Nox
             std::vector<Voxel::VoxelPart> Removed;
             std::vector<PartGeometry> Geometry;
             size_t Parts = 0;
+            uint64_t Serial = 0;
             double Milliseconds = 0.0;
             double MeshingMs = 0.0; // of it: the parts' rectangles (greedy meshing + the state); the rest is their meshes (clusters)
         };
 
         static PartGeometry MeshPart(const Voxel::VoxelMeshState& state, const Voxel::VoxelSceneWorld& world, const Voxel::VoxelPart& part);
+        // A chunk's coarse mesh at `level` (1, 2), watertight within itself (its own corner set).
+        static PartGeometry MeshCoarse(const Voxel::VoxelSceneWorld& world, const glm::ivec3& chunk, const Voxel::VoxelChunk& data, int level);
+        // The renderer's submeshes for a mesh (one per surface class), with clusters.
+        static void FillGeometry(PartGeometry& geometry, const Voxel::VoxelPartMesh& mesh, const glm::dvec3& corner);
         void Release(Renderer* renderer);
-        void Build(std::shared_ptr<const Voxel::VoxelSceneWorld> world, std::shared_ptr<const Voxel::VoxelWorld> snapshot);
+        // `fine`: the chunks drawn at full detail (null: all); `coarse`: the others with their level.
+        void Build(std::shared_ptr<const Voxel::VoxelSceneWorld> world, std::shared_ptr<const Voxel::VoxelWorld> snapshot,
+                   std::shared_ptr<const ankerl::unordered_dense::set<uint64_t>> fine, std::vector<std::pair<glm::ivec3, int>> coarse);
         void RemoveInstances(Renderer& renderer);
         // The task in flight finished (waits for it): its result into the parts waiting to be replaced.
         void TakeTaskResult();
@@ -130,7 +145,24 @@ namespace Nox
         void BeginUploads(Renderer& renderer);
         void FinishUploads(Renderer& renderer, bool wait);
         void DropUploads(); // (waits for the jobs)
-        static uint64_t PartKey(const Voxel::VoxelPart& part) { return Voxel::ChunkKey(part.Chunk) * 8u + static_cast<uint64_t>(part.Index); }
+        // Slot keys: a full-detail part's, a coarse chunk's (the top bit tells them apart).
+        static constexpr uint64_t CoarseBit = 1ull << 63;
+        static uint64_t PartKey(const Voxel::VoxelPart& part) { return (Voxel::ChunkKey(part.Chunk) * 8u + static_cast<uint64_t>(part.Index)) & ~CoarseBit; }
+        static uint64_t CoarseKey(const glm::ivec3& chunk) { return (Voxel::ChunkKey(chunk) * 8u) | CoarseBit; }
+
+        // Level of detail (scene thread).
+        int DesiredLevel(const glm::ivec3& chunk, int current) const; // -1 current: a chunk not placed yet
+        void UpdateLevels(); // every chunk's level for the camera now: the changes queued
+        void ChunkLoaded(const glm::ivec3& chunk);   // streamed in (or loaded by an edit)
+        void ChunkUnloaded(const glm::ivec3& chunk); // streamed out
+        void RemoveCoarse(uint64_t chunkKey, const glm::ivec3& chunk); // its coarse mesh goes (now)
+        void ReleaseHeld(uint64_t chunkKey);         // its full-detail parts kept for a coarse mesh go (now)
+        void UpdateRetirements();                    // coarse meshes whose full-detail parts are all drawn now go
+        void LaunchCoarseTask();
+        void TakeCoarseResult();
+        // The build's meshes not uploaded yet whose part or chunk has newer geometry waiting, or left: skipped (uploaded after the newer
+        // one, they would replace it).
+        void DropStaleBuilt();
 
         std::shared_ptr<const Voxel::VoxelSceneWorld> m_World;
         std::thread m_Thread;
@@ -147,6 +179,39 @@ namespace Nox
         ankerl::unordered_dense::map<uint64_t, PartGeometry> m_Replace; // parts whose new geometry waits (a few replaced a frame)
         ankerl::unordered_dense::set<uint64_t> m_Remove;        // parts that left with their chunks (removed at once)
         std::deque<std::unique_ptr<UploadBatch>> m_Uploads;     // batches whose vertices jobs pack (published in order, a few in flight)
+
+        // Level of detail (VX6 part 4).
+        struct ChunkLevel
+        {
+            glm::ivec3 Chunk{ 0 };
+            int Level = 0; // drawn at: 0 full detail, 1 or 2 coarse
+        };
+        ankerl::unordered_dense::map<uint64_t, ChunkLevel> m_Levels; // chunk key -> the level it is drawn at (every loaded chunk)
+        Voxel::ChunkFilter m_FineFilter;                        // the meshing state's chunks: those at level 0
+        float m_LodVoxels = 0.0f;                               // Renderer Settings' LOD Distance (voxels); 0: off
+        glm::dvec3 m_Eye{ 0.0 };                                // the camera, in voxels
+        glm::dvec3 m_LevelsEye{ 1.0e30 };                       // where the levels were last placed from
+        float m_LevelsLod = -1.0f;
+        ankerl::unordered_dense::set<uint64_t> m_CoarseQueue;   // chunk keys whose coarse mesh is to be made (at their level)
+        struct CoarseResult
+        {
+            std::vector<PartGeometry> Geometry;
+            double Milliseconds = 0.0;
+        };
+        std::future<CoarseResult> m_CoarseTask;
+        double m_LastCoarseMs = 0.0;
+        // Going coarse: the chunk's full-detail parts the state removed, kept drawn until its coarse mesh is (chunk key -> part keys).
+        ankerl::unordered_dense::set<uint64_t> m_ToCoarse;
+        ankerl::unordered_dense::map<uint64_t, std::vector<uint64_t>> m_Held;
+        // Going to full detail: the coarse mesh stays until the task that puts the chunk into the state is taken and its parts are drawn.
+        struct Retire
+        {
+            glm::ivec3 Chunk{ 0 };
+            uint64_t Task = 0; // that task's serial (0: not taken yet)
+            bool Taken = false;
+        };
+        ankerl::unordered_dense::map<uint64_t, Retire> m_Retire;
+        uint64_t m_TaskSerial = 0;
         bool m_SnapshotBuild = false;                           // the build reads a snapshot: changes are queued from its start
         // The scene thread's cost (logged when a frame's is high: what to look at).
         double m_FrameTakeMs = 0.0, m_FrameReplaceMs = 0.0;
