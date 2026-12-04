@@ -36,6 +36,13 @@ namespace Nox::Voxel
     // The quads of part `part` (each component 0 or 1) of chunk `chunk`; appended to `out`. Nothing when the chunk is not loaded.
     void MeshChunkPart(const VoxelWorld& world, const glm::ivec3& chunk, const glm::ivec3& part, std::vector<VoxelQuad>& out);
 
+    // Level of detail for chunk meshes (VX6 part 4): the quads of a whole chunk's coarse cells -- level 1: cells of 2^3 voxels (32^3
+    // cells), level 2: 4^3 voxels (16^3 cells) -- in cell units, the chunk as one part. A cell is solid where any of its voxels is (as
+    // the brick mips: a coarse surface encloses the fine one, so a neighbour drawn finer never shows a gap behind it), its material the
+    // most common solid one (ties: the lower id). The chunk's border counts as air: its outer faces are always there, whatever level a
+    // neighbour is drawn at.
+    void MeshCoarseChunk(const VoxelChunk& chunk, int level, std::vector<VoxelQuad>& out);
+
     // A quad's four corners (part-local voxel units, counter-clockwise seen from outside: the outward normal is
     // cross(c1 - c0, c2 - c0)) and its normal.
     void QuadCorners(const VoxelQuad& quad, glm::vec3 corners[4]);
@@ -49,6 +56,8 @@ namespace Nox::Voxel
     {
     public:
         void Add(const glm::ivec3& chunk, const glm::ivec3& part, const std::vector<VoxelQuad>& quads);
+        // The quads of a part whose first cell is `origin` (a coarse chunk's own set, VX6 part 4: in its cells).
+        void AddAt(const glm::ivec3& origin, const std::vector<VoxelQuad>& quads);
         // Takes a part's quads out again (a corner stays while another quad still has it: the points are counted). (Edits, VX5.)
         void Remove(const glm::ivec3& chunk, const glm::ivec3& part, const std::vector<VoxelQuad>& quads);
         bool Contains(const glm::ivec3& point) const { return m_Points.contains(point); }

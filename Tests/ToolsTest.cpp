@@ -789,6 +789,8 @@ int main()
     TestVoxelNetEdits();
     TestVoxelChunkMeshEdits();
     TestVoxelChunkMeshStreaming();
+    TestVoxelCoarseChunkMesh();
+    TestVoxelChunkMeshFineSet();
     TestVoxelDebris();
     TestVoxelNetSecrets();
     TestVoxelStreaming();

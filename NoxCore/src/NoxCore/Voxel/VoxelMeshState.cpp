@@ -130,13 +130,13 @@ namespace Nox::Voxel
         }
     }
 
-    bool VoxelMeshState::Build(const VoxelWorld& voxels, const std::atomic<bool>* cancel, uint32_t threads)
+    bool VoxelMeshState::Build(const VoxelWorld& voxels, const std::atomic<bool>* cancel, uint32_t threads, const ChunkFilter* filter)
     {
         auto cancelled = [cancel]() { return cancel && cancel->load(std::memory_order_relaxed); };
         std::vector<glm::ivec3> chunks;
-        voxels.ForEachChunk([&chunks](const glm::ivec3& chunk, const VoxelChunk& data)
+        voxels.ForEachChunk([&chunks, filter](const glm::ivec3& chunk, const VoxelChunk& data)
         {
-            if (!data.IsEmpty())
+            if (!data.IsEmpty() && (!filter || (*filter)(chunk)))
                 chunks.push_back(chunk);
         });
         std::sort(chunks.begin(), chunks.end(), [](const glm::ivec3& a, const glm::ivec3& b) { return std::tie(a.y, a.z, a.x) < std::tie(b.y, b.z, b.x); });
@@ -180,7 +180,8 @@ namespace Nox::Voxel
     }
 
     std::vector<VoxelPart> VoxelMeshState::EditCandidates(const VoxelWorld& voxels, const glm::ivec3& editMin, const glm::ivec3& editMax,
-                                                          const std::vector<glm::ivec3>& changedChunks, const std::vector<glm::ivec3>& loadedChunks)
+                                                          const std::vector<glm::ivec3>& changedChunks, const std::vector<glm::ivec3>& loadedChunks,
+                                                          const ChunkFilter* filter)
     {
         // The parts whose rectangles may have changed: a part's faces depend on its voxels and the one-voxel layer around it -- those
         // within a voxel of the edit; every part of a newly loaded chunk and of its neighbours (they had taken it for air).
@@ -222,7 +223,8 @@ namespace Nox::Voxel
         for (uint64_t key : fullChunks)
             if (seen.insert(key).second)
                 addParts(ChunkFromKey(key));
-        std::erase_if(candidates, [&voxels](const VoxelPart& part) { return !voxels.Find(part.Chunk); }); // (not loaded: nothing to mesh)
+        std::erase_if(candidates, [&voxels, filter](const VoxelPart& part) // (not loaded or not held: nothing to mesh here)
+                      { return !voxels.Find(part.Chunk) || (filter && !(*filter)(part.Chunk)); });
         return candidates;
     }
 
@@ -323,8 +325,9 @@ namespace Nox::Voxel
     }
 
     std::vector<VoxelPart> VoxelMeshState::StreamCandidates(const VoxelWorld& voxels, const std::vector<glm::ivec3>& loaded,
-                                                            const std::vector<glm::ivec3>& unloaded)
+                                                            const std::vector<glm::ivec3>& unloaded, const ChunkFilter* filter)
     {
+        auto there = [&voxels, filter](const glm::ivec3& chunk) { return voxels.Find(chunk) && (!filter || (*filter)(chunk)); };
         // A loaded chunk: all its parts. A face neighbour of a loaded or unloaded chunk: only its 4 parts on the shared face (a part's
         // faces read one voxel beyond it; the other 4 are 32 voxels away from the chunk that came or went) -- half the meshing and the
         // uploads of a streamed column's neighbours.
@@ -337,7 +340,7 @@ namespace Nox::Voxel
             positions.try_emplace(ChunkKey(chunk), chunk);
         };
         for (const glm::ivec3& chunk : loaded)
-            if (voxels.Find(chunk))
+            if (there(chunk))
                 for (int p = 0; p < 8; ++p)
                     add(chunk, p);
         auto addFace = [&](const glm::ivec3& changed)
@@ -345,7 +348,7 @@ namespace Nox::Voxel
             for (const glm::ivec3& step : FaceSteps)
             {
                 const glm::ivec3 neighbour = changed + step;
-                if (!voxels.Find(neighbour))
+                if (!there(neighbour))
                     continue;
                 const int axis = step.x != 0 ? 0 : (step.y != 0 ? 1 : 2);
                 const int side = step[axis] > 0 ? 0 : 1; // (the neighbour lies on the + side: its low parts face the chunk)
@@ -403,9 +406,10 @@ namespace Nox::Voxel
         m_Unloaded.clear();
     }
 
-    VoxelMeshChanges::Task VoxelMeshChanges::TakeTask(const VoxelWorld& world, size_t maxChunks)
+    VoxelMeshChanges::Task VoxelMeshChanges::TakeTask(const VoxelWorld& world, size_t maxChunks, const ChunkFilter* filter)
     {
         Task task;
+        auto there = [&world, filter](const glm::ivec3& chunk) { return world.Find(chunk) && (!filter || (*filter)(chunk)); };
         // A part of the streamed chunks (no edit queued): the first maxChunks of them, every event of a chunk taken goes with it.
         std::vector<glm::ivec3> takeLoaded, takeUnloaded;
         if (maxChunks > 0 && m_Edits.empty() && m_Loaded.size() + m_Unloaded.size() > maxChunks)
@@ -436,11 +440,11 @@ namespace Nox::Voxel
         std::vector<glm::ivec3> loaded, unloaded;
         ankerl::unordered_dense::set<uint64_t> seen;
         for (const glm::ivec3& chunk : takeLoaded)
-            if (world.Find(chunk) && seen.insert(ChunkKey(chunk)).second)
+            if (there(chunk) && seen.insert(ChunkKey(chunk)).second)
                 loaded.push_back(chunk);
         for (const glm::ivec3& chunk : takeUnloaded)
         {
-            if (!world.Find(chunk))
+            if (!there(chunk))
             {
                 if (seen.insert(ChunkKey(chunk)).second)
                     unloaded.push_back(chunk);
@@ -448,16 +452,17 @@ namespace Nox::Voxel
             else if (seen.insert(ChunkKey(chunk)).second)
                 loaded.push_back(chunk); // (unloaded and loaded again since: its parts meshed afresh)
         }
-        std::vector<VoxelPart> parts = VoxelMeshState::StreamCandidates(world, loaded, unloaded);
+        std::vector<VoxelPart> parts = VoxelMeshState::StreamCandidates(world, loaded, unloaded, filter);
         for (const Edit& edit : m_Edits)
         {
-            const std::vector<VoxelPart> more = VoxelMeshState::EditCandidates(world, edit.Min, edit.Max, edit.Changed, edit.Loaded);
+            const std::vector<VoxelPart> more = VoxelMeshState::EditCandidates(world, edit.Min, edit.Max, edit.Changed, edit.Loaded, filter);
             parts.insert(parts.end(), more.begin(), more.end());
         }
         std::sort(parts.begin(), parts.end(), [](const VoxelPart& a, const VoxelPart& b) { return PartOrder(a, b); });
         parts.erase(std::unique(parts.begin(), parts.end()), parts.end());
         task.Parts = std::move(parts);
         task.Unloaded = std::move(unloaded);
+        task.Loaded = std::move(loaded);
         task.Snapshot = std::make_unique<VoxelWorld>(world.Settings());
         for (const glm::ivec3& chunk : VoxelMeshState::SnapshotChunks(world, task.Parts))
             task.Snapshot->Insert(chunk, std::make_unique<VoxelChunk>(*world.Find(chunk)));

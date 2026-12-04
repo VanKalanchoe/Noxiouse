@@ -2138,6 +2138,218 @@ static void TestVoxelChunkMeshStreaming()
           dirtyTotal, removedTotal, compared, differ, missing, extra, stateDiffer);
 }
 
+// The level of detail's other half (VX6 part 4): a meshing state holding only the chunks near a point (the rest are drawn coarse) follows
+// the point as it moves -- chunks entering and leaving the set queued like streaming -- and ends equal to a build of that set.
+static void TestVoxelChunkMeshFineSet()
+{
+    using namespace VoxelWorldTest;
+    SECTION("voxel chunk meshes: the full-detail set follows the camera (VX6)");
+
+    Nox::Voxel::VoxelSceneWorldDesc desc;
+    desc.RegionRadius = 3;
+    Nox::Voxel::VoxelSceneWorld scene(desc);
+    while (!scene.IsReady())
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    const VoxelWorld& world = *scene.World();
+    const float voxelSize = 10.0f;
+    auto meshOf = [&](const VoxelMeshState& state, const VoxelPart& part)
+    {
+        return BuildPartMesh(state.Quads(part), scene.MaterialTable(), voxelSize, part.Origin(), glm::ivec3(0), &state.Corners());
+    };
+    auto sameMesh = [](const VoxelPartMesh& a, const VoxelPartMesh& b)
+    {
+        if (a.Surfaces.size() != b.Surfaces.size() || a.Quads != b.Quads)
+            return false;
+        for (size_t i = 0; i < a.Surfaces.size(); ++i)
+            if (a.Surfaces[i].Positions != b.Surfaces[i].Positions || a.Surfaces[i].Indices != b.Surfaces[i].Indices)
+                return false;
+        return true;
+    };
+
+    // The set: chunks whose centre lies within 1.6 chunks of the point horizontally.
+    glm::dvec2 point(-2.5 * ChunkSize, 0.0);
+    std::set<uint64_t> fine;
+    auto inSet = [&](const glm::ivec3& chunk)
+    {
+        const glm::dvec2 centre = (glm::dvec2(chunk.x, chunk.z) + 0.5) * double(ChunkSize);
+        return glm::length(centre - point) < 1.6 * ChunkSize;
+    };
+    const ChunkFilter filter = [&fine](const glm::ivec3& chunk) { return fine.contains(ChunkKey(chunk)); };
+    std::vector<glm::ivec3> all;
+    world.ForEachChunk([&all](const glm::ivec3& chunk, const VoxelChunk&) { all.push_back(chunk); });
+    for (const glm::ivec3& chunk : all)
+        if (inSet(chunk))
+            fine.insert(ChunkKey(chunk));
+
+    VoxelMeshState state;
+    state.Build(world, nullptr, 0, &filter);
+    VoxelMeshChanges changes;
+    size_t entered = 0, left = 0, tasks = 0, dirtyTotal = 0, removedTotal = 0;
+    for (int step = 0; step < 40; ++step)
+    {
+        point.x += ChunkSize * 0.125;
+        std::vector<glm::ivec3> in, out;
+        for (const glm::ivec3& chunk : all)
+        {
+            const bool now = inSet(chunk), was = fine.contains(ChunkKey(chunk));
+            if (now && !was)
+                in.push_back(chunk);
+            if (!now && was)
+                out.push_back(chunk);
+        }
+        for (const glm::ivec3& chunk : in)
+            fine.insert(ChunkKey(chunk));
+        for (const glm::ivec3& chunk : out)
+            fine.erase(ChunkKey(chunk));
+        entered += in.size();
+        left += out.size();
+        changes.AddStream(in, out);
+        if (step % 3 == 2 || step == 39) // (a task every few steps: several moves netted in one)
+        {
+            VoxelMeshChanges::Task task = changes.TakeTask(world, 0, &filter);
+            std::vector<VoxelPart> removed;
+            dirtyTotal += VoxelMeshChanges::Run(state, task, &removed).size();
+            removedTotal += removed.size();
+            ++tasks;
+        }
+    }
+
+    VoxelMeshState expected;
+    expected.Build(world, nullptr, 0, &filter);
+    size_t compared = 0, differ = 0, wrongChunks = 0;
+    for (const glm::ivec3& chunk : all)
+    {
+        // (Held wrongly: faces kept for a chunk outside the set, or a chunk of the set missing. An empty chunk may have an entry either way.)
+        bool faces = false;
+        for (int p = 0; p < 8; ++p)
+            faces = faces || !state.Quads({ chunk, p }).empty();
+        wrongChunks += (faces && !filter(chunk)) || (expected.HasChunk(chunk) && !state.HasChunk(chunk));
+        if (!expected.HasChunk(chunk))
+            continue;
+        for (int p = 0; p < 8; ++p)
+        {
+            const VoxelPart part{ chunk, p };
+            if (expected.Quads(part).empty() && state.Quads(part).empty())
+                continue;
+            ++compared;
+            differ += !sameMesh(meshOf(state, part), meshOf(expected, part));
+        }
+    }
+    CHECK(entered > 0 && left > 0 && compared > 0 && differ == 0 && wrongChunks == 0,
+          "the point moved 5 chunks: {} chunks entered the set, {} left it, {} tasks ({} parts' triangles changed, {} parts left); against a "
+          "build of the final set: {} parts compared, {} differ, {} chunks held wrongly", entered, left, tasks, dirtyTotal, removedTotal, compared,
+          differ, wrongChunks);
+}
+
+// Chunk meshes' level of detail (VX6 part 4): a chunk's coarse cells meshed as one part, against the plain answer -- the same cells
+// written as voxels of a chunk with nothing around it, meshed by the fine mesher.
+static void TestVoxelCoarseChunkMesh()
+{
+    using namespace VoxelWorldTest;
+    SECTION("voxel chunk meshes: coarse chunks for the level of detail (VX6)");
+
+    // A chunk with every brick kind: a solid lower part (uniform bricks), hills of two materials, scattered single voxels, empty sky.
+    VoxelWorld source(VoxelWorldSettings{});
+    VoxelChunk* chunk = source.Load(glm::ivec3(0));
+    uint32_t seed = 12345u;
+    auto random = [&seed]() { seed = seed * 1664525u + 1013904223u; return seed >> 8; };
+    for (int z = 0; z < ChunkSize; ++z)
+        for (int x = 0; x < ChunkSize; ++x)
+        {
+            const int height = 20 + int(8.0 * std::sin(x * 0.21) + 6.0 * std::cos(z * 0.17));
+            for (int y = 0; y < ChunkSize; ++y)
+            {
+                MaterialId m = Air;
+                if (y < 16)
+                    m = 3;
+                else if (y < height)
+                    m = (x / 7 + z / 5) % 2 == 0 ? 1 : 2;
+                else if (y < 50 && random() % 97 == 0)
+                    m = static_cast<MaterialId>(4 + random() % 3);
+                if (m != Air)
+                    chunk->Set(x, y, z, m);
+            }
+        }
+
+    std::vector<VoxelQuad> fine;
+    for (int p = 0; p < 8; ++p)
+        MeshChunkPart(source, glm::ivec3(0), VoxelPart{ glm::ivec3(0), p }.Offset(), fine);
+
+    auto order = [](const VoxelQuad& a, const VoxelQuad& b)
+    {
+        return std::tie(a.Face, a.Slice, a.A, a.B, a.W, a.H, a.Material) < std::tie(b.Face, b.Slice, b.A, b.B, b.W, b.H, b.Material);
+    };
+    for (int level : { 1, 2 })
+    {
+        const int cell = 1 << level, cells = ChunkSize >> level;
+        // The plain answer: each cell's most common solid material (ties: the lower id), as voxels of a lone chunk.
+        VoxelWorld reference(VoxelWorldSettings{});
+        VoxelChunk* coarse = reference.Load(glm::ivec3(0));
+        uint64_t solidVoxels = 0, coveredVoxels = 0;
+        for (int cz = 0; cz < cells; ++cz)
+            for (int cy = 0; cy < cells; ++cy)
+                for (int cx = 0; cx < cells; ++cx)
+                {
+                    std::map<MaterialId, int> counts;
+                    for (int z = 0; z < cell; ++z)
+                        for (int y = 0; y < cell; ++y)
+                            for (int x = 0; x < cell; ++x)
+                            {
+                                const MaterialId m = chunk->Get(cx * cell + x, cy * cell + y, cz * cell + z);
+                                if (m != Air)
+                                    ++counts[m];
+                            }
+                    MaterialId best = Air;
+                    int bestCount = 0;
+                    for (const auto& [m, n] : counts) // (ascending ids: a tie keeps the lower)
+                        if (n > bestCount)
+                        {
+                            best = m;
+                            bestCount = n;
+                        }
+                    if (best != Air)
+                        coarse->Set(cx, cy, cz, best);
+                    for (const auto& [m, n] : counts)
+                    {
+                        solidVoxels += n;
+                        coveredVoxels += best != Air ? n : 0;
+                    }
+                }
+        std::vector<VoxelQuad> expected, got;
+        MeshChunkPart(reference, glm::ivec3(0), glm::ivec3(0), expected);
+        MeshCoarseChunk(*chunk, level, got);
+        std::sort(expected.begin(), expected.end(), order);
+        std::sort(got.begin(), got.end(), order);
+        const bool same = expected.size() == got.size() &&
+                          std::equal(expected.begin(), expected.end(), got.begin(), [](const VoxelQuad& a, const VoxelQuad& b)
+                          { return a.Face == b.Face && a.Slice == b.Slice && a.A == b.A && a.B == b.B && a.W == b.W && a.H == b.H && a.Material == b.Material; });
+        // Watertight within itself: its own corner set splits every T-junction (every directed edge has its reverse).
+        VoxelCornerSet corners;
+        corners.AddAt(glm::ivec3(0), got);
+        const VoxelPartMesh mesh = BuildPartMesh(got, VoxelMaterialTable{}, 1.0f, glm::ivec3(0), glm::ivec3(0), &corners);
+        std::map<std::tuple<float, float, float, float, float, float>, int> edges;
+        size_t triangles = 0;
+        for (const VoxelMeshSurface& surface : mesh.Surfaces)
+            for (size_t t = 0; t + 2 < surface.Indices.size(); t += 3)
+            {
+                ++triangles;
+                for (int e = 0; e < 3; ++e)
+                {
+                    const glm::vec3 a = surface.Positions[surface.Indices[t + e]], b = surface.Positions[surface.Indices[t + (e + 1) % 3]];
+                    ++edges[{ a.x, a.y, a.z, b.x, b.y, b.z }];
+                    --edges[{ b.x, b.y, b.z, a.x, a.y, a.z }];
+                }
+            }
+        size_t open = 0;
+        for (const auto& [_, n] : edges)
+            open += n != 0;
+        CHECK(same && open == 0 && coveredVoxels == solidVoxels,
+              "level {} ({}^3 voxels a cell): {} quads equal the fine mesher's on the cells ({} expected), every solid voxel in a solid cell "
+              "({} of {}), watertight ({} unmatched edges of {} triangles); {} quads at full detail", level, cell, got.size(), expected.size(),
+              coveredVoxels, solidVoxels, open, triangles, fine.size());
+    }
+}
+
 // Debris (VX5 part 4b): the removed voxels a dig samples are real (solid with that material before, air after) and the same on every
 // machine; the pieces thrown from them fall, rest on the voxels, never end up inside one, stay within the budget and fade out.
 static void TestVoxelDebris()

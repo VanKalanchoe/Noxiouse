@@ -526,6 +526,7 @@ namespace Nox
             uint64_t Triangles = 0;
             double BuildMs = 0.0;
             bool Drawn = false;
+            uint32_t CoarseChunks = 0; // drawn coarse (level of detail)
         };
         void SetVoxelChunkMeshStats(const VoxelChunkMeshStats& stats) { m_voxelChunkMeshStats = stats; }
         const VoxelChunkMeshStats& GetVoxelChunkMeshStats() const { return m_voxelChunkMeshStats; }

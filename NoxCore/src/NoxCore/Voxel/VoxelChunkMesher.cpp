@@ -31,6 +31,94 @@ namespace Nox::Voxel
                     rows[k | j] ^= t;
                 }
         }
+
+        // From the x columns of a padded 34^3 cube (index y + 34 z, bit x; the border bits what lies beyond the part) to quads: the y and z
+        // columns by transposing, the faces per plane, greedy per plane. materialAt(x, y, z): the material of a solid cell of the part.
+        template <typename MaterialAt>
+        void MeshPaddedColumns(std::array<std::array<uint64_t, Padded * Padded>, 3>& columns, const MaterialAt& materialAt, std::vector<VoxelQuad>& out)
+        {
+            std::array<uint64_t, Padded * Padded>& xColumns = columns[0];
+        // Transposes: for each z, rows y of bits x become rows x of bits y (the y columns, index z + 34 x); for each y, rows z of bits x
+            // become rows x of bits z (the z columns, index x + 34 y).
+            std::array<uint64_t, 64> matrix;
+            for (int32_t z = 0; z < Padded; ++z)
+            {
+                matrix.fill(0);
+                for (int32_t y = 0; y < Padded; ++y)
+                    matrix[y] = xColumns[y + Padded * z];
+                TransposeBits(matrix);
+                for (int32_t x = 0; x < Padded; ++x)
+                    columns[1][z + Padded * x] = matrix[x];
+            }
+            for (int32_t y = 0; y < Padded; ++y)
+            {
+                matrix.fill(0);
+                for (int32_t z = 0; z < Padded; ++z)
+                    matrix[z] = xColumns[y + Padded * z];
+                TransposeBits(matrix);
+                for (int32_t x = 0; x < Padded; ++x)
+                    columns[2][x + Padded * y] = matrix[x];
+            }
+
+            // Faces: a solid bit with air after it (positive face) or before it (negative face), the border bits dropped. Each face goes
+            // into the plane of its direction, depth and material: 32 rows (v) of 32 bits (u).
+            ankerl::unordered_dense::map<uint32_t, std::array<uint32_t, Part>> planes;
+            for (int32_t d = 0; d < 3; ++d)
+            {
+                const int32_t u = (d + 1) % 3, v = (d + 2) % 3;
+                for (int32_t cv = 1; cv <= Part; ++cv)
+                    for (int32_t cu = 1; cu <= Part; ++cu)
+                    {
+                        const uint64_t column = columns[d][cu + Padded * cv];
+                        if (column == 0)
+                            continue;
+                        for (int32_t positive = 1; positive >= 0; --positive)
+                        {
+                            uint64_t faces = positive ? column & ~(column >> 1) : column & ~(column << 1);
+                            faces = (faces >> 1) & 0xffffffffull; // padded 1..32 -> slices 0..31
+                            while (faces != 0)
+                            {
+                                const int32_t slice = std::countr_zero(faces);
+                                faces &= faces - 1;
+                                glm::ivec3 p;
+                                p[d] = slice + 1;
+                                p[u] = cu;
+                                p[v] = cv;
+                                const MaterialId material = materialAt(p.x - 1, p.y - 1, p.z - 1); // (inside the part)
+                                const uint32_t face = static_cast<uint32_t>(d * 2 + (positive ? 0 : 1));
+                                const uint32_t key = static_cast<uint32_t>(material) | (static_cast<uint32_t>(slice) << 16) | (face << 21);
+                                planes[key][cv - 1] |= 1u << (cu - 1);
+                            }
+                        }
+                    }
+            }
+
+            // Greedy per plane: the run of set bits at the lowest one of a row is a quad's width; it grows down while the next rows hold
+            // the whole run (those bits taken away as they are used).
+            for (auto& [key, rows] : planes)
+            {
+                const MaterialId material = static_cast<MaterialId>(key & 0xffffu);
+                const uint8_t slice = static_cast<uint8_t>((key >> 16) & 31u);
+                const uint8_t face = static_cast<uint8_t>(key >> 21);
+                for (int32_t b = 0; b < Part; ++b)
+                {
+                    while (rows[b] != 0)
+                    {
+                        const int32_t a = std::countr_zero(rows[b]);
+                        const int32_t w = std::countr_one(rows[b] >> a);
+                        const uint32_t mask = (w == 32 ? ~0u : ((1u << w) - 1u)) << a;
+                        int32_t h = 1;
+                        while (b + h < Part && (rows[b + h] & mask) == mask)
+                        {
+                            rows[b + h] &= ~mask;
+                            ++h;
+                        }
+                        rows[b] &= ~mask;
+                        out.push_back({ face, slice, static_cast<uint8_t>(a), static_cast<uint8_t>(b), static_cast<uint8_t>(w), static_cast<uint8_t>(h), material });
+                    }
+                }
+            }
+        }
     }
 
     void MeshChunkPart(const VoxelWorld& world, const glm::ivec3& chunkPos, const glm::ivec3& part, std::vector<VoxelQuad>& out)
@@ -93,86 +181,84 @@ namespace Nox::Voxel
                             xColumns[b + Padded * side] |= 1ull << a;
                     }
         }
-        // Transposes: for each z, rows y of bits x become rows x of bits y (the y columns, index z + 34 x); for each y, rows z of bits x
-        // become rows x of bits z (the z columns, index x + 34 y).
-        std::array<uint64_t, 64> matrix;
-        for (int32_t z = 0; z < Padded; ++z)
-        {
-            matrix.fill(0);
-            for (int32_t y = 0; y < Padded; ++y)
-                matrix[y] = xColumns[y + Padded * z];
-            TransposeBits(matrix);
-            for (int32_t x = 0; x < Padded; ++x)
-                columns[1][z + Padded * x] = matrix[x];
-        }
-        for (int32_t y = 0; y < Padded; ++y)
-        {
-            matrix.fill(0);
-            for (int32_t z = 0; z < Padded; ++z)
-                matrix[z] = xColumns[y + Padded * z];
-            TransposeBits(matrix);
-            for (int32_t x = 0; x < Padded; ++x)
-                columns[2][x + Padded * y] = matrix[x];
-        }
+        MeshPaddedColumns(columns, [&](int32_t x, int32_t y, int32_t z) { return chunk->Get(local0.x + x, local0.y + y, local0.z + z); }, out);
+    }
 
-        // Faces: a solid bit with air after it (positive face) or before it (negative face), the border bits dropped. Each face goes
-        // into the plane of its direction, depth and material: 32 rows (v) of 32 bits (u).
-        ankerl::unordered_dense::map<uint32_t, std::array<uint32_t, Part>> planes;
-        for (int32_t d = 0; d < 3; ++d)
-        {
-            const int32_t u = (d + 1) % 3, v = (d + 2) % 3;
-            for (int32_t cv = 1; cv <= Part; ++cv)
-                for (int32_t cu = 1; cu <= Part; ++cu)
+    void MeshCoarseChunk(const VoxelChunk& chunk, int level, std::vector<VoxelQuad>& out)
+    {
+        level = std::clamp(level, 1, 2);
+        const int32_t cell = 1 << level;                 // voxels a cell, per axis
+        const int32_t cells = ChunkSize >> level;        // cells a chunk, per axis (32 or 16)
+        const int32_t cellsPerBrick = BrickSize >> level; // (4 or 2)
+        std::vector<MaterialId> materials(static_cast<size_t>(cells) * cells * cells, Air);
+        auto cellIndex = [cells](int32_t x, int32_t y, int32_t z) { return static_cast<size_t>(x + cells * (y + cells * z)); };
+        std::vector<MaterialId> found;
+        found.reserve(64);
+        for (int32_t bz = 0; bz < ChunkSize / BrickSize; ++bz)
+            for (int32_t by = 0; by < ChunkSize / BrickSize; ++by)
+                for (int32_t bx = 0; bx < ChunkSize / BrickSize; ++bx)
                 {
-                    const uint64_t column = columns[d][cu + Padded * cv];
-                    if (column == 0)
+                    const int32_t brick = BrickInChunk(bx, by, bz);
+                    const BrickKind kind = chunk.GetBrickKind(brick);
+                    if (kind == BrickKind::Empty)
                         continue;
-                    for (int32_t positive = 1; positive >= 0; --positive)
+                    const glm::ivec3 firstCell(bx * cellsPerBrick, by * cellsPerBrick, bz * cellsPerBrick);
+                    if (kind == BrickKind::Uniform)
                     {
-                        uint64_t faces = positive ? column & ~(column >> 1) : column & ~(column << 1);
-                        faces = (faces >> 1) & 0xffffffffull; // padded 1..32 -> slices 0..31
-                        while (faces != 0)
-                        {
-                            const int32_t slice = std::countr_zero(faces);
-                            faces &= faces - 1;
-                            glm::ivec3 p;
-                            p[d] = slice + 1;
-                            p[u] = cu;
-                            p[v] = cv;
-                            const MaterialId material = chunk->Get(local0.x + p.x - 1, local0.y + p.y - 1, local0.z + p.z - 1); // (inside the part)
-                            const uint32_t face = static_cast<uint32_t>(d * 2 + (positive ? 0 : 1));
-                            const uint32_t key = static_cast<uint32_t>(material) | (static_cast<uint32_t>(slice) << 16) | (face << 21);
-                            planes[key][cv - 1] |= 1u << (cu - 1);
-                        }
+                        const MaterialId material = chunk.GetBrickMaterial(brick);
+                        for (int32_t z = 0; z < cellsPerBrick; ++z)
+                            for (int32_t y = 0; y < cellsPerBrick; ++y)
+                                for (int32_t x = 0; x < cellsPerBrick; ++x)
+                                    materials[cellIndex(firstCell.x + x, firstCell.y + y, firstCell.z + z)] = material;
+                        continue;
                     }
+                    for (int32_t cz = 0; cz < cellsPerBrick; ++cz)
+                        for (int32_t cy = 0; cy < cellsPerBrick; ++cy)
+                            for (int32_t cx = 0; cx < cellsPerBrick; ++cx)
+                            {
+                                const glm::ivec3 c = firstCell + glm::ivec3(cx, cy, cz);
+                                found.clear();
+                                for (int32_t z = 0; z < cell; ++z)
+                                    for (int32_t y = 0; y < cell; ++y)
+                                        for (int32_t x = 0; x < cell; ++x)
+                                        {
+                                            const MaterialId m = chunk.Get(c.x * cell + x, c.y * cell + y, c.z * cell + z);
+                                            if (m != Air)
+                                                found.push_back(m);
+                                        }
+                                if (found.empty())
+                                    continue;
+                                // The most common (ties: the lower id).
+                                std::sort(found.begin(), found.end());
+                                MaterialId best = found[0];
+                                size_t bestCount = 0;
+                                for (size_t i = 0; i < found.size();)
+                                {
+                                    size_t j = i;
+                                    while (j < found.size() && found[j] == found[i])
+                                        ++j;
+                                    if (j - i > bestCount)
+                                    {
+                                        bestCount = j - i;
+                                        best = found[i];
+                                    }
+                                    i = j;
+                                }
+                                materials[cellIndex(c.x, c.y, c.z)] = best;
+                            }
                 }
-        }
-
-        // Greedy per plane: the run of set bits at the lowest one of a row is a quad's width; it grows down while the next rows hold
-        // the whole run (those bits taken away as they are used).
-        for (auto& [key, rows] : planes)
-        {
-            const MaterialId material = static_cast<MaterialId>(key & 0xffffu);
-            const uint8_t slice = static_cast<uint8_t>((key >> 16) & 31u);
-            const uint8_t face = static_cast<uint8_t>(key >> 21);
-            for (int32_t b = 0; b < Part; ++b)
+        // The padded cube: cells at 1..cells, the border (and beyond the cells at level 2) air.
+        std::array<std::array<uint64_t, Padded * Padded>, 3> columns{};
+        for (int32_t z = 0; z < cells; ++z)
+            for (int32_t y = 0; y < cells; ++y)
             {
-                while (rows[b] != 0)
-                {
-                    const int32_t a = std::countr_zero(rows[b]);
-                    const int32_t w = std::countr_one(rows[b] >> a);
-                    const uint32_t mask = (w == 32 ? ~0u : ((1u << w) - 1u)) << a;
-                    int32_t h = 1;
-                    while (b + h < Part && (rows[b + h] & mask) == mask)
-                    {
-                        rows[b + h] &= ~mask;
-                        ++h;
-                    }
-                    rows[b] &= ~mask;
-                    out.push_back({ face, slice, static_cast<uint8_t>(a), static_cast<uint8_t>(b), static_cast<uint8_t>(w), static_cast<uint8_t>(h), material });
-                }
+                uint64_t row = 0;
+                for (int32_t x = 0; x < cells; ++x)
+                    if (materials[cellIndex(x, y, z)] != Air)
+                        row |= 1ull << (x + 1);
+                columns[0][(y + 1) + Padded * (z + 1)] = row;
             }
-        }
+        MeshPaddedColumns(columns, [&](int32_t x, int32_t y, int32_t z) { return materials[cellIndex(x, y, z)]; }, out);
     }
 
     glm::vec3 QuadNormal(uint8_t face)
@@ -204,6 +290,17 @@ namespace Nox::Voxel
     void VoxelCornerSet::Add(const glm::ivec3& chunk, const glm::ivec3& part, const std::vector<VoxelQuad>& quads)
     {
         const glm::ivec3 origin = PartOrigin(chunk, part);
+        for (const VoxelQuad& quad : quads)
+        {
+            glm::vec3 corners[4];
+            QuadCorners(quad, corners);
+            for (const glm::vec3& corner : corners)
+                ++m_Points[origin + glm::ivec3(corner)];
+        }
+    }
+
+    void VoxelCornerSet::AddAt(const glm::ivec3& origin, const std::vector<VoxelQuad>& quads)
+    {
         for (const VoxelQuad& quad : quads)
         {
             glm::vec3 corners[4];

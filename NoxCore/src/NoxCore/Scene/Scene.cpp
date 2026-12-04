@@ -1622,7 +1622,8 @@ namespace Nox
             {
                 m_VoxelChunkMeshes->Sync(*m_renderer, m_VoxelWorld, chunkMeshes, m_VoxelWorldEntity, rebound);
                 const VoxelChunkMeshes::Stats stats = m_VoxelChunkMeshes->GetStats();
-                m_renderer->SetVoxelChunkMeshStats({ stats.Building, stats.Parts, stats.Uploaded, stats.Quads, stats.Triangles, stats.BuildMs, stats.Drawn });
+                m_renderer->SetVoxelChunkMeshStats({ stats.Building, stats.Parts, stats.Uploaded, stats.Quads, stats.Triangles, stats.BuildMs, stats.Drawn,
+                                                     stats.CoarseChunks });
             }
         }
 
