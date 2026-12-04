@@ -2461,6 +2461,113 @@ static void TestVoxelStreaming()
           world->GridRevision() - gridBefore, end.LoadMs, end.UnloadMs, end.SkyMs, copyWrites, copyWrong, 100.0 * double(copyWords) / double(std::max<uint64_t>(wholeWords, 1)));
 }
 
+// Stop after a Play session in an endless world (VX6 part 1b): the Play copy streams and digs into the GPU pool and palettes it shares
+// with the editor's world; at Stop only the ranges it wrote are written back from the editor's world -- after that the GPU words equal
+// the editor's. Destroying a world with column jobs queued skips them.
+static void TestVoxelStopWriteBack()
+{
+    using namespace VoxelWorldTest;
+    namespace Gpu = Nox::Voxel::Gpu;
+    SECTION("voxel Play copy written back at Stop (VX6)");
+
+    Nox::Voxel::VoxelSceneWorldDesc desc;
+    desc.Streaming = true;
+    desc.ViewDistance = 3;
+    Nox::Voxel::VoxelSceneWorld original(desc);
+    while (!original.IsReady())
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    std::shared_ptr<Nox::Voxel::VoxelSceneWorld> editor = original.CloneForEditing();
+    for (int i = 0; i < 60; ++i)
+    {
+        editor->BeginFrame();
+        editor->Stream({ glm::dvec3(5.0 + i * 4.0, 0.0, 5.0) }, 4, 32);
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
+    // The GPU as the renderer holds it: the editor's words (buffers of the world's capacity).
+    const Gpu::PackedWorld& base = editor->Packed();
+    std::vector<uint32_t> pool(base.PoolCapacity, 0u), palettes(base.PaletteCapacity, 0u);
+    std::copy(base.Pool.begin(), base.Pool.end(), pool.begin());
+    std::copy(base.Palettes.begin(), base.Palettes.end(), palettes.begin());
+
+    // Play: the copy streams far away and digs; its writes go into the same buffers (the tail, then the logged ranges).
+    std::shared_ptr<Nox::Voxel::VoxelSceneWorld> play = editor->CloneForEditing();
+    uint64_t uploaded = play->WriteSequence();
+    size_t poolEnd = play->Packed().Pool.size(), paletteEnd = play->Packed().Palettes.size();
+    auto mirror = [&]()
+    {
+        const Gpu::PackedWorld& gpu = play->Packed();
+        std::copy(gpu.Pool.begin() + static_cast<std::ptrdiff_t>(poolEnd), gpu.Pool.end(), pool.begin() + static_cast<std::ptrdiff_t>(poolEnd));
+        std::copy(gpu.Palettes.begin() + static_cast<std::ptrdiff_t>(paletteEnd), gpu.Palettes.end(), palettes.begin() + static_cast<std::ptrdiff_t>(paletteEnd));
+        for (const auto& write : play->PoolWrites())
+            if (write.Sequence > uploaded)
+                std::copy_n(gpu.Pool.begin() + write.Offset, write.Count, pool.begin() + write.Offset);
+        for (const auto& write : play->PaletteWrites())
+            if (write.Sequence > uploaded)
+                std::copy_n(gpu.Palettes.begin() + write.Offset, write.Count, palettes.begin() + write.Offset);
+        uploaded = play->WriteSequence();
+        poolEnd = gpu.Pool.size();
+        paletteEnd = gpu.Palettes.size();
+    };
+    int surface = 0;
+    for (int y = 400; y > -400; --y)
+        if (play->World()->GetVoxel({ 5, y, 5 }) != Air)
+        {
+            surface = y;
+            break;
+        }
+    for (int i = 0; i < 120; ++i)
+    {
+        play->BeginFrame();
+        play->Stream({ glm::dvec3(5.0 + i * 12.0, surface, 5.0) }, 4, 32);
+        if (i % 20 == 0)
+            play->Apply(VoxelBrush::Sphere(glm::dvec3(5.0 + i * 12.0, surface, 5.0), 5.0, BrushOperation::Subtract));
+        mirror();
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
+    auto differing = [&]()
+    {
+        uint64_t wrong = 0;
+        for (size_t i = 0; i < base.Pool.size(); ++i)
+            wrong += pool[i] != base.Pool[i];
+        for (size_t i = 0; i < base.Palettes.size(); ++i)
+            wrong += palettes[i] != base.Palettes[i];
+        return wrong;
+    };
+    const uint64_t before = differing();
+
+    // Stop: the copy's writes back from the editor's words.
+    std::vector<Nox::Voxel::VoxelSceneWorld::GpuWrite> poolBack, paletteBack;
+    const bool known = editor->GpuWritesOfCopy(*play, poolBack, paletteBack);
+    uint64_t words = 0;
+    for (const auto& write : poolBack)
+    {
+        std::copy_n(base.Pool.begin() + write.Offset, write.Count, pool.begin() + write.Offset);
+        words += write.Count;
+    }
+    for (const auto& write : paletteBack)
+    {
+        std::copy_n(base.Palettes.begin() + write.Offset, write.Count, palettes.begin() + write.Offset);
+        words += write.Count;
+    }
+    const uint64_t after = differing();
+    // Not knowable: a world it is not a copy of; the editor's world changed since.
+    std::vector<Nox::Voxel::VoxelSceneWorld::GpuWrite> unused, unused2;
+    const bool notOriginal = !original.GpuWritesOfCopy(*play, unused, unused2);
+
+    // Destroyed with columns queued (far from anything loaded): the queued ones are skipped.
+    play->Stream({ glm::dvec3(1.0e5, surface, 0.0) }, 4, 32);
+    const size_t queued = play->GetStreamStats().InFlight;
+    const auto start = std::chrono::steady_clock::now();
+    play.reset();
+    const double destroyMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+    editor->Stream({ glm::dvec3(1.0e5, 0.0, 0.0) }, 4, 32);
+    CHECK(known && before > 0 && after == 0 && notOriginal,
+          "a Play copy streamed 1440 voxels away and dug 6 times: {} GPU words differed from the editor's world; written back: {} ranges ({:.1f} "
+          "MB of {:.1f} MB), then {} differ; a world it is not a copy of refuses true ({}); the copy destroyed with {} columns queued in {:.0f} ms",
+          before, poolBack.size() + paletteBack.size(), words * 4.0 / (1024.0 * 1024.0), (base.Pool.size() + base.Palettes.size()) * 4.0 / (1024.0 * 1024.0),
+          after, notOriginal, queued, destroyMs);
+}
+
 // An endless world's collision near the players (VX6 part 1b): built on a worker from a snapshot of the near chunks and a ring around
 // them, its chunks equal a full build's; edits made after the snapshot, applied to it, give a full build's too.
 static void TestVoxelNearCollision()

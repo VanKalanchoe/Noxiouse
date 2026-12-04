@@ -467,7 +467,11 @@ surface range logs on one sequence); the surface list per-slot ranges (rounded t
 the packed vectors reserved to capacity (a doubling pool copy took 200 ms); the sky light worker fed 2-bit brick kinds, at most 4 starts
 a second; the first endless build only 4 chunks around the origin. Measured at 128 m: 0.34 ms a frame main thread, 0.17 MB of table
 uploads a frame (was 3.5 ms / 2.3 MB, spikes of 25-200 ms). Open: the near-collision snapshot copies its chunks on the main thread
-(2-3 ms per chunk crossed). Next: part 2 (brick mips, LOD by distance), Chunk Meshes streaming.
+(2-3 ms per chunk crossed). **User test 2 (2026-12-04):** streaming and digging smooth, but 120 fps standing / 60 moving with a
+"Transient over budget" warning, and Stop froze ~4 s. **Fixed the same day (offline-tested):** cull lists sized by a stable
+ListEntries (the render graph pool reuses only exact sizes); queued column jobs and the sky worker cancelled when a world goes away;
+Stop writes back only the Play copy's pool / palette ranges (GpuWritesOfCopy) into the kept buffers; Stop timed in the log. Open: the
+Play copy takes ~1 s to make at 128 m. Next: part 2 (brick mips, LOD by distance), Chunk Meshes streaming.
 
 The voxel draw (box list + DDA, depth only) in every pass that draws geometry itself: sun shadow cascades (cascade caching invalidated
 by edits inside a cascade's bounds), the local-light shadow atlas, the irradiance volume and reflection probe captures, extra views

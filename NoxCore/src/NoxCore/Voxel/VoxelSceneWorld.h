@@ -174,6 +174,11 @@ namespace Nox::Voxel
             uint64_t First = 0, Count = 0; // records (Chunks) or words
         };
         std::vector<TableRange> TableChangesSince(const TableCopy& copy) const;
+        // Back to this world from a copy of it (CloneForEditing: a Play session) whose edits went into the same GPU pool and palettes
+        // (VX6: Stop): the pool and palette ranges the copy wrote since it was made -- write them again from this world's data instead
+        // of uploading everything. False when that cannot be known: `copy` is not a copy of this world, it repacked, its log no longer
+        // reaches back, or this world changed since.
+        bool GpuWritesOfCopy(const VoxelSceneWorld& copy, std::vector<GpuWrite>& pool, std::vector<GpuWrite>& palettes) const;
         TableCopy TablesState() const { return { true, m_SlotSequence, m_GridSequence, m_SurfaceSequence }; }
         // Whether a chunk lies in the region's columns (where edits and replaced chunks may go).
         bool InRegion(const glm::ivec3& chunk) const;
@@ -284,6 +289,15 @@ namespace Nox::Voxel
         ankerl::unordered_dense::map<uint64_t, std::vector<int32_t>> m_Columns;
         std::vector<ColumnJob> m_ColumnJobs;
         std::unique_ptr<VoxelWorkers> m_Workers; // (made on the first Stream)
+        // Set when the world goes away: queued column jobs and the sky light worker stop early (Stop of a Play session waited for
+        // dozens of columns to be generated for nothing).
+        // Every world's own number (a pointer could be reused by a later world); a copy (CloneForEditing): the number of the world it
+        // was made from and that world's sequences then.
+        static inline std::atomic<uint64_t> s_NextId{ 1 };
+        uint64_t m_Id = s_NextId++;
+        uint64_t m_CopiedFrom = 0;
+        uint64_t m_BaseWriteSequence = 0, m_BaseSlotSequence = 0, m_BaseGeneration = 0;
+        std::shared_ptr<std::atomic<bool>> m_Cancel = std::make_shared<std::atomic<bool>>(false);
         ankerl::unordered_dense::map<uint64_t, std::vector<uint8_t>> m_Retained;
         ankerl::unordered_dense::set<uint64_t> m_KeepChunks; // chunks of the first build that a stamp changed: kept when unloaded
         uint64_t m_ColumnsLoaded = 0, m_ColumnsUnloaded = 0;

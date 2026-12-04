@@ -17,6 +17,7 @@
 #include "VoxelWorld.h"
 
 #include <array>
+#include <atomic>
 #include <optional>
 #include <vector>
 
@@ -129,7 +130,8 @@ namespace Nox::Voxel
         // BrickKindWords words per slot, 2 bits a brick (BrickKindAir / Partial / Solid). Reads Chunks, GridMin, GridSize.
         inline constexpr uint32_t BrickKindWords = BricksPerChunk / 16u;
         inline constexpr uint32_t BrickKindAir = 0u, BrickKindPartial = 1u, BrickKindSolid = 2u;
-        void ComputeSkyLight(PackedWorld& world, const std::vector<uint32_t>& brickKinds);
+        // `cancel` set: it stops early (the result is then incomplete -- a world going away).
+        void ComputeSkyLight(PackedWorld& world, const std::vector<uint32_t>& brickKinds, const std::atomic<bool>* cancel = nullptr);
         // A slot's brick kinds from its brick table entries (BrickKindWords words).
         void BrickKinds(const uint32_t* entries, uint32_t* kinds);
         uint8_t SkyLightAt(const PackedWorld& world, uint32_t slot, uint32_t brick);

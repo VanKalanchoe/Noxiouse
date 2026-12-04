@@ -29,6 +29,7 @@ namespace Nox::Voxel
 
     VoxelSceneWorld::~VoxelSceneWorld()
     {
+        m_Cancel->store(true, std::memory_order_relaxed);
         if (m_Thread.joinable())
             m_Thread.join();
         FinishStreaming(); // (column jobs read the generator)
@@ -176,6 +177,10 @@ namespace Nox::Voxel
           m_ColumnsUnloaded(source.m_ColumnsUnloaded)
     {
         ReserveStorage(); // (a copied vector holds only its size)
+        m_CopiedFrom = source.m_Id;
+        m_BaseWriteSequence = source.m_WriteSequence;
+        m_BaseSlotSequence = source.m_SlotSequence;
+        m_BaseGeneration = source.m_Generation;
         // (Columns the source was still generating are not the copy's: it starts them again.)
         m_Ready.store(true, std::memory_order_release);
     }
@@ -331,6 +336,27 @@ namespace Nox::Voxel
             }
         }
         return ranges;
+    }
+
+    bool VoxelSceneWorld::GpuWritesOfCopy(const VoxelSceneWorld& copy, std::vector<GpuWrite>& pool, std::vector<GpuWrite>& palettes) const
+    {
+        pool.clear();
+        palettes.clear();
+        if (copy.m_CopiedFrom != m_Id || copy.m_Generation != m_Generation || copy.m_BaseGeneration != m_Generation ||
+            m_WriteSequence != copy.m_BaseWriteSequence || m_SlotSequence != copy.m_BaseSlotSequence ||
+            copy.m_OldestWriteSequence > copy.m_BaseWriteSequence + 1)
+            return false;
+        // (Every write the copy made after it was made -- its log is complete from there; the tail it appended past this world's
+        // words too, clipped away: nothing of this world refers to it.)
+        auto collect = [](const std::vector<GpuWrite>& writes, uint64_t base, size_t size, std::vector<GpuWrite>& out)
+        {
+            for (const GpuWrite& write : writes)
+                if (write.Sequence > base && write.Offset < size)
+                    out.push_back({ write.Offset, static_cast<uint32_t>(std::min<size_t>(write.Count, size - write.Offset)), write.Sequence });
+        };
+        collect(copy.m_PoolWrites, copy.m_BaseWriteSequence, m_Packed.Pool.size(), pool);
+        collect(copy.m_PaletteWrites, copy.m_BaseWriteSequence, m_Packed.Palettes.size(), palettes);
+        return true;
     }
 
     void VoxelSceneWorld::ReserveStorage()
@@ -1102,9 +1128,12 @@ namespace Nox::Voxel
                 const VoxelWorldSettings settings = m_World->Settings();
                 if (!m_Workers)
                     m_Workers = std::make_unique<VoxelWorkers>(std::max(1u, std::min(VoxelBuildThreads() - 1u, 8u)));
-                auto task = std::make_shared<std::packaged_task<std::vector<StreamedChunk>()>>([generator, column, secret, minY, maxY, settings]()
+                auto task = std::make_shared<std::packaged_task<std::vector<StreamedChunk>()>>([generator, column, secret, minY, maxY, settings,
+                                                                                               cancel = m_Cancel]()
                 {
                     std::vector<StreamedChunk> chunks;
+                    if (cancel->load(std::memory_order_relaxed))
+                        return chunks; // (the world is going away)
                     const ColumnHeights heights = generator->Column(column.x, column.y);
                     const int32_t low = std::max(FloorDiv(heights.MinSurface, ChunkSize) - 1, minY);
                     const int32_t high = std::min(FloorDiv(heights.MaxSurface, ChunkSize), maxY);
@@ -1195,9 +1224,9 @@ namespace Nox::Voxel
             input.GridMin = m_Packed.GridMin;
             input.GridSize = m_Packed.GridSize;
             input.Grid = m_Packed.Grid;
-            m_SkyJob = std::async(std::launch::async, [input = std::move(input), kinds = m_BrickKinds, generation = m_Generation]() mutable
+            m_SkyJob = std::async(std::launch::async, [input = std::move(input), kinds = m_BrickKinds, generation = m_Generation, cancel = m_Cancel]() mutable
             {
-                Gpu::ComputeSkyLight(input, kinds);
+                Gpu::ComputeSkyLight(input, kinds, cancel.get());
                 return SkyJobResult{ generation, std::move(input.SkyLight) };
             });
         }
