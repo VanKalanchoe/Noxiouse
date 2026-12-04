@@ -1987,6 +1987,10 @@ namespace Nox
             uint32_t PoolUploaded = 0, PaletteUploaded = 0; // words on the GPU
             uint32_t ResidentChunks = 0;
             uint32_t ResidentSurface = 0;
+            // The cull lists' length (render graph buffers, one per list and view): a capacity that changes rarely -- the graph's pool
+            // reuses a buffer only of exactly the same size, and an endless world's surface count changes every frame (VX6: new buffers
+            // every frame halved the frame rate and filled the pool). Grows with a quarter of headroom, shrinks below half.
+            uint32_t ListEntries = 0;
             uint64_t Bytes = 0;
             uint64_t UploadedBytes = 0; // the last frame's
             // The surface bricks' bounds in world voxels (the automatic irradiance volume covers them; set with the world).

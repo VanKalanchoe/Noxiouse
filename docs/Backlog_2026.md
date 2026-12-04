@@ -473,7 +473,9 @@ Built items many of which the user has not tested yet (marked "untested"); the p
   8.5 s -- fixed the same day (exact camera as the source; only changed table ranges uploaded per copy; surface list in per-slot
   ranges; buffers reserved to capacity; sky light from brick kinds; small first build; Renderer Settings shows streaming stats).
   NoxToolsTest "voxel streaming" replays the renderer's copies from the log. Not yet re-run by the user. Open: near-collision
-  snapshot on the main thread (2-3 ms per chunk crossed).
+  snapshot on the main thread (2-3 ms per chunk crossed). User test 2: half the frame rate while moving ("Transient over
+  budget") and a ~4 s Stop -- fixed the same day (stable cull list sizes; cancelled column jobs; Stop writes back only the Play
+  copy's ranges; Stop timed in the log). NoxToolsTest "voxel Play copy written back at Stop". Open: ~1 s to make the Play copy.
 
 - 2026-11-26 (user-tested 2026-11-27): **VX0 MagicaVoxel `.vox` models** (`Voxel_Plan_2026-11.md` §4): the Content Browser imports
   `.vox` with the **Import Voxel Model** window (Voxel Size, Pivot, Merge Faces, Combine Models) into static meshes with exact palette

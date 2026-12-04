@@ -14,6 +14,7 @@
 #include "Panels/MaterialEdits.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -2297,22 +2298,34 @@ namespace Nox
     void EditorLayer::OnSceneStop()
     {
         const bool started = !(m_SceneState == SceneState::Play && m_PlayWaitingForServer);
+        // (Each part timed: a slow Stop says in the Output Log where its time went.)
+        using StopClock = std::chrono::steady_clock;
+        const StopClock::time_point stopStart = StopClock::now();
+        auto since = [](StopClock::time_point from) { return std::chrono::duration<double, std::milli>(StopClock::now() - from).count(); };
         EndMultiplayerPlay();
+        const double multiplayerMs = since(stopStart);
         m_PlayWaitingForServer = false;
+        const StopClock::time_point runtimeStart = StopClock::now();
         if (m_SceneState == SceneState::Play && started)
             m_ActiveScene->OnRuntimeStop();
         else if (m_SceneState == SceneState::Simulate)
             m_ActiveScene->OnSimulationStop();
+        const double runtimeMs = since(runtimeStart);
 
         m_SceneState = SceneState::Edit;
         if (Input::IsRelativeMouseMode())
             Input::SetRelativeMouseMode(false);
         Input::ClearInjected();
         m_HoveredEntity = Entity();
-        m_ActiveScene = m_EditorScene;
+        const StopClock::time_point releaseStart = StopClock::now();
+        m_ActiveScene = m_EditorScene; // (the Play scene is destroyed here unless something still holds it)
+        const double releaseMs = since(releaseStart);
         SetSceneContext(m_ActiveScene);
         m_UnloadUnusedAssetsRequested = true;
         RefreshToolBar();
+        if (since(stopStart) > 100.0)
+            NOX_CORE_INFO("Stop took {:.0f} ms: multiplayer {:.0f} ms, the scripts' and physics' stop {:.0f} ms, the Play scene released {:.0f} ms, the editor's "
+                          "scene set up {:.0f} ms", since(stopStart), multiplayerMs, runtimeMs, releaseMs, since(releaseStart) - releaseMs);
     }
 
     void EditorLayer::OnScenePause()

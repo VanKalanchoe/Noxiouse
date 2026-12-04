@@ -13,6 +13,7 @@
 #include <SDL3/SDL_time.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <format>
 #include <fstream>
@@ -316,11 +317,54 @@ namespace Nox
             m_voxels.WriteSequence = world.WriteSequence();
         };
 
+        // Back from a Play copy to the world it was made from (Stop, VX6): the buffers stay. The copy's pool and palette writes are written
+        // again from this world's words and the tables whole into the drawn copy (the others are taken whole when next used). The GPU
+        // waits idle first: the pool is shared, and the last Play frame may still read the ranges written back. (Before, everything was
+        // uploaded again -- about 250 MB for a 128 m endless world.)
+        if (m_voxels.World && submission.World != m_voxels.World && submission.World->GpuSource() == m_voxels.World->GpuSource() &&
+            submission.World->Generation() == m_voxels.Generation && m_voxels.ResidentChunks >= m_voxels.World->Packed().Chunks.size())
+        {
+            std::vector<Voxel::VoxelSceneWorld::GpuWrite> poolBack, paletteBack;
+            if (submission.World->GpuWritesOfCopy(*m_voxels.World, poolBack, paletteBack))
+            {
+                const auto start = std::chrono::steady_clock::now();
+                m_device.waitIdle();
+                m_voxels.World = submission.World; // (the copy goes away here)
+                m_voxels.EditRevision = submission.World->EditRevision();
+                uint64_t words = 0;
+                for (const Voxel::VoxelSceneWorld::GpuWrite& write : poolBack)
+                {
+                    upload(m_voxels.Pool, packed.Pool.data() + write.Offset, sizeof(uint32_t) * uint64_t(write.Count), sizeof(uint32_t) * uint64_t(write.Offset));
+                    words += write.Count;
+                }
+                for (const Voxel::VoxelSceneWorld::GpuWrite& write : paletteBack)
+                {
+                    upload(m_voxels.Palettes, packed.Palettes.data() + write.Offset, sizeof(uint32_t) * uint64_t(write.Count), sizeof(uint32_t) * uint64_t(write.Offset));
+                    words += write.Count;
+                }
+                m_voxels.PoolUploaded = static_cast<uint32_t>(packed.Pool.size());
+                m_voxels.PaletteUploaded = static_cast<uint32_t>(packed.Palettes.size());
+                m_voxels.WriteSequence = submission.World->WriteSequence();
+                m_voxels.Pending = -1;
+                for (uint32_t copy = 0; copy < 3; ++copy)
+                    m_voxels.CopyValid[copy] = false;
+                uploadTables(m_voxels.Table);
+                m_voxels.ResidentChunks = chunkCount;
+                NOX_CORE_INFO("Voxel World: back to the editor's world -- {} ranges ({:.1f} MB) of the Play session's written back, the tables {:.1f} MB, in {:.0f} ms",
+                              poolBack.size() + paletteBack.size(), words * 4.0 / (1024.0 * 1024.0),
+                              (sizeof(Gpu::ChunkRecord) * packed.Chunks.size() + 4.0 * (packed.BrickTable.size() + packed.SkyLight.size() + packed.Grid.size() +
+                                                                                       packed.SurfaceList.size())) / (1024.0 * 1024.0),
+                              std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count());
+            }
+        }
+
         // A new world, or the world repacked: buffers of its capacity (room for edits), the materials and the chunk grid at once, the
         // chunks below a few a frame -- or, for a world already edited or repacked (its slots no longer a prefix of every buffer, or a
         // world on screen), everything now.
         if (m_voxels.World != submission.World || m_voxels.Generation != submission.World->Generation())
         {
+            const auto wholeStart = std::chrono::steady_clock::now();
+            const bool wasShown = m_voxels.World != nullptr;
             releaseVoxelWorld();
             m_voxels.World = submission.World;
             m_voxels.Generation = submission.World->Generation();
@@ -337,6 +381,9 @@ namespace Nox
                 uploadTables(0);
                 uploadAppended();
                 m_voxels.ResidentChunks = chunkCount;
+                if (wasShown)
+                    NOX_CORE_INFO("Voxel World: another world shown -- everything uploaded ({:.1f} MB) in {:.0f} ms", m_voxels.UploadedBytes / (1024.0 * 1024.0),
+                                  std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - wholeStart).count());
                 return; // (drawn from the next frame on, when the copies are done)
             }
             ensureTables(0);
@@ -490,6 +537,12 @@ namespace Nox
         m_voxelHeader = header;
         uniformData.voxelWorldReference = bufferReadRef(m_voxelHeaderBuffers[currentImage]);
         m_voxels.ResidentSurface = header.surfaceCount;
+        if (header.surfaceCount > m_voxels.ListEntries || header.surfaceCount < m_voxels.ListEntries / 2)
+        {
+            // (a quarter more, rounded up to 64 K entries: a few sizes over a session, not one a frame)
+            const uint64_t wanted = uint64_t(header.surfaceCount) + header.surfaceCount / 4 + 1;
+            m_voxels.ListEntries = static_cast<uint32_t>((wanted + 65535) / 65536 * 65536);
+        }
         // (Chunk Meshes: the scene draws the world as meshes -- VoxelChunkMeshes.h -- no voxel pass; the buffers stay for a switch back)
         m_voxelsDrawn = header.surfaceCount > 0 && m_voxelDrawMode != VoxelVisibility::ChunkMeshes;
         advanceVoxelBenchmark();
@@ -730,9 +783,9 @@ namespace Nox
         for (uint32_t view = 0; view < count; ++view)
         {
             lists[view].Counts = m_renderGraph.CreateBuffer(names.Counts, { sizeof(shaderio::VoxelCullCounts), NRI_BUFFER_USAGE_INDIRECT });
-            lists[view].Early = m_renderGraph.CreateBuffer(names.Early, { sizeof(uint32_t) * surface, NRI_BUFFER_USAGE_STORAGE });
-            lists[view].Near = m_renderGraph.CreateBuffer(names.Near, { sizeof(uint32_t) * surface, NRI_BUFFER_USAGE_STORAGE });
-            lists[view].Late = m_renderGraph.CreateBuffer(names.Late, { sizeof(uint32_t) * surface, NRI_BUFFER_USAGE_STORAGE });
+            lists[view].Early = m_renderGraph.CreateBuffer(names.Early, { sizeof(uint32_t) * uint64_t(m_voxels.ListEntries), NRI_BUFFER_USAGE_STORAGE });
+            lists[view].Near = m_renderGraph.CreateBuffer(names.Near, { sizeof(uint32_t) * uint64_t(m_voxels.ListEntries), NRI_BUFFER_USAGE_STORAGE });
+            lists[view].Late = m_renderGraph.CreateBuffer(names.Late, { sizeof(uint32_t) * uint64_t(m_voxels.ListEntries), NRI_BUFFER_USAGE_STORAGE });
         }
         m_renderGraph.AddPass(names.Clear, RGPassFlags::None,
             [&](RGBuilder& builder)
@@ -881,10 +934,10 @@ namespace Nox
 
         const uint32_t surface = m_voxels.ResidentSurface;
         resources.VoxelCounts = m_renderGraph.CreateBuffer("Voxel Cull Counts", { sizeof(shaderio::VoxelCullCounts), NRI_BUFFER_USAGE_INDIRECT });
-        resources.VoxelEarly = m_renderGraph.CreateBuffer("Voxel Early Bricks", { sizeof(uint32_t) * surface, NRI_BUFFER_USAGE_STORAGE });
-        resources.VoxelLate = m_renderGraph.CreateBuffer("Voxel Late Candidates", { sizeof(uint32_t) * surface, NRI_BUFFER_USAGE_STORAGE });
-        resources.VoxelLateVisible = m_renderGraph.CreateBuffer("Voxel Late Bricks", { sizeof(uint32_t) * surface, NRI_BUFFER_USAGE_STORAGE });
-        resources.VoxelNear = m_renderGraph.CreateBuffer("Voxel Near Bricks", { sizeof(uint32_t) * surface, NRI_BUFFER_USAGE_STORAGE });
+        resources.VoxelEarly = m_renderGraph.CreateBuffer("Voxel Early Bricks", { sizeof(uint32_t) * uint64_t(m_voxels.ListEntries), NRI_BUFFER_USAGE_STORAGE });
+        resources.VoxelLate = m_renderGraph.CreateBuffer("Voxel Late Candidates", { sizeof(uint32_t) * uint64_t(m_voxels.ListEntries), NRI_BUFFER_USAGE_STORAGE });
+        resources.VoxelLateVisible = m_renderGraph.CreateBuffer("Voxel Late Bricks", { sizeof(uint32_t) * uint64_t(m_voxels.ListEntries), NRI_BUFFER_USAGE_STORAGE });
+        resources.VoxelNear = m_renderGraph.CreateBuffer("Voxel Near Bricks", { sizeof(uint32_t) * uint64_t(m_voxels.ListEntries), NRI_BUFFER_USAGE_STORAGE });
 
         m_renderGraph.AddPass("Voxel Cull Clear", RGPassFlags::None,
             [&](RGBuilder& builder)

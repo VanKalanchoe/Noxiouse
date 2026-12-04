@@ -390,8 +390,8 @@ namespace Nox
         if (voxels)
         {
             voxelCounts = m_renderGraph.CreateBuffer("Sun Shadow Voxel Counts", { sizeof(shaderio::VoxelCullCounts), NRI_BUFFER_USAGE_INDIRECT });
-            voxelBricks = m_renderGraph.CreateBuffer("Sun Shadow Voxel Bricks", { sizeof(uint32_t) * surface, NRI_BUFFER_USAGE_STORAGE });
-            const RGBuffer unused = m_renderGraph.CreateBuffer("Sun Shadow Voxel Unused", { sizeof(uint32_t) * surface, NRI_BUFFER_USAGE_STORAGE });
+            voxelBricks = m_renderGraph.CreateBuffer("Sun Shadow Voxel Bricks", { sizeof(uint32_t) * uint64_t(m_voxels.ListEntries), NRI_BUFFER_USAGE_STORAGE });
+            const RGBuffer unused = m_renderGraph.CreateBuffer("Sun Shadow Voxel Unused", { sizeof(uint32_t) * uint64_t(m_voxels.ListEntries), NRI_BUFFER_USAGE_STORAGE });
             m_renderGraph.AddPass("Sun Shadow Voxel Clear", RGPassFlags::None,
                 [&](RGBuilder& builder) { builder.Write(voxelCounts, RGBufferAccess::CopyDestination); },
                 [voxelCounts](RGPassContext& context)

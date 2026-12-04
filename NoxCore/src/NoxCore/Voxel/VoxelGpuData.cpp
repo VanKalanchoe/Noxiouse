@@ -286,7 +286,7 @@ namespace Nox::Voxel::Gpu
     {
         // kindOf(slot, brick): 0 air, 1 partial, 2 solid.
         template<typename KindOf>
-        void ComputeSkyLightFrom(PackedWorld& world, const KindOf& kindOf);
+        void ComputeSkyLightFrom(PackedWorld& world, const KindOf& kindOf, const std::atomic<bool>* cancel = nullptr);
     }
 
     void ComputeSkyLight(PackedWorld& world)
@@ -298,20 +298,21 @@ namespace Nox::Voxel::Gpu
         });
     }
 
-    void ComputeSkyLight(PackedWorld& world, const std::vector<uint32_t>& brickKinds)
+    void ComputeSkyLight(PackedWorld& world, const std::vector<uint32_t>& brickKinds, const std::atomic<bool>* cancel)
     {
         ComputeSkyLightFrom(world, [&brickKinds](uint32_t slot, uint32_t brick) -> uint8_t
         {
             const size_t word = size_t(slot) * BrickKindWords + brick / 16u;
             return word < brickKinds.size() ? static_cast<uint8_t>((brickKinds[word] >> ((brick % 16u) * 2u)) & 3u) : 0;
-        });
+        }, cancel);
     }
 
     namespace
     {
     template<typename KindOf>
-    void ComputeSkyLightFrom(PackedWorld& world, const KindOf& kindOf)
+    void ComputeSkyLightFrom(PackedWorld& world, const KindOf& kindOf, const std::atomic<bool>* cancel)
     {
+        auto cancelled = [cancel]() { return cancel && cancel->load(std::memory_order_relaxed); };
         world.SkyLight.assign(world.Chunks.size() * SkyLightWordsPerChunk, 0u);
         if (world.Grid.empty())
             return;
@@ -350,6 +351,8 @@ namespace Nox::Voxel::Gpu
         constexpr glm::ivec3 kSteps[6] = { { 1, 0, 0 }, { -1, 0, 0 }, { 0, 1, 0 }, { 0, -1, 0 }, { 0, 0, 1 }, { 0, 0, -1 } };
         for (size_t head = 0; head < queue.size(); ++head)
         {
+            if ((head & 65535u) == 0 && cancelled())
+                return;
             const size_t i = queue[head];
             const uint8_t light = level[i];
             if (light <= 1)

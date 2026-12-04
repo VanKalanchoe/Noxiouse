@@ -113,6 +113,7 @@ file-reference
 
 ## What's New (November 2026)
 
+- **Endless voxel worlds: full frame rate while moving, quick Stop (Voxel plan VX6, part 1b fix 2, 2026-12-04):** the voxel cull lists keep their size (no new GPU buffers every frame); Stop writes back only what the Play session changed. See Assets & Streaming section 5.
 - **Endless voxel worlds stream continuously (Voxel plan VX6, part 1b fix, 2026-12-04):** new land appears at the edge every frame instead of a 128 m block at once; only changed chunks go to the GPU; the first build is under a second. See Assets & Streaming section 5.
 - **Endless voxel worlds (Voxel plan VX6, part 1b, 2026-12-04):** tick Endless on the Voxel World card: the world is generated around the camera and the players as they move and unloaded behind them, edits kept; solid within Collision Distance of them. See Assets & Streaming section 5.
 - **Voxel edits reuse GPU space (Voxel plan VX6, part 1a, 2026-12-04):** the space an edit frees is reused a few frames later, so long digging sessions no longer end in a full repack (a one-frame blink); the groundwork for an endless streamed world (generated around the camera on worker threads; scenes use it next). See Assets & Streaming section 5.
