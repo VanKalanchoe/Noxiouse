@@ -1428,6 +1428,8 @@ bool voxel_forward(VoxelBrickVertex input, PushConstantVoxelBricks pushConstant,
     depth = 0.0;
     const UniformBufferObject ubo = loadUbo(pushConstant.matrixReference);
     const GpuVoxelWorld world = voxel_world(ubo);
+    if (pushConstant.lodFade != 0u && !voxel_entry_fade_keep(world, input.entry, input.pos.xy))
+        return false; // (VX6: the chunk's other level draws this pixel)
     VoxelSurfaceHit hit;
     if (!voxel_hit_from_eye(world, input.entry, ubo.cameraWorldPos.xyz, input.renderPos, hit))
         return false;

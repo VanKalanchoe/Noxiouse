@@ -50,13 +50,69 @@ uint voxel_lod_brick_index(uint lod, int3 coords)
     return (lod == 0u ? 0u : (lod == 1u ? 512u : 576u)) + uint(coords.x) + uint(coords.y) * n + uint(coords.z) * n * n;
 }
 
-// The level chunk `chunk` (chunk coordinates) is drawn with this frame: the distance from the camera's point to its box.
-uint voxel_chunk_lod(GpuVoxelWorld world, int3 chunk)
+float voxel_chunk_lod_distance(GpuVoxelWorld world, int3 chunk)
 {
     const float3 boxMin = float3(chunk * 64 - world.originVoxel);
     const float3 boxMax = boxMin + 64.0;
-    const float distance = length(max(max(boxMin - world.lodEye, world.lodEye - boxMax), float3(0.0)));
+    return length(max(max(boxMin - world.lodEye, world.lodEye - boxMax), float3(0.0)));
+}
+
+// The level chunk `chunk` (chunk coordinates) is drawn with in a view that takes one level: the distance from the camera's point to its
+// box against the two LOD distances (Gpu::ChunkLod).
+uint voxel_chunk_lod(GpuVoxelWorld world, int3 chunk)
+{
+    const float distance = voxel_chunk_lod_distance(world, chunk);
     return distance >= world.lod2Distance ? 2u : (distance >= world.lod1Distance ? 1u : 0u);
+}
+
+// The camera's views: `level` and how far the chunk has faded towards level + 1 (0..1). Each fade spans half the LOD distance, centred on
+// it (Gpu::ChunkLodFade) -- so where `fade` passes 0.5 is where voxel_chunk_lod switches.
+void voxel_chunk_lod_fade(GpuVoxelWorld world, int3 chunk, out uint level, out float fade)
+{
+    const float distance = voxel_chunk_lod_distance(world, chunk);
+    const float fade1 = saturate((distance - world.lod1Distance * 0.75) / (world.lod1Distance * 0.5));
+    const float fade2 = saturate((distance - world.lod2Distance * 0.75) / (world.lod2Distance * 0.5));
+    if (fade2 >= 1.0)
+    {
+        level = 2u;
+        fade = 0.0;
+    }
+    else if (fade2 > 0.0)
+    {
+        level = 1u;
+        fade = fade2;
+    }
+    else if (fade1 >= 1.0)
+    {
+        level = 1u;
+        fade = 0.0;
+    }
+    else
+    {
+        level = 0u;
+        fade = fade1;
+    }
+}
+
+// Does brick level `brickLevel` of chunk `chunk` draw this pixel? Its chunk's two levels split the pixels by a dither (interleaved gradient
+// noise, moved every frame): the finer level where the noise is at least the fade, the coarser one where it is below -- every pixel exactly
+// one of them. A chunk not fading: its one level everywhere.
+bool voxel_lod_fade_keep(GpuVoxelWorld world, int3 chunk, uint brickLevel, float2 pixel)
+{
+    uint level;
+    float fade;
+    voxel_chunk_lod_fade(world, chunk, level, fade);
+    if (fade <= 0.0)
+        return true;
+    const float2 p = floor(pixel) + 5.588238 * float(world.lodFrame & 63u);
+    const float noise = frac(52.9829189 * frac(dot(p, float2(0.06711056, 0.00583715))));
+    return brickLevel == level ? noise >= fade : noise < fade;
+}
+
+bool voxel_entry_fade_keep(GpuVoxelWorld world, uint surfaceEntry, float2 pixel)
+{
+    const int3 chunk = BufferRef<GpuVoxelChunk>(world.chunksReference)[surfaceEntry >> VOXEL_SURFACE_SHIFT].chunk;
+    return voxel_lod_fade_keep(world, chunk, voxel_brick_lod(surfaceEntry & ((1u << VOXEL_SURFACE_SHIFT) - 1u)), pixel);
 }
 
 // Surface list entries: slot << VOXEL_SURFACE_SHIFT | brick index.

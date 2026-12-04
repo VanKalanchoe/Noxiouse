@@ -481,7 +481,9 @@ table (stride 584) and in the pool (+30%); coarse surface bricks where a child i
 culling keeps each chunk's level by the camera's distance to its box (Renderer Settings > Voxel World > LOD Distance, default 64 m,
 LOD 2 at twice it; every view uses the camera, so shadows match); the walk takes a cell size; the visibility buffer carries the level
 and the resolve reads the coarse material; Show LOD tints the levels. At 128 m: 2.5x (64 m) to 8.4x (32 m) fewer brick boxes. Brick
-Boxes only (Compute Rays and Chunk Meshes full detail). Next: Chunk Meshes streaming, LOD for Chunk Meshes / Compute Rays, VX7.
+Boxes only (Compute Rays and Chunk Meshes full detail). User-tested 2026-12-05 ("works", ~4 fps more at 64 m than off); the hard
+line between levels then replaced by a dithered cross-fade in the camera's views (a band half a LOD distance wide; shadows and probes
+keep one level, switching at the band's middle) -- not yet re-run. Next: Chunk Meshes streaming, LOD for Chunk Meshes / Compute Rays, VX7.
 
 The voxel draw (box list + DDA, depth only) in every pass that draws geometry itself: sun shadow cascades (cascade caching invalidated
 by edits inside a cascade's bounds), the local-light shadow atlas, the irradiance volume and reflection probe captures, extra views

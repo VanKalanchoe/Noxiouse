@@ -91,9 +91,19 @@ void cullMain(uint3 id : SV_DispatchThreadID, uniform PushConstantVoxelCull push
     const uint entry = BufferRef<uint>(world.surfaceListReference)[id.x];
     if (entry == VOXEL_SURFACE_HOLE)
         return; // (a hole: a slot's unused room in the surface list, VX6 -- Gpu::SurfaceHole)
-    // The brick mips (VX6): only the bricks of the level the chunk is drawn with this frame (from the camera, in every view).
+    // The brick mips (VX6): only the bricks of the level the chunk is drawn with this frame (from the camera, in every view); the camera's
+    // views (lodFade) both levels of a chunk in a fade band (the pixels split between them: voxel_lod_fade_keep).
     const GpuVoxelChunk chunkRecord = BufferRef<GpuVoxelChunk>(world.chunksReference)[voxel_entry_slot(entry)];
-    if (voxel_brick_lod(voxel_entry_brick(entry)) != voxel_chunk_lod(world, chunkRecord.chunk))
+    const uint brickLevel = voxel_brick_lod(voxel_entry_brick(entry));
+    if (pushConstant.lodFade != 0u)
+    {
+        uint level;
+        float fade;
+        voxel_chunk_lod_fade(world, chunkRecord.chunk, level, fade);
+        if (brickLevel != level && !(fade > 0.0 && brickLevel == level + 1u))
+            return;
+    }
+    else if (brickLevel != voxel_chunk_lod(world, chunkRecord.chunk))
         return;
     const CullView view = BufferRef<CullView>(pushConstant.viewReference).Load(0);
     float3 boxMin, boxMax;
@@ -271,6 +281,8 @@ bool voxel_brick_pixel(VoxelBrickVertex input, PushConstantVoxelBricks pushConst
     const GpuVoxelWorld world = voxel_world(ubo);
     const float3 o = voxel_from_render(world, ubo.cameraWorldPos.xyz);
     const float3 d = (input.renderPos - ubo.cameraWorldPos.xyz) / world.voxelSize; // through this pixel (the box point it rasterized)
+    if (pushConstant.lodFade != 0u && !voxel_entry_fade_keep(world, input.entry, input.pos.xy))
+        return false; // (the chunk's other level draws this pixel)
     VoxelBrickRayHit hit;
     if (!voxel_brick_ray(world, input.entry, o, d, hit))
         return false;
@@ -459,6 +471,8 @@ bool voxel_brick_stable(VoxelBrickVertex input, PushConstantVoxelBricks pushCons
     depth = 0.0;
     const UniformBufferObject ubo = loadUbo(pushConstant.matrixReference);
     const GpuVoxelWorld world = voxel_world(ubo);
+    if (pushConstant.lodFade != 0u && !voxel_entry_fade_keep(world, input.entry, input.pos.xy))
+        return false;
     VoxelSurfaceHit hit;
     if (!voxel_hit_from_eye(world, input.entry, ubo.cameraWorldPos.xyz, input.renderPos, hit))
         return false;
@@ -551,6 +565,8 @@ float4 brickMaskFragMain(VoxelBrickVertex input, uniform PushConstantVoxelBricks
 {
     const UniformBufferObject ubo = loadUbo(pushConstant.matrixReference);
     const GpuVoxelWorld world = voxel_world(ubo);
+    if (pushConstant.lodFade != 0u && !voxel_entry_fade_keep(world, input.entry, input.pos.xy))
+        discard;
     VoxelSurfaceHit hit;
     if (!voxel_hit_from_eye(world, input.entry, ubo.cameraWorldPos.xyz, input.renderPos, hit))
         discard;

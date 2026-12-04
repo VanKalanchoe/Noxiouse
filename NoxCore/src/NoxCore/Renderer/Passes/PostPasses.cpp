@@ -366,7 +366,7 @@ namespace Nox
                 }
                 // The selected voxel world: every pixel a camera ray meets one of its voxels (near and visible bricks, one pipeline).
                 drawVoxelPointBricks(context, voxels, bufferReadRef(m_uniformBuffers[frameIndex]), glm::vec3(uniformData.cameraWorldPos), 0.0f, 0.0f,
-                                     m_voxelMaskPipeline, m_voxelMaskPipeline, VoxelDrawJitterFree | VoxelDrawNoDepth);
+                                     m_voxelMaskPipeline, m_voxelMaskPipeline, VoxelDrawJitterFree | VoxelDrawNoDepth | VoxelDrawLodFade);
             });
     }
 

@@ -66,6 +66,29 @@ namespace Nox::Voxel
             const float distance = glm::length(glm::max(glm::max(boxMin - eye, eye - boxMax), glm::vec3(0.0f)));
             return distance >= lod2Distance ? 2u : (distance >= lod1Distance ? 1u : 0u);
         }
+        // The camera's views (Voxel.slang voxel_chunk_lod_fade, the same arithmetic): the level and how far the chunk has faded towards
+        // the next one (0..1) -- each fade spans half the LOD distance, centred on it, so ChunkLod switches where the fade passes 0.5.
+        inline void ChunkLodFade(const glm::ivec3& chunk, const glm::ivec3& originVoxel, const glm::vec3& eye, float lod1Distance, float lod2Distance,
+                                 uint32_t& level, float& fade)
+        {
+            const glm::vec3 boxMin(chunk * 64 - originVoxel), boxMax = boxMin + 64.0f;
+            const float distance = glm::length(glm::max(glm::max(boxMin - eye, eye - boxMax), glm::vec3(0.0f)));
+            const float fade1 = glm::clamp((distance - lod1Distance * 0.75f) / (lod1Distance * 0.5f), 0.0f, 1.0f);
+            const float fade2 = glm::clamp((distance - lod2Distance * 0.75f) / (lod2Distance * 0.5f), 0.0f, 1.0f);
+            if (fade2 >= 1.0f)
+                level = 2u, fade = 0.0f;
+            else if (fade2 > 0.0f)
+                level = 1u, fade = fade2;
+            else if (fade1 >= 1.0f)
+                level = 1u, fade = 0.0f;
+            else
+                level = 0u, fade = fade1;
+        }
+        // Does a pixel with dither value `noise` (0..1) show brick level `brickLevel` of a chunk at (level, fade)? (voxel_lod_fade_keep)
+        constexpr bool LodFadeKeep(uint32_t level, float fade, uint32_t brickLevel, float noise)
+        {
+            return fade <= 0.0f ? brickLevel == level : (brickLevel == level ? noise >= fade : (brickLevel == level + 1u && noise < fade));
+        }
         // Surface list entries: slot << SurfaceShift | brick index (0 .. BrickTableStride - 1).
         inline constexpr uint32_t SurfaceShift = 10;
         constexpr uint32_t SurfaceEntry(uint32_t slot, uint32_t brick) { return slot << SurfaceShift | brick; }

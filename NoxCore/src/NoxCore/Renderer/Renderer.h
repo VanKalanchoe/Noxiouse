@@ -2050,6 +2050,7 @@ namespace Nox
             const nri::Buffer* Uniforms = nullptr; // a view's uniforms (the culling's near-plane reach; the scene tables)
             const nri::Buffer* CullView = nullptr; // the point's culling planes (shaderio::CullView)
             glm::vec3 Eye{ 0.0f };                 // render space
+            bool LodFade = false;                  // the camera's point: both brick mip levels in a fade band (VX6; PushConstantVoxelCull::lodFade)
         };
         struct VoxelPointLists
         {
@@ -2077,6 +2078,7 @@ namespace Nox
         {
             VoxelDrawJitterFree = 1u, // the view's projection without the camera jitter (PushConstantVoxelBricks::jitterFree)
             VoxelDrawNoDepth = 2u,    // no depth test or write (a pass without a depth target: the selection mask)
+            VoxelDrawLodFade = 4u,    // lists culled with LodFade: each pixel keeps one of a chunk's two levels (PushConstantVoxelBricks::lodFade)
         };
         void drawVoxelPointBricks(RGPassContext& context, const VoxelPointLists& lists, uint64_t matrixReference, const glm::vec3& eye, float shadowTexel,
                                   float slopeBias, const nri::Pipeline& nearPipeline, const nri::Pipeline& pipeline, uint32_t options = 0);

@@ -572,6 +572,7 @@ namespace Nox
         header.lod2Distance = m_voxelLodDistanceMeters > 0.0f ? 2.0f * lodVoxels : 3.0e38f;
         header.lodEye = glm::vec3(GetCameraWorldPosition() / voxelSize - origin);
         header.lodTint = m_voxelShowLod ? 1u : 0u;
+        header.lodFrame = static_cast<uint32_t>(m_sceneFrameCounter);
         memcpy(m_voxelHeaderMapped[currentImage], &header, sizeof(header));
         m_voxelHeader = header;
         uniformData.voxelWorldReference = bufferReadRef(m_voxelHeaderBuffers[currentImage]);
@@ -879,6 +880,7 @@ namespace Nox
                     push.eyeY = points[view].Eye.y;
                     push.eyeZ = points[view].Eye.z;
                     push.useEye = 1;
+                    push.lodFade = points[view].LodFade ? 1u : 0u;
                     cmd.pushData(&push, sizeof(push));
                     cmd.dispatch((surface + 63) / 64, 1, 1);
                 }
@@ -912,7 +914,7 @@ namespace Nox
         cull.flags = shaderio::CULL_INSTANCES;
         memcpy(m_voxelCameraCullViews[frameIndex].map(0, sizeof(cull)), &cull, sizeof(cull));
         m_voxelCameraCullViews[frameIndex].unmap();
-        const VoxelPointView camera{ &m_uniformBuffers[frameIndex], &m_voxelCameraCullViews[frameIndex], glm::vec3(uniformData.cameraWorldPos) };
+        const VoxelPointView camera{ &m_uniformBuffers[frameIndex], &m_voxelCameraCullViews[frameIndex], glm::vec3(uniformData.cameraWorldPos), true };
         static constexpr VoxelPointPassNames kCameraNames{ "Voxel Camera Point Clear", "Voxel Camera Point Culling", "Voxel Camera Point Counts",
                                                            "Voxel Camera Point Bricks", "Voxel Camera Point Near Bricks", "Voxel Camera Point Unused" };
         m_voxelCameraLists = addVoxelPointCulling(kCameraNames, std::span<const VoxelPointView>(&camera, 1))[0];
@@ -945,6 +947,7 @@ namespace Nox
         cmd.setDepthCompareOp(NRI_COMPARE_GREATER_OR_EQUAL);
         shaderio::PushConstantVoxelBricks push{};
         push.jitterFree = (options & VoxelDrawJitterFree) != 0 ? 1u : 0u;
+        push.lodFade = (options & VoxelDrawLodFade) != 0 ? 1u : 0u;
         push.matrixReference = matrixReference;
         push.countsReference = context.BufferReadRef(lists.Counts);
         push.shadow = 2; // faces towards the point (Voxel.slang brickMeshMain)
@@ -1013,6 +1016,7 @@ namespace Nox
                 push.nearReference = context.BufferWriteRef(res->VoxelNear);
                 push.nearMargin = NearMarginVoxels;
                 push.phase = 0;
+                push.lodFade = 1; // (the camera: the brick mips' levels cross-fade, VX6)
                 fillVoxelHiZ(m_renderGraph, context, res->CameraHiZ, push);
                 cmd.bindPipeline(NRI_PIPELINE_BIND_POINT_COMPUTE, m_voxelCullPipeline);
                 cmd.pushData(&push, sizeof(push));
@@ -1064,6 +1068,7 @@ namespace Nox
                 shaderio::PushConstantVoxelBricks push{};
                 push.matrixReference = bufferReadRef(m_uniformBuffers[frameIndex]);
                 push.countsReference = context.BufferReadRef(res->VoxelCounts);
+                push.lodFade = 1;
                 const NriBuffer counts = context.Buffer(res->VoxelCounts);
                 auto draw = [&](nri::Pipeline& pipeline, RGBuffer list, uint32_t which)
                 {
