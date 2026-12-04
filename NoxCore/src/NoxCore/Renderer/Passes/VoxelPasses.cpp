@@ -146,6 +146,7 @@ namespace Nox
     void Renderer::updateVoxelWorld(uint32_t currentImage)
     {
         m_voxelsDrawn = false;
+        m_voxelFrameSpheres.clear();
         m_voxelDrawMode = m_voxelVisibility == VoxelVisibility::ChunkMeshes && m_voxelSubmission.Streaming ? VoxelVisibility::BrickBoxes : m_voxelVisibility;
         uniformData.voxelWorldReference = 0;
         // The scene submits every frame it updates (its world, or none); a frame drawn without a scene update keeps the last one.
@@ -330,6 +331,9 @@ namespace Nox
                 const auto start = std::chrono::steady_clock::now();
                 m_device.waitIdle();
                 m_voxels.World = submission.World; // (the copy goes away here)
+                ++m_voxelContentEpoch;
+                m_voxels.PendingBoxes.clear();
+                m_voxels.PendingLost = false;
                 m_voxels.EditRevision = submission.World->EditRevision();
                 uint64_t words = 0;
                 for (const Voxel::VoxelSceneWorld::GpuWrite& write : poolBack)
@@ -366,6 +370,7 @@ namespace Nox
             const auto wholeStart = std::chrono::steady_clock::now();
             const bool wasShown = m_voxels.World != nullptr;
             releaseVoxelWorld();
+            ++m_voxelContentEpoch;
             m_voxels.World = submission.World;
             m_voxels.Generation = submission.World->Generation();
             m_voxels.EditRevision = submission.World->EditRevision();
@@ -419,6 +424,27 @@ namespace Nox
             {
                 m_voxels.Table = static_cast<uint32_t>(m_voxels.Pending);
                 m_voxels.Pending = -1;
+                // What it changed, from this frame on: the cascades, the irradiance volume and the reflection probes redraw there.
+                if (m_voxels.PendingLost)
+                    ++m_voxelContentEpoch;
+                else
+                {
+                    const double voxelSize = submission.VoxelSizeWorldUnits;
+                    const glm::dvec3 origin = GetRenderOrigin();
+                    std::vector<glm::vec4> spheres;
+                    spheres.reserve(m_voxels.PendingBoxes.size());
+                    for (const auto& [min, max] : m_voxels.PendingBoxes)
+                    {
+                        const glm::dvec3 lo = glm::dvec3(min) * voxelSize, hi = glm::dvec3(max) * voxelSize;
+                        spheres.emplace_back(glm::vec3((lo + hi) * 0.5 - origin), static_cast<float>(glm::length(hi - lo) * 0.5));
+                    }
+                    // (static changes come first in m_frameChangedBounds, deformed instances after them)
+                    m_frameChangedBounds.insert(m_frameChangedBounds.begin() + m_frameChangedBoundsStatic, spheres.begin(), spheres.end());
+                    m_frameChangedBoundsStatic += static_cast<uint32_t>(spheres.size());
+                    m_voxelFrameSpheres = std::move(spheres);
+                }
+                m_voxels.PendingBoxes.clear();
+                m_voxels.PendingLost = false;
             }
             // Edited (VX5): the appended pool and palette words, and the tables whole into a copy neither this frame nor the one in
             // flight reads; this frame still draws the current copy (it holds what it says: the old tables, the old counts).
@@ -431,6 +457,14 @@ namespace Nox
                         free = static_cast<int32_t>(copy);
                 if (free >= 0) // (none: the edit waits a frame)
                 {
+                    // The boxes the revisions since the last upload changed (all of the world when still filling or the log is behind).
+                    const uint64_t uploadedRevision = m_voxels.EditRevision;
+                    m_voxels.PendingLost = m_voxels.ResidentChunks < chunkCount || uploadedRevision < submission.World->OldestChangedRevision();
+                    m_voxels.PendingBoxes.clear();
+                    if (!m_voxels.PendingLost)
+                        for (const Voxel::VoxelSceneWorld::ChangedBox& box : submission.World->ChangedBoxes())
+                            if (box.Revision > uploadedRevision)
+                                m_voxels.PendingBoxes.emplace_back(box.Min, box.Max);
                     m_voxels.EditRevision = submission.World->EditRevision();
                     // (still filling chunk by chunk: everything now)
                     if (m_voxels.ResidentChunks < chunkCount)
@@ -764,9 +798,12 @@ namespace Nox
 
     uint64_t Renderer::voxelShadowRevision() const
     {
+        // (Another world, more of it uploaded while it first fills, a repack or anything else that may change it everywhere. Not edits
+        // and streaming, VX6: they redraw only where they changed -- their boxes are in m_frameChangedBounds the frame they are drawn.)
+        const bool filling = m_voxels.ResidentChunks < m_voxels.World->Packed().Chunks.size() && m_voxels.World->PrefixLayoutValid();
         return voxelShadowsActive()
-            ? (reinterpret_cast<uintptr_t>(m_voxels.World->GpuSource()) * 0x9E3779B97F4A7C15ull) ^ (static_cast<uint64_t>(m_voxels.ResidentChunks) << 1) ^
-                  (m_voxels.Generation * 0xC2B2AE3D27D4EB4Full) ^ (m_voxels.EditRevision * 0x165667B19E3779F9ull) ^ 1ull // (edits: shadows and probes again)
+            ? (reinterpret_cast<uintptr_t>(m_voxels.World->GpuSource()) * 0x9E3779B97F4A7C15ull) ^ ((filling ? uint64_t(m_voxels.ResidentChunks) : ~0ull) << 1) ^
+                  (m_voxels.Generation * 0xC2B2AE3D27D4EB4Full) ^ (m_voxelContentEpoch * 0x165667B19E3779F9ull) ^ 1ull
             : 0ull;
     }
 

@@ -464,10 +464,25 @@ namespace Nox
         const uint64_t voxelRevision = voxels ? voxelShadowRevision() : 0ull;
         const bool cullingReady = (meshes || voxels) && m_transparentLitPipeline && m_unlitPipeline;
         const ReflectionProbeSubmission* toCapture = nullptr;
+        // Voxel edits and streamed columns within a probe's box (VX6): that probe captured again (changes far away are not).
+        for (const ReflectionProbeSubmission& submission : m_probeSubmissions)
+            if (!m_voxelFrameSpheres.empty())
+            {
+                ReflectionProbeCapture& capture = m_probeCaptures[submission.Id];
+                const glm::vec3 center = ToRenderSpace(glm::dvec3(submission.World[3]));
+                const glm::vec3 scale(glm::length(glm::dvec3(submission.World[0])), glm::length(glm::dvec3(submission.World[1])), glm::length(glm::dvec3(submission.World[2])));
+                const float reach = glm::length(submission.Extents * scale) + submission.BlendDistance;
+                for (const glm::vec4& sphere : m_voxelFrameSpheres)
+                    if (glm::length(glm::vec3(sphere) - center) <= reach + sphere.w)
+                    {
+                        capture.VoxelsChanged = true;
+                        break;
+                    }
+            }
         for (const ReflectionProbeSubmission& submission : m_probeSubmissions)
         {
             const ReflectionProbeCapture& capture = m_probeCaptures[submission.Id];
-            if (!capture.Captured || capture.Resolution != submission.Resolution || capture.CapturedWorld != submission.World ||
+            if (!capture.Captured || capture.VoxelsChanged || capture.Resolution != submission.Resolution || capture.CapturedWorld != submission.World ||
                 capture.CapturedExtents != submission.Extents || capture.CapturedRevision != submission.Revision ||
                 capture.CapturedVoxelRevision != voxelRevision) // (another voxel world, more of it uploaded, or switched on / off)
             {
@@ -505,6 +520,7 @@ namespace Nox
             capture.CapturedExtents = toCapture->Extents;
             capture.CapturedRevision = toCapture->Revision;
             capture.CapturedVoxelRevision = voxelRevision;
+            capture.VoxelsChanged = false;
 
             // The six faces: 90-degree views along the axes from the probe (its entity's position).
             const glm::vec3 center = ToRenderSpace(glm::dvec3(toCapture->World[3]));

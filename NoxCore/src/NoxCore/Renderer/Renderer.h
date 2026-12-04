@@ -1991,6 +1991,10 @@ namespace Nox
             // reuses a buffer only of exactly the same size, and an endless world's surface count changes every frame (VX6: new buffers
             // every frame halved the frame rate and filled the pool). Grows with a quarter of headroom, shrinks below half.
             uint32_t ListEntries = 0;
+            // The world's changed boxes (VoxelSceneWorld::ChangedBoxes) the pending copy holds: views that keep what they drew redraw
+            // there from the frame it is drawn (PendingLost: the log no longer reached back -- everything counts as changed).
+            std::vector<std::pair<glm::ivec3, glm::ivec3>> PendingBoxes;
+            bool PendingLost = false;
             uint64_t Bytes = 0;
             uint64_t UploadedBytes = 0; // the last frame's
             // The surface bricks' bounds in world voxels (the automatic irradiance volume covers them; set with the world).
@@ -2001,6 +2005,11 @@ namespace Nox
         VoxelWorldSubmission m_voxelSubmission;
         VoxelGpuState m_voxels;
         VoxelVisibility m_voxelVisibility = VoxelVisibility::BrickBoxes;
+        // Counted when the drawn voxel world may differ anywhere (another world, a whole upload, Stop's write-back, a change log that no
+        // longer reached back): part of voxelShadowRevision. Edits and streaming are not -- they add their boxes to m_frameChangedBounds.
+        uint64_t m_voxelContentEpoch = 0;
+        // This frame's voxel changes as render-space spheres (also in m_frameChangedBounds): the reflection probes check them.
+        std::vector<glm::vec4> m_voxelFrameSpheres;
         VoxelVisibility m_voxelDrawMode = VoxelVisibility::BrickBoxes; // this frame's (Chunk Meshes chosen for a streamed world: Brick Boxes)
         VoxelChunkMeshStats m_voxelChunkMeshStats;
         float m_voxelUploadBudgetMB = 32.0f;
@@ -2264,6 +2273,7 @@ namespace Nox
             glm::vec3 CapturedExtents{ 0.0f };
             uint32_t CapturedRevision = ~0u;
             uint64_t CapturedVoxelRevision = 0; // voxelShadowRevision() it was captured with (another: captured again)
+            bool VoxelsChanged = false;         // a voxel edit or streamed column within its box since it was captured
             uint64_t LastSubmittedFrame = 0;
         };
         std::vector<ReflectionProbeSubmission> m_probeSubmissions;

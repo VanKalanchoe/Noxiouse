@@ -2404,13 +2404,43 @@ static void TestVoxelStreaming()
         copyWrong += std::memcmp(copy.Chunks.data(), gpu.Chunks.data(), sizeof(Gpu::ChunkRecord) * gpu.Chunks.size()) != 0;
         copyWrong += copy.BrickTable != gpu.BrickTable || copy.SkyLight != gpu.SkyLight || copy.Grid != gpu.Grid || copy.SurfaceList != gpu.SurfaceList;
     };
+    // Every chunk put in or taken out lies in a changed box of a revision after the last step's (what the renderer redraws there).
+    uint64_t uncovered = 0, changedChunks = 0, boxesSeen = 0;
+    std::set<uint64_t> chunksBefore;
+    world->World()->ForEachChunk([&](const glm::ivec3& c, const VoxelChunk&) { chunksBefore.insert(Nox::Voxel::ChunkKey(c)); });
+    auto checkBoxes = [&](uint64_t revisionBefore)
+    {
+        std::set<uint64_t> chunksNow;
+        world->World()->ForEachChunk([&](const glm::ivec3& c, const VoxelChunk&) { chunksNow.insert(Nox::Voxel::ChunkKey(c)); });
+        std::vector<glm::ivec3> diff;
+        for (uint64_t key : chunksNow)
+            if (!chunksBefore.contains(key))
+                diff.push_back(Nox::Voxel::ChunkFromKey(key));
+        for (uint64_t key : chunksBefore)
+            if (!chunksNow.contains(key))
+                diff.push_back(Nox::Voxel::ChunkFromKey(key));
+        for (const glm::ivec3& chunk : diff)
+        {
+            ++changedChunks;
+            const glm::ivec3 lo = chunk * ChunkSize, hi = lo + glm::ivec3(ChunkSize);
+            bool covered = false;
+            for (const auto& box : world->ChangedBoxes())
+                covered = covered || (box.Revision > revisionBefore && glm::all(glm::lessThanEqual(box.Min, lo)) && glm::all(glm::greaterThanEqual(box.Max, hi)));
+            uncovered += !covered;
+        }
+        for (const auto& box : world->ChangedBoxes())
+            boxesSeen += box.Revision > revisionBefore;
+        chunksBefore = std::move(chunksNow);
+    };
     auto step = [&](const glm::dvec3& source)
     {
         world->BeginFrame();
+        const uint64_t revisionBefore = world->EditRevision();
         const auto start = std::chrono::steady_clock::now();
         world->Stream({ source }, 2, 32);
         world->UpdateSkyLight();
         const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+        checkBoxes(revisionBefore);
         refreshCopy(copies[calls % 3]);
         totalMs += ms;
         worstMs = std::max(worstMs, ms);
@@ -2448,17 +2478,19 @@ static void TestVoxelStreaming()
         extra += x * x + z * z > 25;
     const bool dugAfter = world->World()->GetVoxel({ 5, surface, 5 }) == Air;
     const Nox::Voxel::VoxelSceneWorld::StreamStats end = world->GetStreamStats();
-    CHECK(dugBefore && dugAfter && wrong == 0 && badSurface == 0 && missingSurface == 0 && copyWrong == 0 && copyWords * 4 < wholeWords && checkedChunks > 0 && missing == 0 && extra == 0 && world->Generation() == generationBefore &&
+    CHECK(dugBefore && dugAfter && wrong == 0 && badSurface == 0 && missingSurface == 0 && copyWrong == 0 && copyWords * 4 < wholeWords && uncovered == 0 && changedChunks > 0 && checkedChunks > 0 && missing == 0 && extra == 0 && world->Generation() == generationBefore &&
           world->GridRevision() > gridBefore && away.ColumnsUnloaded > 0 && maxRetained > 0,
           "view distance 3: 30 chunks out and back, {} calls ({:.2f} ms a call, worst {:.1f}); {} columns loaded and {} unloaded on the way, "
           "at most {} chunks kept encoded while away, at most {} GPU slots (capacity {}); every loaded chunk through the packed data at 10 "
           "checkpoints ({} chunks, {} voxels wrong; surface list: {} bad entries, {} exposed bricks missing); at the origin again: {} columns missing within the view distance, {} beyond it, the "
           "hole dug before leaving there {}; repacks {} (none expected), the grid built again {} times; time: putting columns in {:.0f} ms, taking "
           "them out {:.0f} ms, the sky light {:.0f} ms in total; the renderer's three table copies written {} times from the change log: {} "
-          "differ from the packed tables, {:.1f}% of the words a whole upload would write",
+          "differ from the packed tables, {:.1f}% of the words a whole upload would write; changed boxes: {} chunks put in or taken out, "
+          "{} outside every box of their step ({} boxes)",
           calls, totalMs / std::max<size_t>(calls, 1), worstMs, end.ColumnsLoaded, end.ColumnsUnloaded, maxRetained, maxSlots,
           world->Packed().ChunkCapacity, checkedChunks, wrong, badSurface, missingSurface, missing, extra, dugAfter, world->Generation() - generationBefore,
-          world->GridRevision() - gridBefore, end.LoadMs, end.UnloadMs, end.SkyMs, copyWrites, copyWrong, 100.0 * double(copyWords) / double(std::max<uint64_t>(wholeWords, 1)));
+          world->GridRevision() - gridBefore, end.LoadMs, end.UnloadMs, end.SkyMs, copyWrites, copyWrong, 100.0 * double(copyWords) / double(std::max<uint64_t>(wholeWords, 1)),
+          changedChunks, uncovered, boxesSeen);
 }
 
 // Stop after a Play session in an endless world (VX6 part 1b): the Play copy streams and digs into the GPU pool and palettes it shares
@@ -2493,9 +2525,16 @@ static void TestVoxelStopWriteBack()
     std::shared_ptr<Nox::Voxel::VoxelSceneWorld> play = editor->CloneForEditing();
     uint64_t uploaded = play->WriteSequence();
     size_t poolEnd = play->Packed().Pool.size(), paletteEnd = play->Packed().Palettes.size();
+    const uint64_t playGeneration = play->Generation();
+    bool repacked = false;
     auto mirror = [&]()
     {
         const Gpu::PackedWorld& gpu = play->Packed();
+        if (play->Generation() != playGeneration || gpu.Pool.size() > pool.size() || gpu.Palettes.size() > palettes.size())
+        {
+            repacked = true; // (new buffers: the renderer would upload everything at Stop -- not this test's case)
+            return;
+        }
         std::copy(gpu.Pool.begin() + static_cast<std::ptrdiff_t>(poolEnd), gpu.Pool.end(), pool.begin() + static_cast<std::ptrdiff_t>(poolEnd));
         std::copy(gpu.Palettes.begin() + static_cast<std::ptrdiff_t>(paletteEnd), gpu.Palettes.end(), palettes.begin() + static_cast<std::ptrdiff_t>(paletteEnd));
         for (const auto& write : play->PoolWrites())
@@ -2515,14 +2554,26 @@ static void TestVoxelStopWriteBack()
             surface = y;
             break;
         }
-    for (int i = 0; i < 120; ++i)
+    // (Far enough that the copy's write log -- 65536 entries -- no longer reaches back to Play's start: the write-back must not need it.)
+    const uint64_t baseSequence = play->WriteSequence();
+    // (Each step waits for its columns: every column on the way is generated and written, as at a walking pace.)
+    for (int i = 0; i < 480; ++i)
     {
-        play->BeginFrame();
-        play->Stream({ glm::dvec3(5.0 + i * 12.0, surface, 5.0) }, 4, 32);
-        if (i % 20 == 0)
-            play->Apply(VoxelBrush::Sphere(glm::dvec3(5.0 + i * 12.0, surface, 5.0), 5.0, BrushOperation::Subtract));
-        mirror();
-        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        const glm::dvec3 at(5.0 + i * 32.0, surface, 5.0);
+        for (int frame = 0; frame < 2000; ++frame)
+        {
+            play->BeginFrame();
+            play->Stream({ at }, 8, 32);
+            mirror();
+            if (frame > 0 && play->GetStreamStats().InFlight == 0)
+                break;
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        if (i % 80 == 0)
+        {
+            play->Apply(VoxelBrush::Sphere(at, 5.0, BrushOperation::Subtract));
+            mirror();
+        }
     }
     auto differing = [&]()
     {
@@ -2534,6 +2585,7 @@ static void TestVoxelStopWriteBack()
         return wrong;
     };
     const uint64_t before = differing();
+    const bool logPruned = play->OldestWriteSequence() > baseSequence + 1;
 
     // Stop: the copy's writes back from the editor's words.
     std::vector<Nox::Voxel::VoxelSceneWorld::GpuWrite> poolBack, paletteBack;
@@ -2557,15 +2609,17 @@ static void TestVoxelStopWriteBack()
     // Destroyed with columns queued (far from anything loaded): the queued ones are skipped.
     play->Stream({ glm::dvec3(1.0e5, surface, 0.0) }, 4, 32);
     const size_t queued = play->GetStreamStats().InFlight;
+    const uint64_t playWrites = play->WriteSequence() - baseSequence;
     const auto start = std::chrono::steady_clock::now();
     play.reset();
     const double destroyMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
     editor->Stream({ glm::dvec3(1.0e5, 0.0, 0.0) }, 4, 32);
-    CHECK(known && before > 0 && after == 0 && notOriginal,
-          "a Play copy streamed 1440 voxels away and dug 6 times: {} GPU words differed from the editor's world; written back: {} ranges ({:.1f} "
-          "MB of {:.1f} MB), then {} differ; a world it is not a copy of refuses true ({}); the copy destroyed with {} columns queued in {:.0f} ms",
-          before, poolBack.size() + paletteBack.size(), words * 4.0 / (1024.0 * 1024.0), (base.Pool.size() + base.Palettes.size()) * 4.0 / (1024.0 * 1024.0),
-          after, notOriginal, queued, destroyMs);
+    CHECK(!repacked && known && before > 0 && after == 0 && notOriginal && logPruned,
+          "a Play copy streamed 15360 voxels away and dug 6 times ({} writes; its write log no longer reaches back to Play's start: {}): {} GPU "
+          "words differed from the editor's world; written back: {} ranges ({:.1f} MB of {:.1f} MB), then {} differ; a world it is not a copy "
+          "of refuses true ({}); the copy destroyed with {} columns queued in {:.0f} ms; repacked during Play {}",
+          playWrites, logPruned, before, poolBack.size() + paletteBack.size(), words * 4.0 / (1024.0 * 1024.0), (base.Pool.size() + base.Palettes.size()) * 4.0 / (1024.0 * 1024.0),
+          after, notOriginal, queued, destroyMs, repacked);
 }
 
 // An endless world's collision near the players (VX6 part 1b): built on a worker from a snapshot of the near chunks and a ring around

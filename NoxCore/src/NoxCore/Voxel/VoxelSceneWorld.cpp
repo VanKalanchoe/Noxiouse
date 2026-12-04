@@ -171,7 +171,8 @@ namespace Nox::Voxel
           m_RetiredPalettes(source.m_RetiredPalettes), m_RetiredSlots(source.m_RetiredSlots), m_Frame(source.m_Frame),
           m_PoolWrites(source.m_PoolWrites), m_PaletteWrites(source.m_PaletteWrites), m_WriteSequence(source.m_WriteSequence),
           m_OldestWriteSequence(source.m_OldestWriteSequence), m_GridRevision(source.m_GridRevision), m_SlotWrites(source.m_SlotWrites),
-          m_SkyWrites(source.m_SkyWrites), m_SurfaceWrites(source.m_SurfaceWrites), m_SlotSequence(source.m_SlotSequence), m_OldestSlotSequence(source.m_OldestSlotSequence),
+          m_SkyWrites(source.m_SkyWrites), m_SurfaceWrites(source.m_SurfaceWrites), m_ChangedBoxes(source.m_ChangedBoxes),
+          m_OldestChangedRevision(source.m_OldestChangedRevision), m_SlotSequence(source.m_SlotSequence), m_OldestSlotSequence(source.m_OldestSlotSequence),
           m_GridSequence(source.m_GridSequence), m_SurfaceSequence(source.m_SurfaceSequence), m_Columns(source.m_Columns),
           m_Retained(source.m_Retained), m_KeepChunks(source.m_KeepChunks), m_ColumnsLoaded(source.m_ColumnsLoaded),
           m_ColumnsUnloaded(source.m_ColumnsUnloaded)
@@ -343,20 +344,42 @@ namespace Nox::Voxel
         pool.clear();
         palettes.clear();
         if (copy.m_CopiedFrom != m_Id || copy.m_Generation != m_Generation || copy.m_BaseGeneration != m_Generation ||
-            m_WriteSequence != copy.m_BaseWriteSequence || m_SlotSequence != copy.m_BaseSlotSequence ||
-            copy.m_OldestWriteSequence > copy.m_BaseWriteSequence + 1)
+            m_WriteSequence != copy.m_BaseWriteSequence || m_SlotSequence != copy.m_BaseSlotSequence)
             return false;
-        // (Every write the copy made after it was made -- its log is complete from there; the tail it appended past this world's
-        // words too, clipped away: nothing of this world refers to it.)
-        auto collect = [](const std::vector<GpuWrite>& writes, uint64_t base, size_t size, std::vector<GpuWrite>& out)
+        // (The pages the copy wrote since it was made, runs of them merged; what it appended past this world's words is clipped away:
+        // nothing of this world refers to it.)
+        auto collect = [](const std::vector<uint64_t>& pages, size_t size, std::vector<GpuWrite>& out)
         {
-            for (const GpuWrite& write : writes)
-                if (write.Sequence > base && write.Offset < size)
-                    out.push_back({ write.Offset, static_cast<uint32_t>(std::min<size_t>(write.Count, size - write.Offset)), write.Sequence });
+            const size_t count = std::min(pages.size() * 64, (size + DirtyPageWords - 1) / DirtyPageWords);
+            for (size_t page = 0; page < count;)
+            {
+                if ((pages[page / 64] >> (page % 64) & 1u) == 0)
+                {
+                    ++page;
+                    continue;
+                }
+                size_t end = page + 1;
+                while (end < count && (pages[end / 64] >> (end % 64) & 1u) != 0)
+                    ++end;
+                const size_t first = page * DirtyPageWords, last = std::min(end * DirtyPageWords, size);
+                out.push_back({ static_cast<uint32_t>(first), static_cast<uint32_t>(last - first), 0 });
+                page = end;
+            }
         };
-        collect(copy.m_PoolWrites, copy.m_BaseWriteSequence, m_Packed.Pool.size(), pool);
-        collect(copy.m_PaletteWrites, copy.m_BaseWriteSequence, m_Packed.Palettes.size(), palettes);
+        collect(copy.m_PoolDirtyPages, m_Packed.Pool.size(), pool);
+        collect(copy.m_PaletteDirtyPages, m_Packed.Palettes.size(), palettes);
         return true;
+    }
+
+    void VoxelSceneWorld::MarkDirty(std::vector<uint64_t>& pages, uint32_t offset, uint32_t count)
+    {
+        if (count == 0)
+            return;
+        const uint32_t first = offset / DirtyPageWords, last = (offset + count - 1) / DirtyPageWords;
+        if (pages.size() * 64 <= last)
+            pages.resize(last / 64 + 1, 0ull);
+        for (uint32_t page = first; page <= last; ++page)
+            pages[page / 64] |= 1ull << (page % 64);
     }
 
     void VoxelSceneWorld::ReserveStorage()
@@ -372,6 +395,31 @@ namespace Nox::Voxel
         m_Packed.Pool.reserve(std::max<size_t>(m_Packed.PoolCapacity, m_Packed.Pool.size()));
         m_Packed.Palettes.reserve(std::max<size_t>(m_Packed.PaletteCapacity, m_Packed.Palettes.size()));
         m_BrickKinds.reserve(slots * Gpu::BrickKindWords);
+    }
+
+    void VoxelSceneWorld::NoteChanged(const glm::ivec3& min, const glm::ivec3& max)
+    {
+        m_ChangedBoxes.push_back({ min, max, m_EditRevision });
+        if (m_ChangedBoxes.size() > 16384)
+        {
+            m_ChangedBoxes.erase(m_ChangedBoxes.begin(), m_ChangedBoxes.begin() + 8192);
+            m_OldestChangedRevision = m_ChangedBoxes.front().Revision;
+        }
+    }
+
+    void VoxelSceneWorld::NoteChangedChunks(const std::vector<glm::ivec3>& chunks)
+    {
+        ankerl::unordered_dense::map<uint64_t, glm::ivec2> columns; // column key -> lowest, highest chunk y
+        for (const glm::ivec3& chunk : chunks)
+        {
+            auto [entry, added] = columns.try_emplace(ChunkKey(glm::ivec3(chunk.x, 0, chunk.z)), glm::ivec2(chunk.y));
+            entry->second = glm::ivec2(std::min(entry->second.x, chunk.y), std::max(entry->second.y, chunk.y));
+        }
+        for (const auto& [key, ys] : columns)
+        {
+            const glm::ivec3 column = ChunkFromKey(key);
+            NoteChanged(glm::ivec3(column.x, ys.x, column.z) * ChunkSize, glm::ivec3(column.x + 1, ys.y + 1, column.z + 1) * ChunkSize);
+        }
     }
 
     void VoxelSceneWorld::SlotChanged(uint32_t slot)
@@ -723,6 +771,8 @@ namespace Nox::Voxel
                 return false;
             std::copy(fresh, fresh + brickWords, m_Packed.Pool.begin() + offset);
             RecordWrite(m_PoolWrites, offset, brickWords);
+            if (m_CopiedFrom != 0)
+                MarkDirty(m_PoolDirtyPages, offset, brickWords);
             entries[brick] = Gpu::EntryFull | offset;
             if (oldFull)
                 retire.push_back({ old & Gpu::EntryPayload, oldBrickWords, m_Frame });
@@ -735,6 +785,8 @@ namespace Nox::Voxel
                 return false;
             std::copy(packed->Palette.begin(), packed->Palette.end(), m_Packed.Palettes.begin() + offset);
             RecordWrite(m_PaletteWrites, offset, static_cast<uint32_t>(packed->Palette.size()));
+            if (m_CopiedFrom != 0)
+                MarkDirty(m_PaletteDirtyPages, offset, static_cast<uint32_t>(packed->Palette.size()));
             if (m_PaletteWords[slot] > 0)
                 retire.push_back({ record.PaletteOffset | 0x80000000u, m_PaletteWords[slot], m_Frame });
             m_PaletteWords[slot] = words;
@@ -834,6 +886,13 @@ namespace Nox::Voxel
         m_SkyLightStale = true;
         ++m_EditsSinceRepack;
         ++m_EditRevision;
+        {
+            std::vector<glm::ivec3> gone;
+            gone.reserve(removed.size());
+            for (uint64_t key : removed)
+                gone.push_back(ChunkFromKey(key));
+            NoteChangedChunks(gone);
+        }
         UpdateSkyLight();
         result.Milliseconds = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
         return result;
@@ -913,6 +972,8 @@ namespace Nox::Voxel
             ++m_EditsSinceRepack;
         }
         ++m_EditRevision;
+        NoteChanged(lo, hi + glm::ivec3(1));
+        NoteChangedChunks(result.Brush.LoadedChunks);
         UpdateSkyLight();
     }
 
@@ -1057,6 +1118,7 @@ namespace Nox::Voxel
             if (!result.Loaded.Brush.LoadedChunks.empty())
             {
                 ++m_EditRevision;
+                NoteChangedChunks(result.Loaded.Brush.LoadedChunks);
                 UpdateSkyLight();
             }
             m_LoadMs += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t).count();
@@ -1198,6 +1260,7 @@ namespace Nox::Voxel
             if (job.Generation == m_Generation && job.SkyLight.size() <= m_Packed.Chunks.size() * Gpu::SkyLightWordsPerChunk)
             {
                 // Only the slots whose words changed are logged (the renderer uploads those).
+                const uint64_t skySequenceBefore = m_SlotSequence;
                 for (uint32_t slot = 0; slot * Gpu::SkyLightWordsPerChunk < job.SkyLight.size(); ++slot)
                 {
                     const auto first = job.SkyLight.begin() + static_cast<std::ptrdiff_t>(slot) * Gpu::SkyLightWordsPerChunk;
@@ -1210,7 +1273,14 @@ namespace Nox::Voxel
                     }
                 }
                 if (changed)
+                {
                     ++m_EditRevision; // (the renderer uploads what changed)
+                    std::vector<glm::ivec3> lit;
+                    for (const SlotWrite& write : m_SkyWrites)
+                        if (write.Sequence > skySequenceBefore && write.Slot < m_Packed.Chunks.size() && (m_Packed.Chunks[write.Slot].Flags & Gpu::ChunkFree) == 0u)
+                            lit.push_back(m_Packed.Chunks[write.Slot].Chunk);
+                    NoteChangedChunks(lit);
+                }
             }
         }
         // (At most four starts a second: streaming changes the world nearly every frame, and a start copies the brick table.)

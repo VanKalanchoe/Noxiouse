@@ -471,7 +471,11 @@ uploads a frame (was 3.5 ms / 2.3 MB, spikes of 25-200 ms). Open: the near-colli
 "Transient over budget" warning, and Stop froze ~4 s. **Fixed the same day (offline-tested):** cull lists sized by a stable
 ListEntries (the render graph pool reuses only exact sizes); queued column jobs and the sky worker cancelled when a world goes away;
 Stop writes back only the Play copy's pool / palette ranges (GpuWritesOfCopy) into the kept buffers; Stop timed in the log. Open: the
-Play copy takes ~1 s to make at 128 m. Next: part 2 (brick mips, LOD by distance), Chunk Meshes streaming.
+Play copy takes ~1 s to make at 128 m. **User test 3:** still 180 / 60-70 fps (standing / moving), Stop ~1 s (a whole upload). **Fixed
+the same day (offline-tested):** edits and streaming no longer change voxelShadowRevision; the world logs changed boxes per revision
+and the renderer feeds them to m_frameChangedBounds when the copy holding them is drawn (cascades, irradiance volume, reflection
+probes redraw only there); the Play copy marks written 4096-word pages for Stop's write-back (the write log is trimmed). Next: part 2
+(brick mips, LOD by distance), Chunk Meshes streaming.
 
 The voxel draw (box list + DDA, depth only) in every pass that draws geometry itself: sun shadow cascades (cascade caching invalidated
 by edits inside a cascade's bounds), the local-light shadow atlas, the irradiance volume and reflection probe captures, extra views
