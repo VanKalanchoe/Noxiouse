@@ -113,6 +113,7 @@ file-reference
 
 ## What's New (November 2026)
 
+- **Chunk Meshes stream without main-thread hitches (Voxel plan VX6, part 3 second fixes, 2026-12-05):** part uploads packed on a worker job (the old part drawn until the new one is there), streamed chunks re-mesh only their neighbours' facing parts, new profiler scopes. See Assets & Streaming section 5.
 - **Voxel fixes (Voxel plan VX6, part 3 fixes, 2026-12-05):** LOD Distance in voxels (no ghost blocks in 1 m worlds), Chunk Meshes stream with smaller worker tasks and a triangle upload budget, the dig test script digs whole blocks in block worlds. See Assets & Streaming section 5.
 - **Chunk Meshes in endless worlds (Voxel plan VX6, part 3, 2026-12-05):** streamed columns are meshed on worker threads (the same triangles as a full build); kept chunks under a dig now come back with collision. See Assets & Streaming section 5.
 - **Voxel LOD levels fade into each other (Voxel plan VX6, part 2 fix, 2026-12-05):** no hard line where the detail changes -- a dithered cross-fade over half a LOD distance, blended by the temporal anti-aliasing. See Assets & Streaming section 5.

@@ -4238,6 +4238,15 @@ namespace Nox
         }
     }
 
+    void Renderer::AbandonMeshUpload(const MeshUpload& upload)
+    {
+        if (!s_Instance)
+            return;
+        if (upload.Staging.size > 0)
+            s_Instance->AbandonUpload(upload.Staging);
+        s_Instance->UnloadMeshGeometry(upload.Handle); // (the ranges, through the deferred releases)
+    }
+
     MeshHandle Renderer::UploadMeshGeometry(const MeshData& data, bool isOpaque)
     {
         MeshUpload upload = *BeginMeshUpload(data, isOpaque, true);

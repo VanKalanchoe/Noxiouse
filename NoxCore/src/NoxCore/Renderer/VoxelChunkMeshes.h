@@ -10,7 +10,8 @@
 // steps are queued (Voxel::VoxelMeshChanges) and taken together into a task -- the parts they can change and a snapshot of the chunks
 // those need, made on the scene's thread -- that a worker meshes, applies to the state and turns into the changed parts' meshes; the
 // scene's thread then replaces those parts' meshes and instances, a few a frame. One task at a time, in order: the same triangles as a
-// full build. An endless world's first build reads a snapshot too (the world keeps changing meanwhile). A Play session shares the
+// full build. Part uploads as an asset load's: the ranges and staging taken on the scene's thread, the vertices packed into the staging
+// by a job, the copies recorded and the meshes published when it is done -- the old mesh of a part drawn until its new one is there. An endless world's first build reads a snapshot too (the world keeps changing meanwhile). A Play session shares the
 // editor's meshes until its first edit, then takes a copy (CloneForEditing) that shares the parts it has not changed, so Stop shows the
 // editor's meshes again without a build.
 
@@ -36,7 +37,7 @@ namespace Nox
     class VoxelChunkMeshes
     {
     public:
-        VoxelChunkMeshes() = default;
+        VoxelChunkMeshes(); // (out of line: the upload batch is defined in the .cpp)
         ~VoxelChunkMeshes(); // waits for a build; parts no other copy shares are released (their instances stop drawing)
         VoxelChunkMeshes(const VoxelChunkMeshes&) = delete;
         VoxelChunkMeshes& operator=(const VoxelChunkMeshes&) = delete;
@@ -63,8 +64,9 @@ namespace Nox
         void WaitForBuild();
         // A copy for a scene that edits a world these meshes were shared with (a Play session's first edit): the parts are shared until
         // replaced, the drawn instances move to the copy (this one registers its own again when its scene is drawn: `rebound`).
-        // Null while the first build has not finished (the copy then builds its own).
-        std::shared_ptr<VoxelChunkMeshes> CloneForEditing();
+        // Null while the first build has not finished (the copy then builds its own). The uploads in flight are published first (renderer:
+        // the scene's; null: dropped -- a headless scene draws nothing).
+        std::shared_ptr<VoxelChunkMeshes> CloneForEditing(Renderer* renderer);
 
         struct Stats
         {
@@ -111,17 +113,22 @@ namespace Nox
             std::vector<PartGeometry> Geometry;
             size_t Parts = 0;
             double Milliseconds = 0.0;
+            double MeshingMs = 0.0; // of it: the parts' rectangles (greedy meshing + the state); the rest is their meshes (clusters)
         };
 
         static PartGeometry MeshPart(const Voxel::VoxelMeshState& state, const Voxel::VoxelSceneWorld& world, const Voxel::VoxelPart& part);
-        static std::shared_ptr<PartMesh> Upload(PartGeometry& geometry);
         void Release(Renderer* renderer);
         void Build(std::shared_ptr<const Voxel::VoxelSceneWorld> world, std::shared_ptr<const Voxel::VoxelWorld> snapshot);
         void RemoveInstances(Renderer& renderer);
         // The task in flight finished (waits for it): its result into the parts waiting to be replaced.
         void TakeTaskResult();
         void LaunchTask();
+        // Parts that left removed, the uploads in flight published when written, the next parts' uploads begun.
         void ReplaceParts(Renderer& renderer);
+        struct UploadBatch;
+        void BeginUploads(Renderer& renderer);
+        void FinishUploads(Renderer& renderer, bool wait);
+        void DropUploads(); // (waits for the job)
         static uint64_t PartKey(const Voxel::VoxelPart& part) { return Voxel::ChunkKey(part.Chunk) * 8u + static_cast<uint64_t>(part.Index); }
 
         std::shared_ptr<const Voxel::VoxelSceneWorld> m_World;
@@ -138,6 +145,7 @@ namespace Nox
         std::future<TaskResult> m_Task;                         // the task in flight (it alone touches m_State meanwhile)
         ankerl::unordered_dense::map<uint64_t, PartGeometry> m_Replace; // parts whose new geometry waits (a few replaced a frame)
         ankerl::unordered_dense::set<uint64_t> m_Remove;        // parts that left with their chunks (removed at once)
+        std::unique_ptr<UploadBatch> m_Upload;                  // the parts whose vertices a job packs (one batch at a time)
         bool m_SnapshotBuild = false;                           // the build reads a snapshot: changes are queued from its start
         // The scene thread's cost (logged when a frame's is high: what to look at).
         double m_FrameTakeMs = 0.0, m_FrameReplaceMs = 0.0;
@@ -147,5 +155,7 @@ namespace Nox
         int32_t m_EntityID = -1;
         uint64_t m_PartsRemeshed = 0;
         double m_LastEditMs = 0.0;
+        double m_LastMeshingMs = 0.0;
+        size_t m_LastTaskParts = 0;
     };
 }

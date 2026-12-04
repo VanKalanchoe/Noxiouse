@@ -492,7 +492,10 @@ its kept chunks outside its generated heights away. VX6's rows are built; open: 
 (2026-12-05, 1 m blocks, 512 m):** Chunk Meshes stuttered while streaming (15 M triangles: caves meshed too), digs did nothing (the test
 script's 40 cm brush held no 1 m voxel centre), ghost blocks on edges (LOD Distance in metres = one chunk of 1 m blocks). **Fixed the
 same day:** LOD Distance in voxels (640); stream tasks of at most 16 chunks, edits taken at once; uploads by a 200 000-triangle budget;
-slow chunk-mesh frames logged; VoxelDigTest digs whole blocks. Not yet re-run. Next: VX7.
+slow chunk-mesh frames logged; VoxelDigTest digs whole blocks. **Re-run (2026-12-05):** ghost blocks gone (confirmed); Chunk Meshes
+still hitched 20-46 ms (main-thread vertex packing of ~45 parts a frame) and loaded slower than flight. **Second fixes the same day:**
+part uploads packed by a job (begin / write on a worker / publish, the old part drawn until then), streamed chunks re-mesh only the
+facing parts of their neighbours, profiler scopes. Not yet re-run. Next: VX7.
 
 The voxel draw (box list + DDA, depth only) in every pass that draws geometry itself: sun shadow cascades (cascade caching invalidated
 by edits inside a cascade's bounds), the local-light shadow atlas, the irradiance volume and reflection probe captures, extra views

@@ -2467,7 +2467,7 @@ namespace Nox
         {
             if (m_VoxelChunkMeshes.use_count() > 1)
             {
-                std::shared_ptr<VoxelChunkMeshes> meshes = m_VoxelChunkMeshes->CloneForEditing();
+                std::shared_ptr<VoxelChunkMeshes> meshes = m_VoxelChunkMeshes->CloneForEditing(m_renderer);
                 m_VoxelChunkMeshes = meshes ? meshes : std::make_shared<VoxelChunkMeshes>();
             }
             m_VoxelChunkMeshes->AdoptWorld(m_VoxelWorld);
