@@ -402,7 +402,15 @@ namespace Nox
                 .Field("NetEditsPerSecond", &VoxelWorldComponent::NetEditsPerSecond)
                     .DisplayName("Max Edits Per Second").Speed(0.5f).Range(0.0, 1000.0).Format("{:.1f}")
                     .Tooltip("Multiplayer: brushes a player may apply each second (twice that in a burst; 0: no limit). The server's own "
-                             "scripts are not limited");
+                             "scripts are not limited")
+                .Field("HideUndergroundContent", &VoxelWorldComponent::HideUndergroundContent)
+                    .DisplayName("Hide Underground Content")
+                    .Tooltip("Multiplayer: players' games generate no ores; the server shows an ore once it is exposed -- dug into, or "
+                             "within Reveal Distance of the player. Stops X-ray cheats. Off: everything generated everywhere")
+                .Field("NetRevealDistance", &VoxelWorldComponent::NetRevealDistance)
+                    .DisplayName("Reveal Distance (m)").Speed(0.5f).Range(0.0, 1000.0).Format("{:.0f}")
+                    .Tooltip("Multiplayer, with Hide Underground Content: exposed ores within this distance of a player's own entities are "
+                             "shown (cave walls); dug ones always");
 
             ReflectComponent<TextComponent>("TextComponent", "Text Renderer", "Rendering")
                 .Flags(TypeFlags::Removable | TypeFlags::McpEditable)

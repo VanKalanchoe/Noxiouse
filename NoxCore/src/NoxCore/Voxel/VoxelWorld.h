@@ -37,12 +37,18 @@ namespace Nox::Voxel
         // Null when not loaded.
         VoxelChunk* Find(const glm::ivec3& chunk);
         const VoxelChunk* Find(const glm::ivec3& chunk) const;
+        // Whether chunks it generates get the secret layer too (the server, single player: yes; a multiplayer client that hides
+        // underground content: no -- the server reveals it, §3b). Load / LoadRegion without the argument follow it; clones copy it.
+        void SetSecretLayer(bool secretLayer) { m_SecretLayer = secretLayer; }
+        bool SecretLayer() const { return m_SecretLayer; }
         // The chunk, loaded first when needed (generated, or empty without a generator); null outside the vertical limits.
         // secretLayer: generate the secret layer too (the server, single player; §3b).
-        VoxelChunk* Load(const glm::ivec3& chunk, bool secretLayer = true);
+        VoxelChunk* Load(const glm::ivec3& chunk) { return Load(chunk, m_SecretLayer); }
+        VoxelChunk* Load(const glm::ivec3& chunk, bool secretLayer);
         // Generates every chunk of the box [minChunk, maxChunk] (clamped to the vertical limits) not loaded yet, on `threads` worker
         // threads (0: one per hardware thread); returns how many it added.
-        size_t LoadRegion(const glm::ivec3& minChunk, const glm::ivec3& maxChunk, bool secretLayer = true, uint32_t threads = 0);
+        size_t LoadRegion(const glm::ivec3& minChunk, const glm::ivec3& maxChunk) { return LoadRegion(minChunk, maxChunk, m_SecretLayer); }
+        size_t LoadRegion(const glm::ivec3& minChunk, const glm::ivec3& maxChunk, bool secretLayer, uint32_t threads = 0);
         // A chunk from elsewhere (a save, the network) replaces whatever is loaded there; refused outside the vertical limits.
         bool Insert(const glm::ivec3& chunk, std::unique_ptr<VoxelChunk> data);
         bool Unload(const glm::ivec3& chunk);
@@ -67,6 +73,7 @@ namespace Nox::Voxel
         std::shared_ptr<const VoxelGenerator> m_Generator;
         int32_t m_MinChunkY = 0;
         int32_t m_MaxChunkY = 0;
+        bool m_SecretLayer = true;
         ankerl::unordered_dense::map<uint64_t, std::unique_ptr<VoxelChunk>> m_Chunks;
         ankerl::unordered_dense::map<uint64_t, std::unique_ptr<ColumnHeights>> m_Columns; // key: ChunkKey(x, 0, z)
     };

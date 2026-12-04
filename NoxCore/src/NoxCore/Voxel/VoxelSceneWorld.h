@@ -36,12 +36,14 @@ namespace Nox::Voxel
         glm::ivec3 StampPosition{ 0 };  // world voxels: the model's bottom centre
         bool StampOnTerrain = true;     // StampPosition.y is added to the terrain's surface height below the model's centre
         std::shared_ptr<const VoxelEdits> Edits; // the scene's saved edits (VX5 part 2), replayed after generation and stamping
+        bool SecretLayer = true;         // generate the secret layer (ores); off: a multiplayer client that hides underground content (§3b)
         bool operator==(const VoxelSceneWorldDesc& other) const
         {
             const bool editsEqual = Edits == other.Edits || ((!Edits || Edits->Empty()) && (!other.Edits || other.Edits->Empty())) ||
                                     (Edits && other.Edits && Edits->Hash() == other.Edits->Hash());
             return VoxelSize == other.VoxelSize && Seed == other.Seed && Terrain == other.Terrain && RegionRadius == other.RegionRadius &&
-                   StampFile == other.StampFile && StampPosition == other.StampPosition && StampOnTerrain == other.StampOnTerrain && editsEqual;
+                   StampFile == other.StampFile && StampPosition == other.StampPosition && StampOnTerrain == other.StampOnTerrain && editsEqual &&
+                   SecretLayer == other.SecretLayer;
         }
     };
 
@@ -87,6 +89,9 @@ namespace Nox::Voxel
         // and are repacked as an edit's are. Brush.ChangedChunks / LoadedChunks list them (replaced / new); `lo` / `hi` get the voxel
         // box they cover (what the collision update takes).
         EditResult ReplaceChunks(std::vector<std::pair<glm::ivec3, std::unique_ptr<VoxelChunk>>> chunks, glm::ivec3& lo, glm::ivec3& hi);
+        // Single voxels set to materials (the server's reveals of its secret layer, §3b): only those in the region's columns; a chunk not
+        // loaded is loaded (generated) first. Repacked as an edit; `lo` / `hi` the voxel box they cover.
+        EditResult SetVoxels(const std::vector<std::pair<glm::ivec3, MaterialId>>& voxels, glm::ivec3& lo, glm::ivec3& hi);
         // Whether a chunk lies in the region's columns (where edits and replaced chunks may go).
         bool InRegion(const glm::ivec3& chunk) const;
         // The editor edited this world in place and saved the edit in the component: the description says so (no rebuild).
