@@ -463,7 +463,10 @@ Built items many of which the user has not tested yet (marked "untested"); the p
 - 2026-12-04: **VX5 part 5, the secret layer in multiplayer** (clients generate the public layer only; the server's public view in
   hashes and chunks; settle on dig / paint; reveals of exposed secret voxels after edits and near clients' entities; message Reveal;
   VoxelSceneWorld::SetVoxels; component Hide Underground Content / Reveal Distance). NoxToolsTest "voxel secret layer in
-  multiplayer". Not yet run between NoxEditor and NoxRuntime. Open: per-player reveals, a reveal shell ahead of the digger.
+  multiplayer". User-tested 2026-12-04 ("works"). Open: per-player reveals, a reveal shell ahead of the digger.
+- 2026-12-04: **VX6 part 1a, streaming core** (GPU free lists with quarantine and logged writes, grid rebuilt alone and per table
+  copy in the renderer, UnloadChunks, VoxelSceneWorld::Stream with persistent workers and kept edited chunks). NoxToolsTest "voxel
+  streaming". Edits now reuse freed GPU space (visible in Play and with the Voxel Brush). Scene wiring next (part 1b).
 
 - 2026-11-26 (user-tested 2026-11-27): **VX0 MagicaVoxel `.vox` models** (`Voxel_Plan_2026-11.md` §4): the Content Browser imports
   `.vox` with the **Import Voxel Model** window (Voxel Size, Pivot, Merge Faces, Combine Models) into static meshes with exact palette

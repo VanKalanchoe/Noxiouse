@@ -14,7 +14,11 @@
 
 #include <array>
 #include <atomic>
+#include <condition_variable>
+#include <deque>
 #include <functional>
+#include <mutex>
+#include <thread>
 #include <vector>
 
 namespace Nox::Voxel
@@ -56,4 +60,23 @@ namespace Nox::Voxel
     // The worker-thread loop the voxel builds share: job(i) for i in [0, count) on `threads` threads (the caller's one of them).
     void VoxelParallelFor(size_t count, uint32_t threads, const std::function<void(size_t)>& job);
     uint32_t VoxelBuildThreads();
+
+    // A few persistent worker threads running queued jobs in order (VX6 streaming: a thread per job cost up to ~30 ms to start a burst).
+    // The destructor finishes the queued jobs and joins.
+    class VoxelWorkers
+    {
+    public:
+        explicit VoxelWorkers(uint32_t threads);
+        ~VoxelWorkers();
+        VoxelWorkers(const VoxelWorkers&) = delete;
+        VoxelWorkers& operator=(const VoxelWorkers&) = delete;
+        void Run(std::function<void()> job);
+
+    private:
+        std::vector<std::thread> m_Threads;
+        std::deque<std::function<void()>> m_Jobs;
+        std::mutex m_Mutex;
+        std::condition_variable m_Wake;
+        bool m_Stop = false;
+    };
 }

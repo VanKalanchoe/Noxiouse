@@ -21,11 +21,14 @@
 #include <filesystem>
 #include <future>
 #include <memory>
+#include <optional>
 #include <string>
 #include <thread>
 
 namespace Nox::Voxel
 {
+    class VoxelWorkers;
+
     struct VoxelSceneWorldDesc
     {
         float VoxelSize = 0.1f;         // metres
@@ -37,13 +40,18 @@ namespace Nox::Voxel
         bool StampOnTerrain = true;     // StampPosition.y is added to the terrain's surface height below the model's centre
         std::shared_ptr<const VoxelEdits> Edits; // the scene's saved edits (VX5 part 2), replayed after generation and stamping
         bool SecretLayer = true;         // generate the secret layer (ores); off: a multiplayer client that hides underground content (§3b)
+        // Streaming by distance (VX6): an endless world -- the columns within ViewDistance chunks of the streaming sources (Stream) are
+        // generated on worker threads, those beyond it (with two chunks of slack) unloaded; RegionRadius is then unused (the first build
+        // loads ViewDistance around the origin).
+        bool Streaming = false;
+        int32_t ViewDistance = 8;        // chunks (64 voxels each), horizontally
         bool operator==(const VoxelSceneWorldDesc& other) const
         {
             const bool editsEqual = Edits == other.Edits || ((!Edits || Edits->Empty()) && (!other.Edits || other.Edits->Empty())) ||
                                     (Edits && other.Edits && Edits->Hash() == other.Edits->Hash());
             return VoxelSize == other.VoxelSize && Seed == other.Seed && Terrain == other.Terrain && RegionRadius == other.RegionRadius &&
                    StampFile == other.StampFile && StampPosition == other.StampPosition && StampOnTerrain == other.StampOnTerrain && editsEqual &&
-                   SecretLayer == other.SecretLayer;
+                   SecretLayer == other.SecretLayer && Streaming == other.Streaming && ViewDistance == other.ViewDistance;
         }
     };
 
@@ -88,10 +96,51 @@ namespace Nox::Voxel
         // when it never loaded that chunk) -- outside the region's columns they are refused --
         // and are repacked as an edit's are. Brush.ChangedChunks / LoadedChunks list them (replaced / new); `lo` / `hi` get the voxel
         // box they cover (what the collision update takes).
-        EditResult ReplaceChunks(std::vector<std::pair<glm::ivec3, std::unique_ptr<VoxelChunk>>> chunks, glm::ivec3& lo, glm::ivec3& hi);
+        EditResult ReplaceChunks(std::vector<std::pair<glm::ivec3, std::unique_ptr<VoxelChunk>>> chunks, glm::ivec3& lo, glm::ivec3& hi,
+                                 bool edited = true);
         // Single voxels set to materials (the server's reveals of its secret layer, §3b): only those in the region's columns; a chunk not
         // loaded is loaded (generated) first. Repacked as an edit; `lo` / `hi` the voxel box they cover.
         EditResult SetVoxels(const std::vector<std::pair<glm::ivec3, MaterialId>>& voxels, glm::ivec3& lo, glm::ivec3& hi);
+        // Chunks out of the world (streaming, VX6): their slots and GPU words freed (reused after a quarantine), the face neighbours
+        // repacked. Brush.ChangedChunks lists the chunks removed.
+        EditResult UnloadChunks(const std::vector<glm::ivec3>& chunks);
+        // Once a frame (the scene's): freed slots and words older than a few frames become reusable (no frame in flight reads them).
+        void BeginFrame();
+        // Streaming (VX6; Desc().Streaming): once a frame with the sources (world voxels: cameras, players). Starts generating the
+        // missing columns within the view distance (nearest first, at most `maxJobs` columns in flight), puts in up to `maxColumns`
+        // finished ones and unloads the columns beyond it. Edited chunks (and a stamped model's) are kept, encoded, while unloaded and
+        // come back as they were. Returns what changed (the collision and chunk meshes follow it).
+        struct StreamResult
+        {
+            EditResult Loaded;   // Brush.LoadedChunks / ChangedChunks: chunks put in
+            glm::ivec3 LoadedMin{ 0 }, LoadedMax{ 0 };
+            EditResult Unloaded; // Brush.ChangedChunks: chunks taken out
+        };
+        StreamResult Stream(const std::vector<glm::dvec3>& sources, uint32_t maxColumns = 8, uint32_t maxJobs = 32);
+        // Waits for every column in flight (tests, shutdown).
+        void FinishStreaming();
+        struct StreamStats
+        {
+            size_t Columns = 0;     // loaded
+            size_t InFlight = 0;    // being generated
+            size_t Retained = 0;    // chunks kept encoded while unloaded
+            uint64_t ColumnsLoaded = 0, ColumnsUnloaded = 0;
+            double LoadMs = 0.0, UnloadMs = 0.0, SkyMs = 0.0; // totals: putting columns in, taking them out, starting the sky light
+        };
+        StreamStats GetStreamStats() const;
+        // GPU words written somewhere other than the buffers' ends since the generation began (VX6: reused ranges), in order: the
+        // renderer uploads those after the last sequence it uploaded. A renderer behind OldestWriteSequence uploads the buffers whole.
+        struct GpuWrite
+        {
+            uint32_t Offset = 0, Count = 0;
+            uint64_t Sequence = 0;
+        };
+        const std::vector<GpuWrite>& PoolWrites() const { return m_PoolWrites; }
+        const std::vector<GpuWrite>& PaletteWrites() const { return m_PaletteWrites; }
+        uint64_t WriteSequence() const { return m_WriteSequence; }
+        uint64_t OldestWriteSequence() const { return m_OldestWriteSequence; }
+        // Counts each time the chunk grid was built again (it moved or grew).
+        uint64_t GridRevision() const { return m_GridRevision; }
         // Whether a chunk lies in the region's columns (where edits and replaced chunks may go).
         bool InRegion(const glm::ivec3& chunk) const;
         // The editor edited this world in place and saved the edit in the component: the description says so (no rebuild).
@@ -122,7 +171,32 @@ namespace Nox::Voxel
         void Repack();
         void RebuildSurfaceList();
         // An edit's second half: the changed and loaded chunks (and the face neighbours [lo, hi] reaches) repacked into spare room.
-        void CommitEdit(EditResult& result, const glm::ivec3& lo, const glm::ivec3& hi);
+        void CommitEdit(EditResult& result, const glm::ivec3& lo, const glm::ivec3& hi, bool edited = true);
+        // A chunk into its slot (a free one, else a new one): false when the buffers are out of room; `regrid`: it lies outside the grid.
+        bool PackIntoSlot(const glm::ivec3& position, bool& regrid, std::optional<Gpu::PackedChunk> prepacked = std::nullopt);
+        struct RetiredRange
+        {
+            uint32_t Offset = 0, Size = 0;
+            uint64_t Frame = 0;
+        };
+        bool AllocateWords(std::vector<uint32_t>& buffer, uint32_t capacity, ankerl::unordered_dense::map<uint32_t, std::vector<uint32_t>>& free,
+                           uint32_t size, uint32_t& offset);
+        void RecordWrite(std::vector<GpuWrite>& writes, uint32_t offset, uint32_t count);
+        void RetireChunkData(uint32_t slot);
+        // Streaming (VX6).
+        struct StreamedChunk
+        {
+            glm::ivec3 Position{ 0 };
+            std::unique_ptr<VoxelChunk> Data;
+            std::optional<Gpu::PackedChunk> Packed; // packed on the worker (neighbours outside its column taken for air)
+        };
+        struct ColumnJob
+        {
+            glm::ivec2 Column{ 0 };
+            std::future<std::vector<StreamedChunk>> Chunks;
+        };
+        void RestoreRetained(const glm::ivec3& chunkMin, const glm::ivec3& chunkMax);
+        void NoteChunks(const std::vector<glm::ivec3>& chunks);
 
         VoxelSceneWorldDesc m_Desc;
         std::unique_ptr<VoxelWorld> m_World;
@@ -141,6 +215,26 @@ namespace Nox::Voxel
         ankerl::unordered_dense::set<uint64_t> m_EditedChunks;      // chunk keys
         uint64_t m_GeneratorHash = 0;
         std::vector<std::vector<uint16_t>> m_SurfaceOf;              // per slot its surface bricks
+        // GPU space (VX6): reusable ranges by size (pool: brick words; palettes: power-of-two classes) and slots; freed ones wait in
+        // quarantine for a few frames first.
+        ankerl::unordered_dense::map<uint32_t, std::vector<uint32_t>> m_FreePool, m_FreePalettes;
+        std::vector<uint32_t> m_FreeSlots;
+        std::vector<uint32_t> m_PaletteWords; // per slot: the palette words it holds (a build packs them exactly, later ones a size class)
+        std::vector<RetiredRange> m_RetiredPool, m_RetiredPalettes;
+        std::vector<std::pair<uint32_t, uint64_t>> m_RetiredSlots;
+        uint64_t m_Frame = 0;
+        std::vector<GpuWrite> m_PoolWrites, m_PaletteWrites;
+        uint64_t m_WriteSequence = 0;
+        uint64_t m_OldestWriteSequence = 0;
+        uint64_t m_GridRevision = 0;
+        // Streaming (VX6): the loaded columns (their chunk Ys), the columns being generated, the chunks kept while unloaded.
+        ankerl::unordered_dense::map<uint64_t, std::vector<int32_t>> m_Columns;
+        std::vector<ColumnJob> m_ColumnJobs;
+        std::unique_ptr<VoxelWorkers> m_Workers; // (made on the first Stream)
+        ankerl::unordered_dense::map<uint64_t, std::vector<uint8_t>> m_Retained;
+        ankerl::unordered_dense::set<uint64_t> m_KeepChunks; // chunks of the first build that a stamp changed: kept when unloaded
+        uint64_t m_ColumnsLoaded = 0, m_ColumnsUnloaded = 0;
+        double m_LoadMs = 0.0, m_UnloadMs = 0.0, m_SkyMs = 0.0;
         struct SkyJobResult
         {
             uint64_t Generation = 0;

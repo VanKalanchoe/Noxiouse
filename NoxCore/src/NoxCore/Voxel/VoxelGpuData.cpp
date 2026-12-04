@@ -278,6 +278,8 @@ namespace Nox::Voxel::Gpu
         auto brickCoords = [](uint32_t brick) { return glm::ivec3(static_cast<int>(brick & 7u), static_cast<int>((brick >> 3u) & 7u), static_cast<int>(brick >> 6u)); };
         for (uint32_t slot = 0; slot < world.Chunks.size(); ++slot)
         {
+            if ((world.Chunks[slot].Flags & ChunkFree) != 0u)
+                continue; // (a freed slot: its position may be another slot's now)
             const glm::ivec3 base = (world.Chunks[slot].Chunk - world.GridMin) * BricksPerAxis;
             for (uint32_t brick = 0; brick < BricksPerChunk; ++brick)
             {
@@ -326,6 +328,8 @@ namespace Nox::Voxel::Gpu
 
         for (uint32_t slot = 0; slot < world.Chunks.size(); ++slot)
         {
+            if ((world.Chunks[slot].Flags & ChunkFree) != 0u)
+                continue; // (a freed slot: its position may be another slot's now)
             const glm::ivec3 base = (world.Chunks[slot].Chunk - world.GridMin) * BricksPerAxis;
             for (uint32_t brick = 0; brick < BricksPerChunk; ++brick)
             {
@@ -346,14 +350,15 @@ namespace Nox::Voxel::Gpu
     {
         world.Grid.clear();
         world.GridMin = world.GridSize = glm::ivec3(0);
-        if (world.Chunks.empty())
-            return;
-        glm::ivec3 lo = world.Chunks[0].Chunk, hi = lo;
+        glm::ivec3 lo(std::numeric_limits<int32_t>::max()), hi(std::numeric_limits<int32_t>::min());
         for (const ChunkRecord& c : world.Chunks)
-        {
-            lo = glm::min(lo, c.Chunk);
-            hi = glm::max(hi, c.Chunk);
-        }
+            if ((c.Flags & ChunkFree) == 0u)
+            {
+                lo = glm::min(lo, c.Chunk);
+                hi = glm::max(hi, c.Chunk);
+            }
+        if (lo.x > hi.x)
+            return; // (no live slots)
         lo -= glm::ivec3(margin);
         hi += glm::ivec3(margin);
         world.GridMin = lo;
@@ -361,6 +366,8 @@ namespace Nox::Voxel::Gpu
         world.Grid.assign(static_cast<size_t>(world.GridSize.x) * world.GridSize.y * world.GridSize.z, NoChunk);
         for (uint32_t slot = 0; slot < world.Chunks.size(); ++slot)
         {
+            if ((world.Chunks[slot].Flags & ChunkFree) != 0u)
+                continue;
             const glm::ivec3 g = world.Chunks[slot].Chunk - lo;
             world.Grid[g.x + world.GridSize.x * (g.y + world.GridSize.y * static_cast<size_t>(g.z))] = slot;
         }

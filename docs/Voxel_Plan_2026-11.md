@@ -450,7 +450,14 @@ only (Hide Underground Content, default on); the server works out its secret vox
 chunks of the public view, settles secrets an edit digs or paints, and reveals exposed ones (26 neighbours) after an edit and within
 Reveal Distance of a client's entities (message Reveal, type 70). Deviations from §3b: a reveal goes to every client (not per player
 yet), the reveal shell is one voxel (not 1-2 m ahead: an ore appears one round trip after the dig exposes it). Open: per-player reveal
-sets, a reveal shell ahead of the digger, a server-side script hook for game rules (tools, costs). VX5 is complete apart from those.
+sets, a reveal shell ahead of the digger, a server-side script hook for game rules (tools, costs). VX5 is complete apart from those. User-tested 2026-12-04 ("works").
+
+**VX6 status (part 1a built 2026-12-04, tested offline):** the streaming core -- GPU space reused (free slots and ranges, quarantined
+8 frames; the renderer uploads logged writes), the chunk grid rebuilt alone when a chunk lands outside it (per table copy in the
+renderer), UnloadChunks, and VoxelSceneWorld::Stream: columns within the view distance generated and packed on persistent workers
+(surface lists supersets: no neighbour repacks), a few a frame, the far ones unloaded, edited chunks kept encoded. 0.11 ms a frame
+(worst 2.9) at view distance 3. Next: part 1b (the component's Endless / View Distance, camera and players as sources, collision and
+chunk meshes following, multiplayer and secrets on streamed chunks), part 2 (brick mips, LOD by distance).
 
 The voxel draw (box list + DDA, depth only) in every pass that draws geometry itself: sun shadow cascades (cascade caching invalidated
 by edits inside a cascade's bounds), the local-light shadow atlas, the irradiance volume and reflection probe captures, extra views

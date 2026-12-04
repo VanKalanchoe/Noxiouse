@@ -31,6 +31,47 @@ namespace Nox::Voxel
             worker.join();
     }
 
+    VoxelWorkers::VoxelWorkers(uint32_t threads)
+    {
+        for (uint32_t i = 0; i < std::max(threads, 1u); ++i)
+            m_Threads.emplace_back([this]()
+            {
+                for (;;)
+                {
+                    std::function<void()> job;
+                    {
+                        std::unique_lock lock(m_Mutex);
+                        m_Wake.wait(lock, [this]() { return m_Stop || !m_Jobs.empty(); });
+                        if (m_Jobs.empty())
+                            return; // (stopping, nothing left)
+                        job = std::move(m_Jobs.front());
+                        m_Jobs.pop_front();
+                    }
+                    job();
+                }
+            });
+    }
+
+    VoxelWorkers::~VoxelWorkers()
+    {
+        {
+            std::lock_guard lock(m_Mutex);
+            m_Stop = true;
+        }
+        m_Wake.notify_all();
+        for (std::thread& thread : m_Threads)
+            thread.join();
+    }
+
+    void VoxelWorkers::Run(std::function<void()> job)
+    {
+        {
+            std::lock_guard lock(m_Mutex);
+            m_Jobs.push_back(std::move(job));
+        }
+        m_Wake.notify_one();
+    }
+
     namespace
     {
         bool PartOrder(const VoxelPart& a, const VoxelPart& b)

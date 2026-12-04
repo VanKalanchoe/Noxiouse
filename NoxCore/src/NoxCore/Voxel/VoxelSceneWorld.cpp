@@ -1,13 +1,17 @@
 #include "VoxelSceneWorld.h"
 
 #include "VoxReader.h"
+#include "VoxelGenerator.h"
+#include "VoxelMeshState.h"
 #include "VoxelStamp.h"
 
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <cmath>
 #include <future>
 #include <limits>
+#include <optional>
 #include <tuple>
 
 namespace Nox::Voxel
@@ -27,6 +31,7 @@ namespace Nox::Voxel
     {
         if (m_Thread.joinable())
             m_Thread.join();
+        FinishStreaming(); // (column jobs read the generator)
     }
 
     void VoxelSceneWorld::Build()
@@ -48,7 +53,7 @@ namespace Nox::Voxel
 
         // The region: every column of it, from one chunk below its lowest surface to its highest (chunks above are empty, chunks further
         // down solid and enclosed -- nothing to draw until digging reaches them, VX5).
-        const int32_t radius = std::clamp(m_Desc.RegionRadius, 1, 32);
+        const int32_t radius = m_Desc.Streaming ? std::clamp(m_Desc.ViewDistance, 1, 64) : std::clamp(m_Desc.RegionRadius, 1, 32);
         if (generator)
         {
             int32_t lowest = std::numeric_limits<int32_t>::max(), highest = std::numeric_limits<int32_t>::min();
@@ -125,6 +130,24 @@ namespace Nox::Voxel
         // and that grow a chunk's bricks, need no new buffers.)
         m_Packed = Gpu::AssembleWorld(chunks, GridMargin);
         Gpu::ReserveCapacity(m_Packed);
+        m_World->ForEachChunk([this](const glm::ivec3& chunk, const VoxelChunk&)
+        {
+            m_Columns[ChunkKey(glm::ivec3(chunk.x, 0, chunk.z))].push_back(chunk.y);
+        });
+        if (m_Desc.Streaming)
+        {
+            // Room for the steady state: about pi (ViewDistance + 2)^2 columns of as many chunks as the first build's columns hold (a
+            // third more), so streaming reuses freed space instead of repacking as the world fills.
+            const double columns = 3.14159 * std::pow(std::clamp(m_Desc.ViewDistance, 1, 64) + 2.0, 2.0) * 1.33;
+            const double perColumn = m_Columns.empty() ? 4.0 : static_cast<double>(m_Packed.Chunks.size()) / static_cast<double>(m_Columns.size());
+            const double scale = std::max(1.0, columns * perColumn / std::max<double>(static_cast<double>(m_Packed.Chunks.size()), 1.0));
+            m_Packed.ChunkCapacity = std::max<uint32_t>(m_Packed.ChunkCapacity, static_cast<uint32_t>(columns * perColumn) + 16);
+            m_Packed.PoolCapacity = std::max<uint32_t>(m_Packed.PoolCapacity, static_cast<uint32_t>(std::min(m_Packed.Pool.size() * scale + (1u << 20), 1.0e9)));
+            m_Packed.PaletteCapacity = std::max<uint32_t>(m_Packed.PaletteCapacity, static_cast<uint32_t>(std::min(m_Packed.Palettes.size() * scale + (1u << 16), 2.0e8)));
+            // A stamped model lives in the first build's chunks only: those are kept (encoded) when streamed out.
+            if (!m_Desc.StampFile.empty())
+                m_World->ForEachChunk([this](const glm::ivec3& chunk, const VoxelChunk&) { m_KeepChunks.insert(ChunkKey(chunk)); });
+        }
         m_Materials = Gpu::PackMaterials(m_Table);
         IndexSlots();
         m_BuildMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
@@ -138,8 +161,16 @@ namespace Nox::Voxel
           m_Materials(source.m_Materials), m_Warning(source.m_Warning), m_BuildMs(source.m_BuildMs), m_StampedVoxels(source.m_StampedVoxels),
           m_GpuSource(source.GpuSource()), m_Generation(source.m_Generation), m_EditRevision(source.m_EditRevision),
           m_EditsSinceRepack(source.m_EditsSinceRepack), m_SlotOf(source.m_SlotOf), m_EditedChunks(source.m_EditedChunks),
-          m_GeneratorHash(source.m_GeneratorHash), m_SurfaceOf(source.m_SurfaceOf)
+          m_GeneratorHash(source.m_GeneratorHash), m_SurfaceOf(source.m_SurfaceOf), m_FreePool(source.m_FreePool),
+          m_FreePalettes(source.m_FreePalettes), m_FreeSlots(source.m_FreeSlots), m_PaletteWords(source.m_PaletteWords),
+          m_RetiredPool(source.m_RetiredPool),
+          m_RetiredPalettes(source.m_RetiredPalettes), m_RetiredSlots(source.m_RetiredSlots), m_Frame(source.m_Frame),
+          m_PoolWrites(source.m_PoolWrites), m_PaletteWrites(source.m_PaletteWrites), m_WriteSequence(source.m_WriteSequence),
+          m_OldestWriteSequence(source.m_OldestWriteSequence), m_GridRevision(source.m_GridRevision), m_Columns(source.m_Columns),
+          m_Retained(source.m_Retained), m_KeepChunks(source.m_KeepChunks), m_ColumnsLoaded(source.m_ColumnsLoaded),
+          m_ColumnsUnloaded(source.m_ColumnsUnloaded)
     {
+        // (Columns the source was still generating are not the copy's: it starts them again.)
         m_Ready.store(true, std::memory_order_release);
     }
 
@@ -152,8 +183,12 @@ namespace Nox::Voxel
     {
         m_SlotOf.clear();
         m_SurfaceOf.assign(m_Packed.Chunks.size(), {});
+        m_PaletteWords.resize(m_Packed.Chunks.size());
         for (uint32_t slot = 0; slot < m_Packed.Chunks.size(); ++slot)
-            m_SlotOf[ChunkKey(m_Packed.Chunks[slot].Chunk)] = slot;
+            m_PaletteWords[slot] = m_Packed.Chunks[slot].PaletteSize; // (packed exactly)
+        for (uint32_t slot = 0; slot < m_Packed.Chunks.size(); ++slot)
+            if ((m_Packed.Chunks[slot].Flags & Gpu::ChunkFree) == 0u)
+                m_SlotOf[ChunkKey(m_Packed.Chunks[slot].Chunk)] = slot;
         for (uint32_t entry : m_Packed.SurfaceList)
         {
             const uint32_t slot = entry >> 9u;
@@ -200,10 +235,19 @@ namespace Nox::Voxel
         IndexSlots();
         ++m_Generation;
         m_EditsSinceRepack = 0;
+        // (new buffers: no free ranges, nothing quarantined -- the renderer uploads everything of a new generation)
+        m_FreePool.clear();
+        m_FreePalettes.clear();
+        m_FreeSlots.clear();
+        m_RetiredPool.clear();
+        m_RetiredPalettes.clear();
+        m_RetiredSlots.clear();
     }
 
     bool VoxelSceneWorld::InRegion(const glm::ivec3& chunk) const
     {
+        if (m_Desc.Streaming)
+            return true; // (an endless world: edits go wherever the brush is)
         const int32_t radius = std::clamp(m_Desc.RegionRadius, 1, 32);
         return chunk.x >= -radius && chunk.x < radius && chunk.z >= -radius && chunk.z < radius;
     }
@@ -212,8 +256,12 @@ namespace Nox::Voxel
     {
         const auto start = std::chrono::steady_clock::now();
         EditResult result;
+        // (Streaming: chunks kept while streamed out come back first -- an edit changes them as they were left.)
+        if (m_Desc.Streaming && !m_Retained.empty())
+            RestoreRetained(ChunkOf(brush.MinVoxel()), ChunkOf(brush.MaxVoxel()));
         // Inside the region's columns only (outside them nothing was generated: no half-chunks of terrain appear beyond its edge).
         result.Brush = ApplyBrush(*m_World, brush, [this](const glm::ivec3& chunk) { return InRegion(chunk); }, only);
+        NoteChunks(result.Brush.LoadedChunks);
         if (result.Brush.ChangedVoxels == 0 && result.Brush.LoadedChunks.empty())
             return result;
         CommitEdit(result, brush.MinVoxel(), brush.MaxVoxel());
@@ -222,7 +270,7 @@ namespace Nox::Voxel
     }
 
     VoxelSceneWorld::EditResult VoxelSceneWorld::ReplaceChunks(std::vector<std::pair<glm::ivec3, std::unique_ptr<VoxelChunk>>> chunks, glm::ivec3& lo,
-                                                               glm::ivec3& hi)
+                                                               glm::ivec3& hi, bool edited)
     {
         const auto start = std::chrono::steady_clock::now();
         EditResult result;
@@ -252,7 +300,7 @@ namespace Nox::Voxel
             lo = hi = glm::ivec3(0);
             return result;
         }
-        CommitEdit(result, lo, hi);
+        CommitEdit(result, lo, hi, edited);
         result.Milliseconds = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
         return result;
     }
@@ -306,11 +354,276 @@ namespace Nox::Voxel
         return result;
     }
 
-    void VoxelSceneWorld::CommitEdit(EditResult& result, const glm::ivec3& lo, const glm::ivec3& hi)
+    // ---- GPU space (VX6): free slots and ranges, quarantined until no frame can still read them ------------------------------------
+
+    namespace
     {
-        for (const std::vector<glm::ivec3>* list : { &result.Brush.ChangedChunks, &result.Brush.LoadedChunks })
-            for (const glm::ivec3& chunk : *list)
-                m_EditedChunks.insert(ChunkKey(chunk));
+        constexpr uint64_t QuarantineFrames = 8; // (frames in flight and a table switch that waited, with margin)
+
+        uint32_t PaletteClass(uint32_t size)
+        {
+            uint32_t words = 4;
+            while (words < size)
+                words <<= 1;
+            return words;
+        }
+    }
+
+    void VoxelSceneWorld::BeginFrame()
+    {
+        ++m_Frame;
+        auto release = [this](std::vector<RetiredRange>& retired, ankerl::unordered_dense::map<uint32_t, std::vector<uint32_t>>& free)
+        {
+            std::erase_if(retired, [&](const RetiredRange& range)
+            {
+                if (m_Frame < range.Frame + QuarantineFrames)
+                    return false;
+                free[range.Size].push_back(range.Offset);
+                return true;
+            });
+        };
+        release(m_RetiredPool, m_FreePool);
+        release(m_RetiredPalettes, m_FreePalettes);
+        std::erase_if(m_RetiredSlots, [this](const std::pair<uint32_t, uint64_t>& slot)
+        {
+            if (m_Frame < slot.second + QuarantineFrames)
+                return false;
+            m_FreeSlots.push_back(slot.first);
+            return true;
+        });
+    }
+
+    bool VoxelSceneWorld::AllocateWords(std::vector<uint32_t>& buffer, uint32_t capacity, ankerl::unordered_dense::map<uint32_t, std::vector<uint32_t>>& free,
+                                        uint32_t size, uint32_t& offset)
+    {
+        if (auto found = free.find(size); found != free.end() && !found->second.empty())
+        {
+            offset = found->second.back();
+            found->second.pop_back();
+            return true;
+        }
+        if (buffer.size() + size > capacity)
+            return false;
+        offset = static_cast<uint32_t>(buffer.size());
+        buffer.resize(buffer.size() + size, 0u);
+        return true;
+    }
+
+    void VoxelSceneWorld::RecordWrite(std::vector<GpuWrite>& writes, uint32_t offset, uint32_t count)
+    {
+        writes.push_back({ offset, count, ++m_WriteSequence });
+        // Bounded: a renderer further behind than this uploads the buffers whole (OldestWriteSequence).
+        if (writes.size() > 65536)
+        {
+            writes.erase(writes.begin(), writes.begin() + 32768);
+            m_OldestWriteSequence = writes.front().Sequence;
+        }
+    }
+
+    void VoxelSceneWorld::RetireChunkData(uint32_t slot)
+    {
+        Gpu::ChunkRecord& record = m_Packed.Chunks[slot];
+        const uint32_t brickWords = Gpu::FullBrickWords((record.Flags & Gpu::ChunkTwoByteIndices) != 0u);
+        for (uint32_t brick = 0; brick < Gpu::BricksPerChunk; ++brick)
+        {
+            uint32_t& entry = m_Packed.BrickTable[slot * Gpu::BricksPerChunk + brick];
+            if ((entry & Gpu::EntryFull) != 0u)
+                m_RetiredPool.push_back({ entry & Gpu::EntryPayload, brickWords, m_Frame });
+            entry = Gpu::EntryEmpty;
+        }
+        if (m_PaletteWords[slot] > 0)
+            m_RetiredPalettes.push_back({ record.PaletteOffset, m_PaletteWords[slot], m_Frame });
+        m_PaletteWords[slot] = 0;
+        record.PaletteSize = 0;
+    }
+
+    bool VoxelSceneWorld::PackIntoSlot(const glm::ivec3& position, bool& regrid, std::optional<Gpu::PackedChunk> prepacked)
+    {
+        std::optional<Gpu::PackedChunk> packed = prepacked ? std::move(prepacked) : Gpu::PackChunk(*m_World, position);
+        if (!packed)
+            return true;
+        auto found = m_SlotOf.find(ChunkKey(position));
+        uint32_t slot = 0;
+        if (found == m_SlotOf.end())
+        {
+            if (packed->Bricks.empty() && packed->SurfaceBricks.empty() &&
+                std::all_of(packed->Entries.begin(), packed->Entries.end(), [](uint32_t e) { return e == Gpu::EntryEmpty; }))
+                return true; // (all air: nothing to draw, no slot)
+            if (!m_FreeSlots.empty())
+            {
+                slot = m_FreeSlots.back();
+                m_FreeSlots.pop_back();
+                m_Packed.Chunks[slot] = Gpu::ChunkRecord{};
+                std::fill_n(m_Packed.BrickTable.begin() + static_cast<std::ptrdiff_t>(slot) * Gpu::BricksPerChunk, Gpu::BricksPerChunk, Gpu::EntryEmpty);
+                m_SurfaceOf[slot].clear();
+                m_PaletteWords[slot] = 0;
+            }
+            else
+            {
+                if (m_Packed.Chunks.size() >= m_Packed.ChunkCapacity)
+                    return false;
+                slot = static_cast<uint32_t>(m_Packed.Chunks.size());
+                m_Packed.Chunks.emplace_back();
+                m_Packed.BrickTable.resize(m_Packed.BrickTable.size() + Gpu::BricksPerChunk, Gpu::EntryEmpty);
+                m_Packed.PoolEnd.push_back(0);
+                m_Packed.PaletteEnd.push_back(0);
+                m_Packed.SurfaceEnd.push_back(0);
+                m_SurfaceOf.emplace_back();
+                m_PaletteWords.push_back(0);
+            }
+            m_Packed.Chunks[slot].Chunk = position;
+            m_SlotOf[ChunkKey(position)] = slot;
+            const glm::ivec3 g = position - m_Packed.GridMin;
+            if (glm::any(glm::lessThan(g, glm::ivec3(0))) || glm::any(glm::greaterThanEqual(g, m_Packed.GridSize)))
+                regrid = true; // (the grid is built again around every slot once all are packed)
+            else
+                m_Packed.Grid[g.x + m_Packed.GridSize.x * (g.y + m_Packed.GridSize.y * static_cast<size_t>(g.z))] = slot;
+        }
+        else
+            slot = found->second;
+
+        // Only what changed is written: a full brick whose words are already in the pool keeps its place (the chunk's palette indices
+        // stay put as it grows), the palette too when it is the same; replaced words are retired.
+        Gpu::ChunkRecord& record = m_Packed.Chunks[slot];
+        const bool samePalette = record.PaletteSize == packed->Palette.size() &&
+                                 record.PaletteOffset + record.PaletteSize <= m_Packed.Palettes.size() &&
+                                 std::equal(packed->Palette.begin(), packed->Palette.end(), m_Packed.Palettes.begin() + record.PaletteOffset);
+        const bool oldTwoByte = (record.Flags & Gpu::ChunkTwoByteIndices) != 0u;
+        const bool sameWidth = oldTwoByte == packed->TwoByteIndices;
+        const uint32_t brickWords = Gpu::FullBrickWords(packed->TwoByteIndices);
+        const uint32_t oldBrickWords = Gpu::FullBrickWords(oldTwoByte);
+        std::array<uint32_t, Gpu::BricksPerChunk> entries{};
+        std::vector<RetiredRange> retire;
+        for (uint32_t brick = 0; brick < Gpu::BricksPerChunk; ++brick)
+        {
+            const uint32_t entry = packed->Entries[brick];
+            const uint32_t old = m_Packed.BrickTable[slot * Gpu::BricksPerChunk + brick];
+            const bool oldFull = (old & Gpu::EntryFull) != 0u;
+            if ((entry & Gpu::EntryFull) == 0u)
+            {
+                entries[brick] = entry;
+                if (oldFull)
+                    retire.push_back({ old & Gpu::EntryPayload, oldBrickWords, m_Frame });
+                continue;
+            }
+            const uint32_t* fresh = packed->Bricks.data() + (entry & Gpu::EntryPayload);
+            if (samePalette && sameWidth && oldFull && (old & Gpu::EntryPayload) + brickWords <= m_Packed.Pool.size() &&
+                std::equal(fresh, fresh + brickWords, m_Packed.Pool.begin() + (old & Gpu::EntryPayload)))
+            {
+                entries[brick] = old;
+                continue;
+            }
+            uint32_t offset = 0;
+            if (!AllocateWords(m_Packed.Pool, m_Packed.PoolCapacity, m_FreePool, brickWords, offset))
+                return false;
+            std::copy(fresh, fresh + brickWords, m_Packed.Pool.begin() + offset);
+            RecordWrite(m_PoolWrites, offset, brickWords);
+            entries[brick] = Gpu::EntryFull | offset;
+            if (oldFull)
+                retire.push_back({ old & Gpu::EntryPayload, oldBrickWords, m_Frame });
+        }
+        if (!samePalette)
+        {
+            uint32_t offset = 0;
+            const uint32_t words = PaletteClass(static_cast<uint32_t>(packed->Palette.size()));
+            if (!AllocateWords(m_Packed.Palettes, m_Packed.PaletteCapacity, m_FreePalettes, words, offset))
+                return false;
+            std::copy(packed->Palette.begin(), packed->Palette.end(), m_Packed.Palettes.begin() + offset);
+            RecordWrite(m_PaletteWrites, offset, static_cast<uint32_t>(packed->Palette.size()));
+            if (m_PaletteWords[slot] > 0)
+                retire.push_back({ record.PaletteOffset | 0x80000000u, m_PaletteWords[slot], m_Frame });
+            m_PaletteWords[slot] = words;
+            record.PaletteOffset = offset;
+            record.PaletteSize = static_cast<uint32_t>(packed->Palette.size());
+        }
+        for (const RetiredRange& range : retire)
+        {
+            if ((range.Offset & 0x80000000u) != 0u)
+                m_RetiredPalettes.push_back({ range.Offset & 0x7fffffffu, range.Size, range.Frame });
+            else
+                m_RetiredPool.push_back(range);
+        }
+        std::copy(entries.begin(), entries.end(), m_Packed.BrickTable.begin() + static_cast<std::ptrdiff_t>(slot) * Gpu::BricksPerChunk);
+        record.Chunk = position;
+        record.Flags = packed->TwoByteIndices ? Gpu::ChunkTwoByteIndices : 0u;
+        m_SurfaceOf[slot] = std::move(packed->SurfaceBricks);
+        return true;
+    }
+
+    VoxelSceneWorld::EditResult VoxelSceneWorld::UnloadChunks(const std::vector<glm::ivec3>& chunks)
+    {
+        const auto start = std::chrono::steady_clock::now();
+        EditResult result;
+        // Each slot's words retired, the slot freed (out of the grid, its record marked free), the chunk out of the world; then the face
+        // neighbours repacked (their bricks on the shared face may be exposed now: a missing chunk is air to the surface test).
+        ankerl::unordered_dense::set<uint64_t> removed;
+        for (const glm::ivec3& position : chunks)
+        {
+            if (!m_World->Find(position))
+                continue;
+            if (auto found = m_SlotOf.find(ChunkKey(position)); found != m_SlotOf.end())
+            {
+                const uint32_t slot = found->second;
+                RetireChunkData(slot);
+                m_Packed.Chunks[slot].Flags = Gpu::ChunkFree;
+                m_SurfaceOf[slot].clear();
+                const glm::ivec3 g = position - m_Packed.GridMin;
+                if (!glm::any(glm::lessThan(g, glm::ivec3(0))) && !glm::any(glm::greaterThanEqual(g, m_Packed.GridSize)))
+                    m_Packed.Grid[g.x + m_Packed.GridSize.x * (g.y + m_Packed.GridSize.y * static_cast<size_t>(g.z))] = Gpu::NoChunk;
+                m_RetiredSlots.emplace_back(slot, m_Frame);
+                m_SlotOf.erase(found);
+            }
+            m_World->Unload(position);
+            m_EditedChunks.erase(ChunkKey(position));
+            removed.insert(ChunkKey(position));
+            result.Brush.ChangedChunks.push_back(position);
+        }
+        if (removed.empty())
+            return result;
+        // A face neighbour's bricks on the shared face may be exposed now (a missing chunk is air): its non-empty bricks there join its
+        // surface list -- a superset of the exposed ones (the culling pass rejects the hidden), no voxels scanned.
+        static constexpr glm::ivec3 faces[6] = { { 1, 0, 0 }, { -1, 0, 0 }, { 0, 1, 0 }, { 0, -1, 0 }, { 0, 0, 1 }, { 0, 0, -1 } };
+        for (uint64_t key : removed)
+            for (const glm::ivec3& face : faces)
+            {
+                const glm::ivec3 next = ChunkFromKey(key) + face;
+                const auto slot = m_SlotOf.find(ChunkKey(next));
+                if (removed.contains(ChunkKey(next)) || slot == m_SlotOf.end())
+                    continue;
+                // The neighbour's layer of bricks against the removed chunk: the axis of `face`, at its low end (the removed chunk lies
+                // below it on that axis) or its high end.
+                const int axis = face.x != 0 ? 0 : (face.y != 0 ? 1 : 2);
+                const int layer = face[axis] > 0 ? 0 : BricksPerAxis - 1;
+                std::vector<uint16_t>& surface = m_SurfaceOf[slot->second];
+                for (int a = 0; a < BricksPerAxis; ++a)
+                    for (int b = 0; b < BricksPerAxis; ++b)
+                    {
+                        glm::ivec3 brick(0);
+                        brick[axis] = layer;
+                        brick[(axis + 1) % 3] = a;
+                        brick[(axis + 2) % 3] = b;
+                        const uint16_t index = static_cast<uint16_t>(brick.x + brick.y * 8 + brick.z * 64);
+                        if (m_Packed.BrickTable[slot->second * Gpu::BricksPerChunk + index] != Gpu::EntryEmpty &&
+                            std::find(surface.begin(), surface.end(), index) == surface.end())
+                            surface.push_back(index);
+                    }
+                std::sort(surface.begin(), surface.end());
+            }
+        RebuildSurfaceList();
+        m_SkyLightStale = true;
+        ++m_EditsSinceRepack;
+        ++m_EditRevision;
+        UpdateSkyLight();
+        result.Milliseconds = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+        return result;
+    }
+
+    void VoxelSceneWorld::CommitEdit(EditResult& result, const glm::ivec3& lo, const glm::ivec3& hi, bool edited)
+    {
+        if (edited)
+            for (const std::vector<glm::ivec3>* list : { &result.Brush.ChangedChunks, &result.Brush.LoadedChunks })
+                for (const glm::ivec3& chunk : *list)
+                    m_EditedChunks.insert(ChunkKey(chunk));
 
         // The chunks to repack: the changed and loaded ones, and the face neighbours whose bricks on the shared face may have become
         // visible or hidden (the surface test reads across): those of a changed chunk the brush reaches the face of, every neighbour of
@@ -349,95 +662,20 @@ namespace Nox::Voxel
             return std::tie(a.y, a.z, a.x) < std::tie(b.y, b.z, b.x);
         });
 
-        // Each into its slot (a new chunk: a new slot), its bricks and palette appended to the spare room. Out of room, or a chunk
-        // outside the grid: everything repacked.
-        bool repack = false;
+        // Each into its slot (a new chunk: a free slot, else a new one), its changed bricks and palette written into free ranges or the
+        // spare room (VX6: freed ranges come back after a quarantine). Out of room: everything repacked; a chunk outside the grid: only
+        // the grid built again around the slots.
+        bool repack = false, regrid = false;
         for (const glm::ivec3& position : result.RepackedChunks)
-        {
-            std::optional<Gpu::PackedChunk> packed = Gpu::PackChunk(*m_World, position);
-            if (!packed)
-                continue;
-            auto found = m_SlotOf.find(ChunkKey(position));
-            uint32_t slot = 0;
-            if (found == m_SlotOf.end())
-            {
-                if (packed->Bricks.empty() && packed->SurfaceBricks.empty() &&
-                    std::all_of(packed->Entries.begin(), packed->Entries.end(), [](uint32_t e) { return e == Gpu::EntryEmpty; }))
-                    continue; // (all air: nothing to draw, no slot)
-                const glm::ivec3 g = position - m_Packed.GridMin;
-                if (m_Packed.Chunks.size() >= m_Packed.ChunkCapacity || glm::any(glm::lessThan(g, glm::ivec3(0))) ||
-                    glm::any(glm::greaterThanEqual(g, m_Packed.GridSize)))
-                {
-                    repack = true;
-                    break;
-                }
-                slot = static_cast<uint32_t>(m_Packed.Chunks.size());
-                m_Packed.Chunks.emplace_back();
-                m_Packed.BrickTable.resize(m_Packed.BrickTable.size() + Gpu::BricksPerChunk, Gpu::EntryEmpty);
-                m_Packed.PoolEnd.push_back(0);
-                m_Packed.PaletteEnd.push_back(0);
-                m_Packed.SurfaceEnd.push_back(0);
-                m_SurfaceOf.emplace_back();
-                m_SlotOf[ChunkKey(position)] = slot;
-                m_Packed.Grid[g.x + m_Packed.GridSize.x * (g.y + m_Packed.GridSize.y * static_cast<size_t>(g.z))] = slot;
-            }
-            else
-                slot = found->second;
-            // Only what changed is appended: a full brick whose words are already in the pool (an untouched brick -- the chunk's
-            // palette indices stay put as it grows) keeps its place, the palette too when it is the same. (A face neighbour usually
-            // appends nothing: only its surface list changes.)
-            Gpu::ChunkRecord& record = m_Packed.Chunks[slot];
-            const bool samePalette = record.PaletteSize == packed->Palette.size() &&
-                                     record.PaletteOffset + record.PaletteSize <= m_Packed.Palettes.size() &&
-                                     std::equal(packed->Palette.begin(), packed->Palette.end(), m_Packed.Palettes.begin() + record.PaletteOffset);
-            const bool sameWidth = (record.Flags & Gpu::ChunkTwoByteIndices) == (packed->TwoByteIndices ? Gpu::ChunkTwoByteIndices : 0u);
-            const uint32_t brickWords = Gpu::FullBrickWords(packed->TwoByteIndices);
-            std::array<uint32_t, Gpu::BricksPerChunk> entries{};
-            uint32_t appendWords = 0;
-            for (uint32_t brick = 0; brick < Gpu::BricksPerChunk; ++brick)
-            {
-                const uint32_t entry = packed->Entries[brick];
-                if ((entry & Gpu::EntryFull) == 0u)
-                {
-                    entries[brick] = entry;
-                    continue;
-                }
-                const uint32_t old = m_Packed.BrickTable[slot * Gpu::BricksPerChunk + brick];
-                const uint32_t* fresh = packed->Bricks.data() + (entry & Gpu::EntryPayload);
-                if (samePalette && sameWidth && (old & Gpu::EntryFull) != 0u && (old & Gpu::EntryPayload) + brickWords <= m_Packed.Pool.size() &&
-                    std::equal(fresh, fresh + brickWords, m_Packed.Pool.begin() + (old & Gpu::EntryPayload)))
-                    entries[brick] = old;
-                else
-                {
-                    entries[brick] = Gpu::EntryFull | (static_cast<uint32_t>(m_Packed.Pool.size()) + appendWords); // (placed below)
-                    appendWords += brickWords;
-                }
-            }
-            if (m_Packed.Pool.size() + appendWords > m_Packed.PoolCapacity ||
-                (!samePalette && m_Packed.Palettes.size() + packed->Palette.size() > m_Packed.PaletteCapacity))
+            if (!PackIntoSlot(position, regrid))
             {
                 repack = true;
                 break;
             }
-            for (uint32_t brick = 0; brick < Gpu::BricksPerChunk; ++brick)
-            {
-                const uint32_t entry = packed->Entries[brick];
-                if ((entry & Gpu::EntryFull) != 0u && (entries[brick] & Gpu::EntryPayload) >= m_Packed.Pool.size())
-                {
-                    const uint32_t* fresh = packed->Bricks.data() + (entry & Gpu::EntryPayload);
-                    m_Packed.Pool.insert(m_Packed.Pool.end(), fresh, fresh + brickWords); // (in the order the offsets were given)
-                }
-                m_Packed.BrickTable[slot * Gpu::BricksPerChunk + brick] = entries[brick];
-            }
-            record.Chunk = position;
-            if (!samePalette)
-            {
-                record.PaletteOffset = static_cast<uint32_t>(m_Packed.Palettes.size());
-                record.PaletteSize = static_cast<uint32_t>(packed->Palette.size());
-                m_Packed.Palettes.insert(m_Packed.Palettes.end(), packed->Palette.begin(), packed->Palette.end());
-            }
-            record.Flags = packed->TwoByteIndices ? Gpu::ChunkTwoByteIndices : 0u;
-            m_SurfaceOf[slot] = std::move(packed->SurfaceBricks);
+        if (!repack && regrid)
+        {
+            Gpu::BuildChunkGrid(m_Packed, GridMargin);
+            ++m_GridRevision;
         }
 
         if (repack)
@@ -457,8 +695,276 @@ namespace Nox::Voxel
         UpdateSkyLight();
     }
 
+    // ---- Streaming (VX6) ----------------------------------------------------------------------------------------------------------
+
+    void VoxelSceneWorld::NoteChunks(const std::vector<glm::ivec3>& chunks)
+    {
+        // Chunks an edit loaded below a loaded column belong to it (they go when it goes).
+        for (const glm::ivec3& chunk : chunks)
+            if (auto column = m_Columns.find(ChunkKey(glm::ivec3(chunk.x, 0, chunk.z))); column != m_Columns.end() &&
+                std::find(column->second.begin(), column->second.end(), chunk.y) == column->second.end())
+                column->second.push_back(chunk.y);
+    }
+
+    void VoxelSceneWorld::RestoreRetained(const glm::ivec3& chunkMin, const glm::ivec3& chunkMax)
+    {
+        std::vector<std::pair<glm::ivec3, std::unique_ptr<VoxelChunk>>> back;
+        for (int32_t z = chunkMin.z; z <= chunkMax.z; ++z)
+            for (int32_t y = chunkMin.y; y <= chunkMax.y; ++y)
+                for (int32_t x = chunkMin.x; x <= chunkMax.x; ++x)
+                {
+                    const glm::ivec3 position(x, y, z);
+                    auto found = m_Retained.find(ChunkKey(position));
+                    if (found == m_Retained.end() || m_World->Find(position))
+                        continue;
+                    auto chunk = std::make_unique<VoxelChunk>();
+                    std::string error;
+                    if (VoxelChunk::Decode(found->second, *chunk, error))
+                        back.emplace_back(position, std::move(chunk));
+                    m_Retained.erase(found);
+                }
+        if (back.empty())
+            return;
+        std::vector<glm::ivec3> positions;
+        for (const auto& [position, chunk] : back)
+            positions.push_back(position);
+        glm::ivec3 lo, hi;
+        ReplaceChunks(std::move(back), lo, hi, true);
+        NoteChunks(positions);
+    }
+
+    VoxelSceneWorld::StreamResult VoxelSceneWorld::Stream(const std::vector<glm::dvec3>& sources, uint32_t maxColumns, uint32_t maxJobs)
+    {
+        StreamResult result;
+        const VoxelGenerator* generator = m_World->Generator();
+        if (!m_Desc.Streaming || !generator || sources.empty())
+            return result;
+        const int32_t radius = std::clamp(m_Desc.ViewDistance, 1, 64);
+        const int64_t keep2 = int64_t(radius + 2) * (radius + 2), want2 = int64_t(radius) * radius;
+        std::vector<glm::ivec2> centers;
+        for (const glm::dvec3& source : sources)
+            centers.emplace_back(FloorDiv(static_cast<int32_t>(std::floor(source.x)), ChunkSize), FloorDiv(static_cast<int32_t>(std::floor(source.z)), ChunkSize));
+        auto distance2 = [&centers](const glm::ivec2& column)
+        {
+            int64_t best = std::numeric_limits<int64_t>::max();
+            for (const glm::ivec2& center : centers)
+                best = std::min(best, int64_t(column.x - center.x) * (column.x - center.x) + int64_t(column.y - center.y) * (column.y - center.y));
+            return best;
+        };
+        auto columnKey = [](const glm::ivec2& column) { return ChunkKey(glm::ivec3(column.x, 0, column.y)); };
+
+        // 1. Finished columns in (still wanted, not loaded meanwhile; a kept chunk instead of the generated one). Packed on the worker,
+        //    with neighbours outside the column taken for air: their surface lists are supersets, so no neighbour is repacked (a chunk
+        //    coming in only hides bricks; the culling pass rejects the hidden ones).
+        std::vector<StreamedChunk> batch;
+        uint32_t taken = 0;
+        for (auto job = m_ColumnJobs.begin(); job != m_ColumnJobs.end() && taken < maxColumns;)
+        {
+            if (job->Chunks.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
+            {
+                ++job;
+                continue;
+            }
+            std::vector<StreamedChunk> chunks = job->Chunks.get();
+            const uint64_t key = columnKey(job->Column);
+            if (distance2(job->Column) <= keep2 && !m_Columns.contains(key))
+            {
+                std::vector<int32_t>& ys = m_Columns[key];
+                for (StreamedChunk& chunk : chunks)
+                {
+                    ys.push_back(chunk.Position.y);
+                    if (m_World->Find(chunk.Position))
+                        continue; // (an edit loaded it meanwhile)
+                    if (auto kept = m_Retained.find(ChunkKey(chunk.Position)); kept != m_Retained.end())
+                    {
+                        std::string error;
+                        auto restored = std::make_unique<VoxelChunk>();
+                        if (VoxelChunk::Decode(kept->second, *restored, error))
+                        {
+                            chunk.Data = std::move(restored);
+                            chunk.Packed.reset(); // (packed here, from the world)
+                            if (!m_KeepChunks.contains(kept->first))
+                                m_EditedChunks.insert(kept->first);
+                        }
+                        m_Retained.erase(kept);
+                    }
+                    batch.push_back(std::move(chunk));
+                }
+                ++m_ColumnsLoaded;
+                ++taken;
+            }
+            job = m_ColumnJobs.erase(job);
+        }
+        if (!batch.empty())
+        {
+            const auto t = std::chrono::steady_clock::now();
+            result.LoadedMin = glm::ivec3(std::numeric_limits<int32_t>::max());
+            result.LoadedMax = glm::ivec3(std::numeric_limits<int32_t>::min());
+            for (StreamedChunk& chunk : batch)
+                if (m_World->Insert(chunk.Position, std::move(chunk.Data)))
+                {
+                    result.Loaded.Brush.LoadedChunks.push_back(chunk.Position);
+                    result.LoadedMin = glm::min(result.LoadedMin, chunk.Position * ChunkSize);
+                    result.LoadedMax = glm::max(result.LoadedMax, chunk.Position * ChunkSize + glm::ivec3(ChunkSize - 1));
+                }
+                else
+                    chunk.Packed.reset();
+            bool repack = false, regrid = false;
+            for (StreamedChunk& chunk : batch)
+                if (m_World->Find(chunk.Position) && !PackIntoSlot(chunk.Position, regrid, std::move(chunk.Packed)))
+                {
+                    repack = true;
+                    break;
+                }
+            if (repack)
+            {
+                Repack();
+                result.Loaded.Repacked = true;
+            }
+            else if (!result.Loaded.Brush.LoadedChunks.empty())
+            {
+                if (regrid)
+                {
+                    Gpu::BuildChunkGrid(m_Packed, GridMargin);
+                    ++m_GridRevision;
+                }
+                RebuildSurfaceList();
+                m_Packed.SkyLight.resize(m_Packed.Chunks.size() * Gpu::SkyLightWordsPerChunk, 0x0f0f0f0fu);
+                m_SkyLightStale = true;
+                ++m_EditsSinceRepack;
+            }
+            if (!result.Loaded.Brush.LoadedChunks.empty())
+            {
+                ++m_EditRevision;
+                UpdateSkyLight();
+            }
+            m_LoadMs += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t).count();
+        }
+
+        // 2. Columns beyond the view distance (and two chunks of slack) out -- a few a call; edited and stamped chunks kept encoded.
+        std::vector<glm::ivec3> out;
+        uint32_t dropped = 0;
+        for (auto column = m_Columns.begin(); column != m_Columns.end() && dropped < maxColumns;)
+        {
+            const glm::ivec3 c = ChunkFromKey(column->first);
+            if (distance2(glm::ivec2(c.x, c.z)) <= keep2)
+            {
+                ++column;
+                continue;
+            }
+            for (int32_t y : column->second)
+            {
+                const glm::ivec3 position(c.x, y, c.z);
+                const uint64_t key = ChunkKey(position);
+                if (const VoxelChunk* chunk = m_World->Find(position))
+                {
+                    if (m_EditedChunks.contains(key) || m_KeepChunks.contains(key))
+                        m_Retained[key] = chunk->Encode();
+                    out.push_back(position);
+                }
+            }
+            column = m_Columns.erase(column);
+            ++m_ColumnsUnloaded;
+            ++dropped;
+        }
+        if (!out.empty())
+        {
+            const auto t = std::chrono::steady_clock::now();
+            result.Unloaded = UnloadChunks(out);
+            m_UnloadMs += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t).count();
+        }
+
+        // 3. Missing columns within the view distance, nearest first, onto worker threads.
+        if (m_ColumnJobs.size() < maxJobs)
+        {
+            ankerl::unordered_dense::set<uint64_t> running;
+            for (const ColumnJob& job : m_ColumnJobs)
+                running.insert(columnKey(job.Column));
+            std::vector<std::pair<int64_t, glm::ivec2>> missing;
+            ankerl::unordered_dense::set<uint64_t> seen;
+            for (const glm::ivec2& center : centers)
+                for (int32_t dz = -radius; dz <= radius; ++dz)
+                    for (int32_t dx = -radius; dx <= radius; ++dx)
+                    {
+                        const glm::ivec2 column = center + glm::ivec2(dx, dz);
+                        const uint64_t key = columnKey(column);
+                        if (int64_t(dx) * dx + int64_t(dz) * dz > want2 || m_Columns.contains(key) || running.contains(key) || !seen.insert(key).second)
+                            continue;
+                        missing.emplace_back(distance2(column), column);
+                    }
+            std::sort(missing.begin(), missing.end(), [](const auto& a, const auto& b)
+            {
+                return a.first != b.first ? a.first < b.first : std::tie(a.second.x, a.second.y) < std::tie(b.second.x, b.second.y);
+            });
+            const bool secret = m_World->SecretLayer();
+            const int32_t minY = m_World->MinChunkY(), maxY = m_World->MaxChunkY();
+            for (size_t i = 0; i < missing.size() && m_ColumnJobs.size() < maxJobs; ++i)
+            {
+                const glm::ivec2 column = missing[i].second;
+                ColumnJob job;
+                job.Column = column;
+                // Its surface heights, then every chunk from one below its lowest surface to its highest (as the first build's region).
+                const VoxelWorldSettings settings = m_World->Settings();
+                if (!m_Workers)
+                    m_Workers = std::make_unique<VoxelWorkers>(std::max(1u, std::min(VoxelBuildThreads() - 1u, 8u)));
+                auto task = std::make_shared<std::packaged_task<std::vector<StreamedChunk>()>>([generator, column, secret, minY, maxY, settings]()
+                {
+                    std::vector<StreamedChunk> chunks;
+                    const ColumnHeights heights = generator->Column(column.x, column.y);
+                    const int32_t low = std::max(FloorDiv(heights.MinSurface, ChunkSize) - 1, minY);
+                    const int32_t high = std::min(FloorDiv(heights.MaxSurface, ChunkSize), maxY);
+                    VoxelWorld local(settings); // (the column alone: its chunks see each other, the rest is air to the surface test)
+                    for (int32_t y = low; y <= high; ++y)
+                    {
+                        StreamedChunk chunk;
+                        chunk.Position = glm::ivec3(column.x, y, column.y);
+                        chunk.Data = std::make_unique<VoxelChunk>();
+                        generator->Generate(chunk.Position, heights, secret, *chunk.Data);
+                        local.Insert(chunk.Position, std::make_unique<VoxelChunk>(*chunk.Data));
+                        chunks.push_back(std::move(chunk));
+                    }
+                    for (StreamedChunk& chunk : chunks)
+                        chunk.Packed = Gpu::PackChunk(local, chunk.Position);
+                    return chunks;
+                });
+                job.Chunks = task->get_future();
+                m_Workers->Run([task]() { (*task)(); });
+                m_ColumnJobs.push_back(std::move(job));
+            }
+        }
+        return result;
+    }
+
+    void VoxelSceneWorld::FinishStreaming()
+    {
+        for (ColumnJob& job : m_ColumnJobs)
+            if (job.Chunks.valid())
+                job.Chunks.wait();
+    }
+
+    VoxelSceneWorld::StreamStats VoxelSceneWorld::GetStreamStats() const
+    {
+        StreamStats stats;
+        stats.Columns = m_Columns.size();
+        stats.InFlight = m_ColumnJobs.size();
+        stats.Retained = m_Retained.size();
+        stats.ColumnsLoaded = m_ColumnsLoaded;
+        stats.ColumnsUnloaded = m_ColumnsUnloaded;
+        stats.LoadMs = m_LoadMs;
+        stats.UnloadMs = m_UnloadMs;
+        stats.SkyMs = m_SkyMs;
+        return stats;
+    }
+
     bool VoxelSceneWorld::UpdateSkyLight()
     {
+        const auto skyStart = std::chrono::steady_clock::now();
+        struct SkyTimer
+        {
+            double& Total;
+            std::chrono::steady_clock::time_point Start;
+            ~SkyTimer() { Total += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - Start).count(); }
+        } skyTimer{ m_SkyMs, skyStart };
         // The sky light floods the whole grid (a cave opened to the sky lights up as far as the light reaches): ~10 ms for a few hundred
         // chunks -- on a worker thread from a copy of the brick table, the result swapped in here (the next frame or the one after).
         bool changed = false;
