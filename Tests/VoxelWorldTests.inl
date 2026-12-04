@@ -2379,3 +2379,81 @@ static void TestVoxelStreaming()
           world->Packed().ChunkCapacity, checkedChunks, wrong, missing, extra, dugAfter, world->Generation() - generationBefore,
           world->GridRevision() - gridBefore, end.LoadMs, end.UnloadMs, end.SkyMs);
 }
+
+// An endless world's collision near the players (VX6 part 1b): built on a worker from a snapshot of the near chunks and a ring around
+// them, its chunks equal a full build's; edits made after the snapshot, applied to it, give a full build's too.
+static void TestVoxelNearCollision()
+{
+    using namespace VoxelWorldTest;
+    SECTION("voxel collision near the players (VX6)");
+
+    Nox::Voxel::VoxelSceneWorldDesc desc;
+    desc.RegionRadius = 3;
+    auto world = std::make_shared<Nox::Voxel::VoxelSceneWorld>(desc);
+    while (!world->IsReady())
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    std::shared_ptr<Nox::Voxel::VoxelSceneWorld> edited = world->CloneForEditing();
+    const float size = 10.0f;
+    const VoxelWorld& voxels = *edited->World();
+    auto chunksIn = [&](int radius)
+    {
+        std::vector<glm::ivec3> chunks;
+        for (int z = -radius; z <= radius; ++z)
+            for (int x = -radius; x <= radius; ++x)
+                if (x * x + z * z <= radius * radius)
+                    for (int y = voxels.MinChunkY(); y <= voxels.MaxChunkY(); ++y)
+                        if (voxels.Find({ x, y, z }))
+                            chunks.emplace_back(x, y, z);
+        return chunks;
+    };
+    const std::vector<glm::ivec3> nearChunks = chunksIn(1);
+    auto snapshot = std::make_unique<VoxelWorld>(voxels.Settings());
+    for (const glm::ivec3& chunk : chunksIn(2))
+        snapshot->Insert(chunk, std::make_unique<VoxelChunk>(*voxels.Find(chunk)));
+    const auto start = std::chrono::steady_clock::now();
+    Nox::Voxel::VoxelCollision nearBuild(edited, std::move(snapshot), nearChunks, size);
+    // An edit after the snapshot, while it builds.
+    int surface = 0;
+    for (int y = 400; y > -400; --y)
+        if (voxels.GetVoxel({ 30, y, 30 }) != Air)
+        {
+            surface = y;
+            break;
+        }
+    const VoxelBrush dig = VoxelBrush::Sphere(glm::dvec3(30, surface, 30), 9.0, BrushOperation::Subtract, Air, 1.0, 3);
+    const Nox::Voxel::VoxelSceneWorld::EditResult result = edited->Apply(dig);
+    while (!nearBuild.IsReady())
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    const double buildMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+    nearBuild.Update(voxels, dig.MinVoxel(), dig.MaxVoxel(), result.Brush.ChangedChunks, result.Brush.LoadedChunks);
+
+    // A full build of the edited world: the near chunks the same, bit for bit; nothing beyond them.
+    const std::vector<Nox::Voxel::VoxelCollision::Chunk> full = Nox::Voxel::VoxelCollision::Build(voxels, size);
+    std::map<uint64_t, const Nox::Voxel::VoxelCollision::Chunk*> fullOf;
+    for (const auto& chunk : full)
+        fullOf[ChunkKey(chunk.Coord)] = &chunk;
+    std::set<uint64_t> nearKeys;
+    for (const glm::ivec3& chunk : nearChunks)
+        nearKeys.insert(ChunkKey(chunk));
+    size_t differ = 0, compared = 0, outside = 0, missing = 0;
+    std::set<uint64_t> built;
+    for (const auto& chunk : nearBuild.Chunks())
+    {
+        built.insert(ChunkKey(chunk.Coord));
+        if (!nearKeys.contains(ChunkKey(chunk.Coord)))
+        {
+            ++outside; // (an edit's rebuild may add ring chunks: the scene keeps the near ones only)
+            continue;
+        }
+        ++compared;
+        const auto found = fullOf.find(ChunkKey(chunk.Coord));
+        differ += found == fullOf.end() || found->second->Positions != chunk.Positions || found->second->Indices != chunk.Indices ||
+                  found->second->Materials != chunk.Materials;
+    }
+    for (uint64_t key : nearKeys)
+        missing += fullOf.contains(key) && !built.contains(key);
+    CHECK(compared > 0 && differ == 0 && missing == 0,
+          "{} near chunks (and a ring) built from a snapshot in {:.0f} ms while a dig changed the world, the dig applied after: {} compared "
+          "with a full build, {} differ, {} missing ({} ring chunks rebuilt by the edit, left out by the scene)",
+          nearChunks.size(), buildMs, compared, differ, missing, outside);
+}

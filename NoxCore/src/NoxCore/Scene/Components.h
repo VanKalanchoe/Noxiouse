@@ -1040,6 +1040,11 @@ namespace Nox
         AssetHandle StampModel = 0;      // a mesh imported from a .vox (its source file is stamped); 0: none
         glm::ivec3 StampPosition{ 0 };   // voxels: where the model's bottom centre goes
         bool StampOnTerrain = true;      // StampPosition.y counts from the terrain's surface
+        // An endless world (VX6): generated around the camera and the players as they move (RegionRadius unused), the far columns
+        // unloaded; collision only within CollisionDistance of them.
+        bool Endless = false;
+        float ViewDistance = 128.0f;     // metres
+        float CollisionDistance = 16.0f; // metres
         // Multiplayer (VX5 part 3): what the server allows a client's brushes (0: no limit). Brushes the server's own scripts apply are
         // not limited.
         float NetEditReach = 8.0f;       // metres from one of the client's own entities to the brush's centre

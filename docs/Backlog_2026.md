@@ -466,7 +466,10 @@ Built items many of which the user has not tested yet (marked "untested"); the p
   multiplayer". User-tested 2026-12-04 ("works"). Open: per-player reveals, a reveal shell ahead of the digger.
 - 2026-12-04: **VX6 part 1a, streaming core** (GPU free lists with quarantine and logged writes, grid rebuilt alone and per table
   copy in the renderer, UnloadChunks, VoxelSceneWorld::Stream with persistent workers and kept edited chunks). NoxToolsTest "voxel
-  streaming". Edits now reuse freed GPU space (visible in Play and with the Voxel Brush). Scene wiring next (part 1b).
+  streaming". Edits now reuse freed GPU space (visible in Play and with the Voxel Brush). User-tested 2026-12-04 ("works").
+- 2026-12-04: **VX6 part 1b, endless worlds in scenes** (Endless / View Distance / Collision Distance; streaming around the camera
+  and players; near-player collision from snapshots on a worker, physics by difference; Chunk Meshes fall back to Brick Boxes).
+  NoxToolsTest "voxel collision near the players". Not yet run in the editor.
 
 - 2026-11-26 (user-tested 2026-11-27): **VX0 MagicaVoxel `.vox` models** (`Voxel_Plan_2026-11.md` §4): the Content Browser imports
   `.vox` with the **Import Voxel Model** window (Voxel Size, Pivot, Merge Faces, Combine Models) into static meshes with exact palette

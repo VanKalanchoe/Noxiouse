@@ -456,8 +456,11 @@ sets, a reveal shell ahead of the digger, a server-side script hook for game rul
 8 frames; the renderer uploads logged writes), the chunk grid rebuilt alone when a chunk lands outside it (per table copy in the
 renderer), UnloadChunks, and VoxelSceneWorld::Stream: columns within the view distance generated and packed on persistent workers
 (surface lists supersets: no neighbour repacks), a few a frame, the far ones unloaded, edited chunks kept encoded. 0.11 ms a frame
-(worst 2.9) at view distance 3. Next: part 1b (the component's Endless / View Distance, camera and players as sources, collision and
-chunk meshes following, multiplayer and secrets on streamed chunks), part 2 (brick mips, LOD by distance).
+(worst 2.9) at view distance 3; user-tested 2026-12-04 (edits after the change). **Part 1b (2026-12-04, tested offline where it can
+be):** endless worlds in scenes -- the component's Endless / View Distance / Collision Distance; Scene::UpdateVoxelStreaming streams the
+scene's own copy around the camera and the players; collision near them only, built on a worker from a snapshot (near chunks and a ring)
+and sent to physics by difference, edits during a build replayed; Chunk Meshes not for endless worlds yet (Brick Boxes then); the brush
+log not compacted there; clients skip chunks they have not streamed. Next: part 2 (brick mips, LOD by distance), Chunk Meshes streaming.
 
 The voxel draw (box list + DDA, depth only) in every pass that draws geometry itself: sun shadow cascades (cascade caching invalidated
 by edits inside a cascade's bounds), the local-light shadow atlas, the irradiance volume and reflection probe captures, extra views

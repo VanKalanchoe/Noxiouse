@@ -997,6 +997,8 @@ namespace Nox::Voxel
             const VoxelChunk* data = world.World()->Find(chunk);
             if (data && data->Hash() == hash)
                 continue;
+            if (!data && world.Desc().Streaming)
+                continue; // (an endless world: not streamed in here yet -- generated when it is, its edits come as brushes)
             ++m_Stats.HashMismatches;
             m_Requested.insert(ChunkKey(chunk));
             m_ToRequest.push_back(chunk);

@@ -113,6 +113,7 @@ file-reference
 
 ## What's New (November 2026)
 
+- **Endless voxel worlds (Voxel plan VX6, part 1b, 2026-12-04):** tick Endless on the Voxel World card: the world is generated around the camera and the players as they move and unloaded behind them, edits kept; solid within Collision Distance of them. See Assets & Streaming section 5.
 - **Voxel edits reuse GPU space (Voxel plan VX6, part 1a, 2026-12-04):** the space an edit frees is reused a few frames later, so long digging sessions no longer end in a full repack (a one-frame blink); the groundwork for an endless streamed world (generated around the camera on worker threads; scenes use it next). See Assets & Streaming section 5.
 - **Hidden ores in multiplayer (Voxel plan VX5, part 5, 2026-12-04):** with Hide Underground Content (on by default) players' games generate no ores; the server reveals one once it is exposed -- by a dig, or near a player -- so X-ray cheats see nothing nobody has reached. See Assets & Streaming section 5.
 - **Debris when digging (Voxel plan VX5, part 4b, 2026-12-03):** every dig throws small pieces in the removed voxels' colours that fall, bounce on the voxels and fade -- on every player's screen, nothing sent over the network. See Assets & Streaming section 5.

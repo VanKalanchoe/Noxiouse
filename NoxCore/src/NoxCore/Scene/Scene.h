@@ -1,5 +1,7 @@
 #pragma once
 #include <set>
+
+#include <ankerl/unordered_dense.h>
 #include <entt/entt.hpp>
 #include <filesystem>
 #include <map>
@@ -465,6 +467,9 @@ namespace Nox
         static const VoxelWorldCacheEntry* FindCachedVoxelWorld(const Voxel::VoxelSceneWorldDesc& desc);
         static void RememberVoxelWorld(const std::shared_ptr<Voxel::VoxelSceneWorld>& world, const std::shared_ptr<Voxel::VoxelCollision>& collision);
         void SubmitVoxelWorld();
+        // An endless world (VX6): the stream sources (world voxels), streaming, and the collision near them.
+        std::vector<glm::dvec3> VoxelStreamSources() const;
+        void UpdateVoxelStreaming(float collisionDistanceMeters, bool wait);
         // Before the first edit: this scene's own copy of the world and its collision (`editsLogged`: the editor's, whose edits go into
         // the component's log and the world's description).
         void MakeVoxelWorldEditable(bool editsLogged);
@@ -665,6 +670,18 @@ namespace Nox
         bool m_VoxelWorldEditable = false; // this scene's own copy (ApplyVoxelBrush)
         bool m_VoxelWorldEditsLogged = false; // ... made by the editor's Voxel Brush: its description holds the edit log (the cache may keep it)
         std::unique_ptr<Voxel::VoxelDebris> m_VoxelDebris; // the edits' debris (VX5 part 4b; while the game runs)
+        // Endless worlds' collision near the players (VX6): the build in flight, its near set's key, the edits made since its snapshot,
+        // and each chunk's triangles' hash in the physics scene (what changed is sent).
+        std::shared_ptr<Voxel::VoxelCollision> m_VoxelNearBuild;
+        uint64_t m_VoxelNearKey = 0, m_VoxelNearBuildKey = 0;
+        struct VoxelEditBox
+        {
+            glm::ivec3 Min{ 0 }, Max{ 0 };
+            std::vector<glm::ivec3> Changed, Loaded;
+        };
+        std::vector<VoxelEditBox> m_VoxelNearBuildEdits; // edits since the build's snapshot: applied to its result before it is used
+        ankerl::unordered_dense::map<uint64_t, uint64_t> m_VoxelPhysicsHashes;
+        bool m_VoxelChunkMeshStreamWarned = false;
         entt::entity m_VoxelCollisionOwner = entt::null;
         // The world as chunk meshes while Renderer Settings > Voxel Primary Visibility is Chunk Meshes (SyncGpuScene; shared with Play).
         std::shared_ptr<VoxelChunkMeshes> m_VoxelChunkMeshes;
