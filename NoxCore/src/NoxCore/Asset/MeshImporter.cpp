@@ -147,7 +147,7 @@ namespace Nox
         }
 
         // One level of clusters, always drawn (no coarser version).
-        void buildMeshlets(MeshData& data, std::vector<uint32_t> indices)
+        void buildMeshlets(MeshData& data, std::vector<uint32_t> indices, bool fast = false)
         {
             // Indexed, the triangles in vertex cache order (the meshlets then gather neighbors) and the vertices in the order the
             // triangles first use them (meshoptimizer's vertex cache and vertex fetch steps): a cluster's vertices lie close in memory.
@@ -162,9 +162,13 @@ namespace Nox
             std::vector<meshopt_Meshlet> meshlets(meshopt_buildMeshletsBound(indices.size(), shaderio::MAX_VERTICES, shaderio::MAX_PRIMITIVES));
             std::vector<unsigned int> meshletVertices(indices.size());
             std::vector<unsigned char> meshletTriangles(indices.size());
-            meshlets.resize(meshopt_buildMeshlets(meshlets.data(), meshletVertices.data(), meshletTriangles.data(), indices.data(), indices.size(),
-                                                  &data.Vertices[0].pos.x, data.Vertices.size(), sizeof(shaderio::Vertex),
-                                                  shaderio::MAX_VERTICES, shaderio::MAX_PRIMITIVES, 0.0f));
+            if (fast) // (the triangles are in vertex cache order already: cut along it)
+                meshlets.resize(meshopt_buildMeshletsScan(meshlets.data(), meshletVertices.data(), meshletTriangles.data(), indices.data(), indices.size(),
+                                                          data.Vertices.size(), shaderio::MAX_VERTICES, shaderio::MAX_PRIMITIVES));
+            else
+                meshlets.resize(meshopt_buildMeshlets(meshlets.data(), meshletVertices.data(), meshletTriangles.data(), indices.data(), indices.size(),
+                                                      &data.Vertices[0].pos.x, data.Vertices.size(), sizeof(shaderio::Vertex),
+                                                      shaderio::MAX_VERTICES, shaderio::MAX_PRIMITIVES, 0.0f));
 
             for (const meshopt_Meshlet& meshlet : meshlets)
             {
@@ -4349,7 +4353,7 @@ namespace Nox
         return result;
     }
 
-    void MeshImporter::BuildRuntimeGeometry(MeshData& data, std::vector<uint32_t> indices, bool generateTangents)
+    void MeshImporter::BuildRuntimeGeometry(MeshData& data, std::vector<uint32_t> indices, bool generateTangents, bool fastClusters)
     {
         data.Bounds.clear();
         data.Draws.clear();
@@ -4359,7 +4363,7 @@ namespace Nox
             return;
         if (generateTangents)
             GenerateMissingTangents(data.Vertices, indices);
-        buildMeshlets(data, indices);
+        buildMeshlets(data, indices, fastClusters);
     }
 
     void MeshImporter::BuildCookedGeometry(MeshData& data, std::vector<uint32_t> indices, bool generateTangents)

@@ -2007,6 +2007,10 @@ namespace Nox
             bool PendingLost = false;
             uint64_t Bytes = 0;
             uint64_t UploadedBytes = 0; // the last frame's
+            // Chunk Meshes draw the world as meshes: nothing reads the bricks (pool, palettes, brick tables, surface list) -- only the sky
+            // light (with the grid and the chunk records) for the darkening underground. Their uploads are skipped meanwhile (the user's
+            // 1 m endless world: 16-18 ms frames uploading bricks no pass drew); true once one was: a switch away uploads everything again.
+            bool BricksSkipped = false;
             // The surface bricks' bounds in world voxels (the automatic irradiance volume covers them; set with the world).
             glm::ivec3 SurfaceMinVoxel{ 0 };
             glm::ivec3 SurfaceMaxVoxel{ 0 };

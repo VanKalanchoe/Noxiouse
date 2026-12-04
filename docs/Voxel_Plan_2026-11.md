@@ -497,8 +497,10 @@ still hitched 20-46 ms (main-thread vertex packing of ~45 parts a frame) and loa
 part uploads packed by a job (begin / write on a worker / publish, the old part drawn until then), streamed chunks re-mesh only the
 facing parts of their neighbours, profiler scopes. **Re-run (2026-12-05):** hitches fewer (frames over 25 ms 49 -> 7 of 300) but
 loading ~4x slower -- one packing job per batch, one batch at a time. **Third fixes the same day:** a job per part, two batches in
-flight, staging never waited for; SetPartQuads diffs border corners only (ApplyStream ~2x faster); scopes inside GPU Scene. Not yet
-re-run. Next: VX7.
+flight, staging never waited for; SetPartQuads diffs border corners only (ApplyStream ~2x faster); scopes inside GPU Scene. **Re-run:**
+still slow and hitching -- the new scopes showed 16-18 ms *Voxel World Upload* (bricks uploaded though Chunk Meshes draw) and the
+worker's cluster build. **Fourth fixes the same day:** bricks skipped while Chunk Meshes draw (sky light kept; whole upload on a switch
+back), scan clusters for voxel parts (~40% faster part meshes). Not yet re-run. Next: VX7.
 
 The voxel draw (box list + DDA, depth only) in every pass that draws geometry itself: sun shadow cascades (cascade caching invalidated
 by edits inside a cascade's bounds), the local-light shadow atlas, the irradiance volume and reflection probe captures, extra views
