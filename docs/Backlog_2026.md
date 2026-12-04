@@ -476,6 +476,8 @@ Built items many of which the user has not tested yet (marked "untested"); the p
   snapshot on the main thread (2-3 ms per chunk crossed). User test 2: half the frame rate while moving ("Transient over
   budget") and a ~4 s Stop -- fixed the same day (stable cull list sizes; cancelled column jobs; Stop writes back only the Play
   copy's ranges; Stop timed in the log). NoxToolsTest "voxel Play copy written back at Stop". Open: ~1 s to make the Play copy.
+  User test 3: still 60-70 fps moving, Stop ~1 s -- fixed the same day (changed boxes into m_frameChangedBounds instead of a
+  revision that redrew all cascades and probes; dirty pages for Stop's write-back). Not yet re-run by the user.
 
 - 2026-11-26 (user-tested 2026-11-27): **VX0 MagicaVoxel `.vox` models** (`Voxel_Plan_2026-11.md` §4): the Content Browser imports
   `.vox` with the **Import Voxel Model** window (Voxel Size, Pivot, Merge Faces, Combine Models) into static meshes with exact palette

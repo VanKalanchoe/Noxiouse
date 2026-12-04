@@ -177,7 +177,8 @@ namespace Nox::Voxel
         // Back to this world from a copy of it (CloneForEditing: a Play session) whose edits went into the same GPU pool and palettes
         // (VX6: Stop): the pool and palette ranges the copy wrote since it was made -- write them again from this world's data instead
         // of uploading everything. False when that cannot be known: `copy` is not a copy of this world, it repacked, its log no longer
-        // reaches back, or this world changed since.
+        // reaches back, or this world changed since. (The copy marks the 4096-word pages it writes, never forgetting any: the ranges are
+        // those pages -- a write log of a long session no longer reaches back.)
         bool GpuWritesOfCopy(const VoxelSceneWorld& copy, std::vector<GpuWrite>& pool, std::vector<GpuWrite>& palettes) const;
         TableCopy TablesState() const { return { true, m_SlotSequence, m_GridSequence, m_SurfaceSequence }; }
         // Whether a chunk lies in the region's columns (where edits and replaced chunks may go).
@@ -192,6 +193,16 @@ namespace Nox::Voxel
         uint64_t Generation() const { return m_Generation; }
         // Edits since the world was built (the small tables change with each).
         uint64_t EditRevision() const { return m_EditRevision; }
+        // Where each revision changed the world (VX6): boxes of world voxels [Min, Max) -- an edit's box, the columns a stream step put in
+        // or took out, the chunks whose sky light changed -- so views that keep what they drew (shadow cascades, probes) redraw only
+        // there. Boxes of revisions before OldestChangedRevision were dropped (a reader further behind treats everything as changed).
+        struct ChangedBox
+        {
+            glm::ivec3 Min{ 0 }, Max{ 0 };
+            uint64_t Revision = 0;
+        };
+        const std::vector<ChangedBox>& ChangedBoxes() const { return m_ChangedBoxes; }
+        uint64_t OldestChangedRevision() const { return m_OldestChangedRevision; }
         // Whether chunk slots [0, n) still hold a prefix of every buffer (PackedWorld::PoolEnd ...: the renderer's few-chunks-a-frame
         // upload). False once an edit appended a chunk's data at the end.
         bool PrefixLayoutValid() const { return m_EditsSinceRepack == 0; }
@@ -215,6 +226,9 @@ namespace Nox::Voxel
         void ReserveStorage();
         // A slot's record / brick table changed: logged for the renderer, its brick kinds (the sky light's input) updated.
         void SlotChanged(uint32_t slot);
+        // A changed box at the current revision (after the revision was counted); chunks merged into one box per column.
+        void NoteChanged(const glm::ivec3& min, const glm::ivec3& max);
+        void NoteChangedChunks(const std::vector<glm::ivec3>& chunks);
         // An edit's second half: the changed and loaded chunks (and the face neighbours [lo, hi] reaches) repacked into spare room.
         void CommitEdit(EditResult& result, const glm::ivec3& lo, const glm::ivec3& hi, bool edited = true);
         // A chunk into its slot (a free one, else a new one): false when the buffers are out of room; `regrid`: it lies outside the grid.
@@ -283,6 +297,8 @@ namespace Nox::Voxel
         uint64_t m_GridRevision = 0;
         std::vector<SlotWrite> m_SlotWrites, m_SkyWrites;
         std::vector<GpuWrite> m_SurfaceWrites;
+        std::vector<ChangedBox> m_ChangedBoxes;
+        uint64_t m_OldestChangedRevision = 0;
         uint64_t m_SlotSequence = 0, m_OldestSlotSequence = 0, m_GridSequence = 0, m_SurfaceSequence = 0;
         std::chrono::steady_clock::time_point m_LastSkyStart{};
         // Streaming (VX6): the loaded columns (their chunk Ys), the columns being generated, the chunks kept while unloaded.
@@ -297,6 +313,9 @@ namespace Nox::Voxel
         uint64_t m_Id = s_NextId++;
         uint64_t m_CopiedFrom = 0;
         uint64_t m_BaseWriteSequence = 0, m_BaseSlotSequence = 0, m_BaseGeneration = 0;
+        static constexpr uint32_t DirtyPageWords = 4096;
+        std::vector<uint64_t> m_PoolDirtyPages, m_PaletteDirtyPages; // a copy's: bit per DirtyPageWords words it wrote since it was made
+        static void MarkDirty(std::vector<uint64_t>& pages, uint32_t offset, uint32_t count);
         std::shared_ptr<std::atomic<bool>> m_Cancel = std::make_shared<std::atomic<bool>>(false);
         ankerl::unordered_dense::map<uint64_t, std::vector<uint8_t>> m_Retained;
         ankerl::unordered_dense::set<uint64_t> m_KeepChunks; // chunks of the first build that a stamp changed: kept when unloaded
