@@ -501,6 +501,9 @@ Built items many of which the user has not tested yet (marked "untested"); the p
   run in the editor (the user asked to build the remaining phases first and test them together).
 - 2026-12-05: **VX6 part 5, LOD for Compute Rays** (coarse bricks in the world walk, the same fade). NoxToolsTest "voxel compute rays
   at the brick levels". Not yet run on a GPU.
+- 2026-12-05: **VX7, voxels in ray tracing** (chunk meshes as ray traced only instances: GpuScene rayTracedOnly; Voxels in Ray
+  Tracing setting; RT shadows replace the forced voxel shadow maps once built). Chosen over procedural AABBs (no shader changes at the
+  26 ray query sites). Not yet run (needs ray tracing hardware).
 
 - 2026-11-26 (user-tested 2026-11-27): **VX0 MagicaVoxel `.vox` models** (`Voxel_Plan_2026-11.md` §4): the Content Browser imports
   `.vox` with the **Import Voxel Model** window (Voxel Size, Pivot, Merge Faces, Combine Models) into static meshes with exact palette

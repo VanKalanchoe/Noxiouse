@@ -52,7 +52,11 @@ namespace Nox
         // (a world of its own replaces the old meshes), a few parts uploaded and registered each frame, edited parts replaced; not
         // wanted: their instances removed (the meshes kept for the next switch; edits still followed). rebound: the renderer dropped
         // every instance (another scene rendered).
-        void Sync(Renderer& renderer, const std::shared_ptr<const Voxel::VoxelSceneWorld>& world, bool wanted, int32_t entityID, bool rebound);
+        // rayTracedOnly (VX7): the instances are in the ray tracing scene only (Brick Boxes or Compute Rays draw the world); their levels
+        // switch at the end of the bricks' fade band (1.25 LOD Distance), so a ray traced mesh is never coarser than the voxels drawn
+        // there (a coarser one encloses them: their shadow rays would start inside it).
+        void Sync(Renderer& renderer, const std::shared_ptr<const Voxel::VoxelSceneWorld>& world, bool wanted, int32_t entityID, bool rebound,
+                  bool rayTracedOnly = false);
 
         // The world these meshes show was edited (Scene::OnVoxelWorldEdited: every edit path), or replaced by its editable copy with the
         // same voxels before the edit (`world`: the scene's world now). The parts it changed are meshed again at the next Sync.
@@ -189,6 +193,7 @@ namespace Nox
         ankerl::unordered_dense::map<uint64_t, ChunkLevel> m_Levels; // chunk key -> the level it is drawn at (every loaded chunk)
         Voxel::ChunkFilter m_FineFilter;                        // the meshing state's chunks: those at level 0
         float m_LodVoxels = 0.0f;                               // Renderer Settings' LOD Distance (voxels); 0: off
+        bool m_RayTracedOnly = false;                           // the instances registered ray traced only (Sync)
         glm::dvec3 m_Eye{ 0.0 };                                // the camera, in voxels
         glm::dvec3 m_LevelsEye{ 1.0e30 };                       // where the levels were last placed from
         float m_LevelsLod = -1.0f;

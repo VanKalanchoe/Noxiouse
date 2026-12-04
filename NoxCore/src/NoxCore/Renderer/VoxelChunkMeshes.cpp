@@ -829,7 +829,7 @@ namespace Nox
     }
 
     void VoxelChunkMeshes::Sync(Renderer& renderer, const std::shared_ptr<const Voxel::VoxelSceneWorld>& world, bool wanted, int32_t entityID,
-                                bool rebound)
+                                bool rebound, bool rayTracedOnly)
     {
         m_FrameTakeMs = m_FrameReplaceMs = 0.0; // (this frame's cost, logged at the end when high)
         m_FrameSnapshotChunks = m_FrameReplacedParts = 0;
@@ -837,9 +837,16 @@ namespace Nox
         if (rebound)
             for (auto& [_, slot] : m_Slots)
                 slot.Instances.clear(); // (the renderer dropped them)
+        if (rayTracedOnly != m_RayTracedOnly)
+        {
+            RemoveInstances(renderer); // (registered again below, the other way)
+            m_RayTracedOnly = rayTracedOnly;
+        }
         if (world)
         {
-            m_LodVoxels = renderer.GetVoxelLodDistance();
+            // Ray traced only: the levels a little past the bricks' fade band (its end at 1.25 LOD Distance, and the hysteresis).
+            const float lod = renderer.GetVoxelLodDistance();
+            m_LodVoxels = lod > 0.0f && rayTracedOnly ? lod * 1.25f + 2.0f * static_cast<float>(LevelHysteresis) : lod;
             m_Eye = renderer.GetCameraWorldPosition() / static_cast<double>(WorldUnits::FromMeters(world->Desc().VoxelSize));
         }
         // Another world (or none): the old meshes go.
@@ -957,7 +964,7 @@ namespace Nox
             // on the user's first run (the dirt and stone faces showed as holes).
             MeshComponent component(slot.Mesh->Handle);
             component.SubmeshCount = UINT32_MAX;
-            renderer.AddMeshInstances(glm::dmat4(1.0), component, nullptr, entityID, slot.Instances, missing);
+            renderer.AddMeshInstances(glm::dmat4(1.0), component, nullptr, entityID, slot.Instances, missing, false, m_RayTracedOnly);
         }
 
         // A slow frame said in the Output Log (at most once a second): where the scene thread's time went.

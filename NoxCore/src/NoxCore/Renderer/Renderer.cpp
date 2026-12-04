@@ -6847,6 +6847,17 @@ namespace Nox
         m_localFogVolumes.clear();
     }
 
+    bool Renderer::IsSceneTlasUsed() const
+    {
+        // (The same rules as updateSceneAccelerationStructure below.)
+        const bool isPathTracing = m_pathTracingEnabled || (m_debugMode == 18 || m_debugMode == 19);
+        const bool isDDGI = m_rayTracingEnabled && (m_ddgiEnabled || m_debugMode == 16 || m_debugMode == 17);
+        const bool isReSTIRGI = m_rayTracingEnabled && isReSTIRGIRequested();
+        const bool isScreenProbeGI = m_rayTracingEnabled && m_diffuseGIMode == 3;
+        const bool isHybridRT = m_rayTracingEnabled && (getRayTracedShadowsActive() || m_rayTracingReflections || m_rtaoEnabled);
+        return isPathTracing || isDDGI || isReSTIRGI || isScreenProbeGI || isHybridRT;
+    }
+
     void Renderer::updateSceneAccelerationStructure(uint32_t currentFrameIndex)
     {
         bool isPathTracing = m_pathTracingEnabled || (m_debugMode == 18 || m_debugMode == 19);
@@ -8274,7 +8285,7 @@ namespace Nox
     }
 
     bool Renderer::AddMeshInstances(const glm::dmat4& world, const MeshComponent& component, const MaterialComponent* material, int32_t entityID,
-                                    std::vector<uint32_t>& outInstances, std::vector<AssetHandle>& outMissingAssets, bool hidden)
+                                    std::vector<uint32_t>& outInstances, std::vector<AssetHandle>& outMissingAssets, bool hidden, bool rayTracedOnly)
     {
         if (component.Mesh == 0)
             return true;
@@ -8283,12 +8294,12 @@ namespace Nox
         if (type == AssetType::Mesh)
         {
             if (const Mesh* mesh = AssetManager::FindLoadedAsset<Mesh>(component.Mesh))
-                return addSubmeshInstances(world, *mesh, component, material, entityID, outInstances, outMissingAssets, hidden);
+                return addSubmeshInstances(world, *mesh, component, material, entityID, outInstances, outMissingAssets, hidden, rayTracedOnly);
         }
         else if (type == AssetType::StaticMesh)
         {
             if (const StaticMesh* mesh = AssetManager::FindLoadedAsset<StaticMesh>(component.Mesh))
-                return addSubmeshInstances(world, *mesh, component, material, entityID, outInstances, outMissingAssets, hidden);
+                return addSubmeshInstances(world, *mesh, component, material, entityID, outInstances, outMissingAssets, hidden, rayTracedOnly);
         }
         else
         {
@@ -8362,7 +8373,7 @@ namespace Nox
 
     template <typename MeshAsset>
     bool Renderer::addSubmeshInstances(const glm::dmat4& world, const MeshAsset& mesh, const MeshComponent& component, const MaterialComponent* material,
-                                       int32_t entityID, std::vector<uint32_t>& outInstances, std::vector<AssetHandle>& outMissingAssets, bool hidden)
+                                       int32_t entityID, std::vector<uint32_t>& outInstances, std::vector<AssetHandle>& outMissingAssets, bool hidden, bool rayTracedOnly)
     {
         // Per slot: the entity's override when it has one, the mesh's imported .nmat otherwise.
         const std::vector<AssetHandle>& meshMaterials = mesh.GetMaterialAssets();
@@ -8389,7 +8400,7 @@ namespace Nox
                                                                                                    static_cast<uint32_t>(submesh), complete, outMissingAssets))
                 : acquireGpuMaterial(static_cast<uint64_t>(component.Mesh), static_cast<uint32_t>(submesh), mesh.GetMaterial(submesh),
                                      materialAsset, complete, outMissingAssets);
-            outInstances.push_back(m_gpuScene.AddInstance(handle.gpuSceneMesh, materialSlot, world, entityID, hidden));
+            outInstances.push_back(m_gpuScene.AddInstance(handle.gpuSceneMesh, materialSlot, world, entityID, hidden, rayTracedOnly));
             if (handle.morphs)
                 m_gpuScene.SetInstanceMorphs(outInstances.back(), handle.morphs);
         }

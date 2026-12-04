@@ -332,7 +332,7 @@ namespace Nox
             if (state.Mesh != meshSlot)
                 continue;
 
-            if (!state.Hidden)
+            if (!state.Hidden && !state.RayTracedOnly)
                 MarkChanged(state.WorldSphere);
             RemoveFromBucket(instanceSlot);
             state.Mesh = InvalidSlot;
@@ -424,7 +424,8 @@ namespace Nox
         }
     }
 
-    uint32_t GpuScene::AddInstance(uint32_t meshSlot, uint32_t materialSlot, const glm::dmat4& worldTransform, int32_t entityID, bool hidden)
+    uint32_t GpuScene::AddInstance(uint32_t meshSlot, uint32_t materialSlot, const glm::dmat4& worldTransform, int32_t entityID, bool hidden,
+                                   bool rayTracedOnly)
     {
         const uint32_t slot = m_Instances.Allocate();
         m_Transforms.Grow(slot + 1);
@@ -449,14 +450,15 @@ namespace Nox
         transform.normal = glm::transpose(glm::inverse(world));
         transform.previousWorld = world;
 
-        m_InstanceStates[slot] = InstanceState{ .Mesh = meshSlot, .Material = materialSlot, .Hidden = hidden,
+        m_InstanceStates[slot] = InstanceState{ .Mesh = meshSlot, .Material = materialSlot, .Hidden = hidden, .RayTracedOnly = rayTracedOnly,
                                                 .WorldSphere = WorldBoundingSphere(m_Meshes.Get(meshSlot), world) };
         ++m_MaterialReferences[materialSlot];
         ++m_InstanceCount;
         WriteRayTracingInstance(slot);
         if (!hidden)
         {
-            MarkChanged(m_InstanceStates[slot].WorldSphere);
+            if (!rayTracedOnly) // (nothing a raster view drew changes)
+                MarkChanged(m_InstanceStates[slot].WorldSphere);
             InsertIntoBucket(slot);
         }
 
@@ -481,7 +483,7 @@ namespace Nox
         if (state.Mesh == InvalidSlot && state.Material == InvalidSlot)
             return;
 
-        if (state.Mesh != InvalidSlot && !state.Hidden)
+        if (state.Mesh != InvalidSlot && !state.Hidden && !state.RayTracedOnly)
             MarkChanged(state.WorldSphere);
         RemoveFromBucket(instanceSlot);
         ReleaseMaterial(state.Material);
@@ -504,7 +506,8 @@ namespace Nox
         state.Hidden = hidden;
         if (state.Mesh == InvalidSlot)
             return; // deactivated (its mesh went): registered again by its owner
-        MarkChanged(state.WorldSphere);
+        if (!state.RayTracedOnly)
+            MarkChanged(state.WorldSphere);
         if (hidden)
             RemoveFromBucket(instanceSlot);
         else
@@ -774,6 +777,16 @@ namespace Nox
     void GpuScene::InsertIntoBucket(uint32_t instanceSlot)
     {
         InstanceState& state = m_InstanceStates[instanceSlot];
+        if (state.RayTracedOnly)
+        {
+            if (!state.InRayList)
+            {
+                state.InRayList = true;
+                state.RayListIndex = static_cast<uint32_t>(m_RayTracedOnly.size());
+                m_RayTracedOnly.push_back(instanceSlot);
+            }
+            return;
+        }
         state.Bucket = SelectRenderBucket(m_Materials.Get(state.Material));
 
         std::vector<uint32_t>& bucket = m_Buckets[static_cast<size_t>(state.Bucket)];
@@ -785,6 +798,15 @@ namespace Nox
     void GpuScene::RemoveFromBucket(uint32_t instanceSlot)
     {
         InstanceState& state = m_InstanceStates[instanceSlot];
+        if (state.InRayList)
+        {
+            const uint32_t moved = m_RayTracedOnly.back();
+            m_RayTracedOnly[state.RayListIndex] = moved;
+            m_InstanceStates[moved].RayListIndex = state.RayListIndex;
+            m_RayTracedOnly.pop_back();
+            state.InRayList = false;
+            return;
+        }
         if (state.Bucket == RenderBucket::Count)
             return;
 
@@ -807,7 +829,7 @@ namespace Nox
         const uint64_t blasAddress = state.Mesh != InvalidSlot
                                          ? (state.BlasAddressOverride != 0 ? state.BlasAddressOverride : m_MeshBlasAddresses[state.Mesh])
                                          : 0;
-        if (blasAddress != 0 && IsRayTracedBucket(state.Bucket))
+        if (blasAddress != 0 && (IsRayTracedBucket(state.Bucket) || state.InRayList))
         {
             // Column-major world matrix -> row-major 3x4.
             const glm::mat4& world = m_Transforms.Get(instanceSlot).world;
@@ -855,9 +877,10 @@ namespace Nox
     void GpuScene::WriteTlasInstances(std::span<nri::AccelerationStructureInstance> outInstances) const
     {
         size_t written = 0;
-        for (size_t bucketIndex = 0; bucketIndex < static_cast<size_t>(RenderBucket::Count); ++bucketIndex)
+        for (size_t bucketIndex = 0; bucketIndex <= static_cast<size_t>(RenderBucket::Count); ++bucketIndex)
         {
-            for (uint32_t instanceSlot : m_Buckets[bucketIndex])
+            // (the buckets, then the ray traced only instances)
+            for (uint32_t instanceSlot : bucketIndex < static_cast<size_t>(RenderBucket::Count) ? m_Buckets[bucketIndex] : m_RayTracedOnly)
             {
                 const nri::AccelerationStructureInstance& record = m_TlasInstances[instanceSlot];
                 if (record.accelerationStructureReference == 0 || (instanceSlot < m_TlasCulled.size() && m_TlasCulled[instanceSlot] != 0))
@@ -905,7 +928,7 @@ namespace Nox
         for (uint32_t slot = 0; slot < static_cast<uint32_t>(m_InstanceStates.size()) && slot < m_TlasCulled.size(); ++slot)
         {
             const InstanceState& state = m_InstanceStates[slot];
-            const bool traced = state.Mesh != InvalidSlot && state.Material != InvalidSlot && IsRayTracedBucket(state.Bucket);
+            const bool traced = state.Mesh != InvalidSlot && state.Material != InvalidSlot && (IsRayTracedBucket(state.Bucket) || state.InRayList);
             bool culled = false;
             if (traced && culling.Enabled)
             {
