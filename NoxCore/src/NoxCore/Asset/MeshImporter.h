@@ -99,8 +99,10 @@ namespace Nox
 
         // Any thread. The clusters of geometry made at run time (DynamicMeshes): one level, no LOD chain (cheap to rebuild).
         // With `generateTangents` the tangents come from the UVs (MikkTSpace, may split vertices along UV seams); data.Vertices
-        // must hold the vertices `indices` refer to.
-        static void BuildRuntimeGeometry(MeshData& data, std::vector<uint32_t> indices, bool generateTangents);
+        // must hold the vertices `indices` refer to. With `fastClusters` the clusters are cut along the vertex-cache-optimised triangle
+        // order (meshopt_buildMeshletsScan, ~30x faster than the spatial build; nearly the same count on voxel parts -- they are rebuilt
+        // while an endless world streams, VoxelChunkMeshes) instead of grown by proximity.
+        static void BuildRuntimeGeometry(MeshData& data, std::vector<uint32_t> indices, bool generateTangents, bool fastClusters = false);
         // Any thread. The clusters an import cooks (the cluster LOD DAG, §5.7), for geometry made by a tool and written cooked
         // (MeshSerializer::SerializeStaticMesh) -- an asset without a source file (an empty SourceFilePath) is its own cook.
         static void BuildCookedGeometry(MeshData& data, std::vector<uint32_t> indices, bool generateTangents);

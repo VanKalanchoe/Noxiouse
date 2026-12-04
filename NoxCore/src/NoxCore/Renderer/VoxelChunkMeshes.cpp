@@ -168,7 +168,7 @@ namespace Nox
                 vertex.color = surface.Colors[v];
             }
             geometry.Triangles += surface.Indices.size() / 3;
-            MeshImporter::BuildRuntimeGeometry(data, surface.Indices, false);
+            MeshImporter::BuildRuntimeGeometry(data, surface.Indices, false, true); // (fast clusters: the worker's largest cost before)
             if (data.Draws.empty())
                 continue;
             MaterialData material;

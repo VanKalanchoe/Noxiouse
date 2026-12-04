@@ -113,6 +113,7 @@ file-reference
 
 ## What's New (November 2026)
 
+- **Chunk Meshes skip the brick uploads, faster part meshes (Voxel plan VX6, part 3 fourth fixes, 2026-12-05):** no brick uploads while Chunk Meshes draw (16-18 ms hitches gone from each streaming step), clusters cut along the triangle order (~40% faster part meshes). See Assets & Streaming section 5.
 - **Chunk Meshes load at full speed again (Voxel plan VX6, part 3 third fixes, 2026-12-05):** parts packed by parallel jobs with two batches in flight (the second fix's single job had slowed loading), the streaming worker twice as fast (border corners only), profiler scopes inside GPU Scene. See Assets & Streaming section 5.
 - **Chunk Meshes stream without main-thread hitches (Voxel plan VX6, part 3 second fixes, 2026-12-05):** part uploads packed on a worker job (the old part drawn until the new one is there), streamed chunks re-mesh only their neighbours' facing parts, new profiler scopes. See Assets & Streaming section 5.
 - **Voxel fixes (Voxel plan VX6, part 3 fixes, 2026-12-05):** LOD Distance in voxels (no ghost blocks in 1 m worlds), Chunk Meshes stream with smaller worker tasks and a triangle upload budget, the dig test script digs whole blocks in block worlds. See Assets & Streaming section 5.

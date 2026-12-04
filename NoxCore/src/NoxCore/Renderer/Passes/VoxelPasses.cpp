@@ -119,7 +119,7 @@ namespace Nox
 
     void Renderer::releaseVoxelWorld()
     {
-        if (m_voxelBenchmark.Step != 0)
+        if (m_voxelBenchmark.Step != 0 && !m_voxels.BricksSkipped) // (bricks skipped: the world stays, uploaded again whole)
         {
             m_voxelVisibility = m_voxelBenchmark.Before;
             m_voxelBenchmark.Step = 0;
@@ -170,6 +170,16 @@ namespace Nox
                 releaseVoxelWorld();
             return;
         }
+
+        // Chunk Meshes: the bricks are not uploaded (VoxelGpuState::BricksSkipped); back to a voxel pass, the world is uploaded again whole.
+        const bool skipBricks = m_voxelDrawMode == VoxelVisibility::ChunkMeshes;
+        if (!skipBricks && m_voxels.BricksSkipped && m_voxels.World)
+        {
+            NOX_CORE_INFO("Voxel World: drawn by a voxel pass again -- the bricks skipped while Chunk Meshes drew it are uploaded now");
+            releaseVoxelWorld(); // (the "new world" path below uploads everything)
+        }
+        if (skipBricks && m_voxels.World)
+            m_voxels.BricksSkipped = true;
 
         m_voxels.UploadedBytes = 0;
         auto upload = [this](nri::Buffer& destination, const void* data, uint64_t bytes, uint64_t destinationOffset)
@@ -229,9 +239,11 @@ namespace Nox
         {
             ensureTables(table);
             upload(m_voxels.Chunks[table], packed.Chunks.data(), sizeof(Gpu::ChunkRecord) * packed.Chunks.size(), 0);
-            upload(m_voxels.BrickTable[table], packed.BrickTable.data(), sizeof(uint32_t) * packed.BrickTable.size(), 0);
+            if (!skipBricks)
+                upload(m_voxels.BrickTable[table], packed.BrickTable.data(), sizeof(uint32_t) * packed.BrickTable.size(), 0);
             upload(m_voxels.Grid[table], packed.Grid.data(), sizeof(uint32_t) * packed.Grid.size(), 0);
-            upload(m_voxels.SurfaceList[table], packed.SurfaceList.data(), sizeof(uint32_t) * packed.SurfaceList.size(), 0);
+            if (!skipBricks)
+                upload(m_voxels.SurfaceList[table], packed.SurfaceList.data(), sizeof(uint32_t) * packed.SurfaceList.size(), 0);
             upload(m_voxels.SkyLight[table], packed.SkyLight.data(), sizeof(uint32_t) * packed.SkyLight.size(), 0);
             m_voxels.CopyChunks[table] = chunkCount;
             m_voxels.CopySurface[table] = static_cast<uint32_t>(packed.SurfaceList.size());
@@ -262,7 +274,8 @@ namespace Nox
                     upload(m_voxels.Chunks[table], packed.Chunks.data() + range.First, sizeof(Gpu::ChunkRecord) * range.Count, sizeof(Gpu::ChunkRecord) * range.First);
                     break;
                 case Table::BrickTable:
-                    upload(m_voxels.BrickTable[table], packed.BrickTable.data() + range.First, sizeof(uint32_t) * range.Count, sizeof(uint32_t) * range.First);
+                    if (!skipBricks)
+                        upload(m_voxels.BrickTable[table], packed.BrickTable.data() + range.First, sizeof(uint32_t) * range.Count, sizeof(uint32_t) * range.First);
                     break;
                 case Table::SkyLight:
                     upload(m_voxels.SkyLight[table], packed.SkyLight.data() + range.First, sizeof(uint32_t) * range.Count, sizeof(uint32_t) * range.First);
@@ -271,7 +284,8 @@ namespace Nox
                     upload(m_voxels.Grid[table], packed.Grid.data() + range.First, sizeof(uint32_t) * range.Count, sizeof(uint32_t) * range.First);
                     break;
                 case Table::SurfaceList:
-                    upload(m_voxels.SurfaceList[table], packed.SurfaceList.data() + range.First, sizeof(uint32_t) * range.Count, sizeof(uint32_t) * range.First);
+                    if (!skipBricks)
+                        upload(m_voxels.SurfaceList[table], packed.SurfaceList.data() + range.First, sizeof(uint32_t) * range.Count, sizeof(uint32_t) * range.First);
                     break;
                 }
             const Voxel::VoxelSceneWorld::TableCopy now = world.TablesState();
@@ -292,7 +306,9 @@ namespace Nox
             const uint32_t pool = static_cast<uint32_t>(packed.Pool.size()), palettes = static_cast<uint32_t>(packed.Palettes.size());
             const uint32_t poolBefore = m_voxels.PoolUploaded, paletteBefore = m_voxels.PaletteUploaded;
             const Voxel::VoxelSceneWorld& world = *submission.World;
-            if (m_voxels.WriteSequence + 1 < world.OldestWriteSequence())
+            if (skipBricks)
+                ; // (the bricks: not uploaded while Chunk Meshes draw)
+            else if (m_voxels.WriteSequence + 1 < world.OldestWriteSequence())
             {
                 upload(m_voxels.Pool, packed.Pool.data(), sizeof(uint32_t) * uint64_t(pool), 0);
                 upload(m_voxels.Palettes, packed.Palettes.data(), sizeof(uint32_t) * uint64_t(palettes), 0);
@@ -336,6 +352,8 @@ namespace Nox
                 m_voxels.PendingLost = false;
                 m_voxels.EditRevision = submission.World->EditRevision();
                 uint64_t words = 0;
+                if (skipBricks)
+                    poolBack.clear(), paletteBack.clear(); // (the bricks are not on the GPU while Chunk Meshes draw)
                 for (const Voxel::VoxelSceneWorld::GpuWrite& write : poolBack)
                 {
                     upload(m_voxels.Pool, packed.Pool.data() + write.Offset, sizeof(uint32_t) * uint64_t(write.Count), sizeof(uint32_t) * uint64_t(write.Offset));
@@ -372,6 +390,7 @@ namespace Nox
             releaseVoxelWorld();
             ++m_voxelContentEpoch;
             m_voxels.World = submission.World;
+            m_voxels.BricksSkipped = skipBricks;
             m_voxels.Generation = submission.World->Generation();
             m_voxels.EditRevision = submission.World->EditRevision();
             m_voxels.WriteSequence = submission.World->WriteSequence(); // (everything is uploaded from the packed data itself)
@@ -500,14 +519,17 @@ namespace Nox
             }
             const uint32_t t = m_voxels.Table;
             upload(m_voxels.Chunks[t], packed.Chunks.data() + first, sizeof(Gpu::ChunkRecord) * (last - first), sizeof(Gpu::ChunkRecord) * uint64_t(first));
-            upload(m_voxels.BrickTable[t], packed.BrickTable.data() + uint64_t(first) * Gpu::BrickTableStride,
-                   sizeof(uint32_t) * uint64_t(last - first) * Gpu::BrickTableStride, sizeof(uint32_t) * uint64_t(first) * Gpu::BrickTableStride);
-            upload(m_voxels.Pool, packed.Pool.data() + poolStart(first), sizeof(uint32_t) * uint64_t(packed.PoolEnd[last - 1] - poolStart(first)),
-                   sizeof(uint32_t) * uint64_t(poolStart(first)));
-            upload(m_voxels.Palettes, packed.Palettes.data() + paletteStart(first), sizeof(uint32_t) * uint64_t(packed.PaletteEnd[last - 1] - paletteStart(first)),
-                   sizeof(uint32_t) * uint64_t(paletteStart(first)));
-            upload(m_voxels.SurfaceList[t], packed.SurfaceList.data() + surfaceStart(first), sizeof(uint32_t) * uint64_t(packed.SurfaceEnd[last - 1] - surfaceStart(first)),
-                   sizeof(uint32_t) * uint64_t(surfaceStart(first)));
+            if (!skipBricks)
+            {
+                upload(m_voxels.BrickTable[t], packed.BrickTable.data() + uint64_t(first) * Gpu::BrickTableStride,
+                       sizeof(uint32_t) * uint64_t(last - first) * Gpu::BrickTableStride, sizeof(uint32_t) * uint64_t(first) * Gpu::BrickTableStride);
+                upload(m_voxels.Pool, packed.Pool.data() + poolStart(first), sizeof(uint32_t) * uint64_t(packed.PoolEnd[last - 1] - poolStart(first)),
+                       sizeof(uint32_t) * uint64_t(poolStart(first)));
+                upload(m_voxels.Palettes, packed.Palettes.data() + paletteStart(first), sizeof(uint32_t) * uint64_t(packed.PaletteEnd[last - 1] - paletteStart(first)),
+                       sizeof(uint32_t) * uint64_t(paletteStart(first)));
+                upload(m_voxels.SurfaceList[t], packed.SurfaceList.data() + surfaceStart(first), sizeof(uint32_t) * uint64_t(packed.SurfaceEnd[last - 1] - surfaceStart(first)),
+                       sizeof(uint32_t) * uint64_t(surfaceStart(first)));
+            }
             if (!packed.SkyLight.empty())
                 upload(m_voxels.SkyLight[t], packed.SkyLight.data() + uint64_t(first) * Gpu::SkyLightWordsPerChunk,
                        sizeof(uint32_t) * uint64_t(last - first) * Gpu::SkyLightWordsPerChunk, sizeof(uint32_t) * uint64_t(first) * Gpu::SkyLightWordsPerChunk);
