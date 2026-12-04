@@ -2196,7 +2196,10 @@ namespace Nox
             NOX_CORE_INFO("Voxel World: start waited {:.0f} ms for the world and its collision",
                           std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - waitStart).count());
         if (m_VoxelWorldEditable && m_VoxelWorld)
+        {
+            m_VoxelWorld->BeginFrame();     // (GPU space freed a few frames ago becomes reusable, VX6)
             m_VoxelWorld->UpdateSkyLight(); // (the sky light a worker computed after the last edits)
+        }
         UpdateVoxelCollision();
     }
 

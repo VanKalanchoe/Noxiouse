@@ -32,6 +32,7 @@ namespace Nox::Voxel
         inline constexpr uint32_t EntryPayload = 0x3fffffffu;
         inline constexpr uint32_t MaskWords = 16;
         inline constexpr uint32_t ChunkTwoByteIndices = 1u; // GpuVoxelChunk::flags
+        inline constexpr uint32_t ChunkFree = 2u;           // a freed slot (VX6 streaming): in no grid cell, no surface list, no sky light
         inline constexpr uint32_t NoChunk = 0xffffffffu;    // a chunk grid cell without a resident chunk
         inline constexpr uint32_t BricksPerChunk = static_cast<uint32_t>(BrickCount);
         // Sky light per brick (VX3, Minecraft's sky light at brick size): 15 under the open sky, one less per brick away from it through air;

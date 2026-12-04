@@ -2260,3 +2260,122 @@ static void TestVoxelNetSecrets()
           foundExposed ? "found:" : "(none found)", hiddenWhileFar, revealedWhenNear, stats.Revealed, end1.Differ, stats.SecretVoxels,
           end1.NotSecret, end2.Differ, end2.NotSecret, end2.ClientOre, end1.ClientOre, prepareMs, editMs);
 }
+
+// Streaming (VX6 part 1): a source flies 30 chunks away and back over an endless world. The columns within the view distance load, those
+// beyond it go; freed GPU slots and words are reused after their quarantine, the chunk grid follows; every loaded chunk reads back through
+// the packed (GPU) data at every checkpoint, no full repack happens, and an edit made before leaving is there on the way back.
+static void TestVoxelStreaming()
+{
+    using namespace VoxelWorldTest;
+    namespace Gpu = Nox::Voxel::Gpu;
+    SECTION("voxel streaming (VX6)");
+
+    Nox::Voxel::VoxelSceneWorldDesc desc;
+    desc.Streaming = true;
+    desc.ViewDistance = 3;
+    Nox::Voxel::VoxelSceneWorld original(desc);
+    while (!original.IsReady())
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    std::shared_ptr<Nox::Voxel::VoxelSceneWorld> world = original.CloneForEditing();
+
+    auto packedVoxel = [](const Gpu::PackedWorld& gpu, const glm::ivec3& v) -> MaterialId
+    {
+        const glm::ivec3 g = ChunkOf(v) - gpu.GridMin;
+        if (glm::any(glm::lessThan(g, glm::ivec3(0))) || glm::any(glm::greaterThanEqual(g, gpu.GridSize)))
+            return Air;
+        const uint32_t slot = gpu.Grid[g.x + gpu.GridSize.x * (g.y + gpu.GridSize.y * static_cast<size_t>(g.z))];
+        if (slot == Gpu::NoChunk)
+            return Air;
+        const glm::ivec3 l = LocalOf(v);
+        const uint32_t entry = gpu.BrickTable[slot * Gpu::BricksPerChunk + BrickInChunk(l.x / 8, l.y / 8, l.z / 8)];
+        if (entry == Gpu::EntryEmpty)
+            return Air;
+        if ((entry & Gpu::EntryUniform) != 0u)
+            return static_cast<MaterialId>(entry & 0xffffu);
+        const uint32_t voxel = static_cast<uint32_t>(VoxelInBrick(l.x % 8, l.y % 8, l.z % 8));
+        const bool twoByte = (gpu.Chunks[slot].Flags & Gpu::ChunkTwoByteIndices) != 0u;
+        const uint32_t base = (entry & Gpu::EntryPayload) + Gpu::MaskWords;
+        const uint32_t index = twoByte ? (gpu.Pool[base + voxel / 2] >> ((voxel % 2) * 16)) & 0xffffu : (gpu.Pool[base + voxel / 4] >> ((voxel % 4) * 8)) & 0xffu;
+        return static_cast<MaterialId>(gpu.Palettes[gpu.Chunks[slot].PaletteOffset + index]);
+    };
+    uint64_t wrong = 0, checkedChunks = 0;
+    auto verify = [&]()
+    {
+        const Gpu::PackedWorld& gpu = world->Packed();
+        world->World()->ForEachChunk([&](const glm::ivec3& c, const VoxelChunk& chunk)
+        {
+            ++checkedChunks;
+            for (int32_t z = 0; z < ChunkSize; z += 3)
+                for (int32_t y = 0; y < ChunkSize; ++y)
+                    for (int32_t x = 0; x < ChunkSize; ++x)
+                        wrong += packedVoxel(gpu, c * ChunkSize + glm::ivec3(x, y, z)) != chunk.Get(x, y, z);
+        });
+    };
+
+    // A hole at the origin before leaving.
+    int surface = 0;
+    for (int y = 400; y > -400; --y)
+        if (world->World()->GetVoxel({ 5, y, 5 }) != Air)
+        {
+            surface = y;
+            break;
+        }
+    world->Apply(VoxelBrush::Sphere(glm::dvec3(5, surface, 5), 4.0, BrushOperation::Subtract));
+    const bool dugBefore = world->World()->GetVoxel({ 5, surface, 5 }) == Air;
+
+    const uint64_t generationBefore = world->Generation(), gridBefore = world->GridRevision();
+    double totalMs = 0.0, worstMs = 0.0;
+    size_t calls = 0, maxRetained = 0, maxSlots = 0;
+    auto step = [&](const glm::dvec3& source)
+    {
+        world->BeginFrame();
+        const auto start = std::chrono::steady_clock::now();
+        world->Stream({ source }, 2, 32);
+        const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+        totalMs += ms;
+        worstMs = std::max(worstMs, ms);
+        ++calls;
+        maxRetained = std::max(maxRetained, world->GetStreamStats().Retained);
+        maxSlots = std::max(maxSlots, world->Packed().Chunks.size());
+        std::this_thread::sleep_for(std::chrono::milliseconds(2)); // (the workers generate meanwhile, as between frames)
+    };
+    for (int i = 0; i <= 120; ++i)
+    {
+        step(glm::dvec3(5.0 + i * 16.0, surface, 5.0));
+        if (i % 30 == 0)
+            verify();
+    }
+    const Nox::Voxel::VoxelSceneWorld::StreamStats away = world->GetStreamStats();
+    for (int i = 120; i >= 0; --i)
+    {
+        step(glm::dvec3(5.0 + i * 16.0, surface, 5.0));
+        if (i % 30 == 0)
+            verify();
+    }
+    // Settle at the origin: everything in flight finished and put in.
+    for (int i = 0; i < 400 && (world->GetStreamStats().InFlight > 0 || i < 20); ++i)
+        step(glm::dvec3(5.0, surface, 5.0));
+    verify();
+
+    // The loaded columns: every one within the view distance, none beyond it and its slack.
+    size_t missing = 0, extra = 0;
+    std::set<std::pair<int, int>> columns;
+    world->World()->ForEachChunk([&](const glm::ivec3& c, const VoxelChunk&) { columns.insert({ c.x, c.z }); });
+    for (int dz = -3; dz <= 3; ++dz)
+        for (int dx = -3; dx <= 3; ++dx)
+            missing += dx * dx + dz * dz <= 9 && !columns.contains({ dx, dz });
+    for (const auto& [x, z] : columns)
+        extra += x * x + z * z > 25;
+    const bool dugAfter = world->World()->GetVoxel({ 5, surface, 5 }) == Air;
+    const Nox::Voxel::VoxelSceneWorld::StreamStats end = world->GetStreamStats();
+    CHECK(dugBefore && dugAfter && wrong == 0 && checkedChunks > 0 && missing == 0 && extra == 0 && world->Generation() == generationBefore &&
+          world->GridRevision() > gridBefore && away.ColumnsUnloaded > 0 && maxRetained > 0,
+          "view distance 3: 30 chunks out and back, {} calls ({:.2f} ms a call, worst {:.1f}); {} columns loaded and {} unloaded on the way, "
+          "at most {} chunks kept encoded while away, at most {} GPU slots (capacity {}); every loaded chunk through the packed data at 10 "
+          "checkpoints ({} chunks, {} voxels wrong); at the origin again: {} columns missing within the view distance, {} beyond it, the "
+          "hole dug before leaving there {}; repacks {} (none expected), the grid built again {} times; time: putting columns in {:.0f} ms, taking "
+          "them out {:.0f} ms, the sky light {:.0f} ms in total",
+          calls, totalMs / std::max<size_t>(calls, 1), worstMs, end.ColumnsLoaded, end.ColumnsUnloaded, maxRetained, maxSlots,
+          world->Packed().ChunkCapacity, checkedChunks, wrong, missing, extra, dugAfter, world->Generation() - generationBefore,
+          world->GridRevision() - gridBefore, end.LoadMs, end.UnloadMs, end.SkyMs);
+}
