@@ -751,7 +751,7 @@ namespace Nox
                 "How much of a new voxel world goes to the GPU each frame (its chunks appear nearest the origin first).");
             vx.Slider("LOD Distance (voxels)", [r]() { return r->GetVoxelLodDistance(); }, [r](float v) { r->SetVoxelLodDistance(v); }, 0.0f, 8000.0f,
                 "{:.0f}",
-                "Brick mips (Brick Boxes): chunks farther than this many voxels from the camera are drawn with bricks of 2 x 2 x 2-voxel "
+                "Brick mips (Brick Boxes and Compute Rays): chunks farther than this many voxels from the camera are drawn with bricks of 2 x 2 x 2-voxel "
                 "cells, farther than twice this with 4 x 4 x 4-voxel cells -- far fewer boxes to cull and draw, the same outline from afar "
                 "(a cell is solid where any of its voxels is). In voxels, so it suits any voxel size: 640 = 64 m at 10 cm, 640 m for 1 m "
                 "blocks. The levels fade into each other over half this distance. Shadows and probes use the same levels. 0: always full "
