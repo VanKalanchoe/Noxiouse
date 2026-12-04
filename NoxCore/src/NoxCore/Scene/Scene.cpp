@@ -2233,7 +2233,12 @@ namespace Nox
         // description holds the same world: the world cache may keep it).
         MakeVoxelWorldEditable(!m_IsRunning);
         const std::vector<glm::dvec3> sources = VoxelStreamSources();
-        const Voxel::VoxelSceneWorld::StreamResult streamed = m_VoxelWorld->Stream(sources, wait ? 64 : 4, 32);
+        // (Scopes: the user's 1 m profiles had 9-24 ms "Voxel World" frames while streaming -- which step.)
+        Voxel::VoxelSceneWorld::StreamResult streamed;
+        {
+            NOX_PROFILE_SCOPE("Voxel Stream");
+            streamed = m_VoxelWorld->Stream(sources, wait ? 64 : 4, 32);
+        }
         // The chunk meshes follow (VX6 part 3: the chunks put in and taken out, meshed on a worker).
         if (m_VoxelChunkMeshes)
             m_VoxelChunkMeshes->OnWorldStreamed(m_VoxelWorld, streamed.Loaded.Brush.LoadedChunks, streamed.Unloaded.Brush.ChangedChunks);
@@ -2279,6 +2284,7 @@ namespace Nox
 
         if (!m_VoxelNearBuild && key != m_VoxelNearKey)
         {
+            NOX_PROFILE_SCOPE("Voxel Near Collision Snapshot");
             auto snapshot = std::make_unique<Voxel::VoxelWorld>(voxels.Settings());
             for (const glm::ivec3& chunk : chunksOf(columnsAround(radius + 1)))
                 snapshot->Insert(chunk, std::make_unique<Voxel::VoxelChunk>(*voxels.Find(chunk)));

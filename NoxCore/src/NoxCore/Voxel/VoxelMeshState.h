@@ -122,8 +122,13 @@ namespace Nox::Voxel
     };
 
     // The worker-thread loop the voxel builds share: job(i) for i in [0, count) on `threads` threads (the caller's one of them).
+    // Called from a thread that lowered itself (VoxelLowerThreadPriority), the helper threads it starts run below normal too.
     void VoxelParallelFor(size_t count, uint32_t threads, const std::function<void(size_t)>& job);
     uint32_t VoxelBuildThreads();
+    // The calling thread runs below normal priority from now on, and so do the threads its VoxelParallelFor starts: background voxel
+    // work (the chunk meshes' streaming tasks) never takes a core from the main thread. (At normal priority 16 meshing threads on a
+    // 16-thread CPU held the editor's main thread off for 25-31 ms at a time -- the user's 1 m Chunk Meshes profile.)
+    void VoxelLowerThreadPriority();
 
     // A few persistent worker threads running queued jobs in order (VX6 streaming: a thread per job cost up to ~30 ms to start a burst).
     // The destructor finishes the queued jobs and joins.

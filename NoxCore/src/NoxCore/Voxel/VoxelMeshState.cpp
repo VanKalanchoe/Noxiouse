@@ -8,11 +8,47 @@
 #include <thread>
 #include <tuple>
 
+#ifdef _WIN32
+// Last: its macros must not reach the engine's headers.
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#elif defined(__linux__)
+#include <sys/resource.h>
+#include <sys/syscall.h>
+#include <unistd.h>
+#endif
+
 namespace Nox::Voxel
 {
     uint32_t VoxelBuildThreads()
     {
         return std::max(1u, std::min<uint32_t>(std::thread::hardware_concurrency(), 16u));
+    }
+
+    namespace
+    {
+        thread_local bool t_LowPriority = false;
+
+        void LowerThisThread()
+        {
+#ifdef _WIN32
+            ::SetThreadPriority(::GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+#elif defined(__linux__)
+            setpriority(PRIO_PROCESS, static_cast<id_t>(syscall(SYS_gettid)), 10); // (Linux: per thread)
+#endif
+            t_LowPriority = true;
+        }
+    }
+
+    void VoxelLowerThreadPriority()
+    {
+        if (!t_LowPriority)
+            LowerThisThread();
     }
 
     void VoxelParallelFor(size_t count, uint32_t threads, const std::function<void(size_t)>& job)
@@ -23,9 +59,15 @@ namespace Nox::Voxel
             for (size_t i = next++; i < count; i = next++)
                 job(i);
         };
+        const bool low = t_LowPriority;
         std::vector<std::thread> workers;
         for (uint32_t t = 1; t < std::max(threads, 1u); ++t)
-            workers.emplace_back(work);
+            workers.emplace_back([&work, low]()
+            {
+                if (low)
+                    LowerThisThread();
+                work();
+            });
         work();
         for (std::thread& worker : workers)
             worker.join();

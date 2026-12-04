@@ -500,7 +500,11 @@ loading ~4x slower -- one packing job per batch, one batch at a time. **Third fi
 flight, staging never waited for; SetPartQuads diffs border corners only (ApplyStream ~2x faster); scopes inside GPU Scene. **Re-run:**
 still slow and hitching -- the new scopes showed 16-18 ms *Voxel World Upload* (bricks uploaded though Chunk Meshes draw) and the
 worker's cluster build. **Fourth fixes the same day:** bricks skipped while Chunk Meshes draw (sky light kept; whole upload on a switch
-back), scan clusters for voxel parts (~40% faster part meshes). Not yet re-run. Next: VX7.
+back), scan clusters for voxel parts (~40% faster part meshes). **Re-run with a Brick Boxes profile to compare:** Brick Boxes stutter
+at 1 m too (per-brick pool write uploads, quadratic in the upload manager: 16-20 ms a step); Chunk Meshes had empty 25-31 ms main-thread
+frames (16 normal-priority meshing threads). **Fifth fixes the same day:** writes joined into one staging block, tables too; voxel
+meshing threads below normal priority; scopes in the scene's streaming. Open: the chunk meshes' volume (15 M triangles at 1 m / 512 m,
+caves meshed) -- hidden-cave culling or LOD for Chunk Meshes. Not yet re-run. Next: VX7.
 
 The voxel draw (box list + DDA, depth only) in every pass that draws geometry itself: sun shadow cascades (cascade caching invalidated
 by edits inside a cascade's bounds), the local-light shadow atlas, the irradiance volume and reflection probe captures, extra views
