@@ -144,6 +144,7 @@ namespace Nox
     void Renderer::updateVoxelWorld(uint32_t currentImage)
     {
         m_voxelsDrawn = false;
+        m_voxelDrawMode = m_voxelVisibility == VoxelVisibility::ChunkMeshes && m_voxelSubmission.Streaming ? VoxelVisibility::BrickBoxes : m_voxelVisibility;
         uniformData.voxelWorldReference = 0;
         // The scene submits every frame it updates (its world, or none); a frame drawn without a scene update keeps the last one.
         const VoxelWorldSubmission submission = m_voxelSubmission;
@@ -420,7 +421,7 @@ namespace Nox
         // GI) while Brick Boxes / Compute Rays draw the world (not in the ray tracing scene before VX7). Chunk Meshes are traced as meshes:
         // there the traced GI darkens a cave itself, and both would darken it twice. The path tracer needs none.
         const bool tracedGI = m_diffuseGIMode == 1 || m_diffuseGIMode == 2 || m_diffuseGIMode == 3;
-        const bool voxelsTraced = m_voxelVisibility == VoxelVisibility::ChunkMeshes;
+        const bool voxelsTraced = m_voxelDrawMode == VoxelVisibility::ChunkMeshes;
         header.skyVisibility = (!m_pathTracingEnabled && !(tracedGI && voxelsTraced)) ? 1u : 0u;
         header.gridMin = m_voxels.CopyGridMin[table]; // (the drawn copy's grid: a newer one may be pending in another copy)
         header.gridSize = m_voxels.CopyGridSize[table];
@@ -436,7 +437,7 @@ namespace Nox
         uniformData.voxelWorldReference = bufferReadRef(m_voxelHeaderBuffers[currentImage]);
         m_voxels.ResidentSurface = header.surfaceCount;
         // (Chunk Meshes: the scene draws the world as meshes -- VoxelChunkMeshes.h -- no voxel pass; the buffers stay for a switch back)
-        m_voxelsDrawn = header.surfaceCount > 0 && m_voxelVisibility != VoxelVisibility::ChunkMeshes;
+        m_voxelsDrawn = header.surfaceCount > 0 && m_voxelDrawMode != VoxelVisibility::ChunkMeshes;
         advanceVoxelBenchmark();
     }
 
@@ -630,14 +631,14 @@ namespace Nox
         stats.TotalChunks = static_cast<uint32_t>(m_voxels.World->Packed().Chunks.size());
         stats.SurfaceBricks = m_voxels.ResidentSurface;
         stats.GpuBytes = m_voxels.Bytes;
-        stats.DrawnBricks = m_voxelVisibility == VoxelVisibility::BrickBoxes ? m_voxelCounts.earlyCount + m_voxelCounts.lateCount + m_voxelCounts.nearCount : 0;
-        stats.NearBricks = m_voxelVisibility == VoxelVisibility::BrickBoxes ? m_voxelCounts.nearCount : 0;
+        stats.DrawnBricks = m_voxelDrawMode == VoxelVisibility::BrickBoxes ? m_voxelCounts.earlyCount + m_voxelCounts.lateCount + m_voxelCounts.nearCount : 0;
+        stats.NearBricks = m_voxelDrawMode == VoxelVisibility::BrickBoxes ? m_voxelCounts.nearCount : 0;
         return stats;
     }
 
     bool Renderer::voxelShadowsActive() const
     {
-        return m_voxels.World && m_voxels.ResidentSurface > 0 && m_voxelVisibility != VoxelVisibility::ChunkMeshes && m_voxelShadowPipeline &&
+        return m_voxels.World && m_voxels.ResidentSurface > 0 && m_voxelDrawMode != VoxelVisibility::ChunkMeshes && m_voxelShadowPipeline &&
                m_voxelShadowNearPipeline &&
                m_voxelCullPipeline && m_voxelArgsPipeline && uniformData.voxelWorldReference != 0;
     }
@@ -809,7 +810,7 @@ namespace Nox
     void Renderer::addVoxelCullingPass()
     {
         FrameGraphResources& resources = m_renderGraph.GetBlackboard().Get<FrameGraphResources>();
-        if (!m_voxelsDrawn || m_voxelVisibility != VoxelVisibility::BrickBoxes || !m_voxelCullPipeline || !m_voxelArgsPipeline)
+        if (!m_voxelsDrawn || m_voxelDrawMode != VoxelVisibility::BrickBoxes || !m_voxelCullPipeline || !m_voxelArgsPipeline)
             return;
 
         const uint32_t surface = m_voxels.ResidentSurface;
@@ -986,7 +987,7 @@ namespace Nox
     void Renderer::addVoxelRayPasses()
     {
         const FrameGraphResources& resources = m_renderGraph.GetBlackboard().Get<FrameGraphResources>();
-        if (!m_voxelsDrawn || m_voxelVisibility != VoxelVisibility::ComputeRays || !m_voxelRaysPipeline || !m_voxelCompositePipeline)
+        if (!m_voxelsDrawn || m_voxelDrawMode != VoxelVisibility::ComputeRays || !m_voxelRaysPipeline || !m_voxelCompositePipeline)
             return;
 
         RGTextureDesc storage;

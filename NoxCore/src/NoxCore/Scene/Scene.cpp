@@ -43,6 +43,9 @@
 #include "NoxCore/Scripting/ScriptEngine.h"
 #include "NoxCore/Voxel/VoxelCollision.h"
 #include "NoxCore/Voxel/VoxelEdits.h"
+#include "NoxCore/Core/Hash.h"
+#include "NoxCore/Voxel/VoxelWorld.h"
+#include "NoxCore/Voxel/VoxelChunk.h"
 #include "NoxCore/Voxel/VoxelDebris.h"
 #include "NoxCore/Voxel/VoxelGpuData.h"
 #include "NoxCore/Voxel/VoxelSceneWorld.h"
@@ -1611,7 +1614,16 @@ namespace Nox
         // 2c. The voxel world as chunk meshes (Renderer Settings > Voxel World > Voxel Primary Visibility > Chunk Meshes; VX2 part 2):
         // built on worker threads, uploaded a few parts a frame, registered as the Voxel World entity's instances.
         {
-            const bool chunkMeshes = m_VoxelWorld && m_renderer->GetVoxelVisibility() == Renderer::VoxelVisibility::ChunkMeshes;
+            // (Not for an endless world yet, VX6: the renderer draws it with Brick Boxes then.)
+            const bool chunkMeshes = m_VoxelWorld && m_renderer->GetVoxelVisibility() == Renderer::VoxelVisibility::ChunkMeshes &&
+                                     !m_VoxelWorld->Desc().Streaming;
+            if (m_VoxelWorld && m_VoxelWorld->Desc().Streaming && m_renderer->GetVoxelVisibility() == Renderer::VoxelVisibility::ChunkMeshes &&
+                !m_VoxelChunkMeshStreamWarned)
+            {
+                NOX_CORE_WARN("Voxel World: Chunk Meshes do not follow an endless world yet -- it is drawn with Brick Boxes (Renderer Settings > "
+                              "Voxel Primary Visibility)");
+                m_VoxelChunkMeshStreamWarned = true;
+            }
             if (chunkMeshes && !m_VoxelChunkMeshes)
                 m_VoxelChunkMeshes = std::make_shared<VoxelChunkMeshes>();
             if (m_VoxelChunkMeshes)
@@ -2139,6 +2151,9 @@ namespace Nox
         desc.Edits = component->Edits;
         // A multiplayer client that hides underground content generates the public layer only (the server reveals the rest, §3b).
         desc.SecretLayer = !(component->HideUndergroundContent && m_NetMode == NetMode::Client);
+        // An endless world (VX6): streamed around the camera and the players; the view distance in chunks of 64 voxels.
+        desc.Streaming = component->Endless;
+        desc.ViewDistance = std::clamp(static_cast<int32_t>(std::ceil(component->ViewDistance / (64.0f * desc.VoxelSize))), 1, 64);
         if (component->StampModel != 0 && AssetManager::IsAssetHandleValid(component->StampModel))
         {
             // A mesh imported from a .vox (its source file is stamped; VX0's import keeps it next to the mesh), or the .vox itself (the
@@ -2184,7 +2199,8 @@ namespace Nox
         }
 
         // Collision for the world drawn (a new world's replaces the old one's in the physics scene once built).
-        if (m_VoxelWorld && (!m_VoxelCollision || m_VoxelCollision->World() != m_VoxelWorld.get()))
+        // (An endless world's collision covers the chunks near the players only, built from snapshots: UpdateVoxelStreaming.)
+        if (m_VoxelWorld && !m_VoxelWorld->Desc().Streaming && (!m_VoxelCollision || m_VoxelCollision->World() != m_VoxelWorld.get()))
             m_VoxelCollision = std::make_shared<Voxel::VoxelCollision>(m_VoxelWorld);
         // Kept for undo, redo and reopening: worlds whose description says what they hold -- built ones, and the editor's own copy (its
         // description carries the edit log, SetAppliedEdits). A Play session's copy is not kept (its edits are in no description).
@@ -2200,7 +2216,126 @@ namespace Nox
             m_VoxelWorld->BeginFrame();     // (GPU space freed a few frames ago becomes reusable, VX6)
             m_VoxelWorld->UpdateSkyLight(); // (the sky light a worker computed after the last edits)
         }
+        if (m_VoxelWorld && m_VoxelWorld->IsReady() && !m_VoxelWorldBuilding && m_VoxelWorld->Desc().Streaming)
+            UpdateVoxelStreaming(component->CollisionDistance, wait);
         UpdateVoxelCollision();
+    }
+
+    std::vector<glm::dvec3> Scene::VoxelStreamSources() const
+    {
+        // Where the world is wanted: the camera this scene is drawn from, and every player's own entity (a server streams around all of
+        // them; a dedicated server has no camera). World voxels.
+        std::vector<glm::dvec3> sources;
+        const double unitsPerVoxel = static_cast<double>(WorldUnits::FromMeters(m_VoxelWorld->Desc().VoxelSize));
+        if (m_renderer)
+            sources.push_back(m_renderer->GetRenderOrigin() / unitsPerVoxel);
+        for (auto handle : m_Registry.view<NetworkIdentityComponent, WorldTransformComponent>())
+            if (m_Registry.get<NetworkIdentityComponent>(handle).Owner != 0)
+                sources.push_back(m_Registry.get<WorldTransformComponent>(handle).GetPosition() / unitsPerVoxel);
+        return sources;
+    }
+
+    void Scene::UpdateVoxelStreaming(float collisionDistanceMeters, bool wait)
+    {
+        // This scene's own copy streams (the editor's world, which Play started from, stays as it was; in the editor the copy's
+        // description holds the same world: the world cache may keep it).
+        MakeVoxelWorldEditable(!m_IsRunning);
+        const std::vector<glm::dvec3> sources = VoxelStreamSources();
+        m_VoxelWorld->Stream(sources, wait ? 64 : 4, 32);
+
+        // Collision near the sources (VX6): only where physics runs. The chunks within the collision distance (all their loaded heights)
+        // and a ring of one chunk around them are copied into a world of their own, built on a worker thread, and the result goes into
+        // the physics scene chunk by chunk -- only chunks whose triangles changed, empty ones for chunks that left. Edits made during a
+        // build are applied to its result before it is used.
+        if (!m_Physics3DScene || m_VoxelWorldEntity < 0)
+            return;
+        if (m_VoxelCollision && m_VoxelCollision->World() != m_VoxelWorld.get() && !m_VoxelWorldEditable)
+            m_VoxelCollision.reset();
+        const Voxel::VoxelWorld& voxels = *m_VoxelWorld->World();
+        const float voxelSize = m_VoxelWorld->Desc().VoxelSize;
+        const int32_t radius = std::clamp(static_cast<int32_t>(std::ceil(collisionDistanceMeters / (64.0f * voxelSize))), 1, 16);
+        auto columnsAround = [&](int32_t r)
+        {
+            std::set<std::pair<int32_t, int32_t>> columns;
+            for (const glm::dvec3& source : sources)
+            {
+                const int32_t cx = Voxel::FloorDiv(static_cast<int32_t>(std::floor(source.x)), Voxel::ChunkSize);
+                const int32_t cz = Voxel::FloorDiv(static_cast<int32_t>(std::floor(source.z)), Voxel::ChunkSize);
+                for (int32_t dz = -r; dz <= r; ++dz)
+                    for (int32_t dx = -r; dx <= r; ++dx)
+                        if (dx * dx + dz * dz <= r * r)
+                            columns.insert({ cx + dx, cz + dz });
+            }
+            return columns;
+        };
+        auto chunksOf = [&](const std::set<std::pair<int32_t, int32_t>>& columns)
+        {
+            std::vector<glm::ivec3> chunks;
+            for (const auto& [x, z] : columns)
+                for (int32_t y = voxels.MinChunkY(); y <= voxels.MaxChunkY(); ++y)
+                    if (voxels.Find({ x, y, z }))
+                        chunks.emplace_back(x, y, z);
+            return chunks;
+        };
+        const std::vector<glm::ivec3> nearChunks = chunksOf(columnsAround(radius));
+        uint64_t key = 0x9E3779B97F4A7C15ull ^ nearChunks.size();
+        for (const glm::ivec3& chunk : nearChunks)
+            key = (key ^ Voxel::ChunkKey(chunk)) * 0x100000001B3ull;
+
+        if (!m_VoxelNearBuild && key != m_VoxelNearKey)
+        {
+            auto snapshot = std::make_unique<Voxel::VoxelWorld>(voxels.Settings());
+            for (const glm::ivec3& chunk : chunksOf(columnsAround(radius + 1)))
+                snapshot->Insert(chunk, std::make_unique<Voxel::VoxelChunk>(*voxels.Find(chunk)));
+            m_VoxelNearBuild = std::make_shared<Voxel::VoxelCollision>(m_VoxelWorld, std::move(snapshot), nearChunks, WorldUnits::FromMeters(voxelSize));
+            m_VoxelNearBuildKey = key;
+            m_VoxelNearBuildEdits.clear();
+        }
+        if (!m_VoxelNearBuild)
+            return;
+        while (wait && !m_VoxelNearBuild->IsReady())
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        if (!m_VoxelNearBuild->IsReady())
+            return;
+        std::shared_ptr<Voxel::VoxelCollision> built = std::move(m_VoxelNearBuild);
+        // Edits made since its snapshot: applied to it too (meshed from the scene world as it is now).
+        for (const VoxelEditBox& edit : m_VoxelNearBuildEdits)
+            built->Update(voxels, edit.Min, edit.Max, edit.Changed, edit.Loaded);
+        m_VoxelNearBuildEdits.clear();
+        // Into the physics scene by difference.
+        const entt::entity owner = static_cast<entt::entity>(m_VoxelWorldEntity);
+        if (m_VoxelCollisionOwner != owner)
+        {
+            if (m_VoxelCollisionOwner != entt::null)
+                m_Physics3DScene->RemoveVoxelColliders(Entity(m_VoxelCollisionOwner, this));
+            m_VoxelPhysicsHashes.clear();
+            m_VoxelCollisionOwner = owner;
+        }
+        std::vector<IPhysics3DScene::VoxelChunkCollider> changed;
+        ankerl::unordered_dense::map<uint64_t, uint64_t> hashes;
+        for (const Voxel::VoxelCollision::Chunk& chunk : built->Chunks())
+        {
+            const uint64_t hash = Hash::compute(chunk.Indices.data(), chunk.Indices.size() * sizeof(uint32_t),
+                                                Hash::compute(chunk.Positions.data(), chunk.Positions.size() * sizeof(glm::vec3)));
+            const uint64_t chunkKey = Voxel::ChunkKey(chunk.Coord);
+            hashes[chunkKey] = hash;
+            if (auto old = m_VoxelPhysicsHashes.find(chunkKey); old != m_VoxelPhysicsHashes.end() && old->second == hash)
+                continue;
+            changed.push_back({ chunk.Coord, chunk.Origin, chunk.Positions, chunk.Indices, chunk.Materials });
+        }
+        for (const auto& [chunkKey, hash] : m_VoxelPhysicsHashes)
+            if (!hashes.contains(chunkKey))
+            {
+                IPhysics3DScene::VoxelChunkCollider gone;
+                gone.Chunk = Voxel::ChunkFromKey(chunkKey); // (no triangles: its body goes)
+                changed.push_back(std::move(gone));
+            }
+        if (!changed.empty())
+            m_Physics3DScene->SetVoxelColliders(Entity(owner, this), changed);
+        m_VoxelPhysicsHashes = std::move(hashes);
+        m_VoxelCollision = built;
+        m_VoxelCollisionInPhysics = built; // (in the physics scene by difference: UpdateVoxelCollision leaves it)
+        m_VoxelNearKey = m_VoxelNearBuildKey;
     }
 
     void Scene::UpdateVoxelCollision()
@@ -2264,16 +2399,29 @@ namespace Nox
         // The chunk meshes re-mesh the parts the edit changed at their next sync (VX5 part 4).
         if (m_VoxelChunkMeshes && m_VoxelWorld)
             m_VoxelChunkMeshes->OnWorldEdited(m_VoxelWorld, lo, hi, changedChunks, loadedChunks);
+        if (m_VoxelNearBuild)
+            m_VoxelNearBuildEdits.push_back({ lo, hi, changedChunks, loadedChunks }); // (the build in flight gets them when it is done)
         if (!m_VoxelCollision || !m_VoxelCollision->IsReady() || !m_VoxelWorld)
             return;
         const std::vector<Voxel::VoxelCollision::Chunk> rebuilt = m_VoxelCollision->Update(*m_VoxelWorld->World(), lo, hi, changedChunks, loadedChunks);
         if (m_Physics3DScene && m_VoxelCollisionInPhysics == m_VoxelCollision && m_VoxelCollisionOwner != entt::null && !rebuilt.empty())
         {
+            const bool streaming = m_VoxelWorld->Desc().Streaming;
             std::vector<IPhysics3DScene::VoxelChunkCollider> chunks;
             chunks.reserve(rebuilt.size());
             for (const Voxel::VoxelCollision::Chunk& chunk : rebuilt)
+            {
+                // (An endless world: the chunks near the players only -- those the physics scene has.)
+                const uint64_t chunkKey = Voxel::ChunkKey(chunk.Coord);
+                if (streaming && !m_VoxelPhysicsHashes.contains(chunkKey))
+                    continue;
+                if (streaming)
+                    m_VoxelPhysicsHashes[chunkKey] = Hash::compute(chunk.Indices.data(), chunk.Indices.size() * sizeof(uint32_t),
+                                                                   Hash::compute(chunk.Positions.data(), chunk.Positions.size() * sizeof(glm::vec3)));
                 chunks.push_back({ chunk.Coord, chunk.Origin, chunk.Positions, chunk.Indices, chunk.Materials });
-            m_Physics3DScene->SetVoxelColliders(Entity(m_VoxelCollisionOwner, this), chunks);
+            }
+            if (!chunks.empty())
+                m_Physics3DScene->SetVoxelColliders(Entity(m_VoxelCollisionOwner, this), chunks);
         }
     }
 
@@ -2405,7 +2553,8 @@ namespace Nox
             edits = std::make_shared<const Voxel::VoxelEdits>(
                 Voxel::VoxelEdits{ m_VoxelWorld->GeneratorHash(), m_VoxelWorld->Desc().Seed, m_VoxelWorld->Desc().VoxelSize });
         edits = edits->With(brush, op == Voxel::BrushOperation::Subtract ? std::string() : material);
-        if (edits->Edits.size() % 256 == 0) // (now and then: compacting encodes every edited chunk)
+        // (Now and then: compacting encodes every edited chunk. Not in an endless world: edited chunks streamed out are not in it.)
+        if (edits->Edits.size() % 256 == 0 && !m_VoxelWorld->Desc().Streaming)
         {
             std::shared_ptr<const Voxel::VoxelEdits> compacted = edits->Compacted(*m_VoxelWorld->World(), m_VoxelWorld->EditedChunks());
             if (compacted->Encode().size() < edits->Encode().size())
@@ -2428,6 +2577,7 @@ namespace Nox
             submission.World = m_VoxelWorld;
             submission.VoxelSizeWorldUnits = m_VoxelWorld ? WorldUnits::FromMeters(m_VoxelWorld->Desc().VoxelSize) : 10.0f;
             submission.EntityID = m_VoxelWorldEntity;
+            submission.Streaming = m_VoxelWorld && m_VoxelWorld->Desc().Streaming;
         }
         m_renderer->SubmitVoxelWorld(submission);
     }

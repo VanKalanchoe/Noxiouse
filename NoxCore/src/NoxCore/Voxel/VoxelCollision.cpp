@@ -36,6 +36,30 @@ namespace Nox::Voxel
         });
     }
 
+    VoxelCollision::VoxelCollision(std::shared_ptr<const VoxelSceneWorld> world, std::unique_ptr<VoxelWorld> snapshot, std::vector<glm::ivec3> keep,
+                                   float voxelSize)
+        : m_World(std::move(world)), m_Snapshot(std::move(snapshot)), m_VoxelSize(voxelSize)
+    {
+        m_Thread = std::thread([this, keep = std::move(keep)]()
+        {
+            const auto start = std::chrono::steady_clock::now();
+            m_State = std::make_unique<VoxelMeshState>();
+            m_Chunks = Build(*m_Snapshot, m_VoxelSize, &m_Cancel, m_State.get());
+            ankerl::unordered_dense::set<uint64_t> wanted;
+            for (const glm::ivec3& chunk : keep)
+                wanted.insert(ChunkKey(chunk));
+            std::erase_if(m_Chunks, [&wanted](const Chunk& chunk) { return !wanted.contains(ChunkKey(chunk.Coord)); });
+            IndexChunks();
+            uint64_t triangles = 0;
+            for (const Chunk& chunk : m_Chunks)
+                triangles += chunk.Indices.size() / 3;
+            m_Triangles = triangles;
+            m_Snapshot.reset();
+            m_BuildMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+            m_Ready.store(!m_Cancel.load(), std::memory_order_release);
+        });
+    }
+
     VoxelCollision::~VoxelCollision()
     {
         m_Cancel = true;

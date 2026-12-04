@@ -39,6 +39,11 @@ namespace Nox::Voxel
         };
 
         explicit VoxelCollision(std::shared_ptr<const VoxelSceneWorld> world); // starts building
+        // Some chunks only (VX6, an endless world: those near the players), built on a worker thread from `snapshot` -- a copy of those
+        // chunks and a ring around them (the ring's own triangles left out: its outer faces met missing chunks) -- so the scene world can
+        // stream and be edited meanwhile; `world` is the scene world they came from (Update meshes it).
+        VoxelCollision(std::shared_ptr<const VoxelSceneWorld> world, std::unique_ptr<VoxelWorld> snapshot, std::vector<glm::ivec3> keep,
+                       float voxelSizeWorldUnits);
         ~VoxelCollision();                                                     // stops and waits
         VoxelCollision(const VoxelCollision&) = delete;
         VoxelCollision& operator=(const VoxelCollision&) = delete;
@@ -79,6 +84,7 @@ namespace Nox::Voxel
         std::vector<Chunk> m_Chunks;
         ankerl::unordered_dense::map<uint64_t, uint32_t> m_ChunkIndex; // chunk key -> index in m_Chunks
         std::unique_ptr<VoxelMeshState> m_State;
+        std::unique_ptr<VoxelWorld> m_Snapshot; // (a partial build's input, freed once built)
         float m_VoxelSize = 1.0f;
         uint64_t m_Triangles = 0;
         double m_BuildMs = 0.0;
