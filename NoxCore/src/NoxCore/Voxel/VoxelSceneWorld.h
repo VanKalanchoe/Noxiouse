@@ -18,6 +18,7 @@
 #include <ankerl/unordered_dense.h>
 
 #include <atomic>
+#include <chrono>
 #include <filesystem>
 #include <future>
 #include <memory>
@@ -141,6 +142,39 @@ namespace Nox::Voxel
         uint64_t OldestWriteSequence() const { return m_OldestWriteSequence; }
         // Counts each time the chunk grid was built again (it moved or grew).
         uint64_t GridRevision() const { return m_GridRevision; }
+        // The small tables' changes since the generation began (VX6: the renderer uploads only what changed into each of its copies):
+        // chunk slots whose record, brick table and sky light words changed (SlotWrites), slots whose sky light alone changed
+        // (SkyWrites), one sequence for both; and counters for the grid and the surface list (uploaded whole when they changed).
+        struct SlotWrite
+        {
+            uint32_t Slot = 0;
+            uint64_t Sequence = 0;
+        };
+        const std::vector<SlotWrite>& SlotWrites() const { return m_SlotWrites; }
+        const std::vector<SlotWrite>& SkyWrites() const { return m_SkyWrites; }
+        // The surface list's ranges written (each slot has a range rounded up to 32 entries, holes -- Gpu::SurfaceHole -- after its
+        // bricks; a range freed is all holes, reused by a slot needing that much), on the slots' sequence.
+        const std::vector<GpuWrite>& SurfaceWrites() const { return m_SurfaceWrites; }
+        uint64_t SlotSequence() const { return m_SlotSequence; }
+        uint64_t OldestSlotSequence() const { return m_OldestSlotSequence; } // a copy older than this uploads the tables whole
+        uint64_t GridSequence() const { return m_GridSequence; }
+        uint64_t SurfaceSequence() const { return m_SurfaceSequence; }
+        // What a copy of the small tables holds (the renderer keeps three) and what to write into it to make it current: ranges of
+        // Chunks (records), BrickTable, SkyLight, Grid and SurfaceList (words) -- neighbouring slots and touching ranges merged; the
+        // grid whole when it changed; everything when the copy is not Valid or older than the log. TablesState: what it holds after.
+        struct TableCopy
+        {
+            bool Valid = false;
+            uint64_t SlotSequence = 0, GridSequence = 0, SurfaceSequence = 0;
+        };
+        enum class Table : uint8_t { Chunks, BrickTable, SkyLight, Grid, SurfaceList };
+        struct TableRange
+        {
+            Table Which = Table::Chunks;
+            uint64_t First = 0, Count = 0; // records (Chunks) or words
+        };
+        std::vector<TableRange> TableChangesSince(const TableCopy& copy) const;
+        TableCopy TablesState() const { return { true, m_SlotSequence, m_GridSequence, m_SurfaceSequence }; }
         // Whether a chunk lies in the region's columns (where edits and replaced chunks may go).
         bool InRegion(const glm::ivec3& chunk) const;
         // The editor edited this world in place and saved the edit in the component: the description says so (no rebuild).
@@ -169,7 +203,13 @@ namespace Nox::Voxel
         void Build();
         void IndexSlots();
         void Repack();
-        void RebuildSurfaceList();
+        // A slot's surface bricks (m_SurfaceOf) into its range of the surface list -- a bigger range when they outgrow it, none when
+        // there are none; false when the list is out of room.
+        bool WriteSurface(uint32_t slot);
+        // The packed buffers' storage reserved up to their GPU capacity: growing never copies them (a 250 MB pool doubling took 200 ms).
+        void ReserveStorage();
+        // A slot's record / brick table changed: logged for the renderer, its brick kinds (the sky light's input) updated.
+        void SlotChanged(uint32_t slot);
         // An edit's second half: the changed and loaded chunks (and the face neighbours [lo, hi] reaches) repacked into spare room.
         void CommitEdit(EditResult& result, const glm::ivec3& lo, const glm::ivec3& hi, bool edited = true);
         // A chunk into its slot (a free one, else a new one): false when the buffers are out of room; `regrid`: it lies outside the grid.
@@ -183,6 +223,7 @@ namespace Nox::Voxel
                            uint32_t size, uint32_t& offset);
         void RecordWrite(std::vector<GpuWrite>& writes, uint32_t offset, uint32_t count);
         void RetireChunkData(uint32_t slot);
+        void RecordSlot(std::vector<SlotWrite>& writes, uint32_t slot);
         // Streaming (VX6).
         struct StreamedChunk
         {
@@ -215,6 +256,14 @@ namespace Nox::Voxel
         ankerl::unordered_dense::set<uint64_t> m_EditedChunks;      // chunk keys
         uint64_t m_GeneratorHash = 0;
         std::vector<std::vector<uint16_t>> m_SurfaceOf;              // per slot its surface bricks
+        struct SurfaceRange
+        {
+            uint32_t Offset = 0, Capacity = 0;
+        };
+        std::vector<SurfaceRange> m_SurfaceRanges;                   // per slot its range of the surface list
+        ankerl::unordered_dense::map<uint32_t, std::vector<uint32_t>> m_FreeSurface; // free ranges by size (no quarantine: the
+                                                                     // renderer writes the list into a copy no frame in flight reads)
+        std::vector<uint32_t> m_BrickKinds;                          // Gpu::BrickKindWords per slot
         // GPU space (VX6): reusable ranges by size (pool: brick words; palettes: power-of-two classes) and slots; freed ones wait in
         // quarantine for a few frames first.
         ankerl::unordered_dense::map<uint32_t, std::vector<uint32_t>> m_FreePool, m_FreePalettes;
@@ -227,6 +276,10 @@ namespace Nox::Voxel
         uint64_t m_WriteSequence = 0;
         uint64_t m_OldestWriteSequence = 0;
         uint64_t m_GridRevision = 0;
+        std::vector<SlotWrite> m_SlotWrites, m_SkyWrites;
+        std::vector<GpuWrite> m_SurfaceWrites;
+        uint64_t m_SlotSequence = 0, m_OldestSlotSequence = 0, m_GridSequence = 0, m_SurfaceSequence = 0;
+        std::chrono::steady_clock::time_point m_LastSkyStart{};
         // Streaming (VX6): the loaded columns (their chunk Ys), the columns being generated, the chunks kept while unloaded.
         ankerl::unordered_dense::map<uint64_t, std::vector<int32_t>> m_Columns;
         std::vector<ColumnJob> m_ColumnJobs;

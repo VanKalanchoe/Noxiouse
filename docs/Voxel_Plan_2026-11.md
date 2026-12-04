@@ -460,7 +460,14 @@ renderer), UnloadChunks, and VoxelSceneWorld::Stream: columns within the view di
 be):** endless worlds in scenes -- the component's Endless / View Distance / Collision Distance; Scene::UpdateVoxelStreaming streams the
 scene's own copy around the camera and the players; collision near them only, built on a worker from a snapshot (near chunks and a ring)
 and sent to physics by difference, edits during a build replayed; Chunk Meshes not for endless worlds yet (Brick Boxes then); the brush
-log not compacted there; clients skip chunks they have not streamed. Next: part 2 (brick mips, LOD by distance), Chunk Meshes streaming.
+log not compacted there; clients skip chunks they have not streamed. **User test 2026-12-04:** new land only every 128 m with a hitch,
+nothing in between; first build 8.5 s (10779 chunks). **Fixed the same day (tested offline, not yet re-run by the user):** sources at the
+exact camera (not the render origin's 128 m steps); the renderer's table copies take only what changed (TableChangesSince: slot, sky,
+surface range logs on one sequence); the surface list per-slot ranges (rounded to 32, holes skipped by cullMain) instead of rebuilt;
+the packed vectors reserved to capacity (a doubling pool copy took 200 ms); the sky light worker fed 2-bit brick kinds, at most 4 starts
+a second; the first endless build only 4 chunks around the origin. Measured at 128 m: 0.34 ms a frame main thread, 0.17 MB of table
+uploads a frame (was 3.5 ms / 2.3 MB, spikes of 25-200 ms). Open: the near-collision snapshot copies its chunks on the main thread
+(2-3 ms per chunk crossed). Next: part 2 (brick mips, LOD by distance), Chunk Meshes streaming.
 
 The voxel draw (box list + DDA, depth only) in every pass that draws geometry itself: sun shadow cascades (cascade caching invalidated
 by edits inside a cascade's bounds), the local-light shadow atlas, the irradiance volume and reflection probe captures, extra views

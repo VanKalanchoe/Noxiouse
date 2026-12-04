@@ -254,17 +254,63 @@ namespace Nox::Voxel::Gpu
         return world;
     }
 
-    void ReserveCapacity(PackedWorld& world)
+    void ReserveCapacity(PackedWorld& world, uint32_t minChunks)
     {
         const uint32_t chunks = static_cast<uint32_t>(world.Chunks.size());
         const uint32_t pool = static_cast<uint32_t>(world.Pool.size());
         const uint32_t palettes = static_cast<uint32_t>(world.Palettes.size());
-        world.ChunkCapacity = chunks + std::max(chunks / 4u, 16u);
+        world.ChunkCapacity = std::max(chunks + std::max(chunks / 4u, 16u), minChunks);
         world.PoolCapacity = pool + std::max(pool / 4u, 1u << 20);
         world.PaletteCapacity = palettes + std::max(palettes / 4u, 1u << 16);
+        if (minChunks > chunks && chunks > 0)
+        {
+            // (64-bit: a large view distance; the pool's offsets have 30 bits)
+            const uint64_t scaledPool = uint64_t(pool) * minChunks / chunks * 5 / 4, scaledPalettes = uint64_t(palettes) * minChunks / chunks * 5 / 4;
+            world.PoolCapacity = static_cast<uint32_t>(std::clamp<uint64_t>(scaledPool, world.PoolCapacity, EntryPayload));
+            world.PaletteCapacity = static_cast<uint32_t>(std::clamp<uint64_t>(scaledPalettes, world.PaletteCapacity, 0x7fffffffull));
+        }
+    }
+
+    void BrickKinds(const uint32_t* entries, uint32_t* kinds)
+    {
+        std::fill_n(kinds, BrickKindWords, 0u);
+        for (uint32_t brick = 0; brick < BricksPerChunk; ++brick)
+        {
+            const uint32_t entry = entries[brick];
+            const uint32_t kind = entry == EntryEmpty ? BrickKindAir : ((entry & EntryUniform) != 0u ? BrickKindSolid : BrickKindPartial);
+            kinds[brick / 16u] |= kind << ((brick % 16u) * 2u);
+        }
+    }
+
+    namespace
+    {
+        // kindOf(slot, brick): 0 air, 1 partial, 2 solid.
+        template<typename KindOf>
+        void ComputeSkyLightFrom(PackedWorld& world, const KindOf& kindOf);
     }
 
     void ComputeSkyLight(PackedWorld& world)
+    {
+        ComputeSkyLightFrom(world, [&world](uint32_t slot, uint32_t brick) -> uint8_t
+        {
+            const uint32_t entry = world.BrickTable[slot * BricksPerChunk + brick];
+            return entry == EntryEmpty ? 0 : ((entry & EntryUniform) != 0u ? 2 : 1);
+        });
+    }
+
+    void ComputeSkyLight(PackedWorld& world, const std::vector<uint32_t>& brickKinds)
+    {
+        ComputeSkyLightFrom(world, [&brickKinds](uint32_t slot, uint32_t brick) -> uint8_t
+        {
+            const size_t word = size_t(slot) * BrickKindWords + brick / 16u;
+            return word < brickKinds.size() ? static_cast<uint8_t>((brickKinds[word] >> ((brick % 16u) * 2u)) & 3u) : 0;
+        });
+    }
+
+    namespace
+    {
+    template<typename KindOf>
+    void ComputeSkyLightFrom(PackedWorld& world, const KindOf& kindOf)
     {
         world.SkyLight.assign(world.Chunks.size() * SkyLightWordsPerChunk, 0u);
         if (world.Grid.empty())
@@ -282,10 +328,7 @@ namespace Nox::Voxel::Gpu
                 continue; // (a freed slot: its position may be another slot's now)
             const glm::ivec3 base = (world.Chunks[slot].Chunk - world.GridMin) * BricksPerAxis;
             for (uint32_t brick = 0; brick < BricksPerChunk; ++brick)
-            {
-                const uint32_t entry = world.BrickTable[slot * BricksPerChunk + brick];
-                kind[indexOf(base + brickCoords(brick))] = entry == EntryEmpty ? Air : ((entry & EntryUniform) != 0u ? Solid : Partial);
-            }
+                kind[indexOf(base + brickCoords(brick))] = kindOf(slot, brick);
         }
 
         // The open sky: each column from the top down to its first brick that is not empty (which takes the light too).
@@ -338,6 +381,7 @@ namespace Nox::Voxel::Gpu
                 world.SkyLight[slot * SkyLightWordsPerChunk + brick / 4u] |= value << ((brick % 4u) * 8u);
             }
         }
+    }
     }
 
     uint8_t SkyLightAt(const PackedWorld& world, uint32_t slot, uint32_t brick)

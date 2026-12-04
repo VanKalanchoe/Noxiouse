@@ -754,8 +754,19 @@ namespace Nox
                 const Renderer::VoxelStats s = r->GetVoxelStats();
                 if (!s.Active)
                     return std::string("No voxel world in this scene (add a Voxel World component).");
-                return Format("chunks %u of %u on the GPU | %u brick boxes | %u drawn (%u near) | %.1f MB", s.ResidentChunks, s.TotalChunks,
-                              s.SurfaceBricks, s.DrawnBricks, s.NearBricks, s.GpuBytes / kMB);
+                return Format("chunks %u of %u on the GPU | %u brick boxes | %u drawn (%u near) | %.1f MB | %.0f KB uploaded this frame", s.ResidentChunks,
+                              s.TotalChunks, s.SurfaceBricks, s.DrawnBricks, s.NearBricks, s.GpuBytes / kMB, s.UploadedBytes / 1024.0);
+            }, kInfo);
+            vx.Text([r]()
+            {
+                const Renderer::VoxelStats s = r->GetVoxelStats();
+                if (!s.Active || !s.Streaming)
+                    return std::string();
+                return Format("endless: %llu columns loaded, %llu being generated | %llu in and %llu out so far | main thread %.2f ms a column in, "
+                              "%.2f ms out", static_cast<unsigned long long>(s.Columns), static_cast<unsigned long long>(s.InFlight),
+                              static_cast<unsigned long long>(s.ColumnsLoaded), static_cast<unsigned long long>(s.ColumnsUnloaded),
+                              s.ColumnsLoaded > 0 ? s.LoadMs / static_cast<double>(s.ColumnsLoaded) : 0.0,
+                              s.ColumnsUnloaded > 0 ? s.UnloadMs / static_cast<double>(s.ColumnsUnloaded) : 0.0);
             }, kInfo);
             vx.Text([r]()
             {

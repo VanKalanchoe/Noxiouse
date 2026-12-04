@@ -2228,7 +2228,7 @@ namespace Nox
         std::vector<glm::dvec3> sources;
         const double unitsPerVoxel = static_cast<double>(WorldUnits::FromMeters(m_VoxelWorld->Desc().VoxelSize));
         if (m_renderer)
-            sources.push_back(m_renderer->GetRenderOrigin() / unitsPerVoxel);
+            sources.push_back(m_renderer->GetCameraWorldPosition() / unitsPerVoxel); // (not the render origin: it moves in large steps)
         for (auto handle : m_Registry.view<NetworkIdentityComponent, WorldTransformComponent>())
             if (m_Registry.get<NetworkIdentityComponent>(handle).Owner != 0)
                 sources.push_back(m_Registry.get<WorldTransformComponent>(handle).GetPosition() / unitsPerVoxel);
