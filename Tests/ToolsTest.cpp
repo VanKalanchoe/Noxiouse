@@ -791,6 +791,7 @@ int main()
     TestVoxelDebris();
     TestVoxelNetSecrets();
     TestVoxelStreaming();
+    TestVoxelBrickMips();
     TestVoxelStopWriteBack();
     TestVoxelNearCollision();
     TestVoxelPhysics();

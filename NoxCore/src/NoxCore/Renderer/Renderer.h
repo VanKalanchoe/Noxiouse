@@ -533,6 +533,12 @@ namespace Nox
         VoxelVisibility GetVoxelVisibility() const { return m_voxelVisibility; }
         void SetVoxelUploadBudget(float megabytesPerFrame) { m_voxelUploadBudgetMB = std::max(megabytesPerFrame, 1.0f); }
         float GetVoxelUploadBudget() const { return m_voxelUploadBudgetMB; }
+        // Brick mips (VX6 part 2): chunks farther than this from the camera are drawn with their 2x coarser bricks, farther than twice
+        // this with their 4x coarser ones (0: always full detail). Show LOD tints the coarse levels (green: 2x, red: 4x).
+        void SetVoxelLodDistance(float meters) { m_voxelLodDistanceMeters = std::max(meters, 0.0f); }
+        float GetVoxelLodDistance() const { return m_voxelLodDistanceMeters; }
+        void SetVoxelShowLod(bool show) { m_voxelShowLod = show; }
+        bool GetVoxelShowLod() const { return m_voxelShowLod; }
         // For Nox Stats.
         struct VoxelStats
         {
@@ -2013,6 +2019,8 @@ namespace Nox
         VoxelVisibility m_voxelDrawMode = VoxelVisibility::BrickBoxes; // this frame's (Chunk Meshes chosen for a streamed world: Brick Boxes)
         VoxelChunkMeshStats m_voxelChunkMeshStats;
         float m_voxelUploadBudgetMB = 32.0f;
+        float m_voxelLodDistanceMeters = 64.0f;
+        bool m_voxelShowLod = false;
         bool m_voxelsDrawn = false; // this frame records the voxel passes
         std::vector<nri::Buffer> m_voxelHeaderBuffers; // GpuVoxelWorld per frame slot (mapped)
         std::vector<void*> m_voxelHeaderMapped;

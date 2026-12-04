@@ -625,7 +625,7 @@ static void TestVoxelGpuData()
         if (slot == Gpu::NoChunk)
             return Air;
         const glm::ivec3 l = LocalOf(v);
-        const uint32_t entry = gpu.BrickTable[slot * Gpu::BricksPerChunk + BrickInChunk(l.x / 8, l.y / 8, l.z / 8)];
+        const uint32_t entry = gpu.BrickTable[slot * Gpu::BrickTableStride + BrickInChunk(l.x / 8, l.y / 8, l.z / 8)];
         if (entry == Gpu::EntryEmpty)
             return Air;
         if ((entry & Gpu::EntryUniform) != 0u)
@@ -653,7 +653,7 @@ static void TestVoxelGpuData()
                         const MaterialId expected = chunk.Get(x, y, z);
                         const glm::ivec3 v = c * ChunkSize + glm::ivec3(x, y, z);
                         wrong += packedVoxel(v) != expected;
-                        const uint32_t entry = gpu.BrickTable[slot * Gpu::BricksPerChunk + BrickInChunk(x / 8, y / 8, z / 8)];
+                        const uint32_t entry = gpu.BrickTable[slot * Gpu::BrickTableStride + BrickInChunk(x / 8, y / 8, z / 8)];
                         if ((entry & Gpu::EntryFull) != 0u)
                         {
                             const uint32_t bit = static_cast<uint32_t>((y % 8) * 8 + x % 8);
@@ -670,11 +670,13 @@ static void TestVoxelGpuData()
 
     // 2. The surface list keeps every brick holding a solid voxel next to air (or next to an unloaded chunk); it drops enclosed bricks.
     {
-        std::set<std::tuple<int, int, int, int>> listed; // chunk x, y, z, brick
+        std::set<std::tuple<int, int, int, int>> listed; // chunk x, y, z, brick (the full-detail bricks; the coarse ones: test 5)
         for (uint32_t entry : gpu.SurfaceList)
         {
-            const glm::ivec3 c = gpu.Chunks[entry >> 9].Chunk;
-            listed.insert({ c.x, c.y, c.z, static_cast<int>(entry & 511u) });
+            if (Gpu::BrickLod(Gpu::SurfaceBrick(entry)) != 0)
+                continue;
+            const glm::ivec3 c = gpu.Chunks[Gpu::SurfaceSlot(entry)].Chunk;
+            listed.insert({ c.x, c.y, c.z, static_cast<int>(Gpu::SurfaceBrick(entry)) });
         }
         uint64_t needed = 0, missing = 0, nonEmpty = 0;
         world.ForEachChunk([&](const glm::ivec3& c, const VoxelChunk& chunk)
@@ -704,8 +706,8 @@ static void TestVoxelGpuData()
                 }
             }
         });
-        CHECK(missing == 0 && gpu.SurfaceList.size() < nonEmpty,
-              "surface list: {} brick boxes of {} non-empty bricks ({} with an exposed voxel, none missing)", gpu.SurfaceList.size(), nonEmpty, needed);
+        CHECK(missing == 0 && listed.size() < nonEmpty,
+              "surface list: {} brick boxes of {} non-empty bricks ({} with an exposed voxel, none missing)", listed.size(), nonEmpty, needed);
     }
 
     // 3. Rays from above the terrain, inside it and from the caves: the compute rays (chunk grid -> bricks -> voxels) and the nearest
@@ -749,7 +751,9 @@ static void TestVoxelGpuData()
                 Gpu::Hit nearest;
                 for (uint32_t entry : gpu.SurfaceList)
                 {
-                    const Gpu::Hit h = Gpu::TraceBrick(gpu, entry >> 9, entry & 511u, originVoxel, origin, direction, maxT);
+                    if (Gpu::BrickLod(Gpu::SurfaceBrick(entry)) != 0)
+                        continue; // (full detail here; the coarse levels: "voxel brick mips")
+                    const Gpu::Hit h = Gpu::TraceBrick(gpu, Gpu::SurfaceSlot(entry), Gpu::SurfaceBrick(entry), originVoxel, origin, direction, maxT);
                     if (h.Found && (!nearest.Found || h.T < nearest.T))
                         nearest = h;
                 }
@@ -777,9 +781,9 @@ static void TestVoxelGpuData()
             const glm::ivec3 c = packedScene.Chunks[slot].Chunk;
             allInRegion = allInRegion && c.x >= -2 && c.x < 2 && c.z >= -2 && c.z < 2;
             // A resident prefix of slots holds every pool word and surface entry its bricks point at.
-            for (uint32_t brick = 0; brick < Gpu::BricksPerChunk && prefixes; ++brick)
+            for (uint32_t brick = 0; brick < Gpu::BrickTableStride && prefixes; ++brick)
             {
-                const uint32_t entry = packedScene.BrickTable[slot * Gpu::BricksPerChunk + brick];
+                const uint32_t entry = packedScene.BrickTable[slot * Gpu::BrickTableStride + brick];
                 if ((entry & Gpu::EntryFull) != 0u)
                     prefixes = (entry & Gpu::EntryPayload) + Gpu::FullBrickWords(false) <= packedScene.PoolEnd[slot];
             }
@@ -787,7 +791,7 @@ static void TestVoxelGpuData()
         }
         for (size_t i = 0; i < packedScene.SurfaceList.size() && prefixes; ++i)
         {
-            const uint32_t slot = packedScene.SurfaceList[i] >> 9;
+            const uint32_t slot = Gpu::SurfaceSlot(packedScene.SurfaceList[i]);
             prefixes = i < packedScene.SurfaceEnd[slot] && (slot == 0 || i >= packedScene.SurfaceEnd[slot - 1]);
         }
         CHECK(!packedScene.Chunks.empty() && allInRegion && prefixes && scene.Materials().size() == 5 &&
@@ -962,7 +966,7 @@ static void TestVoxelSkyLight()
         world.Chunks.resize(2);
         world.Chunks[0].Chunk = glm::ivec3(0, 0, 0); // rock
         world.Chunks[1].Chunk = glm::ivec3(0, 1, 0); // air above
-        world.BrickTable.assign(2 * Gpu::BricksPerChunk, Gpu::EntryEmpty);
+        world.BrickTable.assign(2 * Gpu::BrickTableStride, Gpu::EntryEmpty);
         for (uint32_t brick = 0; brick < Gpu::BricksPerChunk; ++brick)
             world.BrickTable[brick] = Gpu::EntryUniform | 1u;
         for (int z = 3; z <= 4; ++z) // the cave: 2 x 2 x 2 bricks in the middle of the rock
@@ -1212,7 +1216,7 @@ static void TestVoxelEditing()
         if (slot == Gpu::NoChunk)
             return Air;
         const glm::ivec3 l = LocalOf(v);
-        const uint32_t entry = gpu.BrickTable[slot * Gpu::BricksPerChunk + BrickInChunk(l.x / 8, l.y / 8, l.z / 8)];
+        const uint32_t entry = gpu.BrickTable[slot * Gpu::BrickTableStride + BrickInChunk(l.x / 8, l.y / 8, l.z / 8)];
         if (entry == Gpu::EntryEmpty)
             return Air;
         if ((entry & Gpu::EntryUniform) != 0u)
@@ -1233,8 +1237,10 @@ static void TestVoxelEditing()
         {
             if (entry == Gpu::SurfaceHole)
                 continue; // (a slot's unused room, VX6)
-            const glm::ivec3 c = gpu.Chunks[entry >> 9].Chunk;
-            listed.insert({ c.x, c.y, c.z, static_cast<int>(entry & 511u) });
+            if (Gpu::BrickLod(Gpu::SurfaceBrick(entry)) != 0)
+                continue;
+            const glm::ivec3 c = gpu.Chunks[Gpu::SurfaceSlot(entry)].Chunk;
+            listed.insert({ c.x, c.y, c.z, static_cast<int>(Gpu::SurfaceBrick(entry)) });
         }
         wrong = missingSurface = 0;
         world.ForEachChunk([&](const glm::ivec3& c, const VoxelChunk& chunk)
@@ -1806,7 +1812,7 @@ static void TestVoxelNetEdits()
             if (slot == Gpu::NoChunk)
                 return Air;
             const glm::ivec3 l = LocalOf(v);
-            const uint32_t entry = gpu.BrickTable[slot * Gpu::BricksPerChunk + BrickInChunk(l.x / 8, l.y / 8, l.z / 8)];
+            const uint32_t entry = gpu.BrickTable[slot * Gpu::BrickTableStride + BrickInChunk(l.x / 8, l.y / 8, l.z / 8)];
             if (entry == Gpu::EntryEmpty)
                 return Air;
             if ((entry & Gpu::EntryUniform) != 0u)
@@ -2290,7 +2296,7 @@ static void TestVoxelStreaming()
         if (slot == Gpu::NoChunk)
             return Air;
         const glm::ivec3 l = LocalOf(v);
-        const uint32_t entry = gpu.BrickTable[slot * Gpu::BricksPerChunk + BrickInChunk(l.x / 8, l.y / 8, l.z / 8)];
+        const uint32_t entry = gpu.BrickTable[slot * Gpu::BrickTableStride + BrickInChunk(l.x / 8, l.y / 8, l.z / 8)];
         if (entry == Gpu::EntryEmpty)
             return Air;
         if ((entry & Gpu::EntryUniform) != 0u)
@@ -2310,7 +2316,8 @@ static void TestVoxelStreaming()
         std::set<uint32_t> listed;
         for (uint32_t entry : gpu.SurfaceList)
             if (entry != Gpu::SurfaceHole)
-                badSurface += (entry >> 9) >= gpu.Chunks.size() || (gpu.Chunks[entry >> 9].Flags & Gpu::ChunkFree) != 0u || !listed.insert(entry).second;
+                badSurface += Gpu::SurfaceSlot(entry) >= gpu.Chunks.size() || (gpu.Chunks[Gpu::SurfaceSlot(entry)].Flags & Gpu::ChunkFree) != 0u ||
+                              !listed.insert(entry).second;
         const VoxelWorld& voxels = *world->World();
         world->World()->ForEachChunk([&](const glm::ivec3& c, const VoxelChunk& chunk)
         {
@@ -2343,7 +2350,7 @@ static void TestVoxelStreaming()
                                 }
                             }
                         }
-                missingSurface += exposed && !listed.contains(slot << 9 | brick);
+                missingSurface += exposed && !listed.contains(Gpu::SurfaceEntry(slot, brick));
             }
             ++checkedChunks;
             for (int32_t z = 0; z < ChunkSize; z += 3)
@@ -2491,6 +2498,181 @@ static void TestVoxelStreaming()
           world->Packed().ChunkCapacity, checkedChunks, wrong, badSurface, missingSurface, missing, extra, dugAfter, world->Generation() - generationBefore,
           world->GridRevision() - gridBefore, end.LoadMs, end.UnloadMs, end.SkyMs, copyWrites, copyWrong, 100.0 * double(copyWords) / double(std::max<uint64_t>(wholeWords, 1)),
           changedChunks, uncovered, boxesSeen);
+}
+
+// Brick mips (VX6 part 2): every coarse cell of levels 1 and 2 against the voxels it covers -- solid when any of them is, the most common
+// material of the solid ones (ties: the lower palette index); the coarse surface bricks (one per listed child); the coarse ray walk (the
+// shaders' walk with a cell size) against a fine sampling of the cells along the ray.
+static void TestVoxelBrickMips()
+{
+    using namespace VoxelWorldTest;
+    namespace Gpu = Nox::Voxel::Gpu;
+    SECTION("voxel brick mips (VX6)");
+
+    Nox::Voxel::VoxelSceneWorldDesc desc;
+    desc.RegionRadius = 2;
+    Nox::Voxel::VoxelSceneWorld scene(desc);
+    while (!scene.IsReady())
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    const Gpu::PackedWorld& gpu = scene.Packed();
+    const VoxelWorld& world = *scene.World();
+
+    // A coarse cell's material id as the GPU reads it (0: air).
+    auto coarseCell = [&](uint32_t slot, uint32_t lod, const glm::ivec3& cell) -> uint32_t
+    {
+        const uint32_t entry = gpu.BrickTable[slot * Gpu::BrickTableStride + Gpu::LodBrickIndex(lod, cell / 8)];
+        if (entry == Gpu::EntryEmpty)
+            return 0;
+        if ((entry & Gpu::EntryUniform) != 0u)
+            return entry & 0xffffu;
+        const glm::ivec3 l = cell % 8;
+        const uint32_t base = entry & Gpu::EntryPayload;
+        const uint32_t bit = static_cast<uint32_t>(l.y * 8 + l.x);
+        if (((gpu.Pool[base + static_cast<uint32_t>(l.z) * 2u + (bit >> 5)] >> (bit & 31u)) & 1u) == 0u)
+            return 0;
+        const uint32_t voxel = static_cast<uint32_t>(VoxelInBrick(l.x, l.y, l.z));
+        const bool twoByte = (gpu.Chunks[slot].Flags & Gpu::ChunkTwoByteIndices) != 0u;
+        const uint32_t index = twoByte ? (gpu.Pool[base + Gpu::MaskWords + voxel / 2] >> ((voxel % 2) * 16)) & 0xffffu
+                                       : (gpu.Pool[base + Gpu::MaskWords + voxel / 4] >> ((voxel % 4) * 8)) & 0xffu;
+        return gpu.Palettes[gpu.Chunks[slot].PaletteOffset + index];
+    };
+    uint64_t cells = 0, wrongSolid = 0, wrongMaterial = 0, solidCells = 0;
+    std::array<uint64_t, 3> surface{};
+    uint64_t surfaceWrong = 0;
+    for (uint32_t slot = 0; slot < gpu.Chunks.size(); ++slot)
+    {
+        const VoxelChunk* chunk = world.Find(gpu.Chunks[slot].Chunk);
+        const std::vector<MaterialId>& palette = chunk->Palette();
+        auto paletteIndex = [&](MaterialId m) { return static_cast<size_t>(std::find(palette.begin() + 1, palette.end(), m) - palette.begin()); };
+        for (uint32_t lod = 1; lod < Gpu::LodLevels; ++lod)
+        {
+            const int size = 1 << lod, n = ChunkSize / size;
+            for (int z = 0; z < n; ++z)
+                for (int y = 0; y < n; ++y)
+                    for (int x = 0; x < n; ++x)
+                    {
+                        std::map<size_t, uint32_t> counts; // palette index -> voxels
+                        for (int k = 0; k < size * size * size; ++k)
+                        {
+                            const MaterialId m = chunk->Get(x * size + k % size, y * size + (k / size) % size, z * size + k / (size * size));
+                            if (m != Air)
+                                ++counts[paletteIndex(m)];
+                        }
+                        size_t best = 0;
+                        uint32_t bestCount = 0;
+                        for (const auto& [index, count] : counts)
+                            if (count > bestCount)
+                            {
+                                best = index;
+                                bestCount = count;
+                            }
+                        const uint32_t expected = counts.empty() ? 0u : palette[best];
+                        const uint32_t got = coarseCell(slot, lod, glm::ivec3(x, y, z));
+                        ++cells;
+                        solidCells += expected != 0;
+                        wrongSolid += (expected != 0) != (got != 0);
+                        wrongMaterial += expected != 0 && got != 0 && expected != got;
+                    }
+        }
+    }
+    // The surface: per level how many; a coarse brick listed exactly when it is not empty and one of its 8 children is listed.
+    std::set<uint32_t> listed;
+    for (uint32_t entry : gpu.SurfaceList)
+    {
+        listed.insert(entry);
+        ++surface[Gpu::BrickLod(Gpu::SurfaceBrick(entry))];
+    }
+    for (uint32_t slot = 0; slot < gpu.Chunks.size(); ++slot)
+        for (uint32_t lod = 1; lod < Gpu::LodLevels; ++lod)
+        {
+            const int n = static_cast<int>(Gpu::LodBricksPerAxis[lod]);
+            for (int i = 0; i < n * n * n; ++i)
+            {
+                const glm::ivec3 b(i % n, (i / n) % n, i / (n * n));
+                const uint32_t index = Gpu::LodBrickIndex(lod, b);
+                bool child = false;
+                for (int c = 0; c < 8; ++c)
+                    child = child || listed.contains(Gpu::SurfaceEntry(slot, Gpu::LodBrickIndex(lod - 1, b * 2 + glm::ivec3(c & 1, (c >> 1) & 1, c >> 2))));
+                const bool expected = child && gpu.BrickTable[slot * Gpu::BrickTableStride + index] != Gpu::EntryEmpty;
+                surfaceWrong += expected != listed.contains(Gpu::SurfaceEntry(slot, index));
+            }
+        }
+
+    // The coarse walk: rays into coarse surface bricks; the hit cell solid and the first solid cell a fine sampling of the ray meets in
+    // that brick (a sample within 0.02 voxels of a cell border may fall either side: those rays are counted as ties).
+    std::mt19937 rng(7);
+    std::uniform_real_distribution<float> unit(-1.0f, 1.0f);
+    uint64_t rays = 0, hits = 0, same = 0, ties = 0, wrongWalk = 0;
+    std::vector<uint32_t> coarseEntries;
+    for (uint32_t entry : gpu.SurfaceList)
+        if (Gpu::BrickLod(Gpu::SurfaceBrick(entry)) != 0)
+            coarseEntries.push_back(entry);
+    const glm::ivec3 originVoxel(0, 0, 0);
+    for (int i = 0; i < 3000 && !coarseEntries.empty(); ++i)
+    {
+        const uint32_t entry = coarseEntries[static_cast<size_t>(i) % coarseEntries.size()];
+        const uint32_t slot = Gpu::SurfaceSlot(entry), brick = Gpu::SurfaceBrick(entry), lod = Gpu::BrickLod(brick);
+        const int extent = Gpu::BrickExtent(brick), size = 1 << lod;
+        const glm::vec3 boxMin(gpu.Chunks[slot].Chunk * ChunkSize + Gpu::BrickOrigin(brick) - originVoxel);
+        const glm::vec3 center = boxMin + glm::vec3(static_cast<float>(extent) * 0.5f);
+        glm::vec3 direction(unit(rng), unit(rng), unit(rng));
+        if (glm::length(direction) < 0.1f)
+            continue;
+        direction = glm::normalize(direction);
+        const glm::vec3 origin = center - direction * static_cast<float>(extent) * 1.5f + glm::vec3(unit(rng), unit(rng), unit(rng)) * static_cast<float>(extent) * 0.3f;
+        ++rays;
+        const Gpu::Hit hit = Gpu::TraceBrick(gpu, slot, brick, originVoxel, origin, direction, 1.0e9f);
+        // The reference: samples every 0.01 voxels through the box.
+        float firstT = -1.0f;
+        bool nearBorder = false;
+        for (float t = 0.0f; t < static_cast<float>(extent) * 4.0f; t += 0.01f)
+        {
+            const glm::vec3 p = origin + direction * t - boxMin;
+            if (glm::any(glm::lessThan(p, glm::vec3(0.0f))) || glm::any(glm::greaterThanEqual(p, glm::vec3(static_cast<float>(extent)))))
+                continue;
+            const glm::ivec3 cell = glm::ivec3(glm::floor(p / static_cast<float>(size)));
+            const glm::ivec3 chunkCell = (Gpu::BrickOrigin(brick) / size) + cell;
+            if (coarseCell(slot, lod, chunkCell) != 0)
+            {
+                firstT = t;
+                const glm::vec3 f = p / static_cast<float>(size) - glm::floor(p / static_cast<float>(size));
+                nearBorder = glm::any(glm::lessThan(f, glm::vec3(0.02f))) || glm::any(glm::greaterThan(f, glm::vec3(0.98f)));
+                break;
+            }
+        }
+        if (firstT < 0.0f)
+        {
+            wrongWalk += hit.Found;
+            same += !hit.Found;
+            continue;
+        }
+        ++hits;
+        if (!hit.Found)
+        {
+            (nearBorder ? ties : wrongWalk) += 1;
+            continue;
+        }
+        const glm::ivec3 local = hit.Voxel - gpu.Chunks[slot].Chunk * ChunkSize;
+        const bool solid = coarseCell(slot, lod, local / size) != 0 && local % size == glm::ivec3(0);
+        if (solid && std::abs(hit.T - firstT) <= 0.02f)
+            ++same;
+        else if (solid && nearBorder)
+            ++ties;
+        else
+            ++wrongWalk;
+    }
+    // What the coarse bricks cost: their pool words (full ones) against the fine bricks'.
+    uint64_t fineWords = 0, coarseWords = 0;
+    for (uint32_t slot = 0; slot < gpu.Chunks.size(); ++slot)
+        for (uint32_t brick = 0; brick < Gpu::BrickTableStride; ++brick)
+            if ((gpu.BrickTable[slot * Gpu::BrickTableStride + brick] & Gpu::EntryFull) != 0u)
+                (brick < Gpu::BricksPerChunk ? fineWords : coarseWords) += Gpu::FullBrickWords((gpu.Chunks[slot].Flags & Gpu::ChunkTwoByteIndices) != 0u);
+    CHECK(cells > 0 && wrongSolid == 0 && wrongMaterial == 0 && surfaceWrong == 0 && wrongWalk == 0 && surface[1] > 0 && surface[2] > 0,
+          "{} coarse cells of {} chunks ({} solid): {} solid where the voxels are not or the reverse, {} with another material than the most "
+          "common one; surface brick boxes: {} full detail, {} at LOD 1, {} at LOD 2 ({} wrong); coarse walk: {} rays ({} hit), {} same, {} "
+          "ties at a cell border, {} wrong; pool {:.1f} MB, of it the coarse bricks {:.1f} MB ({:.0f}% more than the full-detail bricks)",
+          cells, gpu.Chunks.size(), solidCells, wrongSolid, wrongMaterial, surface[0], surface[1], surface[2], surfaceWrong, rays, hits, same, ties,
+          wrongWalk, gpu.Pool.size() * 4.0 / (1024.0 * 1024.0), coarseWords * 4.0 / (1024.0 * 1024.0), 100.0 * double(coarseWords) / double(std::max<uint64_t>(fineWords, 1)));
 }
 
 // Stop after a Play session in an endless world (VX6 part 1b): the Play copy streams and digs into the GPU pool and palettes it shares

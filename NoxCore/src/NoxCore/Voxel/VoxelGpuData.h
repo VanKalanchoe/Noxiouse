@@ -4,8 +4,9 @@
 // uploads what PackChunk returns into its brick pool.
 //
 // Layout (the same constants are in shaderIO.h, VOXEL_*):
-//   brick table  -- per resident chunk 512 uint entries (BrickInChunk order): 0 empty; EntryUniform | material id; EntryFull | the
-//                   brick's word offset in the pool.
+//   brick table  -- per resident chunk BrickTableStride uint entries: its 512 bricks (BrickInChunk order), then its coarse bricks
+//                   (VX6 brick mips: 64 of LOD 1, 8 of LOD 2 -- a coarse brick is 8^3 cells of 2^3 or 4^3 voxels, stored as a brick);
+//                   0 empty; EntryUniform | material id; EntryFull | the brick's word offset in the pool.
 //   pool         -- a full brick: 16 words of occupancy (8 x 64 bits: word pair z, bit y * 8 + x; VoxelChunk::BrickOccupancy), then its
 //                   palette indices, 4 to a word (128 words), or 2 to a word for a chunk with 2-byte indices (256 words).
 //   palettes     -- per chunk its palette: one material id per word.
@@ -37,6 +38,39 @@ namespace Nox::Voxel
         inline constexpr uint32_t NoChunk = 0xffffffffu;    // a chunk grid cell without a resident chunk
         inline constexpr uint32_t SurfaceHole = 0xffffffffu; // a surface list entry without a brick (VX6: a slot's unused room; skipped)
         inline constexpr uint32_t BricksPerChunk = static_cast<uint32_t>(BrickCount);
+        // Brick mips (VX6 part 2): level L's bricks are 8^3 cells of (1 << L)^3 voxels; a cell is solid when any of its voxels is (no
+        // holes from afar), its material the most common one among its solid voxels (ties: the lower palette index). A chunk holds
+        // LodBricksPerAxis[L]^3 bricks of level L, from LodFirstBrick[L] in its row of the brick table (BrickTableStride entries).
+        inline constexpr uint32_t LodLevels = 3;
+        inline constexpr uint32_t LodBricksPerAxis[LodLevels] = { 8, 4, 2 };
+        inline constexpr uint32_t LodFirstBrick[LodLevels] = { 0, 512, 576 };
+        inline constexpr uint32_t BrickTableStride = 584;
+        constexpr uint32_t BrickLod(uint32_t index) { return index < 512u ? 0u : (index < 576u ? 1u : 2u); }
+        // A brick's corner in its chunk (voxels) and its edge (voxels: 8, 16 or 32).
+        constexpr glm::ivec3 BrickOrigin(uint32_t index)
+        {
+            const uint32_t lod = BrickLod(index), n = LodBricksPerAxis[lod], i = index - LodFirstBrick[lod];
+            return glm::ivec3(static_cast<int>(i % n), static_cast<int>((i / n) % n), static_cast<int>(i / (n * n))) * static_cast<int>(8u << lod);
+        }
+        constexpr int32_t BrickExtent(uint32_t index) { return static_cast<int32_t>(8u << BrickLod(index)); }
+        constexpr uint32_t LodBrickIndex(uint32_t lod, const glm::ivec3& coords)
+        {
+            const uint32_t n = LodBricksPerAxis[lod];
+            return LodFirstBrick[lod] + static_cast<uint32_t>(coords.x) + static_cast<uint32_t>(coords.y) * n + static_cast<uint32_t>(coords.z) * n * n;
+        }
+        // The level a chunk is drawn with (Voxel.slang voxel_chunk_lod, the same arithmetic): the distance from `eye` (voxel units
+        // relative to originVoxel) to the chunk's box against the two distances (voxels).
+        inline uint32_t ChunkLod(const glm::ivec3& chunk, const glm::ivec3& originVoxel, const glm::vec3& eye, float lod1Distance, float lod2Distance)
+        {
+            const glm::vec3 boxMin(chunk * 64 - originVoxel), boxMax = boxMin + 64.0f;
+            const float distance = glm::length(glm::max(glm::max(boxMin - eye, eye - boxMax), glm::vec3(0.0f)));
+            return distance >= lod2Distance ? 2u : (distance >= lod1Distance ? 1u : 0u);
+        }
+        // Surface list entries: slot << SurfaceShift | brick index (0 .. BrickTableStride - 1).
+        inline constexpr uint32_t SurfaceShift = 10;
+        constexpr uint32_t SurfaceEntry(uint32_t slot, uint32_t brick) { return slot << SurfaceShift | brick; }
+        constexpr uint32_t SurfaceSlot(uint32_t entry) { return entry >> SurfaceShift; }
+        constexpr uint32_t SurfaceBrick(uint32_t entry) { return entry & ((1u << SurfaceShift) - 1u); }
         // Sky light per brick (VX3, Minecraft's sky light at brick size): 15 under the open sky, one less per brick away from it through air;
         // a byte per brick, 4 to a word, SkyLightWordsPerChunk words per chunk slot; SkyLightSolid for a solid (uniform) brick.
         inline constexpr uint8_t SkyLightMax = 15;
@@ -52,14 +86,16 @@ namespace Nox::Voxel
         {
             glm::ivec3 Chunk{ 0 };
             bool TwoByteIndices = false;
-            std::array<uint32_t, BrickCount> Entries{};
+            std::array<uint32_t, BrickTableStride> Entries{}; // the 512 bricks, then the coarse ones (LodFirstBrick)
             std::vector<uint32_t> Bricks;
             std::vector<uint32_t> Palette;
-            std::vector<uint16_t> SurfaceBricks;
+            std::vector<uint16_t> SurfaceBricks; // brick indices: the surface bricks of every level (a coarse one when one of its children is)
         };
 
         // Null when the chunk is not loaded. Reads the six neighbouring chunks for the surface test.
         std::optional<PackedChunk> PackChunk(const VoxelWorld& world, const glm::ivec3& chunk);
+        // The coarse bricks of a packed chunk's fine ones (PackChunk calls it; the tests check them against the voxels).
+        void PackCoarseBricks(const VoxelChunk& chunk, PackedChunk& packed);
 
         // GpuVoxelMaterial, word for word (shaderIO.h).
         struct Material
@@ -91,10 +127,10 @@ namespace Nox::Voxel
         struct PackedWorld
         {
             std::vector<ChunkRecord> Chunks;
-            std::vector<uint32_t> BrickTable; // BricksPerChunk per chunk slot
+            std::vector<uint32_t> BrickTable; // BrickTableStride per chunk slot
             std::vector<uint32_t> Pool;
             std::vector<uint32_t> Palettes;
-            std::vector<uint32_t> SurfaceList; // slot << 9 | brick: the brick boxes the culling pass tests (SurfaceHole: none -- skipped)
+            std::vector<uint32_t> SurfaceList; // SurfaceEntry(slot, brick): the brick boxes the culling pass tests (SurfaceHole: none -- skipped)
             // Per chunk slot, where its data ends in Pool / Palettes / SurfaceList: chunks [0, n) occupy a prefix of every buffer, so the
             // renderer uploads a few chunks a frame by extending the prefix (a chunk is drawn once its slot is below the resident count).
             std::vector<uint32_t> PoolEnd;
@@ -148,7 +184,8 @@ namespace Nox::Voxel
         };
 
         // Candidate (a), one brick box (Voxel.slang brickFragMain): the voxel walk inside brick `brick` of chunk slot `slot` only,
-        // from where the ray enters the box (or its origin, inside it).
+        // from where the ray enters the box (or its origin, inside it). A coarse brick (index >= 512) walks its cells; the hit's Voxel
+        // is then the cell's lowest corner voxel.
         Hit TraceBrick(const PackedWorld& world, uint32_t slot, uint32_t brick, const glm::ivec3& originVoxel, const glm::vec3& origin,
                        const glm::vec3& direction, float maxT);
         // Candidate (b), the whole world (Voxel.slang primaryRayMain): chunk grid -> bricks -> voxels, empty chunks and bricks skipped

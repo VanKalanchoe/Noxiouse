@@ -134,25 +134,179 @@ namespace Nox::Voxel::Gpu
 
         // The voxels of one brick from t on (the brick's entry, the ray's origin inside it, or where the brick walk entered it).
         Hit WalkBrick(const PackedWorld& world, uint32_t entry, const glm::ivec3& brickBase, const glm::ivec3& originVoxel,
-                      const glm::vec3& o, const glm::vec3& d, const glm::vec3& invD, float t, int32_t enteredAxis, float tEnd)
+                      const glm::vec3& o, const glm::vec3& d, const glm::vec3& invD, float t, int32_t enteredAxis, float tEnd, int32_t cellSize = 1)
         {
             Hit hit;
             const glm::ivec3 kMin(0), kMax(BrickSize - 1);
-            Walk walk = BeginWalk(o, d, invD, t, enteredAxis, brickBase, 1.0f, kMin, kMax);
+            Walk walk = BeginWalk(o, d, invD, t, enteredAxis, brickBase, static_cast<float>(cellSize), kMin, kMax);
             if ((entry & EntryUniform) != 0u)
             {
-                hit = { true, brickBase + walk.Cell + originVoxel, walk.Face, walk.T };
+                hit = { true, brickBase + walk.Cell * cellSize + originVoxel, walk.Face, walk.T };
                 return hit;
             }
             const uint32_t poolOffset = entry & EntryPayload;
             for (int32_t steps = 0; steps < 3 * BrickSize && walk.T <= tEnd; ++steps)
             {
                 if (VoxelSolid(world, poolOffset, walk.Cell))
-                    return { true, brickBase + walk.Cell + originVoxel, walk.Face, walk.T };
+                    return { true, brickBase + walk.Cell * cellSize + originVoxel, walk.Face, walk.T };
                 if (!StepWalk(walk, d, kMin, kMax))
                     break;
             }
             return hit;
+        }
+    }
+
+    namespace
+    {
+        // The most common non-zero value of `values` (ties: the lowest); 0 when all are 0.
+        template<size_t N>
+        uint16_t MostCommon(const std::array<uint16_t, N>& values)
+        {
+            std::array<uint16_t, N> sorted = values;
+            std::sort(sorted.begin(), sorted.end());
+            uint16_t best = 0;
+            size_t bestCount = 0;
+            for (size_t i = 0; i < N;)
+            {
+                size_t j = i;
+                while (j < N && sorted[j] == sorted[i])
+                    ++j;
+                if (sorted[i] != 0 && j - i > bestCount)
+                {
+                    best = sorted[i];
+                    bestCount = j - i;
+                }
+                i = j;
+            }
+            return best;
+        }
+    }
+
+    // The brick mips (VX6 part 2). Every cell of levels 1 and 2 lies inside one fine brick (2 and 4 divide 8): per fine brick, its cells'
+    // palette indices (an empty brick: none; a uniform one: its material's index everywhere; a full one: the most common non-air index of
+    // the cell's voxels), then each coarse brick packed as a brick of 8^3 cells -- empty, uniform, or full (the mask and the indices in
+    // the chunk's own palette and index width).
+    void PackCoarseBricks(const VoxelChunk& chunk, PackedChunk& packed)
+    {
+        constexpr int32_t N1 = ChunkSize / 2, N2 = ChunkSize / 4; // cells per axis: 32, 16
+        std::vector<uint16_t> level1(static_cast<size_t>(N1) * N1 * N1, 0), level2(static_cast<size_t>(N2) * N2 * N2, 0);
+        auto at1 = [&](int x, int y, int z) -> uint16_t& { return level1[static_cast<size_t>(x) + N1 * (y + static_cast<size_t>(N1) * z)]; };
+        auto at2 = [&](int x, int y, int z) -> uint16_t& { return level2[static_cast<size_t>(x) + N2 * (y + static_cast<size_t>(N2) * z)]; };
+        const std::vector<MaterialId>& palette = chunk.Palette();
+        auto indexOf = [&palette](MaterialId material) -> uint16_t
+        {
+            for (size_t i = 1; i < palette.size(); ++i)
+                if (palette[i] == material)
+                    return static_cast<uint16_t>(i);
+            return 0;
+        };
+        const bool twoByte = chunk.IndexBytes() == 2;
+        for (int32_t bz = 0; bz < BricksPerAxis; ++bz)
+            for (int32_t by = 0; by < BricksPerAxis; ++by)
+                for (int32_t bx = 0; bx < BricksPerAxis; ++bx)
+                {
+                    const int32_t brick = BrickInChunk(bx, by, bz);
+                    const BrickKind kind = chunk.GetBrickKind(brick);
+                    if (kind == BrickKind::Empty)
+                        continue;
+                    if (kind == BrickKind::Uniform)
+                    {
+                        const uint16_t index = indexOf(chunk.GetBrickMaterial(brick));
+                        for (int z = 0; z < 4; ++z)
+                            for (int y = 0; y < 4; ++y)
+                                for (int x = 0; x < 4; ++x)
+                                    at1(bx * 4 + x, by * 4 + y, bz * 4 + z) = index;
+                        for (int z = 0; z < 2; ++z)
+                            for (int y = 0; y < 2; ++y)
+                                for (int x = 0; x < 2; ++x)
+                                    at2(bx * 2 + x, by * 2 + y, bz * 2 + z) = index;
+                        continue;
+                    }
+                    const std::span<const uint8_t> bytes = chunk.BrickIndices(brick);
+                    auto voxel = [&](int x, int y, int z) -> uint16_t
+                    {
+                        const size_t i = static_cast<size_t>(VoxelInBrick(x, y, z));
+                        return twoByte ? static_cast<uint16_t>(bytes[i * 2] | (bytes[i * 2 + 1] << 8)) : bytes[i];
+                    };
+                    for (int cz = 0; cz < 4; ++cz)
+                        for (int cy = 0; cy < 4; ++cy)
+                            for (int cx = 0; cx < 4; ++cx)
+                            {
+                                std::array<uint16_t, 8> values{};
+                                for (int i = 0; i < 8; ++i)
+                                    values[i] = voxel(cx * 2 + (i & 1), cy * 2 + ((i >> 1) & 1), cz * 2 + (i >> 2));
+                                at1(bx * 4 + cx, by * 4 + cy, bz * 4 + cz) = MostCommon(values);
+                            }
+                    for (int cz = 0; cz < 2; ++cz)
+                        for (int cy = 0; cy < 2; ++cy)
+                            for (int cx = 0; cx < 2; ++cx)
+                            {
+                                std::array<uint16_t, 64> values{};
+                                for (int i = 0; i < 64; ++i)
+                                    values[i] = voxel(cx * 4 + (i & 3), cy * 4 + ((i >> 2) & 3), cz * 4 + (i >> 4));
+                                at2(bx * 2 + cx, by * 2 + cy, bz * 2 + cz) = MostCommon(values);
+                            }
+                }
+
+        const uint32_t brickWords = FullBrickWords(packed.TwoByteIndices);
+        std::array<bool, BrickTableStride> surface{};
+        for (uint16_t brick : packed.SurfaceBricks)
+            surface[brick] = true;
+        for (uint32_t lod = 1; lod < LodLevels; ++lod)
+        {
+            const int32_t n = static_cast<int32_t>(LodBricksPerAxis[lod]);
+            for (int32_t bz = 0; bz < n; ++bz)
+                for (int32_t by = 0; by < n; ++by)
+                    for (int32_t bx = 0; bx < n; ++bx)
+                    {
+                        std::array<uint16_t, BrickVoxels> cells{};
+                        bool any = false, uniform = true;
+                        for (int z = 0; z < BrickSize; ++z)
+                            for (int y = 0; y < BrickSize; ++y)
+                                for (int x = 0; x < BrickSize; ++x)
+                                {
+                                    const uint16_t value = lod == 1 ? at1(bx * 8 + x, by * 8 + y, bz * 8 + z) : at2(bx * 8 + x, by * 8 + y, bz * 8 + z);
+                                    cells[VoxelInBrick(x, y, z)] = value;
+                                    any = any || value != 0;
+                                    uniform = uniform && value == cells[0];
+                                }
+                        const uint32_t index = LodBrickIndex(lod, glm::ivec3(bx, by, bz));
+                        if (!any)
+                            continue;
+                        if (uniform)
+                            packed.Entries[index] = EntryUniform | palette[cells[0]];
+                        else
+                        {
+                            const uint32_t offset = static_cast<uint32_t>(packed.Bricks.size());
+                            packed.Entries[index] = EntryFull | offset;
+                            packed.Bricks.resize(offset + brickWords, 0u);
+                            for (int z = 0; z < BrickSize; ++z)
+                                for (int y = 0; y < BrickSize; ++y)
+                                    for (int x = 0; x < BrickSize; ++x)
+                                    {
+                                        const uint32_t v = static_cast<uint32_t>(VoxelInBrick(x, y, z));
+                                        const uint16_t value = cells[v];
+                                        if (value != 0)
+                                        {
+                                            const uint32_t bit = static_cast<uint32_t>(y * 8 + x);
+                                            packed.Bricks[offset + z * 2 + (bit >> 5)] |= 1u << (bit & 31u);
+                                        }
+                                        if (packed.TwoByteIndices)
+                                            packed.Bricks[offset + MaskWords + v / 2] |= static_cast<uint32_t>(value) << ((v % 2) * 16);
+                                        else
+                                            packed.Bricks[offset + MaskWords + v / 4] |= static_cast<uint32_t>(value) << ((v % 4) * 8);
+                                    }
+                        }
+                        // Seen when one of its 8 children (the level below, same corner) is.
+                        bool seen = false;
+                        for (int i = 0; i < 8 && !seen; ++i)
+                            seen = surface[LodBrickIndex(lod - 1, glm::ivec3(bx * 2 + (i & 1), by * 2 + ((i >> 1) & 1), bz * 2 + (i >> 2)))];
+                        if (seen)
+                        {
+                            surface[index] = true;
+                            packed.SurfaceBricks.push_back(static_cast<uint16_t>(index));
+                        }
+                    }
         }
     }
 
@@ -202,6 +356,7 @@ namespace Nox::Voxel::Gpu
                     if (!enclosed)
                         packed.SurfaceBricks.push_back(static_cast<uint16_t>(brick));
                 }
+        PackCoarseBricks(*chunk, packed);
         return packed;
     }
 
@@ -224,7 +379,7 @@ namespace Nox::Voxel::Gpu
     {
         PackedWorld world;
         world.Chunks.resize(chunks.size());
-        world.BrickTable.assign(chunks.size() * BricksPerChunk, EntryEmpty);
+        world.BrickTable.assign(chunks.size() * BrickTableStride, EntryEmpty);
         for (size_t slot = 0; slot < chunks.size(); ++slot)
         {
             const PackedChunk& chunk = chunks[slot];
@@ -236,15 +391,15 @@ namespace Nox::Voxel::Gpu
             record.PaletteSize = static_cast<uint32_t>(chunk.Palette.size());
             record.Flags = chunk.TwoByteIndices ? ChunkTwoByteIndices : 0u;
             world.Palettes.insert(world.Palettes.end(), chunk.Palette.begin(), chunk.Palette.end());
-            for (uint32_t brick = 0; brick < BricksPerChunk; ++brick)
+            for (uint32_t brick = 0; brick < BrickTableStride; ++brick)
             {
                 uint32_t entry = chunk.Entries[brick];
                 if ((entry & EntryFull) != 0u)
                     entry = EntryFull | ((entry & EntryPayload) + poolBase);
-                world.BrickTable[slot * BricksPerChunk + brick] = entry;
+                world.BrickTable[slot * BrickTableStride + brick] = entry;
             }
             for (uint16_t brick : chunk.SurfaceBricks)
-                world.SurfaceList.push_back(static_cast<uint32_t>(slot) << 9 | brick);
+                world.SurfaceList.push_back(SurfaceEntry(static_cast<uint32_t>(slot), brick));
             world.PoolEnd.push_back(static_cast<uint32_t>(world.Pool.size()));
             world.PaletteEnd.push_back(static_cast<uint32_t>(world.Palettes.size()));
             world.SurfaceEnd.push_back(static_cast<uint32_t>(world.SurfaceList.size()));
@@ -293,7 +448,7 @@ namespace Nox::Voxel::Gpu
     {
         ComputeSkyLightFrom(world, [&world](uint32_t slot, uint32_t brick) -> uint8_t
         {
-            const uint32_t entry = world.BrickTable[slot * BricksPerChunk + brick];
+            const uint32_t entry = world.BrickTable[slot * BrickTableStride + brick];
             return entry == EntryEmpty ? 0 : ((entry & EntryUniform) != 0u ? 2 : 1);
         });
     }
@@ -423,18 +578,18 @@ namespace Nox::Voxel::Gpu
     Hit TraceBrick(const PackedWorld& world, uint32_t slot, uint32_t brick, const glm::ivec3& originVoxel, const glm::vec3& origin,
                    const glm::vec3& direction, float maxT)
     {
-        const uint32_t entry = world.BrickTable[slot * BricksPerChunk + brick];
+        const uint32_t entry = world.BrickTable[slot * BrickTableStride + brick];
         if (entry == EntryEmpty)
             return {};
-        const glm::ivec3 brickPos(static_cast<int32_t>(brick % 8u), static_cast<int32_t>((brick / 8u) % 8u), static_cast<int32_t>(brick / 64u));
-        const glm::ivec3 base = world.Chunks[slot].Chunk * ChunkSize + brickPos * BrickSize - originVoxel;
+        const glm::ivec3 base = world.Chunks[slot].Chunk * ChunkSize + BrickOrigin(brick) - originVoxel;
+        const int32_t extent = BrickExtent(brick);
         const glm::vec3 invD = InverseDirection(direction);
-        const BoxSpan span = IntersectBox(origin, invD, glm::vec3(base), glm::vec3(base + BrickSize));
+        const BoxSpan span = IntersectBox(origin, invD, glm::vec3(base), glm::vec3(base + extent));
         if (span.Enter > span.Exit || span.Exit < 0.0f || span.Enter > maxT)
             return {};
         const bool inside = span.Enter < 0.0f;
         return WalkBrick(world, entry, base, originVoxel, origin, direction, invD, inside ? 0.0f : span.Enter, inside ? -1 : span.Axis,
-                         std::min(span.Exit, maxT));
+                         std::min(span.Exit, maxT), extent / BrickSize);
     }
 
     Hit TraceWorld(const PackedWorld& world, const glm::ivec3& originVoxel, const glm::vec3& origin, const glm::vec3& direction, float maxT)
@@ -465,7 +620,7 @@ namespace Nox::Voxel::Gpu
                 for (int32_t b = 0; b < 3 * BricksPerAxis && bricks.T <= maxT; ++b)
                 {
                     const uint32_t brick = static_cast<uint32_t>(BrickInChunk(bricks.Cell.x, bricks.Cell.y, bricks.Cell.z));
-                    const uint32_t entry = world.BrickTable[slot * BricksPerChunk + brick];
+                    const uint32_t entry = world.BrickTable[slot * BrickTableStride + brick];
                     if (entry != EntryEmpty)
                     {
                         const Hit hit = WalkBrick(world, entry, brickBase + bricks.Cell * BrickSize, originVoxel, origin, direction, invD,

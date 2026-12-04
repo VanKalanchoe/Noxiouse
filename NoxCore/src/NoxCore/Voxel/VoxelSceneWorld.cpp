@@ -203,9 +203,9 @@ namespace Nox::Voxel
                 m_SlotOf[ChunkKey(m_Packed.Chunks[slot].Chunk)] = slot;
         for (uint32_t entry : m_Packed.SurfaceList)
         {
-            const uint32_t slot = entry >> 9u;
-            if (slot < m_SurfaceOf.size())
-                m_SurfaceOf[slot].push_back(static_cast<uint16_t>(entry & 511u));
+            const uint32_t slot = Gpu::SurfaceSlot(entry);
+            if (entry != Gpu::SurfaceHole && slot < m_SurfaceOf.size())
+                m_SurfaceOf[slot].push_back(static_cast<uint16_t>(Gpu::SurfaceBrick(entry)));
         }
         // (Assembled: each slot's bricks together, in slot order -- its range exactly that long.)
         m_SurfaceRanges.assign(m_Packed.Chunks.size(), {});
@@ -217,7 +217,7 @@ namespace Nox::Voxel
         m_FreeSurface.clear();
         m_BrickKinds.assign(m_Packed.Chunks.size() * Gpu::BrickKindWords, 0u);
         for (uint32_t slot = 0; slot < m_Packed.Chunks.size(); ++slot)
-            Gpu::BrickKinds(m_Packed.BrickTable.data() + size_t(slot) * Gpu::BricksPerChunk, m_BrickKinds.data() + size_t(slot) * Gpu::BrickKindWords);
+            Gpu::BrickKinds(m_Packed.BrickTable.data() + size_t(slot) * Gpu::BrickTableStride, m_BrickKinds.data() + size_t(slot) * Gpu::BrickKindWords);
         ++m_SurfaceSequence; // (the renderer uploads the list whole)
     }
 
@@ -250,12 +250,12 @@ namespace Nox::Voxel
             // Room rounded up to 32 entries: the slot can grow a little in place, few holes for the culling pass to skip.
             const uint32_t capacity = (count + 31u) / 32u * 32u;
             uint32_t offset = 0;
-            if (!AllocateWords(m_Packed.SurfaceList, m_Packed.ChunkCapacity * Gpu::BricksPerChunk, m_FreeSurface, capacity, offset))
+            if (!AllocateWords(m_Packed.SurfaceList, m_Packed.ChunkCapacity * Gpu::BrickTableStride, m_FreeSurface, capacity, offset))
                 return false;
             range = { offset, capacity };
         }
         for (uint32_t i = 0; i < range.Capacity; ++i)
-            m_Packed.SurfaceList[range.Offset + i] = i < count ? (slot << 9u | bricks[i]) : Gpu::SurfaceHole;
+            m_Packed.SurfaceList[range.Offset + i] = i < count ? Gpu::SurfaceEntry(slot, bricks[i]) : Gpu::SurfaceHole;
         record(range.Offset, range.Capacity);
         return true;
     }
@@ -311,7 +311,7 @@ namespace Nox::Voxel
         runs(changed(m_SlotWrites), [&](uint64_t first, uint64_t count)
         {
             ranges.push_back({ Table::Chunks, first, count });
-            ranges.push_back({ Table::BrickTable, first * Gpu::BricksPerChunk, count * Gpu::BricksPerChunk });
+            ranges.push_back({ Table::BrickTable, first * Gpu::BrickTableStride, count * Gpu::BrickTableStride });
             sky(first, count);
         });
         runs(changed(m_SkyWrites), sky);
@@ -386,8 +386,8 @@ namespace Nox::Voxel
     {
         const size_t slots = std::max<size_t>(m_Packed.ChunkCapacity, m_Packed.Chunks.size());
         m_Packed.Chunks.reserve(slots);
-        m_Packed.BrickTable.reserve(slots * Gpu::BricksPerChunk);
-        m_Packed.SurfaceList.reserve(slots * Gpu::BricksPerChunk);
+        m_Packed.BrickTable.reserve(slots * Gpu::BrickTableStride);
+        m_Packed.SurfaceList.reserve(slots * Gpu::BrickTableStride);
         m_Packed.SkyLight.reserve(slots * Gpu::SkyLightWordsPerChunk);
         m_Packed.PoolEnd.reserve(slots);
         m_Packed.PaletteEnd.reserve(slots);
@@ -427,7 +427,7 @@ namespace Nox::Voxel
         RecordSlot(m_SlotWrites, slot);
         if (m_BrickKinds.size() < (size_t(slot) + 1) * Gpu::BrickKindWords)
             m_BrickKinds.resize((size_t(slot) + 1) * Gpu::BrickKindWords, 0u);
-        Gpu::BrickKinds(m_Packed.BrickTable.data() + size_t(slot) * Gpu::BricksPerChunk, m_BrickKinds.data() + size_t(slot) * Gpu::BrickKindWords);
+        Gpu::BrickKinds(m_Packed.BrickTable.data() + size_t(slot) * Gpu::BrickTableStride, m_BrickKinds.data() + size_t(slot) * Gpu::BrickKindWords);
     }
 
     void VoxelSceneWorld::Repack()
@@ -670,9 +670,9 @@ namespace Nox::Voxel
     {
         Gpu::ChunkRecord& record = m_Packed.Chunks[slot];
         const uint32_t brickWords = Gpu::FullBrickWords((record.Flags & Gpu::ChunkTwoByteIndices) != 0u);
-        for (uint32_t brick = 0; brick < Gpu::BricksPerChunk; ++brick)
+        for (uint32_t brick = 0; brick < Gpu::BrickTableStride; ++brick)
         {
-            uint32_t& entry = m_Packed.BrickTable[slot * Gpu::BricksPerChunk + brick];
+            uint32_t& entry = m_Packed.BrickTable[slot * Gpu::BrickTableStride + brick];
             if ((entry & Gpu::EntryFull) != 0u)
                 m_RetiredPool.push_back({ entry & Gpu::EntryPayload, brickWords, m_Frame });
             entry = Gpu::EntryEmpty;
@@ -700,7 +700,7 @@ namespace Nox::Voxel
                 slot = m_FreeSlots.back();
                 m_FreeSlots.pop_back();
                 m_Packed.Chunks[slot] = Gpu::ChunkRecord{};
-                std::fill_n(m_Packed.BrickTable.begin() + static_cast<std::ptrdiff_t>(slot) * Gpu::BricksPerChunk, Gpu::BricksPerChunk, Gpu::EntryEmpty);
+                std::fill_n(m_Packed.BrickTable.begin() + static_cast<std::ptrdiff_t>(slot) * Gpu::BrickTableStride, Gpu::BrickTableStride, Gpu::EntryEmpty);
                 m_SurfaceOf[slot].clear();
                 m_PaletteWords[slot] = 0;
                 // (open sky until the worker's sky light arrives, as a new slot -- not the chunk that was here before)
@@ -713,7 +713,7 @@ namespace Nox::Voxel
                     return false;
                 slot = static_cast<uint32_t>(m_Packed.Chunks.size());
                 m_Packed.Chunks.emplace_back();
-                m_Packed.BrickTable.resize(m_Packed.BrickTable.size() + Gpu::BricksPerChunk, Gpu::EntryEmpty);
+                m_Packed.BrickTable.resize(m_Packed.BrickTable.size() + Gpu::BrickTableStride, Gpu::EntryEmpty);
                 m_Packed.PoolEnd.push_back(0);
                 m_Packed.PaletteEnd.push_back(0);
                 m_Packed.SurfaceEnd.push_back(0);
@@ -745,12 +745,12 @@ namespace Nox::Voxel
         const bool sameWidth = oldTwoByte == packed->TwoByteIndices;
         const uint32_t brickWords = Gpu::FullBrickWords(packed->TwoByteIndices);
         const uint32_t oldBrickWords = Gpu::FullBrickWords(oldTwoByte);
-        std::array<uint32_t, Gpu::BricksPerChunk> entries{};
+        std::array<uint32_t, Gpu::BrickTableStride> entries{};
         std::vector<RetiredRange> retire;
-        for (uint32_t brick = 0; brick < Gpu::BricksPerChunk; ++brick)
+        for (uint32_t brick = 0; brick < Gpu::BrickTableStride; ++brick)
         {
             const uint32_t entry = packed->Entries[brick];
-            const uint32_t old = m_Packed.BrickTable[slot * Gpu::BricksPerChunk + brick];
+            const uint32_t old = m_Packed.BrickTable[slot * Gpu::BrickTableStride + brick];
             const bool oldFull = (old & Gpu::EntryFull) != 0u;
             if ((entry & Gpu::EntryFull) == 0u)
             {
@@ -800,7 +800,7 @@ namespace Nox::Voxel
             else
                 m_RetiredPool.push_back(range);
         }
-        std::copy(entries.begin(), entries.end(), m_Packed.BrickTable.begin() + static_cast<std::ptrdiff_t>(slot) * Gpu::BricksPerChunk);
+        std::copy(entries.begin(), entries.end(), m_Packed.BrickTable.begin() + static_cast<std::ptrdiff_t>(slot) * Gpu::BrickTableStride);
         record.Chunk = position;
         record.Flags = packed->TwoByteIndices ? Gpu::ChunkTwoByteIndices : 0u;
         m_SurfaceOf[slot] = std::move(packed->SurfaceBricks);
@@ -852,24 +852,28 @@ namespace Nox::Voxel
                 const auto slot = m_SlotOf.find(ChunkKey(next));
                 if (removed.contains(ChunkKey(next)) || slot == m_SlotOf.end())
                     continue;
-                // The neighbour's layer of bricks against the removed chunk: the axis of `face`, at its low end (the removed chunk lies
-                // below it on that axis) or its high end.
+                // The neighbour's layer of bricks against the removed chunk, at every level (VX6 brick mips): the axis of `face`, at
+                // its low end (the removed chunk lies below it on that axis) or its high end.
                 const int axis = face.x != 0 ? 0 : (face.y != 0 ? 1 : 2);
-                const int layer = face[axis] > 0 ? 0 : BricksPerAxis - 1;
                 std::vector<uint16_t>& surface = m_SurfaceOf[slot->second];
                 const size_t before = surface.size();
-                for (int a = 0; a < BricksPerAxis; ++a)
-                    for (int b = 0; b < BricksPerAxis; ++b)
-                    {
-                        glm::ivec3 brick(0);
-                        brick[axis] = layer;
-                        brick[(axis + 1) % 3] = a;
-                        brick[(axis + 2) % 3] = b;
-                        const uint16_t index = static_cast<uint16_t>(brick.x + brick.y * 8 + brick.z * 64);
-                        if (m_Packed.BrickTable[slot->second * Gpu::BricksPerChunk + index] != Gpu::EntryEmpty &&
-                            std::find(surface.begin(), surface.end(), index) == surface.end())
-                            surface.push_back(index);
-                    }
+                for (uint32_t lod = 0; lod < Gpu::LodLevels; ++lod)
+                {
+                    const int n = static_cast<int>(Gpu::LodBricksPerAxis[lod]);
+                    const int layer = face[axis] > 0 ? 0 : n - 1;
+                    for (int a = 0; a < n; ++a)
+                        for (int b = 0; b < n; ++b)
+                        {
+                            glm::ivec3 brick(0);
+                            brick[axis] = layer;
+                            brick[(axis + 1) % 3] = a;
+                            brick[(axis + 2) % 3] = b;
+                            const uint16_t index = static_cast<uint16_t>(Gpu::LodBrickIndex(lod, brick));
+                            if (m_Packed.BrickTable[slot->second * Gpu::BrickTableStride + index] != Gpu::EntryEmpty &&
+                                std::find(surface.begin(), surface.end(), index) == surface.end())
+                                surface.push_back(index);
+                        }
+                }
                 std::sort(surface.begin(), surface.end());
                 if (surface.size() != before)
                     grown.push_back(slot->second);
