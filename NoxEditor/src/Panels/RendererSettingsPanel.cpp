@@ -759,6 +759,11 @@ namespace Nox
                 "far less to mesh and upload while an endless world streams; for 1 m blocks try 192.");
             vx.Check("Show LOD", [r]() { return r->GetVoxelShowLod(); }, [r](bool v) { r->SetVoxelShowLod(v); },
                 "Tints the coarse levels: green = 2 x 2 x 2-voxel cells, red = 4 x 4 x 4-voxel cells (Brick Boxes).");
+            vx.Check("Voxels in Ray Tracing", [r]() { return r->GetVoxelRayTracing(); }, [r](bool v) { r->SetVoxelRayTracing(v); },
+                "While Brick Boxes or Compute Rays draw the world and anything ray traces the scene (RT shadows, reflections, AO, DDGI, "
+                "ReSTIR, screen probes, the path tracer): the world's chunk meshes -- with the LOD Distance's coarse levels far away -- are "
+                "put into the ray tracing scene only (not drawn), so the rays see the voxels. They are built on worker threads the first time "
+                "(a few seconds for a large world). Chunk Meshes are in it anyway. Not saved.");
             vx.Text([r]()
             {
                 const Renderer::VoxelStats s = r->GetVoxelStats();

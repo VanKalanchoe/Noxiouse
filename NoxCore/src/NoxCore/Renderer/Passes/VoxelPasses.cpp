@@ -635,7 +635,7 @@ namespace Nox
         // GI) while Brick Boxes / Compute Rays draw the world (not in the ray tracing scene before VX7). Chunk Meshes are traced as meshes:
         // there the traced GI darkens a cave itself, and both would darken it twice. The path tracer needs none.
         const bool tracedGI = m_diffuseGIMode == 1 || m_diffuseGIMode == 2 || m_diffuseGIMode == 3;
-        const bool voxelsTraced = m_voxelDrawMode == VoxelVisibility::ChunkMeshes;
+        const bool voxelsTraced = m_voxelDrawMode == VoxelVisibility::ChunkMeshes || m_voxelsInRayTracing; // (VX7: the ray traced only meshes too)
         header.skyVisibility = (!m_pathTracingEnabled && !(tracedGI && voxelsTraced)) ? 1u : 0u;
         header.gridMin = m_voxels.CopyGridMin[table]; // (the drawn copy's grid: a newer one may be pending in another copy)
         header.gridSize = m_voxels.CopyGridSize[table];

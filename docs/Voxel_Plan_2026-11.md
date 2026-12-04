@@ -510,7 +510,12 @@ cells, MeshCoarseChunk), the meshing state holds only the full-detail chunks (Ch
 without holes (held parts / retired coarse meshes). Offline: coarse = fine mesher on the cells, watertight; the filtered state follows
 a moving set exactly. Renderer side not yet run. **Part 5 (built 2026-12-05):** LOD for Compute Rays -- the world walk takes each chunk
 at its brick level (the Brick Boxes' fade dither per pixel); CPU mirror equal to the Brick Boxes' hits at the levels. VX6 is complete
-(not yet run on a GPU since part 3's fixes). Next: VX7.
+(not yet run on a GPU since part 3's fixes). **VX7 (built 2026-12-05):** the voxel world in the ray tracing scene as its chunk meshes,
+ray traced only (GpuScene::AddInstance rayTracedOnly: TLAS, no draw bucket), built while something ray traces the scene and
+Renderer Settings > Voxel World > Voxels in Ray Tracing is on; levels at 1.25 LOD Distance (never coarser than the drawn voxels);
+once on the GPU the sun / local lights' forced voxel shadow maps stop and the sky visibility stops double-darkening. Chosen over
+procedural AABBs: every ray query site (26) and hit shading reused unchanged, the watertight meshes and their LOD are the coarser
+mips, no AABB geometry in NoxRHI. Cost: many meshes at 10 cm (LOD Distance limits them). Not yet run. VX8 / VX9 are "later".
 
 The voxel draw (box list + DDA, depth only) in every pass that draws geometry itself: sun shadow cascades (cascade caching invalidated
 by edits inside a cascade's bounds), the local-light shadow atlas, the irradiance volume and reflection probe captures, extra views
@@ -528,7 +533,7 @@ and post effects need nothing.
 | **VX4** | Collision: chunk meshes from binary greedy meshing v2 (coplanar merges only, watertight: no T-junctions, no simplification that opens gaps), Jolt `MeshShape`, async rebuild after edits; character controller on voxels; footsteps from the voxel material | Walking, jumping and physics objects on the terrain (needed before digging can be tried in Play) |
 | **VX5** | Brushes (§2): integer-space edits, dirty bricks, uploads, collision rebuilds, debris VFX, C# API (`VoxelWorld.Apply(brush)`, queries: raycast to a voxel, material at a point), edit logs with compaction saved per cell, generator version in the world, brush ops over the network validated by the server with brick-hash checks; the secret layer and its reveals (§3b) | Digging and building in Play, saved and loaded, in multiplayer; an X-ray client sees only revealed ores |
 | **VX6** | Streaming + LOD: chunks by distance through world partition, brick mips (2x2x2: the most common non-air index), LOD per distance, upload budget, an endless generated world | Flying across an endless world at the frame-rate target |
-| **VX7** | RT preset: NoxRHI AABB BLAS (Vulkan, D3D12), a BLAS per chunk (refit on edits), procedural-candidate handling in the shared ray-query code (one brick-hit function), the path tracer; secondary rays on coarser mips | RT shadows, AO, reflections, GI, DDGI, ReSTIR and the path tracer see voxels; RT preset frame time measured |
+| **VX7** | RT preset: NoxRHI AABB BLAS (Vulkan, D3D12), a BLAS per chunk (refit on edits), procedural-candidate handling in the shared ray-query code (one brick-hit function), the path tracer; secondary rays on coarser mips -- **built 2026-12-05 differently:** the chunk meshes (with their LOD) as ray traced only instances (see §5 Built VX7) | RT shadows, AO, reflections, GI, DDGI, ReSTIR and the path tracer see voxels; RT preset frame time measured |
 | VX8 | Later: per-object voxel grids (dynamic, 2.5-5 cm), connectivity -> falling pieces, a custom Jolt voxel shape if destruction needs it | -- |
 | VX9 | Later: glTF -> voxels at import (OpenVDB mesh-to-volume for the inside, colours from the glTF textures matched to the palette) | -- |
 

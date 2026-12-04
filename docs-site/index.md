@@ -113,6 +113,7 @@ file-reference
 
 ## What's New (November 2026)
 
+- **Voxels in ray tracing (Voxel plan VX7, 2026-12-05):** a voxel world drawn by Brick Boxes or Compute Rays is in the ray tracing scene as its chunk meshes (ray traced only): RT shadows, reflections, AO, GI and the path tracer see it (Renderer Settings > Voxel World > Voxels in Ray Tracing). See Assets & Streaming section 5.
 - **Level of detail for Compute Rays (Voxel plan VX6, part 5, 2026-12-05):** the compute primary rays walk far chunks on the coarse bricks with the Brick Boxes' fade, so all three Voxel Primary Visibility choices have LOD. See Assets & Streaming section 5.
 - **Level of detail for Chunk Meshes (Voxel plan VX6, part 4, 2026-12-05):** chunks beyond LOD Distance are one coarse mesh each (2^3 / 4^3 cells), meshed on their own worker task; level changes without holes. See Assets & Streaming section 5.
 - **Endless voxel worlds without upload hitches (Voxel plan VX6, part 3 fifth fixes, 2026-12-05):** brick writes uploaded joined in one block (16-20 ms per streaming step gone, Brick Boxes too), voxel meshing threads below normal priority (no more main-thread stalls). See Assets & Streaming section 5.

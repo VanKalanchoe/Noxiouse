@@ -76,9 +76,10 @@ namespace Nox
         const bool cullingReady = std::all_of(m_instanceCullingPipelines.begin(), m_instanceCullingPipelines.end(), [](const auto& pipeline) { return static_cast<bool>(pipeline); });
         m_shadowCascadesDrawn = 0;
         // (Set to Ray Traced without ray traced shadows running: shadow maps all the same -- getSunShadowMapsActive.)
-        // A voxel world drawn by Brick Boxes / Compute Rays is not in the ray tracing structures yet (VX7): while one is on screen the sun
-        // takes the shadow maps, which hold it (the RT shadow pass leaves the mask to them: RTPasses.cpp, m_frame.shadowMapsAdded).
-        const bool voxelsNeedMaps = m_shadowsEnabled && voxelShadowsActive();
+        // A voxel world drawn by Brick Boxes / Compute Rays and not in the ray tracing scene (VX7's ray traced only chunk meshes not there:
+        // Voxels in Ray Tracing off, or still building): while one is on screen the sun takes the shadow maps, which hold it (the RT shadow
+        // pass leaves the mask to them: RTPasses.cpp, m_frame.shadowMapsAdded). In it, Ray Traced sun shadows see the voxels.
+        const bool voxelsNeedMaps = m_shadowsEnabled && voxelShadowsActive() && !m_voxelsInRayTracing;
         if (!(getSunShadowMapsActive() || voxelsNeedMaps) || pathTracing || m_shadowMaskLightIndex == ~0u ||
             m_shadowMaskLightIndex >= m_lightBufferObjects.size() || (entryCount == 0 && !voxelShadowsActive()) || !cullingReady ||
             !m_shadowDepthPipeline || !m_shadowDepthMaskPipeline || !m_shadowMapResolvePipeline)
@@ -586,7 +587,7 @@ namespace Nox
         // As the sun: a voxel world drawn by Brick Boxes / Compute Rays is not in the ray tracing structures (VX7), so while one is on screen
         // the local lights take shadow maps, which hold it (a light with a map uses it; RT shadow rays stay for the others).
         const bool voxels = voxelShadowsActive();
-        const bool voxelsNeedMaps = m_shadowsEnabled && voxels;
+        const bool voxelsNeedMaps = m_shadowsEnabled && voxels && !m_voxelsInRayTracing; // (as the sun's, above)
         if (!(getLocalShadowMapsActive() || voxelsNeedMaps) || pathTracing || (entryCount == 0 && !voxels) || !cullingReady ||
             !m_shadowDepthPipeline || !m_shadowDepthMaskPipeline)
             return;

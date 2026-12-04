@@ -420,8 +420,11 @@ namespace Nox
         // to outMissingAssets, request it on the main thread): the entity is registered with what is loaded and has to be
         // registered again once it is.
         // hidden: registered but neither drawn nor ray traced until SetMeshInstancesHidden(false) (a streamed level being added).
+        // rayTracedOnly: in the ray tracing scene only, never drawn by the raster passes (VX7: a voxel world's chunk meshes while Brick
+        // Boxes or Compute Rays draw it).
         bool AddMeshInstances(const glm::dmat4& world, const MeshComponent& mesh, const MaterialComponent* material, int32_t entityID,
-                              std::vector<uint32_t>& outInstances, std::vector<AssetHandle>& outMissingAssets, bool hidden = false);
+                              std::vector<uint32_t>& outInstances, std::vector<AssetHandle>& outMissingAssets, bool hidden = false,
+                              bool rayTracedOnly = false);
         void RemoveMeshInstances(std::span<const uint32_t> instances);
         void SetMeshInstancesHidden(std::span<const uint32_t> instances, bool hidden);
         void SetMeshInstancesTransform(std::span<const uint32_t> instances, const glm::dmat4& world);
@@ -542,6 +545,16 @@ namespace Nox
         float GetVoxelLodDistance() const { return m_voxelLodDistanceVoxels; }
         void SetVoxelShowLod(bool show) { m_voxelShowLod = show; }
         bool GetVoxelShowLod() const { return m_voxelShowLod; }
+        // Voxels in the ray tracing scene (VX7): while Brick Boxes or Compute Rays draw a voxel world and something ray traces the scene,
+        // its chunk meshes (with the level of detail) are in the TLAS as ray traced only instances -- RT shadows, reflections, AO, GI,
+        // DDGI, ReSTIR and the path tracer see the voxels. Off: the rays pass through them (as before VX7).
+        void SetVoxelRayTracing(bool enabled) { m_voxelRayTracing = enabled; }
+        bool GetVoxelRayTracing() const { return m_voxelRayTracing; }
+        // Whether this frame builds the scene's TLAS: the path tracer, DDGI, ReSTIR GI, the screen probes, RT shadows / reflections / AO.
+        bool IsSceneTlasUsed() const;
+        // The voxel world is in the ray tracing scene this frame (Chunk Meshes, or the ray traced only meshes above): the traced GI darkens
+        // its caves itself, the sky visibility does not darken them again.
+        void SetVoxelsInRayTracing(bool traced) { m_voxelsInRayTracing = traced; }
         // For Nox Stats.
         struct VoxelStats
         {
@@ -1338,7 +1351,7 @@ namespace Nox
     private:
         template <typename MeshAsset>
         bool addSubmeshInstances(const glm::dmat4& world, const MeshAsset& mesh, const MeshComponent& component, const MaterialComponent* material,
-                                 int32_t entityID, std::vector<uint32_t>& outInstances, std::vector<AssetHandle>& outMissingAssets, bool hidden);
+                                 int32_t entityID, std::vector<uint32_t>& outInstances, std::vector<AssetHandle>& outMissingAssets, bool hidden, bool rayTracedOnly);
         // Shared material record of a submesh: its material asset when loaded, else the mesh's embedded material.
         MaterialData entityMaterialData(const MaterialData& meshMaterial, AssetHandle materialAsset, const MaterialComponent& component,
                                         uint32_t submesh, bool& outComplete, std::vector<AssetHandle>& outMissingAssets);
@@ -2030,6 +2043,8 @@ namespace Nox
         float m_voxelUploadBudgetMB = 32.0f;
         float m_voxelLodDistanceVoxels = 640.0f;
         bool m_voxelShowLod = false;
+        bool m_voxelRayTracing = true;
+        bool m_voxelsInRayTracing = false;
         bool m_voxelsDrawn = false; // this frame records the voxel passes
         std::vector<nri::Buffer> m_voxelHeaderBuffers; // GpuVoxelWorld per frame slot (mapped)
         std::vector<void*> m_voxelHeaderMapped;

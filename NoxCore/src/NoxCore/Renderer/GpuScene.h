@@ -156,7 +156,10 @@ namespace Nox
         // (large world coordinates, Engine_Architecture_Plan_2026.md §5.14a); the tables hold them relative to the render origin.
         // A hidden instance keeps its records (uploaded, ready) but is neither drawn nor ray traced: a streamed level's instances are
         // added hidden over several frames and shown together once all of it is in (Unreal's ULevel::bRequireFullVisibilityToRender).
-        uint32_t AddInstance(uint32_t meshSlot, uint32_t materialSlot, const glm::dmat4& world, int32_t entityID, bool hidden = false);
+        // A ray traced only instance (VX7: a voxel world drawn by Brick Boxes or Compute Rays, in the ray tracing scene as its chunk meshes)
+        // is in the TLAS but in no draw bucket: rays see it, the raster passes do not draw it.
+        uint32_t AddInstance(uint32_t meshSlot, uint32_t materialSlot, const glm::dmat4& world, int32_t entityID, bool hidden = false,
+                             bool rayTracedOnly = false);
         void SetInstanceHidden(uint32_t instanceSlot, bool hidden);
         void RemoveInstance(uint32_t instanceSlot);
         void RemoveAllInstances();
@@ -255,6 +258,9 @@ namespace Nox
             std::shared_ptr<const MorphTargetInfo> Morphs;
             uint32_t MorphWeightOffset = shaderio::NoMorphWeights;
             bool Hidden = false; // SetInstanceHidden: in no bucket, not in the TLAS
+            bool RayTracedOnly = false; // AddInstance: in m_RayTracedOnly instead of a bucket (when not hidden)
+            bool InRayList = false;
+            uint32_t RayListIndex = 0;
             // The world bounding sphere of its mesh's box (center, radius), kept with its transform: the ray tracing culling reads
             // it every frame for every instance (Unreal keeps a primitive's world bounds the same way).
             glm::vec4 WorldSphere{ 0.0f };
@@ -289,6 +295,7 @@ namespace Nox
         std::set<uint32_t> m_SkinnedInstances;
         uint32_t m_InstanceCount = 0;
         std::array<std::vector<uint32_t>, RenderBucketCount> m_Buckets;
+        std::vector<uint32_t> m_RayTracedOnly; // ray traced only instances shown (in the TLAS, in no bucket)
         bool m_BucketsChanged = true;
         std::vector<std::pair<float, uint32_t>> m_TransparentSort;
 

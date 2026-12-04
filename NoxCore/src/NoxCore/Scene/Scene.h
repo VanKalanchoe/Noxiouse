@@ -684,6 +684,9 @@ namespace Nox
         entt::entity m_VoxelCollisionOwner = entt::null;
         // The world as chunk meshes while Renderer Settings > Voxel Primary Visibility is Chunk Meshes (SyncGpuScene; shared with Play).
         std::shared_ptr<VoxelChunkMeshes> m_VoxelChunkMeshes;
+        // VX7: the ray traced only chunk meshes were all on the GPU once since they were wanted (from then on the voxels count as in the
+        // ray tracing scene: the sun's Ray Traced shadows see them -- not switched back while streaming parts wait).
+        bool m_VoxelRayTracedReady = false;
         SystemFrameInput m_FrameInput;
         NoxTasks::WorkerLocal<EntityCommandBuffer> m_CommandBuffers;
         NoxTasks::WorkerLocal<std::vector<AssetHandle>> m_MissingAssets;

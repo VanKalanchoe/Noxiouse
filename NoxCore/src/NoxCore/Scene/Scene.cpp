@@ -1616,15 +1616,21 @@ namespace Nox
         {
             // (An endless world too, VX6 part 3: the chunk meshes follow its streaming -- UpdateVoxelStreaming hands them each step.)
             const bool chunkMeshes = m_VoxelWorld && m_renderer->GetVoxelVisibility() == Renderer::VoxelVisibility::ChunkMeshes;
-            if (chunkMeshes && !m_VoxelChunkMeshes)
+            // VX7: Brick Boxes / Compute Rays draw the world, something ray traces the scene -- its chunk meshes in the TLAS only.
+            const bool rayTraced = m_VoxelWorld && !chunkMeshes && m_renderer->GetVoxelRayTracing() && m_renderer->IsSceneTlasUsed();
+            if ((chunkMeshes || rayTraced) && !m_VoxelChunkMeshes)
                 m_VoxelChunkMeshes = std::make_shared<VoxelChunkMeshes>();
+            bool inRayTracing = false;
             if (m_VoxelChunkMeshes)
             {
-                m_VoxelChunkMeshes->Sync(*m_renderer, m_VoxelWorld, chunkMeshes, m_VoxelWorldEntity, rebound);
+                m_VoxelChunkMeshes->Sync(*m_renderer, m_VoxelWorld, chunkMeshes || rayTraced, m_VoxelWorldEntity, rebound, rayTraced);
                 const VoxelChunkMeshes::Stats stats = m_VoxelChunkMeshes->GetStats();
+                m_VoxelRayTracedReady = rayTraced && (m_VoxelRayTracedReady || stats.Drawn);
+                inRayTracing = m_VoxelRayTracedReady;
                 m_renderer->SetVoxelChunkMeshStats({ stats.Building, stats.Parts, stats.Uploaded, stats.Quads, stats.Triangles, stats.BuildMs, stats.Drawn,
                                                      stats.CoarseChunks });
             }
+            m_renderer->SetVoxelsInRayTracing(inRayTracing);
         }
 
         // 3. Added, changed and removed mesh entities. An entity whose assets are not loaded yet stays pending (the
