@@ -89,6 +89,8 @@ void cullMain(uint3 id : SV_DispatchThreadID, uniform PushConstantVoxelCull push
     if (id.x >= world.surfaceCount)
         return;
     const uint entry = BufferRef<uint>(world.surfaceListReference)[id.x];
+    if (entry == 0xffffffffu)
+        return; // (a hole: a slot's unused room in the surface list, VX6 -- Gpu::SurfaceHole)
     const CullView view = BufferRef<CullView>(pushConstant.viewReference).Load(0);
     float3 boxMin, boxMax;
     voxel_brick_box(world, entry, boxMin, boxMax);

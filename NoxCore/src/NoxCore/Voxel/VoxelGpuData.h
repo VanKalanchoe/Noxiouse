@@ -34,6 +34,7 @@ namespace Nox::Voxel
         inline constexpr uint32_t ChunkTwoByteIndices = 1u; // GpuVoxelChunk::flags
         inline constexpr uint32_t ChunkFree = 2u;           // a freed slot (VX6 streaming): in no grid cell, no surface list, no sky light
         inline constexpr uint32_t NoChunk = 0xffffffffu;    // a chunk grid cell without a resident chunk
+        inline constexpr uint32_t SurfaceHole = 0xffffffffu; // a surface list entry without a brick (VX6: a slot's unused room; skipped)
         inline constexpr uint32_t BricksPerChunk = static_cast<uint32_t>(BrickCount);
         // Sky light per brick (VX3, Minecraft's sky light at brick size): 15 under the open sky, one less per brick away from it through air;
         // a byte per brick, 4 to a word, SkyLightWordsPerChunk words per chunk slot; SkyLightSolid for a solid (uniform) brick.
@@ -92,7 +93,7 @@ namespace Nox::Voxel
             std::vector<uint32_t> BrickTable; // BricksPerChunk per chunk slot
             std::vector<uint32_t> Pool;
             std::vector<uint32_t> Palettes;
-            std::vector<uint32_t> SurfaceList; // slot << 9 | brick: the brick boxes the culling pass tests
+            std::vector<uint32_t> SurfaceList; // slot << 9 | brick: the brick boxes the culling pass tests (SurfaceHole: none -- skipped)
             // Per chunk slot, where its data ends in Pool / Palettes / SurfaceList: chunks [0, n) occupy a prefix of every buffer, so the
             // renderer uploads a few chunks a frame by extending the prefix (a chunk is drawn once its slot is below the resident count).
             std::vector<uint32_t> PoolEnd;
@@ -116,12 +117,21 @@ namespace Nox::Voxel
         // The chunk grid over the chunks' bounds (grown by `margin` chunks on every side); GridSize 0 when there are none.
         void BuildChunkGrid(PackedWorld& world, int32_t margin = 0);
         // Room for edits: a quarter more chunk slots, pool and palette words (at least 16 slots, 1 M pool words, 64 K palette words).
-        void ReserveCapacity(PackedWorld& world);
+        // `minChunks` (VX6 streaming: the chunks the view distance will hold): at least that many slots, the pool and palettes scaled
+        // with them (the words per chunk so far, a quarter more).
+        void ReserveCapacity(PackedWorld& world, uint32_t minChunks = 0);
         // The sky light of every brick (AssembleWorld runs it after the grid): each grid column's bricks from the top get SkyLightMax down to
         // the first that is not empty; from those it spreads through empty bricks, one less per brick in every direction. A partial brick
         // (some voxels solid) takes light but does not pass it on (a cave's ceiling bricks are partial: the cave stays dark); a solid
         // (uniform) brick neither. Missing chunks inside the grid are empty (all air).
         void ComputeSkyLight(PackedWorld& world);
+        // The same from each slot's brick kinds instead of the brick table (VX6: the worker's input is 128 bytes a slot, not 2 KB):
+        // BrickKindWords words per slot, 2 bits a brick (BrickKindAir / Partial / Solid). Reads Chunks, GridMin, GridSize.
+        inline constexpr uint32_t BrickKindWords = BricksPerChunk / 16u;
+        inline constexpr uint32_t BrickKindAir = 0u, BrickKindPartial = 1u, BrickKindSolid = 2u;
+        void ComputeSkyLight(PackedWorld& world, const std::vector<uint32_t>& brickKinds);
+        // A slot's brick kinds from its brick table entries (BrickKindWords words).
+        void BrickKinds(const uint32_t* entries, uint32_t* kinds);
         uint8_t SkyLightAt(const PackedWorld& world, uint32_t slot, uint32_t brick);
 
         // The first solid voxel along a ray. Positions in voxel units relative to `originVoxel` (an integer voxel): world voxel

@@ -469,7 +469,11 @@ Built items many of which the user has not tested yet (marked "untested"); the p
   streaming". Edits now reuse freed GPU space (visible in Play and with the Voxel Brush). User-tested 2026-12-04 ("works").
 - 2026-12-04: **VX6 part 1b, endless worlds in scenes** (Endless / View Distance / Collision Distance; streaming around the camera
   and players; near-player collision from snapshots on a worker, physics by difference; Chunk Meshes fall back to Brick Boxes).
-  NoxToolsTest "voxel collision near the players". Not yet run in the editor.
+  NoxToolsTest "voxel collision near the players". User test 2026-12-04: land came only every 128 m with a hitch, first build
+  8.5 s -- fixed the same day (exact camera as the source; only changed table ranges uploaded per copy; surface list in per-slot
+  ranges; buffers reserved to capacity; sky light from brick kinds; small first build; Renderer Settings shows streaming stats).
+  NoxToolsTest "voxel streaming" replays the renderer's copies from the log. Not yet re-run by the user. Open: near-collision
+  snapshot on the main thread (2-3 ms per chunk crossed).
 
 - 2026-11-26 (user-tested 2026-11-27): **VX0 MagicaVoxel `.vox` models** (`Voxel_Plan_2026-11.md` §4): the Content Browser imports
   `.vox` with the **Import Voxel Model** window (Voxel Size, Pivot, Merge Faces, Combine Models) into static meshes with exact palette

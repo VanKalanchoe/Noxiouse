@@ -543,6 +543,12 @@ namespace Nox
             uint64_t GpuBytes = 0;
             uint32_t DrawnBricks = 0;    // last read back: early + late + near
             uint32_t NearBricks = 0;
+            uint64_t UploadedBytes = 0;  // written to the GPU by the last frame's voxel upload (VX6: an endless world's changes)
+            // An endless world (VX6): the columns loaded and being generated, the columns put in and taken out so far, the main thread's
+            // time for those in total.
+            bool Streaming = false;
+            uint64_t Columns = 0, InFlight = 0, ColumnsLoaded = 0, ColumnsUnloaded = 0;
+            double LoadMs = 0.0, UnloadMs = 0.0;
         };
         VoxelStats GetVoxelStats() const;
         // One click measures the candidates (Renderer Settings > Voxel World > Measure All): each runs for a warm-up (the chunk meshes until
@@ -1970,6 +1976,11 @@ namespace Nox
             // words its grid buffer has room for.
             std::array<glm::ivec3, 3> CopyGridMin{}, CopyGridSize{};
             std::array<uint64_t, 3> GridCapacity{};
+            // What each copy holds of the world's small tables (VX6: streaming changes a few chunks nearly every frame -- a copy takes only
+            // the slots changed since it was last written, VoxelSceneWorld::SlotWrites / SkyWrites; the grid and surface list whole when
+            // they changed). CopyValid false: the copy is uploaded whole next time (never written, or filled chunk by chunk at the start).
+            std::array<bool, 3> CopyValid{};
+            std::array<uint64_t, 3> CopySlotSequence{}, CopyGridSequence{}, CopySurfaceSequence{};
             uint64_t WriteSequence = 0; // the world's GPU writes uploaded (VoxelSceneWorld::PoolWrites / PaletteWrites)
             uint64_t Generation = 0;   // the world's repack count these buffers were made for
             uint64_t EditRevision = 0; // its edits uploaded
@@ -1977,6 +1988,7 @@ namespace Nox
             uint32_t ResidentChunks = 0;
             uint32_t ResidentSurface = 0;
             uint64_t Bytes = 0;
+            uint64_t UploadedBytes = 0; // the last frame's
             // The surface bricks' bounds in world voxels (the automatic irradiance volume covers them; set with the world).
             glm::ivec3 SurfaceMinVoxel{ 0 };
             glm::ivec3 SurfaceMaxVoxel{ 0 };

@@ -1,6 +1,7 @@
 // Voxel world (docs/Voxel_Plan_2026-11.md §5, VX1): chunks, palettes, encoding, the material table, the generator, the world map and
 // stamping a .vox. Included by ToolsTest.cpp (CHECK as there).
 #include "NoxCore/Voxel/VoxelBrush.h"
+#include <cstring>
 #include "NoxCore/Voxel/VoxelChunk.h"
 #include "NoxCore/Core/WorldUnits.h"
 #include "NoxCore/Voxel/VoxelChunkMesher.h"
@@ -1230,6 +1231,8 @@ static void TestVoxelEditing()
         std::set<std::tuple<int, int, int, int>> listed;
         for (uint32_t entry : gpu.SurfaceList)
         {
+            if (entry == Gpu::SurfaceHole)
+                continue; // (a slot's unused room, VX6)
             const glm::ivec3 c = gpu.Chunks[entry >> 9].Chunk;
             listed.insert({ c.x, c.y, c.z, static_cast<int>(entry & 511u) });
         }
@@ -2298,12 +2301,50 @@ static void TestVoxelStreaming()
         const uint32_t index = twoByte ? (gpu.Pool[base + voxel / 2] >> ((voxel % 2) * 16)) & 0xffffu : (gpu.Pool[base + voxel / 4] >> ((voxel % 4) * 8)) & 0xffu;
         return static_cast<MaterialId>(gpu.Palettes[gpu.Chunks[slot].PaletteOffset + index]);
     };
-    uint64_t wrong = 0, checkedChunks = 0;
+    uint64_t wrong = 0, checkedChunks = 0, badSurface = 0, missingSurface = 0;
     auto verify = [&]()
     {
         const Gpu::PackedWorld& gpu = world->Packed();
+        // The surface list (VX6: each slot's range, holes after its bricks): no entry of a freed slot, none twice; every brick with an
+        // exposed voxel (next to air or to an unloaded chunk) listed.
+        std::set<uint32_t> listed;
+        for (uint32_t entry : gpu.SurfaceList)
+            if (entry != Gpu::SurfaceHole)
+                badSurface += (entry >> 9) >= gpu.Chunks.size() || (gpu.Chunks[entry >> 9].Flags & Gpu::ChunkFree) != 0u || !listed.insert(entry).second;
+        const VoxelWorld& voxels = *world->World();
         world->World()->ForEachChunk([&](const glm::ivec3& c, const VoxelChunk& chunk)
         {
+            const uint32_t slot = [&]()
+            {
+                const glm::ivec3 g = c - gpu.GridMin;
+                if (glm::any(glm::lessThan(g, glm::ivec3(0))) || glm::any(glm::greaterThanEqual(g, gpu.GridSize)))
+                    return Gpu::NoChunk;
+                return gpu.Grid[g.x + gpu.GridSize.x * (g.y + gpu.GridSize.y * static_cast<size_t>(g.z))];
+            }();
+            for (uint32_t brick = 0; brick < Gpu::BricksPerChunk && slot != Gpu::NoChunk; ++brick)
+            {
+                const glm::ivec3 b(static_cast<int>(brick & 7u), static_cast<int>((brick >> 3u) & 7u), static_cast<int>(brick >> 6u));
+                bool exposed = false;
+                for (int32_t z = 0; z < 8 && !exposed; ++z)
+                    for (int32_t y = 0; y < 8 && !exposed; ++y)
+                        for (int32_t x = 0; x < 8 && !exposed; ++x)
+                        {
+                            const glm::ivec3 local = b * 8 + glm::ivec3(x, y, z);
+                            if (chunk.Get(local.x, local.y, local.z) == Air)
+                                continue;
+                            static constexpr glm::ivec3 steps[6] = { { 1, 0, 0 }, { -1, 0, 0 }, { 0, 1, 0 }, { 0, -1, 0 }, { 0, 0, 1 }, { 0, 0, -1 } };
+                            for (const glm::ivec3& step : steps)
+                            {
+                                const glm::ivec3 n = c * ChunkSize + local + step;
+                                if (!voxels.Find(ChunkOf(n)) || voxels.GetVoxel(n) == Air)
+                                {
+                                    exposed = true;
+                                    break;
+                                }
+                            }
+                        }
+                missingSurface += exposed && !listed.contains(slot << 9 | brick);
+            }
             ++checkedChunks;
             for (int32_t z = 0; z < ChunkSize; z += 3)
                 for (int32_t y = 0; y < ChunkSize; ++y)
@@ -2326,12 +2367,51 @@ static void TestVoxelStreaming()
     const uint64_t generationBefore = world->Generation(), gridBefore = world->GridRevision();
     double totalMs = 0.0, worstMs = 0.0;
     size_t calls = 0, maxRetained = 0, maxSlots = 0;
+    // The renderer's three copies of the small tables, each brought up to date in turn from the world's change log
+    // (TableChangesSince -- what Renderer::uploadVoxelWorld writes): after each write the copy must equal the packed tables.
+    struct TableCopyCpu
+    {
+        Nox::Voxel::VoxelSceneWorld::TableCopy State;
+        std::vector<Gpu::ChunkRecord> Chunks;
+        std::vector<uint32_t> BrickTable, SkyLight, Grid, SurfaceList;
+    };
+    std::array<TableCopyCpu, 3> copies;
+    uint64_t copyWrites = 0, copyWrong = 0, copyWords = 0, wholeWords = 0;
+    auto refreshCopy = [&](TableCopyCpu& copy)
+    {
+        using Table = Nox::Voxel::VoxelSceneWorld::Table;
+        const Gpu::PackedWorld& gpu = world->Packed();
+        copy.Chunks.resize(gpu.Chunks.size());
+        copy.BrickTable.resize(gpu.BrickTable.size());
+        copy.SkyLight.resize(gpu.SkyLight.size());
+        copy.Grid.resize(gpu.Grid.size());
+        copy.SurfaceList.resize(gpu.SurfaceList.size());
+        for (const Nox::Voxel::VoxelSceneWorld::TableRange& range : world->TableChangesSince(copy.State))
+        {
+            switch (range.Which)
+            {
+            case Table::Chunks: std::copy_n(gpu.Chunks.begin() + range.First, range.Count, copy.Chunks.begin() + range.First); break;
+            case Table::BrickTable: std::copy_n(gpu.BrickTable.begin() + range.First, range.Count, copy.BrickTable.begin() + range.First); break;
+            case Table::SkyLight: std::copy_n(gpu.SkyLight.begin() + range.First, range.Count, copy.SkyLight.begin() + range.First); break;
+            case Table::Grid: std::copy_n(gpu.Grid.begin() + range.First, range.Count, copy.Grid.begin() + range.First); break;
+            case Table::SurfaceList: std::copy_n(gpu.SurfaceList.begin() + range.First, range.Count, copy.SurfaceList.begin() + range.First); break;
+            }
+            copyWords += range.Which == Table::Chunks ? range.Count * (sizeof(Gpu::ChunkRecord) / 4) : range.Count;
+        }
+        copy.State = world->TablesState();
+        wholeWords += gpu.Chunks.size() * (sizeof(Gpu::ChunkRecord) / 4) + gpu.BrickTable.size() + gpu.SkyLight.size() + gpu.Grid.size() + gpu.SurfaceList.size();
+        ++copyWrites;
+        copyWrong += std::memcmp(copy.Chunks.data(), gpu.Chunks.data(), sizeof(Gpu::ChunkRecord) * gpu.Chunks.size()) != 0;
+        copyWrong += copy.BrickTable != gpu.BrickTable || copy.SkyLight != gpu.SkyLight || copy.Grid != gpu.Grid || copy.SurfaceList != gpu.SurfaceList;
+    };
     auto step = [&](const glm::dvec3& source)
     {
         world->BeginFrame();
         const auto start = std::chrono::steady_clock::now();
         world->Stream({ source }, 2, 32);
+        world->UpdateSkyLight();
         const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+        refreshCopy(copies[calls % 3]);
         totalMs += ms;
         worstMs = std::max(worstMs, ms);
         ++calls;
@@ -2368,16 +2448,17 @@ static void TestVoxelStreaming()
         extra += x * x + z * z > 25;
     const bool dugAfter = world->World()->GetVoxel({ 5, surface, 5 }) == Air;
     const Nox::Voxel::VoxelSceneWorld::StreamStats end = world->GetStreamStats();
-    CHECK(dugBefore && dugAfter && wrong == 0 && checkedChunks > 0 && missing == 0 && extra == 0 && world->Generation() == generationBefore &&
+    CHECK(dugBefore && dugAfter && wrong == 0 && badSurface == 0 && missingSurface == 0 && copyWrong == 0 && copyWords * 4 < wholeWords && checkedChunks > 0 && missing == 0 && extra == 0 && world->Generation() == generationBefore &&
           world->GridRevision() > gridBefore && away.ColumnsUnloaded > 0 && maxRetained > 0,
           "view distance 3: 30 chunks out and back, {} calls ({:.2f} ms a call, worst {:.1f}); {} columns loaded and {} unloaded on the way, "
           "at most {} chunks kept encoded while away, at most {} GPU slots (capacity {}); every loaded chunk through the packed data at 10 "
-          "checkpoints ({} chunks, {} voxels wrong); at the origin again: {} columns missing within the view distance, {} beyond it, the "
+          "checkpoints ({} chunks, {} voxels wrong; surface list: {} bad entries, {} exposed bricks missing); at the origin again: {} columns missing within the view distance, {} beyond it, the "
           "hole dug before leaving there {}; repacks {} (none expected), the grid built again {} times; time: putting columns in {:.0f} ms, taking "
-          "them out {:.0f} ms, the sky light {:.0f} ms in total",
+          "them out {:.0f} ms, the sky light {:.0f} ms in total; the renderer's three table copies written {} times from the change log: {} "
+          "differ from the packed tables, {:.1f}% of the words a whole upload would write",
           calls, totalMs / std::max<size_t>(calls, 1), worstMs, end.ColumnsLoaded, end.ColumnsUnloaded, maxRetained, maxSlots,
-          world->Packed().ChunkCapacity, checkedChunks, wrong, missing, extra, dugAfter, world->Generation() - generationBefore,
-          world->GridRevision() - gridBefore, end.LoadMs, end.UnloadMs, end.SkyMs);
+          world->Packed().ChunkCapacity, checkedChunks, wrong, badSurface, missingSurface, missing, extra, dugAfter, world->Generation() - generationBefore,
+          world->GridRevision() - gridBefore, end.LoadMs, end.UnloadMs, end.SkyMs, copyWrites, copyWrong, 100.0 * double(copyWords) / double(std::max<uint64_t>(wholeWords, 1)));
 }
 
 // An endless world's collision near the players (VX6 part 1b): built on a worker from a snapshot of the near chunks and a ring around

@@ -12,6 +12,7 @@
 #include <SDL3/SDL_clipboard.h>
 #include <SDL3/SDL_time.h>
 
+#include <algorithm>
 #include <cmath>
 #include <format>
 #include <fstream>
@@ -168,10 +169,12 @@ namespace Nox
             return;
         }
 
+        m_voxels.UploadedBytes = 0;
         auto upload = [this](nri::Buffer& destination, const void* data, uint64_t bytes, uint64_t destinationOffset)
         {
             if (bytes == 0)
                 return;
+            m_voxels.UploadedBytes += bytes;
             const StagingSpan staging = m_uploads.ReserveStaging(bytes);
             memcpy(staging.data, data, bytes);
             m_uploads.CopyToBuffer(staging, 0, bytes, destination, destinationOffset);
@@ -228,6 +231,52 @@ namespace Nox
             upload(m_voxels.Grid[table], packed.Grid.data(), sizeof(uint32_t) * packed.Grid.size(), 0);
             upload(m_voxels.SurfaceList[table], packed.SurfaceList.data(), sizeof(uint32_t) * packed.SurfaceList.size(), 0);
             upload(m_voxels.SkyLight[table], packed.SkyLight.data(), sizeof(uint32_t) * packed.SkyLight.size(), 0);
+            m_voxels.CopyChunks[table] = chunkCount;
+            m_voxels.CopySurface[table] = static_cast<uint32_t>(packed.SurfaceList.size());
+            m_voxels.CopyGridMin[table] = packed.GridMin;
+            m_voxels.CopyGridSize[table] = packed.GridSize;
+            m_voxels.CopyValid[table] = true;
+            m_voxels.CopySlotSequence[table] = submission.World->SlotSequence();
+            m_voxels.CopyGridSequence[table] = submission.World->GridSequence();
+            m_voxels.CopySurfaceSequence[table] = submission.World->SurfaceSequence();
+        };
+        // What changed since copy `table` was last written (VX6, VoxelSceneWorld::TableChangesSince): the changed slots' records, brick
+        // tables and sky light words, the surface list's written ranges, the grid whole if it changed -- or everything for a copy never
+        // written or older than the world's log.
+        auto uploadChangedTables = [&](uint32_t table)
+        {
+            const Voxel::VoxelSceneWorld& world = *submission.World;
+            const bool gridRemade = !m_voxels.Grid[table] || packed.Grid.size() > m_voxels.GridCapacity[table];
+            if (!m_voxels.Chunks[table])
+                m_voxels.CopyValid[table] = false;
+            ensureTables(table);
+            using Table = Voxel::VoxelSceneWorld::Table;
+            const Voxel::VoxelSceneWorld::TableCopy copy{ m_voxels.CopyValid[table], m_voxels.CopySlotSequence[table], gridRemade ? ~0ull : m_voxels.CopyGridSequence[table],
+                                                          m_voxels.CopySurfaceSequence[table] };
+            for (const Voxel::VoxelSceneWorld::TableRange& range : world.TableChangesSince(copy))
+                switch (range.Which)
+                {
+                case Table::Chunks:
+                    upload(m_voxels.Chunks[table], packed.Chunks.data() + range.First, sizeof(Gpu::ChunkRecord) * range.Count, sizeof(Gpu::ChunkRecord) * range.First);
+                    break;
+                case Table::BrickTable:
+                    upload(m_voxels.BrickTable[table], packed.BrickTable.data() + range.First, sizeof(uint32_t) * range.Count, sizeof(uint32_t) * range.First);
+                    break;
+                case Table::SkyLight:
+                    upload(m_voxels.SkyLight[table], packed.SkyLight.data() + range.First, sizeof(uint32_t) * range.Count, sizeof(uint32_t) * range.First);
+                    break;
+                case Table::Grid:
+                    upload(m_voxels.Grid[table], packed.Grid.data() + range.First, sizeof(uint32_t) * range.Count, sizeof(uint32_t) * range.First);
+                    break;
+                case Table::SurfaceList:
+                    upload(m_voxels.SurfaceList[table], packed.SurfaceList.data() + range.First, sizeof(uint32_t) * range.Count, sizeof(uint32_t) * range.First);
+                    break;
+                }
+            const Voxel::VoxelSceneWorld::TableCopy now = world.TablesState();
+            m_voxels.CopyValid[table] = true;
+            m_voxels.CopySlotSequence[table] = now.SlotSequence;
+            m_voxels.CopyGridSequence[table] = now.GridSequence;
+            m_voxels.CopySurfaceSequence[table] = now.SurfaceSequence;
             m_voxels.CopyChunks[table] = chunkCount;
             m_voxels.CopySurface[table] = static_cast<uint32_t>(packed.SurfaceList.size());
             m_voxels.CopyGridMin[table] = packed.GridMin;
@@ -291,6 +340,7 @@ namespace Nox
                 return; // (drawn from the next frame on, when the copies are done)
             }
             ensureTables(0);
+            m_voxels.CopyValid[0] = false; // (filled chunk by chunk: taken whole when an edit writes it next)
             upload(m_voxels.Grid[0], packed.Grid.data(), sizeof(uint32_t) * packed.Grid.size(), 0); // (the rest as chunks become resident)
             m_voxels.CopyGridMin[0] = packed.GridMin;
             m_voxels.CopyGridSize[0] = packed.GridSize;
@@ -335,7 +385,11 @@ namespace Nox
                 if (free >= 0) // (none: the edit waits a frame)
                 {
                     m_voxels.EditRevision = submission.World->EditRevision();
-                    uploadTables(static_cast<uint32_t>(free));
+                    // (still filling chunk by chunk: everything now)
+                    if (m_voxels.ResidentChunks < chunkCount)
+                        uploadTables(static_cast<uint32_t>(free));
+                    else
+                        uploadChangedTables(static_cast<uint32_t>(free));
                     uploadAppended();
                     m_voxels.ResidentChunks = chunkCount;
                     m_voxels.Pending = free;
@@ -633,6 +687,18 @@ namespace Nox
         stats.GpuBytes = m_voxels.Bytes;
         stats.DrawnBricks = m_voxelDrawMode == VoxelVisibility::BrickBoxes ? m_voxelCounts.earlyCount + m_voxelCounts.lateCount + m_voxelCounts.nearCount : 0;
         stats.NearBricks = m_voxelDrawMode == VoxelVisibility::BrickBoxes ? m_voxelCounts.nearCount : 0;
+        stats.UploadedBytes = m_voxels.UploadedBytes;
+        if (m_voxels.World->Desc().Streaming)
+        {
+            const Voxel::VoxelSceneWorld::StreamStats stream = m_voxels.World->GetStreamStats();
+            stats.Streaming = true;
+            stats.Columns = stream.Columns;
+            stats.InFlight = stream.InFlight;
+            stats.ColumnsLoaded = stream.ColumnsLoaded;
+            stats.ColumnsUnloaded = stream.ColumnsUnloaded;
+            stats.LoadMs = stream.LoadMs;
+            stats.UnloadMs = stream.UnloadMs;
+        }
         return stats;
     }
 

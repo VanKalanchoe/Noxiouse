@@ -53,7 +53,8 @@ namespace Nox::Voxel
 
         // The region: every column of it, from one chunk below its lowest surface to its highest (chunks above are empty, chunks further
         // down solid and enclosed -- nothing to draw until digging reaches them, VX5).
-        const int32_t radius = m_Desc.Streaming ? std::clamp(m_Desc.ViewDistance, 1, 64) : std::clamp(m_Desc.RegionRadius, 1, 32);
+        // (Streaming: a small area first -- the world shows and Play starts at once -- the streamer fills the view distance, nearest first.)
+        const int32_t radius = m_Desc.Streaming ? std::clamp(std::min(m_Desc.ViewDistance, 4), 1, 64) : std::clamp(m_Desc.RegionRadius, 1, 32);
         if (generator)
         {
             int32_t lowest = std::numeric_limits<int32_t>::max(), highest = std::numeric_limits<int32_t>::min();
@@ -150,6 +151,7 @@ namespace Nox::Voxel
         }
         m_Materials = Gpu::PackMaterials(m_Table);
         IndexSlots();
+        ReserveStorage();
         m_BuildMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
         m_Ready.store(true, std::memory_order_release);
     }
@@ -161,15 +163,19 @@ namespace Nox::Voxel
           m_Materials(source.m_Materials), m_Warning(source.m_Warning), m_BuildMs(source.m_BuildMs), m_StampedVoxels(source.m_StampedVoxels),
           m_GpuSource(source.GpuSource()), m_Generation(source.m_Generation), m_EditRevision(source.m_EditRevision),
           m_EditsSinceRepack(source.m_EditsSinceRepack), m_SlotOf(source.m_SlotOf), m_EditedChunks(source.m_EditedChunks),
-          m_GeneratorHash(source.m_GeneratorHash), m_SurfaceOf(source.m_SurfaceOf), m_FreePool(source.m_FreePool),
+          m_GeneratorHash(source.m_GeneratorHash), m_SurfaceOf(source.m_SurfaceOf), m_SurfaceRanges(source.m_SurfaceRanges),
+          m_FreeSurface(source.m_FreeSurface), m_BrickKinds(source.m_BrickKinds), m_FreePool(source.m_FreePool),
           m_FreePalettes(source.m_FreePalettes), m_FreeSlots(source.m_FreeSlots), m_PaletteWords(source.m_PaletteWords),
           m_RetiredPool(source.m_RetiredPool),
           m_RetiredPalettes(source.m_RetiredPalettes), m_RetiredSlots(source.m_RetiredSlots), m_Frame(source.m_Frame),
           m_PoolWrites(source.m_PoolWrites), m_PaletteWrites(source.m_PaletteWrites), m_WriteSequence(source.m_WriteSequence),
-          m_OldestWriteSequence(source.m_OldestWriteSequence), m_GridRevision(source.m_GridRevision), m_Columns(source.m_Columns),
+          m_OldestWriteSequence(source.m_OldestWriteSequence), m_GridRevision(source.m_GridRevision), m_SlotWrites(source.m_SlotWrites),
+          m_SkyWrites(source.m_SkyWrites), m_SurfaceWrites(source.m_SurfaceWrites), m_SlotSequence(source.m_SlotSequence), m_OldestSlotSequence(source.m_OldestSlotSequence),
+          m_GridSequence(source.m_GridSequence), m_SurfaceSequence(source.m_SurfaceSequence), m_Columns(source.m_Columns),
           m_Retained(source.m_Retained), m_KeepChunks(source.m_KeepChunks), m_ColumnsLoaded(source.m_ColumnsLoaded),
           m_ColumnsUnloaded(source.m_ColumnsUnloaded)
     {
+        ReserveStorage(); // (a copied vector holds only its size)
         // (Columns the source was still generating are not the copy's: it starts them again.)
         m_Ready.store(true, std::memory_order_release);
     }
@@ -195,18 +201,159 @@ namespace Nox::Voxel
             if (slot < m_SurfaceOf.size())
                 m_SurfaceOf[slot].push_back(static_cast<uint16_t>(entry & 511u));
         }
+        // (Assembled: each slot's bricks together, in slot order -- its range exactly that long.)
+        m_SurfaceRanges.assign(m_Packed.Chunks.size(), {});
+        for (uint32_t slot = 0; slot < m_Packed.Chunks.size() && slot < m_Packed.SurfaceEnd.size(); ++slot)
+        {
+            const uint32_t begin = slot == 0 ? 0u : m_Packed.SurfaceEnd[slot - 1];
+            m_SurfaceRanges[slot] = { begin, m_Packed.SurfaceEnd[slot] - begin };
+        }
+        m_FreeSurface.clear();
+        m_BrickKinds.assign(m_Packed.Chunks.size() * Gpu::BrickKindWords, 0u);
+        for (uint32_t slot = 0; slot < m_Packed.Chunks.size(); ++slot)
+            Gpu::BrickKinds(m_Packed.BrickTable.data() + size_t(slot) * Gpu::BricksPerChunk, m_BrickKinds.data() + size_t(slot) * Gpu::BrickKindWords);
+        ++m_SurfaceSequence; // (the renderer uploads the list whole)
     }
 
-    void VoxelSceneWorld::RebuildSurfaceList()
+    bool VoxelSceneWorld::WriteSurface(uint32_t slot)
     {
-        m_Packed.SurfaceList.clear();
-        for (uint32_t slot = 0; slot < m_SurfaceOf.size(); ++slot)
+        const std::vector<uint16_t>& bricks = m_SurfaceOf[slot];
+        SurfaceRange& range = m_SurfaceRanges[slot];
+        const uint32_t count = static_cast<uint32_t>(bricks.size());
+        auto record = [this](uint32_t offset, uint32_t words)
         {
-            for (uint16_t brick : m_SurfaceOf[slot])
-                m_Packed.SurfaceList.push_back(slot << 9u | brick);
-            if (slot < m_Packed.SurfaceEnd.size())
-                m_Packed.SurfaceEnd[slot] = static_cast<uint32_t>(m_Packed.SurfaceList.size());
+            m_SurfaceWrites.push_back({ offset, words, ++m_SlotSequence });
+            if (m_SurfaceWrites.size() > 65536)
+            {
+                m_SurfaceWrites.erase(m_SurfaceWrites.begin(), m_SurfaceWrites.begin() + 32768);
+                m_OldestSlotSequence = std::max(m_OldestSlotSequence, m_SurfaceWrites.front().Sequence);
+            }
+        };
+        if (count > range.Capacity || count == 0)
+        {
+            // Too small (or no longer needed): all holes, free for another slot.
+            if (range.Capacity > 0)
+            {
+                std::fill_n(m_Packed.SurfaceList.begin() + range.Offset, range.Capacity, Gpu::SurfaceHole);
+                record(range.Offset, range.Capacity);
+                m_FreeSurface[range.Capacity].push_back(range.Offset);
+            }
+            range = {};
+            if (count == 0)
+                return true;
+            // Room rounded up to 32 entries: the slot can grow a little in place, few holes for the culling pass to skip.
+            const uint32_t capacity = (count + 31u) / 32u * 32u;
+            uint32_t offset = 0;
+            if (!AllocateWords(m_Packed.SurfaceList, m_Packed.ChunkCapacity * Gpu::BricksPerChunk, m_FreeSurface, capacity, offset))
+                return false;
+            range = { offset, capacity };
         }
+        for (uint32_t i = 0; i < range.Capacity; ++i)
+            m_Packed.SurfaceList[range.Offset + i] = i < count ? (slot << 9u | bricks[i]) : Gpu::SurfaceHole;
+        record(range.Offset, range.Capacity);
+        return true;
+    }
+
+    std::vector<VoxelSceneWorld::TableRange> VoxelSceneWorld::TableChangesSince(const TableCopy& copy) const
+    {
+        std::vector<TableRange> ranges;
+        const uint64_t slots = m_Packed.Chunks.size();
+        auto whole = [&](Table which, uint64_t count)
+        {
+            if (count > 0)
+                ranges.push_back({ which, 0, count });
+        };
+        if (!copy.Valid || copy.SlotSequence < m_OldestSlotSequence)
+        {
+            whole(Table::Chunks, slots);
+            whole(Table::BrickTable, m_Packed.BrickTable.size());
+            whole(Table::SkyLight, m_Packed.SkyLight.size());
+            whole(Table::Grid, m_Packed.Grid.size());
+            whole(Table::SurfaceList, m_Packed.SurfaceList.size());
+            return ranges;
+        }
+        // Slots: runs of neighbouring changed slots, each one range per table.
+        auto changed = [&](const std::vector<SlotWrite>& writes)
+        {
+            std::vector<uint32_t> list;
+            for (auto write = std::lower_bound(writes.begin(), writes.end(), copy.SlotSequence + 1,
+                                               [](const SlotWrite& w, uint64_t sequence) { return w.Sequence < sequence; });
+                 write != writes.end(); ++write)
+                if (write->Slot < slots)
+                    list.push_back(write->Slot);
+            std::sort(list.begin(), list.end());
+            list.erase(std::unique(list.begin(), list.end()), list.end());
+            return list;
+        };
+        auto runs = [](const std::vector<uint32_t>& list, const auto& job)
+        {
+            for (size_t i = 0; i < list.size();)
+            {
+                size_t j = i + 1;
+                while (j < list.size() && list[j] == list[j - 1] + 1)
+                    ++j;
+                job(uint64_t(list[i]), uint64_t(list[j - 1]) + 1 - list[i]);
+                i = j;
+            }
+        };
+        auto sky = [&](uint64_t first, uint64_t count)
+        {
+            const uint64_t end = std::min<uint64_t>((first + count) * Gpu::SkyLightWordsPerChunk, m_Packed.SkyLight.size());
+            if (end > first * Gpu::SkyLightWordsPerChunk)
+                ranges.push_back({ Table::SkyLight, first * Gpu::SkyLightWordsPerChunk, end - first * Gpu::SkyLightWordsPerChunk });
+        };
+        runs(changed(m_SlotWrites), [&](uint64_t first, uint64_t count)
+        {
+            ranges.push_back({ Table::Chunks, first, count });
+            ranges.push_back({ Table::BrickTable, first * Gpu::BricksPerChunk, count * Gpu::BricksPerChunk });
+            sky(first, count);
+        });
+        runs(changed(m_SkyWrites), sky);
+        if (copy.GridSequence != m_GridSequence)
+            whole(Table::Grid, m_Packed.Grid.size());
+        if (copy.SurfaceSequence != m_SurfaceSequence)
+            whole(Table::SurfaceList, m_Packed.SurfaceList.size());
+        else
+        {
+            std::vector<std::pair<uint64_t, uint64_t>> written; // first, end
+            for (auto write = std::lower_bound(m_SurfaceWrites.begin(), m_SurfaceWrites.end(), copy.SlotSequence + 1,
+                                               [](const GpuWrite& w, uint64_t sequence) { return w.Sequence < sequence; });
+                 write != m_SurfaceWrites.end(); ++write)
+                if (write->Offset < m_Packed.SurfaceList.size())
+                    written.emplace_back(write->Offset, std::min<uint64_t>(uint64_t(write->Offset) + write->Count, m_Packed.SurfaceList.size()));
+            std::sort(written.begin(), written.end());
+            for (size_t i = 0; i < written.size();)
+            {
+                uint64_t first = written[i].first, end = written[i].second;
+                for (++i; i < written.size() && written[i].first <= end; ++i)
+                    end = std::max(end, written[i].second);
+                ranges.push_back({ Table::SurfaceList, first, end - first });
+            }
+        }
+        return ranges;
+    }
+
+    void VoxelSceneWorld::ReserveStorage()
+    {
+        const size_t slots = std::max<size_t>(m_Packed.ChunkCapacity, m_Packed.Chunks.size());
+        m_Packed.Chunks.reserve(slots);
+        m_Packed.BrickTable.reserve(slots * Gpu::BricksPerChunk);
+        m_Packed.SurfaceList.reserve(slots * Gpu::BricksPerChunk);
+        m_Packed.SkyLight.reserve(slots * Gpu::SkyLightWordsPerChunk);
+        m_Packed.PoolEnd.reserve(slots);
+        m_Packed.PaletteEnd.reserve(slots);
+        m_Packed.SurfaceEnd.reserve(slots);
+        m_Packed.Pool.reserve(std::max<size_t>(m_Packed.PoolCapacity, m_Packed.Pool.size()));
+        m_Packed.Palettes.reserve(std::max<size_t>(m_Packed.PaletteCapacity, m_Packed.Palettes.size()));
+        m_BrickKinds.reserve(slots * Gpu::BrickKindWords);
+    }
+
+    void VoxelSceneWorld::SlotChanged(uint32_t slot)
+    {
+        RecordSlot(m_SlotWrites, slot);
+        if (m_BrickKinds.size() < (size_t(slot) + 1) * Gpu::BrickKindWords)
+            m_BrickKinds.resize((size_t(slot) + 1) * Gpu::BrickKindWords, 0u);
+        Gpu::BrickKinds(m_Packed.BrickTable.data() + size_t(slot) * Gpu::BricksPerChunk, m_BrickKinds.data() + size_t(slot) * Gpu::BrickKindWords);
     }
 
     void VoxelSceneWorld::Repack()
@@ -230,12 +377,27 @@ namespace Nox::Voxel
         for (const glm::ivec3& position : order)
             if (std::optional<Gpu::PackedChunk> packed = Gpu::PackChunk(*m_World, position))
                 chunks.push_back(std::move(*packed));
+        const uint32_t oldChunks = m_Packed.ChunkCapacity, oldPool = m_Packed.PoolCapacity, oldPalettes = m_Packed.PaletteCapacity;
         m_Packed = Gpu::AssembleWorld(chunks, GridMargin);
-        Gpu::ReserveCapacity(m_Packed);
+        if (m_Desc.Streaming)
+        {
+            // (An endless world ran out of room: half as much again, never less than it had -- streaming keeps filling it.)
+            Gpu::ReserveCapacity(m_Packed, std::max<uint32_t>(oldChunks, static_cast<uint32_t>(m_Packed.Chunks.size() * 3 / 2)));
+            m_Packed.PoolCapacity = std::max<uint32_t>(m_Packed.PoolCapacity, static_cast<uint32_t>(std::min<uint64_t>(uint64_t(oldPool) * 3 / 2, Gpu::EntryPayload)));
+            m_Packed.PaletteCapacity = std::max<uint32_t>(m_Packed.PaletteCapacity, static_cast<uint32_t>(std::min<uint64_t>(uint64_t(oldPalettes) * 3 / 2, 0x7fffffffu)));
+        }
+        else
+            Gpu::ReserveCapacity(m_Packed);
         IndexSlots();
+        ReserveStorage();
         ++m_Generation;
         m_EditsSinceRepack = 0;
         // (new buffers: no free ranges, nothing quarantined -- the renderer uploads everything of a new generation)
+        m_SlotWrites.clear();
+        m_SkyWrites.clear();
+        m_SurfaceWrites.clear();
+        m_OldestSlotSequence = m_SlotSequence;
+        ++m_GridSequence;
         m_FreePool.clear();
         m_FreePalettes.clear();
         m_FreeSlots.clear();
@@ -420,6 +582,16 @@ namespace Nox::Voxel
         }
     }
 
+    void VoxelSceneWorld::RecordSlot(std::vector<SlotWrite>& writes, uint32_t slot)
+    {
+        writes.push_back({ slot, ++m_SlotSequence });
+        if (writes.size() > 65536)
+        {
+            writes.erase(writes.begin(), writes.begin() + 32768);
+            m_OldestSlotSequence = std::max(m_OldestSlotSequence, writes.front().Sequence);
+        }
+    }
+
     void VoxelSceneWorld::RetireChunkData(uint32_t slot)
     {
         Gpu::ChunkRecord& record = m_Packed.Chunks[slot];
@@ -457,6 +629,9 @@ namespace Nox::Voxel
                 std::fill_n(m_Packed.BrickTable.begin() + static_cast<std::ptrdiff_t>(slot) * Gpu::BricksPerChunk, Gpu::BricksPerChunk, Gpu::EntryEmpty);
                 m_SurfaceOf[slot].clear();
                 m_PaletteWords[slot] = 0;
+                // (open sky until the worker's sky light arrives, as a new slot -- not the chunk that was here before)
+                if ((size_t(slot) + 1) * Gpu::SkyLightWordsPerChunk <= m_Packed.SkyLight.size())
+                    std::fill_n(m_Packed.SkyLight.begin() + static_cast<std::ptrdiff_t>(slot) * Gpu::SkyLightWordsPerChunk, Gpu::SkyLightWordsPerChunk, 0x0f0f0f0fu);
             }
             else
             {
@@ -469,6 +644,7 @@ namespace Nox::Voxel
                 m_Packed.PaletteEnd.push_back(0);
                 m_Packed.SurfaceEnd.push_back(0);
                 m_SurfaceOf.emplace_back();
+                m_SurfaceRanges.emplace_back();
                 m_PaletteWords.push_back(0);
             }
             m_Packed.Chunks[slot].Chunk = position;
@@ -477,7 +653,10 @@ namespace Nox::Voxel
             if (glm::any(glm::lessThan(g, glm::ivec3(0))) || glm::any(glm::greaterThanEqual(g, m_Packed.GridSize)))
                 regrid = true; // (the grid is built again around every slot once all are packed)
             else
+            {
                 m_Packed.Grid[g.x + m_Packed.GridSize.x * (g.y + m_Packed.GridSize.y * static_cast<size_t>(g.z))] = slot;
+                ++m_GridSequence;
+            }
         }
         else
             slot = found->second;
@@ -547,7 +726,8 @@ namespace Nox::Voxel
         record.Chunk = position;
         record.Flags = packed->TwoByteIndices ? Gpu::ChunkTwoByteIndices : 0u;
         m_SurfaceOf[slot] = std::move(packed->SurfaceBricks);
-        return true;
+        SlotChanged(slot);
+        return WriteSurface(slot);
     }
 
     VoxelSceneWorld::EditResult VoxelSceneWorld::UnloadChunks(const std::vector<glm::ivec3>& chunks)
@@ -567,9 +747,12 @@ namespace Nox::Voxel
                 RetireChunkData(slot);
                 m_Packed.Chunks[slot].Flags = Gpu::ChunkFree;
                 m_SurfaceOf[slot].clear();
+                WriteSurface(slot); // (frees its range: cannot fail)
                 const glm::ivec3 g = position - m_Packed.GridMin;
                 if (!glm::any(glm::lessThan(g, glm::ivec3(0))) && !glm::any(glm::greaterThanEqual(g, m_Packed.GridSize)))
                     m_Packed.Grid[g.x + m_Packed.GridSize.x * (g.y + m_Packed.GridSize.y * static_cast<size_t>(g.z))] = Gpu::NoChunk;
+                ++m_GridSequence;
+                SlotChanged(slot);
                 m_RetiredSlots.emplace_back(slot, m_Frame);
                 m_SlotOf.erase(found);
             }
@@ -583,6 +766,7 @@ namespace Nox::Voxel
         // A face neighbour's bricks on the shared face may be exposed now (a missing chunk is air): its non-empty bricks there join its
         // surface list -- a superset of the exposed ones (the culling pass rejects the hidden), no voxels scanned.
         static constexpr glm::ivec3 faces[6] = { { 1, 0, 0 }, { -1, 0, 0 }, { 0, 1, 0 }, { 0, -1, 0 }, { 0, 0, 1 }, { 0, 0, -1 } };
+        std::vector<uint32_t> grown;
         for (uint64_t key : removed)
             for (const glm::ivec3& face : faces)
             {
@@ -595,6 +779,7 @@ namespace Nox::Voxel
                 const int axis = face.x != 0 ? 0 : (face.y != 0 ? 1 : 2);
                 const int layer = face[axis] > 0 ? 0 : BricksPerAxis - 1;
                 std::vector<uint16_t>& surface = m_SurfaceOf[slot->second];
+                const size_t before = surface.size();
                 for (int a = 0; a < BricksPerAxis; ++a)
                     for (int b = 0; b < BricksPerAxis; ++b)
                     {
@@ -608,8 +793,18 @@ namespace Nox::Voxel
                             surface.push_back(index);
                     }
                 std::sort(surface.begin(), surface.end());
+                if (surface.size() != before)
+                    grown.push_back(slot->second);
             }
-        RebuildSurfaceList();
+        std::sort(grown.begin(), grown.end());
+        grown.erase(std::unique(grown.begin(), grown.end()), grown.end());
+        for (uint32_t slot : grown)
+            if (!WriteSurface(slot))
+            {
+                Repack(); // (out of room in the surface list: rare -- it holds a whole chunk's bricks per slot)
+                result.Repacked = true;
+                break;
+            }
         m_SkyLightStale = true;
         ++m_EditsSinceRepack;
         ++m_EditRevision;
@@ -676,6 +871,7 @@ namespace Nox::Voxel
         {
             Gpu::BuildChunkGrid(m_Packed, GridMargin);
             ++m_GridRevision;
+            ++m_GridSequence;
         }
 
         if (repack)
@@ -685,7 +881,6 @@ namespace Nox::Voxel
         }
         else
         {
-            RebuildSurfaceList();
             // New slots get open sky until the worker's sky light arrives (a frame or two).
             m_Packed.SkyLight.resize(m_Packed.Chunks.size() * Gpu::SkyLightWordsPerChunk, 0x0f0f0f0fu);
             m_SkyLightStale = true;
@@ -827,8 +1022,8 @@ namespace Nox::Voxel
                 {
                     Gpu::BuildChunkGrid(m_Packed, GridMargin);
                     ++m_GridRevision;
+                    ++m_GridSequence;
                 }
-                RebuildSurfaceList();
                 m_Packed.SkyLight.resize(m_Packed.Chunks.size() * Gpu::SkyLightWordsPerChunk, 0x0f0f0f0fu);
                 m_SkyLightStale = true;
                 ++m_EditsSinceRepack;
@@ -973,23 +1168,36 @@ namespace Nox::Voxel
             SkyJobResult job = m_SkyJob.get();
             if (job.Generation == m_Generation && job.SkyLight.size() <= m_Packed.Chunks.size() * Gpu::SkyLightWordsPerChunk)
             {
-                std::copy(job.SkyLight.begin(), job.SkyLight.end(), m_Packed.SkyLight.begin());
-                ++m_EditRevision; // (the renderer uploads the tables again)
-                changed = true;
+                // Only the slots whose words changed are logged (the renderer uploads those).
+                for (uint32_t slot = 0; slot * Gpu::SkyLightWordsPerChunk < job.SkyLight.size(); ++slot)
+                {
+                    const auto first = job.SkyLight.begin() + static_cast<std::ptrdiff_t>(slot) * Gpu::SkyLightWordsPerChunk;
+                    const auto mine = m_Packed.SkyLight.begin() + static_cast<std::ptrdiff_t>(slot) * Gpu::SkyLightWordsPerChunk;
+                    if (!std::equal(first, first + Gpu::SkyLightWordsPerChunk, mine))
+                    {
+                        std::copy(first, first + Gpu::SkyLightWordsPerChunk, mine);
+                        RecordSlot(m_SkyWrites, slot);
+                        changed = true;
+                    }
+                }
+                if (changed)
+                    ++m_EditRevision; // (the renderer uploads what changed)
             }
         }
-        if (m_SkyLightStale && !m_SkyJob.valid())
+        // (At most four starts a second: streaming changes the world nearly every frame, and a start copies the brick table.)
+        if (m_SkyLightStale && !m_SkyJob.valid() && std::chrono::steady_clock::now() - m_LastSkyStart >= std::chrono::milliseconds(250))
         {
             m_SkyLightStale = false;
+            m_LastSkyStart = std::chrono::steady_clock::now();
+            // (The records and the brick kinds -- 128 bytes a slot, not the 2 KB brick table: a copy on this thread.)
             Gpu::PackedWorld input;
             input.Chunks = m_Packed.Chunks;
-            input.BrickTable = m_Packed.BrickTable;
             input.GridMin = m_Packed.GridMin;
             input.GridSize = m_Packed.GridSize;
             input.Grid = m_Packed.Grid;
-            m_SkyJob = std::async(std::launch::async, [input = std::move(input), generation = m_Generation]() mutable
+            m_SkyJob = std::async(std::launch::async, [input = std::move(input), kinds = m_BrickKinds, generation = m_Generation]() mutable
             {
-                Gpu::ComputeSkyLight(input);
+                Gpu::ComputeSkyLight(input, kinds);
                 return SkyJobResult{ generation, std::move(input.SkyLight) };
             });
         }
