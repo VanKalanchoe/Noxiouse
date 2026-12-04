@@ -288,6 +288,7 @@ namespace Nox
         m_FrameSnapshotChunks += task->SnapshotChunks;
         m_Task = std::async(std::launch::async, [state = m_State.get(), world = m_World, task]()
         {
+            Voxel::VoxelLowerThreadPriority(); // (and its helper threads: the main thread keeps its core)
             const auto start = std::chrono::steady_clock::now();
             TaskResult result;
             std::vector<Voxel::VoxelPart> dirty;
@@ -543,7 +544,11 @@ namespace Nox
                 NOX_CORE_INFO("Voxel World chunk meshes: an endless world's {} chunks copied for the build in {:.0f} ms", voxels->ChunkCount(),
                               std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - copyStart).count());
             }
-            m_Thread = std::thread([this, built = m_World, snapshot]() { Build(built, snapshot); });
+            m_Thread = std::thread([this, built = m_World, snapshot]()
+            {
+                Voxel::VoxelLowerThreadPriority(); // (the editor stays responsive while it builds)
+                Build(built, snapshot);
+            });
         }
         if (!m_Ready.load(std::memory_order_acquire))
         {

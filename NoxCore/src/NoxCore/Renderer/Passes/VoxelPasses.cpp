@@ -198,6 +198,46 @@ namespace Nox
             submission.World->Generation() == m_voxels.Generation && submission.World->EditRevision() == m_voxels.EditRevision)
             m_voxels.World = submission.World;
 
+        // The world's GPU writes since `after` (in sequence order) into `buffer` from `source`: sorted, joined where they touch or lie a
+        // few words apart (the words between hold what the GPU holds already -- any word changed since is in the log), and uploaded from
+        // one staging block with one copy region each and one commit. (An endless world records its pool brick by brick: thousands of
+        // writes a streaming step, each uploaded on its own -- a staging block, a copy and a commit each, every one searching the upload
+        // manager's live allocations -- took 16-20 ms a step in the user's 1 m world.)
+        auto uploadWrites = [this](nri::Buffer& destination, const uint32_t* source, const std::vector<Voxel::VoxelSceneWorld::GpuWrite>& writes,
+                                   uint64_t after, uint32_t limit)
+        {
+            std::vector<std::pair<uint32_t, uint32_t>> ranges; // [first, end) words
+            for (auto write = std::lower_bound(writes.begin(), writes.end(), after + 1,
+                                               [](const Voxel::VoxelSceneWorld::GpuWrite& w, uint64_t sequence) { return w.Sequence < sequence; });
+                 write != writes.end(); ++write)
+                if (write->Offset < limit)
+                    ranges.emplace_back(write->Offset, write->Offset + std::min(write->Count, limit - write->Offset));
+            if (ranges.empty())
+                return;
+            std::sort(ranges.begin(), ranges.end());
+            constexpr uint32_t JoinGap = 64; // words
+            std::vector<std::pair<uint32_t, uint32_t>> joined;
+            for (const auto& [first, end] : ranges)
+                if (!joined.empty() && first <= joined.back().second + JoinGap)
+                    joined.back().second = std::max(joined.back().second, end);
+                else
+                    joined.emplace_back(first, end);
+            uint64_t words = 0;
+            for (const auto& [first, end] : joined)
+                words += end - first;
+            const StagingSpan staging = m_uploads.ReserveStaging(words * sizeof(uint32_t));
+            uint64_t at = 0;
+            for (const auto& [first, end] : joined)
+            {
+                const uint64_t bytes = uint64_t(end - first) * sizeof(uint32_t);
+                memcpy(staging.data + at, source + first, bytes);
+                m_uploads.CopyToBuffer(staging, at, bytes, destination, uint64_t(first) * sizeof(uint32_t));
+                at += bytes;
+            }
+            m_uploads.Commit(staging, true);
+            m_voxels.UploadedBytes += words * sizeof(uint32_t);
+        };
+
         auto make = [this](uint64_t bytes, const char* name)
         {
             m_voxels.Bytes += std::max<uint64_t>(bytes, 16);
@@ -265,6 +305,14 @@ namespace Nox
                 m_voxels.CopyValid[table] = false;
             ensureTables(table);
             using Table = Voxel::VoxelSceneWorld::Table;
+            // Every range of the frame from one staging block, one commit (as uploadWrites: a streaming step changes many slots).
+            struct Piece { nri::Buffer* Destination; const void* Source; uint64_t Bytes, Offset; };
+            std::vector<Piece> pieces;
+            auto upload = [&pieces](nri::Buffer& destination, const void* data, uint64_t bytes, uint64_t destinationOffset)
+            {
+                if (bytes > 0)
+                    pieces.push_back({ &destination, data, bytes, destinationOffset });
+            };
             const Voxel::VoxelSceneWorld::TableCopy copy{ m_voxels.CopyValid[table], m_voxels.CopySlotSequence[table], gridRemade ? ~0ull : m_voxels.CopyGridSequence[table],
                                                           m_voxels.CopySurfaceSequence[table] };
             for (const Voxel::VoxelSceneWorld::TableRange& range : world.TableChangesSince(copy))
@@ -288,6 +336,22 @@ namespace Nox
                         upload(m_voxels.SurfaceList[table], packed.SurfaceList.data() + range.First, sizeof(uint32_t) * range.Count, sizeof(uint32_t) * range.First);
                     break;
                 }
+            uint64_t total = 0;
+            for (const Piece& piece : pieces)
+                total += piece.Bytes;
+            if (total > 0)
+            {
+                const StagingSpan staging = m_uploads.ReserveStaging(total);
+                uint64_t at = 0;
+                for (const Piece& piece : pieces)
+                {
+                    memcpy(staging.data + at, piece.Source, piece.Bytes);
+                    m_uploads.CopyToBuffer(staging, at, piece.Bytes, *piece.Destination, piece.Offset);
+                    at += piece.Bytes;
+                }
+                m_uploads.Commit(staging, true);
+                m_voxels.UploadedBytes += total;
+            }
             const Voxel::VoxelSceneWorld::TableCopy now = world.TablesState();
             m_voxels.CopyValid[table] = true;
             m_voxels.CopySlotSequence[table] = now.SlotSequence;
@@ -320,14 +384,8 @@ namespace Nox
                 if (palettes > paletteBefore)
                     upload(m_voxels.Palettes, packed.Palettes.data() + paletteBefore, sizeof(uint32_t) * uint64_t(palettes - paletteBefore),
                            sizeof(uint32_t) * uint64_t(paletteBefore));
-                for (const Voxel::VoxelSceneWorld::GpuWrite& write : world.PoolWrites())
-                    if (write.Sequence > m_voxels.WriteSequence && write.Offset < poolBefore)
-                        upload(m_voxels.Pool, packed.Pool.data() + write.Offset, sizeof(uint32_t) * uint64_t(std::min(write.Count, poolBefore - write.Offset)),
-                               sizeof(uint32_t) * uint64_t(write.Offset));
-                for (const Voxel::VoxelSceneWorld::GpuWrite& write : world.PaletteWrites())
-                    if (write.Sequence > m_voxels.WriteSequence && write.Offset < paletteBefore)
-                        upload(m_voxels.Palettes, packed.Palettes.data() + write.Offset,
-                               sizeof(uint32_t) * uint64_t(std::min(write.Count, paletteBefore - write.Offset)), sizeof(uint32_t) * uint64_t(write.Offset));
+                uploadWrites(m_voxels.Pool, packed.Pool.data(), world.PoolWrites(), m_voxels.WriteSequence, poolBefore);
+                uploadWrites(m_voxels.Palettes, packed.Palettes.data(), world.PaletteWrites(), m_voxels.WriteSequence, paletteBefore);
             }
             m_voxels.PoolUploaded = pool;
             m_voxels.PaletteUploaded = palettes;
