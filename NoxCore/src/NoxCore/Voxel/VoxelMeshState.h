@@ -138,7 +138,9 @@ namespace Nox::Voxel
     // The calling thread runs below normal priority from now on, and so do the threads its VoxelParallelFor starts: background voxel
     // work (the chunk meshes' streaming tasks) never takes a core from the main thread. (At normal priority 16 meshing threads on a
     // 16-thread CPU held the editor's main thread off for 25-31 ms at a time -- the user's 1 m Chunk Meshes profile.)
-    void VoxelLowerThreadPriority();
+    // `lowest`: the lowest priority (meshing: chunk meshes, collision), below the world's generation (below normal) -- the columns come
+    // first, nothing can be meshed before them (with both at one level the meshing held the generation back: the land came later).
+    void VoxelLowerThreadPriority(bool lowest = true);
 
     // A few persistent worker threads running queued jobs in order (VX6 streaming: a thread per job cost up to ~30 ms to start a burst).
     // The destructor finishes the queued jobs and joins.

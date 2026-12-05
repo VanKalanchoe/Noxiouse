@@ -505,7 +505,8 @@ Built items many of which the user has not tested yet (marked "untested"); the p
   Tracing setting; RT shadows replace the forced voxel shadow maps once built). Chosen over procedural AABBs (no shader changes at the
   26 ray query sites). Not yet run (needs ray tracing hardware). User test the same day: Chunk Meshes far faster; ghost blocks for
   bricks (shared LOD Distance), RT dark while moving -- fixed: own Chunk Mesh LOD Distance, faster coarse meshing, nearest uploads,
-  low-priority generation, fast-build BLAS, old parts traced until the new ones are. Not yet re-run.
+  low-priority generation, fast-build BLAS, old parts traced until the new ones are. Re-run: ghost blocks gone; Chunk Meshes run had
+  ray tracing left on (GPU-bound); generation threads moved above the meshing threads. Not yet re-run.
 
 - 2026-11-26 (user-tested 2026-11-27): **VX0 MagicaVoxel `.vox` models** (`Voxel_Plan_2026-11.md` §4): the Content Browser imports
   `.vox` with the **Import Voxel Model** window (Voxel Size, Pivot, Merge Faces, Combine Models) into static meshes with exact palette
