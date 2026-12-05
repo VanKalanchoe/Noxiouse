@@ -173,28 +173,30 @@ namespace Nox
         {
             std::string FilterName;
             std::string FilterPattern;
+            std::string DefaultLocation; // (kept until SDL calls back)
             SDL_DialogFileFilter Filters[2]{};
-            std::function<void(std::string)> Done;
+            std::function<void(std::vector<std::string>)> Done;
         };
         std::mutex s_DialogMutex;
-        std::vector<std::pair<std::function<void(std::string)>, std::string>> s_DialogResults; // (SDL may answer on another thread)
+        std::vector<std::pair<std::function<void(std::vector<std::string>)>, std::vector<std::string>>> s_DialogResults; // (SDL may answer on another thread)
 
         void SDLCALL AsyncDialogCallback(void* userdata, const char* const* filelist, int)
         {
             std::unique_ptr<AsyncDialog> dialog(static_cast<AsyncDialog*>(userdata));
-            std::string path;
+            std::vector<std::string> paths;
             if (!filelist)
                 SDL_Log("File dialog failed: %s", SDL_GetError());
-            else if (*filelist)
-                path = filelist[0];
+            else
+                for (const char* const* file = filelist; *file; ++file)
+                    paths.emplace_back(*file);
             std::lock_guard lock(s_DialogMutex);
-            s_DialogResults.emplace_back(std::move(dialog->Done), std::move(path));
+            s_DialogResults.emplace_back(std::move(dialog->Done), std::move(paths));
         }
 
         AsyncDialog* MakeDialog(const char* filter, std::function<void(std::string)> done)
         {
             auto* dialog = new AsyncDialog();
-            dialog->Done = std::move(done);
+            dialog->Done = [done = std::move(done)](std::vector<std::string> paths) { if (done) done(paths.empty() ? std::string() : std::move(paths.front())); };
             if (filter)
             {
                 dialog->FilterName = filter;
@@ -212,6 +214,15 @@ namespace Nox
         SDL_ShowOpenFileDialog(AsyncDialogCallback, dialog, Application::Get().getWindow()->getHandle(), dialog->Filters, 2, SDL_GetBasePath(), false);
     }
 
+    void Utility::OpenFilesAsync(const char* filter, const std::string& defaultLocation, std::function<void(std::vector<std::string>)> done)
+    {
+        AsyncDialog* dialog = MakeDialog(filter, {});
+        dialog->Done = std::move(done);
+        dialog->DefaultLocation = defaultLocation;
+        SDL_ShowOpenFileDialog(AsyncDialogCallback, dialog, Application::Get().getWindow()->getHandle(), dialog->Filters, 2,
+                               dialog->DefaultLocation.empty() ? SDL_GetBasePath() : dialog->DefaultLocation.c_str(), true);
+    }
+
     void Utility::SaveFileAsync(const char* filter, std::function<void(std::string)> done)
     {
         AsyncDialog* dialog = MakeDialog(filter, std::move(done));
@@ -226,14 +237,14 @@ namespace Nox
 
     void Utility::DeliverDialogResults()
     {
-        std::vector<std::pair<std::function<void(std::string)>, std::string>> results;
+        std::vector<std::pair<std::function<void(std::vector<std::string>)>, std::vector<std::string>>> results;
         {
             std::lock_guard lock(s_DialogMutex);
             results.swap(s_DialogResults);
         }
-        for (auto& [done, path] : results)
+        for (auto& [done, paths] : results)
             if (done)
-                done(std::move(path));
+                done(std::move(paths));
     }
 
     // load file without dialog

@@ -527,6 +527,8 @@ Built items many of which the user has not tested yet (marked "untested"); the p
   pieces" (50 checks pass). Not yet run in the editor. Open: diggable per-object grids, pieces back into voxels, block textures on pieces.
 - 2026-12-05 (user test of block textures): **Content Browser > Import of a PNG did nothing** -- ImportFile only scanned for cooked .ntex
   files. Fixed: a picture is registered as a Texture2D (cooked file Textures/<name>.ntex) and requested, so it cooks at once.
+- 2026-12-05 (asked by the user): Import's file dialog picks several files (Utility::OpenFilesAsync, SDL allow_many) and opens in the
+  folder of the last import (LastImportFolder in Saved/Layout/EditorViewports.txt); models picked together open their dialogs in turn.
 
 - 2026-11-26 (user-tested 2026-11-27): **VX0 MagicaVoxel `.vox` models** (`Voxel_Plan_2026-11.md` §4): the Content Browser imports
   `.vox` with the **Import Voxel Model** window (Voxel Size, Pivot, Merge Faces, Combine Models) into static meshes with exact palette

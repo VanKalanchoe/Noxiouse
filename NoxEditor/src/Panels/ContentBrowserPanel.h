@@ -2,6 +2,7 @@
 
 #include <filesystem>
 #include <chrono>
+#include <deque>
 #include <functional>
 #include <future>
 #include <memory>
@@ -152,6 +153,15 @@ namespace Nox
                                    float voxelCentimeters = 10.0f);
         void ShowInExplorer(const std::filesystem::path& absolutePath);
         void PickAndImport();
+        // Models picked together open their import dialogs one after another (one dialog at a time): the next when one closes.
+        void OpenNextModelImport();
+        void ContinueModelImports();
+        std::deque<std::filesystem::path> m_PendingModelImports;
+        std::string m_LastImportFolder; // where Import's file dialog opens (the folder of the files picked last; saved with the project's layout)
+    public:
+        const std::string& GetLastImportFolder() const { return m_LastImportFolder; }
+        void SetLastImportFolder(std::string folder) { m_LastImportFolder = std::move(folder); }
+    private:
         // A new file of the open folder: registered, listed, selected and put into rename mode.
         void AdoptNewFile(const std::filesystem::path& absolutePath);
         std::vector<NoxUI::UIMenuItem> BuildAssetMenu(const ContentEntry& entry);
