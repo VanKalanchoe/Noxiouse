@@ -515,6 +515,25 @@ namespace Nox
         WriteTlasInstance(instanceSlot);
     }
 
+    void GpuScene::SetInstanceRayTracedOnly(uint32_t instanceSlot, bool rayTracedOnly)
+    {
+        if (instanceSlot >= m_InstanceStates.size())
+            return;
+        InstanceState& state = m_InstanceStates[instanceSlot];
+        if (state.Material == InvalidSlot || state.RayTracedOnly == rayTracedOnly)
+            return;
+        const bool shown = state.Mesh != InvalidSlot && !state.Hidden;
+        if (shown)
+        {
+            MarkChanged(state.WorldSphere); // (the raster views stop or start drawing it)
+            RemoveFromBucket(instanceSlot);
+        }
+        state.RayTracedOnly = rayTracedOnly;
+        if (shown)
+            InsertIntoBucket(instanceSlot);
+        WriteTlasInstance(instanceSlot);
+    }
+
     void GpuScene::RemoveAllInstances()
     {
         for (uint32_t instanceSlot = 0; instanceSlot < m_InstanceStates.size(); ++instanceSlot)

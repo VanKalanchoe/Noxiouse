@@ -78,6 +78,9 @@ namespace Nox::Voxel
         for (uint32_t i = 0; i < std::max(threads, 1u); ++i)
             m_Threads.emplace_back([this]()
             {
+                // Below normal, as the other background voxel work: the endless world's columns are generated here, up to 8 threads that
+                // at normal priority took cores from the main thread (its streaming step 9-38 ms in the user's profiles).
+                VoxelLowerThreadPriority();
                 for (;;)
                 {
                     std::function<void()> job;

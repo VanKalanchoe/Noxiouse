@@ -755,8 +755,13 @@ namespace Nox
                 "cells, farther than twice this with 4 x 4 x 4-voxel cells -- far fewer boxes to cull and draw, the same outline from afar "
                 "(a cell is solid where any of its voxels is). In voxels, so it suits any voxel size: 640 = 64 m at 10 cm, 640 m for 1 m "
                 "blocks. The levels fade into each other over half this distance. Shadows and probes use the same levels. 0: always full "
-                "detail. Chunk Meshes: chunks farther than this become one coarse mesh each (2 x 2 x 2 cells, 4 x 4 x 4 beyond twice it) -- "
-                "far less to mesh and upload while an endless world streams; for 1 m blocks try 192.");
+                "detail. (Chunk Meshes have their own: Chunk Mesh LOD Distance below.) Not saved: every editor start uses 640.");
+            vx.Slider("Chunk Mesh LOD Distance (voxels)", [r]() { return r->GetVoxelMeshLodDistance(); }, [r](float v) { r->SetVoxelMeshLodDistance(v); },
+                0.0f, 8000.0f, "{:.0f}",
+                "Chunk Meshes: chunks farther than this many voxels from the camera are one coarse mesh each (2 x 2 x 2-block cells, 4 x 4 x 4 "
+                "beyond twice this) -- far less to mesh, upload and ray trace while an endless world streams. 192 = 192 m with 1 m blocks. 0: "
+                "full detail everywhere. (The ray traced voxels of Brick Boxes / Compute Rays follow LOD Distance above instead: never coarser "
+                "than the bricks drawn.) Not saved.");
             vx.Check("Show LOD", [r]() { return r->GetVoxelShowLod(); }, [r](bool v) { r->SetVoxelShowLod(v); },
                 "Tints the coarse levels: green = 2 x 2 x 2-voxel cells, red = 4 x 4 x 4-voxel cells (Brick Boxes).");
             vx.Check("Voxels in Ray Tracing", [r]() { return r->GetVoxelRayTracing(); }, [r](bool v) { r->SetVoxelRayTracing(v); },
