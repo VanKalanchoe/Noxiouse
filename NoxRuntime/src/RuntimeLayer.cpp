@@ -606,6 +606,8 @@ namespace Nox
     {
         std::unordered_set<AssetHandle> referencedAssets;
         m_Scene->CollectAssetReferences(referencedAssets);
+        if (m_Renderer)
+            m_Renderer->CollectAssetReferences(referencedAssets); // a voxel world's block textures (also while loading)
         Project::GetActive()->GetEditorAssetManager()->UnloadUnusedAssets(referencedAssets);
     }
 

@@ -2212,6 +2212,7 @@ namespace Nox
 
         size_t unloadedCount = 0;
         std::vector<uint32_t> unloadedTextureSlots;
+        std::string unloadedNames; // (the first few, for the log)
         for (auto it = m_LoadedAssets.begin(); it != m_LoadedAssets.end();)
         {
             const Ref<Asset>& asset = it->second;
@@ -2232,6 +2233,12 @@ namespace Nox
                     if (Renderer* renderer = Application::Get().GetRenderer()) renderer->UnregisterVirtualTexture(texture->GetDescriptorIndexSlot());
                 }
             }
+            if (unloadedCount < 6)
+            {
+                const auto metadata = m_AssetRegistry.find(it->first);
+                unloadedNames += (unloadedNames.empty() ? "" : ", ") +
+                                 (metadata != m_AssetRegistry.end() ? metadata->second.FilePath.generic_string() : std::to_string(static_cast<uint64_t>(it->first)));
+            }
             m_Streamer.Unregister(it->first);
             Renderer::DeferAssetRelease(asset);
             it = m_LoadedAssets.erase(it);
@@ -2243,7 +2250,7 @@ namespace Nox
         Renderer::InvalidateTextureDescriptorSlots(unloadedTextureSlots);
 
         if (unloadedCount > 0)
-            NOX_CORE_INFO("EditorAssetManager: unloaded {} unused asset(s)", unloadedCount);
+            NOX_CORE_INFO("EditorAssetManager: unloaded {} unused asset(s): {}{}", unloadedCount, unloadedNames, unloadedCount > 6 ? ", ..." : "");
 
         return unloadedCount;
     }

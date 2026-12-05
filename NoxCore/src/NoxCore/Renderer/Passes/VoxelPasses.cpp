@@ -452,7 +452,7 @@ namespace Nox
             m_voxels.Generation = submission.World->Generation();
             m_voxels.EditRevision = submission.World->EditRevision();
             m_voxels.WriteSequence = submission.World->WriteSequence(); // (everything is uploaded from the packed data itself)
-            m_voxels.MaterialData = resolveVoxelBlockTextures(*submission.World, m_voxels.TexturesPending, m_voxels.BlockTextures);
+            m_voxels.MaterialData = resolveVoxelBlockTextures(*submission.World, m_voxels.TexturesPending, m_voxels.BlockTextures, m_voxels.WantedTextures);
             const std::vector<Gpu::Material>& materials = m_voxels.MaterialData;
             m_voxels.Pool = make(sizeof(uint32_t) * uint64_t(std::max<size_t>(packed.PoolCapacity, packed.Pool.size())), "Voxel Brick Pool");
             m_voxels.Palettes = make(sizeof(uint32_t) * uint64_t(std::max<size_t>(packed.PaletteCapacity, packed.Palettes.size())), "Voxel Palettes");
@@ -499,7 +499,7 @@ namespace Nox
             if (m_voxels.TexturesPending)
             {
                 std::vector<Ref<Asset>> held;
-                std::vector<Gpu::Material> materials = resolveVoxelBlockTextures(*submission.World, m_voxels.TexturesPending, held);
+                std::vector<Gpu::Material> materials = resolveVoxelBlockTextures(*submission.World, m_voxels.TexturesPending, held, m_voxels.WantedTextures);
                 if (materials.size() == m_voxels.MaterialData.size() &&
                     std::memcmp(materials.data(), m_voxels.MaterialData.data(), sizeof(Gpu::Material) * materials.size()) != 0)
                 {
