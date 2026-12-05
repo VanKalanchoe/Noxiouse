@@ -19,6 +19,9 @@ namespace Nox
         // main thread at the start of a later frame (Application's loop) with the path, empty when cancelled. The blocking ones above
         // spin the main loop until the dialog closes.
         static void OpenFileAsync(const char* filter, std::function<void(std::string)> done);
+        // Several files at once (Ctrl / Shift in the dialog); `defaultLocation`: the folder it opens in (empty: the program's folder).
+        // `done` gets every path picked, none when cancelled.
+        static void OpenFilesAsync(const char* filter, const std::string& defaultLocation, std::function<void(std::vector<std::string>)> done);
         static void SaveFileAsync(const char* filter, std::function<void(std::string)> done);
         static void OpenFolderAsync(const char* defaultLocation, std::function<void(std::string)> done);
         // Main thread, once a frame (Application::Run): the answers that came in are given to their callers.

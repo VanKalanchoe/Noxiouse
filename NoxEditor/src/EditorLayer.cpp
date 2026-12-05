@@ -2360,6 +2360,12 @@ namespace Nox
                     m_Renderer->SetVoxelUploadBudget(value);
                 continue;
             }
+            // Content Browser > Import's file dialog: the folder it opens in.
+            if (line.rfind("LastImportFolder=", 0) == 0)
+            {
+                m_ContentBrowserPanel.SetLastImportFolder(line.substr(std::strlen("LastImportFolder=")));
+                continue;
+            }
             int index = 0, open = 0, view = 0, grid = 1, resolution = 0, realtime = 1, cameraPos = 0;
             unsigned flags = Renderer::ExtraViewOutline;
             const int read = sscanf(line.c_str(), "Viewport%d=%d,%d,%u,%d,%d,%d,%d",
@@ -2411,6 +2417,8 @@ namespace Nox
                 << "VoxelMeshLodDistance=" << m_Renderer->GetVoxelMeshLodDistance() << "\n"
                 << "VoxelRayTracing=" << (m_Renderer->GetVoxelRayTracing() ? 1 : 0) << "\n"
                 << "VoxelUploadBudget=" << m_Renderer->GetVoxelUploadBudget() << "\n";
+        if (!m_ContentBrowserPanel.GetLastImportFolder().empty())
+            out << "LastImportFolder=" << m_ContentBrowserPanel.GetLastImportFolder() << "\n";
     }
 
     void EditorLayer::OpenViewport(int index)

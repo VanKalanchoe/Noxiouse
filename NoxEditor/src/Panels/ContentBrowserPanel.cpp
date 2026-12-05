@@ -2283,11 +2283,49 @@ namespace Nox
     {
         // SDL's dialog takes extensions without "*." (it refuses a filter that has them).
         static constexpr char filter[] = "Models, textures, sounds, fonts, scenes\0gltf;glb;vox;png;jpg;jpeg;tga;hdr;wav;ogg;flac;mp3;ttf;otf;nox\0";
-        Utility::OpenFileAsync(filter, [this](std::string file) // (the editor keeps running while the dialog is open)
+        // Several files at once; it opens where the last import came from (the editor keeps running while the dialog is open).
+        std::error_code error;
+        const std::string start = !m_LastImportFolder.empty() && std::filesystem::is_directory(m_LastImportFolder, error) ? m_LastImportFolder : std::string();
+        Utility::OpenFilesAsync(filter, start, [this](std::vector<std::string> files)
         {
-            if (!file.empty())
-                ImportFile(file);
+            if (files.empty())
+                return;
+            m_LastImportFolder = std::filesystem::path(files.front()).parent_path().string();
+            // Pictures, sounds, fonts, scenes now; models one dialog after another.
+            for (const std::string& file : files)
+            {
+                const std::string extension = ToLower(std::filesystem::path(file).extension().string());
+                if (extension == ".gltf" || extension == ".glb" || extension == ".vox")
+                    m_PendingModelImports.push_back(file);
+                else
+                    ImportFile(file);
+            }
+            OpenNextModelImport();
         });
+    }
+
+    void ContentBrowserPanel::OpenNextModelImport()
+    {
+        if (m_PendingModelImports.empty())
+            return;
+        const std::filesystem::path next = m_PendingModelImports.front();
+        m_PendingModelImports.pop_front();
+        ImportFile(next);
+    }
+
+    void ContentBrowserPanel::ContinueModelImports()
+    {
+        if (m_PendingModelImports.empty())
+            return;
+        // After the closing dialog's callback (it clears the overlay first; a dialog opened inside it would be the one cleared next).
+        NoxUI::UIContext* context = NoxUI::UIContext::GetCurrent();
+        if (!context)
+            if (UILayer* uiLayer = Application::Get().GetUILayer())
+                context = &uiLayer->GetContext();
+        if (context)
+            context->Defer([this]() { OpenNextModelImport(); });
+        else
+            OpenNextModelImport();
     }
 
     void ContentBrowserPanel::ShowInExplorer(const std::filesystem::path& absolutePath)
@@ -2565,6 +2603,13 @@ namespace Nox
         std::vector<NoxUI::UIModal::Button> buttons;
         buttons.push_back({ "Cook & Import", [this, state, relativeSource, externalSource]()
         {
+            // The next model picked with this one, once this dialog is done (however it ends) -- not when a .vox dialog follows.
+            struct NextImport
+            {
+                ContentBrowserPanel* Panel;
+                bool Go = true;
+                ~NextImport() { if (Go) Panel->ContinueModelImports(); }
+            } nextImport{ this };
             EditorAssetManager* assets = Assets();
             if (!assets)
                 return;
@@ -2618,6 +2663,7 @@ namespace Nox
                        std::format("{} -- {} x {} x {} voxels, {} colours", voxRelative.filename().string(), result.Size.x, result.Size.y,
                                    result.Size.z, result.Colors));
                 Refresh();
+                nextImport.Go = false; // (the .vox dialog's own close continues the queue)
                 const float centimeters = state->VoxelCentimeters;
                 if (NoxUI::UIContext* context = NoxUI::UIContext::GetCurrent())
                     context->Defer([this, voxRelative, centimeters]() { OpenModelImportDialog(voxRelative, {}, centimeters); });
@@ -2639,7 +2685,7 @@ namespace Nox
             m_ImportsWereRunning = true;
             Refresh();
         }, true });
-        buttons.push_back({ "Cancel", {}, false });
+        buttons.push_back({ "Cancel", [this]() { ContinueModelImports(); }, false });
         NoxUI::UIModal::ShowCustom(*ctx, vox ? "Import Voxel Model" : "Import Model", content, std::move(buttons), 520.0f);
     }
 
