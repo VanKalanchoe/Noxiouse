@@ -166,6 +166,21 @@ namespace Nox
         // Lifetime. The edit options for this scene's world (the component's Falling Pieces while the game runs).
         void SpawnVoxelPieces(const std::vector<Voxel::LoosePiece>& pieces);
         Voxel::VoxelEditOptions VoxelEditOptionsNow() const;
+        // VX8 part 2: a brush on the fallen pieces too -- each piece it reaches loses the voxels it holds (their mesh and collider made
+        // again, the body keeping its motion); a piece cut in two becomes two; one dug away goes. What it removed is added to `removed`
+        // (sorted by material); returns the voxels removed. Only while the game runs.
+        uint64_t DigVoxelPieces(const Voxel::VoxelBrush& brush, std::vector<std::pair<uint16_t, uint32_t>>& removed);
+        // The nearest fallen piece a ray hits (world units): where, its face's normal, the hit voxel's centre and material, the piece entity.
+        struct VoxelPieceHit
+        {
+            glm::dvec3 Point{ 0.0 };
+            glm::vec3 Normal{ 0.0f };
+            double Distance = 0.0;
+            glm::dvec3 VoxelCenter{ 0.0 };
+            uint16_t Material = 0;
+            UUID Piece = 0;
+        };
+        bool RaycastVoxelPieces(const glm::dvec3& origin, const glm::vec3& direction, double maxDistance, VoxelPieceHit& hit);
         // Multiplayer's voxel sync (VX5 part 3, Voxel/VoxelNetSync): the ready world this scene edits (its own copy, made on the first
         // call; null while none is built), and what follows a change made to it directly -- the collision of the chunks it touched
         // (`lo` / `hi`: the voxel box) and their physics bodies.
@@ -571,6 +586,12 @@ namespace Nox
         std::vector<UUID> m_PendingDestroy;
         std::vector<UUID> m_PendingScriptStart;
         std::unordered_set<UUID> m_PendingPhysics3D;
+        // Voxel pieces whose body is made again (dug: a new shape): their motion, given back once the body exists.
+        std::unordered_map<UUID, std::pair<glm::vec3, glm::vec3>> m_PieceMotion;
+        // A piece from its grid: its mesh and boxes made (again); false when it has no voxels left.
+        bool RebuildVoxelPiece(Entity entity);
+        Entity SpawnVoxelPiece(std::shared_ptr<Voxel::VoxelWorld> grid, const glm::dvec3& center, const TransformComponent& transform);
+        glm::dmat4 VoxelPieceToWorldVoxels(Entity entity) const;
         std::vector<entt::entity> m_PendingActiveChanges;
         bool m_IsPaused = false;
         int m_StepFrames = 0;

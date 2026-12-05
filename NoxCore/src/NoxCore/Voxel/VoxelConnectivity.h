@@ -6,11 +6,13 @@
 // finds the same pieces, so multiplayer stays in step. The scene world takes the pieces out (VoxelSceneWorld::Apply) and the scene drops
 // them as physics bodies.
 
+#include "VoxelBrush.h"
 #include "VoxelWorld.h"
 
 #include <glm/glm.hpp>
 
 #include <cstdint>
+#include <memory>
 #include <vector>
 
 namespace Nox::Voxel
@@ -38,4 +40,39 @@ namespace Nox::Voxel
         glm::ivec3 Min{ 0 }, Max{ 0 }; // inclusive world voxels
     };
     std::vector<VoxelBox> MergeIntoBoxes(const std::vector<glm::ivec3>& voxels);
+
+    // ---- A fallen piece's own voxels (VX8 part 2): a small world in the piece's local voxel coordinates (from 0), which moves with its
+    // body. The scene maps it to the world with the body's transform: local voxel point p (voxel units) -> world voxel point M p.
+
+    // A piece world holding `voxels` (local, >= 0) with their materials.
+    std::shared_ptr<VoxelWorld> MakePieceWorld(const std::vector<glm::ivec3>& voxels, const std::vector<MaterialId>& materials,
+                                               const VoxelWorldSettings& settings);
+    // Every solid voxel of a piece world (local) and its material, in a fixed order.
+    void PieceVoxels(const VoxelWorld& piece, std::vector<glm::ivec3>& voxels, std::vector<MaterialId>* materials = nullptr);
+
+    struct PieceDigResult
+    {
+        uint64_t Removed = 0;
+        std::vector<std::pair<MaterialId, uint32_t>> RemovedByMaterial;           // sorted by material
+        std::vector<std::pair<glm::ivec3, MaterialId>> Samples;                   // world voxels (the centres' floors), at most 96
+    };
+    // A world brush on a piece: every solid local voxel whose centre, mapped by `localToWorld` (local voxel units -> world voxel units),
+    // the brush holds (VoxelBrush::ContainsPoint) becomes air.
+    PieceDigResult DigPiece(VoxelWorld& piece, const VoxelBrush& brush, const glm::dmat4& localToWorld);
+    // The piece's solid voxels in groups that touch by a face, the largest first (ties: the first voxel in order).
+    std::vector<std::vector<glm::ivec3>> ConnectedGroups(const VoxelWorld& piece);
+
+    // A ray on a piece: origin, direction and distances in world voxel units; `localToWorld` as DigPiece's, a rotation and a move only
+    // (a piece is not scaled). The hit: the distance along the ray, the face's normal and the voxel's centre in the world, the local voxel.
+    struct PieceRayHit
+    {
+        bool Found = false;
+        double Distance = 0.0;
+        glm::dvec3 Normal{ 0.0 };
+        glm::dvec3 VoxelCenter{ 0.0 };
+        glm::ivec3 Voxel{ 0 };
+        MaterialId Material = 0;
+    };
+    PieceRayHit RaycastPiece(const VoxelWorld& piece, const glm::dmat4& localToWorld, const glm::dvec3& origin, const glm::dvec3& direction,
+                             double maxDistance);
 }

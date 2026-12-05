@@ -67,8 +67,10 @@ namespace Nox
             float Distance;
             int32_t VoxelX, VoxelY, VoxelZ;
             uint32_t Material;
+            ManagedVector3d VoxelCenter; // the hit voxel's centre, world units (a fallen piece's: turned with it)
+            uint64_t Piece;              // the fallen piece's entity id; 0: the world
         };
-        static_assert(sizeof(ManagedVoxelHit) == 56, "Nox.VoxelHit: C# sequential layout");
+        static_assert(sizeof(ManagedVoxelHit) == 88, "Nox.VoxelHit: C# sequential layout");
         Scene* s_Scene = nullptr;
         std::thread::id s_MainThread;
         using ManagedUICallbackFn = void(*)(uint64_t callbackId, const uint8_t* utf8Param, int32_t paramLen);
@@ -573,7 +575,7 @@ namespace Nox
                 if (!refused.empty())
                     NOX_CORE_WARN("[C#] VoxelWorld.Apply: {}", refused);
                 s_LastVoxelRemoved = result.Brush.Removed;
-                return result.Brush.ChangedVoxels;
+                return result.Brush.ChangedVoxels + result.PieceVoxelsRemoved;
             }
             const Scene::VoxelEditSummary summary = s_Scene->ApplyVoxelBrush(brush);
             s_LastVoxelRemoved = summary.Removed;
@@ -607,6 +609,24 @@ namespace Nox
             const glm::vec3 inCell(start - cell);
             const glm::vec3 unit = glm::normalize(direction);
             const Voxel::Gpu::Hit hit = Voxel::Gpu::TraceReference(*world->World(), originVoxel, inCell, unit, static_cast<float>(maxDistance / size));
+            // The fallen pieces (VX8 part 2) too: a piece nearer than the world's voxel is what the ray hits.
+            Scene::VoxelPieceHit pieceHit;
+            const double worldDistance = hit.Found ? static_cast<double>(hit.T) * size : static_cast<double>(maxDistance);
+            if (s_Scene && s_Scene->RaycastVoxelPieces(glm::dvec3(originX, originY, originZ), direction, worldDistance, pieceHit) &&
+                (!hit.Found || pieceHit.Distance < worldDistance))
+            {
+                outHit->Point = { pieceHit.Point.x, pieceHit.Point.y, pieceHit.Point.z };
+                outHit->Normal = { pieceHit.Normal.x, pieceHit.Normal.y, pieceHit.Normal.z };
+                outHit->Distance = static_cast<float>(pieceHit.Distance);
+                const glm::ivec3 voxel(glm::floor(pieceHit.VoxelCenter / size)); // (the world voxel its centre lies in)
+                outHit->VoxelX = voxel.x;
+                outHit->VoxelY = voxel.y;
+                outHit->VoxelZ = voxel.z;
+                outHit->Material = pieceHit.Material;
+                outHit->VoxelCenter = { pieceHit.VoxelCenter.x, pieceHit.VoxelCenter.y, pieceHit.VoxelCenter.z };
+                outHit->Piece = static_cast<uint64_t>(pieceHit.Piece);
+                return true;
+            }
             if (!hit.Found)
                 return false;
             const glm::dvec3 point = (cell + glm::dvec3(inCell) + glm::dvec3(unit) * static_cast<double>(hit.T)) * size;
@@ -619,6 +639,9 @@ namespace Nox
             outHit->VoxelY = hit.Voxel.y;
             outHit->VoxelZ = hit.Voxel.z;
             outHit->Material = world->World()->GetVoxel(hit.Voxel);
+            const glm::dvec3 center = (glm::dvec3(hit.Voxel) + glm::dvec3(0.5)) * size;
+            outHit->VoxelCenter = { center.x, center.y, center.z };
+            outHit->Piece = 0;
             return true;
         }
 

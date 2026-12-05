@@ -548,6 +548,14 @@ trip and stamp (49 checks); run here on Khronos' Duck, BoxTextured, Avocado (che
 attached past Max Piece Voxels, 64 voxels of reach, unloaded chunks) leave the world in the same edit (every machine alike) and fall
 as rigid bodies (a compound of boxes: the exact shape; the chunk meshes' look). Not yet: per-object voxel grids that stay diggable,
 pieces turning back into voxels. Offline: 50 checks. Bodies not run here. All four of the user's list built: test them one by one.
+All four tested by the user (2026-12-05).
+
+**VX8 part 2 built (2026-12-05): diggable pieces** -- a fallen piece keeps its voxels in a grid of its own (VoxelPieceComponent::Grid);
+digs reach it however it lies (voxel centres mapped through its transform, tested with the brush's fixed point), its mesh and box
+compound are made again and its body keeps its velocity; dug through it splits (each group a piece), dug away it goes. Multiplayer:
+each machine digs its own copies with the same brush (IVoxelNetHost::DigVoxelPieces from ApplyHere). C# VoxelWorld.Raycast hits pieces
+(VoxelHit.VoxelCenter / Piece; script API 26). Offline: 52 checks (the turned bar dug exactly, split 40 / 31, rays; pieces dug alike on
+server + 3 clients). Meshes and Jolt bodies of dug pieces not run here. Open: pieces turning back into voxels, block textures on pieces.
 
 The voxel draw (box list + DDA, depth only) in every pass that draws geometry itself: sun shadow cascades (cascade caching invalidated
 by edits inside a cascade's bounds), the local-light shadow atlas, the irradiance volume and reflection probe captures, extra views
@@ -566,7 +574,7 @@ and post effects need nothing.
 | **VX5** | Brushes (§2): integer-space edits, dirty bricks, uploads, collision rebuilds, debris VFX, C# API (`VoxelWorld.Apply(brush)`, queries: raycast to a voxel, material at a point), edit logs with compaction saved per cell, generator version in the world, brush ops over the network validated by the server with brick-hash checks; the secret layer and its reveals (§3b) | Digging and building in Play, saved and loaded, in multiplayer; an X-ray client sees only revealed ores |
 | **VX6** | Streaming + LOD: chunks by distance through world partition, brick mips (2x2x2: the most common non-air index), LOD per distance, upload budget, an endless generated world | Flying across an endless world at the frame-rate target |
 | **VX7** | RT preset: NoxRHI AABB BLAS (Vulkan, D3D12), a BLAS per chunk (refit on edits), procedural-candidate handling in the shared ray-query code (one brick-hit function), the path tracer; secondary rays on coarser mips -- **built 2026-12-05 differently:** the chunk meshes (with their LOD) as ray traced only instances (see §5 Built VX7) | RT shadows, AO, reflections, GI, DDGI, ReSTIR and the path tracer see voxels; RT preset frame time measured |
-| VX8 | Per-object voxel grids (dynamic, 2.5-5 cm), connectivity -> falling pieces, a custom Jolt voxel shape if destruction needs it -- **part 1 built 2026-12-05:** connectivity and falling pieces as rigid bodies (compound of boxes); diggable per-object grids open | A cut pillar falls; then diggable pieces |
+| VX8 | Per-object voxel grids (dynamic, 2.5-5 cm), connectivity -> falling pieces, a custom Jolt voxel shape if destruction needs it -- **part 1 built 2026-12-05:** connectivity and falling pieces as rigid bodies (compound of boxes), tested; **part 2 built 2026-12-05:** per-piece voxel grids, dug (split, removed) and hit by rays, in multiplayer too | A cut pillar falls (tested); a fallen piece is dug through and splits |
 | VX9 | glTF -> voxels at import (OpenVDB mesh-to-volume for the inside, colours from the glTF textures matched to the palette) -- **built 2026-12-05** with a winding-number vote instead of OpenVDB (§5 status) | A glTF model stamped into a Voxel World, solid inside |
 
 Not planned now: water and other fluids, falling sand / gravity voxels (later, if the game wants them).

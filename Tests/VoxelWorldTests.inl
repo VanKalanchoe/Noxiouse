@@ -19,6 +19,7 @@
 #include "NoxCore/Voxel/MeshVoxelizer.h"
 #include "NoxCore/Voxel/VoxWriter.h"
 #include "NoxCore/Voxel/VoxelConnectivity.h"
+#include <glm/gtc/matrix_transform.hpp>
 
 #include <chrono>
 #include <deque>
@@ -1425,6 +1426,92 @@ static void TestVoxelFallingPieces()
           sceneExpected, pieceVoxelsLeft, rays, rayWrong, sameOnB);
 }
 
+// VX8 part 2, diggable pieces (Voxel/VoxelConnectivity: MakePieceWorld, DigPiece, ConnectedGroups, RaycastPiece; VoxelBrush::ContainsPoint):
+// a 10 x 3 x 3 bar in its own grid, turned and moved, dug through its middle by a world brush -- exactly the voxels whose turned centres
+// lie in the sphere, the bar in two groups; a build or a brush far away takes nothing; a ray finds the voxel aimed at through the turn.
+static void TestVoxelDiggablePieces()
+{
+    using namespace VoxelWorldTest;
+    SECTION("VX8 part 2: diggable pieces");
+
+    // 1. ContainsPoint at a voxel's centre is Contains (every shape, with noise).
+    uint64_t pointChecks = 0, pointWrong = 0;
+    const VoxelBrush shapes[3] = { VoxelBrush::Sphere(glm::dvec3(3.3, -2.1, 5.7), 4.2, BrushOperation::Subtract, Air, 1.5, 7),
+                                   VoxelBrush::Box(glm::dvec3(-1.5, 2.25, 0.5), glm::dvec3(3.0, 2.0, 4.5), BrushOperation::Subtract, Air, 1.0, 3),
+                                   VoxelBrush::Cylinder(glm::dvec3(0.0, 0.0, 0.0), 3.5, 2.5, BrushOperation::Subtract) };
+    for (const VoxelBrush& brush : shapes)
+        for (int z = -12; z <= 12; ++z)
+            for (int y = -12; y <= 12; ++y)
+                for (int x = -12; x <= 12; ++x)
+                {
+                    const glm::ivec3 v(x, y, z);
+                    ++pointChecks;
+                    pointWrong += brush.Contains(v) != brush.ContainsPoint(v * VoxelBrush::FixedOne + glm::ivec3(VoxelBrush::FixedOne / 2));
+                }
+
+    // 2. The bar: local voxels (0..9, 0..2, 0..2), Stone (3); its grid's voxels read back.
+    std::vector<glm::ivec3> bar;
+    for (int z = 0; z < 3; ++z)
+        for (int y = 0; y < 3; ++y)
+            for (int x = 0; x < 10; ++x)
+                bar.emplace_back(x, y, z);
+    const std::vector<MaterialId> materials(bar.size(), MaterialId(3));
+    std::shared_ptr<VoxelWorld> piece = MakePieceWorld(bar, materials, VoxelWorldSettings{});
+    std::vector<glm::ivec3> readBack;
+    PieceVoxels(*piece, readBack);
+    const bool madeExact = readBack.size() == bar.size();
+
+    // 3. Turned 37 degrees about Y and 20 about X, moved; a world sphere (radius 1.6) at local voxel (5, 1, 1)'s centre: x 5's nine, the
+    //    centre and four edges of x 4 and of x 6 (distances 1 and 1.41 -- the corners' 1.73 are outside) = 19; the bar falls in two.
+    const glm::dvec3 center(5.0, 1.5, 1.5);
+    const glm::dmat4 localToWorld = glm::translate(glm::dmat4(1.0), glm::dvec3(100.3, 50.7, -20.2)) *
+                                    glm::rotate(glm::dmat4(1.0), glm::radians(37.0), glm::dvec3(0, 1, 0)) *
+                                    glm::rotate(glm::dmat4(1.0), glm::radians(20.0), glm::dvec3(1, 0, 0)) * glm::translate(glm::dmat4(1.0), -center);
+    const glm::dvec3 aimWorld(localToWorld * glm::dvec4(5.5, 1.5, 1.5, 1.0));
+    std::shared_ptr<VoxelWorld> copy = MakePieceWorld(bar, materials, VoxelWorldSettings{});
+    const VoxelBrush build = VoxelBrush::Sphere(aimWorld, 1.6, BrushOperation::Add, MaterialId(2));
+    const uint64_t builtRemoved = DigPiece(*piece, build, localToWorld).Removed;
+    const uint64_t farRemoved = DigPiece(*piece, VoxelBrush::Sphere(aimWorld + glm::dvec3(30.0, 0.0, 0.0), 1.6, BrushOperation::Subtract), localToWorld).Removed;
+    const VoxelBrush dig = VoxelBrush::Sphere(aimWorld, 1.6, BrushOperation::Subtract);
+    const PieceDigResult dug = DigPiece(*piece, dig, localToWorld);
+    const PieceDigResult dugCopy = DigPiece(*copy, dig, localToWorld);
+    uint64_t geometryWrong = 0;
+    for (const glm::ivec3& v : bar)
+    {
+        const double distance = glm::length(glm::dvec3(v) + glm::dvec3(0.5) - glm::dvec3(5.5, 1.5, 1.5));
+        geometryWrong += (piece->GetVoxel(v) == Air) != (distance < 1.6);
+    }
+    const bool countedRight = dug.Removed == 19 && dug.RemovedByMaterial.size() == 1 && dug.RemovedByMaterial[0] == std::pair<MaterialId, uint32_t>(3, 19) &&
+                              !dug.Samples.empty();
+    std::vector<glm::ivec3> left, leftCopy;
+    PieceVoxels(*piece, left);
+    PieceVoxels(*copy, leftCopy);
+    const std::vector<std::vector<glm::ivec3>> groups = ConnectedGroups(*piece);
+    const bool split = groups.size() == 2 && groups[0].size() == 40 && groups[1].size() == 31;
+
+    // 4. A ray straight down the local -Y onto local voxel (2, 2, 1) from 8.5 voxels above its top face.
+    const glm::dvec3 rayOrigin(localToWorld * glm::dvec4(2.5, 11.5, 1.5, 1.0));
+    const glm::dvec3 rayDirection(localToWorld * glm::dvec4(0.0, -1.0, 0.0, 0.0));
+    const PieceRayHit ray = RaycastPiece(*piece, localToWorld, rayOrigin, rayDirection, 40.0);
+    const glm::dvec3 wantNormal(localToWorld * glm::dvec4(0.0, 1.0, 0.0, 0.0));
+    const glm::dvec3 wantCenter(localToWorld * glm::dvec4(2.5, 2.5, 1.5, 1.0));
+    const bool rayRight = ray.Found && ray.Voxel == glm::ivec3(2, 2, 1) && std::abs(ray.Distance - 8.5) < 1e-3 && glm::length(ray.Normal - wantNormal) < 1e-4 &&
+                          glm::length(ray.VoxelCenter - wantCenter) < 1e-6 && ray.Material == 3;
+    const bool missRight = !RaycastPiece(*piece, localToWorld, rayOrigin, -rayDirection, 40.0).Found &&
+                           !RaycastPiece(*piece, localToWorld, rayOrigin, rayDirection, 5.0).Found; // (away, and not far enough)
+    // ... and through the hole (local x 5 is gone): no hit.
+    const bool holeRight = !RaycastPiece(*piece, localToWorld, glm::dvec3(localToWorld * glm::dvec4(5.5, 11.5, 1.5, 1.0)), rayDirection, 40.0).Found;
+
+    CHECK(pointWrong == 0 && madeExact && builtRemoved == 0 && farRemoved == 0 && countedRight && geometryWrong == 0 && left == leftCopy && split &&
+              rayRight && missRight && holeRight,
+          "ContainsPoint = Contains at {} voxel centres ({} wrong); a 90-voxel bar turned 37/20 degrees: a build takes {}, a brush 30 voxels away {}, "
+          "the dig {} (19 expected; {} by geometry wrong); the same on a copy {}; {} group(s) of {} / {} (40 / 31 expected); the ray hits ({}, {}, {}) "
+          "at {:.4f} (8.5 expected) {}, misses away / short {}, through the hole {}",
+          pointChecks, pointWrong, builtRemoved, farRemoved, dug.Removed, geometryWrong, left == leftCopy ? "alike" : "DIFFERENT", groups.size(),
+          groups.empty() ? 0 : groups[0].size(), groups.size() > 1 ? groups[1].size() : 0, ray.Voxel.x, ray.Voxel.y, ray.Voxel.z, ray.Distance,
+          rayRight ? "right" : "WRONG", missRight ? "right" : "WRONG", holeRight ? "misses" : "HITS");
+}
+
 // Sky light per brick (VX3, Gpu::ComputeSkyLight): a hand-made world of two stacked chunks -- the lower one solid rock (uniform bricks)
 // with a cave of empty bricks inside, the upper one all air -- then a shaft from the cave to the sky, then a partial brick on the shaft.
 static void TestVoxelSkyLight()
@@ -2064,6 +2151,27 @@ namespace VoxelNetTest
             return World.get();
         }
         void VoxelWorldEdited(const VoxelSceneWorld::EditResult&, const glm::ivec3&, const glm::ivec3&) override { ++Edited; }
+        // This machine's fallen piece (VX8 part 2), its voxels where they lie (world voxels), dug by every brush the sync applies here.
+        std::set<std::tuple<int, int, int>> Piece;
+        uint64_t DigVoxelPieces(const VoxelBrush& brush, std::vector<std::pair<MaterialId, uint32_t>>& removed) override
+        {
+            if (brush.Operation != BrushOperation::Subtract)
+                return 0;
+            uint32_t count = 0;
+            for (auto it = Piece.begin(); it != Piece.end();)
+            {
+                if (brush.Contains({ std::get<0>(*it), std::get<1>(*it), std::get<2>(*it) }))
+                {
+                    it = Piece.erase(it);
+                    ++count;
+                }
+                else
+                    ++it;
+            }
+            if (count > 0)
+                removed.emplace_back(MaterialId(3), count);
+            return count;
+        }
         void ClientPositions(uint32_t client, std::vector<glm::dvec3>& out) override { out = Positions[client]; }
         double UnitsPerMeter() const override { return 100.0; }
         void Report(Level, const std::string&) override {}
@@ -2335,6 +2443,41 @@ static void TestVoxelNetEdits()
           Latency, afterServerEdits, concurrentMs, differ1, differ2, pendingLeft, reachRejected, tooBig, burstRejected, differAfterRejects,
           corrupted, mismatches2, differAfterRepair, waited, joined3, received3, mismatches3, differ3, refusedMalformed, packedWrong, stats.Sequence,
           stats.ChunksSent, stats.BytesSent / 1024);
+
+    // 7. Fallen pieces (VX8 part 2): every machine has its own copy of a 5 x 5 x 5 piece in the air above client 1; a dig of client 1
+    //    that reaches only the piece (the world there is air) and then one of the server's: every machine's piece loses the same voxels.
+    const int pieceY = surfaceAt(*base->World(), 20, 20) + 24;
+    std::set<std::tuple<int, int, int>> pieceVoxels;
+    for (int z = 18; z < 23; ++z)
+        for (int y = pieceY; y < pieceY + 5; ++y)
+            for (int x = 18; x < 23; ++x)
+                pieceVoxels.insert({ x, y, z });
+    serverHost.Piece = pieceVoxels;
+    for (auto& [id, host] : clientHosts)
+        host.Piece = pieceVoxels;
+    const uint64_t worldVoxelsBefore = serverHost.Edited;
+    std::string pieceRefused;
+    const VoxelSceneWorld::EditResult clientPiece =
+        clients[1]->Apply(VoxelBrush::Sphere(glm::dvec3(18.5, pieceY + 2.5, 20.5), 1.6, BrushOperation::Subtract), "", &pieceRefused);
+    settle();
+    const size_t afterClientDig = serverHost.Piece.size();
+    const VoxelSceneWorld::EditResult serverPiece = server.Apply(VoxelBrush::Sphere(glm::dvec3(22.5, pieceY + 2.5, 20.5), 1.6, BrushOperation::Subtract), "");
+    settle();
+    bool piecesAlike = true;
+    for (auto& [id, host] : clientHosts)
+        piecesAlike = piecesAlike && host.Piece == serverHost.Piece;
+    const uint64_t pieceRemoved = pieceVoxels.size() - serverHost.Piece.size();
+    size_t differAfterPieces = 0;
+    for (auto& [id, host] : clientHosts)
+        differAfterPieces += differences(id);
+    CHECK(pieceRefused.empty() && clientPiece.PieceVoxelsRemoved > 0 && clientPiece.Brush.ChangedVoxels == 0 && afterClientDig == pieceVoxels.size() - clientPiece.PieceVoxelsRemoved &&
+              serverPiece.PieceVoxelsRemoved > 0 && pieceRemoved == clientPiece.PieceVoxelsRemoved + serverPiece.PieceVoxelsRemoved && piecesAlike &&
+              serverHost.Edited == worldVoxelsBefore && differAfterPieces == 0 && !clientPiece.Brush.Removed.empty(),
+          "fallen pieces in multiplayer: client 1's dig took {} voxels of its piece{} (the world: {} changed), the server's own {}; every "
+          "machine's piece the same {} ({} of 125 voxels left); the worlds untouched ({} edits on the server's world, {} chunks differ)",
+          clientPiece.PieceVoxelsRemoved, pieceRefused.empty() ? "" : " -- refused: " + pieceRefused, clientPiece.Brush.ChangedVoxels,
+          serverPiece.PieceVoxelsRemoved, piecesAlike ? "alike" : "DIFFERENT", serverHost.Piece.size(), serverHost.Edited - worldVoxelsBefore,
+          differAfterPieces);
 }
 
 // Chunk meshes after edits (VX5 part 4): only the parts VoxelMeshState::Update names are meshed again, and every part's mesh then equals

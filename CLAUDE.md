@@ -86,7 +86,7 @@ with them; reference them by handle or path, and say that the files live only on
   graph buffers are named automatically). `NOXRHI_VK_DIAGNOSTICS=1` (any build), `NOXRHI_VK_GPU_VALIDATION=1` (out-of-range buffer
   reads as validation errors), `NOXRHI_VK_DEBUG_PRINTF=1` (shader printf). "Fine on DX12, device lost on Vulkan" usually means an
   out-of-range buffer-address read: D3D12 bounds-checks it, Vulkan faults.
-- Script API version is 25 (VoxelWorld.EditFilter / EditApplied, 2026-12-05): raise `kScriptApiVersion` (DotNetBackend.h) and `ScriptApi.Version` together.
+- Script API version is 26 (VoxelHit.VoxelCenter / Piece: diggable falling pieces, 2026-12-05): raise `kScriptApiVersion` (DotNetBackend.h) and `ScriptApi.Version` together.
 - `MeshletDrawCursor::boundPipeline` caches the bound pipeline: any draw in between that binds its own (drawVoxelPointBricks, a
   skybox) must reset it to nullptr, or the next drawMeshletBucket runs the meshes with the wrong shaders (the Vulkan crash of
   2026-12-03 in the irradiance probe capture).

@@ -35,7 +35,7 @@
 #include "NoxCore/Renderer/DataTypes.h"
 #include "NoxCore/Voxel/VoxelTypes.h"
 
-namespace Nox::Voxel { struct VoxelEdits; }
+namespace Nox::Voxel { struct VoxelEdits; class VoxelWorld; }
 
 namespace Nox
 {
@@ -1090,6 +1090,10 @@ namespace Nox
         float Age = 0.0f;      // seconds
         float Lifetime = 30.0f; // 0: until Play stops
         uint32_t Voxels = 0;
+        // Its voxels (VX8 part 2: brushes dig it, rays hit it), in local voxel coordinates from 0; Center: the local point the entity's
+        // origin is (voxel units) -- a local point p is (p - Center) x voxel size in the entity's space.
+        std::shared_ptr<Voxel::VoxelWorld> Grid;
+        glm::dvec3 Center{ 0.0 };
     };
 
     // Runtime state for a VfxComponent instance (not serialized).

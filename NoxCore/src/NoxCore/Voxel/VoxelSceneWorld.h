@@ -106,6 +106,8 @@ namespace Nox::Voxel
             // changed lies in (the brush's, grown by the pieces').
             std::vector<LoosePiece> Pieces;
             glm::ivec3 ChangedMin{ 0 }, ChangedMax{ -1 };
+            // Voxels the brush dug out of fallen pieces (VX8 part 2; filled by the scene, not by Apply) -- also counted in Brush.Removed.
+            uint64_t PieceVoxelsRemoved = 0;
         };
         using EditOptions = VoxelEditOptions;
         // Applies a brush inside the region's columns (digging below the loaded chunks loads them: generated rock). `only`: limited to

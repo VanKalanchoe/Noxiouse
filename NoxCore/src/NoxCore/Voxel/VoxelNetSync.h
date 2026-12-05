@@ -75,6 +75,9 @@ namespace Nox::Voxel
         virtual VoxelSceneWorld* EditableVoxelWorld() = 0;
         // The world changed (a brush, or chunks replaced): the collision follows. `lo` / `hi`: the voxel box it covers.
         virtual void VoxelWorldEdited(const VoxelSceneWorld::EditResult& result, const glm::ivec3& lo, const glm::ivec3& hi) = 0;
+        // A brush applied here digs this machine's fallen pieces too (VX8 part 2: each machine has its own, as each dropped its own):
+        // the voxels removed, added to `removed` per material (sorted). None by default.
+        virtual uint64_t DigVoxelPieces(const VoxelBrush& /*brush*/, std::vector<std::pair<MaterialId, uint32_t>>& /*removed*/) { return 0; }
         // Server: where client `client`'s entities are, in world units (the reach check; none: its brushes are refused).
         virtual void ClientPositions(uint32_t client, std::vector<glm::dvec3>& positions) = 0;
         // World units per metre (WorldUnits; tests use 100).

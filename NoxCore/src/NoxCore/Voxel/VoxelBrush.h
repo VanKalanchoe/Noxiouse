@@ -53,6 +53,9 @@ namespace Nox::Voxel
         glm::ivec3 MaxVoxel() const;
         // Whether world voxel `voxel` lies inside (noise included).
         bool Contains(const glm::ivec3& voxel) const;
+        // Whether a point lies inside, in the same fixed point (world voxels x FixedOne) -- a moving piece's voxel centre, which is not on
+        // the world's grid (VX8). The noise is that of the voxel the point is in, so a voxel centre gives Contains' answer.
+        bool ContainsPoint(const glm::ivec3& pointFixed) const;
     };
 
     struct BrushResult
