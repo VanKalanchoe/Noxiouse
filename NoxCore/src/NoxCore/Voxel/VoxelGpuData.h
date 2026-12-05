@@ -126,11 +126,14 @@ namespace Nox::Voxel
             glm::vec4 BaseColor{ 1.0f };     // linear RGB, alpha opacity
             float Roughness = 1.0f;
             float Metallic = 0.0f;
-            float Padding0 = 0.0f;
-            float Padding1 = 0.0f;
+            uint32_t TopTexture = NoTexture;  // block textures (bindless slots, filled by the renderer; NoTexture: the base colour)
+            uint32_t SideTexture = NoTexture;
             glm::vec4 Emission{ 0.0f };      // linear RGB x strength, w 0
+            uint32_t BottomTexture = NoTexture;
+            uint32_t Padding0 = 0, Padding1 = 0, Padding2 = 0;
+            static constexpr uint32_t NoTexture = 0xFFFFFFFFu;
         };
-        static_assert(sizeof(Material) == 48);
+        static_assert(sizeof(Material) == 64);
         std::vector<Material> PackMaterials(const VoxelMaterialTable& table);
 
         // GpuVoxelChunk, word for word (shaderIO.h).

@@ -386,6 +386,7 @@ struct GpuMesh
     float padding1;
 };
 STATIC_CONST uint32_t GpuMeshVertexColors = 1u << 0; // its vertices' colors are in the color stream (geometryColorsReference)
+STATIC_CONST uint32_t GpuMeshVertexOcclusion = 1u << 1; // their alpha is ambient occlusion, not opacity (the G-buffer's occlusion)
 
 // One DDGI cascade (UniformBufferObject::ddgiCascades). Plain 4-byte members (read through the uniforms' pointer). A probe's atlas slot
 // is its grid coordinate in the world modulo the probe counts (toroidal addressing), so a cascade that follows the camera keeps every
@@ -1009,9 +1010,13 @@ struct GpuVoxelMaterial
     vec4 baseColor; // linear RGB, alpha opacity
     float roughness;
     float metallic;
-    float padding0;
-    float padding1;
+    uint32_t topTexture;    // block textures: bindless material texture slots (0xFFFFFFFF: none -- the base colour); a texture replaces
+    uint32_t sideTexture;   // the base colour, sampled once per voxel face
     vec4 emission;  // linear RGB x strength
+    uint32_t bottomTexture;
+    uint32_t padding0;
+    uint32_t padding1;
+    uint32_t padding2;
 };
 
 struct GpuVoxelWorld
@@ -1044,7 +1049,9 @@ struct GpuVoxelWorld
     // bricks are drawn there, each pixel shows one of them by a dither that changes every frame (lodFrame) -- the temporal AA turns it
     // into a fade. Every other view takes one level (the band's middle: the LOD distance itself).
     uint32_t lodFrame;
-    uint32_t lodPadding0;
+    // Corner ambient occlusion (the block look; Voxel World > Corner Occlusion): how dark a face's corner between two solid neighbours
+    // gets in the ambient light (0: none, 1: black) -- voxel_corner_occlusion. The chunk meshes bake the same per vertex.
+    float cornerOcclusion;
     uint32_t lodPadding1;
     uint32_t lodPadding2;
 };

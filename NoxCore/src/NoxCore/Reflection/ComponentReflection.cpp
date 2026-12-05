@@ -398,6 +398,11 @@ namespace Nox
                     .Tooltip("The footstep and impact sound surface of the stamped model's voxels: a Physical Surface name from Project "
                              "Settings (e.g. Wood, Metal). Empty: Default")
                     .SerializeIf([](const VoxelWorldComponent& c) { return !c.StampFootstepSurface.empty(); })
+                .Field("CornerOcclusion", &VoxelWorldComponent::CornerOcclusion)
+                    .DisplayName("Corner Occlusion").Range(0.0, 1.0).Slider()
+                    .Tooltip("The block look: each voxel face darkens towards its edges and corners where solid voxels stand next to it, in "
+                             "the ambient and indirect light (0: off, 1: a corner between two solid neighbours black). Brick Boxes, "
+                             "Compute Rays and Chunk Meshes")
                 .Field("Endless",         &VoxelWorldComponent::Endless)
                     .Tooltip("An endless world: generated around the camera (and the players) as they move, the far parts unloaded. Region "
                              "Radius is then not used. Every Voxel Primary Visibility draws it")

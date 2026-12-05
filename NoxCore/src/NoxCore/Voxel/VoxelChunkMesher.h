@@ -18,6 +18,7 @@
 namespace Nox::Voxel
 {
     class VoxelMaterialTable;
+    struct VoxelMaterial;
 
     // One merged rectangle of faces, part-local. Face 0..5 = +X, -X, +Y, -Y, +Z, -Z (its outward normal, as the GPU's face numbering);
     // with d = Face / 2, u = (d + 1) % 3, v = (d + 2) % 3 it covers voxels [A, A + W) along u and [B, B + H) along v of slice Slice
@@ -31,17 +32,26 @@ namespace Nox::Voxel
         uint8_t W = 0;
         uint8_t H = 0;
         MaterialId Material = Air;
+        // Corner ambient occlusion: each face corner's light level (0..3; 3 open), two bits each -- (u-, v-), (u+, v-), (u+, v+), (u-, v+)
+        // from the low bits. Only faces with the same levels merge, so the quad's corners hold them for all of it.
+        uint8_t Corners = 0xFF;
+        bool operator==(const VoxelQuad& other) const = default;
     };
+    // A quad's light level (0..3) at a point of it (part-local, the quad's units), bilinear over its corners.
+    float QuadCornerLevel(const VoxelQuad& quad, const glm::vec3& point);
 
     // The quads of part `part` (each component 0 or 1) of chunk `chunk`; appended to `out`. Nothing when the chunk is not loaded.
-    void MeshChunkPart(const VoxelWorld& world, const glm::ivec3& chunk, const glm::ivec3& part, std::vector<VoxelQuad>& out);
+    // `cornerLevels`: each quad's corner light levels (VoxelQuad::Corners; faces with other levels do not merge) -- the chunk meshes'
+    // corner occlusion; off (collision): every face 0xFF, the fewest quads.
+    void MeshChunkPart(const VoxelWorld& world, const glm::ivec3& chunk, const glm::ivec3& part, std::vector<VoxelQuad>& out,
+                       bool cornerLevels = false);
 
     // Level of detail for chunk meshes (VX6 part 4): the quads of a whole chunk's coarse cells -- level 1: cells of 2^3 voxels (32^3
     // cells), level 2: 4^3 voxels (16^3 cells) -- in cell units, the chunk as one part. A cell is solid where any of its voxels is (as
     // the brick mips: a coarse surface encloses the fine one, so a neighbour drawn finer never shows a gap behind it), its material the
     // most common solid one (ties: the lower id). The chunk's border counts as air: its outer faces are always there, whatever level a
     // neighbour is drawn at.
-    void MeshCoarseChunk(const VoxelChunk& chunk, int level, std::vector<VoxelQuad>& out);
+    void MeshCoarseChunk(const VoxelChunk& chunk, int level, std::vector<VoxelQuad>& out, bool cornerLevels = false);
 
     // A quad's four corners (part-local voxel units, counter-clockwise seen from outside: the outward normal is
     // cross(c1 - c0, c2 - c0)) and its normal.
@@ -97,8 +107,12 @@ namespace Nox::Voxel
         glm::vec3 Emission{ 0.0f }; // colour x strength
         std::vector<glm::vec3> Positions;
         std::vector<glm::vec3> Normals;
-        std::vector<glm::vec4> Colors; // linear base colour
+        std::vector<glm::vec4> Colors; // linear base colour (white on a textured surface: the texture replaces it)
         std::vector<uint32_t> Indices;
+        // Block textures (VoxelMaterial Top / Side / Bottom): the texture asset every face of this surface uses (0: none), and per vertex
+        // its coordinates in voxels (the texture repeats once a voxel: a sampler that wraps).
+        uint64_t Texture = 0;
+        std::vector<glm::vec2> UVs;
     };
     struct VoxelPartMesh
     {
@@ -107,9 +121,15 @@ namespace Nox::Voxel
         uint32_t Quads = 0;
         std::vector<VoxelMeshSurface> Surfaces;
     };
+    // `cellVoxels`: voxels a quad unit spans (a coarse chunk's cells: 2 or 4) -- block textures still repeat once a voxel.
     VoxelPartMesh BuildPartMesh(const std::vector<VoxelQuad>& quads, const VoxelMaterialTable& materials, float voxelSizeWorldUnits,
                                 const glm::ivec3& partOriginVoxel = glm::ivec3(0), const glm::ivec3& anchorVoxel = glm::ivec3(0),
-                                const VoxelCornerSet* corners = nullptr);
+                                const VoxelCornerSet* corners = nullptr, float cellVoxels = 1.0f, float cornerOcclusion = 0.0f);
+    // The block texture a face of a material shows: Top on +Y faces, Bottom on -Y (Side when it has none), Side on the others (0: none).
+    uint64_t FaceTexture(const VoxelMaterial& material, uint8_t face);
+    // A face's texture coordinates at a point (voxels, world): the face's two axes, oriented so a side texture stands upright and is not
+    // mirrored seen from outside (Voxel.slang / GBufferMaterial.slang use the same).
+    glm::vec2 FaceUV(uint8_t face, const glm::vec3& voxel);
 
     // A quad's watertight triangles in part-local voxel units (BuildPartMesh, BuildCollision): `points` its vertices -- its 4 corners, or
     // (with corners of other quads on its edges) the centre and then the boundary counter-clockwise with those points -- and `triangles`

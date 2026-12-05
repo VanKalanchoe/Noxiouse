@@ -28,6 +28,7 @@
 #include "CustomLitShaders.h"
 #include "MaterialGraph.h"
 #include "GpuScene.h"
+#include "NoxCore/Voxel/VoxelGpuData.h"
 #include <NRIRenderGraph/RenderGraph.h>
 #include <NoxUI/Rendering/UIDrawList.h>
 #include <NoxUI/Rendering/UIFont.h>
@@ -2000,6 +2001,10 @@ namespace Nox
             // edit (VX5) writes them whole into a copy neither this frame nor the one in flight reads (its copies finish before the next
             // frame: it is drawn from then on, Pending), so the header switches copies a frame after the upload.
             nri::Buffer Pool, Palettes, Materials;
+            // The materials as uploaded: the world's with the block textures' bindless slots filled in; re-uploaded when one finishes
+            // loading (TexturesPending: some still load).
+            std::vector<Voxel::Gpu::Material> MaterialData;
+            bool TexturesPending = false;
             std::array<nri::Buffer, 3> Chunks, BrickTable, Grid, SurfaceList, SkyLight;
             uint32_t Table = 0;                       // the copy this frame's header points at
             int32_t Pending = -1;                     // a copy uploaded this frame, drawn from the next
@@ -2172,6 +2177,9 @@ namespace Nox
         void createVoxelPipelines(bool forceCompile = false);
         // Before recording (after the GPU scene): the submitted world's uploads, this frame's GpuVoxelWorld, uniformData.voxelWorldReference.
         void updateVoxelWorld(uint32_t currentImage);
+        // The world's materials with their block textures' bindless slots (Renderer.cpp: the textures load in the background; pending:
+        // some do not have a slot yet).
+        static std::vector<Voxel::Gpu::Material> resolveVoxelBlockTextures(const Voxel::VoxelSceneWorld& world, bool& pending);
         void releaseVoxelWorld();
         void readVoxelCounts(uint32_t frameSlot);
         void addVoxelCullingPass();        // phase 1 + the early / near draw arguments (brick boxes)

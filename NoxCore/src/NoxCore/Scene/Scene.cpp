@@ -2149,6 +2149,8 @@ namespace Nox
         desc.StampOnTerrain = component->StampOnTerrain;
         desc.StampSurface = component->StampFootstepSurface;
         desc.Edits = component->Edits;
+        desc.BlockTextures = component->BlockTextures;
+        desc.CornerOcclusion = std::clamp(component->CornerOcclusion, 0.0f, 1.0f);
         // A multiplayer client that hides underground content generates the public layer only (the server reveals the rest, §3b).
         desc.SecretLayer = !(component->HideUndergroundContent && m_NetMode == NetMode::Client);
         // An endless world (VX6): streamed around the camera and the players; the view distance in chunks of 64 voxels.

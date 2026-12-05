@@ -161,7 +161,17 @@
 
         const float roughness = clamp(material.roughness, c_MinRoughness, 1.0);
         const GBufferLobes lobes = gbuffer_default_lobes();
-        output.albedo = float4(saturate(material.baseColor.rgb * lodTint), 1.0);
+        const float3 voxelPos = voxel_from_render(world, worldPos);
+        const float3 surface = voxel_surface_color(ubo, material, face, voxelPos,
+                                                   voxel_pixel_voxels(ubo, world, worldPos, normal, pushConstant.viewportSize.y));
+        // Corner ambient occlusion at full detail (a coarse level's cells: none -- far away it does not show).
+        float occlusion = 1.0;
+        if (lod == 0u && face < 6u)
+        {
+            const int3 voxel = BufferRef<GpuVoxelChunk>(world.chunksReference)[slot].chunk * 64 + local;
+            occlusion = voxel_corner_occlusion(world, voxel, face, voxel_in_face(world, voxel, face, voxelPos));
+        }
+        output.albedo = float4(saturate(surface * lodTint), occlusion);
         output.normal = (pushConstant.debugMode == 2) ? float4(normal * 0.5 + 0.5, roughness) : float4(normal, roughness);
         output.material = float4(roughness, saturate(material.metallic), gbuffer_encode_flags(lobes.flags, ShadingModelDefaultLit),
                                  gbuffer_encode_back_light(false, 0.0));
@@ -624,12 +634,20 @@
             metallic  = clamp(metallic, 0.0, 1.0);
         }
 
-        // Vertex colors (glTF COLOR_0) multiply the base color, in either workflow.
+        // Vertex colors (glTF COLOR_0) multiply the base color, in either workflow. GpuMeshVertexOcclusion: their alpha is ambient
+        // occlusion instead (the voxel chunk meshes' corner AO), multiplied into the occlusion below.
+        float vertexOcclusion = 1.0;
         if (instance.vertexColors != 0)
         {
-            baseColor *= loadMeshVertexColor(ubo, meshlet.globalVertexOffset + vIdx0, 1u) * w0 +
-                         loadMeshVertexColor(ubo, meshlet.globalVertexOffset + vIdx1, 1u) * w1 +
-                         loadMeshVertexColor(ubo, meshlet.globalVertexOffset + vIdx2, 1u) * w2;
+            float4 vertexColor = loadMeshVertexColor(ubo, meshlet.globalVertexOffset + vIdx0, 1u) * w0 +
+                                 loadMeshVertexColor(ubo, meshlet.globalVertexOffset + vIdx1, 1u) * w1 +
+                                 loadMeshVertexColor(ubo, meshlet.globalVertexOffset + vIdx2, 1u) * w2;
+            if ((instance.vertexColors & GpuMeshVertexOcclusion) != 0u)
+            {
+                vertexOcclusion = saturate(vertexColor.a);
+                vertexColor.a = 1.0;
+            }
+            baseColor *= vertexColor;
         }
 
         // 3. NORMAL MAPPING (stored per-vertex tangent, not a per-pixel analytic reconstruction)
@@ -741,6 +759,7 @@
             occlusion = 1.0 + instance.occlusionStrength *
                         (SampleMaterialTextureGrad(ubo, instance.occlusionTextureIndex, samp, occUV, ddx_occ, ddy_occ).r - 1.0);
         }
+        occlusion *= vertexOcclusion;
 
         // 5. EMISSION
         float3 emission = instance.emissiveFactor * instance.emissiveStrength;

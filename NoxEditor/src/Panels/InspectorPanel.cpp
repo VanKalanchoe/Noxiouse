@@ -2813,6 +2813,76 @@ namespace Nox
                 clearBtn->Padding = NoxUI::UIThickness::Symmetric(8.0f, 4.0f);
                 c.AddRow("Actions", clearBtn);
             }
+
+            // Block textures: per material, textures on its voxels' faces instead of the base colour (saved with the scene).
+            c.AddSubheader("Block Textures", "Textures on a material's voxels instead of its colour: Top on upward faces, Bottom on downward "
+                                             "ones (Side when empty), Side on the others. Each texture covers one voxel face and repeats.");
+            const size_t blockCount = comp.BlockTextures.size();
+            for (size_t index = 0; index < blockCount; ++index)
+            {
+                const Voxel::VoxelBlockTexture block = comp.BlockTextures[index];
+                auto change = [this, entity, index](auto&& apply) mutable
+                {
+                    if (!entity.HasComponent<VoxelWorldComponent>())
+                        return;
+                    auto& list = entity.GetComponent<VoxelWorldComponent>().BlockTextures;
+                    if (index < list.size())
+                    {
+                        apply(list[index]);
+                        NotifyMutated(true);
+                    }
+                };
+                const std::string number = std::to_string(index + 1);
+                std::vector<std::string> names = materials;
+                if (std::find(names.begin(), names.end(), block.Material) == names.end())
+                    names.insert(names.begin(), block.Material.empty() ? std::string("(none)") : block.Material);
+                const int selected = static_cast<int>(std::find(names.begin(), names.end(), block.Material.empty() ? std::string("(none)") : block.Material) - names.begin());
+                c.AddEnum("Material " + number, names, selected,
+                          [change, names](int i) mutable
+                          {
+                              if (i >= 0 && i < static_cast<int>(names.size()) && names[i] != "(none)")
+                                  change([&](Voxel::VoxelBlockTexture& b) { b.Material = names[i]; });
+                          },
+                          "The voxel material these textures replace the colour of (the world's materials; a stamped model's are "
+                          "\"<file name> <palette index>\").");
+                c.AddAssetSlot("Top", block.Top, { AssetType::Texture2D },
+                               [change](AssetHandle h) mutable { change([&](Voxel::VoxelBlockTexture& b) { b.Top = h; }); });
+                c.AddAssetSlot("Side", block.Side, { AssetType::Texture2D },
+                               [change](AssetHandle h) mutable { change([&](Voxel::VoxelBlockTexture& b) { b.Side = h; }); });
+                c.AddAssetSlot("Bottom", block.Bottom, { AssetType::Texture2D },
+                               [change](AssetHandle h) mutable { change([&](Voxel::VoxelBlockTexture& b) { b.Bottom = h; }); });
+                auto removeBtn = NoxUI::Button("Remove", [this, entity, index]() mutable
+                {
+                    if (!entity.HasComponent<VoxelWorldComponent>())
+                        return;
+                    auto& list = entity.GetComponent<VoxelWorldComponent>().BlockTextures;
+                    if (index < list.size())
+                    {
+                        list.erase(list.begin() + static_cast<std::ptrdiff_t>(index));
+                        NotifyMutated(true);
+                    }
+                }).Tooltip("Removes this material's block textures (it shows its colour again).");
+                removeBtn->Padding = NoxUI::UIThickness::Symmetric(8.0f, 4.0f);
+                c.AddRow("", removeBtn);
+            }
+            auto addBtn = NoxUI::Button("Add Block Texture", [this, entity, materials]() mutable
+            {
+                if (!entity.HasComponent<VoxelWorldComponent>())
+                    return;
+                auto& list = entity.GetComponent<VoxelWorldComponent>().BlockTextures;
+                Voxel::VoxelBlockTexture block;
+                // The first material that has none yet.
+                for (const std::string& name : materials)
+                    if (std::none_of(list.begin(), list.end(), [&](const Voxel::VoxelBlockTexture& b) { return b.Material == name; }))
+                    {
+                        block.Material = name;
+                        break;
+                    }
+                list.push_back(std::move(block));
+                NotifyMutated(true);
+            }).Tooltip("Adds a row: pick the material, then click Top, Side and Bottom to pick a texture for each.");
+            addBtn->Padding = NoxUI::UIThickness::Symmetric(8.0f, 4.0f);
+            c.AddRow("Block Textures", addBtn);
         });
 
         if (entity.HasComponent<VfxComponent>())

@@ -729,6 +729,15 @@ namespace Nox
         if (entity.HasComponent<VoxelWorldComponent>())
             if (const auto& edits = entity.GetComponent<VoxelWorldComponent>().Edits; edits && !edits->Empty())
                 out << YAML::Key << "VoxelWorldEdits" << YAML::Value << edits->EncodeText();
+        if (entity.HasComponent<VoxelWorldComponent>())
+            if (const auto& blocks = entity.GetComponent<VoxelWorldComponent>().BlockTextures; !blocks.empty())
+            {
+                out << YAML::Key << "VoxelBlockTextures" << YAML::Value << YAML::BeginSeq;
+                for (const Voxel::VoxelBlockTexture& block : blocks)
+                    out << YAML::BeginMap << YAML::Key << "Material" << YAML::Value << block.Material << YAML::Key << "Top" << YAML::Value << block.Top
+                        << YAML::Key << "Side" << YAML::Value << block.Side << YAML::Key << "Bottom" << YAML::Value << block.Bottom << YAML::EndMap;
+                out << YAML::EndSeq;
+            }
 
         if (entity.HasComponent<VfxComponent>())
         {
@@ -1976,6 +1985,20 @@ namespace Nox
                 deserializedEntity.GetComponent<VoxelWorldComponent>().Edits = std::move(decoded);
             else
                 NOX_CORE_ERROR("Voxel World: the scene's saved voxel edits cannot be read ({}); the world is built without them", error);
+        }
+        if (const YAML::Node blocks = entity["VoxelBlockTextures"]; blocks && blocks.IsSequence() && deserializedEntity.HasComponent<VoxelWorldComponent>())
+        {
+            auto& list = deserializedEntity.GetComponent<VoxelWorldComponent>().BlockTextures;
+            list.clear();
+            for (const YAML::Node& node : blocks)
+            {
+                Voxel::VoxelBlockTexture block;
+                if (node["Material"]) block.Material = node["Material"].as<std::string>();
+                if (node["Top"]) block.Top = node["Top"].as<uint64_t>();
+                if (node["Side"]) block.Side = node["Side"].as<uint64_t>();
+                if (node["Bottom"]) block.Bottom = node["Bottom"].as<uint64_t>();
+                list.push_back(std::move(block));
+            }
         }
         DeserializeReflectedComponent<LocalFogVolumeComponent>(entity, deserializedEntity);
 

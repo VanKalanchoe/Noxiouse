@@ -530,7 +530,12 @@ surface lists grown) -- spread over frames or moved off the thread when it matte
 bodies / characters beyond Collision Distance wait in place (suspended) instead of falling; endless worlds' edits compact (streamed-out
 chunks from their kept encodings); Voxel World renderer settings saved per project; only the stamp's own chunks kept (the "columns out"
 hitch was every first-build chunk zstd-encoded on the scene's thread); Stamp Footstep Surface. Next (the user: build all, test at the
-end): block textures + corner AO, multiplayer rules, VX9, VX8.
+end): block textures + corner AO, multiplayer rules, VX9, VX8. **Block look built (2026-12-05):** per-material block textures
+(Voxel World > Block Textures: Top / Side / Bottom by material name; bindless slots in the 64-byte GPU material, sampled per face in
+the resolve and the forward voxel shader, chunk meshes as textured surfaces with UVs in voxels) and corner occlusion (Voxel World >
+Corner Occlusion: Minecraft's smooth-lighting corner levels into the G-buffer's occlusion -- per pixel for bricks / rays, per vertex
+for chunk meshes, whose greedy merge keys the levels so the interpolation is exact; collision keeps the plain merge). Offline: the
+levels match the voxels across every border, chunk mesh edits / streaming / LOD still equal full builds (47 checks). Not yet run.
 
 The voxel draw (box list + DDA, depth only) in every pass that draws geometry itself: sun shadow cascades (cascade caching invalidated
 by edits inside a cascade's bounds), the local-light shadow atlas, the irradiance volume and reflection probe captures, extra views

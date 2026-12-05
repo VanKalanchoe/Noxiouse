@@ -371,6 +371,7 @@ namespace Nox::Voxel::Gpu
             m.Roughness = source.Roughness;
             m.Metallic = source.Metallic;
             m.Emission = glm::vec4(source.Emission * source.EmissionStrength, 0.0f);
+            // (block textures: the renderer resolves the assets into slots -- Renderer::updateVoxelWorld)
         }
         return materials;
     }
