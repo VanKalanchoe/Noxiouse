@@ -127,6 +127,7 @@ namespace Nox::Net
             void VoxelWorldEdited(const Voxel::VoxelSceneWorld::EditResult& result, const glm::ivec3& lo, const glm::ivec3& hi) override
             {
                 m_Scene.OnVoxelWorldEdited(result.Brush.ChangedChunks, result.Brush.LoadedChunks, lo, hi, &result.Brush);
+                m_Scene.SpawnVoxelPieces(result.Pieces); // (each machine drops its own copy: not replicated)
             }
             void ClientPositions(uint32_t client, std::vector<glm::dvec3>& positions) override
             {
@@ -298,6 +299,8 @@ namespace Nox::Net
             limits.EditsPerSecond = std::max(component.NetEditsPerSecond, 0.0f);
             limits.HideSecretLayer = component.HideUndergroundContent;
             limits.RevealDistanceMeters = std::max(component.NetRevealDistance, 0.0f);
+            limits.FallingPieces = component.FallingPieces;
+            limits.MaxPieceVoxels = static_cast<uint32_t>(std::max(component.MaxPieceVoxels, 1));
             m_Voxel->SetLimits(limits);
             return;
         }

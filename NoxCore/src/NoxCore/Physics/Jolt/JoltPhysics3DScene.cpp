@@ -341,7 +341,28 @@ namespace Nox {
         {
             JPH::Ref<JPH::Shape> shape;
             glm::vec3 offset(0.0f);
-            if (entity.HasComponent<BoxCollider3DComponent>())
+            if (entity.HasComponent<VoxelPieceComponent>())
+            {
+                // A falling voxel piece (VX8): its boxes as one compound -- its exact shape.
+                const auto& piece = entity.GetComponent<VoxelPieceComponent>();
+                JPH::StaticCompoundShapeSettings compound;
+                for (const VoxelPieceComponent::Box& box : piece.Boxes)
+                {
+                    const glm::vec3 half = glm::max(box.HalfExtents * worldScale, glm::vec3(0.001f)) * nativePerWorld;
+                    const float convexRadius = std::min(JPH::cDefaultConvexRadius, 0.5f * std::min({ half.x, half.y, half.z }));
+                    compound.AddShape(JoltUtils::ToJolt(box.Center * worldScale * nativePerWorld), JPH::Quat::sIdentity(),
+                                      JPH::BoxShapeSettings(JoltUtils::ToJolt(half), convexRadius).Create().Get());
+                }
+                if (!piece.Boxes.empty())
+                {
+                    JPH::Shape::ShapeResult result = compound.Create();
+                    if (!result.HasError())
+                        shape = result.Get();
+                }
+                surface.Friction = piece.Friction;
+                surface.Restitution = 0.1f;
+            }
+            else if (entity.HasComponent<BoxCollider3DComponent>())
             {
                 const auto& box = entity.GetComponent<BoxCollider3DComponent>();
                 const glm::vec3 halfExtents = glm::max(box.HalfExtents * worldScale, glm::vec3(0.001f)) * nativePerWorld;

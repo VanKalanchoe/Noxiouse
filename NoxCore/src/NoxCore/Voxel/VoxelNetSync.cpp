@@ -110,12 +110,15 @@ namespace Nox::Voxel
     VoxelSceneWorld::EditResult VoxelNetSync::ApplyHere(const VoxelBrush& brush, VoxelSceneWorld& world, const std::function<bool(const glm::ivec3&)>& only,
                                                         uint32_t requester)
     {
-        VoxelSceneWorld::EditResult result = world.Apply(brush, only);
+        VoxelEditOptions options;
+        options.LoosePieces = m_Limits.FallingPieces;
+        options.PieceLimits.MaxVoxels = m_Limits.MaxPieceVoxels;
+        VoxelSceneWorld::EditResult result = world.Apply(brush, only, options);
         if (result.Brush.ChangedVoxels == 0 && result.Brush.LoadedChunks.empty())
             return result;
         if (only)
             result.Brush.RemovedSamples.clear(); // (a pending brush applied again on the server's chunks: its debris flew already)
-        m_Host.VoxelWorldEdited(result, brush.MinVoxel(), brush.MaxVoxel());
+        m_Host.VoxelWorldEdited(result, result.ChangedMin, result.ChangedMax);
         ++m_Stats.Applied;
         if (m_Role == Role::Server)
         {
@@ -131,7 +134,8 @@ namespace Nox::Voxel
                 // (sent after the edit's own message: its hashes are of the view before the reveals).
                 EnsureSecrets(world, &result.Brush.LoadedChunks);
                 SettleSecrets(brush);
-                glm::ivec3 lo = brush.MinVoxel() - glm::ivec3(1), hi = brush.MaxVoxel() + glm::ivec3(1);
+                SettlePieces(world, result.Pieces);
+                glm::ivec3 lo = result.ChangedMin - glm::ivec3(1), hi = result.ChangedMax + glm::ivec3(1); // (falling pieces too)
                 for (const glm::ivec3& chunk : result.Brush.LoadedChunks)
                 {
                     lo = glm::min(lo, chunk * ChunkSize - glm::ivec3(1));
@@ -139,7 +143,7 @@ namespace Nox::Voxel
                 }
                 UpdateExposure(world, lo, hi);
                 // What it exposed: to the client who dug (all of it: its own hole) and to every client near enough.
-                const glm::ivec3 exposedLo = brush.MinVoxel() - glm::ivec3(1), exposedHi = brush.MaxVoxel() + glm::ivec3(1);
+                const glm::ivec3 exposedLo = result.ChangedMin - glm::ivec3(1), exposedHi = result.ChangedMax + glm::ivec3(1);
                 const double radius = m_Limits.RevealDistanceMeters / world.Desc().VoxelSize;
                 std::vector<glm::dvec3> positions;
                 for (const auto& [client, state] : m_Clients)
@@ -392,6 +396,29 @@ namespace Nox::Voxel
                         ForgetHash(key);
                     }
                 }
+    }
+
+    void VoxelNetSync::SettlePieces(const VoxelSceneWorld& world, const std::vector<LoosePiece>& pieces)
+    {
+        // A falling piece's voxels are air on every machine now: no longer secret.
+        for (const LoosePiece& piece : pieces)
+            for (const glm::ivec3& voxel : piece.Voxels)
+            {
+                const uint64_t key = ChunkKey(ChunkOf(voxel));
+                const auto found = m_Secrets.find(key);
+                if (found == m_Secrets.end())
+                    continue;
+                const glm::ivec3 local = LocalOf(voxel);
+                const uint32_t index = static_cast<uint32_t>(local.x + ChunkSize * (local.y + ChunkSize * local.z));
+                const size_t before = found->second.size();
+                std::erase_if(found->second, [index](const SecretVoxel& secret) { return secret.Index == index; });
+                if (found->second.size() != before)
+                {
+                    m_Stats.SecretVoxels -= before - found->second.size();
+                    ForgetHash(key);
+                }
+            }
+        (void)world;
     }
 
     void VoxelNetSync::QueueReveals(uint32_t client, const glm::ivec3& lo, const glm::ivec3& hi, const std::vector<glm::dvec3>* near, double radiusVoxels)
@@ -803,6 +830,7 @@ namespace Nox::Voxel
             const VoxelSceneWorld::EditResult applied = ApplyHere(brush, *world, {}, from);
             if (m_EditApplied)
                 m_EditApplied(from, brush, material, applied.Brush);
+            std::vector<glm::ivec3> pieceChunks = applied.Brush.ChangedChunks; // (falling pieces reach past the brush's chunks)
             // To every client: who asked (it applied the brush already), and the hashes of every loaded chunk the brush can reach --
             // the asking client's prediction may have changed chunks the server's application did not.
             glm::ivec3 chunkMin, chunkMax;
@@ -813,6 +841,9 @@ namespace Nox::Voxel
                     for (int32_t x = chunkMin.x; x <= chunkMax.x; ++x)
                         if (world->World()->Find({ x, y, z }))
                             chunks.emplace_back(x, y, z);
+            for (const glm::ivec3& chunk : pieceChunks)
+                if (std::find(chunks.begin(), chunks.end(), chunk) == chunks.end())
+                    chunks.push_back(chunk);
             SendEdit(from, request, brush, material, chunks, *world);
             FlushReveals(*world);
             return true;

@@ -1062,12 +1062,34 @@ namespace Nox
         // Corner ambient occlusion (the block look): a face darkens towards its edges and corners where solid voxels stand next to it, in
         // the ambient and indirect light. 0: none; 1: a corner between two solid neighbours black.
         float CornerOcclusion = 0.5f;
+        // Falling pieces (VX8): in Play, a dig takes out what it leaves unconnected to the ground (up to MaxPieceVoxels voxels; a larger
+        // group counts as attached) and drops it as a physics body that lasts PieceLifetime seconds (0: until Play stops).
+        bool FallingPieces = true;
+        int32_t MaxPieceVoxels = 20000;
+        float PieceLifetime = 30.0f;
         // The edits made in the editor (VX5 part 2: the Voxel Brush tool), saved with the scene ("VoxelWorldEdits"), replayed when the
         // world is built. Immutable: each edit makes a new one (null: none).
         std::shared_ptr<const Voxel::VoxelEdits> Edits;
 
         VoxelWorldComponent() = default;
         VoxelWorldComponent(const VoxelWorldComponent&) = default;
+    };
+
+    // A falling piece of a voxel world (VX8; made in Play by Scene::SpawnVoxelPieces, never saved): its voxels merged into boxes -- its
+    // exact shape as the body's collider (a compound of boxes) -- and its mesh (DynamicMeshes) and lifetime.
+    struct VoxelPieceComponent
+    {
+        struct Box
+        {
+            glm::vec3 Center{ 0.0f };      // world units, in the entity's space
+            glm::vec3 HalfExtents{ 0.0f };
+        };
+        std::vector<Box> Boxes;
+        float Friction = 0.7f;
+        AssetHandle Mesh = 0;  // the DynamicMeshes mesh, destroyed with the entity
+        float Age = 0.0f;      // seconds
+        float Lifetime = 30.0f; // 0: until Play stops
+        uint32_t Voxels = 0;
     };
 
     // Runtime state for a VfxComponent instance (not serialized).

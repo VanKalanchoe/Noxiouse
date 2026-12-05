@@ -49,6 +49,8 @@
 #include "NoxCore/Voxel/VoxelDebris.h"
 #include "NoxCore/Voxel/VoxelGpuData.h"
 #include "NoxCore/Voxel/VoxelSceneWorld.h"
+#include "NoxCore/Voxel/VoxelChunkMesher.h"
+#include "NoxCore/Voxel/VoxelConnectivity.h"
 #include "NoxCore/Renderer/VoxelChunkMeshes.h"
 #include <NoxTasks/JobSystem.h>
 
@@ -2516,14 +2518,118 @@ namespace Nox
         const auto start = std::chrono::steady_clock::now();
         MakeVoxelWorldEditable(false);
 
-        const Voxel::VoxelSceneWorld::EditResult edit = m_VoxelWorld->Apply(brush);
+        const Voxel::VoxelSceneWorld::EditResult edit = m_VoxelWorld->Apply(brush, {}, VoxelEditOptionsNow());
         summary.Applied = true;
         summary.ChangedVoxels = edit.Brush.ChangedVoxels;
         summary.Removed = edit.Brush.Removed;
         if (edit.Brush.ChangedVoxels > 0 || !edit.Brush.LoadedChunks.empty())
-            OnVoxelWorldEdited(edit.Brush.ChangedChunks, edit.Brush.LoadedChunks, brush.MinVoxel(), brush.MaxVoxel(), &edit.Brush);
+            OnVoxelWorldEdited(edit.Brush.ChangedChunks, edit.Brush.LoadedChunks, edit.ChangedMin, edit.ChangedMax, &edit.Brush);
+        SpawnVoxelPieces(edit.Pieces);
         summary.Milliseconds = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
         return summary;
+    }
+
+    Voxel::VoxelEditOptions Scene::VoxelEditOptionsNow() const
+    {
+        Voxel::VoxelEditOptions options;
+        if (!m_IsRunning || m_VoxelWorldEntity < 0)
+            return options; // (the editor's brush shapes the level: what it leaves floating stays)
+        Entity owner(static_cast<entt::entity>(m_VoxelWorldEntity), const_cast<Scene*>(this));
+        if (!owner || !owner.HasComponent<VoxelWorldComponent>())
+            return options;
+        const auto& component = owner.GetComponent<VoxelWorldComponent>();
+        options.LoosePieces = component.FallingPieces;
+        options.PieceLimits.MaxVoxels = static_cast<uint32_t>(std::max(component.MaxPieceVoxels, 1));
+        return options;
+    }
+
+    void Scene::SpawnVoxelPieces(const std::vector<Voxel::LoosePiece>& pieces)
+    {
+        if (pieces.empty() || !m_IsRunning || !m_VoxelWorld || !m_VoxelWorld->IsReady() || m_VoxelWorldEntity < 0)
+            return;
+        Entity owner(static_cast<entt::entity>(m_VoxelWorldEntity), this);
+        const VoxelWorldComponent* component = owner && owner.HasComponent<VoxelWorldComponent>() ? &owner.GetComponent<VoxelWorldComponent>() : nullptr;
+        const double voxelUnits = static_cast<double>(WorldUnits::FromMeters(m_VoxelWorld->Desc().VoxelSize));
+        const double voxelMeters = m_VoxelWorld->Desc().VoxelSize;
+        const Voxel::VoxelMaterialTable& table = m_VoxelWorld->MaterialTable();
+        for (const Voxel::LoosePiece& piece : pieces)
+        {
+            if (piece.Voxels.empty())
+                continue;
+            // Its look: the piece meshed as the chunk meshes are (greedy, watertight, corner occlusion), in a world of its own.
+            Voxel::VoxelWorld own(m_VoxelWorld->World()->Settings());
+            own.LoadRegion(Voxel::ChunkOf(piece.Min), Voxel::ChunkOf(piece.Max));
+            for (size_t i = 0; i < piece.Voxels.size(); ++i)
+                own.SetVoxel(piece.Voxels[i], piece.Materials[i]);
+            const glm::dvec3 centerVoxels = (glm::dvec3(piece.Min) + glm::dvec3(piece.Max) + glm::dvec3(1.0)) * 0.5;
+            std::vector<std::tuple<glm::ivec3, glm::ivec3, std::vector<Voxel::VoxelQuad>>> parts;
+            Voxel::VoxelCornerSet corners;
+            for (int32_t cz = Voxel::ChunkOf(piece.Min).z; cz <= Voxel::ChunkOf(piece.Max).z; ++cz)
+                for (int32_t cy = Voxel::ChunkOf(piece.Min).y; cy <= Voxel::ChunkOf(piece.Max).y; ++cy)
+                    for (int32_t cx = Voxel::ChunkOf(piece.Min).x; cx <= Voxel::ChunkOf(piece.Max).x; ++cx)
+                        for (int p = 0; p < 8; ++p)
+                        {
+                            const glm::ivec3 chunk(cx, cy, cz), part(p & 1, (p >> 1) & 1, (p >> 2) & 1);
+                            const glm::ivec3 origin = Voxel::PartOrigin(chunk, part);
+                            if (glm::any(glm::greaterThan(origin, piece.Max)) || glm::any(glm::lessThan(origin + glm::ivec3(Voxel::MeshPartSize - 1), piece.Min)))
+                                continue;
+                            std::vector<Voxel::VoxelQuad> quads;
+                            Voxel::MeshChunkPart(own, chunk, part, quads, true);
+                            if (quads.empty())
+                                continue;
+                            corners.Add(chunk, part, quads);
+                            parts.emplace_back(chunk, part, std::move(quads));
+                        }
+            std::vector<glm::vec3> positions, normals;
+            std::vector<glm::vec4> colors;
+            std::vector<uint32_t> indices;
+            float roughness = 0.0f, metallic = 0.0f;
+            size_t surfaces = 0;
+            const glm::vec3 shift = glm::vec3((glm::dvec3(piece.Min) - centerVoxels) * voxelUnits);
+            for (const auto& [chunk, part, quads] : parts)
+            {
+                const Voxel::VoxelPartMesh mesh = Voxel::BuildPartMesh(quads, table, static_cast<float>(voxelUnits), Voxel::PartOrigin(chunk, part), piece.Min,
+                                                                       &corners, 1.0f, m_VoxelWorld->Desc().CornerOcclusion);
+                for (const Voxel::VoxelMeshSurface& surface : mesh.Surfaces)
+                {
+                    const uint32_t first = static_cast<uint32_t>(positions.size());
+                    for (size_t v = 0; v < surface.Positions.size(); ++v)
+                    {
+                        positions.push_back(surface.Positions[v] + shift);
+                        normals.push_back(surface.Normals[v]);
+                        colors.push_back(surface.Colors[v]);
+                    }
+                    for (uint32_t index : surface.Indices)
+                        indices.push_back(first + index);
+                    roughness += surface.Roughness;
+                    metallic += surface.Metallic;
+                    ++surfaces;
+                }
+            }
+            const AssetHandle mesh = DynamicMeshes::Create();
+            if (mesh == 0)
+                return;
+            DynamicMeshes::SetData(mesh, positions, indices, normals, {}, colors, true);
+            DynamicMeshes::SetColor(mesh, glm::vec4(1.0f), surfaces ? metallic / surfaces : 0.0f, surfaces ? roughness / surfaces : 0.9f);
+
+            Entity entity = CreateEntity("Voxel Piece");
+            entity.GetComponent<TransformComponent>().Translation = centerVoxels * voxelUnits;
+            entity.AddComponent<MeshComponent>().Mesh = mesh;
+            auto& body = entity.AddComponent<RigidBody3DComponent>();
+            body.Type = RigidBody3DComponent::BodyType::Dynamic;
+            body.Mass = static_cast<float>(std::clamp(piece.Voxels.size() * voxelMeters * voxelMeters * voxelMeters * 2000.0, 1.0, 1.0e7)); // (rock: 2 t/m^3)
+            auto& voxels = entity.AddComponent<VoxelPieceComponent>();
+            voxels.Mesh = mesh;
+            voxels.Voxels = static_cast<uint32_t>(piece.Voxels.size());
+            voxels.Lifetime = component ? std::max(component->PieceLifetime, 0.0f) : 30.0f;
+            for (const Voxel::VoxelBox& box : Voxel::MergeIntoBoxes(piece.Voxels))
+            {
+                const glm::dvec3 lo(box.Min), hi(glm::dvec3(box.Max) + glm::dvec3(1.0));
+                voxels.Boxes.push_back({ glm::vec3(((lo + hi) * 0.5 - centerVoxels) * voxelUnits), glm::vec3((hi - lo) * 0.5 * voxelUnits) });
+            }
+            m_PendingPhysics3D.insert(entity.GetUUID()); // (its body made with the next physics sync)
+            NOX_CORE_INFO("Voxel World: a piece of {} voxels fell ({} boxes)", piece.Voxels.size(), voxels.Boxes.size());
+        }
     }
 
     void Scene::MakeVoxelWorldEditable(bool editsLogged)
@@ -3629,6 +3735,26 @@ namespace Nox
                     // Submitted in SubmitLights() so it participates in RT shadows, GI & deferred lighting.
                     break;
                 }
+            }
+        }
+
+        // Falling voxel pieces (VX8): gone after their lifetime.
+        if (m_IsRunning)
+        {
+            std::vector<Entity> expired;
+            const float step = std::clamp(m_FrameInput.Timestep, 0.0f, 0.1f);
+            for (auto handle : GetAllEntitiesWith<VoxelPieceComponent>())
+            {
+                auto& piece = m_Registry.get<VoxelPieceComponent>(handle);
+                piece.Age += step;
+                if (piece.Lifetime > 0.0f && piece.Age > piece.Lifetime)
+                    expired.emplace_back(handle, this);
+            }
+            for (Entity entity : expired)
+            {
+                const AssetHandle mesh = entity.GetComponent<VoxelPieceComponent>().Mesh;
+                DestroyEntity(entity);
+                DynamicMeshes::Destroy(mesh);
             }
         }
 

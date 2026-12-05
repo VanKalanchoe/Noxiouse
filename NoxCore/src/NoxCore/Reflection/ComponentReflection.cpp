@@ -403,6 +403,16 @@ namespace Nox
                     .Tooltip("The block look: each voxel face darkens towards its edges and corners where solid voxels stand next to it, in "
                              "the ambient and indirect light (0: off, 1: a corner between two solid neighbours black). Brick Boxes, "
                              "Compute Rays and Chunk Meshes")
+                .Field("FallingPieces",   &VoxelWorldComponent::FallingPieces)
+                    .DisplayName("Falling Pieces")
+                    .Tooltip("In Play: a dig takes out what it leaves unconnected to the ground (a pillar cut at its foot, an overhang dug "
+                             "free) and drops it as a physics body. Multiplayer: every machine drops its own copy")
+                .Field("MaxPieceVoxels",  &VoxelWorldComponent::MaxPieceVoxels)
+                    .DisplayName("Max Piece Voxels").Range(1.0, 1000000.0)
+                    .Tooltip("The largest group of voxels that can fall: a larger one counts as attached (cave ceilings, the terrain)")
+                .Field("PieceLifetime",   &VoxelWorldComponent::PieceLifetime)
+                    .DisplayName("Piece Lifetime (s)").Speed(0.5f).Range(0.0, 3600.0).Format("{:.0f}")
+                    .Tooltip("How long a fallen piece stays before it disappears, in seconds (0: until Play stops)")
                 .Field("Endless",         &VoxelWorldComponent::Endless)
                     .Tooltip("An endless world: generated around the camera (and the players) as they move, the far parts unloaded. Region "
                              "Radius is then not used. Every Voxel Primary Visibility draws it")
