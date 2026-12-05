@@ -32,23 +32,25 @@ namespace Nox::Voxel
 
     namespace
     {
-        thread_local bool t_LowPriority = false;
+        // 0: normal, 1: below normal (generation), 2: lowest (meshing).
+        thread_local int t_LowPriority = 0;
 
-        void LowerThisThread()
+        void LowerThisThread(int level)
         {
 #ifdef _WIN32
-            ::SetThreadPriority(::GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+            ::SetThreadPriority(::GetCurrentThread(), level >= 2 ? THREAD_PRIORITY_LOWEST : THREAD_PRIORITY_BELOW_NORMAL);
 #elif defined(__linux__)
-            setpriority(PRIO_PROCESS, static_cast<id_t>(syscall(SYS_gettid)), 10); // (Linux: per thread)
+            setpriority(PRIO_PROCESS, static_cast<id_t>(syscall(SYS_gettid)), level >= 2 ? 10 : 5); // (Linux: per thread)
 #endif
-            t_LowPriority = true;
+            t_LowPriority = level;
         }
     }
 
-    void VoxelLowerThreadPriority()
+    void VoxelLowerThreadPriority(bool lowest)
     {
-        if (!t_LowPriority)
-            LowerThisThread();
+        const int level = lowest ? 2 : 1;
+        if (t_LowPriority != level)
+            LowerThisThread(level);
     }
 
     void VoxelParallelFor(size_t count, uint32_t threads, const std::function<void(size_t)>& job)
@@ -59,13 +61,13 @@ namespace Nox::Voxel
             for (size_t i = next++; i < count; i = next++)
                 job(i);
         };
-        const bool low = t_LowPriority;
+        const int low = t_LowPriority;
         std::vector<std::thread> workers;
         for (uint32_t t = 1; t < std::max(threads, 1u); ++t)
             workers.emplace_back([&work, low]()
             {
-                if (low)
-                    LowerThisThread();
+                if (low != 0)
+                    LowerThisThread(low);
                 work();
             });
         work();
@@ -80,7 +82,7 @@ namespace Nox::Voxel
             {
                 // Below normal, as the other background voxel work: the endless world's columns are generated here, up to 8 threads that
                 // at normal priority took cores from the main thread (its streaming step 9-38 ms in the user's profiles).
-                VoxelLowerThreadPriority();
+                VoxelLowerThreadPriority(false); // (below normal: above the meshing)
                 for (;;)
                 {
                     std::function<void()> job;
