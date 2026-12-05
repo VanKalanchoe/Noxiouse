@@ -192,8 +192,8 @@ namespace Nox::Voxel
         const int32_t cellsPerBrick = BrickSize >> level; // (4 or 2)
         std::vector<MaterialId> materials(static_cast<size_t>(cells) * cells * cells, Air);
         auto cellIndex = [cells](int32_t x, int32_t y, int32_t z) { return static_cast<size_t>(x + cells * (y + cells * z)); };
-        std::vector<MaterialId> found;
-        found.reserve(64);
+        const std::vector<MaterialId>& palette = chunk.Palette();
+        const uint32_t indexBytes = chunk.IndexBytes();
         for (int32_t bz = 0; bz < ChunkSize / BrickSize; ++bz)
             for (int32_t by = 0; by < ChunkSize / BrickSize; ++by)
                 for (int32_t bx = 0; bx < ChunkSize / BrickSize; ++bx)
@@ -212,39 +212,47 @@ namespace Nox::Voxel
                                     materials[cellIndex(firstCell.x + x, firstCell.y + y, firstCell.z + z)] = material;
                         continue;
                     }
+                    // A full brick: its palette indices read straight (no per-voxel lookup), each cell's materials counted in place (a cell
+                    // holds at most 64 voxels, usually one or two materials) -- a sort per cell made this most of a coarse chunk's cost.
+                    const std::span<const uint8_t> indices = chunk.BrickIndices(brick);
+                    auto indexAt = [&](int32_t v) -> uint32_t
+                    {
+                        return indexBytes == 1 ? indices[v] : static_cast<uint32_t>(indices[2 * v]) | (static_cast<uint32_t>(indices[2 * v + 1]) << 8);
+                    };
                     for (int32_t cz = 0; cz < cellsPerBrick; ++cz)
                         for (int32_t cy = 0; cy < cellsPerBrick; ++cy)
                             for (int32_t cx = 0; cx < cellsPerBrick; ++cx)
                             {
-                                const glm::ivec3 c = firstCell + glm::ivec3(cx, cy, cz);
-                                found.clear();
+                                MaterialId values[64];
+                                uint8_t counts[64];
+                                int32_t distinct = 0;
                                 for (int32_t z = 0; z < cell; ++z)
                                     for (int32_t y = 0; y < cell; ++y)
                                         for (int32_t x = 0; x < cell; ++x)
                                         {
-                                            const MaterialId m = chunk.Get(c.x * cell + x, c.y * cell + y, c.z * cell + z);
-                                            if (m != Air)
-                                                found.push_back(m);
+                                            const uint32_t index = indexAt(VoxelInBrick(cx * cell + x, cy * cell + y, cz * cell + z));
+                                            if (index == 0 || index >= palette.size())
+                                                continue;
+                                            const MaterialId m = palette[index];
+                                            int32_t k = 0;
+                                            while (k < distinct && values[k] != m)
+                                                ++k;
+                                            if (k == distinct)
+                                            {
+                                                values[distinct] = m;
+                                                counts[distinct++] = 0;
+                                            }
+                                            ++counts[k];
                                         }
-                                if (found.empty())
+                                if (distinct == 0)
                                     continue;
                                 // The most common (ties: the lower id).
-                                std::sort(found.begin(), found.end());
-                                MaterialId best = found[0];
-                                size_t bestCount = 0;
-                                for (size_t i = 0; i < found.size();)
-                                {
-                                    size_t j = i;
-                                    while (j < found.size() && found[j] == found[i])
-                                        ++j;
-                                    if (j - i > bestCount)
-                                    {
-                                        bestCount = j - i;
-                                        best = found[i];
-                                    }
-                                    i = j;
-                                }
-                                materials[cellIndex(c.x, c.y, c.z)] = best;
+                                int32_t best = 0;
+                                for (int32_t k = 1; k < distinct; ++k)
+                                    if (counts[k] > counts[best] || (counts[k] == counts[best] && values[k] < values[best]))
+                                        best = k;
+                                const glm::ivec3 c = firstCell + glm::ivec3(cx, cy, cz);
+                                materials[cellIndex(c.x, c.y, c.z)] = values[best];
                             }
                 }
         // The padded cube: cells at 1..cells, the border (and beyond the cells at level 2) air.

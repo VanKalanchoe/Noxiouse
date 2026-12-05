@@ -131,6 +131,9 @@ namespace Nox
         uint32_t AddMesh(const shaderio::GpuMesh& mesh, uint64_t blasAddress);
         // The mesh's BLAS is built (it is ray traced from the next TLAS on).
         void SetMeshBlas(uint32_t meshSlot, uint64_t blasAddress);
+        uint64_t GetMeshBlasAddress(uint32_t meshSlot) const { return meshSlot < m_MeshBlasAddresses.size() ? m_MeshBlasAddresses[meshSlot] : 0; }
+        // An instance moved between drawn and ray traced only (VX7: a voxel part's old mesh, kept in the TLAS until its new one is traced).
+        void SetInstanceRayTracedOnly(uint32_t instanceSlot, bool rayTracedOnly);
         // A streamed mesh's new BLAS input (§5.7.2): the RT index range its hit shaders read, and the triangles and vertex count it
         // holds. Uploaded with the next frame's records, as the TLAS references the new BLAS from the next frame on.
         void UpdateMeshGeometry(uint32_t meshSlot, uint32_t indicesOffset, uint32_t triangleCount, uint32_t vertexCount);

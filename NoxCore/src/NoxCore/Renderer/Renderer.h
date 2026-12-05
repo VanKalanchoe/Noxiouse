@@ -196,6 +196,7 @@ namespace Nox
         StagingSpan Staging;
         shaderio::GpuMesh GpuMesh{}; // counts and bounds, filled by WriteMeshUpload
         bool IsOpaque = true;
+        bool FastBuildBlas = false; // MeshData::FastBuildBlas
         // Geometry that streams (§5.7.2): what the geometry streamer keeps once the mesh is published; null otherwise.
         std::shared_ptr<StreamedMeshSource> Streaming;
     };
@@ -427,6 +428,7 @@ namespace Nox
                               bool rayTracedOnly = false);
         void RemoveMeshInstances(std::span<const uint32_t> instances);
         void SetMeshInstancesHidden(std::span<const uint32_t> instances, bool hidden);
+        void SetMeshInstancesRayTracedOnly(std::span<const uint32_t> instances, bool rayTracedOnly);
         void SetMeshInstancesTransform(std::span<const uint32_t> instances, const glm::dmat4& world);
         // Skinned instances, every frame: this frame's joint matrices.
         void SetMeshInstancesBones(std::span<const uint32_t> instances, std::span<const glm::mat4> bones);
@@ -543,6 +545,11 @@ namespace Nox
         // world: the user's "ghost blocks"). Show LOD tints the coarse levels (green: 2x, red: 4x).
         void SetVoxelLodDistance(float voxels) { m_voxelLodDistanceVoxels = std::max(voxels, 0.0f); }
         float GetVoxelLodDistance() const { return m_voxelLodDistanceVoxels; }
+        // The chunk meshes' own level of detail (VX6 part 4; Renderer Settings > Voxel World > Chunk Mesh LOD Distance): chunks farther than
+        // this many voxels are one coarse mesh each. Its own setting since 2026-12-05 -- sharing LOD Distance, a value good for Chunk
+        // Meshes (192 for 1 m blocks) brought the bricks' coarse cells near and showed their ghost blocks again.
+        void SetVoxelMeshLodDistance(float voxels) { m_voxelMeshLodDistanceVoxels = std::max(voxels, 0.0f); }
+        float GetVoxelMeshLodDistance() const { return m_voxelMeshLodDistanceVoxels; }
         void SetVoxelShowLod(bool show) { m_voxelShowLod = show; }
         bool GetVoxelShowLod() const { return m_voxelShowLod; }
         // Voxels in the ray tracing scene (VX7): while Brick Boxes or Compute Rays draw a voxel world and something ray traces the scene,
@@ -1247,6 +1254,9 @@ namespace Nox
         void AbandonUpload(const StagingSpan& staging) { m_uploads.ReleaseStaging(staging); }
         // A mesh upload begun but never published (its copies not recorded): the staging and the ranges go back. Without a renderer: nothing.
         static void AbandonMeshUpload(const MeshUpload& upload);
+        // Whether a published mesh is in the ray tracing scene yet (its BLAS built in a frame: until then its instances draw but rays
+        // miss them). VX7: a voxel part's old mesh stays traced until its new one is.
+        bool IsMeshRayTraced(const MeshHandle& handle) const;
         uint64_t GetCompletedUploadValue() const { return m_uploads.GetCompletedValue(); }
         // Meshes that draw but are not ray traced yet (their BLAS waits for a frame's build budget).
         size_t GetPendingBlasBuilds() const { return m_blasBuilds.size(); }
@@ -2043,6 +2053,7 @@ namespace Nox
         float m_voxelUploadBudgetMB = 32.0f;
         float m_voxelLodDistanceVoxels = 640.0f;
         bool m_voxelShowLod = false;
+        float m_voxelMeshLodDistanceVoxels = 192.0f;
         bool m_voxelRayTracing = true;
         bool m_voxelsInRayTracing = false;
         bool m_voxelsDrawn = false; // this frame records the voxel passes
@@ -3045,6 +3056,7 @@ namespace Nox
             bool valid = false;   // the mesh is loaded
             bool evicted = false; // its BLAS is freed until a traced instance needs it
             uint32_t streamingId = UINT32_MAX; // streamed geometry (§5.7.2): built from its leaf cut instead
+            bool fastBuild = false;
         };
         std::vector<BlasSource> m_blasSources;
         uint32_t m_evictedBlasCount = 0;
@@ -3098,6 +3110,7 @@ namespace Nox
             uint32_t streamingId = UINT32_MAX;
             bool absolute = false; // indices into the whole vertex stream (vertices unused)
             uint32_t maxVertex = 0; // absolute: the highest vertex the indices reach
+            bool fastBuild = false; // MeshData::FastBuildBlas: PREFER_FAST_BUILD, no compaction
         };
         std::vector<BlasBuild> m_blasBuilds;
         nri::Buffer m_blasScratch; // shared by the builds of one frame, recorded one after another

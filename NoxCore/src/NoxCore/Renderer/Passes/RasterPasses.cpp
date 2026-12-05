@@ -245,7 +245,8 @@ namespace Nox
             const NriAccelerationStructureBuildDesc descC = desc.toNri();
             scratchSize = std::max(scratchSize, nriGetAccelerationStructureBuildSizes(m_device.handle(), &descC).buildScratchSize);
             builds.emplace_back(desc, selection.Target);
-            queries.push_back({ build.blasId, build.meshSlot, selection.Serial });
+            if (!build.fastBuild) // (built without ALLOW_COMPACTION: nothing to measure)
+                queries.push_back({ build.blasId, build.meshSlot, selection.Serial });
             m_gpuScene.SetMeshBlas(build.meshSlot, nriGetAccelerationStructureDeviceAddress(selection.Target));
         }
 

@@ -4238,6 +4238,11 @@ namespace Nox
         }
     }
 
+    bool Renderer::IsMeshRayTraced(const MeshHandle& handle) const
+    {
+        return handle.gpuSceneMesh != GpuScene::InvalidSlot && m_gpuScene.GetMeshBlasAddress(handle.gpuSceneMesh) != 0;
+    }
+
     void Renderer::AbandonMeshUpload(const MeshUpload& upload)
     {
         if (!s_Instance)
@@ -4277,6 +4282,7 @@ namespace Nox
 
         MeshUpload upload;
         upload.IsOpaque = isOpaque;
+        upload.FastBuildBlas = data.FastBuildBlas;
         if (!data.Pages.empty())
         {
             // Paged geometry carries the bounds of all its vertices (the arrays may hold only the root pages).
@@ -4577,7 +4583,8 @@ namespace Nox
             // The BLAS object now, its build in a frame (addBLASBuildPass).
             const ASBuildDesc buildDesc = blasBuildDesc({ .vertices = handle.vertices, .indices = handle.rtIndices, .isOpaque = upload.IsOpaque,
                                                           .absolute = upload.Streaming != nullptr,
-                                                          .maxVertex = handle.vertices.offset + handle.vertices.count - 1 });
+                                                          .maxVertex = handle.vertices.offset + handle.vertices.count - 1,
+                                                          .fastBuild = upload.FastBuildBlas });
             const NriAccelerationStructureBuildDesc buildDescC = buildDesc.toNri();
             const nri::AccelerationStructureBuildSizes buildSizes = nriGetAccelerationStructureBuildSizes(m_device.handle(), &buildDescC);
 
@@ -4622,10 +4629,11 @@ namespace Nox
         {
             m_blasBuilds.push_back({ .blasId = handle.blasId, .meshSlot = handle.gpuSceneMesh, .vertices = handle.vertices, .indices = handle.rtIndices,
                                      .isOpaque = upload.IsOpaque, .absolute = upload.Streaming != nullptr,
-                                     .maxVertex = handle.vertices.offset + handle.vertices.count - 1 });
+                                     .maxVertex = handle.vertices.offset + handle.vertices.count - 1, .fastBuild = upload.FastBuildBlas });
             if (m_blasSources.size() <= handle.blasId)
                 m_blasSources.resize(handle.blasId + 1);
-            m_blasSources[handle.blasId] = { handle.gpuSceneMesh, handle.vertices, handle.rtIndices, upload.IsOpaque, true, false, handle.streamingId };
+            m_blasSources[handle.blasId] = { handle.gpuSceneMesh, handle.vertices, handle.rtIndices, upload.IsOpaque, true, false, handle.streamingId,
+                                             upload.FastBuildBlas };
         }
         return handle;
     }
@@ -4652,7 +4660,8 @@ namespace Nox
     {
         return ASBuildDesc{
             .type = NRI_ACCELERATION_STRUCTURE_BOTTOM_LEVEL,
-            .flags = NRI_AS_BUILD_PREFER_FAST_TRACE | NRI_AS_BUILD_ALLOW_COMPACTION,
+            .flags = build.fastBuild ? static_cast<uint32_t>(NRI_AS_BUILD_PREFER_FAST_BUILD)
+                                     : static_cast<uint32_t>(NRI_AS_BUILD_PREFER_FAST_TRACE | NRI_AS_BUILD_ALLOW_COMPACTION),
             .triangles = {
                 nri::AccelerationStructureTrianglesDesc{
                     // Streamed geometry's indices address the whole stream (its pages lie anywhere in it).
@@ -7011,7 +7020,8 @@ namespace Nox
                                          .streamingId = source.streamingId, .absolute = true });
                 continue;
             }
-            const BlasBuild build{ blasId, source.meshSlot, source.vertices, source.indices, source.isOpaque };
+            BlasBuild build{ blasId, source.meshSlot, source.vertices, source.indices, source.isOpaque };
+            build.fastBuild = source.fastBuild;
             const ASBuildDesc buildDesc = blasBuildDesc(build);
             const NriAccelerationStructureBuildDesc buildDescC = buildDesc.toNri();
             const nri::AccelerationStructureBuildSizes sizes = nriGetAccelerationStructureBuildSizes(m_device.handle(), &buildDescC);
@@ -8314,6 +8324,12 @@ namespace Nox
     {
         for (uint32_t instance : instances)
             m_gpuScene.RemoveInstance(instance);
+    }
+
+    void Renderer::SetMeshInstancesRayTracedOnly(std::span<const uint32_t> instances, bool rayTracedOnly)
+    {
+        for (uint32_t instance : instances)
+            m_gpuScene.SetInstanceRayTracedOnly(instance, rayTracedOnly);
     }
 
     void Renderer::SetMeshInstancesHidden(std::span<const uint32_t> instances, bool hidden)

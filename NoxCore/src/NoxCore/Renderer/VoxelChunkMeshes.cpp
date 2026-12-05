@@ -39,6 +39,7 @@ namespace Nox
         constexpr size_t ChunksPerTask = 16;
         // Coarse chunks a coarse task meshes at most (nearest the camera first), and the levels' hysteresis and update step (voxels).
         constexpr size_t CoarseChunksPerTask = 64;
+        constexpr double CoarseCopyMs = 1.5;
         constexpr double LevelHysteresis = 4.0;
         constexpr double LevelUpdateStep = 4.0;
 
@@ -121,6 +122,7 @@ namespace Nox
 
     void VoxelChunkMeshes::RemoveInstances(Renderer& renderer)
     {
+        UpdateFading(renderer, true);
         std::vector<uint32_t> instances;
         for (auto& [_, slot] : m_Slots)
         {
@@ -139,6 +141,7 @@ namespace Nox
             m_Task.wait(); // (it reads m_State)
         m_Task = {};
         DropUploads();
+        m_Fading.clear(); // (with a renderer RemoveInstances above removed their instances; without, UnloadMesh deactivates them)
         m_Slots.clear(); // (each part's mesh is freed once no copy holds it)
         m_Built.clear();
         m_NextUpload = 0;
@@ -210,6 +213,7 @@ namespace Nox
             MeshData data;
             data.Name = "Voxel Surface";
             data.VertexColors = true;
+            data.FastBuildBlas = true; // (replaced often while a world streams and changes level)
             data.Vertices.resize(surface.Positions.size());
             for (size_t v = 0; v < surface.Positions.size(); ++v)
             {
@@ -494,14 +498,23 @@ namespace Nox
             m_CoarseQueue.insert(Voxel::ChunkKey(jobs[i].Chunk)); // (the rest: next time)
         if (jobs.size() > CoarseChunksPerTask)
             jobs.resize(CoarseChunksPerTask);
+        // The copies on the scene's thread within a budget (at least one): 64 chunks took several ms there (the user's profile); the rest
+        // waits for the next task.
+        NOX_PROFILE_SCOPE("Voxel Chunk Meshes: Coarse Snapshot");
         const Voxel::VoxelWorld& voxels = *m_World->World();
-        std::erase_if(jobs, [&voxels](Job& job)
+        const auto copyStart = std::chrono::steady_clock::now();
+        size_t copied = 0;
+        for (; copied < jobs.size(); ++copied)
         {
-            const Voxel::VoxelChunk* data = voxels.Find(job.Chunk);
-            if (data)
-                job.Data = std::make_unique<Voxel::VoxelChunk>(*data);
-            return !data;
-        });
+            if (copied > 0 && std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - copyStart).count() > CoarseCopyMs)
+                break;
+            if (const Voxel::VoxelChunk* data = voxels.Find(jobs[copied].Chunk))
+                jobs[copied].Data = std::make_unique<Voxel::VoxelChunk>(*data);
+        }
+        for (size_t i = copied; i < jobs.size(); ++i)
+            m_CoarseQueue.insert(Voxel::ChunkKey(jobs[i].Chunk));
+        jobs.resize(copied);
+        std::erase_if(jobs, [](const Job& job) { return !job.Data; });
         if (jobs.empty())
             return;
         auto shared = std::make_shared<std::vector<Job>>(std::move(jobs));
@@ -636,15 +649,60 @@ namespace Nox
                 renderer.RemoveMeshInstances(instances);
             for (uint64_t key : m_Remove)
                 m_Slots.erase(key); // (its mesh freed unless a copy still shares it)
+            if (!m_Fading.empty())
+            {
+                std::vector<uint32_t> fadingInstances;
+                std::vector<Fading> gone;
+                std::erase_if(m_Fading, [&](Fading& fading)
+                {
+                    if (!m_Remove.contains(fading.Key))
+                        return false;
+                    fadingInstances.insert(fadingInstances.end(), fading.Instances.begin(), fading.Instances.end());
+                    gone.push_back(std::move(fading));
+                    return true;
+                });
+                if (!fadingInstances.empty())
+                    renderer.RemoveMeshInstances(fadingInstances);
+                gone.clear(); // (instances first, then the meshes)
+            }
             for (const std::unique_ptr<UploadBatch>& batch : m_Uploads)
                 for (UploadBatch::Entry& entry : batch->Entries)
                     entry.Dropped = entry.Dropped || m_Remove.contains(entry.Key);
             m_Remove.clear();
         }
         FinishUploads(renderer, false);
+        UpdateFading(renderer, !renderer.IsSceneTlasUsed());
         UpdateRetirements();
         BeginUploads(renderer);
         m_FrameReplaceMs += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - replaceStart).count();
+    }
+
+    void VoxelChunkMeshes::UpdateFading(Renderer& renderer, bool all)
+    {
+        if (m_Fading.empty())
+            return;
+        // The instances first, then the old meshes (a mesh's geometry released under its instances frees them in the GPU scene, and
+        // removing them afterwards freed their ids twice -- see ReplaceParts).
+        std::vector<uint32_t> instances;
+        std::vector<Fading> done;
+        std::erase_if(m_Fading, [&](Fading& fading)
+        {
+            bool traced = all || !fading.New;
+            if (!traced)
+            {
+                traced = true;
+                for (const MeshHandle& handle : fading.New->Mesh->m_SubMeshes)
+                    traced = traced && renderer.IsMeshRayTraced(handle);
+            }
+            if (!traced)
+                return false;
+            instances.insert(instances.end(), fading.Instances.begin(), fading.Instances.end());
+            done.push_back(std::move(fading));
+            return true;
+        });
+        if (!instances.empty())
+            renderer.RemoveMeshInstances(instances);
+        done.clear(); // (the old meshes go now)
     }
 
     void VoxelChunkMeshes::BeginUploads(Renderer& renderer)
@@ -679,10 +737,20 @@ namespace Nox
             return true;
         };
         // The changed parts first (they replace what is drawn), then the build's.
+        // Nearest the camera first (what is in front of it, not the far edge: the user saw the land under the camera before the land ahead).
         bool full = false;
         std::vector<uint64_t> taken;
-        for (auto& [key, geometry] : m_Replace)
+        std::vector<std::pair<double, uint64_t>> order;
+        order.reserve(m_Replace.size());
+        for (const auto& [key, geometry] : m_Replace)
         {
+            const glm::dvec3 centre = (glm::dvec3(geometry.Part.Chunk) + 0.5) * double(Voxel::ChunkSize);
+            order.emplace_back(glm::length(centre - m_Eye), key);
+        }
+        std::sort(order.begin(), order.end());
+        for (const auto& [_, key] : order)
+        {
+            PartGeometry& geometry = m_Replace[key];
             if (!begin(geometry))
             {
                 full = true;
@@ -734,17 +802,31 @@ namespace Nox
             std::unique_ptr<UploadBatch> batch = std::move(m_Uploads.front());
             m_Uploads.pop_front();
             batch->Wait();
-            // The replaced parts' old instances first, then their old meshes (as for removed parts above).
-            std::vector<uint32_t> instances;
+            // The replaced parts' old instances first, then their old meshes (as for removed parts above). While the scene is ray traced
+            // the old mesh stays in the ray tracing scene (no longer drawn) until the new one's BLAS is built (UpdateFading): rays never
+            // miss the part meanwhile (the user's dark, unsettled lighting while flying).
+            const bool keepTraced = renderer.IsSceneTlasUsed();
+            ankerl::unordered_dense::map<uint64_t, size_t> fadingOf;
+            std::vector<uint32_t> instances, toRayOnly;
             for (const UploadBatch::Entry& entry : batch->Entries)
                 if (!entry.Dropped)
                     if (auto found = m_Slots.find(entry.Key); found != m_Slots.end())
                     {
-                        instances.insert(instances.end(), found->second.Instances.begin(), found->second.Instances.end());
+                        if (keepTraced && found->second.Mesh && !found->second.Instances.empty())
+                        {
+                            if (!m_RayTracedOnly)
+                                toRayOnly.insert(toRayOnly.end(), found->second.Instances.begin(), found->second.Instances.end());
+                            fadingOf[entry.Key] = m_Fading.size();
+                            m_Fading.push_back({ entry.Key, found->second.Mesh, std::move(found->second.Instances), nullptr });
+                        }
+                        else
+                            instances.insert(instances.end(), found->second.Instances.begin(), found->second.Instances.end());
                         found->second.Instances.clear();
                     }
             if (!instances.empty())
                 renderer.RemoveMeshInstances(instances);
+            if (!toRayOnly.empty())
+                renderer.SetMeshInstancesRayTracedOnly(toRayOnly, true);
             for (UploadBatch::Entry& entry : batch->Entries)
             {
                 if (entry.Dropped)
@@ -772,7 +854,9 @@ namespace Nox
                     part->Quads = entry.Geometry.Quads;
                     part->Triangles = entry.Geometry.Triangles;
                 }
-                m_Slots.erase(entry.Key); // (the old mesh freed unless a copy still shares it)
+                m_Slots.erase(entry.Key); // (the old mesh freed unless a copy still shares it -- or kept fading)
+                if (const auto fading = fadingOf.find(entry.Key); fading != fadingOf.end())
+                    m_Fading[fading->second].New = part;
                 if (part)
                     m_Slots[entry.Key].Mesh = std::move(part);
                 if ((entry.Key & CoarseBit) != 0) // (a coarse mesh drawn: the full-detail parts kept for it go next frame)
@@ -794,11 +878,17 @@ namespace Nox
             return nullptr;
         TakeTaskResult(); // (the task in flight changes m_State: done first; its parts wait in m_Replace for both)
         TakeCoarseResult();
-        // The uploads in flight: published into the shared slots (the copy then shares them too).
+        // The uploads in flight: published into the shared slots (the copy then shares them too); old meshes kept for the rays: gone.
         if (renderer)
+        {
             FinishUploads(*renderer, true);
+            UpdateFading(*renderer, true);
+        }
         else
+        {
             DropUploads();
+            m_Fading.clear();
+        }
         auto copy = std::make_shared<VoxelChunkMeshes>();
         copy->m_World = m_World;
         copy->m_State = std::make_unique<Voxel::VoxelMeshState>(*m_State);
@@ -845,8 +935,10 @@ namespace Nox
         if (world)
         {
             // Ray traced only: the levels a little past the bricks' fade band (its end at 1.25 LOD Distance, and the hysteresis).
-            const float lod = renderer.GetVoxelLodDistance();
-            m_LodVoxels = lod > 0.0f && rayTracedOnly ? lod * 1.25f + 2.0f * static_cast<float>(LevelHysteresis) : lod;
+            // Drawn: the chunk meshes' own LOD distance. Ray traced only: the bricks' (the meshes never coarser than the bricks drawn).
+            const float brickLod = renderer.GetVoxelLodDistance();
+            m_LodVoxels = rayTracedOnly ? (brickLod > 0.0f ? brickLod * 1.25f + 2.0f * static_cast<float>(LevelHysteresis) : 0.0f)
+                                        : renderer.GetVoxelMeshLodDistance();
             m_Eye = renderer.GetCameraWorldPosition() / static_cast<double>(WorldUnits::FromMeters(world->Desc().VoxelSize));
         }
         // Another world (or none): the old meshes go.

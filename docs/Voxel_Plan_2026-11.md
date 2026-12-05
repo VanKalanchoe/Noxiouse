@@ -516,6 +516,11 @@ Renderer Settings > Voxel World > Voxels in Ray Tracing is on; levels at 1.25 LO
 once on the GPU the sun / local lights' forced voxel shadow maps stop and the sky visibility stops double-darkening. Chosen over
 procedural AABBs: every ray query site (26) and hit shading reused unchanged, the watertight meshes and their LOD are the coarser
 mips, no AABB geometry in NoxRHI. Cost: many meshes at 10 cm (LOD Distance limits them). Not yet run. VX8 / VX9 are "later".
+**User test (2026-12-05):** Chunk Meshes far faster (land ahead still a little late when flying fast); bricks / rays showed ghost
+blocks again (the shared LOD Distance set to 192); ray tracing dark and unsettled while moving, BLAS builds 8 ms GPU a frame.
+**Fixed the same day:** Chunk Mesh LOD Distance of its own; coarse meshing 3x faster; coarse copies on a 1.5 ms budget; nearest
+uploads first; generation threads below normal; fast-build BLAS for voxel parts; a replaced part's old mesh traced until the new one
+is. Not yet re-run.
 
 The voxel draw (box list + DDA, depth only) in every pass that draws geometry itself: sun shadow cascades (cascade caching invalidated
 by edits inside a cascade's bounds), the local-light shadow atlas, the irradiance volume and reflection probe captures, extra views

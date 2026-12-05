@@ -557,6 +557,9 @@ namespace Nox
         // Vertex colors (glTF COLOR_0, Vertex::color): kept, in the color stream, only when set; the vertices' colors are ignored
         // (white) otherwise.
         bool VertexColors = false;
+        // Geometry replaced often (VX7: a streamed voxel world's chunk meshes): its BLAS built for a fast build, not compacted -- a
+        // fast-trace build with compaction cost several ms of GPU a frame while a 1 m world streamed (the user's ray tracing profile).
+        bool FastBuildBlas = false;
         // Morph targets: a mesh with them is one level (no cluster LOD, as skinned geometry: a simplified surface would move wrongly).
         std::vector<MorphTarget> Morphs;
         // Material variants of this submesh (empty for most meshes).

@@ -194,6 +194,17 @@ namespace Nox
         Voxel::ChunkFilter m_FineFilter;                        // the meshing state's chunks: those at level 0
         float m_LodVoxels = 0.0f;                               // Renderer Settings' LOD Distance (voxels); 0: off
         bool m_RayTracedOnly = false;                           // the instances registered ray traced only (Sync)
+        // A replaced part's old mesh while its new one waits for its BLAS (VX7): kept in the ray tracing scene (ray traced only, if it
+        // was drawn) so the rays never miss the part; removed once the new mesh is traced.
+        struct Fading
+        {
+            uint64_t Key = 0;
+            std::shared_ptr<PartMesh> Old;
+            std::vector<uint32_t> Instances;
+            std::shared_ptr<PartMesh> New; // (null: the part has no faces now)
+        };
+        std::vector<Fading> m_Fading;
+        void UpdateFading(Renderer& renderer, bool all); // all: every old mesh goes now
         glm::dvec3 m_Eye{ 0.0 };                                // the camera, in voxels
         glm::dvec3 m_LevelsEye{ 1.0e30 };                       // where the levels were last placed from
         float m_LevelsLod = -1.0f;
