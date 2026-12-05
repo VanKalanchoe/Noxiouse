@@ -2343,6 +2343,23 @@ namespace Nox
             return;
         for (std::string line; std::getline(in, line);)
         {
+            // Renderer Settings > Voxel World (saved with the viewports since 2026-12-05: the user's LOD distances were lost at every start).
+            if (m_Renderer && line.rfind("Voxel", 0) == 0)
+            {
+                int mode = 0, traced = 1;
+                float value = 0.0f;
+                if (sscanf(line.c_str(), "VoxelVisibility=%d", &mode) == 1 && mode >= 0 && mode <= 2)
+                    m_Renderer->SetVoxelVisibility(static_cast<Renderer::VoxelVisibility>(mode));
+                else if (sscanf(line.c_str(), "VoxelLodDistance=%f", &value) == 1)
+                    m_Renderer->SetVoxelLodDistance(value);
+                else if (sscanf(line.c_str(), "VoxelMeshLodDistance=%f", &value) == 1)
+                    m_Renderer->SetVoxelMeshLodDistance(value);
+                else if (sscanf(line.c_str(), "VoxelRayTracing=%d", &traced) == 1)
+                    m_Renderer->SetVoxelRayTracing(traced != 0);
+                else if (sscanf(line.c_str(), "VoxelUploadBudget=%f", &value) == 1)
+                    m_Renderer->SetVoxelUploadBudget(value);
+                continue;
+            }
             int index = 0, open = 0, view = 0, grid = 1, resolution = 0, realtime = 1, cameraPos = 0;
             unsigned flags = Renderer::ExtraViewOutline;
             const int read = sscanf(line.c_str(), "Viewport%d=%d,%d,%u,%d,%d,%d,%d",
@@ -2388,6 +2405,12 @@ namespace Nox
                 << (slot.Realtime ? 1 : 0) << ","
                 << (slot.ShowCameraPosition ? 1 : 0) << "\n";
         }
+        if (m_Renderer)
+            out << "VoxelVisibility=" << static_cast<int>(m_Renderer->GetVoxelVisibility()) << "\n"
+                << "VoxelLodDistance=" << m_Renderer->GetVoxelLodDistance() << "\n"
+                << "VoxelMeshLodDistance=" << m_Renderer->GetVoxelMeshLodDistance() << "\n"
+                << "VoxelRayTracing=" << (m_Renderer->GetVoxelRayTracing() ? 1 : 0) << "\n"
+                << "VoxelUploadBudget=" << m_Renderer->GetVoxelUploadBudget() << "\n";
     }
 
     void EditorLayer::OpenViewport(int index)

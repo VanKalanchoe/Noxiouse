@@ -75,6 +75,7 @@ namespace Nox::Voxel
                 return result.Mapping[index];
             VoxelMaterial look = MaterialFromVox(scene, index, options.EmissionScale);
             look.Name = options.NamePrefix + " " + std::to_string(index);
+            look.FootstepSurface = options.FootstepSurface;
             MaterialId id = Air;
             if (options.Materials == StampMaterials::Nearest)
                 id = table.Nearest(look);

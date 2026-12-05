@@ -2350,6 +2350,66 @@ static void TestVoxelCoarseChunkMesh()
     }
 }
 
+// An endless world's saved edits compact too (2026-12-05; before, never: a chunk streamed out would have been snapshot empty) -- the
+// streamed-out edited chunks from the encodings the world keeps of them.
+static void TestVoxelEndlessCompaction()
+{
+    using namespace VoxelWorldTest;
+    SECTION("voxel edits compact in an endless world");
+
+    Nox::Voxel::VoxelSceneWorldDesc desc;
+    desc.Streaming = true;
+    desc.ViewDistance = 2;
+    Nox::Voxel::VoxelSceneWorld original(desc);
+    while (!original.IsReady())
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    std::shared_ptr<Nox::Voxel::VoxelSceneWorld> world = original.CloneForEditing();
+
+    // A dig at the origin's surface.
+    int surface = 600;
+    while (surface > -600 && world->World()->GetVoxel({ 3, surface, 3 }) == Air)
+        --surface;
+    const VoxelBrush brush = VoxelBrush::Sphere(glm::dvec3(3.5, surface + 0.5, 3.5), 12.0, BrushOperation::Subtract);
+    const auto edit = world->Apply(brush);
+    std::map<uint64_t, uint64_t> hashes; // chunk -> its voxels after the dig
+    for (const glm::ivec3& chunk : edit.Brush.ChangedChunks)
+        if (const VoxelChunk* data = world->World()->Find(chunk))
+            hashes[ChunkKey(chunk)] = data->Hash();
+    auto edits = std::make_shared<const VoxelEdits>(VoxelEdits{ world->GeneratorHash(), desc.Seed, desc.VoxelSize })->With(brush, std::string());
+
+    // Away until those chunks stream out (kept encoded), then compacted.
+    for (int i = 0; i < 2000; ++i)
+    {
+        world->Stream({ glm::dvec3(4000.0, surface, 0.0) }, 8, 32);
+        bool gone = true;
+        for (const auto& [key, _] : hashes)
+            gone = gone && !world->World()->Find(ChunkFromKey(key));
+        if (gone)
+            break;
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
+    std::vector<glm::ivec3> touched = world->EditedChunks();
+    const std::vector<glm::ivec3> kept = world->RetainedChunks();
+    touched.insert(touched.end(), kept.begin(), kept.end());
+    const auto compacted = edits->Compacted(*world->World(), touched, [&](const glm::ivec3& chunk) { return world->RetainedEncoding(chunk); });
+    size_t matched = 0, streamedOut = 0;
+    for (const auto& [key, hash] : hashes)
+    {
+        streamedOut += world->World()->Find(ChunkFromKey(key)) == nullptr;
+        for (const VoxelEdits::ChunkSnapshot& snapshot : compacted->Chunks)
+            if (ChunkKey(snapshot.Chunk) == key)
+            {
+                VoxelChunk decoded;
+                std::string error;
+                matched += VoxelChunk::Decode(snapshot.Encoded, decoded, error) && decoded.Hash() == hash;
+            }
+    }
+    world->FinishStreaming();
+    CHECK(!hashes.empty() && streamedOut == hashes.size() && matched == hashes.size() && compacted->Edits.empty(),
+          "a dig changed {} chunk(s), all streamed out ({}); the compacted edits hold {} snapshot(s) and no brushes, {} of the dug chunks equal "
+          "to them as they were dug", hashes.size(), streamedOut, compacted->Chunks.size(), matched);
+}
+
 // Debris (VX5 part 4b): the removed voxels a dig samples are real (solid with that material before, air after) and the same on every
 // machine; the pieces thrown from them fall, rest on the voxels, never end up inside one, stay within the budget and fade out.
 static void TestVoxelDebris()

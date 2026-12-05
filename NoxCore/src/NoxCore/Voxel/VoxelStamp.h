@@ -31,6 +31,7 @@ namespace Nox::Voxel
         StampMaterials Materials = StampMaterials::AddEntries;
         std::string NamePrefix = "Vox"; // new entries are called "<prefix> <palette index>"
         float EmissionScale = 1.0f;     // as the import's Emission Scale (emission = _emit x 2^(_flux + 1) x this)
+        std::string FootstepSurface;    // the new entries' footstep / impact surface (empty: Default)
     };
 
     struct StampResult
