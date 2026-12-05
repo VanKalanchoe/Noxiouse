@@ -1,4 +1,5 @@
 #include "Renderer.h"
+#include "NoxCore/Voxel/VoxelSceneWorld.h"
 #include "NoxCore/Renderer/Font.h"
 #include "NoxCore/Core/Application.h"
 #include "NoxCore/Math/Math.h"
@@ -367,6 +368,45 @@ namespace Nox
         const int descriptorIndex = static_cast<int>(s_VirtualTextureSlots.contains(slot) ? slot | shaderio::MaterialTextureVirtual : slot);
         descriptorCache.emplace(path, descriptorIndex);
         return descriptorIndex;
+    }
+
+    // A texture asset's bindless slot (with the virtual flag), its load requested; 0xFFFFFFFF while it loads or when it is not a texture.
+    static uint32_t TextureSlotOfAsset(AssetHandle handle, bool& pending)
+    {
+        if (handle == 0 || !AssetManager::IsAssetHandleValid(handle))
+            return 0xFFFFFFFFu;
+        const AssetState state = AssetManager::RequestAsset(handle);
+        if (state == AssetState::Loading)
+        {
+            pending = true;
+            return 0xFFFFFFFFu;
+        }
+        const Texture2D* texture = state == AssetState::Ready ? AssetManager::FindLoadedAsset<Texture2D>(handle) : nullptr;
+        if (!texture)
+            return 0xFFFFFFFFu;
+        const uint32_t slot = texture->GetDescriptorIndexSlot();
+        return s_VirtualTextureSlots.contains(slot) ? slot | shaderio::MaterialTextureVirtual : slot;
+    }
+
+    std::vector<Voxel::Gpu::Material> Renderer::resolveVoxelBlockTextures(const Voxel::VoxelSceneWorld& world, bool& pending)
+    {
+        pending = false;
+        std::vector<Voxel::Gpu::Material> materials = world.Materials();
+        const Voxel::VoxelMaterialTable& table = world.MaterialTable();
+        for (size_t id = 0; id < materials.size() && id < table.Size(); ++id)
+        {
+            const Voxel::VoxelMaterial& source = table.Get(static_cast<Voxel::MaterialId>(id));
+            if (source.TopTexture == 0 && source.SideTexture == 0 && source.BottomTexture == 0)
+                continue;
+            // Top and Bottom fall back to Side (as the chunk meshes' Voxel::FaceTexture).
+            const uint32_t side = TextureSlotOfAsset(source.SideTexture, pending);
+            const uint32_t top = source.TopTexture != 0 ? TextureSlotOfAsset(source.TopTexture, pending) : side;
+            const uint32_t bottom = source.BottomTexture != 0 ? TextureSlotOfAsset(source.BottomTexture, pending) : side;
+            materials[id].TopTexture = top;
+            materials[id].SideTexture = side;
+            materials[id].BottomTexture = bottom;
+        }
+        return materials;
     }
 
     // Main thread (resolves textures and requests their loads).
@@ -4345,6 +4385,7 @@ namespace Nox
         {
             nri::Buffer grownFrom;
             upload.Handle.colors = m_colorStream.Reserve(upload.Handle.vertices.offset, upload.Handle.vertices.count, grownFrom);
+            upload.Handle.colorOcclusion = data.VertexColorOcclusion;
             if (grownFrom)
                 handleStreamGrowth(m_colorStream, std::move(grownFrom));
             if (!upload.Handle.colors)
@@ -4513,7 +4554,7 @@ namespace Nox
         gpuMesh.pageOffset = streamed ? handle.geometryPages.offset : shaderio::NoGeometryRange;
         gpuMesh.pageCount = streamed ? static_cast<uint32_t>(data.Pages.size()) : 0u;
         // A streamed mesh has colors in every page when it has them at all (its root pages' range may have failed alone: then none).
-        gpuMesh.flags = handle.colors ? shaderio::GpuMeshVertexColors : 0u;
+        gpuMesh.flags = handle.colors ? shaderio::GpuMeshVertexColors | (handle.colorOcclusion ? shaderio::GpuMeshVertexOcclusion : 0u) : 0u;
 
         // Local bounds of the (bind pose) vertices; paged geometry has them from its cook (its arrays may hold only the root pages).
         glm::vec3 boundsMin(std::numeric_limits<float>::max());

@@ -47,13 +47,16 @@ namespace Nox::Voxel
         // loads ViewDistance around the origin).
         bool Streaming = false;
         int32_t ViewDistance = 8;        // chunks (64 voxels each), horizontally
+        std::vector<VoxelBlockTexture> BlockTextures; // applied to the material table after generation and stamping
+        float CornerOcclusion = 0.5f;    // corner ambient occlusion (0: none, 1: a corner between two solid neighbours black in ambient light)
         bool operator==(const VoxelSceneWorldDesc& other) const
         {
             const bool editsEqual = Edits == other.Edits || ((!Edits || Edits->Empty()) && (!other.Edits || other.Edits->Empty())) ||
                                     (Edits && other.Edits && Edits->Hash() == other.Edits->Hash());
             return VoxelSize == other.VoxelSize && Seed == other.Seed && Terrain == other.Terrain && RegionRadius == other.RegionRadius &&
                    StampFile == other.StampFile && StampPosition == other.StampPosition && StampOnTerrain == other.StampOnTerrain && StampSurface == other.StampSurface && editsEqual &&
-                   SecretLayer == other.SecretLayer && Streaming == other.Streaming && ViewDistance == other.ViewDistance;
+                   SecretLayer == other.SecretLayer && Streaming == other.Streaming && ViewDistance == other.ViewDistance &&
+                   BlockTextures == other.BlockTextures && CornerOcclusion == other.CornerOcclusion;
         }
     };
 

@@ -35,7 +35,8 @@ namespace Nox::Voxel
         // From the x columns of a padded 34^3 cube (index y + 34 z, bit x; the border bits what lies beyond the part) to quads: the y and z
         // columns by transposing, the faces per plane, greedy per plane. materialAt(x, y, z): the material of a solid cell of the part.
         template <typename MaterialAt>
-        void MeshPaddedColumns(std::array<std::array<uint64_t, Padded * Padded>, 3>& columns, const MaterialAt& materialAt, std::vector<VoxelQuad>& out)
+        void MeshPaddedColumns(std::array<std::array<uint64_t, Padded * Padded>, 3>& columns, const MaterialAt& materialAt, std::vector<VoxelQuad>& out,
+                               bool cornerLevels)
         {
             std::array<uint64_t, Padded * Padded>& xColumns = columns[0];
         // Transposes: for each z, rows y of bits x become rows x of bits y (the y columns, index z + 34 x); for each y, rows z of bits x
@@ -86,7 +87,25 @@ namespace Nox::Voxel
                                 p[v] = cv;
                                 const MaterialId material = materialAt(p.x - 1, p.y - 1, p.z - 1); // (inside the part)
                                 const uint32_t face = static_cast<uint32_t>(d * 2 + (positive ? 0 : 1));
-                                const uint32_t key = static_cast<uint32_t>(material) | (static_cast<uint32_t>(slice) << 16) | (face << 21);
+                                // The corner light levels: the voxels in front of the face (the padded cube's border holds the neighbours').
+                                uint32_t corners = 0xFFu;
+                                if (cornerLevels)
+                                {
+                                glm::ivec3 q = p;
+                                q[d] += positive ? 1 : -1;
+                                auto solid = [&](int32_t du, int32_t dv)
+                                {
+                                    glm::ivec3 s = q;
+                                    s[u] += du;
+                                    s[v] += dv;
+                                    return ((columns[0][s.y + Padded * s.z] >> s.x) & 1ull) != 0;
+                                };
+                                const bool u0 = solid(-1, 0), u1 = solid(1, 0), v0 = solid(0, -1), v1 = solid(0, 1);
+                                auto level = [](bool s1, bool s2, bool c) { return (s1 && s2) ? 0u : 3u - uint32_t(s1) - uint32_t(s2) - uint32_t(c); };
+                                corners = level(u0, v0, solid(-1, -1)) | (level(u1, v0, solid(1, -1)) << 2) |
+                                          (level(u1, v1, solid(1, 1)) << 4) | (level(u0, v1, solid(-1, 1)) << 6);
+                                }
+                                const uint32_t key = static_cast<uint32_t>(material) | (static_cast<uint32_t>(slice) << 16) | (face << 21) | (corners << 24);
                                 planes[key][cv - 1] |= 1u << (cu - 1);
                             }
                         }
@@ -99,7 +118,8 @@ namespace Nox::Voxel
             {
                 const MaterialId material = static_cast<MaterialId>(key & 0xffffu);
                 const uint8_t slice = static_cast<uint8_t>((key >> 16) & 31u);
-                const uint8_t face = static_cast<uint8_t>(key >> 21);
+                const uint8_t face = static_cast<uint8_t>((key >> 21) & 7u);
+                const uint8_t corners = static_cast<uint8_t>(key >> 24);
                 for (int32_t b = 0; b < Part; ++b)
                 {
                     while (rows[b] != 0)
@@ -114,14 +134,14 @@ namespace Nox::Voxel
                             ++h;
                         }
                         rows[b] &= ~mask;
-                        out.push_back({ face, slice, static_cast<uint8_t>(a), static_cast<uint8_t>(b), static_cast<uint8_t>(w), static_cast<uint8_t>(h), material });
+                        out.push_back({ face, slice, static_cast<uint8_t>(a), static_cast<uint8_t>(b), static_cast<uint8_t>(w), static_cast<uint8_t>(h), material, corners });
                     }
                 }
             }
         }
     }
 
-    void MeshChunkPart(const VoxelWorld& world, const glm::ivec3& chunkPos, const glm::ivec3& part, std::vector<VoxelQuad>& out)
+    void MeshChunkPart(const VoxelWorld& world, const glm::ivec3& chunkPos, const glm::ivec3& part, std::vector<VoxelQuad>& out, bool cornerLevels)
     {
         const VoxelChunk* chunk = world.Find(chunkPos);
         if (!chunk)
@@ -151,7 +171,8 @@ namespace Nox::Voxel
                             xColumns[(by * BrickSize + y + 1) + Padded * (bz * BrickSize + z + 1)] |= ((mask[z] >> (y * 8)) & 0xffull) << (bx * BrickSize + 1);
                 }
         {
-            // The border: only the six 32 x 32 squares the faces look across (the padded cube's edges and corners are never read).
+            // The border: the six 32 x 32 squares the faces look across, and the cube's edges and corners (the corner occlusion reads
+            // them).
             const glm::ivec3 world0 = chunkPos * ChunkSize + local0 - 1; // padded voxel 0 in world coordinates
             const VoxelChunk* cached = nullptr;
             glm::ivec3 cachedPos(INT32_MIN);
@@ -180,11 +201,28 @@ namespace Nox::Voxel
                         if (solid(a, b, side)) // z = side: x = a, y = b
                             xColumns[b + Padded * side] |= 1ull << a;
                     }
+            for (int32_t s1 : { 0, Padded - 1 })
+                for (int32_t s2 : { 0, Padded - 1 })
+                {
+                    for (int32_t a = 1; a <= Part; ++a)
+                    {
+                        if (solid(a, s1, s2)) // the edges along x
+                            xColumns[s1 + Padded * s2] |= 1ull << a;
+                        if (solid(s1, a, s2)) // along y
+                            xColumns[a + Padded * s2] |= 1ull << s1;
+                        if (solid(s1, s2, a)) // along z
+                            xColumns[s2 + Padded * a] |= 1ull << s1;
+                    }
+                    for (int32_t s3 : { 0, Padded - 1 }) // the corners
+                        if (solid(s1, s2, s3))
+                            xColumns[s2 + Padded * s3] |= 1ull << s1;
+                }
         }
-        MeshPaddedColumns(columns, [&](int32_t x, int32_t y, int32_t z) { return chunk->Get(local0.x + x, local0.y + y, local0.z + z); }, out);
+        MeshPaddedColumns(columns, [&](int32_t x, int32_t y, int32_t z) { return chunk->Get(local0.x + x, local0.y + y, local0.z + z); }, out,
+                          cornerLevels);
     }
 
-    void MeshCoarseChunk(const VoxelChunk& chunk, int level, std::vector<VoxelQuad>& out)
+    void MeshCoarseChunk(const VoxelChunk& chunk, int level, std::vector<VoxelQuad>& out, bool cornerLevels)
     {
         level = std::clamp(level, 1, 2);
         const int32_t cell = 1 << level;                 // voxels a cell, per axis
@@ -266,7 +304,7 @@ namespace Nox::Voxel
                         row |= 1ull << (x + 1);
                 columns[0][(y + 1) + Padded * (z + 1)] = row;
             }
-        MeshPaddedColumns(columns, [&](int32_t x, int32_t y, int32_t z) { return materials[cellIndex(x, y, z)]; }, out);
+        MeshPaddedColumns(columns, [&](int32_t x, int32_t y, int32_t z) { return materials[cellIndex(x, y, z)]; }, out, cornerLevels);
     }
 
     glm::vec3 QuadNormal(uint8_t face)
@@ -387,24 +425,59 @@ namespace Nox::Voxel
         }
     }
 
+    float QuadCornerLevel(const VoxelQuad& quad, const glm::vec3& point)
+    {
+        const int32_t d = quad.Face / 2, u = (d + 1) % 3, v = (d + 2) % 3;
+        const float tu = std::clamp((point[u] - quad.A) / std::max<float>(quad.W, 1.0f), 0.0f, 1.0f);
+        const float tv = std::clamp((point[v] - quad.B) / std::max<float>(quad.H, 1.0f), 0.0f, 1.0f);
+        auto corner = [&quad](int i) { return static_cast<float>((quad.Corners >> (2 * i)) & 3u); };
+        return glm::mix(glm::mix(corner(0), corner(1), tu), glm::mix(corner(3), corner(2), tu), tv);
+    }
+
+    uint64_t FaceTexture(const VoxelMaterial& material, uint8_t face)
+    {
+        if (face == 2)
+            return material.TopTexture != 0 ? material.TopTexture : material.SideTexture;
+        if (face == 3)
+            return material.BottomTexture != 0 ? material.BottomTexture : material.SideTexture;
+        return material.SideTexture;
+    }
+
+    glm::vec2 FaceUV(uint8_t face, const glm::vec3& voxel)
+    {
+        switch (face)
+        {
+        case 0: return { -voxel.z, -voxel.y }; // +X
+        case 1: return { voxel.z, -voxel.y };  // -X
+        case 2: return { voxel.x, voxel.z };   // +Y
+        case 3: return { voxel.x, -voxel.z };  // -Y
+        case 4: return { voxel.x, -voxel.y };  // +Z
+        default: return { -voxel.x, -voxel.y }; // -Z
+        }
+    }
+
     VoxelPartMesh BuildPartMesh(const std::vector<VoxelQuad>& quads, const VoxelMaterialTable& materials, float voxelSizeWorldUnits,
-                                const glm::ivec3& partOriginVoxel, const glm::ivec3& anchorVoxel, const VoxelCornerSet* corners)
+                                const glm::ivec3& partOriginVoxel, const glm::ivec3& anchorVoxel, const VoxelCornerSet* corners, float cellVoxels,
+                                float cornerOcclusion)
     {
         VoxelPartMesh mesh;
         mesh.Quads = static_cast<uint32_t>(quads.size());
         const glm::vec3 offset(partOriginVoxel - anchorVoxel); // whole voxels: exact in float
-        // Surface classes: materials with the same roughness, metallic and emission share a submesh (the colour is per vertex).
-        std::vector<std::tuple<float, float, glm::vec3>> classes;
-        ankerl::unordered_dense::map<MaterialId, uint32_t> classOf;
+        // Surface classes: materials with the same roughness, metallic, emission and block texture (of the face) share a submesh (the
+        // colour is per vertex; white where a texture replaces it).
+        using Key = std::tuple<float, float, glm::vec3, uint64_t>;
+        std::vector<Key> classes;
+        ankerl::unordered_dense::map<uint32_t, uint32_t> classOf; // material * 8 + face -> class
         std::vector<glm::vec3> points;
         std::vector<uint32_t> triangles;
         for (const VoxelQuad& quad : quads)
         {
-            auto [found, inserted] = classOf.try_emplace(quad.Material, 0u);
+            const VoxelMaterial& m = materials.Get(quad.Material);
+            const uint64_t texture = FaceTexture(m, quad.Face);
+            auto [found, inserted] = classOf.try_emplace(static_cast<uint32_t>(quad.Material) * 8u + quad.Face, 0u);
             if (inserted)
             {
-                const VoxelMaterial& m = materials.Get(quad.Material);
-                const std::tuple<float, float, glm::vec3> key(m.Roughness, m.Metallic, m.Emission * m.EmissionStrength);
+                const Key key(m.Roughness, m.Metallic, m.Emission * m.EmissionStrength, texture);
                 const auto existing = std::find(classes.begin(), classes.end(), key);
                 found->second = static_cast<uint32_t>(existing - classes.begin());
                 if (existing == classes.end())
@@ -414,19 +487,32 @@ namespace Nox::Voxel
                     surface.Roughness = std::get<0>(key);
                     surface.Metallic = std::get<1>(key);
                     surface.Emission = std::get<2>(key);
+                    surface.Texture = texture;
                     mesh.Surfaces.push_back(std::move(surface));
                 }
             }
             VoxelMeshSurface& surface = mesh.Surfaces[found->second];
             const glm::vec3 normal = QuadNormal(quad.Face);
-            const glm::vec4 color(glm::vec3(materials.Get(quad.Material).BaseColor), 1.0f);
+            const glm::vec3 color = texture != 0 ? glm::vec3(1.0f) : glm::vec3(m.BaseColor);
             TriangulateQuad(quad, partOriginVoxel, corners, points, triangles);
+            // A plain quad split along the diagonal between its brighter corners: a single dark corner stays in its own triangle instead
+            // of shading the whole quad (the other diagonal runs a dark streak across it).
+            if (cornerOcclusion > 0.0f && points.size() == 4)
+            {
+                auto level = [&quad](int i) { return (quad.Corners >> (2 * i)) & 3u; };
+                if (level(1) + level(3) > level(0) + level(2))
+                    triangles.assign({ 0u, 1u, 3u, 1u, 2u, 3u });
+            }
             const uint32_t first = static_cast<uint32_t>(surface.Positions.size());
             for (const glm::vec3& point : points)
             {
                 surface.Positions.push_back((point + offset) * voxelSizeWorldUnits);
                 surface.Normals.push_back(normal);
-                surface.Colors.push_back(color);
+                // (alpha: the corner occlusion -- MeshData::VertexColorOcclusion)
+                const float occlusion = cornerOcclusion > 0.0f ? 1.0f - cornerOcclusion * (3.0f - QuadCornerLevel(quad, point)) / 3.0f : 1.0f;
+                surface.Colors.push_back(glm::vec4(color, occlusion));
+                if (texture != 0) // (from the part's corner: a whole number of voxels off the world's, the same texture -- it repeats every voxel)
+                    surface.UVs.push_back(FaceUV(quad.Face, point * cellVoxels));
             }
             for (uint32_t index : triangles)
                 surface.Indices.push_back(first + index);

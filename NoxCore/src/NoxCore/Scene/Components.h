@@ -33,6 +33,7 @@
 #include "NoxCore/Audio/AcousticData.h"
 #include "NoxCore/Scripting/ScriptTypes.h"
 #include "NoxCore/Renderer/DataTypes.h"
+#include "NoxCore/Voxel/VoxelTypes.h"
 
 namespace Nox::Voxel { struct VoxelEdits; }
 
@@ -1055,6 +1056,12 @@ namespace Nox
         // by a dig, or within NetRevealDistance of a player's own entity. Off: every machine generates everything (a friends' server).
         bool HideUndergroundContent = true;
         float NetRevealDistance = 32.0f; // metres
+        // Block textures: per material (by name), textures on the voxels' top, side and bottom faces instead of the base colour; saved as
+        // "VoxelBlockTextures".
+        std::vector<Voxel::VoxelBlockTexture> BlockTextures;
+        // Corner ambient occlusion (the block look): a face darkens towards its edges and corners where solid voxels stand next to it, in
+        // the ambient and indirect light. 0: none; 1: a corner between two solid neighbours black.
+        float CornerOcclusion = 0.5f;
         // The edits made in the editor (VX5 part 2: the Voxel Brush tool), saved with the scene ("VoxelWorldEdits"), replayed when the
         // world is built. Immutable: each edit makes a new one (null: none).
         std::shared_ptr<const Voxel::VoxelEdits> Edits;

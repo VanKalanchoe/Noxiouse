@@ -103,6 +103,22 @@ namespace Nox::Voxel
             }
         }
 
+        // Block textures (by material name; a stamped model's materials are "<file name> <palette index>").
+        for (const VoxelBlockTexture& block : m_Desc.BlockTextures)
+        {
+            const MaterialId id = m_Table.Find(block.Material);
+            if (id == Air)
+            {
+                if (!block.Material.empty())
+                    m_Warning += (m_Warning.empty() ? "" : "; ") + ("block textures name a material the world does not have (" + block.Material + ")");
+                continue;
+            }
+            VoxelMaterial& material = m_Table.Edit(id);
+            material.TopTexture = block.Top;
+            material.SideTexture = block.Side;
+            material.BottomTexture = block.Bottom;
+        }
+
         // The scene's saved edits (VX5 part 2): on the terrain and stamp they were made on -- on other terrain they are applied anyway,
         // and the warning says so.
         if (m_Desc.Edits && !m_Desc.Edits->Empty())

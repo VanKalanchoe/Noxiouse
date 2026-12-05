@@ -6,11 +6,21 @@
 #include <glm/glm.hpp>
 
 #include <cstdint>
+#include <string>
 
 namespace Nox::Voxel
 {
     using MaterialId = uint16_t;
     inline constexpr MaterialId Air = 0;
+
+    // A material's block textures (texture assets; 0: none), set on the Voxel World component and applied to the world's material table
+    // by name when it is built.
+    struct VoxelBlockTexture
+    {
+        std::string Material;
+        uint64_t Top = 0, Side = 0, Bottom = 0;
+        bool operator==(const VoxelBlockTexture& other) const = default;
+    };
 
     inline constexpr int32_t ChunkSize = 64;
     inline constexpr int32_t BrickSize = 8;

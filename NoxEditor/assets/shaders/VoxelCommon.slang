@@ -170,6 +170,118 @@ float3 voxel_face_normal(uint face)
     return face < 2u ? float3(sign, 0.0, 0.0) : (face < 4u ? float3(0.0, sign, 0.0) : float3(0.0, 0.0, sign));
 }
 
+// --- Block textures (VoxelMaterial Top / Side / Bottom; the chunk meshes' UVs: VoxelChunkMesher.cpp FaceTexture / FaceUV) ---
+
+// A face's texture slot: Top on +Y, Bottom on -Y, Side on the others (the renderer filled Top and Bottom with Side where they have none;
+// 0xFFFFFFFF: none -- the base colour).
+uint voxel_face_texture(GpuVoxelMaterial material, uint face)
+{
+    return face == 2u ? material.topTexture : (face == 3u ? material.bottomTexture : material.sideTexture);
+}
+
+// A face's texture coordinates at a point (voxel units): the face's two axes, a side texture upright and not mirrored seen from outside;
+// one texture per voxel face (the sampler repeats).
+float2 voxel_face_uv(uint face, float3 p)
+{
+    switch (face)
+    {
+    case 0u: return float2(-p.z, -p.y);
+    case 1u: return float2(p.z, -p.y);
+    case 2u: return float2(p.x, p.z);
+    case 3u: return float2(p.x, -p.z);
+    case 4u: return float2(p.x, -p.y);
+    default: return float2(-p.x, -p.y);
+    }
+}
+
+// The surface colour at a voxel face point: the face's block texture where the material has one (it replaces the base colour), else the
+// base colour. voxelPos: voxel units (relative to originVoxel -- whole voxels, so the texture lines up as in absolute coordinates);
+// pixelVoxels: how many voxels one pixel covers there (the mip level: texels per pixel).
+float3 voxel_surface_color(UniformBufferObject ubo, GpuVoxelMaterial material, uint face, float3 voxelPos, float pixelVoxels)
+{
+    const uint texture = face < 6u ? voxel_face_texture(material, face) : 0xFFFFFFFFu;
+    if (texture == 0xFFFFFFFFu)
+        return material.baseColor.rgb;
+    uint width, height;
+    MaterialTextureSize(ubo, texture, width, height);
+    const float lod = log2(max(pixelVoxels * float(max(width, height)), 1e-6));
+    const SamplerState samp = SamplerState.Handle(uint2(SamplerIndex::SAMPLER_LINEAR_REPEAT, 0));
+    return SampleMaterialTextureLevel(ubo, texture, samp, frac(voxel_face_uv(face, voxelPos)), max(lod, 0.0)).rgb;
+}
+
+// --- Corner ambient occlusion (the block look; the chunk meshes bake the same per vertex: VoxelChunkMesher.cpp CornerLevels) ---
+
+// World voxel `voxel` (absolute) solid at full detail; outside the grid or in a missing chunk: air.
+bool voxel_occupied(GpuVoxelWorld world, int3 voxel)
+{
+    const int3 chunk = voxel >> 6; // (arithmetic shift: floor for negative voxels too)
+    const int3 g = chunk - world.gridMin;
+    if (any(g < 0) || any(g >= world.gridSize))
+        return false;
+    const uint slot = BufferRef<uint>(world.gridReference)[uint(g.x + world.gridSize.x * (g.y + world.gridSize.y * g.z))];
+    if (slot == VOXEL_NO_CHUNK || slot >= world.chunkCount)
+        return false;
+    const int3 local = voxel - chunk * 64;
+    const uint entry = voxel_brick_entry(world, slot, voxel_lod_brick_index(0u, local >> 3));
+    if (entry == 0u)
+        return false;
+    if ((entry & VOXEL_ENTRY_UNIFORM) != 0u)
+        return true;
+    return voxel_solid(world, entry & VOXEL_ENTRY_PAYLOAD, local & 7);
+}
+
+// A face corner's light level (0..3, as Minecraft's smooth lighting): two solid sides close it (0), else 3 less each solid side and the
+// solid diagonal.
+float voxel_corner_level(bool side1, bool side2, bool corner)
+{
+    return (side1 && side2) ? 0.0 : 3.0 - float(side1) - float(side2) - float(corner);
+}
+
+// The occlusion at a point of face `face` of world voxel `voxel` (absolute): the four corner levels from the voxels in front of the face
+// (the face's plane moved one voxel out), bilinear over the face at `inFace` (0..1 along the face's u and v axes), 1 - strength x the
+// darkness. 1 when switched off.
+float voxel_corner_occlusion(GpuVoxelWorld world, int3 voxel, uint face, float2 inFace)
+{
+    if (world.cornerOcclusion <= 0.0 || face >= 6u)
+        return 1.0;
+    const int d = int(face >> 1u), u = (d + 1) % 3, v = (d + 2) % 3;
+    int3 n = int3(0, 0, 0), eu = int3(0, 0, 0), ev = int3(0, 0, 0);
+    n[d] = (face & 1u) != 0u ? -1 : 1;
+    eu[u] = 1;
+    ev[v] = 1;
+    const int3 q = voxel + n;
+    const bool u0 = voxel_occupied(world, q - eu), u1 = voxel_occupied(world, q + eu);
+    const bool v0 = voxel_occupied(world, q - ev), v1 = voxel_occupied(world, q + ev);
+    const float a00 = voxel_corner_level(u0, v0, voxel_occupied(world, q - eu - ev));
+    const float a10 = voxel_corner_level(u1, v0, voxel_occupied(world, q + eu - ev));
+    const float a11 = voxel_corner_level(u1, v1, voxel_occupied(world, q + eu + ev));
+    const float a01 = voxel_corner_level(u0, v1, voxel_occupied(world, q - eu + ev));
+    const float2 t = saturate(inFace);
+    const float level = lerp(lerp(a00, a10, t.x), lerp(a01, a11, t.x), t.y);
+    return 1.0 - world.cornerOcclusion * (3.0 - level) / 3.0;
+}
+
+// The point's place on its face (0..1 along the face's u and v axes; u = (d + 1) % 3, v = (d + 2) % 3): voxelPos in voxel units relative
+// to originVoxel, voxel the absolute voxel.
+float2 voxel_in_face(GpuVoxelWorld world, int3 voxel, uint face, float3 voxelPos)
+{
+    const float3 inVoxel = voxelPos - float3(voxel - world.originVoxel);
+    const int d = int(min(face, 5u) >> 1u);
+    return float2(inVoxel[(d + 1) % 3], inVoxel[(d + 2) % 3]);
+}
+
+// How many voxels a camera pixel covers at renderPos on a face with normal n (the slant stretches it, up to 4x).
+float voxel_pixel_voxels(UniformBufferObject ubo, GpuVoxelWorld world, float3 renderPos, float3 n, float viewportHeight)
+{
+    const float yScale = max(abs(ubo.nonJitteredProj[1][1]), 1e-6);
+    const bool orthographic = ubo.nonJitteredProj[3][3] > 0.5;
+    const float3 toEye = ubo.cameraWorldPos.xyz - renderPos;
+    const float distance = length(toEye);
+    const float height = orthographic ? 2.0 / yScale : 2.0 * distance / yScale;
+    const float slant = max(abs(dot(n, toEye / max(distance, 1e-6))), 0.25);
+    return height / max(viewportHeight, 1.0) / max(world.voxelSize, 1e-6) / slant;
+}
+
 // --- The walk (VoxelGpuData.cpp: InverseDirection, IntersectBox, BeginWalk, StepWalk, WalkBrick, TraceWorld) ---
 
 float3 voxel_inverse_direction(float3 d)

@@ -163,7 +163,7 @@ namespace Nox
     }
 
     VoxelChunkMeshes::PartGeometry VoxelChunkMeshes::MeshPart(const Voxel::VoxelMeshState& state, const Voxel::VoxelSceneWorld& world,
-                                                              const Voxel::VoxelPart& part)
+                                                              const Voxel::VoxelPart& part, const TexturePaths* textures)
     {
         PartGeometry geometry;
         geometry.Part = part;
@@ -176,20 +176,21 @@ namespace Nox
         // on it (the corner set over every part): watertight, no T-junction gaps (the user's first run showed them as holes everywhere).
         const float voxelSize = WorldUnits::FromMeters(world.Desc().VoxelSize);
         const glm::ivec3 origin = part.Origin();
-        const Voxel::VoxelPartMesh mesh = Voxel::BuildPartMesh(quads, world.MaterialTable(), voxelSize, origin, glm::ivec3(0), &state.Corners());
-        FillGeometry(geometry, mesh, glm::dvec3(origin) * static_cast<double>(voxelSize));
+        const Voxel::VoxelPartMesh mesh = Voxel::BuildPartMesh(quads, world.MaterialTable(), voxelSize, origin, glm::ivec3(0), &state.Corners(), 1.0f,
+                                                               world.Desc().CornerOcclusion);
+        FillGeometry(geometry, mesh, glm::dvec3(origin) * static_cast<double>(voxelSize), textures);
         return geometry;
     }
 
     VoxelChunkMeshes::PartGeometry VoxelChunkMeshes::MeshCoarse(const Voxel::VoxelSceneWorld& world, const glm::ivec3& chunk,
-                                                                const Voxel::VoxelChunk& data, int level)
+                                                                const Voxel::VoxelChunk& data, int level, const TexturePaths* textures)
     {
         PartGeometry geometry;
         geometry.Part = { chunk, 0 };
         geometry.Key = CoarseKey(chunk);
         geometry.Level = level;
         std::vector<Voxel::VoxelQuad> quads;
-        Voxel::MeshCoarseChunk(data, level, quads);
+        Voxel::MeshCoarseChunk(data, level, quads, true);
         if (quads.empty())
             return geometry;
         // In cells: the chunk's first cell is chunk * 64 / cell; its own corner set makes it watertight within itself (a coarse chunk
@@ -199,12 +200,13 @@ namespace Nox
         Voxel::VoxelCornerSet corners;
         corners.AddAt(origin, quads);
         const float cellSize = WorldUnits::FromMeters(world.Desc().VoxelSize) * static_cast<float>(cell);
-        const Voxel::VoxelPartMesh mesh = Voxel::BuildPartMesh(quads, world.MaterialTable(), cellSize, origin, glm::ivec3(0), &corners);
-        FillGeometry(geometry, mesh, glm::dvec3(origin) * static_cast<double>(cellSize));
+        const Voxel::VoxelPartMesh mesh = Voxel::BuildPartMesh(quads, world.MaterialTable(), cellSize, origin, glm::ivec3(0), &corners,
+                                                               static_cast<float>(cell), world.Desc().CornerOcclusion);
+        FillGeometry(geometry, mesh, glm::dvec3(origin) * static_cast<double>(cellSize), textures);
         return geometry;
     }
 
-    void VoxelChunkMeshes::FillGeometry(PartGeometry& geometry, const Voxel::VoxelPartMesh& mesh, const glm::dvec3& corner)
+    void VoxelChunkMeshes::FillGeometry(PartGeometry& geometry, const Voxel::VoxelPartMesh& mesh, const glm::dvec3& corner, const TexturePaths* textures)
     {
         geometry.Distance = corner.x * corner.x + corner.z * corner.z;
         geometry.Quads = mesh.Quads;
@@ -213,6 +215,7 @@ namespace Nox
             MeshData data;
             data.Name = "Voxel Surface";
             data.VertexColors = true;
+            data.VertexColorOcclusion = true; // (alpha: the corner occlusion)
             data.FastBuildBlas = true; // (replaced often while a world streams and changes level)
             data.Vertices.resize(surface.Positions.size());
             for (size_t v = 0; v < surface.Positions.size(); ++v)
@@ -222,6 +225,8 @@ namespace Nox
                 vertex.normal = surface.Normals[v];
                 vertex.tangent = TangentFor(surface.Normals[v]);
                 vertex.color = surface.Colors[v];
+                if (v < surface.UVs.size())
+                    vertex.uv0 = surface.UVs[v];
             }
             geometry.Triangles += surface.Indices.size() / 3;
             MeshImporter::BuildRuntimeGeometry(data, surface.Indices, false, true); // (fast clusters: the worker's largest cost before)
@@ -233,6 +238,9 @@ namespace Nox
             material.RoughnessFactor = std::clamp(surface.Roughness, 0.0f, 1.0f);
             material.MetallicFactor = std::clamp(surface.Metallic, 0.0f, 1.0f);
             material.EmissiveFactor = surface.Emission;
+            if (surface.Texture != 0 && textures)
+                if (const auto path = textures->find(surface.Texture); path != textures->end())
+                    material.BaseColorTexturePath = path->second; // (the renderer resolves it as an imported mesh's texture)
             geometry.Submeshes.push_back(std::move(data));
             geometry.Materials.push_back(material);
         }
@@ -246,7 +254,7 @@ namespace Nox
         // meshed, and the coarse chunks' meshes. (An endless world: from a snapshot -- the scene's thread keeps streaming the world.)
         const Voxel::VoxelWorld& voxels = snapshot ? *snapshot : *world->World();
         const Voxel::ChunkFilter filter = [fine](const glm::ivec3& chunk) { return !fine || fine->contains(Voxel::ChunkKey(chunk)); };
-        auto state = std::make_unique<Voxel::VoxelMeshState>();
+        auto state = std::make_unique<Voxel::VoxelMeshState>(true); // (with the corner levels: the corner occlusion)
         if (!state->Build(voxels, &m_Cancel, 0, &filter))
             return;
         std::vector<Voxel::VoxelPart> parts;
@@ -260,9 +268,9 @@ namespace Nox
             if (m_Cancel)
                 return;
             if (i < parts.size())
-                built[i] = MeshPart(*state, *world, parts[i]);
+                built[i] = MeshPart(*state, *world, parts[i], m_TexturePaths.get());
             else if (const Voxel::VoxelChunk* data = voxels.Find(coarse[i - parts.size()].first))
-                built[i] = MeshCoarse(*world, coarse[i - parts.size()].first, *data, coarse[i - parts.size()].second);
+                built[i] = MeshCoarse(*world, coarse[i - parts.size()].first, *data, coarse[i - parts.size()].second, m_TexturePaths.get());
         });
         if (m_Cancel)
             return;
@@ -518,7 +526,7 @@ namespace Nox
         if (jobs.empty())
             return;
         auto shared = std::make_shared<std::vector<Job>>(std::move(jobs));
-        m_CoarseTask = std::async(std::launch::async, [world = m_World, shared]()
+        m_CoarseTask = std::async(std::launch::async, [world = m_World, textures = m_TexturePaths, shared]()
         {
             Voxel::VoxelLowerThreadPriority();
             NOX_PROFILE_SCOPE("Voxel Chunk Meshes: Coarse Chunks");
@@ -528,7 +536,7 @@ namespace Nox
             Voxel::VoxelParallelFor(shared->size(), std::min<uint32_t>(Voxel::VoxelBuildThreads(), static_cast<uint32_t>(shared->size())), [&](size_t i)
             {
                 const Job& job = (*shared)[i];
-                result.Geometry[i] = MeshCoarse(*world, job.Chunk, *job.Data, job.Level);
+                result.Geometry[i] = MeshCoarse(*world, job.Chunk, *job.Data, job.Level, textures.get());
             });
             result.Milliseconds = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
             return result;
@@ -606,7 +614,7 @@ namespace Nox
         for (const glm::ivec3& chunk : task->Loaded) // (a coarse mesh waiting for these chunks' parts: they come with this task)
             if (const auto retire = m_Retire.find(Voxel::ChunkKey(chunk)); retire != m_Retire.end() && retire->second.Task == 0)
                 retire->second.Task = serial;
-        m_Task = std::async(std::launch::async, [state = m_State.get(), world = m_World, task, serial]()
+        m_Task = std::async(std::launch::async, [state = m_State.get(), world = m_World, textures = m_TexturePaths, task, serial]()
         {
             Voxel::VoxelLowerThreadPriority(); // (and its helper threads: the main thread keeps its core)
             const auto start = std::chrono::steady_clock::now();
@@ -620,7 +628,7 @@ namespace Nox
             NOX_PROFILE_SCOPE("Voxel Chunk Meshes: Part Meshes");
             result.Geometry.resize(dirty.size());
             Voxel::VoxelParallelFor(dirty.size(), std::min<uint32_t>(Voxel::VoxelBuildThreads(), static_cast<uint32_t>(std::max<size_t>(dirty.size(), 1))),
-                                    [&](size_t i) { result.Geometry[i] = MeshPart(*state, *world, dirty[i]); });
+                                    [&](size_t i) { result.Geometry[i] = MeshPart(*state, *world, dirty[i], textures.get()); });
             result.Parts = task->Parts.size();
             result.Serial = serial;
             result.Milliseconds = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
@@ -891,6 +899,7 @@ namespace Nox
         }
         auto copy = std::make_shared<VoxelChunkMeshes>();
         copy->m_World = m_World;
+        copy->m_TexturePaths = m_TexturePaths;
         copy->m_State = std::make_unique<Voxel::VoxelMeshState>(*m_State);
         copy->m_Built.assign(m_Built.begin() + static_cast<std::ptrdiff_t>(m_NextUpload), m_Built.end()); // (not uploaded yet: both need them)
         copy->m_BuildMs = m_BuildMs;
@@ -951,6 +960,7 @@ namespace Nox
             Release(&renderer);
             m_Ready = false;
             m_World = world;
+            m_TexturePaths.reset();
         }
         if (!m_World || !m_World->IsReady())
         {
@@ -959,6 +969,17 @@ namespace Nox
         }
         if (wanted && !m_Ready && !m_Thread.joinable())
         {
+            // The block textures' paths, for the workers (the asset registry is the main thread's).
+            auto paths = std::make_shared<ankerl::unordered_dense::map<uint64_t, std::string>>();
+            const Voxel::VoxelMaterialTable& table = m_World->MaterialTable();
+            for (size_t id = 1; id < table.Size(); ++id)
+            {
+                const Voxel::VoxelMaterial& material = table.Get(static_cast<Voxel::MaterialId>(id));
+                for (const uint64_t handle : { material.TopTexture, material.SideTexture, material.BottomTexture })
+                    if (handle != 0 && !paths->contains(handle) && AssetManager::IsAssetHandleValid(handle))
+                        paths->emplace(handle, AssetManager::GetMetadata(handle).FilePath.generic_string());
+            }
+            m_TexturePaths = std::move(paths);
             // An endless world keeps changing while the build runs: it reads a copy of the chunks (made here, once), and the changes from
             // now on are queued for the first task.
             std::shared_ptr<const Voxel::VoxelWorld> snapshot;

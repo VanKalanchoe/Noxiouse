@@ -511,6 +511,10 @@ Built items many of which the user has not tested yet (marked "untested"); the p
   0 frames > 25 ms). The slow UnloadChunks was the stamp: every first-build chunk kept and encoded -- fixed (only stamped chunks).
 - 2026-12-05: **Voxel limits removed:** suspended bodies / characters beyond Collision Distance, endless edit compaction, Voxel World
   renderer settings saved, Stamp Footstep Surface. Not yet run in the editor.
+- 2026-12-05: **Voxel block look:** block textures per material (Top / Side / Bottom; Voxel World > Block Textures) and Corner
+  Occlusion (smooth-lighting corner levels; per pixel for bricks / rays, per vertex for chunk meshes) in all three ways of drawing.
+  NoxToolsTest "voxel block look" (47 voxel checks pass). Not yet run in the editor. Open: pixel-sharp filtering, corner shading on
+  the bricks' coarse cells, textures in the bounce-light probe capture.
 
 - 2026-11-26 (user-tested 2026-11-27): **VX0 MagicaVoxel `.vox` models** (`Voxel_Plan_2026-11.md` §4): the Content Browser imports
   `.vox` with the **Import Voxel Model** window (Voxel Size, Pivot, Merge Faces, Combine Models) into static meshes with exact palette

@@ -149,7 +149,7 @@ namespace Nox::Voxel
         VoxelParallelFor(quads.size(), threads == 0 ? VoxelBuildThreads() : threads, [&](size_t i)
         {
             if (!cancelled())
-                MeshChunkPart(voxels, chunks[i / 8], VoxelPart{ chunks[i / 8], static_cast<int>(i % 8) }.Offset(), quads[i]);
+                MeshChunkPart(voxels, chunks[i / 8], VoxelPart{ chunks[i / 8], static_cast<int>(i % 8) }.Offset(), quads[i], m_CornerLevels);
         });
         if (cancelled())
             return false;
@@ -252,7 +252,7 @@ namespace Nox::Voxel
         for (const VoxelPart& part : candidates)
         {
             std::vector<VoxelQuad> fresh;
-            MeshChunkPart(voxels, part.Chunk, part.Offset(), fresh);
+            MeshChunkPart(voxels, part.Chunk, part.Offset(), fresh, m_CornerLevels);
             SetPartQuads(part, std::move(fresh), changedCorners, markDirty);
         }
         // 3. A corner that came or went splits (or no longer splits) the edges of every part whose closed box holds it -- also across
@@ -326,16 +326,35 @@ namespace Nox::Voxel
 
     namespace
     {
-        constexpr glm::ivec3 FaceSteps[6] = { { 1, 0, 0 }, { -1, 0, 0 }, { 0, 1, 0 }, { 0, -1, 0 }, { 0, 0, 1 }, { 0, 0, -1 } };
+        // The 26 neighbours: a part's faces read the voxel layer around it, its corner occlusion the edges and corners of that layer too.
+        constexpr std::array<glm::ivec3, 26> NeighbourSteps = []()
+        {
+            std::array<glm::ivec3, 26> steps{};
+            int n = 0;
+            for (int z = -1; z <= 1; ++z)
+                for (int y = -1; y <= 1; ++y)
+                    for (int x = -1; x <= 1; ++x)
+                        if (x != 0 || y != 0 || z != 0)
+                            steps[n++] = glm::ivec3(x, y, z);
+            return steps;
+        }();
+        // Part `offset` (0 or 1 per axis) of a chunk lies against the neighbour at `step` (its layer reaches into it).
+        bool PartFaces(const glm::ivec3& offset, const glm::ivec3& step)
+        {
+            for (int a = 0; a < 3; ++a)
+                if (step[a] != 0 && offset[a] != (step[a] > 0 ? 1 : 0))
+                    return false;
+            return true;
+        }
     }
 
     std::vector<VoxelPart> VoxelMeshState::StreamCandidates(const VoxelWorld& voxels, const std::vector<glm::ivec3>& loaded,
                                                             const std::vector<glm::ivec3>& unloaded, const ChunkFilter* filter)
     {
         auto there = [&voxels, filter](const glm::ivec3& chunk) { return voxels.Find(chunk) && (!filter || (*filter)(chunk)); };
-        // A loaded chunk: all its parts. A face neighbour of a loaded or unloaded chunk: only its 4 parts on the shared face (a part's
-        // faces read one voxel beyond it; the other 4 are 32 voxels away from the chunk that came or went) -- half the meshing and the
-        // uploads of a streamed column's neighbours.
+        // A loaded chunk: all its parts. A neighbour of a loaded or unloaded chunk: only its parts against it -- 4 across a face, 2 along
+        // an edge, 1 at a corner (a part's faces and corner occlusion read one voxel beyond it; the others are 32 voxels away from the chunk
+        // that came or went).
         // (Parts kept as parts: a chunk key uses nearly all 64 bits, so "key * 8 + part" cannot be decoded again.)
         ankerl::unordered_dense::map<uint64_t, uint8_t> masks; // chunk key -> which of its 8 parts
         ankerl::unordered_dense::map<uint64_t, glm::ivec3> positions;
@@ -350,15 +369,13 @@ namespace Nox::Voxel
                     add(chunk, p);
         auto addFace = [&](const glm::ivec3& changed)
         {
-            for (const glm::ivec3& step : FaceSteps)
+            for (const glm::ivec3& step : NeighbourSteps)
             {
                 const glm::ivec3 neighbour = changed + step;
                 if (!there(neighbour))
                     continue;
-                const int axis = step.x != 0 ? 0 : (step.y != 0 ? 1 : 2);
-                const int side = step[axis] > 0 ? 0 : 1; // (the neighbour lies on the + side: its low parts face the chunk)
                 for (int p = 0; p < 8; ++p)
-                    if (VoxelPart{ neighbour, p }.Offset()[axis] == side)
+                    if (PartFaces(VoxelPart{ neighbour, p }.Offset(), -step)) // (the neighbour's parts facing back at the chunk)
                         add(neighbour, p);
             }
         };
@@ -381,8 +398,9 @@ namespace Nox::Voxel
         for (const VoxelPart& part : parts)
         {
             keys.insert(ChunkKey(part.Chunk));
-            for (const glm::ivec3& step : FaceSteps)
-                if (voxels.Find(part.Chunk + step))
+            const glm::ivec3 offset = part.Offset();
+            for (const glm::ivec3& step : NeighbourSteps) // (only the neighbours the part's border layer reaches into)
+                if (PartFaces(offset, step) && voxels.Find(part.Chunk + step))
                     keys.insert(ChunkKey(part.Chunk + step));
         }
         std::vector<glm::ivec3> chunks;
@@ -478,17 +496,18 @@ namespace Nox::Voxel
 
     std::vector<VoxelPart> VoxelMeshChanges::Run(VoxelMeshState& state, Task& task, std::vector<VoxelPart>* removed, uint32_t threads)
     {
-        std::vector<std::vector<VoxelQuad>> quads = VoxelMeshState::MeshParts(*task.Snapshot, task.Parts, threads);
+        std::vector<std::vector<VoxelQuad>> quads = VoxelMeshState::MeshParts(*task.Snapshot, task.Parts, threads, state.CornerLevels());
         return state.ApplyStream(task.Unloaded, task.Parts, std::move(quads), removed);
     }
 
-    std::vector<std::vector<VoxelQuad>> VoxelMeshState::MeshParts(const VoxelWorld& voxels, const std::vector<VoxelPart>& parts, uint32_t threads)
+    std::vector<std::vector<VoxelQuad>> VoxelMeshState::MeshParts(const VoxelWorld& voxels, const std::vector<VoxelPart>& parts, uint32_t threads,
+                                                                  bool cornerLevels)
     {
         std::vector<std::vector<VoxelQuad>> quads(parts.size());
         VoxelParallelFor(parts.size(), threads == 0 ? VoxelBuildThreads() : threads, [&](size_t i)
         {
             if (voxels.Find(parts[i].Chunk))
-                MeshChunkPart(voxels, parts[i].Chunk, parts[i].Offset(), quads[i]);
+                MeshChunkPart(voxels, parts[i].Chunk, parts[i].Offset(), quads[i], cornerLevels);
         });
         return quads;
     }

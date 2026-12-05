@@ -130,11 +130,14 @@ namespace Nox
             double MeshingMs = 0.0; // of it: the parts' rectangles (greedy meshing + the state); the rest is their meshes (clusters)
         };
 
-        static PartGeometry MeshPart(const Voxel::VoxelMeshState& state, const Voxel::VoxelSceneWorld& world, const Voxel::VoxelPart& part);
+        using TexturePaths = ankerl::unordered_dense::map<uint64_t, std::string>;
+        static PartGeometry MeshPart(const Voxel::VoxelMeshState& state, const Voxel::VoxelSceneWorld& world, const Voxel::VoxelPart& part,
+                                     const TexturePaths* textures);
         // A chunk's coarse mesh at `level` (1, 2), watertight within itself (its own corner set).
-        static PartGeometry MeshCoarse(const Voxel::VoxelSceneWorld& world, const glm::ivec3& chunk, const Voxel::VoxelChunk& data, int level);
+        static PartGeometry MeshCoarse(const Voxel::VoxelSceneWorld& world, const glm::ivec3& chunk, const Voxel::VoxelChunk& data, int level,
+                                       const TexturePaths* textures);
         // The renderer's submeshes for a mesh (one per surface class), with clusters.
-        static void FillGeometry(PartGeometry& geometry, const Voxel::VoxelPartMesh& mesh, const glm::dvec3& corner);
+        static void FillGeometry(PartGeometry& geometry, const Voxel::VoxelPartMesh& mesh, const glm::dvec3& corner, const TexturePaths* textures);
         void Release(Renderer* renderer);
         // `fine`: the chunks drawn at full detail (null: all); `coarse`: the others with their level.
         void Build(std::shared_ptr<const Voxel::VoxelSceneWorld> world, std::shared_ptr<const Voxel::VoxelWorld> snapshot,
@@ -169,6 +172,9 @@ namespace Nox
         void DropStaleBuilt();
 
         std::shared_ptr<const Voxel::VoxelSceneWorld> m_World;
+        // The block textures' asset paths (texture handle -> registry path; the meshes' materials name them as an imported mesh's do), read
+        // from the asset registry on the main thread when the build starts -- the workers read this copy.
+        std::shared_ptr<const TexturePaths> m_TexturePaths;
         std::thread m_Thread;
         std::atomic<bool> m_Ready{ false };
         std::atomic<bool> m_Cancel{ false };

@@ -1440,7 +1440,10 @@ bool voxel_forward(VoxelBrickVertex input, PushConstantVoxelBricks pushConstant,
     instance.normalMatrix = instance.modelMatrix;
     instance.previousModelMatrix = instance.modelMatrix;
     instance.workflow = PBR_WORKFLOW_METALLIC_ROUGHNESS;
-    instance.baseColorFactor = float4(saturate(material.baseColor.rgb), 1.0);
+    // (the pixel's footprint from the screen derivatives of the hit point: a fragment shader)
+    const float3 hitVoxel = voxel_from_render(world, hit.renderPos);
+    const float pixelVoxels = max(length(ddx(hitVoxel)), length(ddy(hitVoxel)));
+    instance.baseColorFactor = float4(saturate(voxel_surface_color(ubo, material, uint(hit.face), hitVoxel, pixelVoxels)), 1.0);
     instance.diffuseFactor = instance.baseColorFactor;
     instance.metallicFactor = saturate(material.metallic);
     instance.roughnessFactor = saturate(material.roughness);

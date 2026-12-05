@@ -42,6 +42,9 @@ namespace Nox::Voxel
     class VoxelMeshState
     {
     public:
+        // `cornerLevels`: the quads carry their corner light levels (the chunk meshes' corner occlusion; MeshChunkPart); off: collision.
+        explicit VoxelMeshState(bool cornerLevels = false) : m_CornerLevels(cornerLevels) {}
+        bool CornerLevels() const { return m_CornerLevels; }
         // Every part of every chunk with voxels, meshed on worker threads (`threads` 0: one per hardware thread, at most 16), then the
         // corner set. False when cancelled (the state is then incomplete).
         bool Build(const VoxelWorld& voxels, const std::atomic<bool>* cancel = nullptr, uint32_t threads = 0, const ChunkFilter* filter = nullptr);
@@ -65,7 +68,8 @@ namespace Nox::Voxel
                                                      const ChunkFilter* filter = nullptr);
         // The chunks a snapshot for MeshParts must hold: the candidates' chunks and their face neighbours (those `voxels` holds).
         static std::vector<glm::ivec3> SnapshotChunks(const VoxelWorld& voxels, const std::vector<VoxelPart>& parts);
-        static std::vector<std::vector<VoxelQuad>> MeshParts(const VoxelWorld& voxels, const std::vector<VoxelPart>& parts, uint32_t threads = 0);
+        static std::vector<std::vector<VoxelQuad>> MeshParts(const VoxelWorld& voxels, const std::vector<VoxelPart>& parts, uint32_t threads = 0,
+                                                             bool cornerLevels = false);
         std::vector<VoxelPart> ApplyStream(const std::vector<glm::ivec3>& unloaded, const std::vector<VoxelPart>& parts,
                                            std::vector<std::vector<VoxelQuad>> quads, std::vector<VoxelPart>* removed = nullptr);
 
@@ -86,6 +90,7 @@ namespace Nox::Voxel
 
         ankerl::unordered_dense::map<uint64_t, std::array<std::vector<VoxelQuad>, 8>> m_Quads; // per chunk key, per part
         VoxelCornerSet m_Corners;
+        bool m_CornerLevels = false;
     };
 
     // What a meshing state that follows a world still has to take in (VX6 part 3): edits and stream steps queued on the scene's thread,

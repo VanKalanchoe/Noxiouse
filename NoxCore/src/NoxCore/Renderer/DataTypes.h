@@ -43,6 +43,8 @@ namespace Nox
         bool skin = false;
         // Vertex colors (MeshData::VertexColors): in the color stream at the same element range as its vertices.
         bool colors = false;
+        bool colorOcclusion = false; // MeshData::VertexColorOcclusion
+
         // Morph targets: per vertex a GpuMorphRange in the morph range stream (the vertices' element range), the deltas they point
         // at in their own range of the morph delta stream; null when it has none.
         std::shared_ptr<const MorphTargetInfo> morphs;
@@ -557,6 +559,9 @@ namespace Nox
         // Vertex colors (glTF COLOR_0, Vertex::color): kept, in the color stream, only when set; the vertices' colors are ignored
         // (white) otherwise.
         bool VertexColors = false;
+        // The vertex colours' alpha is ambient occlusion (the voxel chunk meshes' corner AO), not opacity: the G-buffer's occlusion, which
+        // darkens the ambient and indirect light only.
+        bool VertexColorOcclusion = false;
         // Geometry replaced often (VX7: a streamed voxel world's chunk meshes): its BLAS built for a fast build, not compacted -- a
         // fast-trace build with compaction cost several ms of GPU a frame while a 1 m world streamed (the user's ray tracing profile).
         bool FastBuildBlas = false;

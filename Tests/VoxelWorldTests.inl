@@ -953,6 +953,172 @@ static void TestVoxelChunkMesher()
           parts, quads, faces, quads ? double(faces) / double(quads) : 0.0, parts ? ms * 1000.0 / double(parts) : 0.0, mesh.Surfaces.size());
 }
 
+// The block look: corner occlusion (each quad's four corner light levels, as Minecraft's smooth lighting, from the voxels in front of its
+// faces -- across part, chunk, edge and corner borders -- and only faces with the same levels merged) and block textures (a surface per
+// face texture, UVs in voxels, the colour white where the texture replaces it).
+static void TestVoxelBlockLook()
+{
+    using namespace VoxelWorldTest;
+    SECTION("voxel block look: corner occlusion + block textures");
+
+    VoxelMaterialTable table;
+    const VoxelGeneratorSettings settings = MakeDefaultTerrain(table);
+    VoxelWorldSettings worldSettings;
+    worldSettings.Seed = 7;
+    VoxelWorld world(worldSettings, std::make_shared<VoxelGenerator>(settings, worldSettings.VoxelSize, worldSettings.Seed));
+    world.LoadRegion(glm::ivec3(-1, -3, -1), glm::ivec3(0, 2, 0));
+    std::mt19937 rng(23);
+    for (int i = 0; i < 6000; ++i) // (loose voxels on and over the terrain, many next to part and chunk borders)
+        world.SetVoxel(glm::ivec3(static_cast<int>(rng() % 140) - 70, static_cast<int>(rng() % 120) + 40, static_cast<int>(rng() % 140) - 70),
+                       static_cast<MaterialId>(1 + rng() % 4));
+    auto solid = [&world](const glm::ivec3& v) { return world.GetVoxel(v) != Air; };
+    auto level = [](bool s1, bool s2, bool c) { return (s1 && s2) ? 0u : 3u - uint32_t(s1) - uint32_t(s2) - uint32_t(c); };
+
+    uint64_t unitFaces = 0, wrongLevels = 0, darkFaces = 0, quads = 0, wrongCornerValue = 0, plainQuads = 0, terrainQuads = 0, terrainPlain = 0;
+    // (the cost: quads with and without corner levels -- on this world, and on plain generated terrain)
+    {
+        VoxelWorld terrain(worldSettings, std::make_shared<VoxelGenerator>(settings, worldSettings.VoxelSize, worldSettings.Seed));
+        terrain.LoadRegion(glm::ivec3(-1, -3, -1), glm::ivec3(0, 2, 0));
+        terrain.ForEachChunk([&](const glm::ivec3& c, const VoxelChunk&)
+        {
+            for (int p = 0; p < 8; ++p)
+            {
+                std::vector<VoxelQuad> a, b;
+                MeshChunkPart(terrain, c, VoxelPart{ c, p }.Offset(), a, true);
+                MeshChunkPart(terrain, c, VoxelPart{ c, p }.Offset(), b);
+                terrainQuads += a.size();
+                terrainPlain += b.size();
+            }
+        });
+    }
+    world.ForEachChunk([&](const glm::ivec3& c, const VoxelChunk&)
+    {
+        for (int p = 0; p < 8; ++p)
+        {
+            const glm::ivec3 part(p & 1, (p >> 1) & 1, (p >> 2) & 1);
+            std::vector<VoxelQuad> partQuads;
+            MeshChunkPart(world, c, part, partQuads, true);
+            quads += partQuads.size();
+            std::vector<VoxelQuad> plain;
+            MeshChunkPart(world, c, part, plain);
+            plainQuads += plain.size();
+            for (const VoxelQuad& q : partQuads)
+            {
+                const int32_t d = q.Face / 2, u = (d + 1) % 3, v = (d + 2) % 3;
+                glm::ivec3 n(0), eu(0), ev(0);
+                n[d] = (q.Face & 1) ? -1 : 1;
+                eu[u] = 1;
+                ev[v] = 1;
+                for (int32_t b = q.B; b < q.B + q.H; ++b)
+                    for (int32_t a = q.A; a < q.A + q.W; ++a)
+                    {
+                        glm::ivec3 l;
+                        l[d] = q.Slice;
+                        l[u] = a;
+                        l[v] = b;
+                        const glm::ivec3 front = c * ChunkSize + part * 32 + l + n;
+                        const bool u0 = solid(front - eu), u1 = solid(front + eu), v0 = solid(front - ev), v1 = solid(front + ev);
+                        const uint32_t expected = level(u0, v0, solid(front - eu - ev)) | (level(u1, v0, solid(front + eu - ev)) << 2) |
+                                                  (level(u1, v1, solid(front + eu + ev)) << 4) | (level(u0, v1, solid(front - eu + ev)) << 6);
+                        ++unitFaces;
+                        wrongLevels += expected != q.Corners;
+                        darkFaces += expected != 0xFFu;
+                    }
+                // The interpolation at the quad's own corners gives the corner levels back.
+                glm::vec3 corners[4];
+                QuadCorners(q, corners);
+                for (const glm::vec3& corner : corners)
+                {
+                    const float got = QuadCornerLevel(q, corner);
+                    const float tu = (corner[u] - q.A) / q.W, tv = (corner[v] - q.B) / q.H;
+                    const int index = tv < 0.5f ? (tu < 0.5f ? 0 : 1) : (tu < 0.5f ? 3 : 2);
+                    wrongCornerValue += std::abs(got - static_cast<float>((q.Corners >> (2 * index)) & 3u)) > 1e-5f;
+                }
+            }
+        }
+    });
+    CHECK(unitFaces > 0 && wrongLevels == 0 && darkFaces > 0 && wrongCornerValue == 0,
+          "{} quads over {} voxel faces ({} with a darkened corner): every face's four corner levels match the voxels in front of it "
+          "(across part, chunk, edge and corner borders), so a quad only merges faces with the same levels; {} wrong corner values; "
+          "{} quads without corner levels; generated terrain: {} quads with, {} without ({:.2f}x)",
+          quads, unitFaces, darkFaces, wrongCornerValue, plainQuads, terrainQuads, terrainPlain,
+          terrainPlain ? double(terrainQuads) / double(terrainPlain) : 0.0);
+
+    // A one-voxel pillar on a flat floor: the floor's faces around it darken, the alpha (the occlusion) only with Corner Occlusion on.
+    VoxelWorldSettings flatSettings;
+    VoxelWorld flat(flatSettings, nullptr);
+    flat.LoadRegion(glm::ivec3(0), glm::ivec3(0));
+    for (int z = 0; z < 32; ++z)
+        for (int x = 0; x < 32; ++x)
+            flat.SetVoxel(glm::ivec3(x, 0, z), 1);
+    flat.SetVoxel(glm::ivec3(10, 1, 10), 2);
+    std::vector<VoxelQuad> flatQuads;
+    MeshChunkPart(flat, glm::ivec3(0), glm::ivec3(0), flatQuads, true);
+    std::vector<VoxelQuad> flatPlain; // (collision's: no corner levels -- the fewest quads)
+    MeshChunkPart(flat, glm::ivec3(0), glm::ivec3(0), flatPlain);
+    auto alphaRange = [&](float strength, float& lo, float& hi)
+    {
+        lo = 1.0f;
+        hi = 0.0f;
+        const VoxelPartMesh m = BuildPartMesh(flatQuads, table, 1.0f, glm::ivec3(0), glm::ivec3(0), nullptr, 1.0f, strength);
+        for (const VoxelMeshSurface& surface : m.Surfaces)
+            for (const glm::vec4& color : surface.Colors)
+            {
+                lo = std::min(lo, color.a);
+                hi = std::max(hi, color.a);
+            }
+    };
+    float offLo, offHi, onLo, onHi;
+    alphaRange(0.0f, offLo, offHi);
+    alphaRange(1.0f, onLo, onHi);
+    // (the pillar's sides at the floor: one solid side and the solid diagonal -- level 1, 1 - 2/3; the floor's far faces stay open: 1)
+    CHECK(offLo == 1.0f && offHi == 1.0f && std::abs(onLo - 1.0f / 3.0f) < 1e-5f && onHi == 1.0f && flatPlain.size() < flatQuads.size() &&
+              std::all_of(flatPlain.begin(), flatPlain.end(), [](const VoxelQuad& q) { return q.Corners == 0xFF; }),
+          "pillar on a floor: occlusion alpha {:.3f}..{:.3f} with Corner Occlusion 1 (the pillar's foot 1/3), {:.3f}..{:.3f} with 0; {} quads "
+          "with corner levels, {} without (collision)",
+          onLo, onHi, offLo, offHi, flatQuads.size(), flatPlain.size());
+
+    // Block textures: material 1 with Top 1001, Side 1002 (Bottom falls back to Side) -- a lone voxel's six faces in two surfaces.
+    VoxelMaterialTable textured = table;
+    textured.Edit(1).TopTexture = 1001;
+    textured.Edit(1).SideTexture = 1002;
+    std::vector<VoxelQuad> cube;
+    for (uint8_t face = 0; face < 6; ++face)
+        cube.push_back({ face, 5, 3, 4, 1, 1, 1 });
+    const VoxelPartMesh texturedMesh = BuildPartMesh(cube, textured, 1.0f, glm::ivec3(64, 0, 0));
+    bool uvsComplete = true, white = true, uvSpan = true;
+    uint64_t topSurfaces = 0, sideSurfaces = 0;
+    for (const VoxelMeshSurface& surface : texturedMesh.Surfaces)
+    {
+        topSurfaces += surface.Texture == 1001;
+        sideSurfaces += surface.Texture == 1002;
+        uvsComplete &= surface.UVs.size() == surface.Positions.size();
+        for (const glm::vec4& color : surface.Colors)
+            white &= glm::vec3(color) == glm::vec3(1.0f);
+        // Each face's UVs cover exactly one voxel (a whole texture).
+        for (size_t first = 0; first + 4 <= surface.UVs.size(); first += 4)
+        {
+            glm::vec2 lo(1e9f), hi(-1e9f);
+            for (size_t k = first; k < first + 4; ++k)
+            {
+                lo = glm::min(lo, surface.UVs[k]);
+                hi = glm::max(hi, surface.UVs[k]);
+            }
+            uvSpan &= std::abs(hi.x - lo.x - 1.0f) < 1e-5f && std::abs(hi.y - lo.y - 1.0f) < 1e-5f;
+        }
+    }
+    const VoxelPartMesh plainMesh = BuildPartMesh(cube, table, 1.0f);
+    const bool plainUntextured = plainMesh.Surfaces.size() == 1 && plainMesh.Surfaces[0].Texture == 0 && plainMesh.Surfaces[0].UVs.empty();
+    // Side faces upright: on +X the texture's v grows downwards (-Y), u towards -Z (not mirrored seen from outside); top: (x, z).
+    const glm::vec2 plusX = FaceUV(0, glm::vec3(0.0f, 1.0f, 1.0f)) - FaceUV(0, glm::vec3(0.0f));
+    const glm::vec2 top = FaceUV(2, glm::vec3(1.0f, 0.0f, 1.0f)) - FaceUV(2, glm::vec3(0.0f));
+    CHECK(texturedMesh.Surfaces.size() == 2 && topSurfaces == 1 && sideSurfaces == 1 && uvsComplete && white && uvSpan && plainUntextured &&
+              plusX == glm::vec2(-1.0f, -1.0f) && top == glm::vec2(1.0f, 1.0f) && FaceTexture(textured.Get(1), 3) == 1002,
+          "block textures: a voxel's faces in {} surfaces (top 1001: {}, side + bottom 1002: {}), UVs on every vertex: {}, one texture per face: "
+          "{}, colour white: {}; untextured: one surface, no UVs: {}",
+          texturedMesh.Surfaces.size(), topSurfaces, sideSurfaces, uvsComplete, uvSpan, white, plainUntextured);
+}
+
 // Sky light per brick (VX3, Gpu::ComputeSkyLight): a hand-made world of two stacked chunks -- the lower one solid rock (uniform bricks)
 // with a cave of empty bricks inside, the upper one all air -- then a shaft from the cave to the sky, then a partial brick on the shaft.
 static void TestVoxelSkyLight()
@@ -1901,7 +2067,7 @@ static void TestVoxelChunkMeshEdits()
         return true;
     };
 
-    VoxelMeshState state;
+    VoxelMeshState state(true);
     state.Build(*world->World());
     std::map<uint64_t, VoxelPartMesh> meshes;
     for (const glm::ivec3& chunk : state.Chunks())
@@ -1952,7 +2118,7 @@ static void TestVoxelChunkMeshEdits()
     }
 
     // A full build of the edited world: every part's mesh the same, none missing, none left over.
-    VoxelMeshState full;
+    VoxelMeshState full(true);
     full.Build(*world->World());
     size_t differ = 0, missing = 0, extra = 0, compared = 0;
     std::set<uint64_t> fullParts;
@@ -2014,7 +2180,7 @@ static void TestVoxelChunkMeshStreaming()
         return true;
     };
 
-    VoxelMeshState state;
+    VoxelMeshState state(true);
     state.Build(*world->World());
     std::map<uint64_t, VoxelPartMesh> meshes;
     for (const glm::ivec3& chunk : state.Chunks())
@@ -2104,7 +2270,7 @@ static void TestVoxelChunkMeshStreaming()
         takeTask();
     }
 
-    VoxelMeshState full;
+    VoxelMeshState full(true);
     full.Build(*world->World());
     size_t differ = 0, missing = 0, extra = 0, compared = 0;
     std::set<uint64_t> fullParts;
@@ -2181,7 +2347,7 @@ static void TestVoxelChunkMeshFineSet()
         if (inSet(chunk))
             fine.insert(ChunkKey(chunk));
 
-    VoxelMeshState state;
+    VoxelMeshState state(true);
     state.Build(world, nullptr, 0, &filter);
     VoxelMeshChanges changes;
     size_t entered = 0, left = 0, tasks = 0, dirtyTotal = 0, removedTotal = 0;
@@ -2214,7 +2380,7 @@ static void TestVoxelChunkMeshFineSet()
         }
     }
 
-    VoxelMeshState expected;
+    VoxelMeshState expected(true);
     expected.Build(world, nullptr, 0, &filter);
     size_t compared = 0, differ = 0, wrongChunks = 0;
     for (const glm::ivec3& chunk : all)

@@ -452,7 +452,8 @@ namespace Nox
             m_voxels.Generation = submission.World->Generation();
             m_voxels.EditRevision = submission.World->EditRevision();
             m_voxels.WriteSequence = submission.World->WriteSequence(); // (everything is uploaded from the packed data itself)
-            const std::vector<Gpu::Material>& materials = submission.World->Materials();
+            m_voxels.MaterialData = resolveVoxelBlockTextures(*submission.World, m_voxels.TexturesPending);
+            const std::vector<Gpu::Material>& materials = m_voxels.MaterialData;
             m_voxels.Pool = make(sizeof(uint32_t) * uint64_t(std::max<size_t>(packed.PoolCapacity, packed.Pool.size())), "Voxel Brick Pool");
             m_voxels.Palettes = make(sizeof(uint32_t) * uint64_t(std::max<size_t>(packed.PaletteCapacity, packed.Palettes.size())), "Voxel Palettes");
             m_voxels.Materials = make(sizeof(Gpu::Material) * uint64_t(materials.size()), "Voxel Materials");
@@ -494,6 +495,18 @@ namespace Nox
         }
         else
         {
+            // Block textures that finished loading since: their slots into the materials.
+            if (m_voxels.TexturesPending)
+            {
+                std::vector<Gpu::Material> materials = resolveVoxelBlockTextures(*submission.World, m_voxels.TexturesPending);
+                if (materials.size() == m_voxels.MaterialData.size() &&
+                    std::memcmp(materials.data(), m_voxels.MaterialData.data(), sizeof(Gpu::Material) * materials.size()) != 0)
+                {
+                    m_voxels.MaterialData = std::move(materials);
+                    upload(m_voxels.Materials, m_voxels.MaterialData.data(), sizeof(Gpu::Material) * m_voxels.MaterialData.size(), 0);
+                    ++m_voxelContentEpoch; // (the probes and captures see the new look)
+                }
+            }
             // A copy an edit uploaded in an earlier frame: its copies are done -- drawn from now on.
             const uint64_t frame = m_sceneFrameCounter;
             if (m_voxels.Pending >= 0 && m_voxels.PendingFrame < frame)
@@ -651,6 +664,7 @@ namespace Nox
         header.lod2Distance = m_voxelLodDistanceVoxels > 0.0f ? 2.0f * m_voxelLodDistanceVoxels : 3.0e38f;
         header.lodEye = glm::vec3(GetCameraWorldPosition() / voxelSize - origin);
         header.lodTint = m_voxelShowLod ? 1u : 0u;
+        header.cornerOcclusion = std::clamp(submission.World->Desc().CornerOcclusion, 0.0f, 1.0f);
         header.lodFrame = static_cast<uint32_t>(m_sceneFrameCounter);
         memcpy(m_voxelHeaderMapped[currentImage], &header, sizeof(header));
         m_voxelHeader = header;

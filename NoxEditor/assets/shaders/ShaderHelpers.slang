@@ -1286,7 +1286,7 @@ struct SceneInstances
             data.boundsOffset = mesh.boundsOffset;
             data.meshletCount = mesh.meshletCount;
             data.pageOffset = mesh.pageOffset;
-            data.vertexColors = mesh.flags & GpuMeshVertexColors;
+            data.vertexColors = mesh.flags & (GpuMeshVertexColors | GpuMeshVertexOcclusion); // (0: none)
             data.boundsMin = mesh.boundsMin;
             data.boundsMax = mesh.boundsMax;
 

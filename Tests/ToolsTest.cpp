@@ -799,6 +799,7 @@ int main()
     TestVoxelRaysLod();
     TestVoxelStopWriteBack();
     TestVoxelNearCollision();
+    TestVoxelBlockLook();
     TestVoxelPhysics();
 #ifdef NOX_TOOLS_TEST_MCP
     TestMcp();
