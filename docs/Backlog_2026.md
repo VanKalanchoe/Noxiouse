@@ -534,6 +534,10 @@ Built items many of which the user has not tested yet (marked "untested"); the p
   Re-test: no crash, but NoxRuntime (player 2) still lost the textures after a dig -- its sweep still unloaded grass_top / grass_side
   the moment they finished loading (before the renderer took them). Fixed: Renderer::CollectAssetReferences reports every block texture
   it asked for, loaded or still loading; EditorLayer and RuntimeLayer add it to the sweep. The sweep's log line names what it unloads.
+- 2026-12-05 (user test, VX9 step 2): **the Import Model window vanished when its Import As dropdown was clicked** -- a NoxUI bug:
+  UIDropdown (and UIPopup, UISearchPicker, context / popup menus) replaced the whole overlay stack when opening and cleared it when
+  closing, so any dropdown inside a modal dialog closed the dialog. Fixed in NoxUI (f353f2e: push onto the stack, close only
+  themselves; NoxUITests TestDropdownInsideModalKeepsModal, which fails on the old code); the engine's NoxUI submodule moved there.
 - 2026-12-05 (asked by the user): Import's file dialog picks several files (Utility::OpenFilesAsync, SDL allow_many) and opens in the
   folder of the last import (LastImportFolder in Saved/Layout/EditorViewports.txt); models picked together open their dialogs in turn.
 
