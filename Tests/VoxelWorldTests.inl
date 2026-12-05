@@ -1338,9 +1338,9 @@ static void TestVoxelFallingPieces()
     const std::vector<LoosePiece> pieces = FindLoosePieces(world, glm::ivec3(30, 5, 30), glm::ivec3(32, 6, 32));
     const bool onePiece = pieces.size() == 1 && pieces[0].Voxels.size() == towerVoxels && pieces[0].Min == glm::ivec3(27, 7, 30) &&
                           pieces[0].Max == glm::ivec3(35, 24, 32);
-    LoosePieceLimits small;
-    small.MaxVoxels = 100;
-    const bool tooBigStays = FindLoosePieces(world, glm::ivec3(30, 5, 30), glm::ivec3(32, 6, 32), small).empty();
+    LoosePieceLimits tightLimits;
+    tightLimits.MaxVoxels = 100;
+    const bool tooBigStays = FindLoosePieces(world, glm::ivec3(30, 5, 30), glm::ivec3(32, 6, 32), tightLimits).empty();
     // The same twice: the same voxels in the same order.
     const std::vector<LoosePiece> again = FindLoosePieces(world, glm::ivec3(30, 5, 30), glm::ivec3(32, 6, 32));
     const bool repeatable = again.size() == pieces.size() && (pieces.empty() || again[0].Voxels == pieces[0].Voxels);
