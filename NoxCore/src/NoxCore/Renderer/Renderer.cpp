@@ -371,7 +371,7 @@ namespace Nox
     }
 
     // A texture asset's bindless slot (with the virtual flag), its load requested; 0xFFFFFFFF while it loads or when it is not a texture.
-    static uint32_t TextureSlotOfAsset(AssetHandle handle, bool& pending)
+    static uint32_t TextureSlotOfAsset(AssetHandle handle, bool& pending, std::vector<Ref<Asset>>& held)
     {
         if (handle == 0 || !AssetManager::IsAssetHandleValid(handle))
             return 0xFFFFFFFFu;
@@ -381,16 +381,19 @@ namespace Nox
             pending = true;
             return 0xFFFFFFFFu;
         }
-        const Texture2D* texture = state == AssetState::Ready ? AssetManager::FindLoadedAsset<Texture2D>(handle) : nullptr;
+        Texture2D* texture = state == AssetState::Ready ? AssetManager::FindLoadedAsset<Texture2D>(handle) : nullptr;
         if (!texture)
             return 0xFFFFFFFFu;
+        held.push_back(Ref<Asset>(texture)); // (a slot in use is never freed: the asset stays loaded while the materials hold it)
         const uint32_t slot = texture->GetDescriptorIndexSlot();
         return s_VirtualTextureSlots.contains(slot) ? slot | shaderio::MaterialTextureVirtual : slot;
     }
 
-    std::vector<Voxel::Gpu::Material> Renderer::resolveVoxelBlockTextures(const Voxel::VoxelSceneWorld& world, bool& pending)
+    std::vector<Voxel::Gpu::Material> Renderer::resolveVoxelBlockTextures(const Voxel::VoxelSceneWorld& world, bool& pending,
+                                                                         std::vector<Ref<Asset>>& held)
     {
         pending = false;
+        held.clear();
         std::vector<Voxel::Gpu::Material> materials = world.Materials();
         const Voxel::VoxelMaterialTable& table = world.MaterialTable();
         for (size_t id = 0; id < materials.size() && id < table.Size(); ++id)
@@ -399,9 +402,9 @@ namespace Nox
             if (source.TopTexture == 0 && source.SideTexture == 0 && source.BottomTexture == 0)
                 continue;
             // Top and Bottom fall back to Side (as the chunk meshes' Voxel::FaceTexture).
-            const uint32_t side = TextureSlotOfAsset(source.SideTexture, pending);
-            const uint32_t top = source.TopTexture != 0 ? TextureSlotOfAsset(source.TopTexture, pending) : side;
-            const uint32_t bottom = source.BottomTexture != 0 ? TextureSlotOfAsset(source.BottomTexture, pending) : side;
+            const uint32_t side = TextureSlotOfAsset(source.SideTexture, pending, held);
+            const uint32_t top = source.TopTexture != 0 ? TextureSlotOfAsset(source.TopTexture, pending, held) : side;
+            const uint32_t bottom = source.BottomTexture != 0 ? TextureSlotOfAsset(source.BottomTexture, pending, held) : side;
             materials[id].TopTexture = top;
             materials[id].SideTexture = side;
             materials[id].BottomTexture = bottom;

@@ -676,6 +676,15 @@ namespace Nox
 
         for (auto entity : m_Registry.view<SpriteRendererComponent>())
             outHandles.insert(m_Registry.get<SpriteRendererComponent>(entity).Texture);
+        // A voxel world's block textures and stamped model (they were left out: the sweep unloaded the block textures a second after they
+        // loaded, their bindless slots went to other textures -- the terrain changed its look -- and the GPU then read a freed slot).
+        for (auto entity : m_Registry.view<VoxelWorldComponent>())
+        {
+            const auto& world = m_Registry.get<VoxelWorldComponent>(entity);
+            outHandles.insert(world.StampModel);
+            for (const Voxel::VoxelBlockTexture& block : world.BlockTextures)
+                outHandles.insert({ block.Top, block.Side, block.Bottom });
+        }
         for (auto entity : m_Registry.view<UIDocumentComponent>())
             outHandles.insert(m_Registry.get<UIDocumentComponent>(entity).Document);
 

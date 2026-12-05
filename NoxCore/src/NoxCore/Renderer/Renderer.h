@@ -2005,6 +2005,7 @@ namespace Nox
             // loading (TexturesPending: some still load).
             std::vector<Voxel::Gpu::Material> MaterialData;
             bool TexturesPending = false;
+            std::vector<Ref<Asset>> BlockTextures; // the textures whose slots MaterialData holds: kept loaded while it is uploaded
             std::array<nri::Buffer, 3> Chunks, BrickTable, Grid, SurfaceList, SkyLight;
             uint32_t Table = 0;                       // the copy this frame's header points at
             int32_t Pending = -1;                     // a copy uploaded this frame, drawn from the next
@@ -2179,7 +2180,8 @@ namespace Nox
         void updateVoxelWorld(uint32_t currentImage);
         // The world's materials with their block textures' bindless slots (Renderer.cpp: the textures load in the background; pending:
         // some do not have a slot yet).
-        static std::vector<Voxel::Gpu::Material> resolveVoxelBlockTextures(const Voxel::VoxelSceneWorld& world, bool& pending);
+        static std::vector<Voxel::Gpu::Material> resolveVoxelBlockTextures(const Voxel::VoxelSceneWorld& world, bool& pending,
+                                                                          std::vector<Ref<Asset>>& held);
         void releaseVoxelWorld();
         void readVoxelCounts(uint32_t frameSlot);
         void addVoxelCullingPass();        // phase 1 + the early / near draw arguments (brick boxes)
