@@ -72,6 +72,10 @@ namespace Nox
         Entity GetEntityByUUID(UUID uuid);
 
         Entity GetPrimaryCameraEntity();
+        // The ray through a point of the game view (Unreal's DeprojectScreenPositionToWorld): `normalized` 0..1 from the view's top-left
+        // corner; origin (world units) and unit direction through the primary camera as it is now. False without a primary camera.
+        bool ScreenPointToRay(const glm::vec2& normalized, glm::dvec3& origin, glm::vec3& direction);
+        glm::uvec2 GetViewportSize() const { return { m_ViewportWidth, m_ViewportHeight }; }
         // Unity's activeInHierarchy: false when the entity or one above it is switched off (InactiveComponent).
         bool IsActiveInHierarchy(entt::entity entity) const { return !m_Registry.all_of<InactiveInHierarchyComponent>(entity); }
 

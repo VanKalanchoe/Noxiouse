@@ -17,6 +17,7 @@
 
 #include "NoxCore/Asset/AssetManager.h"
 #include "NoxCore/Core/Application.h"
+#include "NoxCore/Core/Input.h"
 #include "NoxCore/Core/Log.h"
 #include "NoxCore/Core/Window.h"
 #include "NoxCore/Events/InputEvents.h"
@@ -355,6 +356,22 @@ namespace Nox
             }
             m_Scene->SetRenderer(m_Renderer);
             m_Scene->SetRenderer2D(m_Renderer->getRenderer2D());
+            // Where the cursor is over the game's view (C# Input.MousePosition): the window is the view.
+            if (SDL_Window* window = Application::Get().getWindow() ? Application::Get().getWindow()->getHandle() : nullptr)
+            {
+                float mouseX = 0.0f, mouseY = 0.0f;
+                int width = 0, height = 0;
+                SDL_GetMouseState(&mouseX, &mouseY);
+                SDL_GetWindowSize(window, &width, &height);
+                if (width > 0 && height > 0)
+                {
+                    const glm::vec2 normalized(mouseX / static_cast<float>(width), mouseY / static_cast<float>(height));
+                    const bool inside = normalized.x >= 0.0f && normalized.y >= 0.0f && normalized.x <= 1.0f && normalized.y <= 1.0f &&
+                                        (SDL_GetMouseFocus() == window);
+                    if (!Input::IsRelativeMouseMode()) // (locked: it stays where it was locked)
+                        Input::SetGameCursor(normalized, inside);
+                }
+            }
         }
         {
             NOX_PROFILE_SCOPE("Scene Update");
@@ -462,24 +479,10 @@ namespace Nox
         {
             if (!m_Scene || !m_Renderer)
                 return false;
-            Entity camEnt = m_Scene->GetPrimaryCameraEntity();
-            if (!camEnt || !camEnt.HasComponent<CameraComponent>() || !camEnt.HasComponent<WorldTransformComponent>())
-                return false;
             const nri::Extent2D extent = m_Renderer->getOutputSize();
             if (extent.width == 0 || extent.height == 0)
                 return false;
-            const float ndcX = (px / static_cast<float>(extent.width)) * 2.0f - 1.0f;
-            const float ndcY = 1.0f - (py / static_cast<float>(extent.height)) * 2.0f;
-            const glm::dmat4 camWorld = camEnt.GetComponent<WorldTransformComponent>().WorldMatrix;
-            outOrigin = glm::dvec3(camWorld[3]);
-            const glm::mat4 invProj = glm::inverse(camEnt.GetComponent<CameraComponent>().Camera.GetProjection());
-            // Reverse-Z: near plane is z = 1.0 in NDC
-            glm::vec4 viewPos = invProj * glm::vec4(ndcX, ndcY, 1.0f, 1.0f);
-            if (std::abs(viewPos.w) > 1e-6f)
-                viewPos /= viewPos.w;
-            const glm::vec3 viewDir = glm::normalize(glm::vec3(viewPos.x, viewPos.y, viewPos.z));
-            outDir = glm::normalize(glm::mat3(glm::dmat3(camWorld)) * viewDir);
-            return true;
+            return m_Scene->ScreenPointToRay({ px / static_cast<float>(extent.width), py / static_cast<float>(extent.height) }, outOrigin, outDir);
         };
 
         EventDispatcher dispatcher(event);

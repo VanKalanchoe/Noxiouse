@@ -5700,6 +5700,36 @@ namespace Nox
         return {}; 
     }
     
+    bool Scene::ScreenPointToRay(const glm::vec2& normalized, glm::dvec3& origin, glm::vec3& direction)
+    {
+        Entity camera = GetPrimaryCameraEntity();
+        if (!camera || !camera.HasComponent<TransformComponent>())
+            return false;
+        // The camera's world matrix as it is now (a script may have moved it this frame, before the transforms are propagated).
+        const glm::dmat4 world = camera.HasComponent<WorldTransformComponent>() && camera.GetParent()
+                                     ? camera.GetComponent<WorldTransformComponent>().WorldMatrix
+                                     : camera.GetComponent<TransformComponent>().GetTransform();
+        const SceneCamera& projection = camera.GetComponent<CameraComponent>().Camera;
+        const float ndcX = normalized.x * 2.0f - 1.0f;
+        const float ndcY = 1.0f - normalized.y * 2.0f;
+        // Reverse-Z: the near plane is at z = 1 in NDC.
+        glm::vec4 nearPoint = glm::inverse(projection.GetProjection()) * glm::vec4(ndcX, ndcY, 1.0f, 1.0f);
+        if (std::abs(nearPoint.w) > 1e-9f)
+            nearPoint /= nearPoint.w;
+        const glm::dmat3 rotation(world);
+        if (projection.GetProjectionType() == SceneCamera::ProjectionType::Orthographic)
+        {
+            origin = glm::dvec3(world * glm::dvec4(glm::dvec3(nearPoint), 1.0));
+            direction = glm::vec3(glm::normalize(rotation * glm::dvec3(0.0, 0.0, -1.0)));
+        }
+        else
+        {
+            origin = glm::dvec3(world[3]);
+            direction = glm::vec3(glm::normalize(rotation * glm::normalize(glm::dvec3(nearPoint))));
+        }
+        return true;
+    }
+
     Entity Scene::GetPrimaryCameraEntity()
     {
         // The scene's own primary camera wins over one a streamed level or sub-level brought in (Unreal: the view belongs to the

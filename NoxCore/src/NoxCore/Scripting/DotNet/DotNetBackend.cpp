@@ -127,6 +127,43 @@ namespace Nox
             return Input::IsRelativeMouseMode();
         }
 
+        // Input.MousePosition / IsMouseInView (2026-12-05): the cursor over the game's view, in the view's pixels from its top-left corner
+        // (the scene's viewport size: what its cameras' aspect is from).
+        void InputGetMousePosition(glm::vec2* outPosition)
+        {
+            const glm::uvec2 size = s_Scene ? s_Scene->GetViewportSize() : glm::uvec2(0);
+            *outPosition = Input::GetGameCursor() * glm::vec2(size);
+        }
+
+        Coral::Bool32 InputIsMouseInView()
+        {
+            return Input::GameCursorInView();
+        }
+
+        // Camera.ViewSize / ScreenPointToRay: the game view's size in pixels, and the ray through one of its pixels from the primary camera.
+        void CameraGetViewSize(glm::vec2* outSize)
+        {
+            *outSize = s_Scene ? glm::vec2(s_Scene->GetViewportSize()) : glm::vec2(0.0f);
+        }
+
+        Coral::Bool32 CameraScreenPointToRay(float x, float y, ManagedVector3d* outOrigin, ManagedVector3* outDirection)
+        {
+            *outOrigin = {};
+            *outDirection = {};
+            if (!s_Scene || !OnMainThread("Camera.ScreenPointToRay"))
+                return false;
+            const glm::uvec2 size = s_Scene->GetViewportSize();
+            if (size.x == 0 || size.y == 0)
+                return false;
+            glm::dvec3 origin;
+            glm::vec3 direction;
+            if (!s_Scene->ScreenPointToRay(glm::vec2(x, y) / glm::vec2(size), origin, direction))
+                return false;
+            *outOrigin = { origin.x, origin.y, origin.z };
+            *outDirection = { direction.x, direction.y, direction.z };
+            return true;
+        }
+
         // Scene.Instantiate("Prefabs/Ball.nprefab", x, y, z): the prefab by its path under the asset directory.
         uint64_t SceneInstantiate(Coral::String path, double x, double y, double z)
         {
@@ -2246,6 +2283,10 @@ namespace Nox
         assembly.AddInternalCall("Nox.InternalCalls", "Input_GetScrollDelta", reinterpret_cast<void*>(&InputGetScrollDelta));
         assembly.AddInternalCall("Nox.InternalCalls", "Input_SetCursorLocked", reinterpret_cast<void*>(&InputSetCursorLocked));
         assembly.AddInternalCall("Nox.InternalCalls", "Input_IsCursorLocked", reinterpret_cast<void*>(&InputIsCursorLocked));
+        assembly.AddInternalCall("Nox.InternalCalls", "Input_GetMousePosition", reinterpret_cast<void*>(&InputGetMousePosition));
+        assembly.AddInternalCall("Nox.InternalCalls", "Input_IsMouseInView", reinterpret_cast<void*>(&InputIsMouseInView));
+        assembly.AddInternalCall("Nox.InternalCalls", "Camera_GetViewSize", reinterpret_cast<void*>(&CameraGetViewSize));
+        assembly.AddInternalCall("Nox.InternalCalls", "Camera_ScreenPointToRay", reinterpret_cast<void*>(&CameraScreenPointToRay));
         assembly.AddInternalCall("Nox.InternalCalls", "Scene_Instantiate", reinterpret_cast<void*>(&SceneInstantiate));
         assembly.AddInternalCall("Nox.InternalCalls", "Scene_Destroy", reinterpret_cast<void*>(&SceneDestroy));
         assembly.AddInternalCall("Nox.InternalCalls", "Scene_CreateEntity", reinterpret_cast<void*>(&SceneCreateEntity));
