@@ -70,6 +70,25 @@ public struct VoxelHit
     public string Material => VoxelWorld.MaterialName(MaterialId);
 }
 
+/// <summary>A player's brush the server is asked about (<see cref="VoxelWorld.EditFilter"/>, <see cref="VoxelWorld.EditApplied"/>).</summary>
+public struct VoxelEditRequest
+{
+    /// <summary>The player's client id: the owner of its entities (<see cref="Network.GetOwner"/>).</summary>
+    public uint Client;
+    /// <summary>The brush in world units, as the player's script made it (Material: "" for a dig).</summary>
+    public VoxelBrush Brush;
+}
+
+[StructLayout(LayoutKind.Sequential)]
+internal struct VoxelEditNative
+{
+    public uint Client;
+    public int Shape, Operation, Phase;
+    public double CenterX, CenterY, CenterZ;
+    public float SizeX, SizeY, SizeZ, Noise;
+    public uint Seed, Padding;
+}
+
 /// <summary>
 /// The scene's voxel world (a Voxel World component): dig and build in it while the game runs. Edits in Play stay in Play -- Stop puts
 /// the world back as it was in the editor. Main thread only (OnUpdate, OnFixedUpdate).
@@ -100,4 +119,59 @@ public static class VoxelWorld
 
     /// <summary>A material id's name ("" for air).</summary>
     public static string MaterialName(uint material) => InternalCalls.VoxelMaterialName(material);
+
+    private static Func<VoxelEditRequest, string?>? s_EditFilter;
+    private static Action<VoxelEditRequest>? s_EditApplied;
+
+    /// <summary>
+    /// Multiplayer, on the server: the game's own rules for a player's brushes -- asked for each one after the Voxel World's limits (reach,
+    /// size, rate) passed. Return null or "" to allow it, or the reason to refuse it (the player's prediction is put back and the reason is
+    /// logged on its machine): the right tool for the material, the cost of a build, a protected area. Not asked for the server's own
+    /// brushes or outside multiplayer. Set it from a script's OnCreate on the server (<see cref="Network.IsServer"/>).
+    /// </summary>
+    public static Func<VoxelEditRequest, string?>? EditFilter
+    {
+        get => s_EditFilter;
+        set
+        {
+            s_EditFilter = value;
+            InternalCalls.RegisterVoxelEditDispatcher();
+        }
+    }
+
+    /// <summary>
+    /// Multiplayer, on the server: a player's brush was applied. <see cref="LastRemoved"/> holds what it removed while the handler runs --
+    /// add it to that player's inventory.
+    /// </summary>
+    public static event Action<VoxelEditRequest>? EditApplied
+    {
+        add
+        {
+            s_EditApplied += value;
+            InternalCalls.RegisterVoxelEditDispatcher();
+        }
+        remove => s_EditApplied -= value;
+    }
+
+    internal static string? DispatchEdit(in VoxelEditNative edit, string material)
+    {
+        var request = new VoxelEditRequest
+        {
+            Client = edit.Client,
+            Brush = new VoxelBrush
+            {
+                Shape = (VoxelBrushShape)edit.Shape,
+                Operation = (VoxelBrushOperation)edit.Operation,
+                Center = new Vector3d(edit.CenterX, edit.CenterY, edit.CenterZ),
+                Size = new Vector3(edit.SizeX, edit.SizeY, edit.SizeZ),
+                Material = material,
+                Noise = edit.Noise,
+                Seed = edit.Seed
+            }
+        };
+        if (edit.Phase == 0)
+            return s_EditFilter?.Invoke(request);
+        s_EditApplied?.Invoke(request);
+        return null;
+    }
 }

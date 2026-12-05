@@ -49,6 +49,7 @@ internal static unsafe class InternalCalls
     private static delegate*<double, double, double, float, float, float, float, VoxelHit*, uint> Voxel_Raycast;
     private static delegate*<double, double, double, uint> Voxel_GetMaterialAt;
     private static delegate*<uint, byte*, int, int> Voxel_GetMaterialName;
+    private static delegate*<IntPtr, void> Voxel_SetEditDispatcher;
     private static delegate*<ulong, float, float, float, void> RigidBody_SetLinearVelocity;
     private static delegate*<ulong, float, float, float, void> RigidBody_AddForce;
     private static delegate*<ulong, float, float, float, void> RigidBody_AddImpulse;
@@ -656,6 +657,43 @@ internal static unsafe class InternalCalls
 
     internal static void SetWorldTransform(ulong entityID, Transform value) =>
         Transform_SetWorld(entityID, &value);
+
+    // -------------------------------------------------------------------------
+    // VoxelWorld.EditFilter / EditApplied: the engine calls this for a client's brush on the server (DotNetBackend DispatchVoxelEdit).
+    // -------------------------------------------------------------------------
+    [UnmanagedCallersOnly]
+    private static int DispatchVoxelEdit(VoxelEditNative* edit, byte* material, int materialLength, byte* reason, int capacity)
+    {
+        try
+        {
+            string name = material != null && materialLength > 0 ? Encoding.UTF8.GetString(material, materialLength) : string.Empty;
+            string? answer = VoxelWorld.DispatchEdit(*edit, name);
+            if (string.IsNullOrEmpty(answer))
+                return 0;
+            byte[] bytes = Encoding.UTF8.GetBytes(answer);
+            int length = Math.Min(bytes.Length, capacity);
+            for (int i = 0; i < length; ++i)
+                reason[i] = bytes[i];
+            return Math.Max(length, 1);
+        }
+        catch (Exception e)
+        {
+            Log.Info($"VoxelWorld.EditFilter / EditApplied threw: {e.Message}");
+            const string refused = "the game's edit rules failed";
+            int length = Math.Min(refused.Length, capacity);
+            for (int i = 0; i < length; ++i)
+                reason[i] = (byte)refused[i];
+            return edit->Phase == 0 ? Math.Max(length, 1) : 0;
+        }
+    }
+
+    internal static void RegisterVoxelEditDispatcher()
+    {
+        if (Voxel_SetEditDispatcher == null)
+            return;
+        delegate* unmanaged<VoxelEditNative*, byte*, int, byte*, int, int> fn = &DispatchVoxelEdit;
+        Voxel_SetEditDispatcher((IntPtr)fn);
+    }
 
     // -------------------------------------------------------------------------
     // NoxUI Game UI (MVVM DataContext, Commands, Imperative DOM & Storyboards)

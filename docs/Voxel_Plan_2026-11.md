@@ -536,6 +536,10 @@ the resolve and the forward voxel shader, chunk meshes as textured surfaces with
 Corner Occlusion: Minecraft's smooth-lighting corner levels into the G-buffer's occlusion -- per pixel for bricks / rays, per vertex
 for chunk meshes, whose greedy merge keys the levels so the interpolation is exact; collision keeps the plain merge). Offline: the
 levels match the voxels across every border, chunk mesh edits / streaming / LOD still equal full builds (47 checks). Not yet run.
+**Multiplayer rules built (2026-12-05):** per-player reveals (§3b tightened: a secret voxel is shown to each client on its own -- within
+Reveal Distance of its entities or dug open by it; chunks, hashes and edit messages per client view) and the scripts' server-side
+edit filter (C# VoxelWorld.EditFilter / EditApplied with the brush's removals; script API 25). Offline: a far late joiner holds none
+of another's ores until it walks there; a filter refuses and the prediction is put back (48 checks). Not yet run in the editor.
 
 The voxel draw (box list + DDA, depth only) in every pass that draws geometry itself: sun shadow cascades (cascade caching invalidated
 by edits inside a cascade's bounds), the local-light shadow atlas, the irradiance volume and reflection probe captures, extra views

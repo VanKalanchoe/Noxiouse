@@ -113,6 +113,7 @@ file-reference
 
 ## What's New (November 2026)
 
+- **Multiplayer voxel rules (2026-12-05):** each player sees only the ores revealed to it (no more learning others' finds), and server scripts accept or refuse players' digs and builds (`VoxelWorld.EditFilter`, `EditApplied` with what a brush removed). See Assets & Streaming section 5.
 - **The block look for voxel worlds (2026-12-05):** per-material block textures (Top / Side / Bottom, on the Voxel World card) and corner occlusion (faces darken towards solid neighbours, Voxel World > Corner Occlusion) for Brick Boxes, Compute Rays and Chunk Meshes. See Assets & Streaming section 5.
 - **Voxel limits removed (2026-12-05):** bodies far from the players wait instead of falling through, endless worlds' edits compact, Voxel World renderer settings are saved, stamped worlds stream without hitches, a stamped model's footstep surface. See Assets & Streaming section 5.
 - **Voxel fixes after the LOD / ray tracing test (2026-12-05):** Chunk Meshes get their own LOD distance (no ghost blocks for bricks), coarse meshing 3x faster, nearest parts uploaded first, fast-build BLAS for voxel parts, no holes in the ray tracing scene while parts are replaced. See Assets & Streaming section 5.

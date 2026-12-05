@@ -2664,8 +2664,10 @@ static void TestVoxelDebris()
 }
 
 // The secret layer in multiplayer (VX5 part 5, §3b): clients generate the public layer only; the server's hashes and chunks hide its
-// unrevealed ores, and it reveals one once exposed -- by a dig, or within the reveal distance of a player. A client never holds an ore
-// the server has not revealed (what an X-ray client could draw), and holds every revealed one.
+// ores, and it reveals one to a client once exposed within the reveal distance of that client's entities, or dug open by its own brush --
+// each client its own (2026-12-05): a player far away does not learn the ores of another's tunnels. A client never holds an ore the server
+// has not revealed to it (what an X-ray client could draw), and holds every one revealed to it. Then the game's own rules for a client's
+// brushes (VoxelNetSync::SetEditFilter / SetEditApplied: the scripts' VoxelWorld.EditFilter / EditApplied).
 static void TestVoxelNetSecrets()
 {
     using namespace VoxelWorldTest;
@@ -2785,8 +2787,8 @@ static void TestVoxelNetSecrets()
     server.OnClientJoined(1);
     settle();
     const Diff joined = diff(1);
-    const uint64_t secretsAtStart = server.GetStats().SecretVoxels + server.GetStats().Revealed;
-    const uint64_t revealedAtJoin = server.GetStats().Revealed;
+    const uint64_t secretsAtStart = server.GetStats().SecretVoxels;
+    const uint64_t revealedAtJoin = server.RevealedCount(1);
 
     // 2. A buried ore (every neighbour solid on the server, the client has the public layer's material there): the client digs next to
     //    it, the server reveals it.
@@ -2861,23 +2863,83 @@ static void TestVoxelNetSecrets()
     const double editMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - editStart).count() / 20.0;
     settle();
 
-    // 4. The end state, and a late joiner.
+    // 4. The end state, and a late joiner far away: it holds none of client 1's ores -- each client only what was revealed to it.
     const Diff end1 = diff(1);
     addClient(2);
     serverHost.Positions[2] = { glm::dvec3(120.0, 200.0, 120.0) * unitsPerVoxel };
     server.OnClientJoined(2);
+    std::this_thread::sleep_for(std::chrono::milliseconds(300));
     settle();
     const Diff end2 = diff(2);
+    const VoxelWorld& cw2 = *clientHosts[2].EditableVoxelWorld()->World();
+    const bool farJoinerBlind = foundBuried && cw2.GetVoxel(buried) != ore;
+    // ... until it walks to client 1's dig: then it is shown there too.
+    serverHost.Positions[2] = { (glm::dvec3(buried) + glm::dvec3(0.5, 6.5, 0.5)) * unitsPerVoxel };
+    std::this_thread::sleep_for(std::chrono::milliseconds(300));
+    settle();
+    const bool nearJoinerSees = foundBuried && cw2.GetVoxel(buried) == ore;
+    const Diff near2 = diff(2);
     const VoxelNetSync::Stats& stats = server.GetStats();
+    const size_t shown1 = server.RevealedCount(1), shown2 = server.RevealedCount(2);
     CHECK(secretsAtStart > 0 && joined.ClientOre == 0 && joined.NotSecret == 0 && joined.Differ == secretsAtStart - revealedAtJoin &&
-          hiddenBeforeDig && revealedByDig && hiddenWhileFar && revealedWhenNear && end1.NotSecret == 0 && end1.Differ == stats.SecretVoxels &&
-          end2.NotSecret == 0 && end2.Differ == stats.SecretVoxels && end2.ClientOre == end1.ClientOre && malformed == 0,
+          hiddenBeforeDig && revealedByDig && hiddenWhileFar && revealedWhenNear && end1.NotSecret == 0 &&
+          end1.Differ == stats.SecretVoxels - shown1 && end1.ClientOre == shown1 && end2.NotSecret == 0 && end2.ClientOre < end1.ClientOre &&
+          farJoinerBlind && nearJoinerSees && near2.NotSecret == 0 && near2.Differ == stats.SecretVoxels - shown2 && near2.ClientOre == shown2 &&
+          malformed == 0,
           "server {} secret ore voxels; client 1 joins: {} ores, {} voxels differ ({} revealed by then; {} not secret); a buried ore hidden {}, revealed "
-          "by a dig beside it {}; a naturally exposed ore {} hidden while the player is far {}, revealed when near {}; end: {} revealed, "
-          "client 1 differs in {} voxels (server still hides {}; {} not secret), late joiner {} ({} not secret, {} ores like client 1's {}); the server worked its secrets out in {:.0f} ms, an edit with them {:.2f} ms",
+          "by a dig beside it {}; a naturally exposed ore {} hidden while the player is far {}, revealed when near {}; end: client 1 shown {}, "
+          "holds {} ores, differs in {} voxels ({} not secret); a late joiner far away holds {} ores (not client 1's dig: {}), walking there it "
+          "is shown it {} (shown {}, holds {}, {} not secret); the server worked its secrets out in {:.0f} ms, an edit with them {:.2f} ms",
           secretsAtStart, joined.ClientOre, joined.Differ, revealedAtJoin, joined.NotSecret, hiddenBeforeDig, revealedByDig,
-          foundExposed ? "found:" : "(none found)", hiddenWhileFar, revealedWhenNear, stats.Revealed, end1.Differ, stats.SecretVoxels,
-          end1.NotSecret, end2.Differ, end2.NotSecret, end2.ClientOre, end1.ClientOre, prepareMs, editMs);
+          foundExposed ? "found:" : "(none found)", hiddenWhileFar, revealedWhenNear, shown1, end1.ClientOre, end1.Differ, end1.NotSecret,
+          end2.ClientOre, farJoinerBlind, nearJoinerSees, shown2, near2.ClientOre, near2.NotSecret, prepareMs, editMs);
+
+    // 5. The game's rules: digs inside a protected box refused by the filter (the client's prediction put back), the others applied and
+    //    reported with what they removed (an inventory's count).
+    const glm::ivec3 protectedLo(buried.x - 40, -1000, buried.z - 40), protectedHi(buried.x - 25, 1000, buried.z - 25); // (whole columns)
+    uint32_t filterCalls = 0, appliedCalls = 0, appliedClient = 0;
+    uint64_t appliedRemoved = 0;
+    server.SetEditFilter([&](uint32_t client, const VoxelBrush& brush, const std::string&) -> std::string
+    {
+        ++filterCalls;
+        const glm::ivec3 c = glm::ivec3(glm::floor(glm::dvec3(brush.Center) / 256.0));
+        if (client == 2 && glm::all(glm::greaterThanEqual(c, protectedLo)) && glm::all(glm::lessThanEqual(c, protectedHi)))
+            return "this land is protected";
+        return {};
+    });
+    server.SetEditApplied([&](uint32_t client, const VoxelBrush&, const std::string&, const BrushResult& result)
+    {
+        ++appliedCalls;
+        appliedClient = client;
+        for (const auto& [material, count] : result.Removed)
+            appliedRemoved += count;
+    });
+    auto surfaceAt = [](const VoxelWorld& voxels, int x, int z)
+    {
+        for (int y = 400; y > -400; --y)
+            if (voxels.GetVoxel({ x, y, z }) != Air)
+                return y;
+        return 0;
+    };
+    const glm::ivec3 inside = (protectedLo + protectedHi) / 2;
+    const int insideY = surfaceAt(*serverHost.EditableVoxelWorld()->World(), inside.x, inside.z);
+    const glm::ivec3 target(inside.x, insideY, inside.z);
+    const MaterialId before = cw2.GetVoxel(target);
+    clients[2]->Apply(VoxelBrush::Sphere(glm::dvec3(target) + glm::dvec3(0.5), 3.0, BrushOperation::Subtract), "");
+    const bool predicted = cw2.GetVoxel(target) == Air;
+    settle();
+    const bool putBack = cw2.GetVoxel(target) == before && serverHost.EditableVoxelWorld()->World()->GetVoxel(target) == before;
+    const bool reasonSaid = clients[2]->GetStats().LastRejection.find("protected") != std::string::npos;
+    const glm::ivec3 outside(protectedHi.x + 20, 0, protectedHi.z + 20);
+    const glm::ivec3 outsideTarget(outside.x, surfaceAt(*serverHost.EditableVoxelWorld()->World(), outside.x, outside.z), outside.z);
+    clients[2]->Apply(VoxelBrush::Sphere(glm::dvec3(outsideTarget) + glm::dvec3(0.5), 3.0, BrushOperation::Subtract), "");
+    settle();
+    const bool dugOutside = serverHost.EditableVoxelWorld()->World()->GetVoxel(outsideTarget) == Air && cw2.GetVoxel(outsideTarget) == Air;
+    CHECK(before != Air && predicted && putBack && reasonSaid && dugOutside && filterCalls == 2 && appliedCalls == 1 && appliedClient == 2 &&
+              appliedRemoved > 0 && malformed == 0,
+          "edit filter: a dig in the protected land predicted {}, refused and put back {} (reason '{}'), a dig outside applied {}; the filter "
+          "asked {} times, applied reported {} time(s) for client {} with {} voxels removed",
+          predicted, putBack, clients[2]->GetStats().LastRejection, dugOutside, filterCalls, appliedCalls, appliedClient, appliedRemoved);
 }
 
 // Streaming (VX6 part 1): a source flies 30 chunks away and back over an endless world. The columns within the view distance load, those

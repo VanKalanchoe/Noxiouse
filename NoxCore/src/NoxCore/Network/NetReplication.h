@@ -9,6 +9,7 @@
 
 #include <glm/glm.hpp>
 
+#include <functional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -50,6 +51,8 @@ namespace Nox::Voxel
 {
     class VoxelNetSync;
     class IVoxelNetHost;
+    struct VoxelBrush;
+    struct BrushResult;
 }
 
 namespace NoxNet
@@ -155,6 +158,13 @@ namespace Nox::Net
         // The scene's voxel world in the game (VX5 part 3): edits as brush operations the server checks and orders, chunks where a
         // copy differs (Voxel/VoxelNetSync). Null while no scene is set. Scripts' VoxelWorld.Apply goes through it.
         Voxel::VoxelNetSync* GetVoxelSync() { return m_Voxel.get(); }
+        // The scripts' rules for players' brushes on the server (C# VoxelWorld.EditFilter / EditApplied; the script backend installs them
+        // once): every server's voxel sync asks them for each client brush that passed the Voxel World's limits. A non-empty answer
+        // refuses it with that reason.
+        using VoxelEditFilterHook = std::function<std::string(uint32_t client, const Voxel::VoxelBrush& brush, const std::string& material)>;
+        using VoxelEditAppliedHook =
+            std::function<void(uint32_t client, const Voxel::VoxelBrush& brush, const std::string& material, const Voxel::BrushResult& result)>;
+        static void SetVoxelEditHooks(VoxelEditFilterHook filter, VoxelEditAppliedHook applied);
 
         void SetDebugTrace(bool enabled);
         bool GetDebugTrace() const { return m_DebugTrace; }
@@ -223,6 +233,8 @@ namespace Nox::Net
         void FlushDebugTrace(double now);
 
         static NetReplication* s_Current;
+        static inline VoxelEditFilterHook s_VoxelEditFilter;
+        static inline VoxelEditAppliedHook s_VoxelEditApplied;
 
         // Voxel edits (VX5 part 3)
         void UpdateVoxelLimits();

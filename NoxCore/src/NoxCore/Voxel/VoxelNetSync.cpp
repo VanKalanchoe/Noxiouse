@@ -107,18 +107,8 @@ namespace Nox::Voxel
             m_Send(to, writer.GetData());
     }
 
-    void VoxelNetSync::Broadcast(std::span<const uint8_t> message)
-    {
-        for (const auto& [client, state] : m_Clients)
-            if (state.Synchronized)
-            {
-                m_Stats.BytesSent += message.size();
-                if (m_Send)
-                    m_Send(client, message);
-            }
-    }
-
-    VoxelSceneWorld::EditResult VoxelNetSync::ApplyHere(const VoxelBrush& brush, VoxelSceneWorld& world, const std::function<bool(const glm::ivec3&)>& only)
+    VoxelSceneWorld::EditResult VoxelNetSync::ApplyHere(const VoxelBrush& brush, VoxelSceneWorld& world, const std::function<bool(const glm::ivec3&)>& only,
+                                                        uint32_t requester)
     {
         VoxelSceneWorld::EditResult result = world.Apply(brush, only);
         if (result.Brush.ChangedVoxels == 0 && result.Brush.LoadedChunks.empty())
@@ -133,7 +123,7 @@ namespace Nox::Voxel
                 for (const glm::ivec3& chunk : *list)
                 {
                     m_Touched.insert(ChunkKey(chunk));
-                    m_Hashes.erase(ChunkKey(chunk));
+                    ForgetHash(ChunkKey(chunk));
                 }
             if (m_Limits.HideSecretLayer)
             {
@@ -148,25 +138,85 @@ namespace Nox::Voxel
                     hi = glm::max(hi, chunk * ChunkSize + glm::ivec3(ChunkSize));
                 }
                 UpdateExposure(world, lo, hi);
-                QueueReveals(brush.MinVoxel() - glm::ivec3(1), brush.MaxVoxel() + glm::ivec3(1), nullptr, 0.0);
+                // What it exposed: to the client who dug (all of it: its own hole) and to every client near enough.
+                const glm::ivec3 exposedLo = brush.MinVoxel() - glm::ivec3(1), exposedHi = brush.MaxVoxel() + glm::ivec3(1);
+                const double radius = m_Limits.RevealDistanceMeters / world.Desc().VoxelSize;
+                std::vector<glm::dvec3> positions;
+                for (const auto& [client, state] : m_Clients)
+                {
+                    if (!state.Synchronized)
+                        continue;
+                    if (client == requester)
+                        QueueReveals(client, exposedLo, exposedHi, nullptr, 0.0);
+                    else
+                    {
+                        ClientVoxelPositions(client, world, positions);
+                        if (!positions.empty())
+                            QueueReveals(client, exposedLo, exposedHi, &positions, radius);
+                    }
+                }
             }
         }
         return result;
     }
 
-    uint64_t VoxelNetSync::ChunkHash(const VoxelSceneWorld& world, const glm::ivec3& chunk)
+    uint64_t VoxelNetSync::ChunkHash(const VoxelSceneWorld& world, const glm::ivec3& chunk, uint32_t client)
     {
-        // The public view's: what a client holds (its unrevealed secret voxels are the public layer's).
+        // What the client holds: the secret voxels not revealed to it are the public layer's. Most chunks have no reveals for it: the
+        // public view's hash, shared by every client.
         const uint64_t key = ChunkKey(chunk);
-        if (auto found = m_Hashes.find(key); found != m_Hashes.end())
-            return found->second;
+        const bool own = client != 0 && HasRevealsFor(key, client);
+        if (!own)
+        {
+            if (auto found = m_Hashes.find(key); found != m_Hashes.end())
+                return found->second;
+        }
+        else if (auto found = m_ClientHashes.find(key); found != m_ClientHashes.end())
+            for (const auto& [who, hash] : found->second)
+                if (who == client)
+                    return hash;
         uint64_t hash = 0;
-        if (const std::unique_ptr<VoxelChunk> view = PublicView(world, chunk))
+        if (const std::unique_ptr<VoxelChunk> view = ClientView(world, chunk, own ? client : 0))
             hash = view->Hash();
         else if (const VoxelChunk* data = world.World()->Find(chunk))
             hash = data->Hash();
-        m_Hashes[key] = hash;
+        if (own)
+            m_ClientHashes[key].emplace_back(client, hash);
+        else
+            m_Hashes[key] = hash;
         return hash;
+    }
+
+    void VoxelNetSync::ForgetHash(uint64_t chunkKey)
+    {
+        m_Hashes.erase(chunkKey);
+        m_ClientHashes.erase(chunkKey);
+    }
+
+    void VoxelNetSync::SendEdit(uint32_t from, uint32_t request, const VoxelBrush& brush, const std::string& material,
+                                const std::vector<glm::ivec3>& chunks, VoxelSceneWorld& world)
+    {
+        // Every client gets the same edit; the hashes are of its own view (the secret voxels revealed to it).
+        ++m_Sequence;
+        m_Stats.Sequence = m_Sequence;
+        for (const auto& [client, state] : m_Clients)
+        {
+            if (!state.Synchronized)
+                continue;
+            NoxNet::NetWriter writer(64 + chunks.size() * 20);
+            writer.WriteU8(static_cast<uint8_t>(VoxelNetMessage::Edit));
+            writer.WriteU32(m_Sequence);
+            writer.WriteU32(from);
+            writer.WriteU32(request);
+            WriteVoxelBrush(writer, brush, material);
+            writer.WriteVarU32(static_cast<uint32_t>(chunks.size()));
+            for (const glm::ivec3& chunk : chunks)
+            {
+                WriteChunk(writer, chunk);
+                writer.WriteU64(ChunkHash(world, chunk, client));
+            }
+            Send(client, writer);
+        }
     }
 
     // ---- The secret layer (§3b; server) -----------------------------------------------------------------------------------------
@@ -225,7 +275,7 @@ namespace Nox::Voxel
         {
             const uint64_t key = ChunkKey(todo[i]);
             m_SecretsKnown.insert(key);
-            m_Hashes.erase(key);
+            ForgetHash(key);
             if (!found[i].empty())
             {
                 m_Stats.SecretVoxels += found[i].size();
@@ -238,7 +288,7 @@ namespace Nox::Voxel
             UpdateExposure(world, lo - glm::ivec3(1), hi + glm::ivec3(1));
     }
 
-    std::unique_ptr<VoxelChunk> VoxelNetSync::PublicView(const VoxelSceneWorld& world, const glm::ivec3& chunk) const
+    std::unique_ptr<VoxelChunk> VoxelNetSync::ClientView(const VoxelSceneWorld& world, const glm::ivec3& chunk, uint32_t client) const
     {
         if (m_Role != Role::Server || !m_Limits.HideSecretLayer)
             return nullptr;
@@ -247,10 +297,39 @@ namespace Nox::Voxel
         if (secrets == m_Secrets.end() || secrets->second.empty() || !actual)
             return nullptr;
         auto view = std::make_unique<VoxelChunk>(*actual);
+        bool hidden = false;
         for (const SecretVoxel& secret : secrets->second)
-            view->Set(static_cast<int32_t>(secret.Index % ChunkSize), static_cast<int32_t>((secret.Index / ChunkSize) % ChunkSize),
-                      static_cast<int32_t>(secret.Index / (ChunkSize * ChunkSize)), secret.Public);
-        return view;
+            if (client == 0 || !secret.RevealedFor(client))
+            {
+                view->Set(static_cast<int32_t>(secret.Index % ChunkSize), static_cast<int32_t>((secret.Index / ChunkSize) % ChunkSize),
+                          static_cast<int32_t>(secret.Index / (ChunkSize * ChunkSize)), secret.Public);
+                hidden = true;
+            }
+        return hidden ? std::move(view) : nullptr;
+    }
+
+    size_t VoxelNetSync::RevealedCount(uint32_t client) const
+    {
+        size_t count = 0;
+        for (const auto& [key, secrets] : m_Secrets)
+            for (const SecretVoxel& secret : secrets)
+                count += secret.RevealedFor(client);
+        return count;
+    }
+
+    bool VoxelNetSync::HasRevealsFor(uint64_t chunkKey, uint32_t client) const
+    {
+        const auto secrets = m_Secrets.find(chunkKey);
+        return secrets != m_Secrets.end() &&
+               std::any_of(secrets->second.begin(), secrets->second.end(), [client](const SecretVoxel& s) { return s.RevealedFor(client); });
+    }
+
+    void VoxelNetSync::ClientVoxelPositions(uint32_t client, const VoxelSceneWorld& world, std::vector<glm::dvec3>& out)
+    {
+        m_Host.ClientPositions(client, out);
+        const double unitsPerVoxel = world.Desc().VoxelSize * m_Host.UnitsPerMeter();
+        for (glm::dvec3& position : out)
+            position /= unitsPerVoxel;
     }
 
     void VoxelNetSync::UpdateExposure(const VoxelSceneWorld& world, const glm::ivec3& lo, const glm::ivec3& hi)
@@ -310,12 +389,12 @@ namespace Nox::Voxel
                     if (found->second.size() != before)
                     {
                         m_Stats.SecretVoxels -= before - found->second.size();
-                        m_Hashes.erase(key);
+                        ForgetHash(key);
                     }
                 }
     }
 
-    void VoxelNetSync::QueueReveals(const glm::ivec3& lo, const glm::ivec3& hi, const std::vector<glm::dvec3>* near, double radiusVoxels)
+    void VoxelNetSync::QueueReveals(uint32_t client, const glm::ivec3& lo, const glm::ivec3& hi, const std::vector<glm::dvec3>* near, double radiusVoxels)
     {
         const glm::ivec3 chunkLo = ChunkOf(lo), chunkHi = ChunkOf(hi);
         const double radius2 = radiusVoxels * radiusVoxels;
@@ -330,7 +409,7 @@ namespace Nox::Voxel
                     const glm::ivec3 base = glm::ivec3(x, y, z) * ChunkSize;
                     for (const SecretVoxel& secret : found->second)
                     {
-                        if (!secret.Exposed)
+                        if (!secret.Exposed || secret.RevealedFor(client))
                             continue;
                         const glm::ivec3 voxel = base + glm::ivec3(static_cast<int32_t>(secret.Index % ChunkSize),
                                                                    static_cast<int32_t>((secret.Index / ChunkSize) % ChunkSize),
@@ -348,7 +427,7 @@ namespace Nox::Voxel
                             if (!close)
                                 continue;
                         }
-                        m_RevealQueue.emplace_back(key, secret.Index);
+                        m_RevealQueue.push_back({ client, key, secret.Index });
                     }
                 }
     }
@@ -359,25 +438,41 @@ namespace Nox::Voxel
             return;
         std::sort(m_RevealQueue.begin(), m_RevealQueue.end());
         m_RevealQueue.erase(std::unique(m_RevealQueue.begin(), m_RevealQueue.end()), m_RevealQueue.end());
-        // Out of the secret lists (public from now on: the hashes and chunks sent show them), to every client in pieces.
-        std::vector<std::pair<glm::ivec3, MaterialId>> revealed;
-        for (const auto& [key, index] : m_RevealQueue)
+        // Each client's own (sorted by client): marked revealed to it (its hashes and chunks show them from now on), sent in pieces.
+        size_t begin = 0;
+        while (begin < m_RevealQueue.size())
         {
-            const auto found = m_Secrets.find(key);
-            if (found == m_Secrets.end())
-                continue;
-            const auto secret = std::find_if(found->second.begin(), found->second.end(), [index](const SecretVoxel& s) { return s.Index == index; });
-            if (secret == found->second.end())
-                continue;
-            const glm::ivec3 voxel = ChunkFromKey(key) * ChunkSize + glm::ivec3(static_cast<int32_t>(index % ChunkSize),
-                                                                                static_cast<int32_t>((index / ChunkSize) % ChunkSize),
-                                                                                static_cast<int32_t>(index / (ChunkSize * ChunkSize)));
-            revealed.emplace_back(voxel, secret->Secret);
-            found->second.erase(secret);
-            m_Hashes.erase(key);
+            const uint32_t client = m_RevealQueue[begin].Client;
+            size_t end = begin;
+            while (end < m_RevealQueue.size() && m_RevealQueue[end].Client == client)
+                ++end;
+            std::vector<std::pair<glm::ivec3, MaterialId>> revealed;
+            for (size_t q = begin; q < end; ++q)
+            {
+                const QueuedReveal& reveal = m_RevealQueue[q];
+                const auto found = m_Secrets.find(reveal.Chunk);
+                if (found == m_Secrets.end())
+                    continue;
+                const uint32_t index = reveal.Index;
+                const auto secret = std::find_if(found->second.begin(), found->second.end(), [index](const SecretVoxel& s) { return s.Index == index; });
+                if (secret == found->second.end() || secret->RevealedFor(client))
+                    continue;
+                const glm::ivec3 voxel = ChunkFromKey(reveal.Chunk) * ChunkSize + glm::ivec3(static_cast<int32_t>(index % ChunkSize),
+                                                                                             static_cast<int32_t>((index / ChunkSize) % ChunkSize),
+                                                                                             static_cast<int32_t>(index / (ChunkSize * ChunkSize)));
+                revealed.emplace_back(voxel, secret->Secret);
+                secret->RevealedTo.push_back(client);
+                m_ClientHashes.erase(reveal.Chunk);
+            }
+            begin = end;
+            if (m_Clients.contains(client))
+                SendReveals(client, revealed, world);
         }
         m_RevealQueue.clear();
-        m_Stats.SecretVoxels -= revealed.size();
+    }
+
+    void VoxelNetSync::SendReveals(uint32_t client, const std::vector<std::pair<glm::ivec3, MaterialId>>& revealed, VoxelSceneWorld& world)
+    {
         m_Stats.Revealed += revealed.size();
         const size_t piece = MaxChunksPerMessage * 64;
         for (size_t first = 0; first < revealed.size(); first += piece)
@@ -399,7 +494,7 @@ namespace Nox::Voxel
                 WriteChunk(writer, revealed[i].first);
                 writer.WriteVarU32(static_cast<uint32_t>(std::find(palette.begin(), palette.end(), revealed[i].second) - palette.begin()));
             }
-            Broadcast(writer.GetData());
+            Send(client, writer);
         }
     }
 
@@ -428,20 +523,7 @@ namespace Nox::Voxel
             chunks.insert(chunks.end(), result.Brush.LoadedChunks.begin(), result.Brush.LoadedChunks.end());
             std::sort(chunks.begin(), chunks.end(), ChunkOrder);
             chunks.erase(std::unique(chunks.begin(), chunks.end()), chunks.end());
-            NoxNet::NetWriter writer(64 + chunks.size() * 20);
-            writer.WriteU8(static_cast<uint8_t>(VoxelNetMessage::Edit));
-            writer.WriteU32(++m_Sequence);
-            writer.WriteU32(0); // (the server's own)
-            writer.WriteU32(0);
-            WriteVoxelBrush(writer, brush, material);
-            writer.WriteVarU32(static_cast<uint32_t>(chunks.size()));
-            for (const glm::ivec3& chunk : chunks)
-            {
-                WriteChunk(writer, chunk);
-                writer.WriteU64(ChunkHash(*world, chunk));
-            }
-            m_Stats.Sequence = m_Sequence;
-            Broadcast(writer.GetData());
+            SendEdit(0, 0, brush, material, chunks, *world); // (the server's own)
             FlushReveals(*world);
             return result;
         }
@@ -517,19 +599,19 @@ namespace Nox::Voxel
             {
                 m_NextRevealScan = Now() + 0.25;
                 EnsureSecrets(*world);
-                const double unitsPerVoxel = world->Desc().VoxelSize * m_Host.UnitsPerMeter();
+                // Each client: what is exposed within the distance of its own entities (another player's tunnels far away stay hidden).
                 const double radius = m_Limits.RevealDistanceMeters / world->Desc().VoxelSize;
-                std::vector<glm::dvec3> positions, all;
+                std::vector<glm::dvec3> positions;
                 for (const auto& [client, state] : m_Clients)
                 {
-                    m_Host.ClientPositions(client, positions);
-                    for (const glm::dvec3& position : positions)
-                        all.push_back(position / unitsPerVoxel);
-                }
-                for (const glm::dvec3& center : all)
-                {
-                    const glm::ivec3 lo(glm::floor(center - glm::dvec3(radius))), hi(glm::floor(center + glm::dvec3(radius)));
-                    QueueReveals(lo, hi, &all, radius);
+                    if (!state.Synchronized)
+                        continue;
+                    ClientVoxelPositions(client, *world, positions);
+                    for (const glm::dvec3& center : positions)
+                    {
+                        const glm::ivec3 lo(glm::floor(center - glm::dvec3(radius))), hi(glm::floor(center + glm::dvec3(radius)));
+                        QueueReveals(client, lo, hi, &positions, radius);
+                    }
                 }
                 FlushReveals(*world);
             }
@@ -572,6 +654,13 @@ namespace Nox::Voxel
     {
         m_Clients.erase(client);
         std::erase(m_WaitingJoins, client);
+        std::erase_if(m_RevealQueue, [client](const QueuedReveal& reveal) { return reveal.Client == client; });
+        // (its reveals forgotten: a client id is not used again, but its lists would only grow)
+        for (auto& [key, secrets] : m_Secrets)
+            for (SecretVoxel& secret : secrets)
+                std::erase(secret.RevealedTo, client);
+        for (auto& [key, hashes] : m_ClientHashes)
+            std::erase_if(hashes, [client](const std::pair<uint32_t, uint64_t>& entry) { return entry.first == client; });
     }
 
     void VoxelNetSync::SendWorld(uint32_t client, VoxelSceneWorld& world)
@@ -601,7 +690,7 @@ namespace Nox::Voxel
             for (size_t i = first; i < first + count; ++i)
             {
                 WriteChunk(writer, all[i]);
-                writer.WriteU64(ChunkHash(world, all[i]));
+                writer.WriteU64(ChunkHash(world, all[i], client));
             }
             Send(client, writer);
             if (all.empty())
@@ -632,7 +721,7 @@ namespace Nox::Voxel
         {
             NoxNet::NetWriter entry(64);
             WriteChunk(entry, chunk);
-            const std::unique_ptr<VoxelChunk> view = PublicView(world, chunk); // (its unrevealed secret voxels as the public layer's)
+            const std::unique_ptr<VoxelChunk> view = ClientView(world, chunk, client); // (the secret voxels not revealed to it as the public layer's)
             if (const VoxelChunk* data = view ? view.get() : world.World()->Find(chunk))
             {
                 const std::vector<uint8_t> encoded = data->Encode();
@@ -704,33 +793,27 @@ namespace Nox::Voxel
         VoxelSceneWorld* world = m_Host.EditableVoxelWorld();
         std::string reason = world ? Check(from, brush, material, *world) : std::string("the server's voxel world is still being built");
         if (world && reason.empty())
-        {
             brush.Material = brush.Operation == BrushOperation::Subtract ? Air : world->MaterialTable().Find(material);
-            ApplyHere(brush, *world);
+        // The game's own rules (scripts: tools, costs, protected areas), once the limits passed.
+        if (world && reason.empty() && m_EditFilter)
+            if (std::string refusal = m_EditFilter(from, brush, material); !refusal.empty())
+                reason = "the game refused it: " + refusal;
+        if (world && reason.empty())
+        {
+            const VoxelSceneWorld::EditResult applied = ApplyHere(brush, *world, {}, from);
+            if (m_EditApplied)
+                m_EditApplied(from, brush, material, applied.Brush);
             // To every client: who asked (it applied the brush already), and the hashes of every loaded chunk the brush can reach --
             // the asking client's prediction may have changed chunks the server's application did not.
             glm::ivec3 chunkMin, chunkMax;
             BrushChunks(brush, chunkMin, chunkMax);
-            std::vector<std::pair<glm::ivec3, uint64_t>> hashes;
+            std::vector<glm::ivec3> chunks;
             for (int32_t y = chunkMin.y; y <= chunkMax.y; ++y)
                 for (int32_t z = chunkMin.z; z <= chunkMax.z; ++z)
                     for (int32_t x = chunkMin.x; x <= chunkMax.x; ++x)
                         if (world->World()->Find({ x, y, z }))
-                            hashes.emplace_back(glm::ivec3(x, y, z), ChunkHash(*world, { x, y, z }));
-            NoxNet::NetWriter writer(64 + hashes.size() * 20);
-            writer.WriteU8(static_cast<uint8_t>(VoxelNetMessage::Edit));
-            writer.WriteU32(++m_Sequence);
-            writer.WriteU32(from);
-            writer.WriteU32(request);
-            WriteVoxelBrush(writer, brush, material);
-            writer.WriteVarU32(static_cast<uint32_t>(hashes.size()));
-            for (const auto& [chunk, hash] : hashes)
-            {
-                WriteChunk(writer, chunk);
-                writer.WriteU64(hash);
-            }
-            m_Stats.Sequence = m_Sequence;
-            Broadcast(writer.GetData());
+                            chunks.emplace_back(x, y, z);
+            SendEdit(from, request, brush, material, chunks, *world);
             FlushReveals(*world);
             return true;
         }

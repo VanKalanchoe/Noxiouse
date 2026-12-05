@@ -425,12 +425,13 @@ namespace Nox
                              "scripts are not limited")
                 .Field("HideUndergroundContent", &VoxelWorldComponent::HideUndergroundContent)
                     .DisplayName("Hide Underground Content")
-                    .Tooltip("Multiplayer: players' games generate no ores; the server shows an ore once it is exposed -- dug into, or "
-                             "within Reveal Distance of the player. Stops X-ray cheats. Off: everything generated everywhere")
+                    .Tooltip("Multiplayer: players' games generate no ores; the server shows an ore to a player once it is exposed -- dug "
+                             "open by that player, or within Reveal Distance of it. Each player sees only what was shown to it. Stops X-ray "
+                             "cheats. Off: everything generated everywhere")
                 .Field("NetRevealDistance", &VoxelWorldComponent::NetRevealDistance)
                     .DisplayName("Reveal Distance (m)").Speed(0.5f).Range(0.0, 1000.0).Format("{:.0f}")
                     .Tooltip("Multiplayer, with Hide Underground Content: exposed ores within this distance of a player's own entities are "
-                             "shown (cave walls); dug ones always");
+                             "shown to that player (cave walls, others' tunnels); what it digs open itself always");
 
             ReflectComponent<TextComponent>("TextComponent", "Text Renderer", "Rendering")
                 .Flags(TypeFlags::Removable | TypeFlags::McpEditable)
