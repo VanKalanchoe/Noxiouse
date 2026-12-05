@@ -521,7 +521,9 @@ blocks again (the shared LOD Distance set to 192); ray tracing dark and unsettle
 **Fixed the same day:** Chunk Mesh LOD Distance of its own; coarse meshing 3x faster; coarse copies on a 1.5 ms budget; nearest
 uploads first; generation threads below normal; fast-build BLAS for voxel parts; a replaced part's old mesh traced until the new one
 is. Not yet re-run. Re-run: ghost blocks gone (confirmed); Chunk Meshes felt slower -- the run had ray tracing left on (GPU-bound
-by the screen probe GI); generation threads now above the meshing threads. Not yet re-run.
+by the screen probe GI); generation threads now above the meshing threads. Re-run with ray tracing off: "decent" -- CPU frame
+median 9.5 ms (17.2 before), 3 frames over 25 ms of 300 (49), coarse task 40 ms (92), BLAS builds 3.6 ms GPU (5.8). Left: the world's
+streaming step (5-18 ms some frames) -- unloaded chunks now freed on a worker, slow steps logged with their parts. Not yet re-run.
 
 The voxel draw (box list + DDA, depth only) in every pass that draws geometry itself: sun shadow cascades (cascade caching invalidated
 by edits inside a cascade's bounds), the local-light shadow atlas, the irradiance volume and reflection probe captures, extra views

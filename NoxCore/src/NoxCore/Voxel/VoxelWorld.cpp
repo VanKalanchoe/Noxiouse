@@ -111,6 +111,16 @@ namespace Nox::Voxel
 
     bool VoxelWorld::Unload(const glm::ivec3& chunk) { return m_Chunks.erase(ChunkKey(chunk)) > 0; }
 
+    std::unique_ptr<VoxelChunk> VoxelWorld::Take(const glm::ivec3& chunk)
+    {
+        const auto found = m_Chunks.find(ChunkKey(chunk));
+        if (found == m_Chunks.end())
+            return nullptr;
+        std::unique_ptr<VoxelChunk> taken = std::move(found->second);
+        m_Chunks.erase(found);
+        return taken;
+    }
+
     MaterialId VoxelWorld::GetVoxel(const glm::ivec3& voxel) const
     {
         const VoxelChunk* chunk = Find(ChunkOf(voxel));

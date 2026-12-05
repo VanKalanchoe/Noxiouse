@@ -2246,6 +2246,15 @@ namespace Nox
             NOX_PROFILE_SCOPE("Voxel Stream");
             streamed = m_VoxelWorld->Stream(sources, wait ? 64 : 4, 32);
         }
+        // A slow step said in the Output Log (at most once a second): where it went.
+        const double streamMs = streamed.InMs + streamed.SkyMs + streamed.OutMs + streamed.QueueMs;
+        if (streamMs > 6.0 && std::chrono::steady_clock::now() - m_VoxelStreamSlowLog > std::chrono::seconds(1))
+        {
+            m_VoxelStreamSlowLog = std::chrono::steady_clock::now();
+            NOX_CORE_INFO("Voxel World streaming: {:.1f} ms this frame -- {} columns in ({} chunks) {:.1f} ms, sky light {:.1f} ms, {} columns out ({} "
+                          "chunks) {:.1f} ms, queueing {:.1f} ms", streamMs, streamed.ColumnsIn, streamed.ChunksIn, streamed.InMs, streamed.SkyMs,
+                          streamed.ColumnsOut, streamed.ChunksOut, streamed.OutMs, streamed.QueueMs);
+        }
         // The chunk meshes follow (VX6 part 3: the chunks put in and taken out, meshed on a worker).
         if (m_VoxelChunkMeshes)
             m_VoxelChunkMeshes->OnWorldStreamed(m_VoxelWorld, streamed.Loaded.Brush.LoadedChunks, streamed.Unloaded.Brush.ChangedChunks);

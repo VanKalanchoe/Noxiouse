@@ -818,6 +818,23 @@ namespace Nox::Voxel
         // Each slot's words retired, the slot freed (out of the grid, its record marked free), the chunk out of the world; then the face
         // neighbours repacked (their bricks on the shared face may be exposed now: a missing chunk is air to the surface test).
         ankerl::unordered_dense::set<uint64_t> removed;
+        // The chunks are freed on a worker (each frees its bricks' storage: on the scene's thread that was part of a 5-18 ms streaming step
+        // while the meshing threads allocated alongside).
+        auto trash = std::make_shared<std::vector<std::unique_ptr<VoxelChunk>>>();
+        struct Disposal
+        {
+            std::shared_ptr<std::vector<std::unique_ptr<VoxelChunk>>>& Trash;
+            VoxelWorkers* Workers;
+            ~Disposal()
+            {
+                if (Trash->empty())
+                    return;
+                if (Workers)
+                    Workers->Run([chunks = std::move(Trash)]() mutable { chunks->clear(); });
+                else
+                    Trash->clear();
+            }
+        } disposal{ trash, m_Workers.get() };
         for (const glm::ivec3& position : chunks)
         {
             if (!m_World->Find(position))
@@ -837,7 +854,7 @@ namespace Nox::Voxel
                 m_RetiredSlots.emplace_back(slot, m_Frame);
                 m_SlotOf.erase(found);
             }
-            m_World->Unload(position);
+            trash->push_back(m_World->Take(position));
             m_EditedChunks.erase(ChunkKey(position));
             removed.insert(ChunkKey(position));
             result.Brush.ChangedChunks.push_back(position);
@@ -1042,6 +1059,9 @@ namespace Nox::Voxel
             return best;
         };
         auto columnKey = [](const glm::ivec2& column) { return ChunkKey(glm::ivec3(column.x, 0, column.y)); };
+        auto since = [](std::chrono::steady_clock::time_point t) { return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t).count(); };
+        const auto inStart = std::chrono::steady_clock::now();
+        const double skyBefore = m_SkyMs;
 
         // 1. Finished columns in (still wanted, not loaded meanwhile; a kept chunk instead of the generated one). Packed on the worker,
         //    with neighbours outside the column taken for air: their surface lists are supersets, so no neighbour is repacked (a chunk
@@ -1146,6 +1166,12 @@ namespace Nox::Voxel
             m_LoadMs += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t).count();
         }
 
+        result.SkyMs = m_SkyMs - skyBefore;
+        result.InMs = since(inStart) - result.SkyMs;
+        result.ColumnsIn = taken;
+        result.ChunksIn = static_cast<uint32_t>(result.Loaded.Brush.LoadedChunks.size());
+        const auto outStart = std::chrono::steady_clock::now();
+
         // 2. Columns beyond the view distance (and two chunks of slack) out -- a few a call; edited and stamped chunks kept encoded.
         std::vector<glm::ivec3> out;
         uint32_t dropped = 0;
@@ -1178,6 +1204,16 @@ namespace Nox::Voxel
             result.Unloaded = UnloadChunks(out);
             m_UnloadMs += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t).count();
         }
+        result.OutMs = since(outStart);
+        result.ColumnsOut = dropped;
+        result.ChunksOut = static_cast<uint32_t>(out.size());
+        const auto queueStart = std::chrono::steady_clock::now();
+        struct QueueTimer
+        {
+            double& Ms;
+            std::chrono::steady_clock::time_point Start;
+            ~QueueTimer() { Ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - Start).count(); }
+        } queueTimer{ result.QueueMs, queueStart };
 
         // 3. Missing columns within the view distance, nearest first, onto worker threads.
         if (m_ColumnJobs.size() < maxJobs)
