@@ -5712,20 +5712,23 @@ namespace Nox
         const SceneCamera& projection = camera.GetComponent<CameraComponent>().Camera;
         const float ndcX = normalized.x * 2.0f - 1.0f;
         const float ndcY = 1.0f - normalized.y * 2.0f;
-        // Reverse-Z: the near plane is at z = 1 in NDC.
+        // Reverse-Z: the near plane is at z = 1 in NDC. The projection's view space looks along +Z: the renderer's view matrix is
+        // scale(1, 1, -1) * inverse(camera world) (Renderer::BeginScene) -- the camera itself looks along its local -Z -- so a view-space
+        // point is (x, y, -z) in the camera's own space.
         glm::vec4 nearPoint = glm::inverse(projection.GetProjection()) * glm::vec4(ndcX, ndcY, 1.0f, 1.0f);
         if (std::abs(nearPoint.w) > 1e-9f)
             nearPoint /= nearPoint.w;
+        const glm::dvec3 nearLocal(nearPoint.x, nearPoint.y, -nearPoint.z);
         const glm::dmat3 rotation(world);
         if (projection.GetProjectionType() == SceneCamera::ProjectionType::Orthographic)
         {
-            origin = glm::dvec3(world * glm::dvec4(glm::dvec3(nearPoint), 1.0));
+            origin = glm::dvec3(world * glm::dvec4(nearLocal.x, nearLocal.y, 0.0, 1.0)); // (from the camera's plane, along its forward)
             direction = glm::vec3(glm::normalize(rotation * glm::dvec3(0.0, 0.0, -1.0)));
         }
         else
         {
             origin = glm::dvec3(world[3]);
-            direction = glm::vec3(glm::normalize(rotation * glm::normalize(glm::dvec3(nearPoint))));
+            direction = glm::vec3(glm::normalize(rotation * glm::normalize(nearLocal)));
         }
         return true;
     }
