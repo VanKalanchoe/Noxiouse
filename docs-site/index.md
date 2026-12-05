@@ -113,6 +113,7 @@ file-reference
 
 ## What's New (November 2026)
 
+- **glTF to voxels (Voxel plan VX9, 2026-12-05):** Import Model > Import As: Voxel Model (.vox) fills a glTF model with voxels (solid inside, colours from its textures, a 255-colour palette) and saves it as a .vox -- imported as a voxel mesh or stamped into a Voxel World. See Assets & Streaming section 5.
 - **Multiplayer voxel rules (2026-12-05):** each player sees only the ores revealed to it (no more learning others' finds), and server scripts accept or refuse players' digs and builds (`VoxelWorld.EditFilter`, `EditApplied` with what a brush removed). See Assets & Streaming section 5.
 - **The block look for voxel worlds (2026-12-05):** per-material block textures (Top / Side / Bottom, on the Voxel World card) and corner occlusion (faces darken towards solid neighbours, Voxel World > Corner Occlusion) for Brick Boxes, Compute Rays and Chunk Meshes. See Assets & Streaming section 5.
 - **Voxel limits removed (2026-12-05):** bodies far from the players wait instead of falling through, endless worlds' edits compact, Voxel World renderer settings are saved, stamped worlds stream without hitches, a stamped model's footstep surface. See Assets & Streaming section 5.

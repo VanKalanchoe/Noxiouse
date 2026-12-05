@@ -147,7 +147,9 @@ namespace Nox
         void CreateVfx();
         void CreateUIDocument();
         void CreateScript();
-        void OpenModelImportDialog(const std::filesystem::path& relativeSource, const std::filesystem::path& externalSource);
+        // `voxelCentimeters`: a .vox's voxel size to start with (a glTF voxelized at that size keeps its size in the world).
+        void OpenModelImportDialog(const std::filesystem::path& relativeSource, const std::filesystem::path& externalSource,
+                                   float voxelCentimeters = 10.0f);
         void ShowInExplorer(const std::filesystem::path& absolutePath);
         void PickAndImport();
         // A new file of the open folder: registered, listed, selected and put into rename mode.
