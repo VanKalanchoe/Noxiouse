@@ -523,7 +523,10 @@ uploads first; generation threads below normal; fast-build BLAS for voxel parts;
 is. Not yet re-run. Re-run: ghost blocks gone (confirmed); Chunk Meshes felt slower -- the run had ray tracing left on (GPU-bound
 by the screen probe GI); generation threads now above the meshing threads. Re-run with ray tracing off: "decent" -- CPU frame
 median 9.5 ms (17.2 before), 3 frames over 25 ms of 300 (49), coarse task 40 ms (92), BLAS builds 3.6 ms GPU (5.8). Left: the world's
-streaming step (5-18 ms some frames) -- unloaded chunks now freed on a worker, slow steps logged with their parts. Not yet re-run.
+streaming step (5-18 ms some frames) -- unloaded chunks now freed on a worker, slow steps logged with their parts. **Re-run (2026-12-05),
+accepted by the user ("decent enough to move on"):** CPU frame median 4.7 ms, 0 frames over 25 ms of 300. Left for later: taking 4
+columns (12 chunks) out of the world sometimes costs 9-20 ms on the scene's thread (UnloadChunks: slots retired, the neighbours'
+surface lists grown) -- spread over frames or moved off the thread when it matters.
 
 The voxel draw (box list + DDA, depth only) in every pass that draws geometry itself: sun shadow cascades (cascade caching invalidated
 by edits inside a cascade's bounds), the local-light shadow atlas, the irradiance volume and reflection probe captures, extra views
