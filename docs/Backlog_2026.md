@@ -533,6 +533,10 @@ Built items many of which the user has not tested yet (marked "untested"); the p
   whatever the free cursor pointed at. Fixed: C# Input.MousePosition / IsMouseInView and Camera.ScreenPointToRay (Input::SetGameCursor
   from EditorLayer / RuntimeLayer, Scene::ScreenPointToRay, also used by the game UI's world-space rays; script API 27); the script aims
   through the cursor, through the view's centre only while the cursor is locked for mouse look. Not yet run in the editor.
+- 2026-12-05 (user test of the above): **clicks did nothing ("no voxel within reach")** -- the ray pointed backwards: the projection's
+  view space looks along +Z (the renderer's view is scale(1, 1, -1) * inverse(camera)), and the ray from the inverse projection was not
+  flipped back into the camera's -Z. The game UI's world-space pointer rays had the same error (they used the same maths). Fixed in
+  Scene::ScreenPointToRay; checked numerically (the centre ray along the camera's forward, points on rays project back to their pixel).
 - 2026-12-05 (user test of block textures): **Content Browser > Import of a PNG did nothing** -- ImportFile only scanned for cooked .ntex
   files. Fixed: a picture is registered as a Texture2D (cooked file Textures/<name>.ntex) and requested, so it cooks at once.
 - 2026-12-05 (user test, multiplayer rules step 4): **block textures changed to other pictures, then ErrorDeviceLost** -- the
