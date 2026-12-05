@@ -527,6 +527,10 @@ Built items many of which the user has not tested yet (marked "untested"); the p
   pieces" (50 checks pass). Not yet run in the editor. Open: diggable per-object grids, pieces back into voxels, block textures on pieces.
 - 2026-12-05 (user test of block textures): **Content Browser > Import of a PNG did nothing** -- ImportFile only scanned for cooked .ntex
   files. Fixed: a picture is registered as a Texture2D (cooked file Textures/<name>.ntex) and requested, so it cooks at once.
+- 2026-12-05 (user test, multiplayer rules step 4): **block textures changed to other pictures, then ErrorDeviceLost** -- the
+  unused-asset sweep unloaded them (Scene::CollectAssetReferences did not list a Voxel World's BlockTextures / StampModel) and their
+  bindless slots were reused while the voxel materials still pointed at them. Fixed: they are collected, and Renderer keeps a Ref to
+  every texture whose slot the voxel materials hold (VoxelGpuState::BlockTextures). The refusals themselves worked (log).
 - 2026-12-05 (asked by the user): Import's file dialog picks several files (Utility::OpenFilesAsync, SDL allow_many) and opens in the
   folder of the last import (LastImportFolder in Saved/Layout/EditorViewports.txt); models picked together open their dialogs in turn.
 
