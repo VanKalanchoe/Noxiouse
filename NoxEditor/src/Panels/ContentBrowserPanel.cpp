@@ -2343,7 +2343,15 @@ namespace Nox
         if (type == AssetType::Scene)
             assets->ImportAsset(relative, relative, AssetType::Scene);
         else if (type == AssetType::Texture2D)
-            assets->ScanAndRegisterNewAssets(relative.parent_path());
+        {
+            // A picture (PNG / JPEG / TGA): registered as a texture whose cooked file is Textures/<name>.ntex, and requested -- the cook
+            // runs in the background now (before, only already cooked .ntex files were picked up: an imported PNG did nothing).
+            const std::string ext = ToLower(relative.extension().string());
+            if (ext == ".ntex" || ext == ".ktx2")
+                assets->ScanAndRegisterNewAssets(relative.parent_path());
+            else if (!assets->FindHandleByPath(relative, AssetType::Texture2D))
+                assets->ImportAsset(relative, {}, AssetType::Texture2D);
+        }
         else if (!assets->FindHandleByPath(relative, type))
             assets->RegisterExistingFile(relative, type);
         Refresh();

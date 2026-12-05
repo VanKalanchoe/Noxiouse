@@ -525,6 +525,8 @@ Built items many of which the user has not tested yet (marked "untested"); the p
 - 2026-12-05: **VX8 part 1 falling pieces:** loose groups after a dig leave the world (deterministic, multiplayer-safe) and fall as rigid
   bodies (Voxel/VoxelConnectivity, VoxelPieceComponent, Jolt box compound, DynamicMeshes vertex colours). NoxToolsTest "VX8: falling
   pieces" (50 checks pass). Not yet run in the editor. Open: diggable per-object grids, pieces back into voxels, block textures on pieces.
+- 2026-12-05 (user test of block textures): **Content Browser > Import of a PNG did nothing** -- ImportFile only scanned for cooked .ntex
+  files. Fixed: a picture is registered as a Texture2D (cooked file Textures/<name>.ntex) and requested, so it cooks at once.
 
 - 2026-11-26 (user-tested 2026-11-27): **VX0 MagicaVoxel `.vox` models** (`Voxel_Plan_2026-11.md` §4): the Content Browser imports
   `.vox` with the **Import Voxel Model** window (Voxel Size, Pivot, Merge Faces, Combine Models) into static meshes with exact palette
