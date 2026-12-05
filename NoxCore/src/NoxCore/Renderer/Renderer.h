@@ -2006,6 +2006,7 @@ namespace Nox
             std::vector<Voxel::Gpu::Material> MaterialData;
             bool TexturesPending = false;
             std::vector<Ref<Asset>> BlockTextures; // the textures whose slots MaterialData holds: kept loaded while it is uploaded
+            std::vector<AssetHandle> WantedTextures; // every block texture asked for, loaded or still loading (CollectAssetReferences)
             std::array<nri::Buffer, 3> Chunks, BrickTable, Grid, SurfaceList, SkyLight;
             uint32_t Table = 0;                       // the copy this frame's header points at
             int32_t Pending = -1;                     // a copy uploaded this frame, drawn from the next
@@ -2181,7 +2182,12 @@ namespace Nox
         // The world's materials with their block textures' bindless slots (Renderer.cpp: the textures load in the background; pending:
         // some do not have a slot yet).
         static std::vector<Voxel::Gpu::Material> resolveVoxelBlockTextures(const Voxel::VoxelSceneWorld& world, bool& pending,
-                                                                          std::vector<Ref<Asset>>& held);
+                                                                          std::vector<Ref<Asset>>& held, std::vector<AssetHandle>& wanted);
+    public:
+        // The assets the renderer uses that no scene component names (a voxel world's block textures, from the moment they are asked
+        // for: a load that finishes is not swept before the renderer takes it). For the unused-asset sweep (EditorLayer, RuntimeLayer).
+        void CollectAssetReferences(std::unordered_set<AssetHandle>& outHandles) const;
+    private:
         void releaseVoxelWorld();
         void readVoxelCounts(uint32_t frameSlot);
         void addVoxelCullingPass();        // phase 1 + the early / near draw arguments (brick boxes)

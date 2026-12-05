@@ -389,11 +389,17 @@ namespace Nox
         return s_VirtualTextureSlots.contains(slot) ? slot | shaderio::MaterialTextureVirtual : slot;
     }
 
+    void Renderer::CollectAssetReferences(std::unordered_set<AssetHandle>& outHandles) const
+    {
+        outHandles.insert(m_voxels.WantedTextures.begin(), m_voxels.WantedTextures.end());
+    }
+
     std::vector<Voxel::Gpu::Material> Renderer::resolveVoxelBlockTextures(const Voxel::VoxelSceneWorld& world, bool& pending,
-                                                                         std::vector<Ref<Asset>>& held)
+                                                                         std::vector<Ref<Asset>>& held, std::vector<AssetHandle>& wanted)
     {
         pending = false;
         held.clear();
+        wanted.clear();
         std::vector<Voxel::Gpu::Material> materials = world.Materials();
         const Voxel::VoxelMaterialTable& table = world.MaterialTable();
         for (size_t id = 0; id < materials.size() && id < table.Size(); ++id)
@@ -401,6 +407,9 @@ namespace Nox
             const Voxel::VoxelMaterial& source = table.Get(static_cast<Voxel::MaterialId>(id));
             if (source.TopTexture == 0 && source.SideTexture == 0 && source.BottomTexture == 0)
                 continue;
+            for (const AssetHandle handle : { source.TopTexture, source.SideTexture, source.BottomTexture })
+                if (handle != 0)
+                    wanted.push_back(handle);
             // Top and Bottom fall back to Side (as the chunk meshes' Voxel::FaceTexture).
             const uint32_t side = TextureSlotOfAsset(source.SideTexture, pending, held);
             const uint32_t top = source.TopTexture != 0 ? TextureSlotOfAsset(source.TopTexture, pending, held) : side;

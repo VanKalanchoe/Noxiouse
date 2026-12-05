@@ -1779,6 +1779,8 @@ namespace Nox
         if (m_PrefabMode.ReturnScene) // (the level waits while a prefab is edited: its assets stay)
             m_PrefabMode.ReturnScene->CollectAssetReferences(referencedAssets);
         AssetPreviewRenderer::Get().CollectAssetReferences(referencedAssets); // what the thumbnails draw right now
+        if (m_Renderer)
+            m_Renderer->CollectAssetReferences(referencedAssets);             // a voxel world's block textures (also while loading)
         m_ContentBrowserPanel.CollectAssetReferences(referencedAssets);       // textures shown as tile pictures
         if (m_HLODBuild)                                                       // the cell being built waits for its models and prefabs
             m_HLODBuild->CollectAssetReferences(referencedAssets);
