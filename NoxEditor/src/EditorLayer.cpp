@@ -3803,6 +3803,12 @@ namespace Nox
         }
 
         Input::SetGameInputEnabled(focused || hovered, hovered);
+        // Where the cursor is over the game's view (C# Input.MousePosition, Camera.ScreenPointToRay): the viewport image's bounds.
+        if (UILayer* cursorLayer = Application::Get().GetUILayer(); cursorLayer && bounds.Width() > 0.0f && bounds.Height() > 0.0f)
+        {
+            const glm::vec2 mouse = cursorLayer->GetContext().GetLastMousePos();
+            Input::SetGameCursor({ (mouse.x - bounds.Min.x) / bounds.Width(), (mouse.y - bounds.Min.y) / bounds.Height() }, hovered);
+        }
 
         m_ActiveScene->SetRenderer(m_Renderer);
         m_ActiveScene->SetRenderer2D(m_Renderer2D);
@@ -4018,21 +4024,9 @@ namespace Nox
 
             auto computePlayRay = [this, outSize](float px, float py, glm::dvec3& outOrigin, glm::vec3& outDir) -> bool
             {
-                Entity camEnt = m_ActiveScene->GetPrimaryCameraEntity();
-                if (!camEnt || !camEnt.HasComponent<CameraComponent>() || !camEnt.HasComponent<WorldTransformComponent>())
-                    return false;
                 if (outSize.width == 0 || outSize.height == 0)
                     return false;
-                const float ndcX = (px / static_cast<float>(outSize.width)) * 2.0f - 1.0f;
-                const float ndcY = 1.0f - (py / static_cast<float>(outSize.height)) * 2.0f;
-                const glm::dmat4 camWorld = camEnt.GetComponent<WorldTransformComponent>().WorldMatrix;
-                outOrigin = glm::dvec3(camWorld[3]);
-                const glm::mat4 invProj = glm::inverse(camEnt.GetComponent<CameraComponent>().Camera.GetProjection());
-                glm::vec4 viewPos = invProj * glm::vec4(ndcX, ndcY, 1.0f, 1.0f);
-                if (std::abs(viewPos.w) > 1e-6f)
-                    viewPos /= viewPos.w;
-                outDir = glm::normalize(glm::mat3(glm::dmat3(camWorld)) * glm::normalize(glm::vec3(viewPos)));
-                return true;
+                return m_ActiveScene->ScreenPointToRay({ px / static_cast<float>(outSize.width), py / static_cast<float>(outSize.height) }, outOrigin, outDir);
             };
 
             glm::vec2 mousePos = Input::GetMousePosition();

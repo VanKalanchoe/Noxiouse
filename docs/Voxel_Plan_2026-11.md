@@ -556,6 +556,8 @@ compound are made again and its body keeps its velocity; dug through it splits (
 each machine digs its own copies with the same brush (IVoxelNetHost::DigVoxelPieces from ApplyHere). C# VoxelWorld.Raycast hits pieces
 (VoxelHit.VoxelCenter / Piece; script API 26). Offline: 52 checks (the turned bar dug exactly, split 40 / 31, rays; pieces dug alike on
 server + 3 clients). Meshes and Jolt bodies of dug pieces not run here. Open: pieces turning back into voxels, block textures on pieces.
+Fix after the user's report (2026-12-05): VoxelDigTest aims through the mouse cursor (C# Camera.ScreenPointToRay(Input.MousePosition)),
+the view's centre only during mouse look -- it used the centre line always, so clicks off-centre dug elsewhere.
 
 The voxel draw (box list + DDA, depth only) in every pass that draws geometry itself: sun shadow cascades (cascade caching invalidated
 by edits inside a cascade's bounds), the local-light shadow atlas, the irradiance volume and reflection probe captures, extra views

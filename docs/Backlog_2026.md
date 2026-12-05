@@ -529,6 +529,10 @@ Built items many of which the user has not tested yet (marked "untested"); the p
   box compound, velocity kept), split it when dug through, remove it when dug away; multiplayer: each machine digs its own copies
   (IVoxelNetHost::DigVoxelPieces); C# Raycast hits pieces (VoxelHit.VoxelCenter / Piece, script API 26). NoxToolsTest "VX8 part 2:
   diggable pieces" + "voxel network edits" part 7 (52 checks pass). Not yet run in the editor.
+- 2026-12-05 (user report): **VoxelDigTest dug off to the side of the clicked block** -- it always dug along the camera's centre line,
+  whatever the free cursor pointed at. Fixed: C# Input.MousePosition / IsMouseInView and Camera.ScreenPointToRay (Input::SetGameCursor
+  from EditorLayer / RuntimeLayer, Scene::ScreenPointToRay, also used by the game UI's world-space rays; script API 27); the script aims
+  through the cursor, through the view's centre only while the cursor is locked for mouse look. Not yet run in the editor.
 - 2026-12-05 (user test of block textures): **Content Browser > Import of a PNG did nothing** -- ImportFile only scanned for cooked .ntex
   files. Fixed: a picture is registered as a Texture2D (cooked file Textures/<name>.ntex) and requested, so it cooks at once.
 - 2026-12-05 (user test, multiplayer rules step 4): **block textures changed to other pictures, then ErrorDeviceLost** -- the

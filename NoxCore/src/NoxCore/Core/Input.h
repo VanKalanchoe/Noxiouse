@@ -98,11 +98,23 @@ namespace Nox
             const bool injected = button >= 1 && button <= 5 && (s_InjectedButtons & SDL_BUTTON_MASK(button)) != 0;
             return injected || (s_GameMouseEnabled && IsMouseButtonPressed(static_cast<SDL_MouseButtonFlags>(button)));
         }
+        // The game view's cursor (C# Input.MousePosition): where the mouse is over the view the game draws into -- 0..1 from its
+        // top-left corner (the editor's viewport, NoxRuntime's window) -- and whether it is over it. Set every frame by whoever shows the
+        // game (EditorLayer, RuntimeLayer). While the cursor is locked (relative mode) it stays where it was locked.
+        static void SetGameCursor(const glm::vec2& normalized, bool inView)
+        {
+            s_GameCursor = normalized;
+            s_GameCursorInView = inView;
+        }
+        static glm::vec2 GetGameCursor() { return s_GameCursor; }
+        static bool GameCursorInView() { return s_GameCursorInView && s_GameMouseEnabled; }
         static glm::vec2 GetGameMouseDelta() { return (s_GameMouseEnabled ? s_FrameMouseDelta : glm::vec2(0.0f)) + s_InjectedFrameMouseDelta; }
         static float GetGameScroll() { return (s_GameMouseEnabled ? s_FrameScroll : 0.0f) + s_InjectedFrameScroll; }
     private:
         static inline bool s_GameKeysEnabled = true;
         static inline bool s_GameMouseEnabled = true;
+        static inline glm::vec2 s_GameCursor{ 0.5f };
+        static inline bool s_GameCursorInView = false;
         static inline glm::vec2 s_RelativeModeStart{ 0.0f };
         static inline glm::vec2 s_PendingMouseDelta{ 0.0f };
         static inline glm::vec2 s_FrameMouseDelta{ 0.0f };

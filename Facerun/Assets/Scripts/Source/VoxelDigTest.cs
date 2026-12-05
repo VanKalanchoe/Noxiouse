@@ -5,9 +5,10 @@ using Nox;
 namespace Facerun;
 
 /// <summary>
-/// Dig and build in the scene's voxel world (VX5) from the camera: put it on the camera entity next to FlyCamera. Aim with the view's
-/// centre: left mouse button digs a lumpy hole (the hand tool), B builds a stone cube on the face you aim at, P paints iron ore over
-/// what is there, X blasts a big crater. Each edit is logged with what it removed and how long it took.
+/// Dig and build in the scene's voxel world (VX5) from the camera: put it on the camera entity next to FlyCamera. Aim with the mouse
+/// cursor (while looking around with the right mouse button held -- the cursor locked -- with the view's centre): left mouse button
+/// digs a lumpy hole (the hand tool), B builds a stone cube on the face you aim at, P paints iron ore over what is there, X blasts a big
+/// crater. Each edit is logged with what it removed and how long it took.
 /// </summary>
 public sealed class VoxelDigTest : EntityBehaviour
 {
@@ -42,9 +43,14 @@ public sealed class VoxelDigTest : EntityBehaviour
             Log.Info("VoxelDigTest: the scene has no voxel world (or it is still being built)");
             return;
         }
-        TransformComponent transform = GetComponent<TransformComponent>();
-        Vector3d origin = transform.WorldPosition;
-        Vector3 forward = Rotate(transform.WorldRotation, new Vector3(0.0f, 0.0f, -1.0f)); // cameras look along local -Z
+        // The ray through the cursor (or the view's centre while the cursor is locked for mouse look), from the camera the view shows.
+        Vector2 aim = Input.CursorLocked || !Input.IsMouseInView ? Camera.ViewSize * 0.5f : Input.MousePosition;
+        if (!Camera.ScreenPointToRay(aim, out Vector3d origin, out Vector3 forward))
+        {
+            TransformComponent transform = GetComponent<TransformComponent>(); // (no primary camera: this entity's forward)
+            origin = transform.WorldPosition;
+            forward = Rotate(transform.WorldRotation, new Vector3(0.0f, 0.0f, -1.0f)); // cameras look along local -Z
+        }
         if (!VoxelWorld.Raycast(origin, forward, Reach, out VoxelHit hit))
         {
             Log.Info("VoxelDigTest: no voxel within reach");

@@ -51,6 +51,16 @@ public static class Input
     /// <summary>How far the mouse moved during the last frame, in pixels (X right, Y down). Also while the cursor is locked.</summary>
     public static Vector2 MouseDelta => InternalCalls.GetMouseDelta();
 
+    /// <summary>
+    /// Where the cursor is over the game's view, in pixels from its top-left corner (the editor's viewport, the game's window) -- what
+    /// <see cref="Camera.ScreenPointToRay"/> takes. While the cursor is locked it stays where it was locked (aim at the view's centre
+    /// then: <see cref="Camera.ViewSize"/> / 2).
+    /// </summary>
+    public static Vector2 MousePosition => InternalCalls.GetMousePosition();
+
+    /// <summary>True while the cursor is over the game's view (and the game has the mouse).</summary>
+    public static bool IsMouseInView => InternalCalls.IsMouseInView();
+
     /// <summary>Mouse wheel notches turned during the last frame (positive: away from you).</summary>
     public static float ScrollDelta => InternalCalls.GetScrollDelta();
 

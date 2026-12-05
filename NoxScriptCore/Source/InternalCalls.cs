@@ -25,6 +25,10 @@ internal static unsafe class InternalCalls
     private static delegate*<float> Input_GetScrollDelta;
     private static delegate*<uint, void> Input_SetCursorLocked;
     private static delegate*<uint> Input_IsCursorLocked;
+    private static delegate*<Vector2*, void> Input_GetMousePosition;
+    private static delegate*<uint> Input_IsMouseInView;
+    private static delegate*<Vector2*, void> Camera_GetViewSize;
+    private static delegate*<float, float, Vector3d*, Vector3*, uint> Camera_ScreenPointToRay;
     private static delegate*<NativeString, double, double, double, ulong> Scene_Instantiate;
     private static delegate*<ulong, void> Scene_Destroy;
     private static delegate*<NativeString, double, double, double, ulong> Scene_CreateEntity;
@@ -171,6 +175,32 @@ internal static unsafe class InternalCalls
     internal static float GetScrollDelta() => Input_GetScrollDelta();
     internal static void SetCursorLocked(bool locked) => Input_SetCursorLocked(locked ? 1u : 0u);
     internal static bool IsCursorLocked() => Input_IsCursorLocked() != 0;
+
+    internal static Vector2 GetMousePosition()
+    {
+        Vector2 position;
+        Input_GetMousePosition(&position);
+        return position;
+    }
+
+    internal static bool IsMouseInView() => Input_IsMouseInView() != 0;
+
+    internal static Vector2 CameraViewSize()
+    {
+        Vector2 size;
+        Camera_GetViewSize(&size);
+        return size;
+    }
+
+    internal static bool CameraScreenPointToRay(Vector2 position, out Vector3d origin, out Vector3 direction)
+    {
+        Vector3d o = default;
+        Vector3 d = default;
+        bool found = Camera_ScreenPointToRay(position.X, position.Y, &o, &d) != 0;
+        origin = o;
+        direction = d;
+        return found;
+    }
 
     internal static ulong InstantiatePrefab(string prefabPath, Vector3d position)
     {
