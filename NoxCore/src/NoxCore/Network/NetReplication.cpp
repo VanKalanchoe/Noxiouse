@@ -129,6 +129,10 @@ namespace Nox::Net
                 m_Scene.OnVoxelWorldEdited(result.Brush.ChangedChunks, result.Brush.LoadedChunks, lo, hi, &result.Brush);
                 m_Scene.SpawnVoxelPieces(result.Pieces); // (each machine drops its own copy: not replicated)
             }
+            uint64_t DigVoxelPieces(const Voxel::VoxelBrush& brush, std::vector<std::pair<Voxel::MaterialId, uint32_t>>& removed) override
+            {
+                return m_Scene.DigVoxelPieces(brush, removed); // (each machine digs its own copies, with the same brush)
+            }
             void ClientPositions(uint32_t client, std::vector<glm::dvec3>& positions) override
             {
                 positions.clear();

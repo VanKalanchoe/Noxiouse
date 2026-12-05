@@ -121,8 +121,14 @@ namespace Nox::Voxel
 
     bool VoxelBrush::Contains(const glm::ivec3& voxel) const
     {
-        // The voxel's centre relative to the brush's, in fixed point.
-        const glm::ivec3 d = voxel * One + glm::ivec3(One / 2) - Center;
+        return ContainsPoint(voxel * One + glm::ivec3(One / 2));
+    }
+
+    bool VoxelBrush::ContainsPoint(const glm::ivec3& pointFixed) const
+    {
+        // The point relative to the brush's centre, in fixed point; the noise of the voxel it is in.
+        const glm::ivec3 voxel(FloorDiv(pointFixed.x, One), FloorDiv(pointFixed.y, One), FloorDiv(pointFixed.z, One));
+        const glm::ivec3 d = pointFixed - Center;
         int32_t offset = 0;
         if (NoiseAmplitude > 0)
         {

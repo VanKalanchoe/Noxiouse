@@ -114,8 +114,15 @@ namespace Nox::Voxel
         options.LoosePieces = m_Limits.FallingPieces;
         options.PieceLimits.MaxVoxels = m_Limits.MaxPieceVoxels;
         VoxelSceneWorld::EditResult result = world.Apply(brush, only, options);
+        // The fallen pieces it reaches (not for a pending brush applied again on the server's chunks: it dug them when it was made).
+        if (!only)
+            result.PieceVoxelsRemoved = m_Host.DigVoxelPieces(brush, result.Brush.Removed);
         if (result.Brush.ChangedVoxels == 0 && result.Brush.LoadedChunks.empty())
+        {
+            if (result.PieceVoxelsRemoved > 0)
+                ++m_Stats.Applied; // (only pieces: the world is as it was)
             return result;
+        }
         if (only)
             result.Brush.RemovedSamples.clear(); // (a pending brush applied again on the server's chunks: its debris flew already)
         m_Host.VoxelWorldEdited(result, result.ChangedMin, result.ChangedMax);
@@ -543,8 +550,8 @@ namespace Nox::Voxel
         if (m_Role == Role::Server)
         {
             VoxelSceneWorld::EditResult result = ApplyHere(brush, *world);
-            if (result.Brush.ChangedVoxels == 0 && result.Brush.LoadedChunks.empty())
-                return result;
+            if (result.Brush.ChangedVoxels == 0 && result.Brush.LoadedChunks.empty() && result.PieceVoxelsRemoved == 0)
+                return result; // (nothing here changed: no one is told; a brush that dug only pieces is sent -- every machine digs its own)
             // To every client, with the hashes of the chunks it changed (theirs had the same voxels before: they apply the same brush).
             std::vector<glm::ivec3> chunks = result.Brush.ChangedChunks;
             chunks.insert(chunks.end(), result.Brush.LoadedChunks.begin(), result.Brush.LoadedChunks.end());

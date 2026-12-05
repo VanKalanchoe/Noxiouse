@@ -55,7 +55,12 @@ public sealed class VoxelDigTest : EntityBehaviour
         // none. Then it is one block -- centred on the voxel aimed at (dig, paint) or the one in front of the face (build), a little
         // smaller than a voxel so it holds exactly that centre.
         float voxel = VoxelWorld.VoxelSize;
-        Vector3d aimed = new Vector3d((hit.VoxelX + 0.5) * voxel, (hit.VoxelY + 0.5) * voxel, (hit.VoxelZ + 0.5) * voxel);
+        Vector3d aimed = hit.VoxelCenter; // (a fallen piece's voxel too, turned as the piece lies)
+        if (hit.Piece != 0 && kind is EditKind.Build or EditKind.Paint)
+        {
+            Log.Info($"VoxelDigTest: that is a fallen piece ({hit.Material}) -- pieces are dug, not built on or painted");
+            return;
+        }
         bool blockDig = DigRadius < voxel * 0.87f, blockBuild = BuildHalfSize < voxel * 0.5f;
         VoxelBrush brush = kind switch
         {
@@ -77,7 +82,8 @@ public sealed class VoxelDigTest : EntityBehaviour
             ? $" -- removed: Grass {VoxelWorld.LastRemoved("Grass")}, Dirt {VoxelWorld.LastRemoved("Dirt")}, Stone {VoxelWorld.LastRemoved("Stone")}, " +
               $"Iron Ore {VoxelWorld.LastRemoved("Iron Ore")}"
             : string.Empty;
-        Log.Info($"VoxelDigTest: {kind} at {hit.Material} ({hit.VoxelX}, {hit.VoxelY}, {hit.VoxelZ}): {changed} voxels in {watch.Elapsed.TotalMilliseconds:F1} ms{removed}");
+        string where = hit.Piece != 0 ? "a fallen piece of " : string.Empty;
+        Log.Info($"VoxelDigTest: {kind} at {where}{hit.Material} ({hit.VoxelX}, {hit.VoxelY}, {hit.VoxelZ}): {changed} voxels in {watch.Elapsed.TotalMilliseconds:F1} ms{removed}");
     }
 
     private static Vector3 Rotate(Vector3 euler, Vector3 v)

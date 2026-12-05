@@ -524,7 +524,11 @@ Built items many of which the user has not tested yet (marked "untested"); the p
   (every touched voxel seeds the colour fill). Open: per-voxel metal / roughness / emission, KTX2 / WebP, models over 256 a side.
 - 2026-12-05: **VX8 part 1 falling pieces:** loose groups after a dig leave the world (deterministic, multiplayer-safe) and fall as rigid
   bodies (Voxel/VoxelConnectivity, VoxelPieceComponent, Jolt box compound, DynamicMeshes vertex colours). NoxToolsTest "VX8: falling
-  pieces" (50 checks pass). Not yet run in the editor. Open: diggable per-object grids, pieces back into voxels, block textures on pieces.
+  pieces" (50 checks pass). Tested by the user (2026-12-05). Open: pieces back into voxels, block textures on pieces.
+- 2026-12-05: **VX8 part 2 diggable pieces:** a fallen piece keeps its voxels (VoxelPieceComponent::Grid); digs carve it (new mesh and
+  box compound, velocity kept), split it when dug through, remove it when dug away; multiplayer: each machine digs its own copies
+  (IVoxelNetHost::DigVoxelPieces); C# Raycast hits pieces (VoxelHit.VoxelCenter / Piece, script API 26). NoxToolsTest "VX8 part 2:
+  diggable pieces" + "voxel network edits" part 7 (52 checks pass). Not yet run in the editor.
 - 2026-12-05 (user test of block textures): **Content Browser > Import of a PNG did nothing** -- ImportFile only scanned for cooked .ntex
   files. Fixed: a picture is registered as a Texture2D (cooked file Textures/<name>.ntex) and requested, so it cooks at once.
 - 2026-12-05 (user test, multiplayer rules step 4): **block textures changed to other pictures, then ErrorDeviceLost** -- the

@@ -63,8 +63,13 @@ public struct VoxelHit
     /// <summary>The face it entered through (one of the six axis directions).</summary>
     public Vector3 Normal;
     public float Distance;
+    /// <summary>The world voxel hit (a fallen piece's: the world voxel its voxel's centre lies in).</summary>
     public int VoxelX, VoxelY, VoxelZ;
     public uint MaterialId;
+    /// <summary>The hit voxel's centre, world units -- a brush here takes exactly that voxel, also on a fallen piece (turned with it).</summary>
+    public Vector3d VoxelCenter;
+    /// <summary>The fallen piece hit (its entity id); 0: the world's voxels. Pieces are dug, not built on or painted.</summary>
+    public ulong Piece;
 
     /// <summary>The voxel's material name ("Stone").</summary>
     public string Material => VoxelWorld.MaterialName(MaterialId);
@@ -101,6 +106,7 @@ public static class VoxelWorld
     /// <summary>
     /// Applies a brush; returns how many voxels changed (0: nothing there, or no voxel world). The picture, the collision and the sky
     /// light follow (the sky light a frame or two later). How many voxels of each material it removed: <see cref="LastRemoved"/>.
+    /// A dig also digs the fallen pieces it reaches (their voxels counted here and in LastRemoved; a piece cut in two becomes two).
     /// </summary>
     public static long Apply(VoxelBrush brush) => (long)InternalCalls.VoxelApply(in brush);
 
@@ -110,6 +116,7 @@ public static class VoxelWorld
     /// <summary>
     /// The first solid voxel along the ray within <paramref name="maxDistance"/> (world units), walked voxel by voxel (exact, also right
     /// after an edit). To dig: a brush at <see cref="VoxelHit.Point"/>; to build on the face: a brush half its size out along the normal.
+    /// Fallen pieces are hit too (<see cref="VoxelHit.Piece"/> not 0), whichever way they lie.
     /// </summary>
     public static bool Raycast(Vector3d origin, Vector3 direction, float maxDistance, out VoxelHit hit) =>
         InternalCalls.VoxelRaycast(origin, direction, maxDistance, out hit);

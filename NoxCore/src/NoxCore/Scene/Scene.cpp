@@ -2531,6 +2531,7 @@ namespace Nox
         summary.Applied = true;
         summary.ChangedVoxels = edit.Brush.ChangedVoxels;
         summary.Removed = edit.Brush.Removed;
+        summary.ChangedVoxels += DigVoxelPieces(brush, summary.Removed); // (the fallen pieces it reaches, VX8 part 2)
         if (edit.Brush.ChangedVoxels > 0 || !edit.Brush.LoadedChunks.empty())
             OnVoxelWorldEdited(edit.Brush.ChangedChunks, edit.Brush.LoadedChunks, edit.ChangedMin, edit.ChangedMax, &edit.Brush);
         SpawnVoxelPieces(edit.Pieces);
@@ -2556,89 +2557,257 @@ namespace Nox
     {
         if (pieces.empty() || !m_IsRunning || !m_VoxelWorld || !m_VoxelWorld->IsReady() || m_VoxelWorldEntity < 0)
             return;
-        Entity owner(static_cast<entt::entity>(m_VoxelWorldEntity), this);
-        const VoxelWorldComponent* component = owner && owner.HasComponent<VoxelWorldComponent>() ? &owner.GetComponent<VoxelWorldComponent>() : nullptr;
         const double voxelUnits = static_cast<double>(WorldUnits::FromMeters(m_VoxelWorld->Desc().VoxelSize));
-        const double voxelMeters = m_VoxelWorld->Desc().VoxelSize;
-        const Voxel::VoxelMaterialTable& table = m_VoxelWorld->MaterialTable();
         for (const Voxel::LoosePiece& piece : pieces)
         {
             if (piece.Voxels.empty())
                 continue;
-            // Its look: the piece meshed as the chunk meshes are (greedy, watertight, corner occlusion), in a world of its own.
-            Voxel::VoxelWorld own(m_VoxelWorld->World()->Settings());
-            own.LoadRegion(Voxel::ChunkOf(piece.Min), Voxel::ChunkOf(piece.Max));
-            for (size_t i = 0; i < piece.Voxels.size(); ++i)
-                own.SetVoxel(piece.Voxels[i], piece.Materials[i]);
-            const glm::dvec3 centerVoxels = (glm::dvec3(piece.Min) + glm::dvec3(piece.Max) + glm::dvec3(1.0)) * 0.5;
-            std::vector<std::tuple<glm::ivec3, glm::ivec3, std::vector<Voxel::VoxelQuad>>> parts;
-            Voxel::VoxelCornerSet corners;
-            for (int32_t cz = Voxel::ChunkOf(piece.Min).z; cz <= Voxel::ChunkOf(piece.Max).z; ++cz)
-                for (int32_t cy = Voxel::ChunkOf(piece.Min).y; cy <= Voxel::ChunkOf(piece.Max).y; ++cy)
-                    for (int32_t cx = Voxel::ChunkOf(piece.Min).x; cx <= Voxel::ChunkOf(piece.Max).x; ++cx)
-                        for (int p = 0; p < 8; ++p)
-                        {
-                            const glm::ivec3 chunk(cx, cy, cz), part(p & 1, (p >> 1) & 1, (p >> 2) & 1);
-                            const glm::ivec3 origin = Voxel::PartOrigin(chunk, part);
-                            if (glm::any(glm::greaterThan(origin, piece.Max)) || glm::any(glm::lessThan(origin + glm::ivec3(Voxel::MeshPartSize - 1), piece.Min)))
-                                continue;
-                            std::vector<Voxel::VoxelQuad> quads;
-                            Voxel::MeshChunkPart(own, chunk, part, quads, true);
-                            if (quads.empty())
-                                continue;
-                            corners.Add(chunk, part, quads);
-                            parts.emplace_back(chunk, part, std::move(quads));
-                        }
-            std::vector<glm::vec3> positions, normals;
-            std::vector<glm::vec4> colors;
-            std::vector<uint32_t> indices;
-            float roughness = 0.0f, metallic = 0.0f;
-            size_t surfaces = 0;
-            const glm::vec3 shift = glm::vec3((glm::dvec3(piece.Min) - centerVoxels) * voxelUnits);
-            for (const auto& [chunk, part, quads] : parts)
-            {
-                const Voxel::VoxelPartMesh mesh = Voxel::BuildPartMesh(quads, table, static_cast<float>(voxelUnits), Voxel::PartOrigin(chunk, part), piece.Min,
-                                                                       &corners, 1.0f, m_VoxelWorld->Desc().CornerOcclusion);
-                for (const Voxel::VoxelMeshSurface& surface : mesh.Surfaces)
-                {
-                    const uint32_t first = static_cast<uint32_t>(positions.size());
-                    for (size_t v = 0; v < surface.Positions.size(); ++v)
+            // Its own voxels, local from its lowest corner; the entity at its middle.
+            std::vector<glm::ivec3> local;
+            local.reserve(piece.Voxels.size());
+            for (const glm::ivec3& v : piece.Voxels)
+                local.push_back(v - piece.Min);
+            std::shared_ptr<Voxel::VoxelWorld> grid = Voxel::MakePieceWorld(local, piece.Materials, m_VoxelWorld->World()->Settings());
+            const glm::dvec3 center = glm::dvec3(piece.Max - piece.Min + glm::ivec3(1)) * 0.5;
+            TransformComponent transform;
+            transform.Translation = (glm::dvec3(piece.Min) + center) * voxelUnits;
+            if (Entity entity = SpawnVoxelPiece(std::move(grid), center, transform))
+                NOX_CORE_INFO("Voxel World: a piece of {} voxels fell ({} boxes)", piece.Voxels.size(), entity.GetComponent<VoxelPieceComponent>().Boxes.size());
+        }
+    }
+
+    Entity Scene::SpawnVoxelPiece(std::shared_ptr<Voxel::VoxelWorld> grid, const glm::dvec3& center, const TransformComponent& transform)
+    {
+        Entity owner(static_cast<entt::entity>(m_VoxelWorldEntity), this);
+        const VoxelWorldComponent* component = owner && owner.HasComponent<VoxelWorldComponent>() ? &owner.GetComponent<VoxelWorldComponent>() : nullptr;
+        const AssetHandle mesh = DynamicMeshes::Create();
+        if (mesh == 0)
+            return {};
+        Entity entity = CreateEntity("Voxel Piece");
+        entity.GetComponent<TransformComponent>() = transform;
+        entity.AddComponent<MeshComponent>().Mesh = mesh;
+        auto& body = entity.AddComponent<RigidBody3DComponent>();
+        body.Type = RigidBody3DComponent::BodyType::Dynamic;
+        auto& piece = entity.AddComponent<VoxelPieceComponent>();
+        piece.Mesh = mesh;
+        piece.Grid = std::move(grid);
+        piece.Center = center;
+        piece.Lifetime = component ? std::max(component->PieceLifetime, 0.0f) : 30.0f;
+        if (!RebuildVoxelPiece(entity))
+        {
+            DestroyEntity(entity);
+            DynamicMeshes::Destroy(mesh);
+            return {};
+        }
+        return entity;
+    }
+
+    bool Scene::RebuildVoxelPiece(Entity entity)
+    {
+        auto& piece = entity.GetComponent<VoxelPieceComponent>();
+        if (!piece.Grid || !m_VoxelWorld)
+            return false;
+        std::vector<glm::ivec3> voxels;
+        Voxel::PieceVoxels(*piece.Grid, voxels);
+        piece.Voxels = static_cast<uint32_t>(voxels.size());
+        if (voxels.empty())
+            return false;
+        const double voxelUnits = static_cast<double>(WorldUnits::FromMeters(m_VoxelWorld->Desc().VoxelSize));
+        const double voxelMeters = m_VoxelWorld->Desc().VoxelSize;
+        glm::ivec3 lo = voxels.front(), hi = voxels.front();
+        for (const glm::ivec3& v : voxels)
+        {
+            lo = glm::min(lo, v);
+            hi = glm::max(hi, v);
+        }
+        // Its look: meshed as the chunk meshes are (greedy, watertight, corner occlusion), local voxels -> the entity's space.
+        std::vector<std::tuple<glm::ivec3, glm::ivec3, std::vector<Voxel::VoxelQuad>>> parts;
+        Voxel::VoxelCornerSet corners;
+        for (int32_t cz = Voxel::ChunkOf(lo).z; cz <= Voxel::ChunkOf(hi).z; ++cz)
+            for (int32_t cy = Voxel::ChunkOf(lo).y; cy <= Voxel::ChunkOf(hi).y; ++cy)
+                for (int32_t cx = Voxel::ChunkOf(lo).x; cx <= Voxel::ChunkOf(hi).x; ++cx)
+                    for (int p = 0; p < 8; ++p)
                     {
-                        positions.push_back(surface.Positions[v] + shift);
-                        normals.push_back(surface.Normals[v]);
-                        colors.push_back(surface.Colors[v]);
+                        const glm::ivec3 chunk(cx, cy, cz), part(p & 1, (p >> 1) & 1, (p >> 2) & 1);
+                        const glm::ivec3 origin = Voxel::PartOrigin(chunk, part);
+                        if (glm::any(glm::greaterThan(origin, hi)) || glm::any(glm::lessThan(origin + glm::ivec3(Voxel::MeshPartSize - 1), lo)))
+                            continue;
+                        std::vector<Voxel::VoxelQuad> quads;
+                        Voxel::MeshChunkPart(*piece.Grid, chunk, part, quads, true);
+                        if (quads.empty())
+                            continue;
+                        corners.Add(chunk, part, quads);
+                        parts.emplace_back(chunk, part, std::move(quads));
                     }
-                    for (uint32_t index : surface.Indices)
-                        indices.push_back(first + index);
-                    roughness += surface.Roughness;
-                    metallic += surface.Metallic;
-                    ++surfaces;
+        std::vector<glm::vec3> positions, normals;
+        std::vector<glm::vec4> colors;
+        std::vector<uint32_t> indices;
+        float roughness = 0.0f, metallic = 0.0f;
+        size_t surfaces = 0;
+        const glm::vec3 shift = glm::vec3(-piece.Center * voxelUnits);
+        for (const auto& [chunk, part, quads] : parts)
+        {
+            const Voxel::VoxelPartMesh mesh = Voxel::BuildPartMesh(quads, m_VoxelWorld->MaterialTable(), static_cast<float>(voxelUnits), Voxel::PartOrigin(chunk, part),
+                                                                   glm::ivec3(0), &corners, 1.0f, m_VoxelWorld->Desc().CornerOcclusion);
+            for (const Voxel::VoxelMeshSurface& surface : mesh.Surfaces)
+            {
+                const uint32_t first = static_cast<uint32_t>(positions.size());
+                for (size_t v = 0; v < surface.Positions.size(); ++v)
+                {
+                    positions.push_back(surface.Positions[v] + shift);
+                    normals.push_back(surface.Normals[v]);
+                    colors.push_back(surface.Colors[v]);
+                }
+                for (uint32_t index : surface.Indices)
+                    indices.push_back(first + index);
+                roughness += surface.Roughness;
+                metallic += surface.Metallic;
+                ++surfaces;
+            }
+        }
+        DynamicMeshes::SetData(piece.Mesh, positions, indices, normals, {}, colors, true);
+        DynamicMeshes::SetColor(piece.Mesh, glm::vec4(1.0f), surfaces ? metallic / surfaces : 0.0f, surfaces ? roughness / surfaces : 0.9f);
+        // Its collider: the voxels merged into boxes (the exact shape); its mass from its voxels (rock: 2 t/m^3).
+        piece.Boxes.clear();
+        for (const Voxel::VoxelBox& box : Voxel::MergeIntoBoxes(voxels))
+        {
+            const glm::dvec3 boxLo(box.Min), boxHi(glm::dvec3(box.Max) + glm::dvec3(1.0));
+            piece.Boxes.push_back({ glm::vec3(((boxLo + boxHi) * 0.5 - piece.Center) * voxelUnits), glm::vec3((boxHi - boxLo) * 0.5 * voxelUnits) });
+        }
+        entity.GetComponent<RigidBody3DComponent>().Mass =
+            static_cast<float>(std::clamp(voxels.size() * voxelMeters * voxelMeters * voxelMeters * 2000.0, 1.0, 1.0e7));
+        m_PendingPhysics3D.insert(entity.GetUUID()); // (its body made (again) with the next physics sync)
+        return true;
+    }
+
+    glm::dmat4 Scene::VoxelPieceToWorldVoxels(Entity entity) const
+    {
+        // Local voxel point p -> world voxel point: (p - Center) x voxel size through the entity's transform, back into voxels.
+        const auto& piece = entity.GetComponent<VoxelPieceComponent>();
+        const double voxelUnits = static_cast<double>(WorldUnits::FromMeters(m_VoxelWorld->Desc().VoxelSize));
+        const glm::dmat4 world = entity.GetComponent<TransformComponent>().GetTransform(); // (a piece has no parent: its own transform is its world)
+        return glm::scale(glm::dmat4(1.0), glm::dvec3(1.0 / voxelUnits)) * world * glm::scale(glm::dmat4(1.0), glm::dvec3(voxelUnits)) *
+               glm::translate(glm::dmat4(1.0), -piece.Center);
+    }
+
+    uint64_t Scene::DigVoxelPieces(const Voxel::VoxelBrush& brush, std::vector<std::pair<uint16_t, uint32_t>>& removed)
+    {
+        if (!m_IsRunning || !m_VoxelWorld || !m_VoxelWorld->IsReady())
+            return 0;
+        const double voxelUnits = static_cast<double>(WorldUnits::FromMeters(m_VoxelWorld->Desc().VoxelSize));
+        const glm::dvec3 brushCenter = glm::dvec3(brush.Center) / static_cast<double>(Voxel::VoxelBrush::FixedOne); // world voxels
+        const double brushReach = glm::length(glm::dvec3(brush.MaxVoxel() - brush.MinVoxel() + glm::ivec3(1))) * 0.5;
+        std::vector<Entity> pieces;
+        for (auto handle : GetAllEntitiesWith<VoxelPieceComponent>())
+            pieces.emplace_back(handle, this);
+        uint64_t total = 0;
+        std::vector<std::pair<glm::ivec3, Voxel::MaterialId>> samples;
+        for (Entity entity : pieces)
+        {
+            auto& piece = entity.GetComponent<VoxelPieceComponent>();
+            if (!piece.Grid)
+                continue;
+            // (far away: not tested -- the piece's centre within the brush's reach and the piece's size)
+            const glm::dvec3 position = entity.GetComponent<TransformComponent>().Translation / voxelUnits;
+            if (glm::length(position - brushCenter) > brushReach + glm::length(piece.Center) * 2.0 + 2.0)
+                continue;
+            const Voxel::PieceDigResult dug = Voxel::DigPiece(*piece.Grid, brush, VoxelPieceToWorldVoxels(entity));
+            if (dug.Removed == 0)
+                continue;
+            total += dug.Removed;
+            for (const auto& [material, count] : dug.RemovedByMaterial)
+            {
+                auto found = std::find_if(removed.begin(), removed.end(), [material](const auto& r) { return r.first == material; });
+                if (found == removed.end())
+                    removed.emplace_back(material, count);
+                else
+                    found->second += count;
+            }
+            samples.insert(samples.end(), dug.Samples.begin(), dug.Samples.end());
+            // Its motion before the body is made again.
+            glm::vec3 linear(0.0f), angular(0.0f);
+            if (m_Physics3DScene)
+            {
+                linear = m_Physics3DScene->GetLinearVelocity(entity);
+                angular = m_Physics3DScene->GetAngularVelocity(entity);
+            }
+            // Cut in pieces: the largest stays this entity, every other group a piece of its own in the same place, moving the same.
+            // (What the loop needs is copied first: a new piece's component can move this one's in the component storage.)
+            const std::shared_ptr<Voxel::VoxelWorld> ownGrid = piece.Grid;
+            const glm::dvec3 ownCenter = piece.Center;
+            const float ownAge = piece.Age;
+            const std::vector<std::vector<glm::ivec3>> groups = Voxel::ConnectedGroups(*ownGrid);
+            const TransformComponent transform = entity.GetComponent<TransformComponent>();
+            for (size_t g = 1; g < groups.size(); ++g)
+            {
+                std::vector<Voxel::MaterialId> materials;
+                materials.reserve(groups[g].size());
+                for (const glm::ivec3& v : groups[g])
+                {
+                    materials.push_back(ownGrid->GetVoxel(v));
+                    ownGrid->SetVoxel(v, Voxel::Air);
+                }
+                std::shared_ptr<Voxel::VoxelWorld> grid = Voxel::MakePieceWorld(groups[g], materials, m_VoxelWorld->World()->Settings());
+                if (Entity split = SpawnVoxelPiece(std::move(grid), ownCenter, transform))
+                {
+                    split.GetComponent<VoxelPieceComponent>().Age = ownAge;
+                    m_PieceMotion[split.GetUUID()] = { linear, angular };
                 }
             }
-            const AssetHandle mesh = DynamicMeshes::Create();
-            if (mesh == 0)
-                return;
-            DynamicMeshes::SetData(mesh, positions, indices, normals, {}, colors, true);
-            DynamicMeshes::SetColor(mesh, glm::vec4(1.0f), surfaces ? metallic / surfaces : 0.0f, surfaces ? roughness / surfaces : 0.9f);
-
-            Entity entity = CreateEntity("Voxel Piece");
-            entity.GetComponent<TransformComponent>().Translation = centerVoxels * voxelUnits;
-            entity.AddComponent<MeshComponent>().Mesh = mesh;
-            auto& body = entity.AddComponent<RigidBody3DComponent>();
-            body.Type = RigidBody3DComponent::BodyType::Dynamic;
-            body.Mass = static_cast<float>(std::clamp(piece.Voxels.size() * voxelMeters * voxelMeters * voxelMeters * 2000.0, 1.0, 1.0e7)); // (rock: 2 t/m^3)
-            auto& voxels = entity.AddComponent<VoxelPieceComponent>();
-            voxels.Mesh = mesh;
-            voxels.Voxels = static_cast<uint32_t>(piece.Voxels.size());
-            voxels.Lifetime = component ? std::max(component->PieceLifetime, 0.0f) : 30.0f;
-            for (const Voxel::VoxelBox& box : Voxel::MergeIntoBoxes(piece.Voxels))
+            if (!RebuildVoxelPiece(entity))
             {
-                const glm::dvec3 lo(box.Min), hi(glm::dvec3(box.Max) + glm::dvec3(1.0));
-                voxels.Boxes.push_back({ glm::vec3(((lo + hi) * 0.5 - centerVoxels) * voxelUnits), glm::vec3((hi - lo) * 0.5 * voxelUnits) });
+                const AssetHandle mesh = entity.GetComponent<VoxelPieceComponent>().Mesh;
+                NOX_CORE_INFO("Voxel World: a fallen piece was dug away ({} voxels)", dug.Removed);
+                DestroyEntity(entity); // (dug away)
+                DynamicMeshes::Destroy(mesh);
+                continue;
             }
-            m_PendingPhysics3D.insert(entity.GetUUID()); // (its body made with the next physics sync)
-            NOX_CORE_INFO("Voxel World: a piece of {} voxels fell ({} boxes)", piece.Voxels.size(), voxels.Boxes.size());
+            m_PieceMotion[entity.GetUUID()] = { linear, angular };
+            const VoxelPieceComponent& rebuilt = entity.GetComponent<VoxelPieceComponent>();
+            if (groups.size() > 1)
+                NOX_CORE_INFO("Voxel World: a fallen piece dug ({} voxels) split in {}: {} voxels stay, {} fall on their own", dug.Removed, groups.size(),
+                              rebuilt.Voxels, groups.size() - 1);
+            else
+                NOX_CORE_INFO("Voxel World: a fallen piece dug: {} voxels removed, {} left ({} boxes)", dug.Removed, rebuilt.Voxels, rebuilt.Boxes.size());
         }
+        // The pieces' debris, as a dig's.
+        if (!samples.empty() && m_renderer)
+        {
+            if (!m_VoxelDebris)
+                m_VoxelDebris = std::make_unique<Voxel::VoxelDebris>();
+            m_VoxelDebris->Spawn(samples, total, brushCenter, m_VoxelWorld->MaterialTable(), 1.0f / m_VoxelWorld->Desc().VoxelSize);
+        }
+        std::sort(removed.begin(), removed.end());
+        return total;
+    }
+
+    bool Scene::RaycastVoxelPieces(const glm::dvec3& origin, const glm::vec3& direction, double maxDistance, VoxelPieceHit& hit)
+    {
+        if (!m_VoxelWorld || !m_VoxelWorld->IsReady() || glm::length(direction) < 1e-6f)
+            return false;
+        const double voxelUnits = static_cast<double>(WorldUnits::FromMeters(m_VoxelWorld->Desc().VoxelSize));
+        const glm::dvec3 unit = glm::normalize(glm::dvec3(direction));
+        bool found = false;
+        for (auto handle : GetAllEntitiesWith<VoxelPieceComponent>())
+        {
+            Entity entity(handle, this);
+            const auto& piece = entity.GetComponent<VoxelPieceComponent>();
+            if (!piece.Grid)
+                continue;
+            // (in world voxels: a rotation and a move, lengths stay)
+            const Voxel::PieceRayHit h = Voxel::RaycastPiece(*piece.Grid, VoxelPieceToWorldVoxels(entity), origin / voxelUnits, unit,
+                                                             (found ? hit.Distance : maxDistance) / voxelUnits);
+            if (!h.Found)
+                continue;
+            found = true;
+            hit.Distance = h.Distance * voxelUnits;
+            hit.Point = origin + unit * hit.Distance;
+            hit.Normal = glm::vec3(h.Normal);
+            hit.VoxelCenter = h.VoxelCenter * voxelUnits;
+            hit.Material = h.Material;
+            hit.Piece = entity.GetUUID();
+        }
+        return found;
     }
 
     void Scene::MakeVoxelWorldEditable(bool editsLogged)
@@ -5697,8 +5866,16 @@ namespace Nox
                 m_Physics3DScene->CreateBody(entity);
             if (entity.HasComponent<CharacterController3DComponent>())
                 m_Physics3DScene->CreateCharacter(entity);
+            // A dug voxel piece (VX8 part 2): its motion as it was before its new shape.
+            if (const auto motion = m_PieceMotion.find(id); motion != m_PieceMotion.end())
+            {
+                m_Physics3DScene->SetLinearVelocity(entity, motion->second.first);
+                m_Physics3DScene->SetAngularVelocity(entity, motion->second.second);
+                m_PieceMotion.erase(motion);
+            }
         }
         m_PendingPhysics3D.clear();
+        m_PieceMotion.clear(); // (a piece destroyed before its body was made)
         m_Physics3DScene->InvalidateConstraints(); // a joint added, removed, or one of its bodies made again
     }
     

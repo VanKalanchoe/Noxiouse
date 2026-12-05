@@ -1,4 +1,5 @@
 #include "VoxelConnectivity.h"
+#include "VoxelGpuData.h"
 
 #include <ankerl/unordered_dense.h>
 
@@ -130,6 +131,125 @@ namespace Nox::Voxel
         return pieces;
     }
 
+    std::shared_ptr<VoxelWorld> MakePieceWorld(const std::vector<glm::ivec3>& voxels, const std::vector<MaterialId>& materials,
+                                               const VoxelWorldSettings& settings)
+    {
+        auto piece = std::make_shared<VoxelWorld>(settings);
+        if (voxels.empty())
+            return piece;
+        glm::ivec3 hi(0);
+        for (const glm::ivec3& v : voxels)
+            hi = glm::max(hi, v);
+        piece->LoadRegion(glm::ivec3(0), ChunkOf(hi));
+        for (size_t i = 0; i < voxels.size(); ++i)
+            piece->SetVoxel(voxels[i], i < materials.size() ? materials[i] : MaterialId(1));
+        return piece;
+    }
+
+    void PieceVoxels(const VoxelWorld& piece, std::vector<glm::ivec3>& voxels, std::vector<MaterialId>* materials)
+    {
+        voxels.clear();
+        if (materials)
+            materials->clear();
+        std::vector<glm::ivec3> chunks;
+        piece.ForEachChunk([&chunks](const glm::ivec3& chunk, const VoxelChunk& data) { if (!data.IsEmpty()) chunks.push_back(chunk); });
+        std::sort(chunks.begin(), chunks.end(), [](const glm::ivec3& a, const glm::ivec3& b) { return std::tie(a.y, a.z, a.x) < std::tie(b.y, b.z, b.x); });
+        for (const glm::ivec3& chunk : chunks)
+        {
+            const VoxelChunk* data = piece.Find(chunk);
+            for (int32_t z = 0; z < ChunkSize; ++z)
+                for (int32_t y = 0; y < ChunkSize; ++y)
+                    for (int32_t x = 0; x < ChunkSize; ++x)
+                        if (const MaterialId m = data->Get(x, y, z); m != Air)
+                        {
+                            voxels.push_back(chunk * ChunkSize + glm::ivec3(x, y, z));
+                            if (materials)
+                                materials->push_back(m);
+                        }
+        }
+    }
+
+    PieceDigResult DigPiece(VoxelWorld& piece, const VoxelBrush& brush, const glm::dmat4& localToWorld)
+    {
+        PieceDigResult result;
+        if (brush.Operation != BrushOperation::Subtract)
+            return result; // (pieces are dug, not built on or painted)
+        // The brush's box in local voxels (its corners mapped back): only the voxels there are tested.
+        const glm::dmat4 worldToLocal = glm::inverse(localToWorld);
+        const glm::dvec3 lo(brush.MinVoxel()), hi(glm::dvec3(brush.MaxVoxel()) + glm::dvec3(1.0));
+        glm::dvec3 localLo(1e18), localHi(-1e18);
+        for (int corner = 0; corner < 8; ++corner)
+        {
+            const glm::dvec3 p((corner & 1) ? hi.x : lo.x, (corner & 2) ? hi.y : lo.y, (corner & 4) ? hi.z : lo.z);
+            const glm::dvec3 l(worldToLocal * glm::dvec4(p, 1.0));
+            localLo = glm::min(localLo, l);
+            localHi = glm::max(localHi, l);
+        }
+        const glm::ivec3 from = glm::max(glm::ivec3(glm::floor(localLo)), glm::ivec3(0));
+        const glm::ivec3 to(glm::floor(localHi));
+        std::vector<std::pair<MaterialId, uint32_t>> counts;
+        for (int32_t z = from.z; z <= to.z; ++z)
+            for (int32_t y = from.y; y <= to.y; ++y)
+                for (int32_t x = from.x; x <= to.x; ++x)
+                {
+                    const glm::ivec3 local(x, y, z);
+                    if (!piece.Find(ChunkOf(local)))
+                        continue;
+                    const MaterialId material = piece.GetVoxel(local);
+                    if (material == Air)
+                        continue;
+                    const glm::dvec3 world(localToWorld * glm::dvec4(glm::dvec3(local) + glm::dvec3(0.5), 1.0));
+                    const glm::ivec3 fixed(glm::round(world * static_cast<double>(VoxelBrush::FixedOne)));
+                    if (!brush.ContainsPoint(fixed))
+                        continue;
+                    piece.SetVoxel(local, Air);
+                    ++result.Removed;
+                    auto found = std::find_if(counts.begin(), counts.end(), [material](const auto& c) { return c.first == material; });
+                    if (found == counts.end())
+                        counts.emplace_back(material, 1u);
+                    else
+                        ++found->second;
+                    if (result.Samples.size() < BrushResult::MaxRemovedSamples)
+                        result.Samples.emplace_back(glm::ivec3(glm::floor(world)), material);
+                }
+        std::sort(counts.begin(), counts.end());
+        result.RemovedByMaterial = std::move(counts);
+        return result;
+    }
+
+    std::vector<std::vector<glm::ivec3>> ConnectedGroups(const VoxelWorld& piece)
+    {
+        std::vector<glm::ivec3> voxels;
+        PieceVoxels(piece, voxels);
+        ankerl::unordered_dense::set<uint64_t> seen;
+        std::vector<std::vector<glm::ivec3>> groups;
+        std::deque<glm::ivec3> frontier;
+        for (const glm::ivec3& start : voxels)
+        {
+            if (!seen.insert(VoxelKey(start)).second)
+                continue;
+            std::vector<glm::ivec3> group;
+            frontier.assign(1, start);
+            while (!frontier.empty())
+            {
+                const glm::ivec3 v = frontier.front();
+                frontier.pop_front();
+                group.push_back(v);
+                for (const glm::ivec3& step : FaceSteps)
+                {
+                    const glm::ivec3 n = v + step;
+                    if (glm::any(glm::lessThan(n, glm::ivec3(0))) || !piece.Find(ChunkOf(n)) || piece.GetVoxel(n) == Air)
+                        continue;
+                    if (seen.insert(VoxelKey(n)).second)
+                        frontier.push_back(n);
+                }
+            }
+            groups.push_back(std::move(group));
+        }
+        std::stable_sort(groups.begin(), groups.end(), [](const auto& a, const auto& b) { return a.size() > b.size(); });
+        return groups;
+    }
+
     std::vector<VoxelBox> MergeIntoBoxes(const std::vector<glm::ivec3>& voxels)
     {
         std::vector<VoxelBox> boxes;
@@ -182,5 +302,31 @@ namespace Nox::Voxel
                     boxes.push_back({ lo + glm::ivec3(x, y, z), lo + glm::ivec3(x1, y1, z1) });
                 }
         return boxes;
+    }
+
+    PieceRayHit RaycastPiece(const VoxelWorld& piece, const glm::dmat4& localToWorld, const glm::dvec3& origin, const glm::dvec3& direction,
+                             double maxDistance)
+    {
+        PieceRayHit result;
+        if (glm::length(direction) < 1e-9 || maxDistance <= 0.0)
+            return result;
+        // The ray in the piece's voxels (lengths stay: no scale), walked voxel by voxel as the world's is.
+        const glm::dmat4 worldToLocal = glm::inverse(localToWorld);
+        const glm::dvec3 unit = glm::normalize(direction);
+        const glm::dvec3 start(worldToLocal * glm::dvec4(origin, 1.0));
+        const glm::dvec3 localDirection = glm::normalize(glm::dvec3(worldToLocal * glm::dvec4(unit, 0.0)));
+        const glm::dvec3 cell = glm::floor(start);
+        const Gpu::Hit hit = Gpu::TraceReference(piece, glm::ivec3(cell), glm::vec3(start - cell), glm::vec3(localDirection), static_cast<float>(maxDistance));
+        if (!hit.Found)
+            return result;
+        static constexpr glm::dvec3 normals[6] = { { 1, 0, 0 }, { -1, 0, 0 }, { 0, 1, 0 }, { 0, -1, 0 }, { 0, 0, 1 }, { 0, 0, -1 } };
+        const glm::dvec3 localNormal = hit.Face >= 0 && hit.Face < 6 ? normals[hit.Face] : -localDirection;
+        result.Found = true;
+        result.Distance = static_cast<double>(hit.T);
+        result.Normal = glm::normalize(glm::dvec3(localToWorld * glm::dvec4(localNormal, 0.0)));
+        result.VoxelCenter = glm::dvec3(localToWorld * glm::dvec4(glm::dvec3(hit.Voxel) + glm::dvec3(0.5), 1.0));
+        result.Voxel = hit.Voxel;
+        result.Material = piece.GetVoxel(hit.Voxel);
+        return result;
     }
 }
