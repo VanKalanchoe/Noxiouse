@@ -801,6 +801,7 @@ int main()
     TestVoxelNearCollision();
     TestVoxelBlockLook();
     TestMeshVoxelizer();
+    TestVoxelFallingPieces();
     TestVoxelPhysics();
 #ifdef NOX_TOOLS_TEST_MCP
     TestMcp();

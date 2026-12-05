@@ -27,7 +27,8 @@
 namespace Nox
 {
     class Entity; // Forward declaration
-    namespace Voxel { class VoxelSceneWorld; class VoxelCollision; struct VoxelBrush; struct VoxelSceneWorldDesc; struct BrushResult; class VoxelDebris; }
+    namespace Voxel { class VoxelSceneWorld; class VoxelCollision; struct VoxelBrush; struct VoxelSceneWorldDesc; struct BrushResult; class VoxelDebris;
+                      struct LoosePiece; struct VoxelEditOptions; }
     class VoxelChunkMeshes;
     struct AnimatorComponent;
     class IPhysics3DScene;
@@ -160,6 +161,11 @@ namespace Nox
             double Milliseconds = 0.0;                          // the edit, the collision rebuild and the physics bodies
         };
         VoxelEditSummary ApplyVoxelBrush(const Voxel::VoxelBrush& brush);
+        // Falling pieces (VX8): an edit's loose pieces (VoxelSceneWorld::EditResult::Pieces) dropped as physics bodies -- in Play, with
+        // physics; each a "Voxel Piece" entity with its voxels' mesh and a compound of boxes. Removed after the Voxel World's Piece
+        // Lifetime. The edit options for this scene's world (the component's Falling Pieces while the game runs).
+        void SpawnVoxelPieces(const std::vector<Voxel::LoosePiece>& pieces);
+        Voxel::VoxelEditOptions VoxelEditOptionsNow() const;
         // Multiplayer's voxel sync (VX5 part 3, Voxel/VoxelNetSync): the ready world this scene edits (its own copy, made on the first
         // call; null while none is built), and what follows a change made to it directly -- the collision of the chunks it touched
         // (`lo` / `hi`: the voxel box) and their physics bodies.

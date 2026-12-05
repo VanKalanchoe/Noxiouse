@@ -60,7 +60,8 @@ namespace Nox
     }
 
     bool DynamicMeshes::SetData(AssetHandle handle, std::span<const glm::vec3> positions, std::span<const uint32_t> indices,
-                                std::span<const glm::vec3> normals, std::span<const glm::vec2> uvs)
+                                std::span<const glm::vec3> normals, std::span<const glm::vec2> uvs, std::span<const glm::vec4> colors,
+                                bool alphaIsOcclusion)
     {
         DynamicMesh* entry = Find(handle, "SetData");
         if (!entry)
@@ -70,7 +71,8 @@ namespace Nox
             NOX_CORE_ERROR("DynamicMeshes::SetData: {} indices is not whole triangles (3 per triangle)", indices.size());
             return false;
         }
-        if ((!normals.empty() && normals.size() != positions.size()) || (!uvs.empty() && uvs.size() != positions.size()))
+        if ((!normals.empty() && normals.size() != positions.size()) || (!uvs.empty() && uvs.size() != positions.size()) ||
+            (!colors.empty() && colors.size() != positions.size()))
         {
             NOX_CORE_ERROR("DynamicMeshes::SetData: {} positions but {} normals and {} UVs (one per position, or none)", positions.size(),
                            normals.size(), uvs.size());
@@ -101,7 +103,11 @@ namespace Nox
                 vertex.normal = normals[index];
             if (!uvs.empty())
                 vertex.uv0 = uvs[index];
+            if (!colors.empty())
+                vertex.color = colors[index];
         }
+        data.VertexColors = !colors.empty();
+        data.VertexColorOcclusion = !colors.empty() && alphaIsOcclusion;
         if (normals.empty())
         {
             // Smooth: each vertex takes the area-weighted sum of its triangles' normals (the cross product's length is twice

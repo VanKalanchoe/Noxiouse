@@ -11,6 +11,7 @@
 // (a new generation: new GPU buffers).
 
 #include "VoxelBrush.h"
+#include "VoxelConnectivity.h"
 #include "VoxelEdits.h"
 #include "VoxelGpuData.h"
 #include "VoxelMaterialTable.h"
@@ -60,6 +61,13 @@ namespace Nox::Voxel
         }
     };
 
+    // How VoxelSceneWorld::Apply edits (outside the class: a default argument of its own member).
+    struct VoxelEditOptions
+    {
+        bool LoosePieces = false;    // after a dig: unconnected groups out of the world (VX8)
+        LoosePieceLimits PieceLimits;
+    };
+
     class VoxelSceneWorld
     {
     public:
@@ -93,10 +101,16 @@ namespace Nox::Voxel
             std::vector<glm::ivec3> RepackedChunks; // the chunks whose voxels or surface changed (their collision is rebuilt)
             bool Repacked = false;                  // everything repacked (a new generation)
             double Milliseconds = 0.0;
+            // Falling pieces (VX8, EditOptions::LoosePieces): the groups the dig left unconnected, taken out of the world (their chunks
+            // are in Brush.ChangedChunks); the scene drops them as bodies. ChangedMin / ChangedMax: the voxel box everything the edit
+            // changed lies in (the brush's, grown by the pieces').
+            std::vector<LoosePiece> Pieces;
+            glm::ivec3 ChangedMin{ 0 }, ChangedMax{ -1 };
         };
+        using EditOptions = VoxelEditOptions;
         // Applies a brush inside the region's columns (digging below the loaded chunks loads them: generated rock). `only`: limited to
-        // the chunks it accepts (ApplyBrush's).
-        EditResult Apply(const VoxelBrush& brush, const std::function<bool(const glm::ivec3& chunk)>& only = {});
+        // the chunks it accepts (ApplyBrush's; no falling pieces then -- they need the whole neighbourhood).
+        EditResult Apply(const VoxelBrush& brush, const std::function<bool(const glm::ivec3& chunk)>& only = {}, const EditOptions& options = {});
         // Chunks from elsewhere (the server's copies, VX5 part 3) replace these whole (a null one: generated again, what the sender has
         // when it never loaded that chunk) -- outside the region's columns they are refused --
         // and are repacked as an edit's are. Brush.ChangedChunks / LoadedChunks list them (replaced / new); `lo` / `hi` get the voxel

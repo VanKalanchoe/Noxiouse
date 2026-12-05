@@ -517,7 +517,8 @@ namespace Nox::Voxel
         return chunk.x >= -radius && chunk.x < radius && chunk.z >= -radius && chunk.z < radius;
     }
 
-    VoxelSceneWorld::EditResult VoxelSceneWorld::Apply(const VoxelBrush& brush, const std::function<bool(const glm::ivec3& chunk)>& only)
+    VoxelSceneWorld::EditResult VoxelSceneWorld::Apply(const VoxelBrush& brush, const std::function<bool(const glm::ivec3& chunk)>& only,
+                                                       const EditOptions& options)
     {
         const auto start = std::chrono::steady_clock::now();
         EditResult result;
@@ -532,7 +533,36 @@ namespace Nox::Voxel
         result.Brush.LoadedChunks.insert(result.Brush.LoadedChunks.end(), restored.begin(), restored.end());
         if (result.Brush.ChangedVoxels == 0 && result.Brush.LoadedChunks.empty())
             return result;
-        CommitEdit(result, brush.MinVoxel(), brush.MaxVoxel());
+        result.ChangedMin = brush.MinVoxel();
+        result.ChangedMax = brush.MaxVoxel();
+        // Falling pieces (VX8): what the dig left hanging, out of the world -- the same on every machine (the voxels alone decide).
+        if (options.LoosePieces && !only && brush.Operation == BrushOperation::Subtract && result.Brush.ChangedVoxels > 0)
+        {
+            result.Pieces = FindLoosePieces(*m_World, brush.MinVoxel(), brush.MaxVoxel(), options.PieceLimits);
+            ankerl::unordered_dense::set<uint64_t> listed;
+            for (const std::vector<glm::ivec3>* list : { &result.Brush.ChangedChunks, &result.Brush.LoadedChunks })
+                for (const glm::ivec3& chunk : *list)
+                    listed.insert(ChunkKey(chunk));
+            for (const LoosePiece& piece : result.Pieces)
+            {
+                for (const glm::ivec3& voxel : piece.Voxels)
+                {
+                    VoxelChunk* chunk = m_World->Find(ChunkOf(voxel));
+                    if (!chunk)
+                        continue;
+                    const glm::ivec3 local = LocalOf(voxel);
+                    chunk->Set(local.x, local.y, local.z, Air);
+                    ++result.Brush.ChangedVoxels;
+                    if (listed.insert(ChunkKey(ChunkOf(voxel))).second)
+                        result.Brush.ChangedChunks.push_back(ChunkOf(voxel));
+                }
+                result.ChangedMin = glm::min(result.ChangedMin, piece.Min);
+                result.ChangedMax = glm::max(result.ChangedMax, piece.Max);
+            }
+            std::sort(result.Brush.ChangedChunks.begin(), result.Brush.ChangedChunks.end(),
+                      [](const glm::ivec3& a, const glm::ivec3& b) { return std::tie(a.y, a.z, a.x) < std::tie(b.y, b.z, b.x); });
+        }
+        CommitEdit(result, result.ChangedMin, result.ChangedMax);
         result.Milliseconds = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
         return result;
     }

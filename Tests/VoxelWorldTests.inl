@@ -18,6 +18,7 @@
 #include "NoxCore/Voxel/VoxelWorld.h"
 #include "NoxCore/Voxel/MeshVoxelizer.h"
 #include "NoxCore/Voxel/VoxWriter.h"
+#include "NoxCore/Voxel/VoxelConnectivity.h"
 
 #include <chrono>
 #include <deque>
@@ -1302,6 +1303,126 @@ static void TestMeshVoxelizer()
           count(cube), count(shell), count(odd), oddExpected, oddWrong, count(ball), ballExpected, count(flat), layers, leftColor, rightColor,
           distinct.size(), palette.size(), worst, voxModel.SizeX, voxModel.SizeY, voxModel.SizeZ, sameModel, stamped.Voxels, stampedExtent.x,
           stampedExtent.y, stampedExtent.z, error.empty() ? "" : "; error: ", error);
+}
+
+// VX8, falling pieces (Voxel/VoxelConnectivity, VoxelSceneWorld::Apply with EditOptions::LoosePieces): a pillar on a slab cut at its foot
+// is one loose piece (the pillar above the cut with the beam on it), the slab stays (it reaches an unloaded chunk); a group larger than
+// MaxVoxels stays; the boxes cover a piece exactly; in a scene world (generated terrain) a pillar built and cut falls out of the world,
+// the packed (GPU) data agrees with the voxels, and a second copy given the same brushes finds the same piece.
+static void TestVoxelFallingPieces()
+{
+    using namespace VoxelWorldTest;
+    SECTION("VX8: falling pieces");
+
+    // 1. A slab of chunk (0, 0, 0) (its neighbours not loaded: the ground goes on), a 3 x 20 x 3 pillar on it, a 9 x 1 x 3 beam on top.
+    VoxelWorld world(VoxelWorldSettings{});
+    world.LoadRegion(glm::ivec3(0), glm::ivec3(0));
+    for (int z = 0; z < 64; ++z)
+        for (int y = 0; y < 4; ++y)
+            for (int x = 0; x < 64; ++x)
+                world.SetVoxel({ x, y, z }, 1);
+    uint64_t towerVoxels = 0;
+    for (int y = 4; y < 24; ++y)
+        for (int z = 30; z < 33; ++z)
+            for (int x = 30; x < 33; ++x)
+                world.SetVoxel({ x, y, z }, 2);
+    for (int z = 30; z < 33; ++z)
+        for (int x = 27; x < 36; ++x)
+            world.SetVoxel({ x, 24, z }, 3);
+    // The cut: y 5..6 of the pillar dug out (as a brush would).
+    for (int y = 5; y < 7; ++y)
+        for (int z = 30; z < 33; ++z)
+            for (int x = 30; x < 33; ++x)
+                world.SetVoxel({ x, y, z }, Air);
+    towerVoxels = 3 * 3 * (24 - 7) + 9 * 3;
+    const std::vector<LoosePiece> pieces = FindLoosePieces(world, glm::ivec3(30, 5, 30), glm::ivec3(32, 6, 32));
+    const bool onePiece = pieces.size() == 1 && pieces[0].Voxels.size() == towerVoxels && pieces[0].Min == glm::ivec3(27, 7, 30) &&
+                          pieces[0].Max == glm::ivec3(35, 24, 32);
+    LoosePieceLimits small;
+    small.MaxVoxels = 100;
+    const bool tooBigStays = FindLoosePieces(world, glm::ivec3(30, 5, 30), glm::ivec3(32, 6, 32), small).empty();
+    // The same twice: the same voxels in the same order.
+    const std::vector<LoosePiece> again = FindLoosePieces(world, glm::ivec3(30, 5, 30), glm::ivec3(32, 6, 32));
+    const bool repeatable = again.size() == pieces.size() && (pieces.empty() || again[0].Voxels == pieces[0].Voxels);
+
+    // 2. Boxes: each voxel in exactly one, nothing else covered.
+    std::vector<VoxelBox> boxes;
+    uint64_t covered = 0, outside = 0;
+    if (!pieces.empty())
+    {
+        boxes = MergeIntoBoxes(pieces[0].Voxels);
+        std::set<std::tuple<int, int, int>> inPiece;
+        for (const glm::ivec3& v : pieces[0].Voxels)
+            inPiece.insert({ v.x, v.y, v.z });
+        std::set<std::tuple<int, int, int>> seen;
+        for (const VoxelBox& box : boxes)
+            for (int z = box.Min.z; z <= box.Max.z; ++z)
+                for (int y = box.Min.y; y <= box.Max.y; ++y)
+                    for (int x = box.Min.x; x <= box.Max.x; ++x)
+                    {
+                        covered += seen.insert({ x, y, z }).second;
+                        outside += !inPiece.contains({ x, y, z });
+                    }
+    }
+    const bool boxesExact = !pieces.empty() && covered == pieces[0].Voxels.size() && outside == 0 && boxes.size() <= 4;
+
+    // 3. A scene world: a 2 x 30 x 2 pillar built on the generated terrain with a beam, cut at its foot with falling pieces on.
+    Nox::Voxel::VoxelSceneWorldDesc desc;
+    desc.RegionRadius = 1;
+    Nox::Voxel::VoxelSceneWorld original(desc);
+    while (!original.IsReady())
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    std::shared_ptr<Nox::Voxel::VoxelSceneWorld> a = original.CloneForEditing(), b = original.CloneForEditing();
+    auto surfaceAt = [](const VoxelWorld& voxels, int x, int z)
+    {
+        for (int y = 400; y > -400; --y)
+            if (voxels.GetVoxel({ x, y, z }) != Air)
+                return y;
+        return 0;
+    };
+    const int ground = surfaceAt(*a->World(), 10, 10);
+    const MaterialId stone = a->MaterialTable().Find("Stone");
+    VoxelEditOptions options;
+    options.LoosePieces = true;
+    Nox::Voxel::VoxelSceneWorld::EditResult cutA, cutB;
+    for (Nox::Voxel::VoxelSceneWorld* w : { a.get(), b.get() })
+    {
+        w->Apply(VoxelBrush::Box(glm::dvec3(11.0, ground + 16.0, 11.0), glm::dvec3(0.99, 15.0, 0.99), BrushOperation::Add, stone), {}, options);
+        w->Apply(VoxelBrush::Box(glm::dvec3(11.0, ground + 31.5, 11.0), glm::dvec3(5.0, 0.49, 0.99), BrushOperation::Add, stone), {}, options);
+        (w == a.get() ? cutA : cutB) = w->Apply(VoxelBrush::Box(glm::dvec3(11.0, ground + 3.0, 11.0), glm::dvec3(1.5, 0.99, 1.5), BrushOperation::Subtract), {}, options);
+    }
+    uint64_t pieceVoxelsLeft = 0, rays = 0, rayWrong = 0;
+    for (const LoosePiece& piece : cutA.Pieces)
+        for (const glm::ivec3& v : piece.Voxels)
+            pieceVoxelsLeft += a->World()->GetVoxel(v) != Air;
+    std::mt19937 rng(9);
+    for (int i = 0; i < 1500; ++i)
+    {
+        const glm::ivec3 originVoxel(static_cast<int>(rng() % 40) - 10, ground + 45, static_cast<int>(rng() % 40) - 10);
+        const glm::vec3 direction = glm::normalize(glm::vec3(static_cast<float>(rng() % 2001) / 1000.0f - 1.0f, -1.0f,
+                                                             static_cast<float>(rng() % 2001) / 1000.0f - 1.0f));
+        const Gpu::Hit h1 = Gpu::TraceWorld(a->Packed(), originVoxel, glm::vec3(0.37f, 0.61f, 0.23f), direction, 200.0f);
+        const Gpu::Hit h2 = Gpu::TraceReference(*a->World(), originVoxel, glm::vec3(0.37f, 0.61f, 0.23f), direction, 200.0f);
+        ++rays;
+        rayWrong += h1.Found != h2.Found || (h1.Found && h1.Voxel != h2.Voxel);
+    }
+    bool sameOnB = cutA.Pieces.size() == cutB.Pieces.size();
+    for (size_t i = 0; sameOnB && i < cutA.Pieces.size(); ++i)
+        sameOnB = cutA.Pieces[i].Voxels == cutB.Pieces[i].Voxels;
+    for (const glm::ivec3& chunk : cutA.Brush.ChangedChunks)
+        sameOnB = sameOnB && a->World()->Find(chunk) && b->World()->Find(chunk) && a->World()->Find(chunk)->Hash() == b->World()->Find(chunk)->Hash();
+    const uint64_t sceneExpected = 2 * 2 * (30 - 1) + 11 * 2; // (the pillar above the cut -- its top row is the beam's -- and the beam)
+    const uint64_t scenePiece = cutA.Pieces.empty() ? 0 : cutA.Pieces[0].Voxels.size();
+
+    const glm::ivec3 pieceLo = pieces.empty() ? glm::ivec3(0) : pieces[0].Min, pieceHi = pieces.empty() ? glm::ivec3(0) : pieces[0].Max;
+    CHECK(onePiece && tooBigStays && repeatable && boxesExact && cutA.Pieces.size() == 1 && scenePiece > 100 && pieceVoxelsLeft == 0 &&
+              rayWrong == 0 && sameOnB && cutA.ChangedMax.y > ground + 30,
+          "a pillar cut at its foot: {} piece(s), {} voxels ({} expected) from ({}, {}, {}) to ({}, {}, {}); with Max Voxels 100 it stays {}; the same again {}; "
+          "{} boxes cover it exactly {}; in a scene world: {} piece(s) of {} voxels (about {} built above the cut), {} left in the world, "
+          "{} rays through the packed data, {} disagree; a second copy finds the same piece and chunks {}",
+          pieces.size(), pieces.empty() ? 0 : pieces[0].Voxels.size(), towerVoxels, pieceLo.x, pieceLo.y, pieceLo.z, pieceHi.x, pieceHi.y,
+          pieceHi.z, tooBigStays, repeatable, boxes.size(), boxesExact, cutA.Pieces.size(), scenePiece,
+          sceneExpected, pieceVoxelsLeft, rays, rayWrong, sameOnB);
 }
 
 // Sky light per brick (VX3, Gpu::ComputeSkyLight): a hand-made world of two stacked chunks -- the lower one solid rock (uniform bricks)

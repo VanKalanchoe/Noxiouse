@@ -30,8 +30,11 @@ namespace Nox
         // and UVs (zero) may be left empty; with UVs the tangents are generated from them. False, leaving the mesh as it was,
         // when the arrays do not fit together (an index out of range, a count that is not a multiple of 3, a normal / UV
         // array of another length than the positions).
+        // `colors`: per vertex (linear RGBA, multiplying the material's colour); with `alphaIsOcclusion` their alpha is ambient
+        // occlusion instead of opacity (the voxel pieces' corner occlusion, MeshData::VertexColorOcclusion).
         static bool SetData(AssetHandle mesh, std::span<const glm::vec3> positions, std::span<const uint32_t> indices,
-                            std::span<const glm::vec3> normals = {}, std::span<const glm::vec2> uvs = {});
+                            std::span<const glm::vec3> normals = {}, std::span<const glm::vec2> uvs = {}, std::span<const glm::vec4> colors = {},
+                            bool alphaIsOcclusion = false);
         // No geometry (the mesh stays, drawing nothing).
         static void Clear(AssetHandle mesh);
         // The mesh's own material: base color (alpha below 1 is drawn see-through), metallic, roughness, emission.

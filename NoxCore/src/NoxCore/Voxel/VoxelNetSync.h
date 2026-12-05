@@ -60,6 +60,10 @@ namespace Nox::Voxel
         // revealed to it: a player far away learns nothing of another's tunnels' ores. Off: every machine generates everything.
         bool HideSecretLayer = false;
         float RevealDistanceMeters = 32.0f;
+        // Falling pieces (VX8): a dig takes out the groups it leaves unconnected -- on every machine alike (the server and the clients
+        // must agree on these: they come from the same Voxel World component).
+        bool FallingPieces = false;
+        uint32_t MaxPieceVoxels = 20000;
     };
 
     // What the sync edits: the scene's world (its own copy), and where a client's entities are.
@@ -200,6 +204,7 @@ namespace Nox::Voxel
         bool HasRevealsFor(uint64_t chunkKey, uint32_t client) const;
         void UpdateExposure(const VoxelSceneWorld& world, const glm::ivec3& lo, const glm::ivec3& hi);
         void SettleSecrets(const VoxelBrush& brush);
+        void SettlePieces(const VoxelSceneWorld& world, const std::vector<LoosePiece>& pieces);
         // Client `client`: the exposed secret voxels in [lo, hi] not revealed to it yet, within radiusVoxels of `near` (null: all of them).
         void QueueReveals(uint32_t client, const glm::ivec3& lo, const glm::ivec3& hi, const std::vector<glm::dvec3>* near, double radiusVoxels);
         // Every synchronized client's own entities, in voxels.
