@@ -2147,6 +2147,7 @@ namespace Nox
         desc.RegionRadius = std::clamp(component->RegionRadius, 1, 32);
         desc.StampPosition = component->StampPosition;
         desc.StampOnTerrain = component->StampOnTerrain;
+        desc.StampSurface = component->StampFootstepSurface;
         desc.Edits = component->Edits;
         // A multiplayer client that hides underground content generates the public layer only (the server reveals the rest, §3b).
         desc.SecretLayer = !(component->HideUndergroundContent && m_NetMode == NetMode::Client);
@@ -2218,6 +2219,64 @@ namespace Nox
         if (m_VoxelWorld && m_VoxelWorld->IsReady() && !m_VoxelWorldBuilding && m_VoxelWorld->Desc().Streaming)
             UpdateVoxelStreaming(component->CollisionDistance, wait);
         UpdateVoxelCollision();
+        UpdateVoxelSuspension();
+    }
+
+    void Scene::UpdateVoxelSuspension()
+    {
+        // An endless world is solid only within Collision Distance of the players: a dynamic body or a character beyond it would fall
+        // through the ground (the old limit). It waits in place instead until the collision under it is built, then goes on.
+        const bool endless = m_IsRunning && m_Physics3DScene && m_VoxelWorld && m_VoxelWorld->IsReady() && m_VoxelWorld->Desc().Streaming;
+        auto release = [this]()
+        {
+            for (uint32_t id : m_VoxelSuspendedBodies)
+                if (m_Registry.valid(static_cast<entt::entity>(id)))
+                    m_Physics3DScene->SetBodySuspended(Entity(static_cast<entt::entity>(id), this), false);
+            for (uint32_t id : m_VoxelSuspendedCharacters)
+                if (m_Registry.valid(static_cast<entt::entity>(id)))
+                    m_Physics3DScene->SetCharacterSuspended(Entity(static_cast<entt::entity>(id), this), false);
+            m_VoxelSuspendedBodies.clear();
+            m_VoxelSuspendedCharacters.clear();
+        };
+        if (!endless)
+        {
+            if (m_Physics3DScene && (!m_VoxelSuspendedBodies.empty() || !m_VoxelSuspendedCharacters.empty()))
+                release();
+            return;
+        }
+        const double unitsPerVoxel = static_cast<double>(WorldUnits::FromMeters(m_VoxelWorld->Desc().VoxelSize));
+        auto covered = [&](const glm::dvec3& position)
+        {
+            const glm::dvec3 voxel = position / unitsPerVoxel;
+            const int32_t cx = Voxel::FloorDiv(static_cast<int32_t>(std::floor(voxel.x)), Voxel::ChunkSize);
+            const int32_t cz = Voxel::FloorDiv(static_cast<int32_t>(std::floor(voxel.z)), Voxel::ChunkSize);
+            return m_VoxelNearColumns.contains(Voxel::ChunkKey(glm::ivec3(cx, 0, cz)));
+        };
+        auto update = [&](ankerl::unordered_dense::set<uint32_t>& held, uint32_t id, bool hold, bool character)
+        {
+            if (hold == held.contains(id))
+                return;
+            const Entity entity(static_cast<entt::entity>(id), this);
+            if (character)
+                m_Physics3DScene->SetCharacterSuspended(entity, hold);
+            else
+                m_Physics3DScene->SetBodySuspended(entity, hold);
+            if (hold)
+                held.insert(id);
+            else
+                held.erase(id);
+        };
+        for (auto handle : m_Registry.view<RigidBody3DComponent, WorldTransformComponent>())
+        {
+            if (m_Registry.get<RigidBody3DComponent>(handle).Type != RigidBody3DComponent::BodyType::Dynamic)
+                continue;
+            update(m_VoxelSuspendedBodies, static_cast<uint32_t>(handle), !covered(m_Registry.get<WorldTransformComponent>(handle).GetPosition()), false);
+        }
+        for (auto handle : m_Registry.view<CharacterController3DComponent, WorldTransformComponent>())
+            update(m_VoxelSuspendedCharacters, static_cast<uint32_t>(handle), !covered(m_Registry.get<WorldTransformComponent>(handle).GetPosition()), true);
+        // (destroyed entities drop out)
+        std::erase_if(m_VoxelSuspendedBodies, [this](uint32_t id) { return !m_Registry.valid(static_cast<entt::entity>(id)); });
+        std::erase_if(m_VoxelSuspendedCharacters, [this](uint32_t id) { return !m_Registry.valid(static_cast<entt::entity>(id)); });
     }
 
     std::vector<glm::dvec3> Scene::VoxelStreamSources() const
@@ -2306,6 +2365,9 @@ namespace Nox
                 snapshot->Insert(chunk, std::make_unique<Voxel::VoxelChunk>(*voxels.Find(chunk)));
             m_VoxelNearBuild = std::make_shared<Voxel::VoxelCollision>(m_VoxelWorld, std::move(snapshot), nearChunks, WorldUnits::FromMeters(voxelSize));
             m_VoxelNearBuildKey = key;
+            m_VoxelNearBuildColumns.clear();
+            for (const glm::ivec3& chunk : nearChunks)
+                m_VoxelNearBuildColumns.insert(Voxel::ChunkKey(glm::ivec3(chunk.x, 0, chunk.z)));
             m_VoxelNearBuildEdits.clear();
         }
         if (!m_VoxelNearBuild)
@@ -2353,6 +2415,8 @@ namespace Nox
         m_VoxelCollision = built;
         m_VoxelCollisionInPhysics = built; // (in the physics scene by difference: UpdateVoxelCollision leaves it)
         m_VoxelNearKey = m_VoxelNearBuildKey;
+        m_VoxelNearColumns = std::move(m_VoxelNearBuildColumns);
+        m_VoxelNearBuildColumns.clear();
     }
 
     void Scene::UpdateVoxelCollision()
@@ -2570,10 +2634,15 @@ namespace Nox
             edits = std::make_shared<const Voxel::VoxelEdits>(
                 Voxel::VoxelEdits{ m_VoxelWorld->GeneratorHash(), m_VoxelWorld->Desc().Seed, m_VoxelWorld->Desc().VoxelSize });
         edits = edits->With(brush, op == Voxel::BrushOperation::Subtract ? std::string() : material);
-        // (Now and then: compacting encodes every edited chunk. Not in an endless world: edited chunks streamed out are not in it.)
-        if (edits->Edits.size() % 256 == 0 && !m_VoxelWorld->Desc().Streaming)
+        // (Now and then: compacting encodes every edited chunk -- in an endless world also those streamed out, from their kept encodings.)
+        if (edits->Edits.size() % 256 == 0)
         {
-            std::shared_ptr<const Voxel::VoxelEdits> compacted = edits->Compacted(*m_VoxelWorld->World(), m_VoxelWorld->EditedChunks());
+            std::vector<glm::ivec3> touched = m_VoxelWorld->EditedChunks();
+            const std::vector<glm::ivec3> kept = m_VoxelWorld->RetainedChunks();
+            touched.insert(touched.end(), kept.begin(), kept.end());
+            const Voxel::VoxelSceneWorld& world = *m_VoxelWorld;
+            std::shared_ptr<const Voxel::VoxelEdits> compacted = edits->Compacted(*m_VoxelWorld->World(), touched,
+                                                                                  [&world](const glm::ivec3& chunk) { return world.RetainedEncoding(chunk); });
             if (compacted->Encode().size() < edits->Encode().size())
                 edits = std::move(compacted);
         }

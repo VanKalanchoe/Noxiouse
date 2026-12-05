@@ -125,6 +125,11 @@ namespace Nox {
             std::span<const uint16_t> Materials;  // one per triangle
         };
         virtual void SetVoxelColliders(Entity owner, std::span<const VoxelChunkCollider> chunks, float friction = 0.5f) {}
+        // A body or character held where it is (an endless voxel world's ground not built under it yet: beyond Collision Distance of
+        // every player): no gravity, no velocity, not stepped; released, it goes on as before. Unreal holds what lies outside the
+        // loaded cells the same way instead of letting it fall.
+        virtual void SetBodySuspended(Entity entity, bool suspended) {}
+        virtual void SetCharacterSuspended(Entity entity, bool suspended) {}
         virtual void RemoveVoxelColliders(Entity owner) {}
 
         // Queries

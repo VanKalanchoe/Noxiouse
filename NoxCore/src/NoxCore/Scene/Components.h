@@ -1040,6 +1040,7 @@ namespace Nox
         AssetHandle StampModel = 0;      // a mesh imported from a .vox (its source file is stamped); 0: none
         glm::ivec3 StampPosition{ 0 };   // voxels: where the model's bottom centre goes
         bool StampOnTerrain = true;      // StampPosition.y counts from the terrain's surface
+        std::string StampFootstepSurface; // the stamped model's voxels' footstep / impact surface (a Physical Surface name); empty: Default
         // An endless world (VX6): generated around the camera and the players as they move (RegionRadius unused), the far columns
         // unloaded; collision only within CollisionDistance of them.
         bool Endless = false;

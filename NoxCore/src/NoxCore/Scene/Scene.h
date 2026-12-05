@@ -674,6 +674,11 @@ namespace Nox
         // and each chunk's triangles' hash in the physics scene (what changed is sent).
         std::shared_ptr<Voxel::VoxelCollision> m_VoxelNearBuild;
         uint64_t m_VoxelNearKey = 0, m_VoxelNearBuildKey = 0;
+        // The columns (x, z chunk) the endless world's collision covers -- those of its chunks (the applied build), and the build in
+        // flight's; bodies and characters outside wait in place (UpdateVoxelSuspension).
+        ankerl::unordered_dense::set<uint64_t> m_VoxelNearColumns, m_VoxelNearBuildColumns;
+        ankerl::unordered_dense::set<uint32_t> m_VoxelSuspendedBodies, m_VoxelSuspendedCharacters;
+        void UpdateVoxelSuspension();
         struct VoxelEditBox
         {
             glm::ivec3 Min{ 0 }, Max{ 0 };

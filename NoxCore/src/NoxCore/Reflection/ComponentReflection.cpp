@@ -393,16 +393,21 @@ namespace Nox
                 .Field("StampOnTerrain",  &VoxelWorldComponent::StampOnTerrain)
                     .DisplayName("Stamp On Terrain")
                     .Tooltip("Stamp Position Y counts from the terrain's surface")
+                .Field("StampFootstepSurface", &VoxelWorldComponent::StampFootstepSurface)
+                    .DisplayName("Stamp Footstep Surface").Placeholder("Default")
+                    .Tooltip("The footstep and impact sound surface of the stamped model's voxels: a Physical Surface name from Project "
+                             "Settings (e.g. Wood, Metal). Empty: Default")
+                    .SerializeIf([](const VoxelWorldComponent& c) { return !c.StampFootstepSurface.empty(); })
                 .Field("Endless",         &VoxelWorldComponent::Endless)
                     .Tooltip("An endless world: generated around the camera (and the players) as they move, the far parts unloaded. Region "
-                             "Radius is then not used. Drawn with Brick Boxes or Compute Rays (Chunk Meshes not yet)")
+                             "Radius is then not used. Every Voxel Primary Visibility draws it")
                 .Field("ViewDistance",    &VoxelWorldComponent::ViewDistance)
                     .DisplayName("View Distance (m)").Speed(1.0f).Range(10.0, 2000.0).Format("{:.0f}")
                     .Tooltip("Endless: how far around the camera and the players the world is generated and drawn, in metres")
                 .Field("CollisionDistance", &VoxelWorldComponent::CollisionDistance)
                     .DisplayName("Collision Distance (m)").Speed(0.5f).Range(4.0, 200.0).Format("{:.0f}")
                     .Tooltip("Endless: how far around the camera and the players the world is solid (characters, bodies, rays), in metres. "
-                             "Bodies beyond it fall through")
+                             "Bodies and characters beyond it wait in place until the ground under them is built")
                 .Field("NetEditReach",    &VoxelWorldComponent::NetEditReach)
                     .DisplayName("Max Edit Reach (m)").Speed(0.1f).Range(0.0, 1000.0).Format("{:.1f}")
                     .Tooltip("Multiplayer: how far from one of a player's own entities its brushes may be, in metres (0: anywhere)")

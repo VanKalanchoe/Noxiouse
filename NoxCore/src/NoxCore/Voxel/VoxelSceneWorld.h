@@ -39,6 +39,7 @@ namespace Nox::Voxel
         std::filesystem::path StampFile; // a .vox (absolute); empty: none
         glm::ivec3 StampPosition{ 0 };  // world voxels: the model's bottom centre
         bool StampOnTerrain = true;     // StampPosition.y is added to the terrain's surface height below the model's centre
+        std::string StampSurface;       // the stamped materials' footstep surface (empty: Default)
         std::shared_ptr<const VoxelEdits> Edits; // the scene's saved edits (VX5 part 2), replayed after generation and stamping
         bool SecretLayer = true;         // generate the secret layer (ores); off: a multiplayer client that hides underground content (§3b)
         // Streaming by distance (VX6): an endless world -- the columns within ViewDistance chunks of the streaming sources (Stream) are
@@ -51,7 +52,7 @@ namespace Nox::Voxel
             const bool editsEqual = Edits == other.Edits || ((!Edits || Edits->Empty()) && (!other.Edits || other.Edits->Empty())) ||
                                     (Edits && other.Edits && Edits->Hash() == other.Edits->Hash());
             return VoxelSize == other.VoxelSize && Seed == other.Seed && Terrain == other.Terrain && RegionRadius == other.RegionRadius &&
-                   StampFile == other.StampFile && StampPosition == other.StampPosition && StampOnTerrain == other.StampOnTerrain && editsEqual &&
+                   StampFile == other.StampFile && StampPosition == other.StampPosition && StampOnTerrain == other.StampOnTerrain && StampSurface == other.StampSurface && editsEqual &&
                    SecretLayer == other.SecretLayer && Streaming == other.Streaming && ViewDistance == other.ViewDistance;
         }
     };
@@ -192,6 +193,10 @@ namespace Nox::Voxel
         void SetAppliedEdits(std::shared_ptr<const VoxelEdits> edits) { m_Desc.Edits = std::move(edits); }
         // Every chunk the saved edits and Apply changed (what compacting the edits snapshots).
         std::vector<glm::ivec3> EditedChunks() const;
+        // An endless world's chunks kept encoded while streamed out (edited or stamped), and one's encoding (null: not kept) -- what
+        // compacting the edits snapshots for chunks not loaded.
+        std::vector<glm::ivec3> RetainedChunks() const;
+        const std::vector<uint8_t>* RetainedEncoding(const glm::ivec3& chunk) const;
         // The terrain generator's settings hash (0: no terrain) -- saved with the edits.
         uint64_t GeneratorHash() const { return m_GeneratorHash; }
         // Repacks (new GPU buffers): 0 for a world never repacked.

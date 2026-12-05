@@ -71,6 +71,7 @@ namespace Nox::Voxel
                                     glm::ivec3(radius - 1, FloorDiv(highest, ChunkSize), radius - 1));
         }
 
+        glm::ivec3 stampMin(1), stampMax(0); // (the chunks the stamp wrote into; none: min > max)
         if (!m_Desc.StampFile.empty())
         {
             Vox::Scene scene;
@@ -84,6 +85,7 @@ namespace Nox::Voxel
                 options.Pivot = StampPivot::BottomCenter;
                 options.Materials = StampMaterials::AddEntries;
                 options.NamePrefix = m_Desc.StampFile.stem().string();
+                options.FootstepSurface = m_Desc.StampSurface;
                 if (m_Desc.StampOnTerrain && generator)
                 {
                     const glm::ivec3 chunk = ChunkOf(glm::ivec3(m_Desc.StampPosition.x, 0, m_Desc.StampPosition.z));
@@ -91,7 +93,13 @@ namespace Nox::Voxel
                     if (const ColumnHeights* column = m_World->Column(chunk.x, chunk.z))
                         options.Origin.y += column->Heights[local.x + local.z * ChunkSize] + 1; // on top of the surface voxel
                 }
-                m_StampedVoxels = StampVoxScene(*m_World, m_Table, scene, options).Voxels;
+                const StampResult stamped = StampVoxScene(*m_World, m_Table, scene, options);
+                m_StampedVoxels = stamped.Voxels;
+                if (stamped.Voxels > 0)
+                {
+                    stampMin = ChunkOf(stamped.Min);
+                    stampMax = ChunkOf(stamped.Max);
+                }
             }
         }
 
@@ -146,9 +154,14 @@ namespace Nox::Voxel
             m_Packed.ChunkCapacity = std::max<uint32_t>(m_Packed.ChunkCapacity, static_cast<uint32_t>(columns * perColumn) + 16);
             m_Packed.PoolCapacity = std::max<uint32_t>(m_Packed.PoolCapacity, static_cast<uint32_t>(std::min(m_Packed.Pool.size() * scale + (1u << 20), 1.0e9)));
             m_Packed.PaletteCapacity = std::max<uint32_t>(m_Packed.PaletteCapacity, static_cast<uint32_t>(std::min(m_Packed.Palettes.size() * scale + (1u << 16), 2.0e8)));
-            // A stamped model lives in the first build's chunks only: those are kept (encoded) when streamed out.
-            if (!m_Desc.StampFile.empty())
-                m_World->ForEachChunk([this](const glm::ivec3& chunk, const VoxelChunk&) { m_KeepChunks.insert(ChunkKey(chunk)); });
+            // A stamped model's chunks are kept (encoded) when streamed out -- only those it wrote into (every chunk of the first build
+            // was before: each zstd-encoded on the scene's thread as it streamed out, 2.5-5 ms a column in the user's 1 m world).
+            if (stampMin.x <= stampMax.x)
+                m_World->ForEachChunk([&](const glm::ivec3& chunk, const VoxelChunk&)
+                {
+                    if (glm::all(glm::greaterThanEqual(chunk, stampMin)) && glm::all(glm::lessThanEqual(chunk, stampMax)))
+                        m_KeepChunks.insert(ChunkKey(chunk));
+                });
         }
         m_Materials = Gpu::PackMaterials(m_Table);
         IndexSlots();
@@ -1190,7 +1203,7 @@ namespace Nox::Voxel
                 if (const VoxelChunk* chunk = m_World->Find(position))
                 {
                     if (m_EditedChunks.contains(key) || m_KeepChunks.contains(key))
-                        m_Retained[key] = chunk->Encode();
+                        m_Retained[key] = chunk->Encode(1); // (zstd's fastest level: kept in memory only)
                     out.push_back(position);
                 }
             }
@@ -1369,6 +1382,21 @@ namespace Nox::Voxel
                 m_SkyJob.wait();
             UpdateSkyLight();
         }
+    }
+
+    std::vector<glm::ivec3> VoxelSceneWorld::RetainedChunks() const
+    {
+        std::vector<glm::ivec3> chunks;
+        chunks.reserve(m_Retained.size());
+        for (const auto& [key, _] : m_Retained)
+            chunks.push_back(ChunkFromKey(key));
+        return chunks;
+    }
+
+    const std::vector<uint8_t>* VoxelSceneWorld::RetainedEncoding(const glm::ivec3& chunk) const
+    {
+        const auto found = m_Retained.find(ChunkKey(chunk));
+        return found != m_Retained.end() ? &found->second : nullptr;
     }
 
     std::vector<glm::ivec3> VoxelSceneWorld::EditedChunks() const

@@ -48,6 +48,8 @@ namespace Nox
         void SetBodyReplicationTarget(Entity entity, const BodyNetState& target, double extrapolateSeconds, bool snap) override;
         glm::dvec3 GetCharacterDrawnPosition(Entity entity) const override;
         void SetCharacterExternallyStepped(Entity entity, bool external) override;
+        void SetBodySuspended(Entity entity, bool suspended) override;
+        void SetCharacterSuspended(Entity entity, bool suspended) override;
         void AddCharacterVisualOffset(Entity entity, const glm::dvec3& offset) override;
         bool GetCharacterDebugState(Entity entity, CharacterDebugState& state) const override;
         void SetTickCallbacks(std::function<void()> beforeTick, std::function<void()> afterTick) override
@@ -133,6 +135,7 @@ namespace Nox
         std::unique_ptr<JoltFilterData> m_FilterData;
 
         std::unordered_map<uint32_t, JPH::BodyID> m_EntityToBodyMap;
+        std::unordered_map<uint32_t, float> m_SuspendedGravity; // suspended bodies -> their gravity factor before
         // Bodies that follow their entity's transform instead of moving it: the kinematic ones (a script or the network moves the
         // entity -- a network client's proxies of the server's entities are made kinematic, Scene::IsNetProxy), swept to it before
         // each step so they push dynamic bodies.
@@ -174,6 +177,7 @@ namespace Nox
             // interpolated between the last two fixed steps like the position.
             float StepOffset = 0.0f;
             bool ExternallyStepped = false;       // (networking) stepped by StepCharacter only
+            bool Suspended = false;               // SetCharacterSuspended: not stepped
             glm::dvec3 VisualOffset{ 0.0 };       // (networking) a correction's offset, drawn and eased away
             float PreviousStepOffset = 0.0f;
             // (native) the ground's velocity its last step carried it with (walking on it); zero when that step did not (in the air,

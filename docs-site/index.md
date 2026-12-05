@@ -113,6 +113,7 @@ file-reference
 
 ## What's New (November 2026)
 
+- **Voxel limits removed (2026-12-05):** bodies far from the players wait instead of falling through, endless worlds' edits compact, Voxel World renderer settings are saved, stamped worlds stream without hitches, a stamped model's footstep surface. See Assets & Streaming section 5.
 - **Voxel fixes after the LOD / ray tracing test (2026-12-05):** Chunk Meshes get their own LOD distance (no ghost blocks for bricks), coarse meshing 3x faster, nearest parts uploaded first, fast-build BLAS for voxel parts, no holes in the ray tracing scene while parts are replaced. See Assets & Streaming section 5.
 - **Voxels in ray tracing (Voxel plan VX7, 2026-12-05):** a voxel world drawn by Brick Boxes or Compute Rays is in the ray tracing scene as its chunk meshes (ray traced only): RT shadows, reflections, AO, GI and the path tracer see it (Renderer Settings > Voxel World > Voxels in Ray Tracing). See Assets & Streaming section 5.
 - **Level of detail for Compute Rays (Voxel plan VX6, part 5, 2026-12-05):** the compute primary rays walk far chunks on the coarse bricks with the Brick Boxes' fade, so all three Voxel Primary Visibility choices have LOD. See Assets & Streaming section 5.

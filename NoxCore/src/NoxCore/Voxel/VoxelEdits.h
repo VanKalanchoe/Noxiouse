@@ -9,6 +9,7 @@
 
 #include "VoxelBrush.h"
 
+#include <functional>
 #include <memory>
 #include <string>
 #include <vector>
@@ -56,7 +57,10 @@ namespace Nox::Voxel
         std::shared_ptr<const VoxelEdits> With(const VoxelBrush& brush, const std::string& materialName) const;
         // Compacted against the world they were applied to: every chunk the snapshots and brushes touched, encoded as it is now (no
         // brushes left). `touched` lists the chunks (the world's edit bookkeeping).
-        std::shared_ptr<const VoxelEdits> Compacted(const VoxelWorld& world, const std::vector<glm::ivec3>& touched) const;
+        // `stored`: an encoded chunk for one not in `world` (an endless world's edited chunks kept encoded while streamed out:
+        // VoxelSceneWorld::RetainedEncoding) -- without it such a chunk would be snapshot empty, so endless worlds were never compacted.
+        std::shared_ptr<const VoxelEdits> Compacted(const VoxelWorld& world, const std::vector<glm::ivec3>& touched,
+                                                    const std::function<const std::vector<uint8_t>*(const glm::ivec3&)>& stored = {}) const;
         // Bytes the brushes take (encoded, before compression) against the snapshots': when the brushes outgrow them, compact.
         size_t BrushBytes() const;
 

@@ -296,7 +296,8 @@ namespace Nox::Voxel
         return next;
     }
 
-    std::shared_ptr<const VoxelEdits> VoxelEdits::Compacted(const VoxelWorld& world, const std::vector<glm::ivec3>& touched) const
+    std::shared_ptr<const VoxelEdits> VoxelEdits::Compacted(const VoxelWorld& world, const std::vector<glm::ivec3>& touched,
+                                                           const std::function<const std::vector<uint8_t>*(const glm::ivec3&)>& stored) const
     {
         auto next = std::make_shared<VoxelEdits>();
         next->GeneratorHash = GeneratorHash;
@@ -314,6 +315,8 @@ namespace Nox::Voxel
             snapshot.Chunk = chunk;
             if (const VoxelChunk* data = world.Find(chunk))
                 snapshot.Encoded = data->Encode();
+            else if (const std::vector<uint8_t>* encoded = stored ? stored(chunk) : nullptr)
+                snapshot.Encoded = *encoded; // (streamed out: as it was kept)
             else
                 snapshot.Encoded = VoxelChunk().Encode();
             next->Chunks.push_back(std::move(snapshot));

@@ -813,6 +813,7 @@ namespace Nox {
             RemoveConstraints();
 
         uint32_t entIdVal = static_cast<uint32_t>(entity);
+        m_SuspendedGravity.erase(entIdVal);
         auto it = m_EntityToBodyMap.find(entIdVal);
         if (it != m_EntityToBodyMap.end())
         {
@@ -1090,7 +1091,7 @@ namespace Nox {
         {
             state.VisualOffset *= ease;
             Entity entity{ static_cast<entt::entity>(entityId), m_Scene };
-            if (state.ExternallyStepped || !entity.IsValid() || !entity.HasComponent<CharacterController3DComponent>())
+            if (state.ExternallyStepped || state.Suspended || !entity.IsValid() || !entity.HasComponent<CharacterController3DComponent>())
                 continue;
             StepCharacterState(entity, state, dt);
             FollowGroundRotation(entity, state, dt);
@@ -1283,6 +1284,40 @@ namespace Nox {
                     }
             }
             ++it;
+        }
+    }
+
+    void JoltPhysics3DScene::SetCharacterSuspended(Entity entity, bool suspended)
+    {
+        auto found = m_EntityToCharacterMap.find(static_cast<uint32_t>(entity));
+        if (found != m_EntityToCharacterMap.end())
+            found->second.Suspended = suspended;
+    }
+
+    void JoltPhysics3DScene::SetBodySuspended(Entity entity, bool suspended)
+    {
+        if (!m_PhysicsSystem || !entity)
+            return;
+        const uint32_t id = static_cast<uint32_t>(entity);
+        const auto body = m_EntityToBodyMap.find(id);
+        if (body == m_EntityToBodyMap.end())
+            return;
+        JPH::BodyInterface& bodies = m_PhysicsSystem->GetBodyInterface();
+        if (bodies.GetMotionType(body->second) != JPH::EMotionType::Dynamic)
+            return;
+        const auto held = m_SuspendedGravity.find(id);
+        if (suspended && held == m_SuspendedGravity.end())
+        {
+            m_SuspendedGravity[id] = bodies.GetGravityFactor(body->second);
+            bodies.SetGravityFactor(body->second, 0.0f);
+            bodies.SetLinearAndAngularVelocity(body->second, JPH::Vec3::sZero(), JPH::Vec3::sZero());
+            bodies.DeactivateBody(body->second);
+        }
+        else if (!suspended && held != m_SuspendedGravity.end())
+        {
+            bodies.SetGravityFactor(body->second, held->second);
+            bodies.ActivateBody(body->second);
+            m_SuspendedGravity.erase(held);
         }
     }
 
