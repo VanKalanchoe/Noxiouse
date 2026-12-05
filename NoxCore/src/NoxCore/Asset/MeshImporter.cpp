@@ -4378,4 +4378,10 @@ namespace Nox
             GenerateMissingTangents(data.Vertices, indices);
         buildClusterLod(data, indices);
     }
+
+    // For the glTF voxelizer (Asset/GltfVoxelizer.cpp: the same accessor reading, without a second copy of it).
+    std::vector<float> GltfAccessorFloats(const tg3_model& model, int64_t accessorIndex, uint32_t components)
+    {
+        return ReadAccessorFloats(model, accessorIndex, components);
+    }
 }

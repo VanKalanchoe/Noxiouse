@@ -23,6 +23,7 @@
 #include "NoxCore/Asset/TimelineImporter.h"
 #include "NoxCore/Asset/MeshImporter.h"
 #include "NoxCore/Asset/VoxImporter.h"
+#include "NoxCore/Asset/GltfVoxelizer.h"
 #include "NoxCore/Asset/VfxAsset.h"
 #include "NoxCore/Audio/AudioGraph.h"
 #include "NoxCore/Core/Application.h"
@@ -2349,7 +2350,8 @@ namespace Nox
         Notify(NoxUI::UINotificationSeverity::Success, "Imported " + path.filename().string(), "Into " + (relative.parent_path().empty() ? std::string("Assets") : relative.parent_path().generic_string()));
     }
 
-    void ContentBrowserPanel::OpenModelImportDialog(const std::filesystem::path& relativeSource, const std::filesystem::path& externalSource)
+    void ContentBrowserPanel::OpenModelImportDialog(const std::filesystem::path& relativeSource, const std::filesystem::path& externalSource,
+                                                    float startVoxelCentimeters)
     {
         // A file dropped from the system or picked in the file dialog arrives between frames, when no UI context is current: the
         // editor's own (the UI layer's) then, as its other dialogs opened from events do. (It returned without a word: dropping a model
@@ -2369,12 +2371,16 @@ namespace Nox
         {
             MeshImportSettings Settings;
             std::string FileName;
+            // VX9: a glTF imported as a voxel model -- voxelized into a .vox beside it, which then goes through Import Voxel Model.
+            bool AsVoxels = false;
+            float VoxelCentimeters = 5.0f;
+            bool SolidInside = true;
         };
         auto state = std::make_shared<ImportState>();
         state->FileName = relativeSource.stem().string() + ".nmesh";
         // A MagicaVoxel file: static meshes only, sized by the voxel size (VoxImporter).
         const bool vox = VoxImporter::IsVoxFile(relativeSource);
-        float voxelCentimeters = 10.0f;
+        float voxelCentimeters = std::clamp(startVoxelCentimeters, 0.5f, 100.0f);
         if (vox)
         {
             state->FileName = relativeSource.stem().string() + ".nsmesh";
@@ -2485,6 +2491,49 @@ namespace Nox
         else
         {
         note("Importing " + relativeSource.filename().string() + ". Skinned meshes become a skeletal mesh with its skeleton and clips, the rest static meshes.");
+        // VX9: or as voxels (its meshes voxelized: solid inside, colours from its textures).
+        {
+            const std::filesystem::path absolute = externalSource.empty() ? m_BaseDirectory / relativeSource : externalSource;
+            glm::vec3 modelSize(0.0f);
+            const bool sized = GltfModelSize(absolute, modelSize);
+            auto voxelNote = std::make_shared<Ref<NoxUI::UILabel>>();
+            auto describeVoxels = [state, sized, modelSize]()
+            {
+                if (!sized)
+                    return std::string("Size in voxels: unknown (the file's bounds cannot be read)");
+                const glm::vec3 meters = modelSize * state->Settings.ImportScale;
+                const glm::ivec3 voxels = glm::max(glm::ivec3(glm::ceil(meters / (state->VoxelCentimeters / 100.0f))), glm::ivec3(1));
+                const bool tooLarge = glm::any(glm::greaterThan(voxels, glm::ivec3(256)));
+                return std::format("Size in voxels: about {} x {} x {} ({:.2f} x {:.2f} x {:.2f} m){}", voxels.x, voxels.y, voxels.z, meters.x, meters.y,
+                                   meters.z, tooLarge ? " -- more than 256 along a side: choose a larger voxel size" : "");
+            };
+            Ref<NoxUI::UIDropdown> importAs(new NoxUI::UIDropdown(ctx, { "Meshes", "Voxel Model (.vox)" }, 0,
+                [state](int index) { state->AsVoxels = index == 1; }));
+            importAs->Tooltip = "Meshes: the model as it is. Voxel Model: its meshes turned into voxels (solid inside, colours from its textures) and "
+                                "saved as a .vox beside it; the Import Voxel Model window opens for that next -- and a Voxel World can stamp it.";
+            row("Import As", importAs);
+            Ref<NoxUI::UIDragScalar> voxelSize(new NoxUI::UIDragScalar(state->VoxelCentimeters, 0.1f, [state, voxelNote, describeVoxels](float centimeters)
+            {
+                state->VoxelCentimeters = centimeters;
+                if (*voxelNote)
+                    (*voxelNote)->Text = describeVoxels();
+            }));
+            voxelSize->Min = 0.5f;
+            voxelSize->Max = 100.0f;
+            voxelSize->Format = "{:.1f}";
+            voxelSize->TrimZeros = true;
+            voxelSize->Tooltip = "Voxel Model: the edge of one voxel, in centimetres of the model (after Import Scale). At most 256 voxels along a side.";
+            row("Voxel Size (cm)", voxelSize);
+            check("Solid Inside", state->SolidInside, "Voxel Model: fill what the model's surface encloses (digging into it finds its colours inside). "
+                                                      "Off: only its outer layer of voxels.");
+            Ref<NoxUI::UILabel> voxelLabel(new NoxUI::UILabel(describeVoxels(), 13.5f));
+            voxelLabel->WordWrap = true;
+            voxelLabel->WidthMode = NoxUI::UISizeMode::Fill;
+            voxelLabel->UseColorOverride = true;
+            voxelLabel->ColorOverride = NoxUI::ThemeColor("TextMuted", { 0.62f, 0.66f, 0.74f, 1.0f });
+            content->AddChild(voxelLabel);
+            *voxelNote = voxelLabel;
+        }
         check("Import Static Meshes", state->Settings.ImportStaticMeshes, "Meshes that are not skinned (level geometry, props).");
         combine("Combine Static Meshes", state->Settings.StaticCombine, "Merge static meshes into one per material, node transforms baked in: fewer draw calls.");
         check("Import Skeletal Meshes", state->Settings.ImportSkeletalMeshes, "Skinned meshes and their skeleton.");
@@ -2540,6 +2589,33 @@ namespace Nox
                     Notify(NoxUI::UINotificationSeverity::Error, "Import failed", "Could not copy the files: " + error.message());
                     return;
                 }
+            }
+            // VX9: voxelized into <name>.vox beside it, then that through Import Voxel Model (at the same voxel size: the same size
+            // in the world).
+            if (state->AsVoxels && !VoxImporter::IsVoxFile(relativeSource))
+            {
+                const std::filesystem::path voxRelative = relativeSource.parent_path() / (relativeSource.stem().string() + ".vox");
+                GltfVoxelizeOptions options;
+                options.VoxelSizeMeters = state->VoxelCentimeters / 100.0f;
+                options.ImportScale = state->Settings.ImportScale;
+                options.SolidInside = state->SolidInside;
+                GltfVoxelizeResult result;
+                std::string error;
+                if (!VoxelizeGltfToVox(m_BaseDirectory / relativeSource, m_BaseDirectory / voxRelative, options, result, error))
+                {
+                    Notify(NoxUI::UINotificationSeverity::Error, "Not voxelized", relativeSource.filename().string() + ": " + error);
+                    return;
+                }
+                Notify(NoxUI::UINotificationSeverity::Success, "Voxelized " + relativeSource.filename().string(),
+                       std::format("{} -- {} x {} x {} voxels, {} colours", voxRelative.filename().string(), result.Size.x, result.Size.y,
+                                   result.Size.z, result.Colors));
+                Refresh();
+                const float centimeters = state->VoxelCentimeters;
+                if (NoxUI::UIContext* context = NoxUI::UIContext::GetCurrent())
+                    context->Defer([this, voxRelative, centimeters]() { OpenModelImportDialog(voxRelative, {}, centimeters); });
+                else
+                    OpenModelImportDialog(voxRelative, {}, centimeters);
+                return;
             }
             const char* defaultExtension = VoxImporter::IsVoxFile(relativeSource) ? ".nsmesh" : ".nmesh";
             std::string fileName = state->FileName.empty() ? relativeSource.stem().string() + defaultExtension : state->FileName;

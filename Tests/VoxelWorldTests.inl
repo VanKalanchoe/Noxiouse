@@ -16,6 +16,8 @@
 #include "NoxCore/Voxel/VoxelSceneWorld.h"
 #include "NoxCore/Voxel/VoxelStamp.h"
 #include "NoxCore/Voxel/VoxelWorld.h"
+#include "NoxCore/Voxel/MeshVoxelizer.h"
+#include "NoxCore/Voxel/VoxWriter.h"
 
 #include <chrono>
 #include <deque>
@@ -1117,6 +1119,189 @@ static void TestVoxelBlockLook()
           "block textures: a voxel's faces in {} surfaces (top 1001: {}, side + bottom 1002: {}), UVs on every vertex: {}, one texture per face: "
           "{}, colour white: {}; untextured: one surface, no UVs: {}",
           texturedMesh.Surfaces.size(), topSurfaces, sideSurfaces, uvsComplete, uvSpan, white, plainUntextured);
+}
+
+// VX9, meshes to voxels (Voxel/MeshVoxelizer, Voxel/VoxWriter): a closed cube fills solid to exactly the voxels whose centres it holds,
+// a shell keeps its outer layer, a sphere's volume is right, a flat plane is one layer, colours come from the texture at each voxel,
+// many colours quantize to a palette of 255 close to them, and the written .vox reads back and stamps with the same voxels (Y up).
+static void TestMeshVoxelizer()
+{
+    using namespace VoxelWorldTest;
+    SECTION("VX9: meshes to voxels (glTF import)");
+
+    auto quad = [](std::vector<VoxelizerTriangle>& out, glm::vec3 a, glm::vec3 b, glm::vec3 c, glm::vec3 d, int material = -1)
+    {
+        VoxelizerTriangle t;
+        t.Material = material;
+        t.Positions = { a, b, c };
+        t.UVs = { glm::vec2(0, 0), glm::vec2(1, 0), glm::vec2(1, 1) };
+        out.push_back(t);
+        t.Positions = { a, c, d };
+        t.UVs = { glm::vec2(0, 0), glm::vec2(1, 1), glm::vec2(0, 1) };
+        out.push_back(t);
+    };
+    // A box, faces wound counter-clockwise seen from outside.
+    auto box = [&](glm::vec3 lo, glm::vec3 hi)
+    {
+        std::vector<VoxelizerTriangle> t;
+        const glm::vec3 p[8] = { { lo.x, lo.y, lo.z }, { hi.x, lo.y, lo.z }, { hi.x, hi.y, lo.z }, { lo.x, hi.y, lo.z },
+                                 { lo.x, lo.y, hi.z }, { hi.x, lo.y, hi.z }, { hi.x, hi.y, hi.z }, { lo.x, hi.y, hi.z } };
+        quad(t, p[4], p[5], p[6], p[7]); // +z
+        quad(t, p[1], p[0], p[3], p[2]); // -z
+        quad(t, p[5], p[1], p[2], p[6]); // +x
+        quad(t, p[0], p[4], p[7], p[3]); // -x
+        quad(t, p[7], p[6], p[2], p[3]); // +y
+        quad(t, p[0], p[1], p[5], p[4]); // -y
+        return t;
+    };
+    auto count = [](const VoxelizedModel& m)
+    {
+        uint64_t n = 0;
+        for (uint32_t c : m.Colors)
+            n += c != 0;
+        return n;
+    };
+    std::string error;
+    VoxelizeSettings settings;
+    settings.VoxelSize = 0.1f;
+
+    // 1. A 1 m cube at 10 cm: 1000 voxels, solid; as a shell its outer layer (1000 - 8^3).
+    VoxelizedModel cube, shell;
+    const bool cubeOk = VoxelizeMesh(box(glm::vec3(0.0f), glm::vec3(1.0f)), {}, {}, settings, cube, error);
+    VoxelizeSettings shellSettings = settings;
+    shellSettings.SolidInside = false;
+    const bool shellOk = VoxelizeMesh(box(glm::vec3(0.0f), glm::vec3(1.0f)), {}, {}, shellSettings, shell, error);
+    // An offset, odd-sized box (no face on a voxel boundary): 0.37 x 0.52 x 0.23 m from (0.013, -0.21, 0.4) -- the voxels whose centres it holds.
+    const glm::vec3 oddLo(0.013f, -0.21f, 0.4f), oddHi = oddLo + glm::vec3(0.37f, 0.52f, 0.23f);
+    VoxelizedModel odd;
+    VoxelizeMesh(box(oddLo, oddHi), {}, {}, settings, odd, error);
+    uint64_t oddExpected = 0, oddWrong = 0;
+    for (int32_t z = 0; z < odd.Size.z; ++z)
+        for (int32_t y = 0; y < odd.Size.y; ++y)
+            for (int32_t x = 0; x < odd.Size.x; ++x)
+            {
+                const glm::vec3 c = odd.Origin + (glm::vec3(x, y, z) + 0.5f) * settings.VoxelSize;
+                const bool in = glm::all(glm::greaterThan(c, oddLo)) && glm::all(glm::lessThan(c, oddHi));
+                oddExpected += in;
+                // (a voxel the surface passes through is solid too: allowed outside the centre test, never missing inside it)
+                oddWrong += in && odd.At(x, y, z) == 0;
+            }
+
+    // 2. A sphere of radius 0.5 m (a UV sphere of 48 x 24): about 4/3 pi 5^3 = 524 voxels.
+    std::vector<VoxelizerTriangle> sphere;
+    const int slices = 48, stacks = 24;
+    auto onSphere = [](int i, int j, int sl, int st)
+    {
+        const float phi = 3.14159265f * j / st, theta = 2.0f * 3.14159265f * i / sl;
+        return glm::vec3(std::sin(phi) * std::cos(theta), std::cos(phi), std::sin(phi) * std::sin(theta)) * 0.5f;
+    };
+    for (int j = 0; j < stacks; ++j)
+        for (int i = 0; i < slices; ++i)
+        {
+            const glm::vec3 a = onSphere(i, j, slices, stacks), b = onSphere(i + 1, j, slices, stacks), c = onSphere(i + 1, j + 1, slices, stacks),
+                            d = onSphere(i, j + 1, slices, stacks);
+            VoxelizerTriangle t;
+            t.Positions = { a, c, b }; // (outward: counter-clockwise from outside)
+            if (j != stacks - 1) sphere.push_back(t);
+            t.Positions = { a, d, c };
+            if (j != 0) sphere.push_back(t);
+        }
+    VoxelizedModel ball;
+    VoxelizeMesh(sphere, {}, {}, settings, ball, error);
+    const double ballExpected = 4.0 / 3.0 * 3.14159265 * 125.0;
+
+    // 3. A flat 1 x 1 m plane (open): one layer, 100 voxels; textured red on the left half of u, blue on the right.
+    std::vector<VoxelizerTriangle> plane;
+    quad(plane, glm::vec3(0, 0, 0), glm::vec3(1, 0, 0), glm::vec3(1, 0, 1), glm::vec3(0, 0, 1), 0);
+    VoxelizerTexture stripes;
+    stripes.Width = 4;
+    stripes.Height = 1;
+    stripes.Rgba = { 255, 0, 0, 255, 255, 0, 0, 255, 0, 0, 255, 255, 0, 0, 255, 255 };
+    VoxelizerMaterial planeMaterial;
+    planeMaterial.BaseColorTexture = 0;
+    VoxelizedModel flat;
+    VoxelizeMesh(plane, { planeMaterial }, { stripes }, settings, flat, error);
+    uint32_t leftColor = 0, rightColor = 0;
+    int32_t layers = 0;
+    for (int32_t y = 0; y < flat.Size.y; ++y)
+    {
+        bool any = false;
+        for (int32_t z = 0; z < flat.Size.z; ++z)
+            for (int32_t x = 0; x < flat.Size.x; ++x)
+                any = any || flat.At(x, y, z) != 0;
+        layers += any;
+        for (int32_t z = 0; z < flat.Size.z && any; ++z)
+            for (int32_t x = 0; x < flat.Size.x; ++x)
+                if (const uint32_t c = flat.At(x, y, z); c != 0)
+                {
+                    const float u = (flat.Origin.x + (x + 0.5f) * settings.VoxelSize);
+                    if (std::abs(u - 0.15f) < 0.01f) leftColor = c;
+                    if (std::abs(u - 0.85f) < 0.01f) rightColor = c;
+                }
+    }
+
+    // 4. Many colours (a 32 x 32 gradient texture on the plane at 1 cm voxels: 10 000 voxels) quantized to 255: each voxel's palette
+    //    colour close to its own.
+    VoxelizerTexture gradient;
+    gradient.Width = 32;
+    gradient.Height = 32;
+    for (int y = 0; y < 32; ++y)
+        for (int x = 0; x < 32; ++x)
+            gradient.Rgba.insert(gradient.Rgba.end(), { static_cast<uint8_t>(x * 8), static_cast<uint8_t>(y * 8), static_cast<uint8_t>(255 - x * 4), 255 });
+    VoxelizeSettings fine = settings;
+    fine.VoxelSize = 0.01f;
+    VoxelizedModel colourful;
+    VoxelizeMesh(plane, { planeMaterial }, { gradient }, fine, colourful, error);
+    std::vector<uint32_t> palette;
+    std::vector<uint8_t> indices;
+    QuantizeColors(colourful, 255, palette, indices);
+    std::set<uint32_t> distinct;
+    double worst = 0.0;
+    for (size_t cell = 0; cell < colourful.Colors.size(); ++cell)
+        if (colourful.Colors[cell] != 0)
+        {
+            distinct.insert(colourful.Colors[cell]);
+            const uint32_t a = colourful.Colors[cell], b = indices[cell] ? palette[indices[cell] - 1] : 0;
+            double d = 0.0;
+            for (int c = 0; c < 3; ++c)
+            {
+                const double diff = double((a >> (8 * c)) & 0xFF) - double((b >> (8 * c)) & 0xFF);
+                d += diff * diff;
+            }
+            worst = std::max(worst, std::sqrt(d));
+        }
+
+    // 5. A tall box written as a .vox: it stands on .vox's Z (up), reads back with the same voxels, and stamps upright (engine Y).
+    VoxelizedModel tall;
+    VoxelizeMesh(box(glm::vec3(0.0f), glm::vec3(0.2f, 1.0f, 0.3f)), {}, {}, settings, tall, error);
+    Nox::Vox::Model voxModel;
+    std::array<uint32_t, 256> voxPalette{};
+    std::string writeError;
+    const bool converted = Nox::Vox::ModelFromVoxelized(tall, voxModel, voxPalette, writeError);
+    std::vector<uint8_t> bytes;
+    const bool written = converted && Nox::Vox::WriteVox({ voxModel }, voxPalette, bytes, writeError);
+    Nox::Vox::Scene readBack;
+    std::string readError;
+    const bool read = written && Nox::Vox::ReadVox(bytes.data(), bytes.size(), readBack, readError);
+    const bool sameModel = read && readBack.Models.size() == 1 && readBack.Models[0].SizeX == 2 && readBack.Models[0].SizeY == 3 &&
+                           readBack.Models[0].SizeZ == 10 && readBack.Models[0].Voxels == voxModel.Voxels && readBack.Palette[1] == voxPalette[1];
+    VoxelWorld stampWorld(VoxelWorldSettings{});
+    VoxelMaterialTable stampTable;
+    StampOptions stampOptions;
+    const StampResult stamped = read ? StampVoxScene(stampWorld, stampTable, readBack, stampOptions) : StampResult{};
+    const glm::ivec3 stampedExtent = stamped.Max - stamped.Min + 1;
+
+    CHECK(cubeOk && shellOk && count(cube) == 1000 && count(shell) == 1000 - 512 && oddWrong == 0 && count(odd) >= oddExpected &&
+              count(odd) <= oddExpected + oddExpected / 2 && std::abs(double(count(ball)) - ballExpected) < ballExpected * 0.08 && count(flat) == 100 &&
+              layers == 1 && (leftColor & 0xFFFFFF) == 0x0000FF && (rightColor & 0xFFFFFF) == 0xFF0000 && palette.size() <= 255 && worst < 24.0 &&
+              sameModel && stamped.Voxels == 2 * 3 * 10 && stampedExtent == glm::ivec3(2, 10, 3),
+          "1 m cube at 10 cm: {} voxels solid, {} as a shell (488 expected); an offset odd box: {} voxels, {} centres inside it ({} of them "
+          "missing); a 0.5 m sphere: {} voxels ({:.0f} by volume); a flat plane: {} voxels in {} layer(s), texture left {:08x} / right {:08x} "
+          "(red / blue); {} colours quantized to {} (worst {:.1f} of 255 off); a tall box as .vox: {} x {} x {} (Z up), read back the same {}, "
+          "stamped {} voxels {} x {} x {} (engine Y up){}{}",
+          count(cube), count(shell), count(odd), oddExpected, oddWrong, count(ball), ballExpected, count(flat), layers, leftColor, rightColor,
+          distinct.size(), palette.size(), worst, voxModel.SizeX, voxModel.SizeY, voxModel.SizeZ, sameModel, stamped.Voxels, stampedExtent.x,
+          stampedExtent.y, stampedExtent.z, error.empty() ? "" : "; error: ", error);
 }
 
 // Sky light per brick (VX3, Gpu::ComputeSkyLight): a hand-made world of two stacked chunks -- the lower one solid rock (uniform bricks)

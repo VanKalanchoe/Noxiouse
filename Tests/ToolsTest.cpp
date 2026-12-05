@@ -800,6 +800,7 @@ int main()
     TestVoxelStopWriteBack();
     TestVoxelNearCollision();
     TestVoxelBlockLook();
+    TestMeshVoxelizer();
     TestVoxelPhysics();
 #ifdef NOX_TOOLS_TEST_MCP
     TestMcp();
