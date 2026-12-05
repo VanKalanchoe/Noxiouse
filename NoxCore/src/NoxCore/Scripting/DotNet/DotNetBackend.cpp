@@ -631,6 +631,75 @@ namespace Nox
             return world->World()->GetVoxel(glm::ivec3(glm::floor(glm::dvec3(x, y, z) / size)));
         }
 
+        // Nox.VoxelWorld.EditFilter / EditApplied (multiplayer rules, 2026-12-05): a client's brush on the server, handed to the managed
+        // dispatcher (InternalCalls.DispatchVoxelEdit) in world units. Phase 0: the filter (its answer, UTF-8, refuses the brush when not
+        // empty); phase 1: applied (LastRemoved holds what it removed during the call).
+        struct ManagedVoxelEdit
+        {
+            uint32_t Client;
+            int32_t Shape, Operation, Phase;
+            double CenterX, CenterY, CenterZ;
+            float SizeX, SizeY, SizeZ, Noise;
+            uint32_t Seed, Padding;
+        };
+        static_assert(sizeof(ManagedVoxelEdit) == 64, "Nox.InternalCalls.VoxelEditNative: C# sequential layout");
+        using ManagedVoxelEditFn = int32_t (*)(const ManagedVoxelEdit* edit, const uint8_t* material, int32_t materialLength, uint8_t* reason,
+                                               int32_t capacity);
+        ManagedVoxelEditFn s_ManagedVoxelEdit = nullptr;
+
+        void VoxelSetEditDispatcher(void* fnPtr)
+        {
+            s_ManagedVoxelEdit = reinterpret_cast<ManagedVoxelEditFn>(fnPtr);
+        }
+
+        int32_t DispatchVoxelEdit(int32_t phase, uint32_t client, const Voxel::VoxelBrush& brush, const std::string& material, std::string* reason)
+        {
+            const Voxel::VoxelSceneWorld* world = s_Scene ? s_Scene->GetVoxelWorld() : nullptr;
+            if (!s_ManagedVoxelEdit || !world)
+                return 0;
+            const double unitsPerFixed = WorldUnits::FromMeters(world->Desc().VoxelSize) / static_cast<double>(Voxel::VoxelBrush::FixedOne);
+            ManagedVoxelEdit edit{};
+            edit.Client = client;
+            edit.Shape = static_cast<int32_t>(brush.Shape);
+            edit.Operation = static_cast<int32_t>(brush.Operation);
+            edit.Phase = phase;
+            edit.CenterX = brush.Center.x * unitsPerFixed;
+            edit.CenterY = brush.Center.y * unitsPerFixed;
+            edit.CenterZ = brush.Center.z * unitsPerFixed;
+            edit.SizeX = static_cast<float>(brush.HalfExtent.x * unitsPerFixed);
+            edit.SizeY = static_cast<float>(brush.HalfExtent.y * unitsPerFixed);
+            edit.SizeZ = static_cast<float>(brush.HalfExtent.z * unitsPerFixed);
+            edit.Noise = static_cast<float>(brush.NoiseAmplitude * unitsPerFixed);
+            edit.Seed = brush.NoiseSeed;
+            uint8_t buffer[512];
+            const int32_t length = s_ManagedVoxelEdit(&edit, reinterpret_cast<const uint8_t*>(material.data()), static_cast<int32_t>(material.size()),
+                                                      buffer, static_cast<int32_t>(sizeof(buffer)));
+            if (reason && length > 0)
+                reason->assign(reinterpret_cast<const char*>(buffer), static_cast<size_t>(std::min<int32_t>(length, sizeof(buffer))));
+            return length;
+        }
+
+        void InstallVoxelEditHooks()
+        {
+            static bool installed = false;
+            if (installed)
+                return;
+            installed = true;
+            Net::NetReplication::SetVoxelEditHooks(
+                [](uint32_t client, const Voxel::VoxelBrush& brush, const std::string& material)
+                {
+                    std::string reason;
+                    if (DispatchVoxelEdit(0, client, brush, material, &reason) != 0 && reason.empty())
+                        reason = "refused";
+                    return reason;
+                },
+                [](uint32_t client, const Voxel::VoxelBrush& brush, const std::string& material, const Voxel::BrushResult& result)
+                {
+                    s_LastVoxelRemoved = result.Removed;
+                    DispatchVoxelEdit(1, client, brush, material, nullptr);
+                });
+        }
+
         // The material's name as UTF-8 into the caller's buffer (Entity_GetMetadata's way): its length, -1 for no such material.
         int32_t VoxelGetMaterialName(uint32_t id, uint8_t* buffer, int32_t capacity)
         {
@@ -1754,6 +1823,7 @@ namespace Nox
     void DotNetBackend::Shutdown()
     {
         s_ManagedUICallback = nullptr;
+        s_ManagedVoxelEdit = nullptr;
         WaitForJobs(2000);
         ClearModule();
         m_Host.Shutdown();
@@ -2177,6 +2247,9 @@ namespace Nox
         assembly.AddInternalCall("Nox.InternalCalls", "Voxel_Raycast", reinterpret_cast<void*>(&VoxelRaycast));
         assembly.AddInternalCall("Nox.InternalCalls", "Voxel_GetMaterialAt", reinterpret_cast<void*>(&VoxelGetMaterialAt));
         assembly.AddInternalCall("Nox.InternalCalls", "Voxel_GetMaterialName", reinterpret_cast<void*>(&VoxelGetMaterialName));
+        s_ManagedVoxelEdit = nullptr; // (a new assembly registers its own)
+        assembly.AddInternalCall("Nox.InternalCalls", "Voxel_SetEditDispatcher", reinterpret_cast<void*>(&VoxelSetEditDispatcher));
+        InstallVoxelEditHooks();
         assembly.AddInternalCall("Nox.InternalCalls", "RigidBody_SetLinearVelocity", reinterpret_cast<void*>(&RigidBodySetLinearVelocity));
         assembly.AddInternalCall("Nox.InternalCalls", "RigidBody_AddForce", reinterpret_cast<void*>(&RigidBodyAddForce));
         assembly.AddInternalCall("Nox.InternalCalls", "RigidBody_AddImpulse", reinterpret_cast<void*>(&RigidBodyAddImpulse));

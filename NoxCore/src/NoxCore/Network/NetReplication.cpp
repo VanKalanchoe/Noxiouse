@@ -231,8 +231,15 @@ namespace Nox::Net
         {
             m_VoxelHost = std::make_unique<SceneVoxelHost>(*m_Scene);
             if (m_Mode == Mode::Server)
+            {
                 m_Voxel = std::make_unique<Voxel::VoxelNetSync>(Voxel::VoxelNetSync::Role::Server, *m_VoxelHost,
                     [this](uint32_t to, std::span<const uint8_t> message) { m_Server->Send(to, message, Delivery::Reliable); });
+                // The scripts' rules (looked up at each brush: scripts set them when they start).
+                m_Voxel->SetEditFilter([](uint32_t client, const Voxel::VoxelBrush& brush, const std::string& material)
+                                       { return s_VoxelEditFilter ? s_VoxelEditFilter(client, brush, material) : std::string(); });
+                m_Voxel->SetEditApplied([](uint32_t client, const Voxel::VoxelBrush& brush, const std::string& material, const Voxel::BrushResult& result)
+                                        { if (s_VoxelEditApplied) s_VoxelEditApplied(client, brush, material, result); });
+            }
             else
                 m_Voxel = std::make_unique<Voxel::VoxelNetSync>(Voxel::VoxelNetSync::Role::Client, *m_VoxelHost,
                     [this](uint32_t, std::span<const uint8_t> message) { m_Client->Send(message, Delivery::Reliable); });
@@ -262,6 +269,12 @@ namespace Nox::Net
         if (m_Scene && m_Mode == Mode::Server)
             for (auto handle : m_Scene->GetAllEntitiesWith<NetworkIdentityComponent>())
                 m_StartupIds.insert(static_cast<uint64_t>(Entity(handle, m_Scene).GetUUID()));
+    }
+
+    void NetReplication::SetVoxelEditHooks(VoxelEditFilterHook filter, VoxelEditAppliedHook applied)
+    {
+        s_VoxelEditFilter = std::move(filter);
+        s_VoxelEditApplied = std::move(applied);
     }
 
     ClientId NetReplication::GetLocalClientId() const

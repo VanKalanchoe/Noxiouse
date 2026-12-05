@@ -44,7 +44,7 @@ namespace Nox::Voxel
         WorldState = 67,   // server -> a joining client
         ChunkRequest = 68, // client -> server
         Chunks = 69,       // server -> client
-        Reveal = 70,       // server -> clients: secret voxels that became public (exposed near a player, §3b)
+        Reveal = 70,       // server -> a client: secret voxels exposed near that client's entities (§3b; each client its own)
     };
     constexpr uint8_t VoxelNetFirstMessage = 64, VoxelNetLastMessage = 70;
 
@@ -55,8 +55,9 @@ namespace Nox::Voxel
         float MaxSizeMeters = 3.0f;   // the brush's reach from its centre (radius or half size, noise included)
         float EditsPerSecond = 15.0f; // sustained; twice that in a burst
         // The secret layer (§3b): the clients generate the public layer only (VoxelWorld::SetSecretLayer(false)); the server keeps its
-        // secret voxels (ores) out of the hashes and chunks it sends and reveals one once it is exposed (air beside it) -- by an edit,
-        // or within RevealDistanceMeters of a client's own entity. Off: every machine generates everything.
+        // secret voxels (ores) out of the hashes and chunks it sends and reveals one to a client once it is exposed (air beside it) within
+        // RevealDistanceMeters of that client's own entities -- or dug open by that client's own brush. Each client sees only what was
+        // revealed to it: a player far away learns nothing of another's tunnels' ores. Off: every machine generates everything.
         bool HideSecretLayer = false;
         float RevealDistanceMeters = 32.0f;
     };
@@ -93,6 +94,14 @@ namespace Nox::Voxel
         // Client: its own id (the server's Welcome): how it recognises its own edits.
         void SetLocalClient(uint32_t client) { m_LocalClient = client; }
 
+        // Server: the game's own rules for a client's brushes (the scripts' VoxelWorld.EditFilter) -- asked after the limits passed; a
+        // non-empty answer refuses the brush with that reason (the client's prediction is put back). Then, for an accepted brush, what it
+        // did (VoxelWorld.EditApplied: inventories, costs). The server's own brushes go through neither.
+        using EditFilter = std::function<std::string(uint32_t client, const VoxelBrush& brush, const std::string& material)>;
+        using EditApplied = std::function<void(uint32_t client, const VoxelBrush& brush, const std::string& material, const BrushResult& result)>;
+        void SetEditFilter(EditFilter filter) { m_EditFilter = std::move(filter); }
+        void SetEditApplied(EditApplied applied) { m_EditApplied = std::move(applied); }
+
         // A brush this machine's game applies (scripts). Server: applied and sent to every client. Client: applied at once (predicted)
         // and sent to the server, corrected if the server refuses it or ends up with other voxels. `material`: Add / Paint (by name).
         // Returns what was applied here; `refused` says why nothing was (a client before the server's world arrived, a brush over
@@ -122,14 +131,16 @@ namespace Nox::Voxel
             uint64_t HashMismatches = 0;    // client: chunks that differed from the server's
             uint64_t BytesSent = 0;
             uint64_t BytesReceived = 0;
-            uint64_t SecretVoxels = 0;      // server: secret voxels not revealed yet
-            uint64_t Revealed = 0;          // server: sent; client: received
+            uint64_t SecretVoxels = 0;      // server: secret voxels it holds (revealed to some clients or none)
+            uint64_t Revealed = 0;          // server: sent (to each client its own); client: received
             std::string LastRejection;
         };
         const Stats& GetStats() const { return m_Stats; }
 
         // Server: the secret voxels of every loaded chunk worked out (done before the first client is served; tests call it).
         void PrepareSecrets();
+        // Server: how many of its secret voxels client `client` was shown.
+        size_t RevealedCount(uint32_t client) const;
         static constexpr size_t MaxChunksPerMessage = 64;        // requests, hashes are sent in pieces of this many x 64
         static constexpr size_t MaxChunkBytesPerMessage = 256 * 1024; // chunk messages are cut before this
 
@@ -154,6 +165,15 @@ namespace Nox::Voxel
             MaterialId Public = Air; // what the clients generated there
             MaterialId Secret = Air; // what the server has
             bool Exposed = false;    // an air voxel beside it (26 neighbours; unloaded chunks count as solid)
+            std::vector<uint32_t> RevealedTo; // the clients it was revealed to (their copies show it; the others' the public layer's)
+            bool RevealedFor(uint32_t client) const { return std::find(RevealedTo.begin(), RevealedTo.end(), client) != RevealedTo.end(); }
+        };
+        struct QueuedReveal
+        {
+            uint32_t Client = 0;
+            uint64_t Chunk = 0;
+            uint32_t Index = 0;
+            auto operator<=>(const QueuedReveal&) const = default;
         };
         struct Queued
         {
@@ -168,15 +188,24 @@ namespace Nox::Voxel
         std::string Check(uint32_t client, const VoxelBrush& brush, const std::string& material, VoxelSceneWorld& world);
         void SendWorld(uint32_t client, VoxelSceneWorld& world);
         void SendChunks(uint32_t client, const std::vector<glm::ivec3>& chunks, VoxelSceneWorld& world);
-        uint64_t ChunkHash(const VoxelSceneWorld& world, const glm::ivec3& chunk);
+        // The chunk as client `client` holds it: its secret voxels not revealed to that client as the public layer's (0: to none).
+        uint64_t ChunkHash(const VoxelSceneWorld& world, const glm::ivec3& chunk, uint32_t client);
+        void ForgetHash(uint64_t chunkKey);
+        // To every synchronized client: the edit (numbered; who asked) with the hashes of `chunks` as that client holds them.
+        void SendEdit(uint32_t from, uint32_t request, const VoxelBrush& brush, const std::string& material, const std::vector<glm::ivec3>& chunks,
+                      VoxelSceneWorld& world);
         // The secret layer (server, HideSecretLayer).
         void EnsureSecrets(VoxelSceneWorld& world, const std::vector<glm::ivec3>* chunks = nullptr);
-        std::unique_ptr<VoxelChunk> PublicView(const VoxelSceneWorld& world, const glm::ivec3& chunk) const; // null: no secrets in it
+        std::unique_ptr<VoxelChunk> ClientView(const VoxelSceneWorld& world, const glm::ivec3& chunk, uint32_t client) const; // null: no secrets hidden from it
+        bool HasRevealsFor(uint64_t chunkKey, uint32_t client) const;
         void UpdateExposure(const VoxelSceneWorld& world, const glm::ivec3& lo, const glm::ivec3& hi);
         void SettleSecrets(const VoxelBrush& brush);
-        void QueueReveals(const glm::ivec3& lo, const glm::ivec3& hi, const std::vector<glm::dvec3>* near, double radiusVoxels);
+        // Client `client`: the exposed secret voxels in [lo, hi] not revealed to it yet, within radiusVoxels of `near` (null: all of them).
+        void QueueReveals(uint32_t client, const glm::ivec3& lo, const glm::ivec3& hi, const std::vector<glm::dvec3>* near, double radiusVoxels);
+        // Every synchronized client's own entities, in voxels.
+        void ClientVoxelPositions(uint32_t client, const VoxelSceneWorld& world, std::vector<glm::dvec3>& out);
         void FlushReveals(VoxelSceneWorld& world);
-        void Broadcast(std::span<const uint8_t> message);
+        void SendReveals(uint32_t client, const std::vector<std::pair<glm::ivec3, MaterialId>>& revealed, VoxelSceneWorld& world);
         // Client
         bool Process(uint8_t type, NoxNet::NetReader& reader, VoxelSceneWorld& world);
         bool ReceiveEdit(NoxNet::NetReader& reader, VoxelSceneWorld& world);
@@ -189,8 +218,9 @@ namespace Nox::Voxel
         bool PendingReaches(const glm::ivec3& chunk) const;
         void Reapply(const std::vector<glm::ivec3>& chunks, VoxelSceneWorld& world);
         // Both
+        // `requester`: the client whose brush it is (server; 0: the server's own) -- what it digs open is revealed to it.
         VoxelSceneWorld::EditResult ApplyHere(const VoxelBrush& brush, VoxelSceneWorld& world,
-                                              const std::function<bool(const glm::ivec3&)>& only = {});
+                                              const std::function<bool(const glm::ivec3&)>& only = {}, uint32_t requester = 0);
         void Send(uint32_t to, const NoxNet::NetWriter& writer);
 
         Role m_Role;
@@ -204,10 +234,13 @@ namespace Nox::Voxel
         ankerl::unordered_dense::map<uint32_t, ServerClient> m_Clients;
         std::vector<uint32_t> m_WaitingJoins;               // joined before the world was ready
         ankerl::unordered_dense::set<uint64_t> m_Touched;   // chunks this game's edits changed or loaded (what a joining client gets)
-        ankerl::unordered_dense::map<uint64_t, uint64_t> m_Hashes; // chunk -> its (public view's) hash (dropped when it changes)
+        ankerl::unordered_dense::map<uint64_t, uint64_t> m_Hashes; // chunk -> its public view's hash (dropped when it changes)
+        ankerl::unordered_dense::map<uint64_t, std::vector<std::pair<uint32_t, uint64_t>>> m_ClientHashes; // chunk -> (client, its view's hash)
         ankerl::unordered_dense::map<uint64_t, std::vector<SecretVoxel>> m_Secrets; // chunk -> its secret voxels not revealed yet
         ankerl::unordered_dense::set<uint64_t> m_SecretsKnown;     // chunks whose secret voxels were worked out
-        std::vector<std::pair<uint64_t, uint32_t>> m_RevealQueue;  // (chunk key, index) to reveal at the next FlushReveals
+        std::vector<QueuedReveal> m_RevealQueue;                    // to reveal at the next FlushReveals
+        EditFilter m_EditFilter;
+        EditApplied m_EditApplied;
         double m_NextRevealScan = 0.0;
         // Client
         bool m_Synchronized = false;

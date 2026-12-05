@@ -564,6 +564,7 @@ window.NOX_FILE_DATABASE = [
     { path: "Facerun/Assets/Scripts/Projectile.cs", category: "Sample Project", type: "C# Script", desc: "Applies launch velocity to a spawned projectile and self-destructs after Lifetime." },
     { path: "Facerun/Assets/Scripts/VoxelTerrain.cs", category: "Sample Project", type: "C# Script", desc: "Procedural voxel terrain: builds 16x16x16 chunks in parallel via Jobs.Run<MeshBuilder>." },
     { path: "Facerun/Assets/Scripts/FlyCamera.cs", category: "Sample Project", type: "C# Script", desc: "Free-flying WASD/QE + RMB mouse-look camera for large world navigation." },
+    { path: "Facerun/Assets/Scripts/Source/VoxelRulesTest.cs", category: "Sample Project", type: "C# Script", desc: "Server-side game rules for players' voxel brushes in multiplayer: protected spawn, no iron ore building, builds cost stone; per-player inventories (VoxelWorld.EditFilter / EditApplied)." },
     { path: "Facerun/Assets/Scripts/Source/VoxelDigTest.cs", category: "Sample Project", type: "C# Script", desc: "Digs (left mouse), builds (B), paints (P) and blasts (X) the voxel world where the camera aims (VX5 test script)." },
     { path: "NoxScriptCore/Source/VoxelWorld.cs", category: "NoxScriptCore C#", type: "C# Source", desc: "Nox.VoxelWorld: Apply(brush), LastRemoved, Raycast (exact voxel walk), GetMaterial, VoxelSize; VoxelBrush, VoxelHit." },
     { path: "Facerun/Assets/Scripts/LevelStreamingTest.cs", category: "Sample Project", type: "C# Script", desc: "Manual (F6) additive level streaming test script (LoadLevel/UnloadLevel)." },
