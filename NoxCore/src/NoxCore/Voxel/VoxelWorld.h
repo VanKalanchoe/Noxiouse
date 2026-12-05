@@ -52,6 +52,8 @@ namespace Nox::Voxel
         // A chunk from elsewhere (a save, the network) replaces whatever is loaded there; refused outside the vertical limits.
         bool Insert(const glm::ivec3& chunk, std::unique_ptr<VoxelChunk> data);
         bool Unload(const glm::ivec3& chunk);
+        // The chunk out of the world, handed over (null: not loaded) -- freed where the caller likes (VoxelSceneWorld: on a worker).
+        std::unique_ptr<VoxelChunk> Take(const glm::ivec3& chunk);
 
         // World voxel coordinates. Get: Air where no chunk is loaded. Set: loads the chunk first; ignored outside the vertical limits.
         MaterialId GetVoxel(const glm::ivec3& voxel) const;

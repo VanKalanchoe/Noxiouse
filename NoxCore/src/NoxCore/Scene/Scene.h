@@ -687,6 +687,7 @@ namespace Nox
         // VX7: the ray traced only chunk meshes were all on the GPU once since they were wanted (from then on the voxels count as in the
         // ray tracing scene: the sun's Ray Traced shadows see them -- not switched back while streaming parts wait).
         bool m_VoxelRayTracedReady = false;
+        std::chrono::steady_clock::time_point m_VoxelStreamSlowLog{}; // (a slow streaming step logged at most once a second)
         SystemFrameInput m_FrameInput;
         NoxTasks::WorkerLocal<EntityCommandBuffer> m_CommandBuffers;
         NoxTasks::WorkerLocal<std::vector<AssetHandle>> m_MissingAssets;

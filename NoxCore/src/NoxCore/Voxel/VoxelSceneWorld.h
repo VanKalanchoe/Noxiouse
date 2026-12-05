@@ -116,6 +116,11 @@ namespace Nox::Voxel
             EditResult Loaded;   // Brush.LoadedChunks / ChangedChunks: chunks put in
             glm::ivec3 LoadedMin{ 0 }, LoadedMax{ 0 };
             EditResult Unloaded; // Brush.ChangedChunks: chunks taken out
+            // Where this call's time went (the scene's thread; the voxel core has no profiler scopes -- Scene logs a slow step): columns
+            // put in (their chunks inserted and packed into slots), the sky light (a worker's result taken, the next started), columns
+            // taken out, missing columns queued.
+            double InMs = 0.0, SkyMs = 0.0, OutMs = 0.0, QueueMs = 0.0;
+            uint32_t ColumnsIn = 0, ColumnsOut = 0, ChunksIn = 0, ChunksOut = 0;
         };
         StreamResult Stream(const std::vector<glm::dvec3>& sources, uint32_t maxColumns = 8, uint32_t maxJobs = 32);
         // Waits for every column in flight (tests, shutdown).

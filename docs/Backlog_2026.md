@@ -506,7 +506,8 @@ Built items many of which the user has not tested yet (marked "untested"); the p
   26 ray query sites). Not yet run (needs ray tracing hardware). User test the same day: Chunk Meshes far faster; ghost blocks for
   bricks (shared LOD Distance), RT dark while moving -- fixed: own Chunk Mesh LOD Distance, faster coarse meshing, nearest uploads,
   low-priority generation, fast-build BLAS, old parts traced until the new ones are. Re-run: ghost blocks gone; Chunk Meshes run had
-  ray tracing left on (GPU-bound); generation threads moved above the meshing threads. Not yet re-run.
+  ray tracing left on (GPU-bound); generation threads moved above the meshing threads. Re-run with RT off: decent (CPU median 9.5 ms,
+  3 frames > 25 ms in 300); the streaming step's unloads freed on a worker, slow steps logged. Not yet re-run.
 
 - 2026-11-26 (user-tested 2026-11-27): **VX0 MagicaVoxel `.vox` models** (`Voxel_Plan_2026-11.md` §4): the Content Browser imports
   `.vox` with the **Import Voxel Model** window (Voxel Size, Pivot, Merge Faces, Combine Models) into static meshes with exact palette
