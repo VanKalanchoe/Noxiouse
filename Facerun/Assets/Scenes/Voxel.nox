@@ -1,38 +1,49 @@
 Scene: Untitled
 Entities:
-  - Entity: 2401178736825555562
+  - Entity: 2945591178358945670
     TagComponent:
       Tag: Empty Entity
     TransformComponent:
-      Translation: [10.01405143737793, 62.3134765625, 63.17494583129883]
-      Rotation: [-0.6719518, 0, 0]
-      Scale: [1, 0.9999998, 0.9999998]
-    SpotLightComponent:
-      Color: [1, 1, 1]
-      Intensity: 10
-      Range: 1500
-      InnerAngle: 20
-      OuterAngle: 35
-      Radius: 5
-      ShadowSamples: 1
+      Translation: [0, 1500, 1000]
+      Rotation: [0, 0, 0]
+      Scale: [1, 1, 1]
+    CameraComponent:
+      Camera:
+        ProjectionType: 0
+        PerspectiveFOV: 0.7853982
+        PerspectiveNear: 10
+        PerspectiveFar: 100000
+        OrthographicSize: 10
+        OrthographicNear: -1
+        OrthographicFar: 1
+      Primary: true
+      FixedAspectRatio: false
+      AutoExposure: false
+      ManualEV100: 2
+      ExposureCompensation: 0
+      AutoExposureMinEV: -16
+      AutoExposureMaxEV: 16
+    ScriptComponent:
+      Classes:
+        - Facerun.FlyCamera
+        - Facerun.VoxelDigTest
+      EntityReferences:
+        []
+      FieldOverrides:
+        []
   - Entity: 9369778421425583251
     TagComponent:
       Tag: Env
     TransformComponent:
       Translation: [0, 0, 0]
-      Rotation: [-1.6057029, 0, 0]
+      Rotation: [0, 0, 0]
       Scale: [1, 1, 1]
-    DirectionalLightComponent:
-      Color: [1, 1, 1]
-      Intensity: 1
-      AngularDiameter: 0.5357
-      ShadowSamples: 1
     EnvironmentLightComponent:
+      Enabled: true
+      RadianceScale: [1, 1, 1]
       Source: ProceduralSky
       TexturePath: ""
-      RadianceScale: [1, 1, 1]
       Rotation: 0
-      Enabled: true
       RayleighScale: 1
       MieScale: 1
       OzoneScale: 1
@@ -64,8 +75,8 @@ Entities:
       FogHeight: 0
       FogStartDistance: 0
       FogMaxOpacity: 1
-      FogColor: [1, 1, 1]
       FogFromEnvironment: true
+      FogColor: [1, 1, 1]
       FogSunScattering: 0.05
       FogSunExponent: 8
   - Entity: 1561679628121283748
@@ -77,10 +88,35 @@ Entities:
       Scale: [1, 1, 1]
     VoxelWorldComponent:
       Enabled: true
-      VoxelSize: 0.1
+      VoxelSize: 1
       Seed: 1337
       GenerateTerrain: true
       RegionRadius: 4
       StampModel: 2224673011389991670
       StampPosition: [0, 0, 0]
       StampOnTerrain: true
+      CornerOcclusion: 0.5
+      FallingPieces: true
+      MaxPieceVoxels: 20000
+      PieceLifetime: 30
+      Endless: false
+      ViewDistance: 128
+      CollisionDistance: 16
+      NetEditReach: 0
+      NetMaxEditSize: 3
+      NetEditsPerSecond: 15
+      HideUndergroundContent: false
+      NetRevealDistance: 32
+    VoxelWorldEdits: TlZFMQEAAAA8AAAAAAAAAHJ07TZ5bz1eKLUv/SA8xQEA9ALijtrqXzAPyzkFAADNzMw9AAAAAAEAAuH//wD///8K////AAQAAAEAAAEAAAAAAAIAdrUEoAk=
+    VoxelBlockTextures:
+      - Material: Grass
+        Top: 6478009099090139522
+        Side: 4852153931576093830
+        Bottom: 0
+    ScriptComponent:
+      Classes:
+        - Facerun.VoxelRulesTest
+      EntityReferences:
+        []
+      FieldOverrides:
+        []
