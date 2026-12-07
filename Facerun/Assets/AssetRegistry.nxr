@@ -42420,6 +42420,14 @@ AssetRegistry:
       SkeletalCombine: 0
       SourceMeshIndex: -1
       ImportScale: 1
+  - Handle: 4852153931576093830
+    FilePath: Textures/grass_side.ntex
+    SourceFilePath: Textures/grass_side.png
+    Type: AssetType::Texture2D
+    TextureSpec:
+      Format: SRGBA8
+      GenerateMips: true
+      Flip: false
   - Handle: 4853232043495217949
     FilePath: StreamingTest/Materials/Tile_41_11_Tile_41_11.nmat
     SourceFilePath: StreamingTest/Materials/Tile_41_11_Tile_41_11.nmat
@@ -57035,6 +57043,14 @@ AssetRegistry:
       SkeletalCombine: 0
       SourceMeshIndex: -1
       ImportScale: 1
+  - Handle: 6478009099090139522
+    FilePath: Textures/grass_top.ntex
+    SourceFilePath: Textures/grass_top.png
+    Type: AssetType::Texture2D
+    TextureSpec:
+      Format: SRGBA8
+      GenerateMips: true
+      Flip: false
   - Handle: 6479062986352000340
     FilePath: StreamingTest/Textures/Tile_51_51.ntex
     Type: AssetType::Texture2D
@@ -92680,6 +92696,14 @@ AssetRegistry:
     FilePath: StreamingDense/Materials/Tile_3_16_Tile_3_16.nmat
     SourceFilePath: StreamingDense/Materials/Tile_3_16_Tile_3_16.nmat
     Type: AssetType::Material
+  - Handle: 10531405012693956739
+    FilePath: Models/Duck/Textures/Duck_PaletteEmissive.ntex
+    SourceFilePath: Models/Duck/Textures/Duck_PaletteEmissive.ntex
+    Type: AssetType::Texture2D
+    TextureSpec:
+      Format: SRGBA8
+      GenerateMips: true
+      Flip: false
   - Handle: 10532500653094430761
     FilePath: StreamingTest/Meshes/Tile_14_70.nsmesh
     Type: AssetType::StaticMesh
@@ -119716,6 +119740,14 @@ AssetRegistry:
       Format: SRGBA8
       GenerateMips: true
       Flip: false
+  - Handle: 13698619942989118904
+    FilePath: Models/Duck/Textures/Duck_PaletteSurface.ntex
+    SourceFilePath: Models/Duck/Textures/Duck_PaletteSurface.ntex
+    Type: AssetType::Texture2D
+    TextureSpec:
+      Format: RGBA8
+      GenerateMips: true
+      Flip: false
   - Handle: 13699084955832729283
     FilePath: StreamingTest/Textures/Tile_1_46.ntex
     Type: AssetType::Texture2D
@@ -127416,6 +127448,22 @@ AssetRegistry:
       Format: SRGBA8
       GenerateMips: true
       Flip: false
+  - Handle: 14581264527102028412
+    FilePath: Models/Duck/Meshes/Duck.nsmesh
+    SourceFilePath: Models/Duck/Duck.vox
+    Type: AssetType::StaticMesh
+    MeshSettings:
+      ImportStaticMeshes: true
+      ImportSkeletalMeshes: false
+      ImportAnimations: false
+      ImportSkinWeights: true
+      StaticCombine: 2
+      SkeletalCombine: 0
+      SourceMeshIndex: -1
+      ImportScale: 2
+      VoxelOrigin: 0
+      VoxelMergeFaces: true
+      VoxelEmissionScale: 1
   - Handle: 14583131086857973200
     FilePath: StreamingTest/Textures/Tile_30_50.ntex
     Type: AssetType::Texture2D
@@ -140703,6 +140751,10 @@ AssetRegistry:
       Format: SRGBA8
       GenerateMips: true
       Flip: false
+  - Handle: 16060646829696006119
+    FilePath: Models/Duck/Materials/Duck_Palette.nmat
+    SourceFilePath: Models/Duck/Materials/Duck_Palette.nmat
+    Type: AssetType::Material
   - Handle: 16067499544130521448
     FilePath: StreamingTest/Textures/Tile_78_43.ntex
     Type: AssetType::Texture2D
@@ -143032,6 +143084,14 @@ AssetRegistry:
     FilePath: VFX/TornadoVDB/tornado_0091.vdb
     SourceFilePath: VFX/TornadoVDB/tornado_0091.vdb
     Type: AssetType::Volume
+  - Handle: 16345910822269929749
+    FilePath: Models/Duck/Textures/Duck_PaletteColor.ntex
+    SourceFilePath: Models/Duck/Textures/Duck_PaletteColor.ntex
+    Type: AssetType::Texture2D
+    TextureSpec:
+      Format: SRGBA8
+      GenerateMips: true
+      Flip: false
   - Handle: 16346376525927235105
     FilePath: StreamingTest/Materials/Tile_14_46_Tile_14_46.nmat
     SourceFilePath: StreamingTest/Materials/Tile_14_46_Tile_14_46.nmat
