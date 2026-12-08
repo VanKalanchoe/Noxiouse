@@ -25,15 +25,27 @@ target_precompile_headers(${PROJECT_NAME} PRIVATE "${CMAKE_SOURCE_DIR}/NoxCore/s
 
 target_include_directories(${PROJECT_NAME} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src" "${CMAKE_CURRENT_SOURCE_DIR}")
 
+find_program(NOX_DOTNET_EXECUTABLE dotnet
+    HINTS
+        /usr/local/share/dotnet
+        /opt/homebrew/bin
+        "$ENV{HOME}/.dotnet"
+)
+if(NOT NOX_DOTNET_EXECUTABLE)
+    set(NOX_DOTNET_EXECUTABLE dotnet)
+endif()
+
 set(NOX_SCRIPT_CORE_OUTPUT "${CMAKE_BINARY_DIR}/managed/Nox.ScriptCore")
 set(NOX_FACERUN_SCRIPT_OUTPUT "${CMAKE_BINARY_DIR}/managed/Facerun")
 add_custom_target(NoxManagedScripts ALL
     COMMAND ${CMAKE_COMMAND} -E make_directory
         "$<TARGET_FILE_DIR:${PROJECT_NAME}>"
-    COMMAND dotnet build "${CMAKE_SOURCE_DIR}/NoxScriptCore/Nox.ScriptCore.csproj"
+    COMMAND ${CMAKE_COMMAND} -E env --unset=TARGETNAME --unset=TARGET_NAME --unset=PRODUCT_NAME
+        "${NOX_DOTNET_EXECUTABLE}" build "${CMAKE_SOURCE_DIR}/NoxScriptCore/Nox.ScriptCore.csproj"
         --configuration $<CONFIG>
         --output "${NOX_SCRIPT_CORE_OUTPUT}"
-    COMMAND dotnet build "${CMAKE_SOURCE_DIR}/Facerun/Assets/Scripts/Facerun.csproj"
+    COMMAND ${CMAKE_COMMAND} -E env --unset=TARGETNAME --unset=TARGET_NAME --unset=PRODUCT_NAME
+        "${NOX_DOTNET_EXECUTABLE}" build "${CMAKE_SOURCE_DIR}/Facerun/Assets/Scripts/Facerun.csproj"
         --configuration $<CONFIG>
         --output "${NOX_FACERUN_SCRIPT_OUTPUT}"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
@@ -52,6 +64,37 @@ add_custom_target(NoxManagedScripts ALL
     VERBATIM
 )
 add_dependencies(${PROJECT_NAME} NoxManagedScripts)
+
+add_custom_command(TARGET ${PROJECT_NAME} POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E make_directory
+        "$<TARGET_FILE_DIR:${PROJECT_NAME}>/assets/Templates"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        "${CMAKE_CURRENT_SOURCE_DIR}/assets/Templates/CSharpBehaviour.cs.template"
+        "${CMAKE_CURRENT_SOURCE_DIR}/assets/Templates/Basic.png"
+        "${CMAKE_CURRENT_SOURCE_DIR}/assets/Templates/Blank.png"
+        "$<TARGET_FILE_DIR:${PROJECT_NAME}>/assets/Templates"
+)
+if(EXISTS "${CMAKE_SOURCE_DIR}/NoxCore/vendors/steamaudio/THIRDPARTY.md")
+    add_custom_command(TARGET ${PROJECT_NAME} POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "${CMAKE_SOURCE_DIR}/NoxCore/vendors/steamaudio/THIRDPARTY.md"
+            "$<TARGET_FILE_DIR:${PROJECT_NAME}>/STEAMAUDIO_THIRDPARTY.md"
+    )
+endif()
+if(EXISTS "${CMAKE_SOURCE_DIR}/THIRD_PARTY_NOTICES.md")
+    add_custom_command(TARGET ${PROJECT_NAME} POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "${CMAKE_SOURCE_DIR}/THIRD_PARTY_NOTICES.md"
+            "$<TARGET_FILE_DIR:${PROJECT_NAME}>/THIRD_PARTY_NOTICES.md"
+    )
+endif()
+if(NOXUI_HAS_FFMPEG AND EXISTS "${CMAKE_SOURCE_DIR}/NoxCore/vendors/NoxUI/LICENSES/LGPL-2.1.txt")
+    add_custom_command(TARGET ${PROJECT_NAME} POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "${CMAKE_SOURCE_DIR}/NoxCore/vendors/NoxUI/LICENSES/LGPL-2.1.txt"
+            "$<TARGET_FILE_DIR:${PROJECT_NAME}>/LGPL-2.1.txt"
+    )
+endif()
 
 if(WIN32)
     if(MSVC OR ${CMAKE_GENERATOR} MATCHES "Visual Studio.*")
@@ -77,13 +120,6 @@ if(WIN32)
         COMMAND ${CMAKE_COMMAND} -E copy_if_different
             ${NOX_SLANG_DLLS}
             $<TARGET_FILE_DIR:${PROJECT_NAME}>
-        COMMAND ${CMAKE_COMMAND} -E make_directory
-            "$<TARGET_FILE_DIR:${PROJECT_NAME}>/assets/Templates"
-        COMMAND ${CMAKE_COMMAND} -E copy_if_different
-            "${CMAKE_CURRENT_SOURCE_DIR}/assets/Templates/CSharpBehaviour.cs.template"
-            "${CMAKE_CURRENT_SOURCE_DIR}/assets/Templates/Basic.png"
-            "${CMAKE_CURRENT_SOURCE_DIR}/assets/Templates/Blank.png"
-            "$<TARGET_FILE_DIR:${PROJECT_NAME}>/assets/Templates"
     )
     file(GLOB NOX_SLANG_STD_MODULES LIST_DIRECTORIES true "${CMAKE_SOURCE_DIR}/NoxCore/vendors/slang/bin/slang-standard-module-*")
     foreach(SLANG_MOD_DIR ${NOX_SLANG_STD_MODULES})
@@ -129,27 +165,6 @@ if(WIN32)
             "${CMAKE_SOURCE_DIR}/NoxCore/vendors/steamaudio/lib/windows-x64/phonon.dll"
             "$<TARGET_FILE_DIR:${PROJECT_NAME}>"
     )
-    if(EXISTS "${CMAKE_SOURCE_DIR}/NoxCore/vendors/steamaudio/THIRDPARTY.md")
-        add_custom_command(TARGET ${PROJECT_NAME} POST_BUILD
-            COMMAND ${CMAKE_COMMAND} -E copy_if_different
-                "${CMAKE_SOURCE_DIR}/NoxCore/vendors/steamaudio/THIRDPARTY.md"
-                "$<TARGET_FILE_DIR:${PROJECT_NAME}>/STEAMAUDIO_THIRDPARTY.md"
-        )
-    endif()
-    if(EXISTS "${CMAKE_SOURCE_DIR}/THIRD_PARTY_NOTICES.md")
-        add_custom_command(TARGET ${PROJECT_NAME} POST_BUILD
-            COMMAND ${CMAKE_COMMAND} -E copy_if_different
-                "${CMAKE_SOURCE_DIR}/THIRD_PARTY_NOTICES.md"
-                "$<TARGET_FILE_DIR:${PROJECT_NAME}>/THIRD_PARTY_NOTICES.md"
-        )
-    endif()
-    if(NOXUI_HAS_FFMPEG AND EXISTS "${CMAKE_SOURCE_DIR}/NoxCore/vendors/NoxUI/LICENSES/LGPL-2.1.txt")
-        add_custom_command(TARGET ${PROJECT_NAME} POST_BUILD
-            COMMAND ${CMAKE_COMMAND} -E copy_if_different
-                "${CMAKE_SOURCE_DIR}/NoxCore/vendors/NoxUI/LICENSES/LGPL-2.1.txt"
-                "$<TARGET_FILE_DIR:${PROJECT_NAME}>/LGPL-2.1.txt"
-        )
-    endif()
     if(COMMAND noxui_copy_thorvg_dll)
         noxui_copy_thorvg_dll(${PROJECT_NAME})
     endif()
@@ -177,5 +192,63 @@ if(WIN32)
                     "$<TARGET_FILE_DIR:${PROJECT_NAME}>/AgilitySDK"
             )
         endif()
+    endif()
+elseif(APPLE)
+    set_target_properties(${PROJECT_NAME} PROPERTIES
+        BUILD_RPATH "@loader_path;${CMAKE_SOURCE_DIR}/NoxCore/vendors/slang/lib;${CMAKE_SOURCE_DIR}/NoxCore/vendors/steamaudio/lib/osx;/usr/local/lib"
+        INSTALL_RPATH "@loader_path"
+        XCODE_GENERATE_SCHEME ON
+        XCODE_SCHEME_WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}/NoxEditor"
+    )
+
+    if(DEFINED NETHOST)
+        get_filename_component(NOX_NETHOST_DIR "${NETHOST}" DIRECTORY)
+        if(EXISTS "${NOX_NETHOST_DIR}/libnethost.dylib")
+            add_custom_command(TARGET ${PROJECT_NAME} POST_BUILD
+                COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                    "${NOX_NETHOST_DIR}/libnethost.dylib"
+                    "$<TARGET_FILE_DIR:${PROJECT_NAME}>"
+            )
+        endif()
+    endif()
+
+    file(GLOB NOX_SLANG_DYLIBS
+        "${CMAKE_SOURCE_DIR}/NoxCore/vendors/slang/lib/libslang*.dylib"
+        "${CMAKE_SOURCE_DIR}/NoxCore/vendors/slang/lib/libdxcompiler.dylib"
+    )
+    list(FILTER NOX_SLANG_DYLIBS EXCLUDE REGEX "libslang-llvm\\.dylib$")
+    if(NOX_SLANG_DYLIBS)
+        add_custom_command(TARGET ${PROJECT_NAME} POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                ${NOX_SLANG_DYLIBS}
+                "$<TARGET_FILE_DIR:${PROJECT_NAME}>"
+        )
+    endif()
+    if(EXISTS "/usr/local/lib/libmetalirconverter.dylib")
+        add_custom_command(TARGET ${PROJECT_NAME} POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                "/usr/local/lib/libmetalirconverter.dylib"
+                "$<TARGET_FILE_DIR:${PROJECT_NAME}>"
+        )
+    endif()
+    file(GLOB NOX_SLANG_STD_MODULES LIST_DIRECTORIES true
+        "${CMAKE_SOURCE_DIR}/NoxCore/vendors/slang/lib/slang-standard-module-*"
+        "${CMAKE_SOURCE_DIR}/NoxCore/vendors/slang/bin/slang-standard-module-*"
+    )
+    foreach(SLANG_MOD_DIR ${NOX_SLANG_STD_MODULES})
+        get_filename_component(SLANG_MOD_NAME "${SLANG_MOD_DIR}" NAME)
+        add_custom_command(TARGET ${PROJECT_NAME} POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_directory_if_different
+                "${SLANG_MOD_DIR}"
+                "$<TARGET_FILE_DIR:${PROJECT_NAME}>/${SLANG_MOD_NAME}"
+        )
+    endforeach()
+
+    if(EXISTS "${CMAKE_SOURCE_DIR}/NoxCore/vendors/steamaudio/lib/osx/libphonon.dylib")
+        add_custom_command(TARGET ${PROJECT_NAME} POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                "${CMAKE_SOURCE_DIR}/NoxCore/vendors/steamaudio/lib/osx/libphonon.dylib"
+                "$<TARGET_FILE_DIR:${PROJECT_NAME}>"
+        )
     endif()
 endif()

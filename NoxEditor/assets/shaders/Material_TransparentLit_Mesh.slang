@@ -279,11 +279,11 @@ float3 tracedRefraction(UniformBufferObject ubo, InstanceData instance, uint sel
     return environment.SampleLevel(samplerPrefiltered, travel, 0.0).rgb * ubo.scaleIBLAmbient * absorbed;
 }
 
-float3 getNormal(UniformBufferObject ubo, InstanceData instance, VSOutput vertIn, SamplerState samplerState)
+float3 getNormal(UniformBufferObject ubo, InstanceData instance, VSOutput vertIn, SamplerState samplerState, bool allowVirtualTextures = true)
 {
     // The G-buffer's decoding and tangent frame (normal_from_map): the per-pixel derivative frame and a blue channel taken as stored
     // flattened two-channel maps (the Bistro's headlight and spotlight lenses) into clear glass.
-    return normal_from_map(SampleMaterialTextureBias(ubo, instance.normalTextureIndex, samplerState, instance_texture_uv(instance, instance.normalTextureSet, vertIn.uv0, vertIn.uv1), ubo.textureLodBias).xyz,
+    return normal_from_map(SampleMaterialTextureBias(ubo, instance.normalTextureIndex, samplerState, instance_texture_uv(instance, instance.normalTextureSet, vertIn.uv0, vertIn.uv1), ubo.textureLodBias, allowVirtualTextures).xyz,
                            vertIn.normal, vertIn.tangent, instance.normalScale);
 }
 
@@ -318,16 +318,33 @@ struct FSOutputOIT
 // `transmittance`: what the surface lets through of what is behind it, per color channel (OITShared.slang: the OIT targets, AVBOIT's
 // extinction) -- its uncovered share plus, for glass, the transmission tinted by its base color, its volume's absorption and less its
 // Fresnel reflection, as the refraction path tints what it shows.
-FSOutput shadeTransparent(VSOutput vertIn, bool isFrontFace, PushConstantMeshlets pushConstant, out float3 transmittance, bool transmittanceOnly = false);
+FSOutput shadeTransparent(VSOutput vertIn, bool isFrontFace, PushConstantMeshlets pushConstant, out float3 transmittance, bool transmittanceOnly = false,
+                          bool allowRayQuery = true, bool allowVirtualTextures = true, bool allowSceneGI = true, bool allowLocalShadows = true,
+                          bool allowAreaLights = true, bool allowExtendedShading = true);
 // The same with the surface's material given (shadeTransparent reads the instance's): what a voxel's forward shading passes in (VX3).
 FSOutput shadeSurface(VSOutput vertIn, bool isFrontFace, PushConstantMeshlets pushConstant, InstanceData instance, GpuMaterial gpuMaterial,
-                      out float3 transmittance, bool transmittanceOnly);
+                      out float3 transmittance, bool transmittanceOnly, bool allowRayQuery = true, bool allowVirtualTextures = true,
+                      bool allowSceneGI = true, bool allowLocalShadows = true, bool allowAreaLights = true, bool allowExtendedShading = true);
 
 [shader("fragment")]
 FSOutput fragMain(VSOutput vertIn, bool isFrontFace : SV_IsFrontFace, uniform PushConstantMeshlets pushConstant)
 {
     float3 transmittance;
-    return shadeTransparent(vertIn, isFrontFace, pushConstant, transmittance, false);
+    return shadeTransparent(vertIn, isFrontFace, pushConstant, transmittance, false, true, true);
+}
+
+[shader("fragment")]
+FSOutput fragMainNoRT(VSOutput vertIn, bool isFrontFace : SV_IsFrontFace, uniform PushConstantMeshlets pushConstant)
+{
+    float3 transmittance;
+    return shadeTransparent(vertIn, isFrontFace, pushConstant, transmittance, false, false, false);
+}
+
+[shader("fragment")]
+FSOutput fragMainRasterLean(VSOutput vertIn, bool isFrontFace : SV_IsFrontFace, uniform PushConstantMeshlets pushConstant)
+{
+    float3 transmittance;
+    return shadeTransparent(vertIn, isFrontFace, pushConstant, transmittance, false, false, false, false, false, false, false);
 }
 
 // The other entry points are not in the Custom Lit build (its pipeline uses fragMain only): each one's code generation is time a
@@ -372,14 +389,18 @@ void fragMainAVBOITSplat(VSOutput vertIn, bool isFrontFace : SV_IsFrontFace, uni
 }
 #endif
 
-FSOutput shadeTransparent(VSOutput vertIn, bool isFrontFace, PushConstantMeshlets pushConstant, out float3 transmittance, bool transmittanceOnly)
+FSOutput shadeTransparent(VSOutput vertIn, bool isFrontFace, PushConstantMeshlets pushConstant, out float3 transmittance, bool transmittanceOnly,
+                          bool allowRayQuery, bool allowVirtualTextures, bool allowSceneGI, bool allowLocalShadows, bool allowAreaLights,
+                          bool allowExtendedShading)
 {
     SceneInstances instances = SceneInstances(loadUbo(pushConstant.matrixReference));
-    return shadeSurface(vertIn, isFrontFace, pushConstant, instances[vertIn.drawID], instances.material(vertIn.drawID), transmittance, transmittanceOnly);
+    return shadeSurface(vertIn, isFrontFace, pushConstant, instances[vertIn.drawID], instances.material(vertIn.drawID), transmittance, transmittanceOnly,
+                        allowRayQuery, allowVirtualTextures, allowSceneGI, allowLocalShadows, allowAreaLights, allowExtendedShading);
 }
 
 FSOutput shadeSurface(VSOutput vertIn, bool isFrontFace, PushConstantMeshlets pushConstant, InstanceData instance, GpuMaterial gpuMaterial,
-                      out float3 transmittance, bool transmittanceOnly)
+                      out float3 transmittance, bool transmittanceOnly, bool allowRayQuery, bool allowVirtualTextures, bool allowSceneGI,
+                      bool allowLocalShadows, bool allowAreaLights, bool allowExtendedShading)
 {
     FSOutput output;
     transmittance = float3(1.0);
@@ -391,7 +412,7 @@ FSOutput shadeSurface(VSOutput vertIn, bool isFrontFace, PushConstantMeshlets pu
     // A Custom Lit surface's UV footprint (CustomLitSurface::uvFootprint), here while every pixel of the quad is still running.
     const float customUVFootprint = max(length(ddx(vertIn.uv0)), length(ddy(vertIn.uv0)));
 #endif
-    const float3 materialNormalRaw = (instance.normalTextureIndex != 0xFFFFFFFF) ? getNormal(ubo, instance, vertIn, sampLinearHandle) : normalize(vertIn.normal);
+    const float3 materialNormalRaw = (instance.normalTextureIndex != 0xFFFFFFFF) ? getNormal(ubo, instance, vertIn, sampLinearHandle, allowVirtualTextures) : normalize(vertIn.normal);
 #ifdef NOX_MATERIAL_GRAPH
     // A material graph's inputs (MaterialGraph.slang) with their screen derivatives, here while every pixel of the quad is still running.
     MaterialGraphInputs graphIn = (MaterialGraphInputs)0;
@@ -492,7 +513,7 @@ FSOutput shadeSurface(VSOutput vertIn, bool isFrontFace, PushConstantMeshlets pu
         float4 maskBaseColor = instance.baseColorFactor;
         if (instance.baseColorTextureIndex != 0xFFFFFFFF)
         {
-            maskBaseColor = SampleMaterialTextureBias(ubo, instance.baseColorTextureIndex, sampLinearHandle, instance_texture_uv(instance, instance.baseColorTextureSet, vertIn.uv0, vertIn.uv1), ubo.textureLodBias) * instance.baseColorFactor;
+            maskBaseColor = SampleMaterialTextureBias(ubo, instance.baseColorTextureIndex, sampLinearHandle, instance_texture_uv(instance, instance.baseColorTextureSet, vertIn.uv0, vertIn.uv1), ubo.textureLodBias, allowVirtualTextures) * instance.baseColorFactor;
         }
         if (maskBaseColor.a * vertIn.color.a < instance.alphaMaskCutoff)
         {
@@ -506,7 +527,7 @@ FSOutput shadeSurface(VSOutput vertIn, bool isFrontFace, PushConstantMeshlets pu
         metallic = instance.metallicFactor;
         if (instance.metallicRoughnessTextureIndex != 0xFFFFFFFF)
         {
-            float4 mrSample = SampleMaterialTextureBias(ubo, instance.metallicRoughnessTextureIndex, sampLinearHandle, instance_texture_uv(instance, instance.physicalDescriptorTextureSet, vertIn.uv0, vertIn.uv1), ubo.textureLodBias);
+            float4 mrSample = SampleMaterialTextureBias(ubo, instance.metallicRoughnessTextureIndex, sampLinearHandle, instance_texture_uv(instance, instance.physicalDescriptorTextureSet, vertIn.uv0, vertIn.uv1), ubo.textureLodBias, allowVirtualTextures);
             perceptualRoughness *= mrSample.g;
             metallic *= mrSample.b;
         }
@@ -515,7 +536,7 @@ FSOutput shadeSurface(VSOutput vertIn, bool isFrontFace, PushConstantMeshlets pu
 
         if (instance.baseColorTextureIndex != 0xFFFFFFFF)
         {
-            baseColor = SampleMaterialTextureBias(ubo, instance.baseColorTextureIndex, sampLinearHandle, instance_texture_uv(instance, instance.baseColorTextureSet, vertIn.uv0, vertIn.uv1), ubo.textureLodBias) * instance.baseColorFactor;
+            baseColor = SampleMaterialTextureBias(ubo, instance.baseColorTextureIndex, sampLinearHandle, instance_texture_uv(instance, instance.baseColorTextureSet, vertIn.uv0, vertIn.uv1), ubo.textureLodBias, allowVirtualTextures) * instance.baseColorFactor;
         }
         else
         {
@@ -537,7 +558,7 @@ FSOutput shadeSurface(VSOutput vertIn, bool isFrontFace, PushConstantMeshlets pu
             // Imported as SRGBA8 (EditorAssetManager::ImportMeshTextures): RGB (specular color) is hardware sRGB-decoded
             // on sample, alpha (glossiness) is always left linear by that format -- decoding either manually here on top
             // would be a double decode.
-            float4 specGlossSample = SampleMaterialTextureBias(ubo, instance.metallicRoughnessTextureIndex, sampLinearHandle, instance_texture_uv(instance, instance.physicalDescriptorTextureSet, vertIn.uv0, vertIn.uv1), ubo.textureLodBias);
+            float4 specGlossSample = SampleMaterialTextureBias(ubo, instance.metallicRoughnessTextureIndex, sampLinearHandle, instance_texture_uv(instance, instance.physicalDescriptorTextureSet, vertIn.uv0, vertIn.uv1), ubo.textureLodBias, allowVirtualTextures);
             glossiness *= specGlossSample.a;
             specular *= specGlossSample.rgb;
         }
@@ -549,7 +570,7 @@ FSOutput shadeSurface(VSOutput vertIn, bool isFrontFace, PushConstantMeshlets pu
         {
             // Imported as SRGBA8 (EditorAssetManager::ImportMeshTextures: importTexture(BaseColorTexturePath, true)),
             // already hardware sRGB-decoded on sample -- decoding it again here was a double decode.
-            diffuseSample = SampleMaterialTextureBias(ubo, instance.baseColorTextureIndex, sampLinearHandle, instance_texture_uv(instance, instance.baseColorTextureSet, vertIn.uv0, vertIn.uv1), ubo.textureLodBias) * instance.diffuseFactor;
+            diffuseSample = SampleMaterialTextureBias(ubo, instance.baseColorTextureIndex, sampLinearHandle, instance_texture_uv(instance, instance.baseColorTextureSet, vertIn.uv0, vertIn.uv1), ubo.textureLodBias, allowVirtualTextures) * instance.diffuseFactor;
         }
 
         float maxSpecular = max(max(specular.r, specular.g), specular.b);
@@ -597,7 +618,7 @@ FSOutput shadeSurface(VSOutput vertIn, bool isFrontFace, PushConstantMeshlets pu
     float transmission = instance.transmissionFactor;
     if (instance.transmissionTextureIndex != 0xFFFFFFFF)
     {
-        transmission *= SampleMaterialTextureBias(ubo, instance.transmissionTextureIndex, sampLinearHandle, instance_texture_uv(instance, instance.transmissionTextureSet, vertIn.uv0, vertIn.uv1), ubo.textureLodBias).r;
+        transmission *= SampleMaterialTextureBias(ubo, instance.transmissionTextureIndex, sampLinearHandle, instance_texture_uv(instance, instance.transmissionTextureSet, vertIn.uv0, vertIn.uv1), ubo.textureLodBias, allowVirtualTextures).r;
     }
 #ifdef NOX_MATERIAL_GRAPH
     if ((graphOutputs & MaterialGraphOutputTransmission) != 0u)
@@ -623,7 +644,7 @@ FSOutput shadeSurface(VSOutput vertIn, bool isFrontFace, PushConstantMeshlets pu
     // The lobes past the core model (MaterialLobes.slang), as the G-buffer evaluates them for opaque surfaces.
     GBufferLobes lobes = gbuffer_default_lobes();
     float3 anisotropicT = float3(0.0);
-    if (gpuMaterial.lobes != 0u && instance.shadingModel == ShadingModelDefaultLit && instance.workflow == PBR_WORKFLOW_METALLIC_ROUGHNESS)
+    if (allowExtendedShading && gpuMaterial.lobes != 0u && instance.shadingModel == ShadingModelDefaultLit && instance.workflow == PBR_WORKFLOW_METALLIC_ROUGHNESS)
     {
         const float lodScale = exp2(ubo.textureLodBias); // as SampleMaterialTextureBias reads the base textures
         MaterialSampleCoords coords;
@@ -634,18 +655,18 @@ FSOutput shadeSurface(VSOutput vertIn, bool isFrontFace, PushConstantMeshlets pu
         coords.footprint = 0.0;
         coords.lodBias = 0.0;
         lobes = evaluate_material_lobes(ubo, gpuMaterial, coords, sampLinearHandle, normalize(vertIn.normal), vertIn.tangent.xyz, vertIn.tangent.w,
-                                        instance.doubleSided != 0 && !isFrontFace, anisotropicT);
+                                        instance.doubleSided != 0 && !isFrontFace, anisotropicT, allowVirtualTextures);
     }
 #ifdef NOX_MATERIAL_GRAPH
     float graphDiffuseTransmission = instance.diffuseTransmission;
-    if (graphOutputs != 0u && instance.shadingModel == ShadingModelDefaultLit && instance.workflow == PBR_WORKFLOW_METALLIC_ROUGHNESS)
+    if (allowExtendedShading && graphOutputs != 0u && instance.shadingModel == ShadingModelDefaultLit && instance.workflow == PBR_WORKFLOW_METALLIC_ROUGHNESS)
     {
         const float3 graphViewDir = normalize(ubo.cameraWorldPos.xyz - vertIn.worldPos);
         material_graph_apply_lobes(graphOutputs, graphOut, gpuMaterial, normalize(vertIn.normal), vertIn.tangent.xyz, vertIn.tangent.w,
                                    instance.doubleSided != 0 && !isFrontFace, graphViewDir, lobes, anisotropicT, graphDiffuseTransmission);
     }
 #endif
-    const bool hasLobes = lobes.flags != 0u;
+    const bool hasLobes = allowExtendedShading && lobes.flags != 0u;
     // KHR_materials_specular: the dielectric F0 tinted (the IOR's already in it) and weighted, F90 the weight.
     if ((lobes.flags & MaterialLobeSpecular) != 0u)
         f0 = lobes.dielectricF0 * lobes.specularWeight;
@@ -678,7 +699,7 @@ FSOutput shadeSurface(VSOutput vertIn, bool isFrontFace, PushConstantMeshlets pu
     }
     float3 reflection = normalize(reflect(-v, n));
     float NdotV = clamp(dot(n, v), 0.001, 1.0);
-    if (lobes.coat > 0.0)
+    if (allowExtendedShading && lobes.coat > 0.0)
         lobes.coatNormal = lobe_facing_normal(lobes.coatNormal, v); // a coat normal map tipped away from the camera
     LobeShading lobeShading = (LobeShading)0;
     if (hasLobes)
@@ -694,7 +715,7 @@ FSOutput shadeSurface(VSOutput vertIn, bool isFrontFace, PushConstantMeshlets pu
         float3 customEmissive = instance.emissiveFactor.rgb * instance.emissiveStrength;
         if (instance.emissiveTextureIndex != 0xFFFFFFFF)
             customEmissive *= SampleMaterialTextureBias(ubo, instance.emissiveTextureIndex, sampLinearHandle,
-                                                        instance_texture_uv(instance, instance.emissiveTextureSet, vertIn.uv0, vertIn.uv1), ubo.textureLodBias).rgb;
+                                                        instance_texture_uv(instance, instance.emissiveTextureSet, vertIn.uv0, vertIn.uv1), ubo.textureLodBias, allowVirtualTextures).rgb;
 #ifdef NOX_MATERIAL_GRAPH
         if ((graphOutputs & MaterialGraphOutputEmissive) != 0u)
             customEmissive = max(graphOut.emissive, float3(0.0));
@@ -756,7 +777,7 @@ FSOutput shadeSurface(VSOutput vertIn, bool isFrontFace, PushConstantMeshlets pu
     // get a shadow ray once all are summed (see file header).
     float3 directLighting = float3(0.0);
     BufferRef<LightData> lights = BufferRef<LightData>(ubo.lightDataReference);
-    const bool traceShadows = ubo.enableRTShadows != 0 && ubo.tlasDeviceAddress != 0;
+    const bool traceShadows = allowRayQuery && ubo.enableRTShadows != 0 && ubo.tlasDeviceAddress != 0;
     float3 shadowedContribution[ShadowedLightCount];
     float3 shadowedDirection[ShadowedLightCount];
     float shadowedDistance[ShadowedLightCount];
@@ -787,7 +808,7 @@ FSOutput shadeSurface(VSOutput vertIn, bool isFrontFace, PushConstantMeshlets pu
         float3 contribution;
 
         // (A Custom Lit surface takes a rect / disc light as a point light at its centre: the punctual path below.)
-        if (is_area_light(lightType) && !customLit)
+        if (allowAreaLights && is_area_light(lightType) && !customLit)
         {
             // Rect: exact diffuse, representative-point specular (PBRLighting.slang); its shadow ray to a point of it that moves
             // with the pixel and the frame (a soft shadow's grain the temporal upscale smooths).
@@ -803,7 +824,7 @@ FSOutput shadeSurface(VSOutput vertIn, bool isFrontFace, PushConstantMeshlets pu
             l = sample.direction;
             lightDistance = sample.distance;
             float rectMapVisibility;
-            if (local_light_shadow_map(ubo, i, light, vertIn.worldPos, n, normalize(light.position.xyz - vertIn.worldPos), shadowNoise, rectMapVisibility))
+            if (allowLocalShadows && local_light_shadow_map(ubo, i, light, vertIn.worldPos, n, normalize(light.position.xyz - vertIn.worldPos), shadowNoise, rectMapVisibility))
             {
                 contribution *= rectMapVisibility; // its shadow map (Settings > Local Light Shadows) instead of the shadow ray
                 shadowMapped = true;
@@ -838,7 +859,7 @@ FSOutput shadeSurface(VSOutput vertIn, bool isFrontFace, PushConstantMeshlets pu
                     attenuation = light_distance_attenuation(light, distance) * light_spot_attenuation(light, l);
                 }
                 float mapVisibility;
-                if (attenuation > 0.0 && dot(n, l) > 0.0 && local_light_shadow_map(ubo, i, light, vertIn.worldPos, n, l, shadowNoise, mapVisibility))
+                if (allowLocalShadows && attenuation > 0.0 && dot(n, l) > 0.0 && local_light_shadow_map(ubo, i, light, vertIn.worldPos, n, l, shadowNoise, mapVisibility))
                 {
                     shadow = mapVisibility; // its shadow map (Settings > Local Light Shadows) instead of the shadow ray
                     shadowMapped = true;
@@ -887,7 +908,7 @@ FSOutput shadeSurface(VSOutput vertIn, bool isFrontFace, PushConstantMeshlets pu
             attenuation *= shadow;
 
             const float NdotL_signed = dot(n, l);
-            const bool isSubsurface = instance.shadingModel == ShadingModelSubsurface;
+            const bool isSubsurface = allowExtendedShading && instance.shadingModel == ShadingModelSubsurface;
             float NdotL = clamp(NdotL_signed, 0.001, 1.0);
             if (NdotL_signed <= 0.0 && !isSubsurface)
             {
@@ -905,7 +926,7 @@ FSOutput shadeSurface(VSOutput vertIn, bool isFrontFace, PushConstantMeshlets pu
             float3 lightRadiance = light.color.rgb * light.color.w * attenuation;
             // A toon surface (ToonShading.slang). Here the light's shadow map is in its attenuation and its shadow ray comes after the
             // sum (below), so on a transparent toon surface a soft shadow-map edge dims the light instead of being banded with it.
-            if (instance.shadingModel == ShadingModelToon)
+            if (allowExtendedShading && instance.shadingModel == ShadingModelToon)
                 contribution = toon_direct_light(ubo, toon_settings(gpuMaterial), diffuseColor, baseColor.rgb, metallic, n, v, l, NdotL, 1.0,
                                                  lightRadiance);
             else if (isSubsurface)
@@ -914,7 +935,7 @@ FSOutput shadeSurface(VSOutput vertIn, bool isFrontFace, PushConstantMeshlets pu
                 if (gpuMaterial.subsurfaceColorTextureIndex != 0xFFFFFFFF)
                     sssColor *= SampleMaterialTextureBias(ubo, gpuMaterial.subsurfaceColorTextureIndex, sampLinearHandle,
                                                           material_texture_uv(gpuMaterial, gpuMaterial.subsurfaceColorTextureSet, vertIn.uv0, vertIn.uv1),
-                                                          ubo.textureLodBias).rgb;
+                                                          ubo.textureLodBias, allowVirtualTextures).rgb;
 #ifdef NOX_MATERIAL_GRAPH
                 if ((graphIn.material.graphOutputs2 & MaterialGraphOutput2SubsurfaceColor) != 0u)
                     sssColor = saturate(graphOut.subsurfaceColor);
@@ -1001,7 +1022,7 @@ FSOutput shadeSurface(VSOutput vertIn, bool isFrontFace, PushConstantMeshlets pu
     if (instance.occlusionTextureIndex != 0xFFFFFFFF)
     {
         ao = 1.0 + instance.occlusionStrength *
-                   (SampleMaterialTextureBias(ubo, instance.occlusionTextureIndex, sampLinearHandle, instance_texture_uv(instance, instance.occlusionTextureSet, vertIn.uv0, vertIn.uv1), ubo.textureLodBias).r - 1.0);
+                   (SampleMaterialTextureBias(ubo, instance.occlusionTextureIndex, sampLinearHandle, instance_texture_uv(instance, instance.occlusionTextureSet, vertIn.uv0, vertIn.uv1), ubo.textureLodBias, allowVirtualTextures).r - 1.0);
     }
 #ifdef NOX_MATERIAL_GRAPH
     if ((graphOutputs & MaterialGraphOutputOcclusion) != 0u)
@@ -1023,14 +1044,18 @@ FSOutput shadeSurface(VSOutput vertIn, bool isFrontFace, PushConstantMeshlets pu
         }
     }
 
-    // The raster probe volume (no screen-probe GI or DDGI this frame): the sky's reflection only as far as its probes saw the sky
-    // around the reflected ray, the room's light from there elsewhere -- glass indoors reflected the sky picture before (the luma
-    // ratio below held back only part of it, and a mirror-like pane shows what is left).
+    // The raster probe volume (no screen-probe GI or DDGI this frame): gather the 8 surrounding probes once and reuse for both
+    // reflections (sky visibility + occluded room bounce) and diffuse irradiance below.
+    IrradianceVolumeSample volumeSample;
+    const bool hasVolumeSample = (!allowSceneGI || (ubo.screenGITextureIndex == 0xFFFFFFFF && ubo.enableDDGI == 0)) &&
+                                 irradiance_volume_gather(ubo, vertIn.worldPos, n, volumeSample);
     float volumeSkyVisibility = 1.0;
     float3 volumeOccludedRadiance = float3(0.0);
-    bool volumeReflection = false;
-    if (ubo.screenGITextureIndex == 0xFFFFFFFF && ubo.enableDDGI == 0)
-        volumeReflection = irradiance_volume_reflection(ubo, vertIn.worldPos, n, environmentReflection, volumeSkyVisibility, volumeOccludedRadiance);
+    if (hasVolumeSample)
+    {
+        volumeSkyVisibility = lerp(1.0, irradiance_volume_sky_visibility(volumeSample, environmentReflection), volumeSample.weight);
+        volumeOccludedRadiance = irradiance_volume_radiance(volumeSample, environmentReflection);
+    }
     IBLResult ibl = getIBLContributionOccluded(ubo, iblInputs, n, environmentReflection, ao, vertIn.worldPos, volumeSkyVisibility,
                                                volumeOccludedRadiance); // the reflection probes too
     float3 ambientDiffuse = ibl.diffuse;
@@ -1040,31 +1065,17 @@ FSOutput shadeSurface(VSOutput vertIn, bool isFrontFace, PushConstantMeshlets pu
     // GI, glass the DDGI cascades), and the sky's reflection only as far as the sky reaches, as the deferred lighting does.
     float3 sceneIrradiance;
     float sceneSpecularOcclusion = 1.0;
-    if ((ubo.screenGITextureIndex != 0xFFFFFFFF || ubo.enableDDGI != 0) && sample_scene_gi(ubo, vertIn.worldPos, n, normalize(vertIn.normal), v, sceneIrradiance))
+    if (allowSceneGI && (ubo.screenGITextureIndex != 0xFFFFFFFF || ubo.enableDDGI != 0) && sample_scene_gi(ubo, vertIn.worldPos, n, normalize(vertIn.normal), v, sceneIrradiance))
     {
         ambientDiffuse = sceneIrradiance * diffuseColor;
         sceneSpecularOcclusion = scene_gi_specular_occlusion(ubo, sceneIrradiance, n);
         ambientSpecular *= sceneSpecularOcclusion;
     }
-    else
+    else if (hasVolumeSample)
     {
-        // The raster probe volume (Diffuse GI: Raster Probe Volume), as the deferred lighting takes it: its light over the
-        // environment's, the sky's reflection held back as far as the sky does not reach. A decal had the bare sky's ambient over a
-        // wall lit by the volume: white patches on every wall.
-        float3 volumeIrradiance;
-        float volumeWeight;
-        if (irradiance_volume_lookup(ubo, vertIn.worldPos, n, volumeIrradiance, volumeWeight))
-        {
-            ambientDiffuse = lerp(ambientDiffuse, volumeIrradiance * diffuseColor, volumeWeight);
-            if (volumeReflection)
-                sceneSpecularOcclusion = volumeSkyVisibility; // (applied in the reflection above, with the room's light)
-            else
-            {
-                const float volumeLuma = dot(volumeIrradiance, float3(0.2126, 0.7152, 0.0722));
-                sceneSpecularOcclusion = lerp(1.0, saturate(volumeLuma / skyIrradianceLuma(ubo, n)), volumeWeight);
-                ambientSpecular *= sceneSpecularOcclusion;
-            }
-        }
+        const float3 volumeIrradiance = irradiance_volume_radiance(volumeSample, n);
+        ambientDiffuse = lerp(ambientDiffuse, volumeIrradiance * diffuseColor, volumeSample.weight);
+        sceneSpecularOcclusion = volumeSkyVisibility;
     }
     // Underground in a voxel world (VX3): the ambient light so far as much as the sky reaches the point, as the deferred lighting
     // applies it (voxel_sky_visibility).
@@ -1098,18 +1109,18 @@ FSOutput shadeSurface(VSOutput vertIn, bool isFrontFace, PushConstantMeshlets pu
     // the sky the environment map holds), fading into the occluded environment reflection with roughness. Evaluated in one loop
     // together with traced refraction so D3D12 inlines only one copy of tracedRefraction / shadeRayHit per entry point.
     float tracedReflectionWeight = 0.0;
-    if ((pushConstant.meshletCulling & MESHLET_RT_REFRACTION) != 0 && ubo.tlasDeviceAddress != 0 && transmission > 0.0)
+    if (allowRayQuery && (pushConstant.meshletCulling & MESHLET_RT_REFRACTION) != 0 && ubo.tlasDeviceAddress != 0 && transmission > 0.0)
         tracedReflectionWeight = saturate((RTRefractionMaxRoughness - perceptualRoughness) / (RTRefractionMaxRoughness - RTRefractionFullRoughness));
     float tracedWeight = 0.0;
-    if (refraction)
+    if (allowRayQuery && refraction)
     {
         if ((pushConstant.meshletCulling & MESHLET_RT_REFRACTION) != 0 && ubo.tlasDeviceAddress != 0 && instance.thickness > 0.0)
             tracedWeight = saturate((RTRefractionMaxRoughness - perceptualRoughness) / (RTRefractionMaxRoughness - RTRefractionFullRoughness));
         if (stackedGlass && (pushConstant.meshletCulling & MESHLET_GLASS_ADD) != 0)
             tracedWeight = 1.0;
     }
-    const bool doTracedReflection = tracedReflectionWeight > 0.0 && ubo.brdfLutIndex != 0xFFFFFFFF;
-    const bool doTracedRefraction = refraction && !(stackedGlass && (pushConstant.meshletCulling & MESHLET_GLASS_ADD) != 0) && tracedWeight > 0.0;
+    const bool doTracedReflection = allowRayQuery && tracedReflectionWeight > 0.0 && ubo.brdfLutIndex != 0xFFFFFFFF;
+    const bool doTracedRefraction = allowRayQuery && refraction && !(stackedGlass && (pushConstant.meshletCulling & MESHLET_GLASS_ADD) != 0) && tracedWeight > 0.0;
     float3 tracedBehind = float3(0.0);
     if (doTracedReflection || doTracedRefraction)
     {
@@ -1227,7 +1238,7 @@ FSOutput shadeSurface(VSOutput vertIn, bool isFrontFace, PushConstantMeshlets pu
     float3 emissive = instance.emissiveFactor.rgb * instance.emissiveStrength;
     if (instance.emissiveTextureIndex != 0xFFFFFFFF)
     {
-        emissive *= SampleMaterialTextureBias(ubo, instance.emissiveTextureIndex, sampLinearHandle, instance_texture_uv(instance, instance.emissiveTextureSet, vertIn.uv0, vertIn.uv1), ubo.textureLodBias).rgb;
+        emissive *= SampleMaterialTextureBias(ubo, instance.emissiveTextureIndex, sampLinearHandle, instance_texture_uv(instance, instance.emissiveTextureSet, vertIn.uv0, vertIn.uv1), ubo.textureLodBias, allowVirtualTextures).rgb;
     }
 #ifdef NOX_MATERIAL_GRAPH
     if ((graphOutputs & MaterialGraphOutputEmissive) != 0u)
@@ -1349,8 +1360,7 @@ struct FSOutputProbeCapture
     float4 emission : SV_TARGET1; // rgb: emitted radiance, a: the normal's octahedral y
 };
 
-[shader("fragment")]
-FSOutputProbeCapture captureFragMain(VSOutput vertIn, bool isFrontFace : SV_IsFrontFace, uniform PushConstantMeshlets pushConstant)
+FSOutputProbeCapture evaluateProbeCapture(VSOutput vertIn, bool isFrontFace, PushConstantMeshlets pushConstant, bool allowVirtualTextures)
 {
     UniformBufferObject ubo = loadUbo(pushConstant.matrixReference);
     SceneInstances instances = SceneInstances(ubo);
@@ -1359,7 +1369,7 @@ FSOutputProbeCapture captureFragMain(VSOutput vertIn, bool isFrontFace : SV_IsFr
 
     float4 baseColor = instance.workflow == PBR_WORKFLOW_METALLIC_ROUGHNESS ? instance.baseColorFactor : instance.diffuseFactor;
     if (instance.baseColorTextureIndex != 0xFFFFFFFF)
-        baseColor *= SampleMaterialTextureBias(ubo, instance.baseColorTextureIndex, sampLinearHandle, instance_texture_uv(instance, instance.baseColorTextureSet, vertIn.uv0, vertIn.uv1), ubo.textureLodBias);
+        baseColor *= SampleMaterialTextureBias(ubo, instance.baseColorTextureIndex, sampLinearHandle, instance_texture_uv(instance, instance.baseColorTextureSet, vertIn.uv0, vertIn.uv1), ubo.textureLodBias, allowVirtualTextures);
     baseColor *= vertIn.color;
     if (instance.alphaMode == 1 && baseColor.a < instance.alphaMaskCutoff)
         discard;
@@ -1369,7 +1379,7 @@ FSOutputProbeCapture captureFragMain(VSOutput vertIn, bool isFrontFace : SV_IsFr
     {
         metallic = instance.metallicFactor;
         if (instance.metallicRoughnessTextureIndex != 0xFFFFFFFF)
-            metallic *= SampleMaterialTextureBias(ubo, instance.metallicRoughnessTextureIndex, sampLinearHandle, instance_texture_uv(instance, instance.physicalDescriptorTextureSet, vertIn.uv0, vertIn.uv1), ubo.textureLodBias).b;
+            metallic *= SampleMaterialTextureBias(ubo, instance.metallicRoughnessTextureIndex, sampLinearHandle, instance_texture_uv(instance, instance.physicalDescriptorTextureSet, vertIn.uv0, vertIn.uv1), ubo.textureLodBias, allowVirtualTextures).b;
         metallic = saturate(metallic);
     }
     else
@@ -1377,17 +1387,17 @@ FSOutputProbeCapture captureFragMain(VSOutput vertIn, bool isFrontFace : SV_IsFr
         // Specular-glossiness: the diffuse color is the albedo (what the specular color takes is not diffuse).
         float3 specular = instance.specularFactor.rgb;
         if (instance.metallicRoughnessTextureIndex != 0xFFFFFFFF)
-            specular *= SampleMaterialTextureBias(ubo, instance.metallicRoughnessTextureIndex, sampLinearHandle, instance_texture_uv(instance, instance.physicalDescriptorTextureSet, vertIn.uv0, vertIn.uv1), ubo.textureLodBias).rgb;
+            specular *= SampleMaterialTextureBias(ubo, instance.metallicRoughnessTextureIndex, sampLinearHandle, instance_texture_uv(instance, instance.physicalDescriptorTextureSet, vertIn.uv0, vertIn.uv1), ubo.textureLodBias, allowVirtualTextures).rgb;
         baseColor.rgb *= 1.0 - max(max(specular.r, specular.g), specular.b);
     }
 
-    float3 n = (instance.normalTextureIndex != 0xFFFFFFFF) ? getNormal(ubo, instance, vertIn, sampLinearHandle) : normalize(vertIn.normal);
+    float3 n = (instance.normalTextureIndex != 0xFFFFFFFF) ? getNormal(ubo, instance, vertIn, sampLinearHandle, allowVirtualTextures) : normalize(vertIn.normal);
     if (instance.doubleSided != 0 && !isFrontFace)
         n = -n;
 
     float3 emission = instance.emissiveFactor.rgb * instance.emissiveStrength;
     if (instance.emissiveTextureIndex != 0xFFFFFFFF)
-        emission *= SampleMaterialTextureBias(ubo, instance.emissiveTextureIndex, sampLinearHandle, instance_texture_uv(instance, instance.emissiveTextureSet, vertIn.uv0, vertIn.uv1), ubo.textureLodBias).rgb;
+        emission *= SampleMaterialTextureBias(ubo, instance.emissiveTextureIndex, sampLinearHandle, instance_texture_uv(instance, instance.emissiveTextureSet, vertIn.uv0, vertIn.uv1), ubo.textureLodBias, allowVirtualTextures).rgb;
     float3 albedo = baseColor.rgb * (1.0 - metallic);
     if (instance.shadingModel == ShadingModelUnlit)
     {
@@ -1400,6 +1410,18 @@ FSOutputProbeCapture captureFragMain(VSOutput vertIn, bool isFrontFace : SV_IsFr
     output.albedo = float4(albedo, octahedral.x);
     output.emission = float4(emission, octahedral.y);
     return output;
+}
+
+[shader("fragment")]
+FSOutputProbeCapture captureFragMain(VSOutput vertIn, bool isFrontFace : SV_IsFrontFace, uniform PushConstantMeshlets pushConstant)
+{
+    return evaluateProbeCapture(vertIn, isFrontFace, pushConstant, true);
+}
+
+[shader("fragment")]
+FSOutputProbeCapture captureFragMainNoVT(VSOutput vertIn, bool isFrontFace : SV_IsFrontFace, uniform PushConstantMeshlets pushConstant)
+{
+    return evaluateProbeCapture(vertIn, isFrontFace, pushConstant, false);
 }
 #endif
 

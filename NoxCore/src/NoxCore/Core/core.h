@@ -14,10 +14,12 @@
 //------------------------
 
 #if defined(_WIN32)
-        #define NOX_DEBUGBREAK() __debugbreak()
-    #elif defined(__linux__)
-        #include <signal.h>
-        #define NOX_DEBUGBREAK() raise(SIGTRAP)
+    #define NOX_DEBUGBREAK() __debugbreak()
+#elif defined(__APPLE__)
+    #define NOX_DEBUGBREAK() __builtin_debugtrap()
+#elif defined(__linux__)
+    #include <signal.h>
+    #define NOX_DEBUGBREAK() raise(SIGTRAP)
 #else
     #error "Platform doesn't support debugbreak yet!"
 #endif

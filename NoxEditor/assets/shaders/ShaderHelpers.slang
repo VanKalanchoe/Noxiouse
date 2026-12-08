@@ -411,38 +411,42 @@ float4 sampleVirtualTexture(UniformBufferObject ubo, uint textureIndex, SamplerS
     return color;
 }
 
-float4 SampleMaterialTextureGrad(UniformBufferObject ubo, uint textureIndex, SamplerState samplerState, float2 uv, float2 ddxUV, float2 ddyUV)
+float4 SampleMaterialTextureGrad(UniformBufferObject ubo, uint textureIndex, SamplerState samplerState, float2 uv, float2 ddxUV, float2 ddyUV,
+                                 bool allowVirtualTextures = true)
 {
-    if (isVirtualMaterialTexture(textureIndex))
+    if (allowVirtualTextures && isVirtualMaterialTexture(textureIndex))
         return sampleVirtualTexture(ubo, textureIndex, samplerState, uv, virtualTextureLod(virtualTextureOf(ubo, textureIndex), ddxUV, ddyUV),
                                     ddxUV, ddyUV, true);
     return MaterialTexture(ubo, textureIndex).SampleGrad(samplerState, uv, ddxUV, ddyUV);
 }
-float4 SampleMaterialTexture(UniformBufferObject ubo, uint textureIndex, SamplerState samplerState, float2 uv)
+float4 SampleMaterialTexture(UniformBufferObject ubo, uint textureIndex, SamplerState samplerState, float2 uv, bool allowVirtualTextures = true)
 {
-    if (isVirtualMaterialTexture(textureIndex))
-        return SampleMaterialTextureGrad(ubo, textureIndex, samplerState, uv, ddx(uv), ddy(uv));
+    if (allowVirtualTextures && isVirtualMaterialTexture(textureIndex))
+        return SampleMaterialTextureGrad(ubo, textureIndex, samplerState, uv, ddx(uv), ddy(uv), true);
     return MaterialTexture(ubo, textureIndex).Sample(samplerState, uv);
 }
-float4 SampleMaterialTextureBias(UniformBufferObject ubo, uint textureIndex, SamplerState samplerState, float2 uv, float bias)
+float4 SampleMaterialTextureBias(UniformBufferObject ubo, uint textureIndex, SamplerState samplerState, float2 uv, float bias,
+                                 bool allowVirtualTextures = true)
 {
-    if (isVirtualMaterialTexture(textureIndex))
+    if (allowVirtualTextures && isVirtualMaterialTexture(textureIndex))
     {
         const float scale = exp2(bias);
-        return SampleMaterialTextureGrad(ubo, textureIndex, samplerState, uv, ddx(uv) * scale, ddy(uv) * scale);
+        return SampleMaterialTextureGrad(ubo, textureIndex, samplerState, uv, ddx(uv) * scale, ddy(uv) * scale, true);
     }
     return MaterialTexture(ubo, textureIndex).SampleBias(samplerState, uv, bias);
 }
-float4 SampleMaterialTextureLevel(UniformBufferObject ubo, uint textureIndex, SamplerState samplerState, float2 uv, float lod)
+float4 SampleMaterialTextureLevel(UniformBufferObject ubo, uint textureIndex, SamplerState samplerState, float2 uv, float lod,
+                                  bool allowVirtualTextures = true)
 {
-    if (isVirtualMaterialTexture(textureIndex))
+    if (allowVirtualTextures && isVirtualMaterialTexture(textureIndex))
         return sampleVirtualTexture(ubo, textureIndex, samplerState, uv, lod, float2(0.0), float2(0.0), false);
     return MaterialTexture(ubo, textureIndex).SampleLevel(samplerState, uv, lod);
 }
 // Texels of the full-resolution mip and the mip count (LOD from ray cones and footprints, mip feedback).
-void MaterialTextureSize(UniformBufferObject ubo, uint textureIndex, out uint width, out uint height, out uint mipCount)
+void MaterialTextureSize(UniformBufferObject ubo, uint textureIndex, out uint width, out uint height, out uint mipCount,
+                         bool allowVirtualTextures = true)
 {
-    if (isVirtualMaterialTexture(textureIndex))
+    if (allowVirtualTextures && isVirtualMaterialTexture(textureIndex))
     {
         GpuVirtualTexture vt = virtualTextureOf(ubo, textureIndex);
         width = vt.width;
@@ -452,10 +456,10 @@ void MaterialTextureSize(UniformBufferObject ubo, uint textureIndex, out uint wi
     }
     MaterialTexture(ubo, textureIndex).GetDimensions(0, width, height, mipCount);
 }
-void MaterialTextureSize(UniformBufferObject ubo, uint textureIndex, out uint width, out uint height)
+void MaterialTextureSize(UniformBufferObject ubo, uint textureIndex, out uint width, out uint height, bool allowVirtualTextures = true)
 {
     uint mipCount;
-    MaterialTextureSize(ubo, textureIndex, width, height, mipCount);
+    MaterialTextureSize(ubo, textureIndex, width, height, mipCount, allowVirtualTextures);
 }
 
 // Octahedral unit vectors (Cigolle et al., "A Survey of Efficient Representations for Independent Unit Vectors"): the vector projected

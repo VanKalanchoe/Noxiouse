@@ -68,7 +68,27 @@ namespace Nox
         }
         std::error_code ignored;
         std::filesystem::create_directories(m_Log.parent_path(), ignored);
-        std::string command = "dotnet build \"" + m_Project.string() + "\" --configuration " + kConfiguration +
+        std::string dotnetExe = "dotnet";
+#ifdef __APPLE__
+        // GUI launches (e.g. Xcode) omit /usr/local/share/dotnet and /opt/homebrew/bin from PATH.
+        {
+            std::vector<std::filesystem::path> candidates;
+            if (const char* dotnetRoot = std::getenv("DOTNET_ROOT"); dotnetRoot && dotnetRoot[0] != '\0')
+                candidates.push_back(std::filesystem::path(dotnetRoot) / "dotnet");
+            candidates.emplace_back("/usr/local/share/dotnet/dotnet");
+            candidates.emplace_back("/opt/homebrew/bin/dotnet");
+            candidates.emplace_back("/usr/local/bin/dotnet");
+            for (const auto& candidate : candidates)
+            {
+                if (std::filesystem::exists(candidate, ignored))
+                {
+                    dotnetExe = "\"" + candidate.string() + "\"";
+                    break;
+                }
+            }
+        }
+#endif
+        std::string command = dotnetExe + " build \"" + m_Project.string() + "\" --configuration " + kConfiguration +
                               " -nologo -verbosity:quiet > \"" + m_Log.string() + "\" 2>&1";
 #ifdef _WIN32
         command = "\"" + command + "\"";

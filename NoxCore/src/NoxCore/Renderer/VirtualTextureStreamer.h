@@ -67,6 +67,7 @@ namespace Nox
         // Its tail image was unloaded: its tiles and page table entries go once frames are done with them.
         void Unregister(uint32_t slot);
         bool IsRegistered(uint32_t slot) const { return m_BySlot.contains(slot); }
+        bool HasRegisteredTextures() const { return !m_BySlot.empty(); }
 
         // The newest feedback readback (VirtualTextureFeedback).
         void ApplyFeedback(const shaderio::VirtualTextureFeedback& feedback);

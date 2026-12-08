@@ -334,11 +334,10 @@ PSOutput fragMain(
     tparams.enablePermutationSampling = pushConstant.enablePermutationSampling;
     tparams.uniformRandomNumber = pushConstant.frameIndex;
 
-    RTXDI_RuntimeParameters rParams;
+    RTXDI_RuntimeParameters rParams = (RTXDI_RuntimeParameters)0;
     rParams.neighborOffsetMask = 0;
     rParams.activeCheckerboardField = 0;
     rParams.frameIndex = pushConstant.frameIndex;
-    rParams.pad2 = 0;
 
     RTXDI_RandomSamplerState rng = RTXDI_InitRandomSampler(pixelCoord, pushConstant.frameIndex, 0);
 

@@ -293,13 +293,12 @@ PSOutput fragMain(
 
     RTXDI_DIReservoir centerSample = RTXDI_UnpackDIReservoir(g_InputReservoirBuffer.Load(pointer));
 
-    RTXDI_RuntimeParameters rParams;
+    RTXDI_RuntimeParameters rParams = (RTXDI_RuntimeParameters)0;
     rParams.neighborOffsetMask = pushConstant.neighborOffsetMask;
     rParams.activeCheckerboardField = 0;
     rParams.frameIndex = pushConstant.frameIndex;
-    rParams.pad2 = 0;
 
-    RTXDI_DISpatialResamplingParameters sparams;
+    RTXDI_DISpatialResamplingParameters sparams = (RTXDI_DISpatialResamplingParameters)0;
     sparams.numSamples = pushConstant.numSamples;
     sparams.numDisocclusionBoostSamples = 8; // matches RTXPT's default; inert while targetHistoryLength == 0 below (matches RTXPT's own default too -- M is unsigned so M < 0 never triggers the boost)
     sparams.samplingRadius = pushConstant.samplingRadius;
@@ -309,9 +308,6 @@ PSOutput fragMain(
     sparams.targetHistoryLength = 0;
     sparams.enableMaterialSimilarityTest = 1; // matches RTXPT; currently a no-op here since RAB_GetMaterial always reports materialID 0 (no per-pixel material ID plumbed into the G-buffer yet)
     sparams.discountNaiveSamples = 1;
-    sparams.pad1 = 0;
-    sparams.pad2 = 0;
-    sparams.pad3 = 0;
 
     RTXDI_RandomSamplerState rng = RTXDI_InitRandomSampler(pixelCoord, pushConstant.frameIndex, 3);
     RAB_LightSample selectedLightSample = RAB_EmptyLightSample();
