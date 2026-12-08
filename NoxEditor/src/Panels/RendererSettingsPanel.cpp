@@ -85,7 +85,7 @@ namespace Nox
         };
 
         check("Outlines", &PostProcessSettings::Outlines,
-              "Lines where the depth jumps (silhouettes) or the surface turns (creases), drawn before anti-aliasing so TAA / DLSS smooth "
+              "Lines where the depth jumps (silhouettes) or the surface turns (creases), drawn before anti-aliasing so TAA / upscaling smooth "
               "them. The colour multiplies the image: black is ink, a colour tints the edge.");
         NoxUI::UIPropertyRows outlines = rows.Group();
         outlines.Color3("Color", &post.OutlineColor, changed);
@@ -160,6 +160,12 @@ namespace Nox
             return m_Root;
         NoxUI::UIPropertyRows rows(body, context);
         Hooks hooks = m_Hooks;
+        const bool metalFX = r->isUsingMetalFX();
+        const bool nrdAvailable = r->isNRDAvailable();
+        const std::string upscalerName = r->getUpscalerName();
+        const std::string nativeAAName = r->getUpscalerNativeAAModeName();
+        const std::string denoiserName = r->getUpscalerDenoiserName();
+        const std::string denoiserToggleName = r->getUpscalerDenoiserToggleName();
 
         // ---- View ----
         {
@@ -212,7 +218,8 @@ namespace Nox
         {
             NoxUI::UIPropertyRows aa = rows.Section("Anti-Aliasing and Transparency", false, &m_Expanded);
             const auto pathTracing = [r]() { return r->isPathTracingEnabled(); };
-            const auto dlssActive = [r]() { return r->isDLSSSupported() && r->isDLSSEnabled() && r->getUpscaleMode() != NRI_UPSCALER_MODE_OFF; };
+            const auto upscalerActive = [r]() { return r->isUpscalerActive(); };
+            const auto upscalerNeedsJitter = [r]() { return r->doesUpscalerNeedJitter(); };
 
             Ref<NoxUI::UIElement> refraction = aa.Check("Glass Refraction", [r]() { return r->getRefractionEnabled(); }, [r](bool v) { r->setRefractionEnabled(v); },
                 "Transmissive materials (glass) show the scene behind them bent by their IOR and thickness and blurred by their roughness. "
@@ -246,38 +253,45 @@ namespace Nox
             aa.EnableWhen(oitRows.GetBody(), [=]() { return r->getOITEnabled() && !pathTracing() && !r->getRayTracingEnabled(); });
 
             Ref<NoxUI::UIElement> taa = aa.Check("Temporal Anti-Aliasing", [r]() { return r->getTAAEnabled(); }, [r](bool v) { r->setTAAEnabled(v); },
-                "Smooth edges without DLSS: the camera shifts by a fraction of a pixel each frame and the frames are blended along the "
-                "motion vectors. Used while DLSS is off and not with the path tracer.");
-            aa.EnableWhen(taa, [=]() { return !dlssActive() && !pathTracing(); },
-                          [=]() { return std::string(dlssActive() ? "DLSS anti-aliases" : "path tracer accumulates"); });
+                "Smooth edges without " + upscalerName + ": the camera shifts by a fraction of a pixel each frame and the frames are blended along the "
+                "motion vectors. Used while " + upscalerName + " is off and not with the path tracer.");
+            aa.EnableWhen(taa, [=]() { return !upscalerActive() && !pathTracing(); },
+                          [=]() { return upscalerActive() ? (upscalerName + " anti-aliases") : std::string("path tracer accumulates"); });
             Ref<NoxUI::UIElement> jitter = aa.Check("Camera Subpixel Jitter",
-                [=]() { return dlssActive() || r->isTAAActive() || r->getCameraJitterEnabled(); },
+                [=]() { return upscalerNeedsJitter() || r->isTAAActive() || r->getCameraJitterEnabled(); },
                 [r](bool v) { r->setCameraJitterEnabled(v); });
-            aa.EnableWhen(jitter, [=]() { return !(dlssActive() || r->isTAAActive()); },
-                          [=]() { return std::string(dlssActive() ? "on: DLSS needs it" : "on: TAA needs it"); });
+            aa.EnableWhen(jitter, [=]() { return !(upscalerNeedsJitter() || r->isTAAActive()); },
+                          [=]() { return upscalerNeedsJitter() ? ("on: " + upscalerName + " needs it") : std::string("on: TAA needs it"); });
             aa.Text([r]() { const glm::vec2 j = r->getCurrentJitter(); return Format("Jitter offset: (%.3f, %.3f) px", j.x, j.y); }, kInfo);
         }
 
-        // ---- DLSS ----
+        // ---- Upscaling (DLSS / MetalFX) ----
         {
-            NoxUI::UIPropertyRows dlss = rows.Section("DLSS / Upscaling", false, &m_Expanded);
+            const std::string sectionTitle = r->isDLSSSupported() ? ("Upscaling (" + upscalerName + ")") : std::string("Upscaling");
+            NoxUI::UIPropertyRows upscale = rows.Section(sectionTitle, false, &m_Expanded);
             if (!r->isDLSSSupported())
-                dlss.Note("Not supported (Streamline / NGX unavailable on this GPU or driver).", kWarn);
+            {
+                upscale.Note(r->isMetalBackend()
+                    ? "Not supported (MetalFX 4 unavailable on this GPU or OS)."
+                    : "Not supported (Streamline / NGX unavailable on this GPU or driver).", kWarn);
+            }
             else
             {
-                dlss.Check("DLSS", [r]() { return r->isDLSSEnabled(); }, [r](bool v) { r->setDLSSEnabled(v); });
-                NoxUI::UIPropertyRows on = dlss.Group();
-                on.Choice("Mode", { "Off", "DLAA (no upscale, best quality)", "Quality", "Balanced", "Performance", "Ultra Performance" },
+                upscale.Check(upscalerName, [r]() { return r->isDLSSEnabled(); }, [r](bool v) { r->setDLSSEnabled(v); });
+                NoxUI::UIPropertyRows on = upscale.Group();
+                on.Choice("Mode", { "Off", nativeAAName + " (no upscale, best quality)", "Quality", "Balanced", "Performance", "Ultra Performance" },
                     [r]() { return static_cast<int>(r->getUpscaleMode()); }, [r](int v) { r->setUpscaleMode(static_cast<nri::UpscalerMode>(v)); },
-                    "Also the ray tracing resolution: every ray traced effect runs at the render resolution and DLSS upscales the result. "
-                    "Per axis: DLAA 100 %, Quality 67 %, Balanced 58 %, Performance 50 %, Ultra Performance 33 %.");
+                    "Also the ray tracing resolution: every ray traced effect runs at the render resolution and " + upscalerName + " upscales the result. "
+                    "Per axis: " + nativeAAName + " 100 %, Quality 67 %, Balanced 58 %, Performance 50 %, Ultra Performance 33 %.");
                 on.Check("Stable Overlays", [r]() { return r->getStableEditorDepth(); }, [r](bool v) { r->setStableEditorDepth(v); },
                     "Draws the scene's depth and entity IDs again without the camera jitter, so the grid, gizmo lines, collider wireframes "
-                    "and picking hold still while DLSS is on.");
-                Ref<NoxUI::UIElement> rr = on.Check("Ray Reconstruction", [r]() { return r->isDLSSRayReconstructionEnabled(); },
-                    [r](bool v) { r->setDLSSRayReconstructionEnabled(v); },
-                    "DLSS 3.5 denoising for reflections and indirect light (hybrid), or the whole image (path tracing). Replaces the NRD "
-                    "REBLUR / RELAX denoisers (NRD SIGMA shadows stay).");
+                    "and picking hold still while " + upscalerName + " is on.");
+                const std::string denoiserTooltip = metalFX
+                    ? "MetalFX 4 temporal denoised scaler for reflections and indirect light (hybrid), or the whole image (path tracing)."
+                    : "DLSS 3.5 denoising for reflections and indirect light (hybrid), or the whole image (path tracing). Replaces the NRD "
+                      "REBLUR / RELAX denoisers (NRD SIGMA shadows stay).";
+                Ref<NoxUI::UIElement> rr = on.Check(denoiserToggleName, [r]() { return r->isDLSSRayReconstructionEnabled(); },
+                    [r](bool v) { r->setDLSSRayReconstructionEnabled(v); }, denoiserTooltip);
                 on.EnableWhen(rr, [r]() { return r->isDLSSRayReconstructionSupported(); }, []() { return std::string("not supported here"); });
                 on.Text([r]()
                 {
@@ -285,7 +299,7 @@ namespace Nox
                     const nri::Extent2D output = r->getViewPortSize();
                     return Format("Rendering %ux%u -> %ux%u", render.width, render.height, output.width, output.height);
                 }, kInfo);
-                dlss.ShowWhen(on.GetBody(), [r]() { return r->isDLSSEnabled(); });
+                upscale.ShowWhen(on.GetBody(), [r]() { return r->isDLSSEnabled(); });
             }
         }
 
@@ -302,8 +316,11 @@ namespace Nox
 
             Ref<NoxUI::UIElement> sun = all.Choice("Sun Shadows", { "Ray Traced", "Shadow Maps" }, [r]() { return static_cast<int>(r->getSunShadowMode()); },
                 [r](int v) { r->setSunShadowMode(static_cast<Renderer::SunShadowMode>(v)); },
-                "Ray Traced: the sun's soft shadow from one ray a pixel towards its disc, denoised by NRD SIGMA (while ray tracing and its "
-                "Ray Tracing Shadows are on -- otherwise shadow maps). Shadow Maps: cascaded shadow maps.");
+                nrdAvailable
+                    ? "Ray Traced: the sun's soft shadow from one ray a pixel towards its disc, denoised by NRD SIGMA (while ray tracing and its "
+                      "Ray Tracing Shadows are on -- otherwise shadow maps). Shadow Maps: cascaded shadow maps."
+                    : "Ray Traced: the sun's soft shadow from one ray a pixel towards its disc (while ray tracing and its Ray Tracing Shadows are "
+                      "on -- otherwise shadow maps). Shadow Maps: cascaded shadow maps.");
             // (Not greyed: the choice stays; the note says what runs instead.)
             all.Text([=]() { return r->getSunShadowMode() == Renderer::SunShadowMode::RayTraced && !rtAvailable() ? "Sun: " + fallback() : std::string(); }, kWarn);
             NoxUI::UIPropertyRows csm = all.Group();
@@ -394,10 +411,27 @@ namespace Nox
                 [r]() { return static_cast<int>(r->getDirectLightingMode()); }, [r](int v) { r->setDirectLightingMode(static_cast<uint32_t>(v)); });
             on.Check("Progressive Ground Truth", [r]() { return r->isPathTracingAccumulation(); }, [r](bool v) { r->setPathTracingAccumulation(v); },
                      "Accumulates while nothing moves (not used by ReSTIR PT).");
-            on.Text([r]() { return r->isDLSSRayReconstructionEnabled() ? std::string("Denoiser: DLSS Ray Reconstruction (active)") : std::string(); }, kGood);
-            on.Choice("PT Denoiser", { "Off (raw / progressive)", "NRD REBLUR", "NRD RELAX" },
-                [r]() { return static_cast<int>(r->getNRDPTDenoiser()); }, [r](int v) { r->setNRDPTDenoiser(static_cast<Nox::NRDDiffuseDenoiser>(v)); },
-                "REBLUR or RELAX turn DLSS Ray Reconstruction and progressive accumulation off (the denoiser handles stability).");
+            on.Text([r, denoiserName]()
+            {
+                return r->isUpscalerDenoiserActive() ? ("Denoiser: " + denoiserName + " (active)") : std::string();
+            }, kGood);
+            if (nrdAvailable)
+            {
+                on.Choice("PT Denoiser", { "Off (raw / progressive)", "NRD REBLUR", "NRD RELAX" },
+                    [r]() { return static_cast<int>(r->getNRDPTDenoiser()); }, [r](int v) { r->setNRDPTDenoiser(static_cast<Nox::NRDDiffuseDenoiser>(v)); },
+                    "REBLUR or RELAX turn " + denoiserName + " and progressive accumulation off (the denoiser handles stability).");
+            }
+            else
+            {
+                on.Text([r, upscalerName, denoiserToggleName]()
+                {
+                    if (r->isUpscalerDenoiserActive())
+                        return std::string();
+                    if (r->isDLSSRayReconstructionSupported())
+                        return "Denoiser: Off (enable " + upscalerName + " + " + denoiserToggleName + " under Upscaling)";
+                    return std::string("Denoiser: Off (NRD unavailable on this backend)");
+                });
+            }
         }
 
         // ---- Raster effects (not with the path tracer) ----
@@ -501,17 +535,13 @@ namespace Nox
             rt.Check("Hybrid Ray Tracing", [r]() { return r->getRayTracingEnabled(); }, [r](bool v) { r->setRayTracingEnabled(v); });
             NoxUI::UIPropertyRows on = rt.Group();
             rt.ShowWhen(on.GetBody(), [r]() { return r->getRayTracingEnabled(); });
-            const auto rrActive = [r]()
-            {
-                return r->isDLSSSupported() && r->isDLSSEnabled() && r->getUpscaleMode() != NRI_UPSCALER_MODE_OFF &&
-                       r->isDLSSRayReconstructionSupported() && r->isDLSSRayReconstructionEnabled();
-            };
+            const auto rrActive = [r]() { return r->isUpscalerDenoiserActive(); };
             Ref<NoxUI::UIElement> resolution = on.Choice("Ray Tracing Resolution", { "Full (every pixel)", "Half (a quarter of the rays)" },
                 [=]() { return r->getRayTracingResolutionDivisor() > 1 && !rrActive() ? 1 : 0; },
                 [r](int v) { r->setRayTracingResolutionDivisor(v == 1 ? 2u : 1u); },
                 "Only the ray traced effects: Half traces one pixel of every 2 x 2 block (a different one each frame) for reflections, "
                 "RT sun shadows and RTAO -- about a quarter of their cost, a little softer.");
-            on.EnableWhen(resolution, [=]() { return !rrActive(); }, []() { return std::string("full: Ray Reconstruction"); });
+            on.EnableWhen(resolution, [=]() { return !rrActive(); }, [denoiserToggleName]() { return "full: " + denoiserToggleName; });
             on.Check("Ray Tracing Shadows", [r]() { return r->getRayTracingShadows(); }, [r](bool v) { r->setRayTracingShadows(v); },
                      "Lights set to Ray Traced shadows trace shadow rays. Off: they use shadow maps.");
             Ref<NoxUI::UIElement> perPixel = on.Int("Shadowed Lights per Pixel (0: all)", [r]() { return static_cast<int>(r->getShadowRayLightLimit()); },
@@ -650,25 +680,58 @@ namespace Nox
         {
             NoxUI::UIPropertyRows dn = rows.Section("Denoising", false, &m_Expanded);
             const auto hybrid = [r]() { return !r->isPathTracingEnabled() && r->getRayTracingEnabled(); };
-            Ref<NoxUI::UIElement> sigma = dn.Check("NRD SIGMA (shadows)", [r]() { return r->getNRDShadowsEnabled(); }, [r](bool v) { r->setNRDShadowsEnabled(v); },
-                "Penumbra filtering for the RT shadow mask; works with DLSS-SR and DLSS-RR. Off: raw 1 spp shadows.");
-            dn.ShowWhen(sigma, [=]() { return hybrid() && r->getRayTracingShadows(); });
-            Ref<NoxUI::UIElement> rrNote = dn.Text([r]() { return r->isDLSSRayReconstructionEnabled() ? std::string("Reflections: DLSS Ray Reconstruction (active)") : std::string(); }, kGood);
-            dn.ShowWhen(rrNote, [=]() { return hybrid() && r->getRayTracingReflections(); });
-            Ref<NoxUI::UIElement> refl = dn.Choice("Reflection Denoiser", { "Off (raw 1 spp)", "NRD REBLUR", "NRD RELAX" },
-                [r]() { return static_cast<int>(r->getNRDReflectionDenoiser()); }, [r](int v) { r->setNRDReflectionDenoiser(static_cast<Nox::NRDReflectionDenoiser>(v)); },
-                "REBLUR or RELAX turn DLSS Ray Reconstruction off (no double filtering).");
-            dn.ShowWhen(refl, [=]() { return hybrid() && r->getRayTracingReflections(); });
-            Ref<NoxUI::UIElement> giDenoiser = dn.Choice("GI Denoiser", { "Off (raw 1 spp)", "NRD REBLUR Diffuse", "NRD RELAX Diffuse" },
-                [r]() { return static_cast<int>(r->getNRDGIDenoiser()); }, [r](int v) { r->setNRDGIDenoiser(static_cast<Nox::NRDDiffuseDenoiser>(v)); });
-            dn.ShowWhen(giDenoiser, [=]() { return hybrid() && r->isReSTIRGIRequested(); });
-            Ref<NoxUI::UIElement> diDenoiser = dn.Choice("DI Denoiser", { "Off (raw 1 spp)", "NRD REBLUR Diffuse", "NRD RELAX Diffuse" },
-                [r]() { return static_cast<int>(r->getNRDDIDenoiser()); }, [r](int v) { r->setNRDDIDenoiser(static_cast<Nox::NRDDiffuseDenoiser>(v)); });
-            dn.ShowWhen(diDenoiser, [=]() { return hybrid() && r->getDirectLightingMode() == 1; });
+            const auto anyHybridRT = [=]()
+            {
+                return hybrid() && (r->getRayTracingShadows() || r->getRayTracingReflections() || r->isReSTIRGIRequested() || r->getDirectLightingMode() == 1);
+            };
+            if (nrdAvailable)
+            {
+                Ref<NoxUI::UIElement> sigma = dn.Check("NRD SIGMA (shadows)", [r]() { return r->getNRDShadowsEnabled(); }, [r](bool v) { r->setNRDShadowsEnabled(v); },
+                    "Penumbra filtering for the RT shadow mask; works with " + upscalerName + " and " + denoiserName + ". Off: raw 1 spp shadows.");
+                dn.ShowWhen(sigma, [=]() { return hybrid() && r->getRayTracingShadows(); });
+                Ref<NoxUI::UIElement> rrNote = dn.Text([r, denoiserName]()
+                {
+                    return r->isUpscalerDenoiserActive() ? ("Reflections: " + denoiserName + " (active)") : std::string();
+                }, kGood);
+                dn.ShowWhen(rrNote, [=]() { return hybrid() && r->getRayTracingReflections(); });
+                Ref<NoxUI::UIElement> refl = dn.Choice("Reflection Denoiser", { "Off (raw 1 spp)", "NRD REBLUR", "NRD RELAX" },
+                    [r]() { return static_cast<int>(r->getNRDReflectionDenoiser()); }, [r](int v) { r->setNRDReflectionDenoiser(static_cast<Nox::NRDReflectionDenoiser>(v)); },
+                    "REBLUR or RELAX turn " + denoiserName + " off (no double filtering).");
+                dn.ShowWhen(refl, [=]() { return hybrid() && r->getRayTracingReflections(); });
+                Ref<NoxUI::UIElement> giDenoiser = dn.Choice("GI Denoiser", { "Off (raw 1 spp)", "NRD REBLUR Diffuse", "NRD RELAX Diffuse" },
+                    [r]() { return static_cast<int>(r->getNRDGIDenoiser()); }, [r](int v) { r->setNRDGIDenoiser(static_cast<Nox::NRDDiffuseDenoiser>(v)); });
+                dn.ShowWhen(giDenoiser, [=]() { return hybrid() && r->isReSTIRGIRequested(); });
+                Ref<NoxUI::UIElement> diDenoiser = dn.Choice("DI Denoiser", { "Off (raw 1 spp)", "NRD REBLUR Diffuse", "NRD RELAX Diffuse" },
+                    [r]() { return static_cast<int>(r->getNRDDIDenoiser()); }, [r](int v) { r->setNRDDIDenoiser(static_cast<Nox::NRDDiffuseDenoiser>(v)); });
+                dn.ShowWhen(diDenoiser, [=]() { return hybrid() && r->getDirectLightingMode() == 1; });
+            }
+            else
+            {
+                Ref<NoxUI::UIElement> activeDenoiser = dn.Text([r, denoiserName]()
+                {
+                    return r->isUpscalerDenoiserActive() ? ("Active denoiser: " + denoiserName + " (configured under Upscaling)") : std::string();
+                }, kGood);
+                dn.ShowWhen(activeDenoiser, anyHybridRT);
+                Ref<NoxUI::UIElement> inactiveDenoiser = dn.Text([r, upscalerName, denoiserToggleName]()
+                {
+                    if (r->isUpscalerDenoiserActive())
+                        return std::string();
+                    if (r->isDLSSRayReconstructionSupported())
+                        return "Denoiser: Off (enable " + upscalerName + " + " + denoiserToggleName + " under Upscaling)";
+                    return std::string("No ray-tracing denoiser is available on this backend.");
+                });
+                dn.ShowWhen(inactiveDenoiser, anyHybridRT);
+                Ref<NoxUI::UIElement> noNrdNote = dn.Text([r]()
+                {
+                    return std::string(r->isMetalBackend()
+                        ? "Per-signal NRD denoisers (SIGMA / REBLUR / RELAX) are not available on Metal."
+                        : "Per-signal NRD denoisers (SIGMA / REBLUR / RELAX) are not available on this backend.");
+                });
+                dn.ShowWhen(noNrdNote, anyHybridRT);
+            }
             dn.Text([=]()
             {
-                const bool any = hybrid() && (r->getRayTracingShadows() || r->getRayTracingReflections() || r->isReSTIRGIRequested() || r->getDirectLightingMode() == 1);
-                if (any)
+                if (anyHybridRT())
                     return std::string();
                 return std::string(r->isPathTracingEnabled() ? "The path tracer's denoiser is under Path Tracing."
                                                              : "Turn on Ray Tracing Shadows, Reflections or ReSTIR GI (Hybrid Ray Tracing) for their denoisers.");
