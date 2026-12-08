@@ -197,16 +197,17 @@ float2 voxel_face_uv(uint face, float3 p)
 // The surface colour at a voxel face point: the face's block texture where the material has one (it replaces the base colour), else the
 // base colour. voxelPos: voxel units (relative to originVoxel -- whole voxels, so the texture lines up as in absolute coordinates);
 // pixelVoxels: how many voxels one pixel covers there (the mip level: texels per pixel).
-float3 voxel_surface_color(UniformBufferObject ubo, GpuVoxelMaterial material, uint face, float3 voxelPos, float pixelVoxels)
+float3 voxel_surface_color(UniformBufferObject ubo, GpuVoxelMaterial material, uint face, float3 voxelPos, float pixelVoxels,
+                           bool allowVirtualTextures = true)
 {
     const uint texture = face < 6u ? voxel_face_texture(material, face) : 0xFFFFFFFFu;
     if (texture == 0xFFFFFFFFu)
         return material.baseColor.rgb;
     uint width, height;
-    MaterialTextureSize(ubo, texture, width, height);
+    MaterialTextureSize(ubo, texture, width, height, allowVirtualTextures);
     const float lod = log2(max(pixelVoxels * float(max(width, height)), 1e-6));
     const SamplerState samp = SamplerState.Handle(uint2(SamplerIndex::SAMPLER_LINEAR_REPEAT, 0));
-    return SampleMaterialTextureLevel(ubo, texture, samp, frac(voxel_face_uv(face, voxelPos)), max(lod, 0.0)).rgb;
+    return SampleMaterialTextureLevel(ubo, texture, samp, frac(voxel_face_uv(face, voxelPos)), max(lod, 0.0), allowVirtualTextures).rgb;
 }
 
 // --- Corner ambient occlusion (the block look; the chunk meshes bake the same per vertex: VoxelChunkMesher.cpp CornerLevels) ---

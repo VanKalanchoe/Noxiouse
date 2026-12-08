@@ -72,6 +72,8 @@ namespace Nox
         capture.shaders.push_back({ .stage = NRI_SHADER_STAGE_MESH, .entryPoint = "meshMain", .sourcePath = "assets/shaders/Material_PBR_Mesh.slang" });
         capture.shaders.push_back({ .stage = NRI_SHADER_STAGE_FRAGMENT, .entryPoint = "captureFragMain", .sourcePath = "assets/shaders/Material_TransparentLit_Mesh.slang" });
         m_irradianceCapturePipeline = m_device.createPipeline(capture, m_shaderCompiler.handle());
+        capture.shaders.back().entryPoint = "captureFragMainNoVT";
+        m_irradianceCaptureNoVTPipeline = m_device.createPipeline(capture, m_shaderCompiler.handle());
 
         nri::PipelineDesc desc{};
         desc.type = NRI_PIPELINE_COMPUTE;
@@ -525,12 +527,14 @@ namespace Nox
                             // the meshlet push data as voxel data: garbage on D3D12, a read of address 0 and a lost device on Vulkan.)
                             cursor.boundPipeline = nullptr;
                             cursor.references.matrixReference = bufferReadRef(m_irradianceFaceUniforms[frameIndex][k * 6 + face]);
-                            drawMeshletBucket(cmd, cursor, RenderBucket::Opaque, m_irradianceCapturePipeline, NRI_CULL_MODE_BACK, true, false);
-                            drawMeshletBucket(cmd, cursor, RenderBucket::OpaqueDoubleSided, m_irradianceCapturePipeline, NRI_CULL_MODE_NONE, true, false);
-                            drawMeshletBucket(cmd, cursor, RenderBucket::Mask, m_irradianceCapturePipeline, NRI_CULL_MODE_BACK, true, false);
-                            drawMeshletBucket(cmd, cursor, RenderBucket::MaskDoubleSided, m_irradianceCapturePipeline, NRI_CULL_MODE_NONE, true, false);
-                            drawMeshletBucket(cmd, cursor, RenderBucket::Unlit, m_irradianceCapturePipeline, NRI_CULL_MODE_BACK, true, false);
-                            drawMeshletBucket(cmd, cursor, RenderBucket::UnlitDoubleSided, m_irradianceCapturePipeline, NRI_CULL_MODE_NONE, true, false);
+                            const nri::Pipeline& capturePipe = (!m_virtualTextures.HasRegisteredTextures() && m_irradianceCaptureNoVTPipeline)
+                                                                   ? m_irradianceCaptureNoVTPipeline : m_irradianceCapturePipeline;
+                            drawMeshletBucket(cmd, cursor, RenderBucket::Opaque, capturePipe, NRI_CULL_MODE_BACK, true, false);
+                            drawMeshletBucket(cmd, cursor, RenderBucket::OpaqueDoubleSided, capturePipe, NRI_CULL_MODE_NONE, true, false);
+                            drawMeshletBucket(cmd, cursor, RenderBucket::Mask, capturePipe, NRI_CULL_MODE_BACK, true, false);
+                            drawMeshletBucket(cmd, cursor, RenderBucket::MaskDoubleSided, capturePipe, NRI_CULL_MODE_NONE, true, false);
+                            drawMeshletBucket(cmd, cursor, RenderBucket::Unlit, capturePipe, NRI_CULL_MODE_BACK, true, false);
+                            drawMeshletBucket(cmd, cursor, RenderBucket::UnlitDoubleSided, capturePipe, NRI_CULL_MODE_NONE, true, false);
                         }
                     }
                     cmd.setViewportWithCount({ 0.0f, static_cast<float>(atlasExtent.height), static_cast<float>(atlasExtent.width), -static_cast<float>(atlasExtent.height) }, 0.0f, 1.0f);

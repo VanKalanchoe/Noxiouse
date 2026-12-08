@@ -340,11 +340,10 @@ PSOutput fragMain(
     sparams.pad2 = 0;
     sparams.pad3 = 0;
 
-    RTXDI_RuntimeParameters rParams;
+    RTXDI_RuntimeParameters rParams = (RTXDI_RuntimeParameters)0;
     rParams.neighborOffsetMask = pushConstant.neighborOffsetMask;
     rParams.activeCheckerboardField = 0;
     rParams.frameIndex = pushConstant.frameIndex;
-    rParams.pad2 = 0;
 
     RTXDI_RandomSamplerState rng = RTXDI_InitRandomSampler(pixelCoord, pushConstant.frameIndex, 1);
 

@@ -600,13 +600,18 @@ namespace Nox
 
         s_Instance = this;
 
+#ifdef __APPLE__
+        nri::GraphicsAPI api = NRI_GRAPHICS_API_METAL;
+#else
         nri::GraphicsAPI api = NRI_GRAPHICS_API_VULKAN;
 #ifdef _WIN32
         if (Application::Get().GetSpecification().CommandLineArgs.WantsD3D12())
             api = NRI_GRAPHICS_API_D3D12;
 #endif
-        // The path tracer as a compute shader on D3D12 (its ray tracing pipeline hung the GPU there; docs/Backlog_2026.md).
-        m_pathTracerCompute = api == NRI_GRAPHICS_API_D3D12;
+#endif
+        // The path tracer as a compute shader on D3D12 (its ray tracing pipeline hung the GPU there; docs/Backlog_2026.md)
+        // and on Metal (inline ray queries in compute rather than Vulkan/DXR ray-tracing pipelines).
+        m_pathTracerCompute = (api == NRI_GRAPHICS_API_D3D12 || api == NRI_GRAPHICS_API_METAL);
         // Start-up phases timed for the log (docs/Backlog_2026.md R11): the device (Streamline / NGX, Vulkan), then the pipelines.
         const auto startupBegin = std::chrono::steady_clock::now();
         auto millisecondsSince = [](std::chrono::steady_clock::time_point from)
@@ -620,14 +625,18 @@ namespace Nox
         deviceDesc.api = api;
         deviceDesc.window = m_window->GetNativeWindowHandle();
         deviceDesc.shaderCacheDir = shaderCacheDir;
-        deviceDesc.enableStreamline = true;
+        deviceDesc.enableStreamline = (api != NRI_GRAPHICS_API_METAL);
         deviceDesc.logCallback = &NoxRHILogCallback;
         m_device = nri::createDevice(deviceDesc);
         NOX_CORE_ASSERT(m_device, "Failed to create NRI device");
         if (nri::isUpscalerSupported(m_device, NRI_UPSCALER_TYPE_DLSS_SR))
             m_dlssSR = nri::createUpscaler(m_device, NRI_UPSCALER_TYPE_DLSS_SR);
+        else if (nri::isUpscalerSupported(m_device, NRI_UPSCALER_TYPE_METALFX_TEMPORAL))
+            m_dlssSR = nri::createUpscaler(m_device, NRI_UPSCALER_TYPE_METALFX_TEMPORAL);
         if (nri::isUpscalerSupported(m_device, NRI_UPSCALER_TYPE_DLSS_RR))
             m_dlssRR = nri::createUpscaler(m_device, NRI_UPSCALER_TYPE_DLSS_RR);
+        else if (nri::isUpscalerSupported(m_device, NRI_UPSCALER_TYPE_METALFX_DENOISED))
+            m_dlssRR = nri::createUpscaler(m_device, NRI_UPSCALER_TYPE_METALFX_DENOISED);
         const double deviceMs = millisecondsSince(startupBegin);
 
         // Staging for every upload, right after the device: startup already uploads (textures, IBL inputs). A ring on
@@ -646,8 +655,11 @@ namespace Nox
             ShaderCompileSplash splash(std::filesystem::path(basePath ? basePath : "") / "shaders" / (m_isEditor ? "pipeline_count_editor.txt" : "pipeline_count.txt"));
             const auto initBegin = std::chrono::steady_clock::now();
             initRenderer();
-            NOX_CORE_INFO("Renderer start-up: device {:.0f} ms (Streamline / NGX and Vulkan), pipelines and resources {:.0f} ms",
-                          deviceMs, millisecondsSince(initBegin));
+            const char* apiName = api == NRI_GRAPHICS_API_D3D12 ? "Streamline / NGX and D3D12"
+                                : api == NRI_GRAPHICS_API_METAL ? "Metal"
+                                : "Streamline / NGX and Vulkan";
+            NOX_CORE_INFO("Renderer start-up: device {:.0f} ms ({}), pipelines and resources {:.0f} ms",
+                          deviceMs, apiName, millisecondsSince(initBegin));
         }
 
         // Outline
@@ -1710,6 +1722,8 @@ namespace Nox
 
     void Renderer::bakePathTracerShaderTable()
     {
+        if (!m_pathTracerPipeline)
+            return;
         uint32_t handleSize = nriGetPipelineShaderGroupHandleSize(m_pathTracerPipeline.handle());
         if (handleSize == 0) handleSize = nriGetDeviceShaderGroupHandleSize(m_device.handle());
         uint32_t baseAlignment = nriGetPipelineShaderGroupBaseAlignment(m_pathTracerPipeline.handle());
@@ -1754,8 +1768,11 @@ namespace Nox
 
     void Renderer::createPathTracerPipeline(bool forceCompile)
     {
-        m_pathTracerPipeline = m_device.createPipeline(rayTracingPassDesc(RayTracingPass::PathTracer, m_rayTracingGraphMasks, forceCompile), m_shaderCompiler.handle());
-        bakePathTracerShaderTable();
+        if (m_device.getAPI() != NRI_GRAPHICS_API_METAL)
+        {
+            m_pathTracerPipeline = m_device.createPipeline(rayTracingPassDesc(RayTracingPass::PathTracer, m_rayTracingGraphMasks, forceCompile), m_shaderCompiler.handle());
+            bakePathTracerShaderTable();
+        }
         m_pathTracerComputePipeline = m_device.createPipeline(rayTracingPassDesc(RayTracingPass::PathTracerCompute, m_rayTracingGraphMasks, forceCompile), m_shaderCompiler.handle());
 
         nri::PipelineDesc environmentDesc{};
@@ -2378,6 +2395,12 @@ namespace Nox
         });
         m_transparentLitPipeline = m_device.createPipeline(desc, m_shaderCompiler.handle());
 
+        desc.shaders.back().entryPoint = "fragMainNoRT";
+        m_transparentLitNoRTPipeline = m_device.createPipeline(desc, m_shaderCompiler.handle());
+
+        desc.shaders.back().entryPoint = "fragMainRasterLean";
+        m_transparentLitRasterLeanPipeline = m_device.createPipeline(desc, m_shaderCompiler.handle());
+
         desc.colorFormats = { NRI_FORMAT_R16G16B16A16_SFLOAT, NRI_FORMAT_R16G16B16A16_SFLOAT, NRI_FORMAT_R32_SINT };
         desc.shaders.back().entryPoint = "fragMainOIT";
         m_transparentLitOITPipeline = m_device.createPipeline(desc, m_shaderCompiler.handle());
@@ -2590,7 +2613,7 @@ namespace Nox
         m_computeSkinningPipeline = m_device.createPipeline(desc, m_shaderCompiler.handle());
     }
 
-    nri::PipelineDesc Renderer::gbufferPipelineDesc(const std::string& source, bool writeVelocity)
+    nri::PipelineDesc Renderer::gbufferPipelineDesc(const std::string& source, bool writeVelocity, bool allowVirtualTextures, bool allowSkinning)
     {
         nri::PipelineDesc desc{};
         desc.colorFormats = {
@@ -2603,32 +2626,50 @@ namespace Nox
             NRI_FORMAT_RGBA8, // 6: SV_Target6 (Specular)
             NRI_FORMAT_R32G32_SFLOAT // 7: SV_Target7 (Velocity)
         };
+        const char* entry = allowVirtualTextures ? (writeVelocity ? "fragMain" : "fragMainNoVelocity")
+                          : (allowSkinning ? (writeVelocity ? "fragMainNoVT" : "fragMainNoVelocityNoVT")
+                                           : (writeVelocity ? "fragMainStaticNoVT" : "fragMainNoVelocityStaticNoVT"));
         desc.shaders.push_back({ .stage = NRI_SHADER_STAGE_TASK, .entryPoint = "taskMain", .sourcePath = source });
         desc.shaders.push_back({ .stage = NRI_SHADER_STAGE_MESH, .entryPoint = "meshMain", .sourcePath = source });
-        desc.shaders.push_back({ .stage = NRI_SHADER_STAGE_FRAGMENT, .entryPoint = "fragMain", .sourcePath = source });
+        desc.shaders.push_back({ .stage = NRI_SHADER_STAGE_FRAGMENT, .entryPoint = entry, .sourcePath = source });
         // Native raster frames do not need motion vectors. A matching seven-target variant avoids both
         // the RG32F attachment bandwidth and the per-pixel reprojection work in that case.
         if (!writeVelocity)
-        {
             desc.colorFormats.pop_back();
-            desc.shaders.back().entryPoint = "fragMainNoVelocity";
-        }
         return desc;
     }
 
     void Renderer::createGBufferPipeline(bool forceCompile)
     {
-        nri::PipelineDesc desc = gbufferPipelineDesc("assets/shaders/GBufferMaterial.slang", true);
+        nri::PipelineDesc desc = gbufferPipelineDesc("assets/shaders/GBufferMaterial.slang", true, true, true);
         desc.forceCompile = forceCompile;
         m_gbufferPipeline = m_device.createPipeline(desc, m_shaderCompiler.handle());
-        desc = gbufferPipelineDesc("assets/shaders/GBufferMaterial.slang", false);
+        desc = gbufferPipelineDesc("assets/shaders/GBufferMaterial.slang", false, true, true);
         desc.forceCompile = forceCompile;
         m_gbufferPipelineNoVelocity = m_device.createPipeline(desc, m_shaderCompiler.handle());
+        desc = gbufferPipelineDesc("assets/shaders/GBufferMaterial.slang", true, false, true);
+        desc.forceCompile = forceCompile;
+        m_gbufferPipelineNoVT = m_device.createPipeline(desc, m_shaderCompiler.handle());
+        desc = gbufferPipelineDesc("assets/shaders/GBufferMaterial.slang", false, false, true);
+        desc.forceCompile = forceCompile;
+        m_gbufferPipelineNoVelocityNoVT = m_device.createPipeline(desc, m_shaderCompiler.handle());
+        desc = gbufferPipelineDesc("assets/shaders/GBufferMaterial.slang", true, false, false);
+        desc.forceCompile = forceCompile;
+        m_gbufferPipelineStaticNoVT = m_device.createPipeline(desc, m_shaderCompiler.handle());
+        desc = gbufferPipelineDesc("assets/shaders/GBufferMaterial.slang", false, false, false);
+        desc.forceCompile = forceCompile;
+        m_gbufferPipelineNoVelocityStaticNoVT = m_device.createPipeline(desc, m_shaderCompiler.handle());
     }
 
     void Renderer::createDeferredLightingPipeline(bool forceCompile)
     {
         m_deferredLightingPipeline = m_device.createPipeline(rayTracingPassDesc(RayTracingPass::DeferredLighting, m_rayTracingGraphMasks, forceCompile), m_shaderCompiler.handle());
+        nri::PipelineDesc noRt = rayTracingPassDesc(RayTracingPass::DeferredLighting, false, forceCompile);
+        noRt.shaders.back().entryPoint = "fragMainNoRT";
+        m_deferredLightingNoRTPipeline = m_device.createPipeline(noRt, m_shaderCompiler.handle());
+        nri::PipelineDesc rasterLean = rayTracingPassDesc(RayTracingPass::DeferredLighting, false, forceCompile);
+        rasterLean.shaders.back().entryPoint = "fragMainRasterLean";
+        m_deferredLightingRasterLeanPipeline = m_device.createPipeline(rasterLean, m_shaderCompiler.handle());
     }
 
     void Renderer::createSSAOPipeline(bool forceCompile)
@@ -5100,7 +5141,7 @@ namespace Nox
         };
         std::vector<DeformedInstance> deformed;
         deformed.reserve(m_skinningLayout.size() + m_rayTracingOffsetLayout.size());
-        const uint32_t refOffsetShift = (m_device.getAPI() == NRI_GRAPHICS_API_D3D12) ? 32u : 0u;
+        const uint32_t refOffsetShift = (m_device.getAPI() == NRI_GRAPHICS_API_D3D12 || m_device.getAPI() == NRI_GRAPHICS_API_METAL) ? 32u : 0u;
         const uint64_t offsetVertexBase = offsetsReady ? m_rayTracingOffsetVertexBuffers[currentImage].getDeviceAddress() : 0;
         const uint64_t offsetVertexRefBase = offsetsReady ? bufferReadRef(m_rayTracingOffsetVertexBuffers[currentImage]) : 0;
         auto offsetEntry = [&](uint32_t instanceSlot) -> std::pair<uint64_t, uint64_t>
@@ -5499,7 +5540,7 @@ namespace Nox
     {
         if (!buffer)
             return 0ull;
-        if (m_device.getAPI() != NRI_GRAPHICS_API_D3D12)
+        if (m_device.getAPI() != NRI_GRAPHICS_API_D3D12 && m_device.getAPI() != NRI_GRAPHICS_API_METAL)
             return nriGetBufferDeviceAddress(buffer);
         {
             std::shared_lock lock(m_bufferRefMutex);
@@ -5523,7 +5564,7 @@ namespace Nox
     {
         if (!buffer)
             return 0ull;
-        if (m_device.getAPI() != NRI_GRAPHICS_API_D3D12)
+        if (m_device.getAPI() != NRI_GRAPHICS_API_D3D12 && m_device.getAPI() != NRI_GRAPHICS_API_METAL)
             return nriGetBufferDeviceAddress(buffer);
         {
             std::shared_lock lock(m_bufferRefMutex);
@@ -5540,7 +5581,7 @@ namespace Nox
 
     void Renderer::releaseBufferRefs(NriBuffer buffer)
     {
-        if (!buffer || !m_resourceHeap || m_device.getAPI() != NRI_GRAPHICS_API_D3D12)
+        if (!buffer || !m_resourceHeap || (m_device.getAPI() != NRI_GRAPHICS_API_D3D12 && m_device.getAPI() != NRI_GRAPHICS_API_METAL))
             return;
         std::unique_lock lock(m_bufferRefMutex);
         if (auto it = m_bufferReadSlots.find(buffer); it != m_bufferReadSlots.end())
@@ -5559,7 +5600,7 @@ namespace Nox
     {
         if (!m_sceneTLAS)
             return 0ull;
-        if (m_device.getAPI() == NRI_GRAPHICS_API_D3D12)
+        if (m_device.getAPI() == NRI_GRAPHICS_API_D3D12 || m_device.getAPI() == NRI_GRAPHICS_API_METAL)
             return static_cast<uint64_t>(m_tlasHeapSlot);
         return m_sceneTLAS.getDeviceAddress();
     }
@@ -5988,7 +6029,7 @@ namespace Nox
             // too, for ReSTIR DI's emissive lights). The slots come from the renderer's per-buffer table (released with the buffer).
             auto importStorage = [&](const char* name, const nri::Buffer& buffer)
             {
-                if (m_device.getAPI() == NRI_GRAPHICS_API_D3D12)
+                if (m_device.getAPI() == NRI_GRAPHICS_API_D3D12 || m_device.getAPI() == NRI_GRAPHICS_API_METAL)
                     return graph.ImportBuffer(name, buffer.handle(), RGImportAccess::ReadWrite, static_cast<uint32_t>(bufferReadRef(buffer)),
                                               static_cast<uint32_t>(bufferWriteRef(buffer)));
                 return graph.ImportBuffer(name, buffer.handle());

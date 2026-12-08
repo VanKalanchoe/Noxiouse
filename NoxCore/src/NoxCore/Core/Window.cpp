@@ -19,8 +19,12 @@ namespace Nox
             flags |= SDL_WINDOW_RESIZABLE;
         if (m_Specification.Borderless)
             flags |= SDL_WINDOW_BORDERLESS;
+#ifdef __APPLE__
+        flags |= SDL_WINDOW_METAL;
+#else
         if (m_Specification.IsVulkan)
             flags |= SDL_WINDOW_VULKAN;
+#endif
         const int initialW = std::max(1, static_cast<int>(m_Specification.Width * main_scale));
         const int initialH = std::max(1, static_cast<int>(m_Specification.Height * main_scale));
         m_window = SDL_CreateWindow(m_Specification.Ttile.empty() ? "Nox" : m_Specification.Ttile.c_str(), initialW, initialH, flags);
@@ -170,6 +174,9 @@ namespace Nox
         handle.type = NRI_WINDOW_SYSTEM_WIN32;
         handle.hwnd = SDL_GetPointerProperty(props, SDL_PROP_WINDOW_WIN32_HWND_POINTER, nullptr);
         handle.hinstance = SDL_GetPointerProperty(props, SDL_PROP_WINDOW_WIN32_INSTANCE_POINTER, nullptr);
+#elif defined(__APPLE__)
+        handle.type = NRI_WINDOW_SYSTEM_METAL;
+        handle.hwnd = SDL_GetPointerProperty(props, SDL_PROP_WINDOW_COCOA_WINDOW_POINTER, nullptr);
 #else
         handle.type = NRI_WINDOW_SYSTEM_HEADLESS;
 #endif

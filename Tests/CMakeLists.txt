@@ -15,6 +15,12 @@ target_precompile_headers(NoxToolsTest PRIVATE "${CMAKE_SOURCE_DIR}/NoxCore/src/
 set_target_properties(NoxToolsTest PROPERTIES RUNTIME_OUTPUT_DIRECTORY "$<TARGET_FILE_DIR:NoxEditor>")
 add_dependencies(NoxToolsTest NoxEditor)
 # (with the editor's MCP protocol layer when it is built: NOX_WITH_MCP)
+if(APPLE)
+    set_target_properties(NoxNetTest NoxToolsTest PROPERTIES
+        BUILD_RPATH "@loader_path;${CMAKE_SOURCE_DIR}/NoxCore/vendors/slang/lib;${CMAKE_SOURCE_DIR}/NoxCore/vendors/steamaudio/lib/osx"
+        INSTALL_RPATH "@loader_path"
+    )
+endif()
 if(NOX_WITH_MCP)
     # (the shared server: the NoxMcp library; the editor's plain-data parts compiled in)
     target_link_libraries(NoxToolsTest PRIVATE NoxEngineMcp)

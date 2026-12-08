@@ -28,6 +28,22 @@ string(REPLACE
 )
 file(WRITE "${_coral_cmake_file}" "${_coral_cmake_contents}")
 
+# Coral's FPUGuard deletes its copy constructor, which suppresses the implicit default constructor on non-x86 (ARM64) where CORAL_HAS_FXSAVE=0.
+set(_coral_fpu_file "${coral_SOURCE_DIR}/Coral.Native/Include/Coral/FPUGuard.hpp")
+if(EXISTS "${_coral_fpu_file}")
+    file(READ "${_coral_fpu_file}" _coral_fpu_contents)
+    string(FIND "${_coral_fpu_contents}" "FPUGuard() = default;" _coral_fpu_patched)
+    if(_coral_fpu_patched EQUAL -1)
+        string(REPLACE
+            "\t\t~FPUGuard() { CORAL_FXRSTOR(State); }\n#endif"
+            "\t\t~FPUGuard() { CORAL_FXRSTOR(State); }\n#else\n\t\tFPUGuard() = default;\n#endif"
+            _coral_fpu_contents
+            "${_coral_fpu_contents}"
+        )
+        file(WRITE "${_coral_fpu_file}" "${_coral_fpu_contents}")
+    endif()
+endif()
+
 set(CORAL_EXAMPLE OFF CACHE BOOL "Build Coral examples" FORCE)
 set(CORAL_TESTING OFF CACHE BOOL "Build Coral tests" FORCE)
 add_subdirectory("${coral_SOURCE_DIR}/cmake" "${coral_BINARY_DIR}")

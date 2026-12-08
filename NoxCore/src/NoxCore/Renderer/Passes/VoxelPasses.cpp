@@ -802,7 +802,7 @@ namespace Nox
         std::string report = std::format("Voxel visibility benchmark {:04}-{:02}-{:02} {:02}:{:02}:{:02}\n", now.year, now.month, now.day, now.hour, now.minute,
                                          now.second);
         std::format_to(std::back_inserter(report), "{} | build {} | output {}x{} | render {}x{} | VSync {} | voxel size {:.2f} world units\n",
-                       m_device.getAPI() == NRI_GRAPHICS_API_D3D12 ? "D3D12" : "Vulkan", NOX_BUILD_CONFIG, output.width, output.height, render.width,
+                       m_device.getAPI() == NRI_GRAPHICS_API_D3D12 ? "D3D12" : (m_device.getAPI() == NRI_GRAPHICS_API_METAL ? "Metal" : "Vulkan"), NOX_BUILD_CONFIG, output.width, output.height, render.width,
                        render.height, getVSync() ? "on" : "off", m_voxelSubmission.VoxelSizeWorldUnits);
         std::format_to(std::back_inserter(report), "Camera {:.1f} {:.1f} {:.1f} (world units) | {} of {} chunks | {} brick boxes | {:.1f} MB\n",
                        camera.x, camera.y, camera.z, stats.ResidentChunks, stats.TotalChunks, stats.SurfaceBricks, stats.GpuBytes / (1024.0 * 1024.0));

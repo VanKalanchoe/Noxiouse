@@ -4,6 +4,10 @@
 
 #include <cstdlib>
 #include <exception>
+#if defined(__APPLE__) && !NOX_DIST
+#include <thread>
+#include <unistd.h>
+#endif
 
 #include "spdlog/sinks/stdout_color_sinks.h"
 #include <spdlog/sinks/basic_file_sink.h>
@@ -48,6 +52,72 @@ namespace Nox
         // asset loads crawl.
         s_CoreLogger->flush_on(spdlog::level::warn);
         s_ClientLogger->flush_on(spdlog::level::warn);
+
+#if defined(__APPLE__) && !NOX_DIST
+        // Apple's Metal API validation layer writes failed assertions directly to stderr rather than through a user
+        // callback. Only forward genuine Metal API validation failures into Nox.log so unrelated macOS OSLOG noise
+        // (AppIntents, ViewBridge, MTLCompiler XPC retry lines, etc.) does not pollute the Editor Output Log.
+        static bool s_stderrTeeInstalled = false;
+        if (!s_stderrTeeInstalled)
+        {
+            int pipeFds[2] = { -1, -1 };
+            const int origStderr = dup(STDERR_FILENO);
+            if (origStderr != -1 && pipe(pipeFds) == 0 && dup2(pipeFds[1], STDERR_FILENO) != -1)
+            {
+                close(pipeFds[1]);
+                s_stderrTeeInstalled = true;
+                std::thread([readFd = pipeFds[0], origStderr]()
+                {
+                    char buf[2048];
+                    std::string line;
+                    while (true)
+                    {
+                        const ssize_t n = read(readFd, buf, sizeof(buf));
+                        if (n <= 0)
+                            break;
+                        ssize_t written = 0;
+                        while (written < n)
+                        {
+                            const ssize_t w = write(origStderr, buf + written, static_cast<size_t>(n - written));
+                            if (w <= 0)
+                                break;
+                            written += w;
+                        }
+                        for (ssize_t i = 0; i < n; ++i)
+                        {
+                            const char c = buf[i];
+                            if (c == '\n')
+                            {
+                                if (!line.empty() && s_CoreLogger)
+                                {
+                                    const bool isMetalValidation =
+                                        line.find("MTLDebug") != std::string::npos ||
+                                        line.find("MTL4Debug") != std::string::npos ||
+                                        line.find("failed assertion") != std::string::npos ||
+                                        line.find("Assertion failed") != std::string::npos;
+                                    if (isMetalValidation)
+                                        s_CoreLogger->error("[MetalValidation] {}", line);
+                                }
+                                line.clear();
+                            }
+                            else if (c != '\r')
+                            {
+                                line.push_back(c);
+                            }
+                        }
+                    }
+                    close(readFd);
+                    close(origStderr);
+                }).detach();
+            }
+            else
+            {
+                if (origStderr != -1) close(origStderr);
+                if (pipeFds[0] != -1) close(pipeFds[0]);
+                if (pipeFds[1] != -1) close(pipeFds[1]);
+            }
+        }
+#endif
 
         // An exception nothing caught (e.g. vk::DeviceLostError) otherwise ends the process without a word, taking the
         // buffered tail of the log with it: log what it was and flush, then terminate as before.

@@ -739,13 +739,31 @@ namespace Nox
             [this, makePush](RGPassContext& context)
             {
                 nri::CommandBuffer& cmd = context.Cmd();
-                cmd.bindPipeline(NRI_PIPELINE_BIND_POINT_GRAPHICS, m_deferredLightingPipeline);
+                const shaderio::PushConstantDeferredLighting lightingPush = makePush(context);
+                const bool needsRayQuery = uniformData.enableRTShadows != 0 && uniformData.tlasDeviceAddress != 0;
+                const bool needsDDGI = m_debugMode != 0 || lightingPush.diffuseGIMode == 1 || uniformData.enableDDGI != 0;
+                const bool needsLocalShadows = uniformData.localShadowsReference != 0 && uniformData.localShadowLightViewsReference != 0;
+                bool needsAreaLights = false;
+                for (const shaderio::LightData& light : m_lightBufferObjects)
+                {
+                    if (light.position.w >= 2.5f)
+                    {
+                        needsAreaLights = true;
+                        break;
+                    }
+                }
+                const bool needsExtendedShading = m_gpuScene.GetExtendedShadingMaterialCount() > 0;
+                const bool useRasterLean = !needsRayQuery && !needsDDGI && !needsLocalShadows && !needsAreaLights && !needsExtendedShading &&
+                                           m_deferredLightingRasterLeanPipeline;
+                const nri::Pipeline& lightingPipe = useRasterLean ? m_deferredLightingRasterLeanPipeline
+                                                  : (!needsRayQuery && m_deferredLightingNoRTPipeline) ? m_deferredLightingNoRTPipeline
+                                                                                                        : m_deferredLightingPipeline;
+                cmd.bindPipeline(NRI_PIPELINE_BIND_POINT_GRAPHICS, lightingPipe);
                 cmd.setCullMode(NRI_CULL_MODE_NONE);
                 cmd.setDepthTestEnable(false);
                 cmd.setDepthWriteEnable(false);
                 cmd.setColorBlendEnable(0, false);
                 cmd.setColorWriteMask(0, nri::ColorComponent::R | nri::ColorComponent::G | nri::ColorComponent::B | nri::ColorComponent::A);
-                const shaderio::PushConstantDeferredLighting lightingPush = makePush(context);
                 cmd.pushData(&lightingPush, sizeof(shaderio::PushConstantDeferredLighting));
                 nri::drawMeshTasks(cmd, 1, 1, 1);
             });

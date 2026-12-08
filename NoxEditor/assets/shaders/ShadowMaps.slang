@@ -32,6 +32,40 @@ float shadow_map_bilinear(Texture2D<float> map, SamplerState pointClamp, float2 
     return lerp(lerp(lit.w, lit.z, f.x), lerp(lit.x, lit.y, f.x), f.y);
 }
 
+// Select cascade fields without dynamic indexing on the local GpuShadowCascades struct (avoids a 256-byte thread-private stack alloca on DXIL/Metal).
+float4x4 shadow_cascade_view_proj(GpuShadowCascades cascades, uint cascade)
+{
+    switch (cascade)
+    {
+    case 0u: return cascades.viewProj[0];
+    case 1u: return cascades.viewProj[1];
+    case 2u: return cascades.viewProj[2];
+    default: return cascades.viewProj[3];
+    }
+}
+
+uint shadow_cascade_texture_index(GpuShadowCascades cascades, uint cascade)
+{
+    switch (cascade)
+    {
+    case 0u: return cascades.textureIndex[0];
+    case 1u: return cascades.textureIndex[1];
+    case 2u: return cascades.textureIndex[2];
+    default: return cascades.textureIndex[3];
+    }
+}
+
+float shadow_cascade_vec4_elem(float4 v, uint cascade)
+{
+    switch (cascade)
+    {
+    case 0u: return v.x;
+    case 1u: return v.y;
+    case 2u: return v.z;
+    default: return v.w;
+    }
+}
+
 // The sun's visibility at worldPos (render space) on a surface with normal n facing it (n . L > 0): 1 lit, 0 in shadow, 1 past the
 // last cascade. noise in [0, 1), per pixel and frame: turns the kernel and dithers the transitions between cascades.
 float sun_shadow_map(UniformBufferObject ubo, GpuShadowCascades cascades, float3 worldPos, float3 n, float noise)
@@ -43,14 +77,14 @@ float sun_shadow_map(UniformBufferObject ubo, GpuShadowCascades cascades, float3
     // The cascade by the depth along the camera's view axis (the CPU split the view the same way).
     const float viewDepth = abs(mul(ubo.view, float4(worldPos, 1.0)).z);
     uint cascade = 0;
-    while (cascade < count && viewDepth > cascades.splitFar[cascade])
+    while (cascade < count && viewDepth > shadow_cascade_vec4_elem(cascades.splitFar, cascade))
         cascade++;
     if (cascade >= count)
         return 1.0;
 
     // The last blendFraction of each cascade dithers into the next one; the last fades into the unshadowed distance.
-    const float cascadeNear = cascade > 0 ? cascades.splitFar[cascade - 1] : 0.0;
-    const float cascadeFar = cascades.splitFar[cascade];
+    const float cascadeNear = cascade > 0 ? shadow_cascade_vec4_elem(cascades.splitFar, cascade - 1) : 0.0;
+    const float cascadeFar = shadow_cascade_vec4_elem(cascades.splitFar, cascade);
     const float band = max(cascades.blendFraction * (cascadeFar - cascadeNear), 1e-4);
     const float transition = saturate((viewDepth - (cascadeFar - band)) / band);
     float fade = 1.0;
@@ -76,11 +110,11 @@ float sun_shadow_map(UniformBufferObject ubo, GpuShadowCascades cascades, float3
     float receiverDepth;
     for (;;)
     {
-        texelWorld = cascades.texelWorldSize[cascade];
-        depthRange = max(cascades.depthRangeWorld[cascade], 1e-6);
+        texelWorld = shadow_cascade_vec4_elem(cascades.texelWorldSize, cascade);
+        depthRange = max(shadow_cascade_vec4_elem(cascades.depthRangeWorld, cascade), 1e-6);
         // Normal offset (more at grazing angles, where a texel covers more of the surface's depth), then a constant step towards the sun.
         const float3 receiverPos = worldPos + n * (cascades.normalBias * texelWorld * sinTheta) + L * (cascades.depthBias * texelWorld);
-        const float4 clip = mul(cascades.viewProj[cascade], float4(receiverPos, 1.0));
+        const float4 clip = mul(shadow_cascade_view_proj(cascades, cascade), float4(receiverPos, 1.0));
         uv = float2(clip.x * 0.5 + 0.5, 0.5 - clip.y * 0.5);
         receiverDepth = clip.z;
         if (all(uv > 0.0) && all(uv < 1.0) && receiverDepth > 0.0 && receiverDepth <= 1.0)
@@ -89,7 +123,7 @@ float sun_shadow_map(UniformBufferObject ubo, GpuShadowCascades cascades, float3
             return 1.0;
     }
 
-    Texture2D<float> map = Texture2D<float>.Handle(uint2(ubo.imageHeapIndexOffset + cascades.textureIndex[cascade], 0));
+    Texture2D<float> map = Texture2D<float>.Handle(uint2(ubo.imageHeapIndexOffset + shadow_cascade_texture_index(cascades, cascade), 0));
     SamplerState pointClamp = SamplerState.Handle(uint2(SamplerIndex::SAMPLER_NEAREST_CLAMP, 0));
     const float resolution = float(cascades.resolution);
     // Receiver plane bias: away from the lookup the surface rises towards the sun by up to tan(theta) per unit; the kernel's taps

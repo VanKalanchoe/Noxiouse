@@ -137,7 +137,7 @@
     // and the face its ray entered): the material from the voxel world's palette and material table, the face's normal, the position
     // from this pixel's depth (as the mesh path below). Default Lit, no lobes; the world does not move (its motion is the camera's).
     GBufferOutput evaluateVoxelGBuffer(MSOutput input, uniform PushConstantVisibilityDebug pushConstant, UniformBufferObject ubo, uint2 visData,
-                                       int2 pixelCoord, bool writeVelocity)
+                                       int2 pixelCoord, bool writeVelocity, bool allowVirtualTextures = true)
     {
         GBufferOutput output;
         const GpuVoxelWorld world = voxel_world(ubo);
@@ -163,7 +163,8 @@
         const GBufferLobes lobes = gbuffer_default_lobes();
         const float3 voxelPos = voxel_from_render(world, worldPos);
         const float3 surface = voxel_surface_color(ubo, material, face, voxelPos,
-                                                   voxel_pixel_voxels(ubo, world, worldPos, normal, pushConstant.viewportSize.y));
+                                                   voxel_pixel_voxels(ubo, world, worldPos, normal, pushConstant.viewportSize.y),
+                                                   allowVirtualTextures);
         // Corner ambient occlusion at full detail (a coarse level's cells: none -- far away it does not show).
         float occlusion = 1.0;
         if (lod == 0u && face < 6u)
@@ -193,7 +194,11 @@
     GBufferOutput evaluateGBuffer(
         MSOutput input,
         uniform PushConstantVisibilityDebug pushConstant,
-        bool writeVelocity
+        bool writeVelocity,
+        bool allowVirtualTextures = true,
+        bool allowSkinning = true,
+        bool allowVoxels = true,
+        bool allowExtendedShading = true
     )
     {
         GBufferOutput output;
@@ -244,8 +249,8 @@
             return output;
         }
 
-        if ((visData.x & VOXEL_VISIBILITY_TAG) != 0u)
-            return evaluateVoxelGBuffer(input, pushConstant, ubo, visData, pixelCoord, writeVelocity);
+        if (allowVoxels && (visData.x & VOXEL_VISIBILITY_TAG) != 0u)
+            return evaluateVoxelGBuffer(input, pushConstant, ubo, visData, pixelCoord, writeVelocity, allowVirtualTextures);
 
         // Decode Visibility Buffer IDs
         uint instanceSlot = visData.x - 1;
@@ -275,9 +280,10 @@
         uint vIdx2 = meshletVertexStream[meshlet.vertexOffset + i2];
 
         // Fetch the 3 Vertices via BDA
-        Vertex v0 = loadMeshVertex(ubo, meshlet.globalVertexOffset + vIdx0, instance.boneMatrixOffset != 0xFFFFFFFF);
-        Vertex v1 = loadMeshVertex(ubo, meshlet.globalVertexOffset + vIdx1, instance.boneMatrixOffset != 0xFFFFFFFF);
-        Vertex v2 = loadMeshVertex(ubo, meshlet.globalVertexOffset + vIdx2, instance.boneMatrixOffset != 0xFFFFFFFF);
+        const bool loadSkinWeights = allowSkinning && instance.boneMatrixOffset != 0xFFFFFFFF;
+        Vertex v0 = loadMeshVertex(ubo, meshlet.globalVertexOffset + vIdx0, loadSkinWeights);
+        Vertex v1 = loadMeshVertex(ubo, meshlet.globalVertexOffset + vIdx1, loadSkinWeights);
+        Vertex v2 = loadMeshVertex(ubo, meshlet.globalVertexOffset + vIdx2, loadSkinWeights);
 
         // Skinning
         float4 localPos0 = float4(v0.pos, 1.0);
@@ -293,7 +299,7 @@
         float4 previousLocalPos1 = localPos1;
         float4 previousLocalPos2 = localPos2;
 
-        if (instance.skinnedVertexOffset != NoSkinnedVertices && pushConstant.skinnedVertexReference != 0)
+        if (allowSkinning && instance.skinnedVertexOffset != NoSkinnedVertices && pushConstant.skinnedVertexReference != 0)
         {
             BufferRef<SkinnedVertex> skinnedVertices = BufferRef<SkinnedVertex>(pushConstant.skinnedVertexReference);
             const uint skinnedBase = instance.skinnedVertexOffset;
@@ -321,7 +327,7 @@
                 previousLocalPos2 = previousSkinnedVertices[skinnedBase + vIdx2].position;
             }
         }
-        else if (instance.boneMatrixOffset != 0xFFFFFFFF && pushConstant.boneMatrixReference != 0)
+        else if (allowSkinning && instance.boneMatrixOffset != 0xFFFFFFFF && pushConstant.boneMatrixReference != 0)
         {
             BufferRef<float4x4> boneMatrices = BufferRef<float4x4>(pushConstant.boneMatrixReference);
             uint baseOffset = instance.boneMatrixOffset;
@@ -581,7 +587,7 @@
             if (instance.baseColorTextureIndex != 0xFFFFFFFF)
             {
                 // BaseColor/Diffuse texture is loaded as SRGBA8, hardware sampler automatically decodes to linear RGB
-                diffuse = SampleMaterialTextureGrad(ubo, instance.baseColorTextureIndex, samp, baseColorUV, ddx_bc, ddy_bc) * instance.diffuseFactor;
+                diffuse = SampleMaterialTextureGrad(ubo, instance.baseColorTextureIndex, samp, baseColorUV, ddx_bc, ddy_bc, allowVirtualTextures) * instance.diffuseFactor;
             }
 
             // Specular Color & Glossiness (metallicRoughnessTextureIndex holds specularGlossinessTexture)
@@ -589,7 +595,7 @@
             float glossiness = instance.specularFactor.a;
             if (instance.metallicRoughnessTextureIndex != 0xFFFFFFFF)
             {
-                float4 specGlossSample = SampleMaterialTextureGrad(ubo, instance.metallicRoughnessTextureIndex, samp, mrUV, ddx_mr, ddy_mr);
+                float4 specGlossSample = SampleMaterialTextureGrad(ubo, instance.metallicRoughnessTextureIndex, samp, mrUV, ddx_mr, ddy_mr, allowVirtualTextures);
                 // The specular-glossiness texture is imported as SRGBA8 (EditorAssetManager::ImportMeshTextures), which
                 // hardware-decodes the RGB (specular color, authored sRGB) through the sRGB curve on every sample while
                 // always leaving alpha (glossiness, authored linear) untouched -- exactly this extension's mixed encoding.
@@ -619,14 +625,14 @@
             baseColor = instance.baseColorFactor;
             if (instance.baseColorTextureIndex != 0xFFFFFFFF)
             {
-                baseColor = SampleMaterialTextureGrad(ubo, instance.baseColorTextureIndex, samp, baseColorUV, ddx_bc, ddy_bc) * instance.baseColorFactor;
+                baseColor = SampleMaterialTextureGrad(ubo, instance.baseColorTextureIndex, samp, baseColorUV, ddx_bc, ddy_bc, allowVirtualTextures) * instance.baseColorFactor;
             }
 
             roughness = instance.roughnessFactor;
             metallic = instance.metallicFactor;
             if (instance.metallicRoughnessTextureIndex != 0xFFFFFFFF)
             {
-                float4 mrSample = SampleMaterialTextureGrad(ubo, instance.metallicRoughnessTextureIndex, samp, mrUV, ddx_mr, ddy_mr);
+                float4 mrSample = SampleMaterialTextureGrad(ubo, instance.metallicRoughnessTextureIndex, samp, mrUV, ddx_mr, ddy_mr, allowVirtualTextures);
                 roughness *= mrSample.g;
                 metallic  *= mrSample.b;
             }
@@ -658,7 +664,7 @@
             float2 normalUV = instance_texture_uv(instance, instance.normalTextureSet, uv0, uv1);
             float2 ddx_normal = instance_texture_uv_delta(instance, instance.normalTextureSet, ddx_uv0, ddx_uv1);
             float2 ddy_normal = instance_texture_uv_delta(instance, instance.normalTextureSet, ddy_uv0, ddy_uv1);
-            rawNormalTex = SampleMaterialTextureGrad(ubo, instance.normalTextureIndex, samp, normalUV, ddx_normal, ddy_normal).xyz;
+            rawNormalTex = SampleMaterialTextureGrad(ubo, instance.normalTextureIndex, samp, normalUV, ddx_normal, ddy_normal, allowVirtualTextures).xyz;
             float3 tangentNormal;
             tangentNormal.xy = rawNormalTex.xy * 2.0 - 1.0;
             tangentNormal.z = rawNormalTex.z <= 0.0
@@ -690,9 +696,9 @@
                 // under TAA and DLSS: grooves finer than a pixel make a highlight no pixel can hold.
                 const float pixelStep = exp2(-ubo.textureLodBias); // one render pixel (the gradients are scaled by the LOD bias)
                 const float3 normalDx = normalize(mul(tangent_normal_from_map(SampleMaterialTextureGrad(ubo, instance.normalTextureIndex, samp,
-                    normalUV + ddx_normal * pixelStep, ddx_normal, ddy_normal).xyz, instance.normalScale), TBN));
+                    normalUV + ddx_normal * pixelStep, ddx_normal, ddy_normal, allowVirtualTextures).xyz, instance.normalScale), TBN));
                 const float3 normalDy = normalize(mul(tangent_normal_from_map(SampleMaterialTextureGrad(ubo, instance.normalTextureIndex, samp,
-                    normalUV + ddy_normal * pixelStep, ddx_normal, ddy_normal).xyz, instance.normalScale), TBN));
+                    normalUV + ddy_normal * pixelStep, ddx_normal, ddy_normal, allowVirtualTextures).xyz, instance.normalScale), TBN));
                 roughness = specular_aa_roughness(roughness, normalDx - finalNormal, normalDy - finalNormal);
             }
         }
@@ -717,7 +723,7 @@
         float diffuseTransmission = instance.diffuseTransmission;
         GBufferLobes lobes = gbuffer_default_lobes();
         float3 anisotropicT = float3(0.0);
-        if (gpuMaterial.lobes != 0u && instance.shadingModel == ShadingModelDefaultLit) // (the lobes are Default Lit's)
+        if (allowExtendedShading && gpuMaterial.lobes != 0u && instance.shadingModel == ShadingModelDefaultLit) // (the lobes are Default Lit's)
         {
             MaterialSampleCoords coords;
             coords.material = gpuMaterial;
@@ -726,7 +732,7 @@
             coords.lod = -1.0;
             coords.footprint = 0.0;
             coords.lodBias = 0.0;
-            lobes = evaluate_material_lobes(ubo, gpuMaterial, coords, samp, geomNormal, rawGeomTangent, tangentHandedness, backFace, anisotropicT);
+            lobes = evaluate_material_lobes(ubo, gpuMaterial, coords, samp, geomNormal, rawGeomTangent, tangentHandedness, backFace, anisotropicT, allowVirtualTextures);
             lobes.coatNormal = lobe_facing_normal(lobes.coatNormal, -viewDir); // a coat normal map tipped away from the camera
             // Texture streaming: the lobe textures' mips, as the base textures' above.
             if (ubo.mipFeedbackReference != 0 && isMipFeedbackPixel(pixelCoord, ubo.mipFeedbackFrame))
@@ -757,7 +763,7 @@
             float2 ddx_occ = instance_texture_uv_delta(instance, instance.occlusionTextureSet, ddx_uv0, ddx_uv1);
             float2 ddy_occ = instance_texture_uv_delta(instance, instance.occlusionTextureSet, ddy_uv0, ddy_uv1);
             occlusion = 1.0 + instance.occlusionStrength *
-                        (SampleMaterialTextureGrad(ubo, instance.occlusionTextureIndex, samp, occUV, ddx_occ, ddy_occ).r - 1.0);
+                        (SampleMaterialTextureGrad(ubo, instance.occlusionTextureIndex, samp, occUV, ddx_occ, ddy_occ, allowVirtualTextures).r - 1.0);
         }
         occlusion *= vertexOcclusion;
 
@@ -768,18 +774,18 @@
             float2 emUV = instance_texture_uv(instance, instance.emissiveTextureSet, uv0, uv1);
             float2 ddx_em = instance_texture_uv_delta(instance, instance.emissiveTextureSet, ddx_uv0, ddx_uv1);
             float2 ddy_em = instance_texture_uv_delta(instance, instance.emissiveTextureSet, ddy_uv0, ddy_uv1);
-            emission *= SampleMaterialTextureGrad(ubo, instance.emissiveTextureIndex, samp, emUV, ddx_em, ddy_em).rgb;
+            emission *= SampleMaterialTextureGrad(ubo, instance.emissiveTextureIndex, samp, emUV, ddx_em, ddy_em, allowVirtualTextures).rgb;
         }
 
         // 5b. SUBSURFACE COLOR (step R1) & AO LIGHT AFFECT (step R2): overridable by the material graph.
         float aoLightAffect = 0.0;
         float3 subsurfaceColor = gpuMaterial.subsurfaceColor;
-        if (instance.shadingModel == ShadingModelSubsurface && gpuMaterial.subsurfaceColorTextureIndex != 0xFFFFFFFF)
+        if (allowExtendedShading && instance.shadingModel == ShadingModelSubsurface && gpuMaterial.subsurfaceColorTextureIndex != 0xFFFFFFFF)
         {
             float2 sssUV = material_texture_uv(gpuMaterial, gpuMaterial.subsurfaceColorTextureSet, uv0, uv1);
             float2 ddx_sss = material_texture_uv_delta(gpuMaterial, gpuMaterial.subsurfaceColorTextureSet, ddx_uv0, ddx_uv1);
             float2 ddy_sss = material_texture_uv_delta(gpuMaterial, gpuMaterial.subsurfaceColorTextureSet, ddy_uv0, ddy_uv1);
-            subsurfaceColor *= SampleMaterialTextureGrad(ubo, gpuMaterial.subsurfaceColorTextureIndex, samp, sssUV, ddx_sss, ddy_sss).rgb;
+            subsurfaceColor *= SampleMaterialTextureGrad(ubo, gpuMaterial.subsurfaceColorTextureIndex, samp, sssUV, ddx_sss, ddy_sss, allowVirtualTextures).rgb;
         }
 
 #ifdef NOX_MATERIAL_GRAPH
@@ -903,7 +909,7 @@
                 subsurfaceColor = saturate(graphOut.subsurfaceColor);
             if ((outputs2 & MaterialGraphOutput2AOLightAffect) != 0u)
                 aoLightAffect = saturate(graphOut.aoLightAffect);
-            if (instance.shadingModel == ShadingModelDefaultLit)
+            if (allowExtendedShading && instance.shadingModel == ShadingModelDefaultLit)
                 material_graph_apply_lobes(outputs, graphOut, gpuMaterial, geomNormal, rawGeomTangent, tangentHandedness, backFace, -viewDir,
                                            lobes, anisotropicT, diffuseTransmission);
         }
@@ -950,13 +956,13 @@
                                  gbuffer_encode_back_light(instance.doubleSided != 0, diffuseTransmission));
 
         // The coat is over the emission too: what it reflects of the view does not come from below (the spec's coated_emission).
-        if (lobes.coat > 0.0)
+        if (allowExtendedShading && lobes.coat > 0.0)
             emission *= 1.0 - lobes.coat * (0.04 + 0.96 * pow(1.0 - saturate(dot(lobes.coatNormal, -viewDir)), 5.0));
         output.emission = float4(emission, aoLightAffect);
         output.entityID = instance.entityID;
 
         // The anisotropy direction as an angle against the stored normal's basis (the reader rebuilds the same basis from it).
-        if (lobes.anisotropy > 0.0)
+        if (allowExtendedShading && lobes.anisotropy > 0.0)
         {
             const float3 storedNormal = gbuffer_stored_normal(finalNormal);
             float3 t0, b0;
@@ -966,12 +972,12 @@
         }
         // A toon pixel's lobe target carries its toon settings instead (it has no lobes; DeferredLighting reads them by the toon bit), a
         // Custom Lit pixel which Material Shader lights it, its material and its UV (the Custom Lit pass reads them: CustomLit.slang).
-        if (instance.shadingModel == ShadingModelToon)
+        if (allowExtendedShading && instance.shadingModel == ShadingModelToon)
             output.lobes = gbuffer_encode_toon(toon_settings(gpuMaterial));
         else if (instance.shadingModel == ShadingModelCustomLit)
             output.lobes = gbuffer_encode_custom_lit(gpuMaterial.customLitSlot, instances.instances[instanceSlot].materialIndex, uv0,
                                                      max(length(ddx_uv0), length(ddy_uv0)));
-        else if (instance.shadingModel == ShadingModelSubsurface)
+        else if (allowExtendedShading && instance.shadingModel == ShadingModelSubsurface)
         {
             SubsurfaceSettings sss;
             sss.color = saturate(subsurfaceColor);
@@ -1005,7 +1011,23 @@
         MSOutput input,
         uniform PushConstantVisibilityDebug pushConstant)
     {
-        return evaluateGBuffer(input, pushConstant, true);
+        return evaluateGBuffer(input, pushConstant, true, true);
+    }
+
+    [shader("fragment")]
+    GBufferOutput fragMainNoVT(
+        MSOutput input,
+        uniform PushConstantVisibilityDebug pushConstant)
+    {
+        return evaluateGBuffer(input, pushConstant, true, false, true);
+    }
+
+    [shader("fragment")]
+    GBufferOutput fragMainStaticNoVT(
+        MSOutput input,
+        uniform PushConstantVisibilityDebug pushConstant)
+    {
+        return evaluateGBuffer(input, pushConstant, true, false, false, false, false);
     }
 
     [shader("fragment")]
@@ -1013,7 +1035,41 @@
         MSOutput input,
         uniform PushConstantVisibilityDebug pushConstant)
     {
-        GBufferOutput full = evaluateGBuffer(input, pushConstant, false);
+        GBufferOutput full = evaluateGBuffer(input, pushConstant, false, true, true);
+        GBufferOutputNoVelocity output;
+        output.albedo = full.albedo;
+        output.normal = full.normal;
+        output.material = full.material;
+        output.emission = full.emission;
+        output.entityID = full.entityID;
+        output.lobes = full.lobes;
+        output.specular = full.specular;
+        return output;
+    }
+
+    [shader("fragment")]
+    GBufferOutputNoVelocity fragMainNoVelocityNoVT(
+        MSOutput input,
+        uniform PushConstantVisibilityDebug pushConstant)
+    {
+        GBufferOutput full = evaluateGBuffer(input, pushConstant, false, false, true);
+        GBufferOutputNoVelocity output;
+        output.albedo = full.albedo;
+        output.normal = full.normal;
+        output.material = full.material;
+        output.emission = full.emission;
+        output.entityID = full.entityID;
+        output.lobes = full.lobes;
+        output.specular = full.specular;
+        return output;
+    }
+
+    [shader("fragment")]
+    GBufferOutputNoVelocity fragMainNoVelocityStaticNoVT(
+        MSOutput input,
+        uniform PushConstantVisibilityDebug pushConstant)
+    {
+        GBufferOutput full = evaluateGBuffer(input, pushConstant, false, false, false, false, false);
         GBufferOutputNoVelocity output;
         output.albedo = full.albedo;
         output.normal = full.normal;

@@ -2858,10 +2858,10 @@ struct PushConstantReSTIRDIPresample
 // mode meant for open/unbounded worlds).
 struct PushConstantReSTIRDIPresampleReGIR
 {
+    vec4 gridCenterAndCellSize; // xyz: center, w: cell size (meters) -- kept at 16-byte row boundary for D3D12/Metal cbuffer parity
     uint64_t matrixReference; // UniformBufferObject: the light index space and the emissive triangles (RTXDI/RTXDILights.slang)
     uint64_t lightDataReference;
     uint64_t risBufferReference;
-    vec4 gridCenterAndCellSize; // xyz: center, w: cell size (meters)
     uint32_t firstLocalLightIndex;
     uint32_t numLocalLights;
     uint32_t risBufferOffset;

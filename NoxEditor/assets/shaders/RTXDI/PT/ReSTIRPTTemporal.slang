@@ -2287,11 +2287,10 @@ PSOutput fragMain(
     rcParams.distanceThreshold = pushConstant.distanceThreshold;
     rcParams.reconnectionMode = RTXDI_RESTIRPT_RECONNECTION_MODE_FOOTPRINT;
 
-    RTXDI_RuntimeParameters rParams;
+    RTXDI_RuntimeParameters rParams = (RTXDI_RuntimeParameters)0;
     rParams.neighborOffsetMask = 0;
     rParams.activeCheckerboardField = 0;
     rParams.frameIndex = pushConstant.frameIndex;
-    rParams.pad2 = 0;
 
     // Named per-pass seed (not an arbitrary literal 0) -- matches the real FullSample's
     // TemporalResampling.hlsl exactly, keeping this pass's RNG stream decorrelated from Initial

@@ -764,11 +764,29 @@ namespace Nox
                                    pathTracerNRDNeedsVelocity || m_debugMode == 15 || inspectVelocity || m_postEffects.MotionBlur;
         m_frame.gbufferVelocityWritten = writeVelocity;
 
-        nri::Pipeline* gbufferPipeline = writeVelocity ? (m_gbufferPipeline ? &m_gbufferPipeline : nullptr) : (m_gbufferPipelineNoVelocity ? &m_gbufferPipelineNoVelocity : nullptr);
+        const bool useVirtualTextures = m_virtualTextures.HasRegisteredTextures();
+        const bool hasSkinnedMeshes = m_frame.computeSkinningAdded || !m_boneMatrices.empty();
+        const bool useStaticLean = !useVirtualTextures && !hasSkinnedMeshes && !m_voxelsDrawn && m_gpuScene.GetExtendedShadingMaterialCount() == 0;
+        nri::Pipeline* gbufferPipeline = nullptr;
+        if (useVirtualTextures)
+            gbufferPipeline = writeVelocity ? (m_gbufferPipeline ? &m_gbufferPipeline : nullptr) : (m_gbufferPipelineNoVelocity ? &m_gbufferPipelineNoVelocity : nullptr);
+        else if (useStaticLean)
+            gbufferPipeline = writeVelocity ? (m_gbufferPipelineStaticNoVT ? &m_gbufferPipelineStaticNoVT : (m_gbufferPipelineNoVT ? &m_gbufferPipelineNoVT : (m_gbufferPipeline ? &m_gbufferPipeline : nullptr)))
+                                            : (m_gbufferPipelineNoVelocityStaticNoVT ? &m_gbufferPipelineNoVelocityStaticNoVT : (m_gbufferPipelineNoVelocityNoVT ? &m_gbufferPipelineNoVelocityNoVT : (m_gbufferPipelineNoVelocity ? &m_gbufferPipelineNoVelocity : nullptr)));
+        else
+            gbufferPipeline = writeVelocity ? (m_gbufferPipelineNoVT ? &m_gbufferPipelineNoVT : (m_gbufferPipeline ? &m_gbufferPipeline : nullptr))
+                                            : (m_gbufferPipelineNoVelocityNoVT ? &m_gbufferPipelineNoVelocityNoVT : (m_gbufferPipelineNoVelocity ? &m_gbufferPipelineNoVelocity : nullptr));
         // While a material has a material graph: the resolve compiled with the project's graphs (CustomLitPasses.cpp; one shader for
         // every material, the graph a pixel's material names called by its slot). Without one, the plain resolve: no graph code costs.
         if (m_gpuScene.GetGraphMaterialCount() > 0 && m_gbufferGraphPipeline && m_gbufferGraphPipelineNoVelocity)
-            gbufferPipeline = writeVelocity ? &m_gbufferGraphPipeline : &m_gbufferGraphPipelineNoVelocity;
+        {
+            if (useStaticLean && m_gbufferGraphPipelineStaticNoVT && m_gbufferGraphPipelineNoVelocityStaticNoVT)
+                gbufferPipeline = writeVelocity ? &m_gbufferGraphPipelineStaticNoVT : &m_gbufferGraphPipelineNoVelocityStaticNoVT;
+            else if (!useVirtualTextures && m_gbufferGraphPipelineNoVT && m_gbufferGraphPipelineNoVelocityNoVT)
+                gbufferPipeline = writeVelocity ? &m_gbufferGraphPipelineNoVT : &m_gbufferGraphPipelineNoVelocityNoVT;
+            else
+                gbufferPipeline = writeVelocity ? &m_gbufferGraphPipeline : &m_gbufferGraphPipelineNoVelocity;
+        }
         // (a scene of voxels only resolves too: their pixels are in the visibility buffer, Passes/VoxelPasses.cpp)
         const bool resolveMaterials = gbufferPipeline && (!m_drawList.empty() || m_voxelsDrawn);
 

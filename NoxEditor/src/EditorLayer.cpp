@@ -1516,7 +1516,7 @@ namespace Nox
             const auto written = std::filesystem::last_write_time(file, error);
             const auto size = error ? 0 : std::filesystem::file_size(file, error);
             signature += metadata.FilePath.generic_string() + '|' +
-                         std::to_string(error ? 0 : written.time_since_epoch().count()) + '|' +
+                         std::to_string(error ? 0ll : static_cast<long long>(written.time_since_epoch().count())) + '|' +
                          std::to_string(size) + '\n';
         }
         return signature;

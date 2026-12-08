@@ -20,27 +20,29 @@ struct MaterialSampleCoords
     float lodBias;   // (with a footprint)
 };
 
-float4 material_sample(UniformBufferObject ubo, uint textureIndex, int set, MaterialSampleCoords coords, SamplerState samplerState)
+float4 material_sample(UniformBufferObject ubo, uint textureIndex, int set, MaterialSampleCoords coords, SamplerState samplerState,
+                       bool allowVirtualTextures = true)
 {
     const float2 uv = material_texture_uv(coords.material, set, coords.uv[0], coords.uv[1]);
     if (coords.footprint > 0.0)
     {
         uint width, height;
-        MaterialTextureSize(ubo, textureIndex, width, height);
+        MaterialTextureSize(ubo, textureIndex, width, height, allowVirtualTextures);
         const float lod = log2(max(coords.footprint * material_texture_uv_scale(coords.material, set), 1e-20)) +
                           0.5 * log2(float(max(width * height, 1u))) + coords.lodBias;
-        return SampleMaterialTextureLevel(ubo, textureIndex, samplerState, uv, max(lod, 0.0));
+        return SampleMaterialTextureLevel(ubo, textureIndex, samplerState, uv, max(lod, 0.0), allowVirtualTextures);
     }
     if (coords.lod >= 0.0)
-        return SampleMaterialTextureLevel(ubo, textureIndex, samplerState, uv, coords.lod);
+        return SampleMaterialTextureLevel(ubo, textureIndex, samplerState, uv, coords.lod, allowVirtualTextures);
     return SampleMaterialTextureGrad(ubo, textureIndex, samplerState, uv, material_texture_uv_delta(coords.material, set, coords.ddx[0], coords.ddx[1]),
-                                     material_texture_uv_delta(coords.material, set, coords.ddy[0], coords.ddy[1]));
+                                     material_texture_uv_delta(coords.material, set, coords.ddy[0], coords.ddy[1]), allowVirtualTextures);
 }
 
 // A texture's value where the material has one, else `fallback` (the spec's "a missing texture reads 1").
-float4 material_sample_or(UniformBufferObject ubo, uint textureIndex, int set, MaterialSampleCoords coords, SamplerState samplerState, float4 fallback)
+float4 material_sample_or(UniformBufferObject ubo, uint textureIndex, int set, MaterialSampleCoords coords, SamplerState samplerState, float4 fallback,
+                          bool allowVirtualTextures = true)
 {
-    return textureIndex == 0xFFFFFFFF ? fallback : material_sample(ubo, textureIndex, set, coords, samplerState);
+    return textureIndex == 0xFFFFFFFF ? fallback : material_sample(ubo, textureIndex, set, coords, samplerState, allowVirtualTextures);
 }
 
 // A shading normal (normal-mapped) that faces away from the viewer bent back to just facing it: such a normal sees nothing (its
@@ -65,7 +67,8 @@ float3 dispersion_iors(float ior, float dispersion)
 // `backFace` a double-sided surface seen from behind (its normals flipped, as the base's). `anisotropicT` is the world direction the
 // highlights stretch along (with MaterialLobeAnisotropy).
 GBufferLobes evaluate_material_lobes(UniformBufferObject ubo, GpuMaterial material, MaterialSampleCoords coords, SamplerState samplerState,
-                                     float3 geometricNormal, float3 tangent, float tangentSign, bool backFace, out float3 anisotropicT)
+                                     float3 geometricNormal, float3 tangent, float tangentSign, bool backFace, out float3 anisotropicT,
+                                     bool allowVirtualTextures = true)
 {
     GBufferLobes lobes = gbuffer_default_lobes();
     anisotropicT = float3(0.0);
@@ -90,23 +93,23 @@ GBufferLobes evaluate_material_lobes(UniformBufferObject ubo, GpuMaterial materi
         // KHR_materials_specular with KHR_materials_ior: the IOR's F0 tinted by the specular color (at most 1), and the weight.
         const float iorF0 = ((material.ior - 1.0) / (material.ior + 1.0)) * ((material.ior - 1.0) / (material.ior + 1.0));
         const float3 color = material.specularColorFactor *
-                             material_sample_or(ubo, material.specularColorTextureIndex, material.specularColorTextureSet, coords, samplerState, float4(1.0)).rgb;
+                             material_sample_or(ubo, material.specularColorTextureIndex, material.specularColorTextureSet, coords, samplerState, float4(1.0), allowVirtualTextures).rgb;
         lobes.dielectricF0 = min(iorF0 * color, float3(1.0));
         lobes.specularWeight = material.specularStrength *
-                               material_sample_or(ubo, material.specularStrengthTextureIndex, material.specularStrengthTextureSet, coords, samplerState, float4(1.0)).a;
+                               material_sample_or(ubo, material.specularStrengthTextureIndex, material.specularStrengthTextureSet, coords, samplerState, float4(1.0), allowVirtualTextures).a;
     }
 
     if ((flags & MaterialLobeClearcoat) != 0u)
     {
         lobes.coat = material.clearcoatFactor *
-                     material_sample_or(ubo, material.clearcoatTextureIndex, material.clearcoatTextureSet, coords, samplerState, float4(1.0)).r;
+                     material_sample_or(ubo, material.clearcoatTextureIndex, material.clearcoatTextureSet, coords, samplerState, float4(1.0), allowVirtualTextures).r;
         lobes.coatRoughness = material.clearcoatRoughnessFactor *
-                              material_sample_or(ubo, material.clearcoatRoughnessTextureIndex, material.clearcoatRoughnessTextureSet, coords, samplerState, float4(1.0)).g;
+                              material_sample_or(ubo, material.clearcoatRoughnessTextureIndex, material.clearcoatRoughnessTextureSet, coords, samplerState, float4(1.0), allowVirtualTextures).g;
         // Without a coat normal map the coat is flat: the base's normal map stays below it.
         float3 coatNormal = N;
         if (material.clearcoatNormalTextureIndex != 0xFFFFFFFF && hasTangents)
         {
-            const float3 texel = material_sample(ubo, material.clearcoatNormalTextureIndex, material.clearcoatNormalTextureSet, coords, samplerState).xyz;
+            const float3 texel = material_sample(ubo, material.clearcoatNormalTextureIndex, material.clearcoatNormalTextureSet, coords, samplerState, allowVirtualTextures).xyz;
             float3 tangentNormal;
             tangentNormal.xy = texel.xy * 2.0 - 1.0;
             // A two-channel (BC5) normal map rebuilds its z, as the base's does.
@@ -121,10 +124,10 @@ GBufferLobes evaluate_material_lobes(UniformBufferObject ubo, GpuMaterial materi
 
     if ((flags & MaterialLobeSheen) != 0u)
     {
-        const float4 colorTexel = material_sample_or(ubo, material.sheenColorTextureIndex, material.sheenColorTextureSet, coords, samplerState, float4(1.0));
+        const float4 colorTexel = material_sample_or(ubo, material.sheenColorTextureIndex, material.sheenColorTextureSet, coords, samplerState, float4(1.0), allowVirtualTextures);
         lobes.sheenColor = material.sheenColorFactor * colorTexel.rgb;
         lobes.sheenRoughness = material.sheenRoughnessFactor *
-                               material_sample_or(ubo, material.sheenRoughnessTextureIndex, material.sheenRoughnessTextureSet, coords, samplerState, float4(1.0)).a;
+                               material_sample_or(ubo, material.sheenRoughnessTextureIndex, material.sheenRoughnessTextureSet, coords, samplerState, float4(1.0), allowVirtualTextures).a;
         if (max(max(lobes.sheenColor.r, lobes.sheenColor.g), lobes.sheenColor.b) <= 0.0)
             lobes.flags &= ~MaterialLobeSheen;
     }
@@ -132,11 +135,11 @@ GBufferLobes evaluate_material_lobes(UniformBufferObject ubo, GpuMaterial materi
     if ((flags & MaterialLobeIridescence) != 0u)
     {
         lobes.iridescence = material.iridescenceFactor *
-                            material_sample_or(ubo, material.iridescenceTextureIndex, material.iridescenceTextureSet, coords, samplerState, float4(1.0)).r;
+                            material_sample_or(ubo, material.iridescenceTextureIndex, material.iridescenceTextureSet, coords, samplerState, float4(1.0), allowVirtualTextures).r;
         lobes.iridescenceIor = material.iridescenceIor;
         // From the minimum (texture 0) to the maximum (texture 1); without a texture the maximum.
         const float thickness = material_sample_or(ubo, material.iridescenceThicknessTextureIndex, material.iridescenceThicknessTextureSet,
-                                                   coords, samplerState, float4(1.0)).g;
+                                                   coords, samplerState, float4(1.0), allowVirtualTextures).g;
         lobes.iridescenceThickness = lerp(material.iridescenceThicknessMinimum, material.iridescenceThicknessMaximum, thickness);
         if (lobes.iridescence <= 0.0)
             lobes.flags &= ~MaterialLobeIridescence;
@@ -150,7 +153,7 @@ GBufferLobes evaluate_material_lobes(UniformBufferObject ubo, GpuMaterial materi
         float strength = material.anisotropyStrength;
         if (material.anisotropyTextureIndex != 0xFFFFFFFF)
         {
-            const float3 texel = material_sample(ubo, material.anisotropyTextureIndex, material.anisotropyTextureSet, coords, samplerState).rgb;
+            const float3 texel = material_sample(ubo, material.anisotropyTextureIndex, material.anisotropyTextureSet, coords, samplerState, allowVirtualTextures).rgb;
             const float2 textureDirection = texel.rg * 2.0 - 1.0;
             const float2 d = dot(textureDirection, textureDirection) > 1e-8 ? normalize(textureDirection) : float2(1.0, 0.0);
             const float2 r = material.anisotropyDirection; // (cos, sin) of the rotation

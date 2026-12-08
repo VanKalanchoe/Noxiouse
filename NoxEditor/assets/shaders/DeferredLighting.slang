@@ -112,13 +112,13 @@
         return ray_hit_uv(lut, w0 * uv0 + w1 * uv1 + w2 * uv2); // through the material's UV channel 0
     }
 
-    bool trace_shadow_ray(UniformBufferObject ubo, float3 rayOrigin, float3 rayDir, float maxDist);
+    bool trace_shadow_ray(UniformBufferObject ubo, float3 rayOrigin, float3 rayDir, float maxDist, bool allowRayQuery = true);
 
     // How much of a rect light a point sees: shadow rays to 4 points of the rectangle (2 x 2 cells, jittered per pixel and frame;
     // DLSS / the temporal upscale smooths the soft shadow's grain). 1 without RT shadows.
-    float rect_light_visibility(UniformBufferObject ubo, LightData light, float3 position, float3 shadowOrigin, uint2 pixel, uint frameIndex)
+    float rect_light_visibility(UniformBufferObject ubo, LightData light, float3 position, float3 shadowOrigin, uint2 pixel, uint frameIndex, bool allowRayQuery = true)
     {
-        if (ubo.enableRTShadows == 0 || ubo.tlasDeviceAddress == 0)
+        if (!allowRayQuery || ubo.enableRTShadows == 0 || ubo.tlasDeviceAddress == 0)
             return 1.0;
         const float2 jitter = frac(float2(52.9829189 * frac(0.06711056 * float(pixel.x) + 0.00583715 * float(pixel.y)),
                                           0.7548776662 * float(frameIndex % 64u) + 0.5698402910 * float(pixel.x + pixel.y)));
@@ -129,7 +129,7 @@
             const LightPointSample sample = sample_light_point(light, position, u);
             const float3 toSample = sample.position - shadowOrigin;
             const float distance = length(toSample);
-            if (distance > 1e-5 && !trace_shadow_ray(ubo, shadowOrigin, toSample / distance, max(distance - 0.01 * ubo.unitsPerMeter, 0.0)))
+            if (distance > 1e-5 && !trace_shadow_ray(ubo, shadowOrigin, toSample / distance, max(distance - 0.01 * ubo.unitsPerMeter, 0.0), allowRayQuery))
                 visible += 1.0;
         }
         return visible * 0.25;
@@ -165,9 +165,9 @@
         return candidates > limit ? strongest[limit - 1] : 0.0;
     }
 
-    bool trace_shadow_ray(UniformBufferObject ubo, float3 rayOrigin, float3 rayDir, float maxDist)
+    bool trace_shadow_ray(UniformBufferObject ubo, float3 rayOrigin, float3 rayDir, float maxDist, bool allowRayQuery)
     {
-        if (ubo.enableRTShadows == 0 || ubo.tlasDeviceAddress == 0)
+        if (!allowRayQuery || ubo.enableRTShadows == 0 || ubo.tlasDeviceAddress == 0)
             return false;
 
         RayDesc shadowRayDesc;
@@ -222,11 +222,15 @@
         return color * aerial.a + aerial.rgb;
     }
 
-    [shader("fragment")]
-    float4 fragMain(
+    float4 evaluateDeferredLighting(
         MSOutput input,
-        uniform PushConstantDeferredLighting pushConstant
-    ) : SV_Target0
+        uniform PushConstantDeferredLighting pushConstant,
+        bool allowRayQuery,
+        bool allowDDGI = true,
+        bool allowLocalShadows = true,
+        bool allowAreaLights = true,
+        bool allowExtendedShading = true
+    )
     {
         UniformBufferObject ubo = loadUbo(pushConstant.matrixReference);
         int2 pixelCoord = int2(input.pos.xy);
@@ -286,7 +290,7 @@
                         float3 restirDiffuse = NRD_UnpackSignal(pushConstant.restirGIDenoiserMode, restirTex.Load(int3(pixelCoord, 0)));
                         return float4(restirDiffuse, 1.0);
                     }
-                    else if (ubo.ddgiIrradianceTextureIndex != 0xFFFFFFFF && ubo.ddgiDistanceTextureIndex != 0xFFFFFFFF)
+                    else if (allowDDGI && ubo.ddgiIrradianceTextureIndex != 0xFFFFFFFF && ubo.ddgiDistanceTextureIndex != 0xFFFFFFFF)
                     {
                         Texture2D normalTex = Texture2D.Handle(uint2(ubo.imageHeapIndexOffset + pushConstant.gbufferNormalIndex, 0));
                         float4 normalSample = normalTex.Load(int3(pixelCoord, 0));
@@ -414,10 +418,10 @@
 
         // The lobes past the core model (clear coat, sheen, specular, iridescence, anisotropy: GBufferLobes, PBRLighting.slang). A
         // pixel without them shades exactly as the core model below always did.
-        const GBufferLobes lobes = gbuffer_load_lobes(ubo, int2(pixelCoord), materialSample.b);
-        const bool hasLobes = lobes.flags != 0u;
+        const GBufferLobes lobes = allowExtendedShading ? gbuffer_load_lobes(ubo, int2(pixelCoord), materialSample.b) : gbuffer_default_lobes();
+        const bool hasLobes = allowExtendedShading && lobes.flags != 0u;
         // The Toon shading model (ToonShading.slang): its settings in the lobe target (a toon pixel has no lobes).
-        const bool toon = gbuffer_toon(materialSample.b) && ubo.gbufferLobesTextureIndex != 0xFFFFFFFF;
+        const bool toon = allowExtendedShading && gbuffer_toon(materialSample.b) && ubo.gbufferLobesTextureIndex != 0xFFFFFFFF;
         ToonSettings toonSettings;
         if (toon)
         {
@@ -425,7 +429,7 @@
             toonSettings = gbuffer_decode_toon(toonTex.Load(int3(int2(pixelCoord), 0)));
         }
         // The Subsurface shading model (SubsurfaceShading.slang, step R1): its settings in the lobe target.
-        const bool subsurface = gbuffer_subsurface(materialSample.b) && ubo.gbufferLobesTextureIndex != 0xFFFFFFFF;
+        const bool subsurface = allowExtendedShading && gbuffer_subsurface(materialSample.b) && ubo.gbufferLobesTextureIndex != 0xFFFFFFFF;
         SubsurfaceSettings subsurfaceSettings;
         if (subsurface)
         {
@@ -502,7 +506,7 @@
         else
         {
             BufferRef<LightData> lights = BufferRef<LightData>(ubo.lightDataReference);
-            const bool rtShadows = ubo.enableRTShadows != 0 && ubo.tlasDeviceAddress != 0;
+            const bool rtShadows = allowRayQuery && ubo.enableRTShadows != 0 && ubo.tlasDeviceAddress != 0;
             // Local lights' shadow map kernels turn per pixel and frame (interleaved gradient noise), averaged by the temporal upscale.
             const float2 noisePixel = float2(pixelCoord) + float(pushConstant.frameIndex % 64u) * float2(5.588238, 3.45367);
             const float shadowMapNoise = frac(52.9829189 * frac(0.06711056 * noisePixel.x + 0.00583715 * noisePixel.y));
@@ -514,14 +518,14 @@
                 uint lightType = (uint)light.position.w;
 
                 // (A Custom Lit surface takes a rect / disc light as a point light at its centre: the punctual path below.)
-                if (is_area_light(lightType) && !CustomLitPass) // Rect: exact diffuse, representative-point specular (PBRLighting.slang), times its soft shadow
+                if (allowAreaLights && is_area_light(lightType) && !CustomLitPass) // Rect: exact diffuse, representative-point specular (PBRLighting.slang), times its soft shadow
                 {
                     PBRInfo rectInputs = PBRInfo(1.0, NdotV, 1.0, 1.0, 1.0, perceptualRoughness, metallic, specularEnvironmentR0,
                                                  specularEnvironmentR90, alphaRoughness, diffuseColor, specularColor);
                     const float3 rectLight = hasLobes ? evaluateRectLightLobes(rectInputs, lobeShading, light, worldPos, n, v)
                                                       : evaluateRectLight(rectInputs, light, worldPos, n, v);
                     float rectMapVisibility;
-                    if (any(rectLight > 0.0) && local_light_shadow_map(ubo, i, light, worldPos, n, normalize(light.position.xyz - worldPos),
+                    if (allowLocalShadows && any(rectLight > 0.0) && local_light_shadow_map(ubo, i, light, worldPos, n, normalize(light.position.xyz - worldPos),
                                                                        shadowMapNoise, rectMapVisibility))
                         directLighting += rectLight * rectMapVisibility *
                                           contact_shadow(ubo, depthTex, pushConstant.viewportSize, worldPos, n, normalize(light.position.xyz - worldPos),
@@ -530,7 +534,7 @@
                         directLighting += rectLight; // over the shadow-ray budget: unshadowed
                     else if (any(rectLight > 0.0))
                         directLighting += rectLight * rect_light_visibility(ubo, light, worldPos, worldPos + n * raster_surface_bias(ubo, worldPos, 0.02 * ubo.unitsPerMeter),
-                                                                            uint2(pixelCoord), pushConstant.frameIndex);
+                                                                            uint2(pixelCoord), pushConstant.frameIndex, allowRayQuery);
                     continue;
                 }
 
@@ -600,7 +604,7 @@
                     // surface up from the side the sun is on (ShadowMask.slang, ShadowMapResolve.slang).
                     lightShadow = shadowFactor;
                 }
-                else if (lightType != 0 && local_light_shadow_map(ubo, i, light, worldPos, (dot(n, l) < 0.0) ? -n : n, l, shadowMapNoise, lightShadow))
+                else if (allowLocalShadows && lightType != 0 && local_light_shadow_map(ubo, i, light, worldPos, (dot(n, l) < 0.0) ? -n : n, l, shadowMapNoise, lightShadow))
                 {
                     // A local light's shadow map (Settings > Local Light Shadows: Shadow Maps) instead of its shadow ray.
                     shadowMapped = true;
@@ -610,7 +614,7 @@
                     if (backLit && i == ubo.shadowMaskLightIndex)
                     {
                         // The sun behind a leaf without the mask: its own ray from the back side, whatever the shadow-ray budget.
-                        if (trace_shadow_ray(ubo, worldPos - n * (0.02 * ubo.unitsPerMeter), l, maxDist))
+                        if (trace_shadow_ray(ubo, worldPos - n * (0.02 * ubo.unitsPerMeter), l, maxDist, allowRayQuery))
                             lightShadow = 0.0;
                     }
                     else if ((lightType == 0 || (attenuation * light.color.w > 0.001)) &&
@@ -619,7 +623,7 @@
                         // Any additional directional lights (moon, secondary suns) or any punctual light within range
                         float3 shadowNormal = (dot(n, l) < 0.0) ? -n : n;
                         float3 shadowOrigin = worldPos + shadowNormal * raster_surface_bias(ubo, worldPos, 0.02 * ubo.unitsPerMeter);
-                        if (trace_shadow_ray(ubo, shadowOrigin, l, maxDist))
+                        if (trace_shadow_ray(ubo, shadowOrigin, l, maxDist, allowRayQuery))
                         {
                             lightShadow = 0.0;
                         }
@@ -715,12 +719,18 @@
             diffuseColor,
             specularColor
         );
-        // The raster probe volume (Diffuse GI: Raster Probe Volume): the sky's reflection only as far as its probes saw the sky around
-        // the reflected ray, the room's light from there elsewhere (where SSR finds nothing on screen, it is what shows).
+        // The raster probe volume (Diffuse GI: Raster Probe Volume): gather the 8 surrounding probes once and reuse for both
+        // reflections (sky visibility + occluded room bounce) and diffuse irradiance below.
+        IrradianceVolumeSample volumeSample;
+        const bool hasVolumeSample = pushConstant.diffuseGIMode == 4 &&
+                                     irradiance_volume_gather(ubo, worldPos, n, volumeSample);
         float volumeSkyVisibility = 1.0;
         float3 volumeOccludedRadiance = float3(0.0);
-        const bool volumeReflection = pushConstant.diffuseGIMode == 4 &&
-                                      irradiance_volume_reflection(ubo, worldPos, n, environmentReflection, volumeSkyVisibility, volumeOccludedRadiance);
+        if (hasVolumeSample)
+        {
+            volumeSkyVisibility = lerp(1.0, irradiance_volume_sky_visibility(volumeSample, environmentReflection), volumeSample.weight);
+            volumeOccludedRadiance = irradiance_volume_radiance(volumeSample, environmentReflection);
+        }
         IBLResult ibl = getIBLContributionOccluded(ubo, iblInputs, n, environmentReflection, occlusion, worldPos, volumeSkyVisibility,
                                                    volumeOccludedRadiance); // the reflection probes too
         float3 ambientDiffuse = ibl.diffuse;
@@ -769,23 +779,14 @@
         else if (pushConstant.diffuseGIMode == 4)
         {
             // The irradiance volume (Diffuse GI: Raster Probe Volume, no rays): inside its box, over the environment's irradiance.
-            float3 volumeIrradiance;
-            float volumeWeight;
-            if (irradiance_volume_lookup(ubo, worldPos, n, volumeIrradiance, volumeWeight))
+            if (hasVolumeSample)
             {
-                ambientDiffuse = lerp(ambientDiffuse, volumeIrradiance * diffuseColor, volumeWeight);
-                // The sky's reflection only as far as the probes see the sky (applied in the reflection above, with the room's light).
-                if (volumeReflection)
-                    specularOcclusion = volumeSkyVisibility;
-                else
-                {
-                    const float volumeLuma = dot(volumeIrradiance, float3(0.2126, 0.7152, 0.0722));
-                    specularOcclusion = lerp(1.0, saturate(volumeLuma / skyIrradianceLuma(ubo, n)), volumeWeight);
-                    ambientSpecular *= specularOcclusion;
-                }
+                const float3 volumeIrradiance = irradiance_volume_radiance(volumeSample, n);
+                ambientDiffuse = lerp(ambientDiffuse, volumeIrradiance * diffuseColor, volumeSample.weight);
+                specularOcclusion = volumeSkyVisibility;
             }
         }
-        else if ((pushConstant.diffuseGIMode == 1 || ubo.enableDDGI != 0) && ubo.ddgiIrradianceTextureIndex != 0xFFFFFFFF && ubo.ddgiDistanceTextureIndex != 0xFFFFFFFF)
+        else if (allowDDGI && (pushConstant.diffuseGIMode == 1 || ubo.enableDDGI != 0) && ubo.ddgiIrradianceTextureIndex != 0xFFFFFFFF && ubo.ddgiDistanceTextureIndex != 0xFFFFFFFF)
         {
             Texture2D ddgiIrrTex = Texture2D.Handle(uint2(ubo.imageHeapIndexOffset + ubo.ddgiIrradianceTextureIndex, 0));
             Texture2D ddgiDistTex = Texture2D.Handle(uint2(ubo.imageHeapIndexOffset + ubo.ddgiDistanceTextureIndex, 0));
@@ -1057,3 +1058,32 @@
 
         return float4(finalColor, 1.0);
     }
+
+    [shader("fragment")]
+    float4 fragMain(
+        MSOutput input,
+        uniform PushConstantDeferredLighting pushConstant
+    ) : SV_Target0
+    {
+        return evaluateDeferredLighting(input, pushConstant, true);
+    }
+
+#ifndef NOX_CUSTOM_LIT
+    [shader("fragment")]
+    float4 fragMainNoRT(
+        MSOutput input,
+        uniform PushConstantDeferredLighting pushConstant
+    ) : SV_Target0
+    {
+        return evaluateDeferredLighting(input, pushConstant, false);
+    }
+
+    [shader("fragment")]
+    float4 fragMainRasterLean(
+        MSOutput input,
+        uniform PushConstantDeferredLighting pushConstant
+    ) : SV_Target0
+    {
+        return evaluateDeferredLighting(input, pushConstant, false, false, false, false, false);
+    }
+#endif

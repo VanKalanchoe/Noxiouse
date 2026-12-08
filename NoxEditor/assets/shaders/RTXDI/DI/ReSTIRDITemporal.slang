@@ -316,11 +316,10 @@ PSOutput fragMain(
         screenSpaceMotion = float3(velUV * pushConstant.viewportSize, 0.0);
     }
 
-    RTXDI_RuntimeParameters rParams;
+    RTXDI_RuntimeParameters rParams = (RTXDI_RuntimeParameters)0;
     rParams.neighborOffsetMask = 0;
     rParams.activeCheckerboardField = 0;
     rParams.frameIndex = pushConstant.frameIndex;
-    rParams.pad2 = 0;
 
     RTXDI_DITemporalResamplingParameters tparams;
     tparams.maxHistoryLength = pushConstant.maxHistoryLength;

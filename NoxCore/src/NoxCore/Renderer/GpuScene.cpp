@@ -30,6 +30,16 @@ namespace Nox
             return material.graphSlot != 0xFFFFFFFFu && (material.graphOutputs2 & shaderio::MaterialGraphOutput2PixelDepthOffset) != 0;
         }
 
+        // Materials using extended shading models or extra BRDF lobes beyond core Default Lit PBR.
+        bool HasExtendedShading(const shaderio::GpuMaterial& material)
+        {
+            constexpr uint32_t kGraphLobeOutputs = 0x007FC000u; // Specular, ClearCoat, Sheen, Anisotropy graph output pins (bits 14..22)
+            return material.lobes != 0u ||
+                   material.shadingModel == shaderio::ShadingModelToon ||
+                   material.shadingModel == shaderio::ShadingModelSubsurface ||
+                   (material.graphSlot != 0xFFFFFFFFu && ((material.graphOutputs & kGraphLobeOutputs) != 0u || material.graphOutputs2 != 0u));
+        }
+
         RenderBucket SelectRenderBucket(const shaderio::GpuMaterial& material)
         {
             const bool doubleSided = material.doubleSided != 0;
@@ -253,7 +263,7 @@ namespace Nox
 
     void GpuScene::Initialize(nri::Device& device, uint32_t framesInFlight)
     {
-        m_BufferRefOffsetShift = (device.getAPI() == NRI_GRAPHICS_API_D3D12) ? 32u : 0u;
+        m_BufferRefOffsetShift = (device.getAPI() == NRI_GRAPHICS_API_D3D12 || device.getAPI() == NRI_GRAPHICS_API_METAL) ? 32u : 0u;
         m_Instances.Initialize(device, framesInFlight);
         m_Transforms.Initialize(device, framesInFlight);
         m_Materials.Initialize(device, framesInFlight);
@@ -368,6 +378,8 @@ namespace Nox
             ++m_GraphMaterials;
         if (HasVertexOffset(material))
             ++m_OffsetMaterials;
+        if (HasExtendedShading(material))
+            ++m_ExtendedShadingMaterials;
         return slot;
     }
 
@@ -385,6 +397,7 @@ namespace Nox
         const bool hasGraph = material.graphSlot != 0xFFFFFFFFu;
         m_GraphMaterials += (hasGraph ? 1u : 0u) - (hadGraph ? 1u : 0u);
         m_OffsetMaterials += (HasVertexOffset(material) ? 1u : 0u) - (HasVertexOffset(m_Materials.Get(materialSlot)) ? 1u : 0u);
+        m_ExtendedShadingMaterials += (HasExtendedShading(material) ? 1u : 0u) - (HasExtendedShading(m_Materials.Get(materialSlot)) ? 1u : 0u);
         m_Materials.Edit(materialSlot) = material;
 
         // Instances copy material fields into their ray tracing records; alpha mode, unlit and double-sided also pick the
@@ -1069,6 +1082,8 @@ namespace Nox
             --m_GraphMaterials;
         if (HasVertexOffset(m_Materials.Get(materialSlot)) && m_OffsetMaterials > 0)
             --m_OffsetMaterials;
+        if (HasExtendedShading(m_Materials.Get(materialSlot)) && m_ExtendedShadingMaterials > 0)
+            --m_ExtendedShadingMaterials;
         m_Materials.Free(materialSlot);
     }
 }

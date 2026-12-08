@@ -1354,10 +1354,18 @@ namespace Nox
         bool isDLSSEnabled() const { return m_dlssEnabled; }
         void setUpscaleMode(nri::UpscalerMode mode);
         nri::UpscalerMode getUpscaleMode() const { return m_dlssMode; }
-        bool isDLSSSupported() const { return m_device && nri::isUpscalerSupported(m_device, NRI_UPSCALER_TYPE_DLSS_SR); }
+        bool isDLSSSupported() const
+        {
+            return m_device && (nri::isUpscalerSupported(m_device, NRI_UPSCALER_TYPE_DLSS_SR) ||
+                                nri::isUpscalerSupported(m_device, NRI_UPSCALER_TYPE_METALFX_TEMPORAL));
+        }
         void setDLSSRayReconstructionEnabled(bool enabled);
         bool isDLSSRayReconstructionEnabled() const { return m_dlssRayReconstructionEnabled; }
-        bool isDLSSRayReconstructionSupported() const { return m_device && nri::isUpscalerSupported(m_device, NRI_UPSCALER_TYPE_DLSS_RR); }
+        bool isDLSSRayReconstructionSupported() const
+        {
+            return m_device && (nri::isUpscalerSupported(m_device, NRI_UPSCALER_TYPE_DLSS_RR) ||
+                                nri::isUpscalerSupported(m_device, NRI_UPSCALER_TYPE_METALFX_DENOISED));
+        }
 
     private:
         template <typename MeshAsset>
@@ -1417,7 +1425,7 @@ namespace Nox
         // G-Buffer
         void createGBufferPipeline(bool forceCompile = false);
         // The G-buffer resolve's pipeline description for a source (GBufferMaterial.slang, or its material graph variant).
-        static nri::PipelineDesc gbufferPipelineDesc(const std::string& source, bool writeVelocity);
+        static nri::PipelineDesc gbufferPipelineDesc(const std::string& source, bool writeVelocity, bool allowVirtualTextures = true, bool allowSkinning = true);
         // PBR
         void createDeferredLightingPipeline(bool forceCompile = false);
         // SSAO / RTAO
@@ -1560,7 +1568,7 @@ namespace Nox
         bool createCustomLitPipelines(bool forceCompile);
         nri::Pipeline buildCustomLitDeferredPipeline(bool forceCompile); // (any thread; throws when it does not compile)
         // `withGraphs`: its mesh stage with the material graphs too (a graph's World Position Offset: CustomLitShaders::ForwardMeshSourcePath).
-        nri::Pipeline buildCustomLitForwardPipeline(bool forceCompile, bool withGraphs);
+        nri::Pipeline buildCustomLitForwardPipeline(bool forceCompile, bool withGraphs, const char* fragEntry = "fragMain");
         // The ray tracing passes with the material graphs' Opacity Mask in their alpha tests (material graph step 4c part 2): `wanted`
         // while a graph connects Opacity Mask and the variants are ready; their pipelines are created again whenever it or the graphs'
         // masks (MaterialGraphMasks.slang) changed. Main thread, waits for them (a graph build hands them over ready instead:
@@ -1588,7 +1596,7 @@ namespace Nox
         void startCustomLitBuild(const std::vector<CustomLitSource>& sources, const std::vector<ProjectMaterialGraph>& graphs);
         // The G-buffer resolve compiled with the material graphs (CustomLitShaders::GBufferSourcePath; any thread; throws when it does
         // not compile).
-        nri::Pipeline buildMaterialGraphGBufferPipeline(bool forceCompile, bool writeVelocity);
+        nri::Pipeline buildMaterialGraphGBufferPipeline(bool forceCompile, bool writeVelocity, bool allowVirtualTextures = true, bool allowSkinning = true);
         // The visibility buffer's and the shadow maps' Masked pipelines with the graphs' Opacity Mask and World Position Offset
         // (CustomLitShaders::VisibilitySourcePath).
         nri::Pipeline buildMaterialGraphVisibilityPipeline(bool forceCompile, bool shadowDepth);
@@ -1601,7 +1609,37 @@ namespace Nox
         void waitForCustomLitBuild();
         // The forward shader for lit surfaces: its Custom Lit variant while the project has Material Shaders (it shades every other
         // material as the plain one does), else the plain one.
-        const nri::Pipeline* forwardLitPipeline() const { return m_transparentLitCustomPipeline ? &m_transparentLitCustomPipeline : (m_transparentLitPipeline ? &m_transparentLitPipeline : nullptr); }
+        const nri::Pipeline* forwardLitPipeline() const
+        {
+            const bool needsRT = (uniformData.enableRTShadows != 0 || (m_rtRefractionEnabled && m_rayTracingEnabled)) && uniformData.tlasDeviceAddress != 0;
+            const bool fastPath = !needsRT && !m_virtualTextures.HasRegisteredTextures();
+            bool needsAreaLights = false;
+            for (const shaderio::LightData& light : m_lightBufferObjects)
+            {
+                if (light.position.w >= 2.5f)
+                {
+                    needsAreaLights = true;
+                    break;
+                }
+            }
+            const bool needsSceneGI = uniformData.screenGITextureIndex != 0xFFFFFFFF || uniformData.enableDDGI != 0;
+            const bool needsLocalShadows = uniformData.localShadowsReference != 0 && uniformData.localShadowLightViewsReference != 0;
+            const bool needsExtendedShading = m_gpuScene.GetExtendedShadingMaterialCount() > 0;
+            const bool rasterLean = fastPath && !needsSceneGI && !needsLocalShadows && !needsAreaLights && !needsExtendedShading;
+            if (m_transparentLitCustomPipeline)
+            {
+                if (rasterLean && m_transparentLitCustomRasterLeanPipeline)
+                    return &m_transparentLitCustomRasterLeanPipeline;
+                return (fastPath && m_transparentLitCustomNoRTPipeline) ? &m_transparentLitCustomNoRTPipeline : &m_transparentLitCustomPipeline;
+            }
+            if (m_transparentLitPipeline)
+            {
+                if (rasterLean && m_transparentLitRasterLeanPipeline)
+                    return &m_transparentLitRasterLeanPipeline;
+                return (fastPath && m_transparentLitNoRTPipeline) ? &m_transparentLitNoRTPipeline : &m_transparentLitPipeline;
+            }
+            return nullptr;
+        }
         // The Masked buckets' visibility / shadow depth pipeline: the material graph variant (a graph's Opacity Mask; World Position Offset,
         // whose materials the GPU scene puts in these buckets) while a material has a graph and it is built, else the plain one.
         const nri::Pipeline* visibilityMaskPipeline() const
@@ -1806,6 +1844,8 @@ namespace Nox
         nri::ShaderCompiler m_shaderCompiler{};
         nri::Pipeline m_unlitPipeline{};
         nri::Pipeline m_transparentLitPipeline{};
+        nri::Pipeline m_transparentLitNoRTPipeline{};
+        nri::Pipeline m_transparentLitRasterLeanPipeline{};
         // The same fragments into the order-independent transparency targets (accumulation, revealage, entity IDs).
         nri::Pipeline m_unlitOITPipeline{};
         nri::Pipeline m_transparentLitOITPipeline{};
@@ -1819,8 +1859,14 @@ namespace Nox
         // G-Buffer
         nri::Pipeline m_gbufferPipeline{};
         nri::Pipeline m_gbufferPipelineNoVelocity{};
+        nri::Pipeline m_gbufferPipelineNoVT{};
+        nri::Pipeline m_gbufferPipelineNoVelocityNoVT{};
+        nri::Pipeline m_gbufferPipelineStaticNoVT{};
+        nri::Pipeline m_gbufferPipelineNoVelocityStaticNoVT{};
         // PBR
         nri::Pipeline m_deferredLightingPipeline{};
+        nri::Pipeline m_deferredLightingNoRTPipeline{};
+        nri::Pipeline m_deferredLightingRasterLeanPipeline{};
         // SSAO: mutually exclusive with a future RTAO (both would only ever feed the same occlusion slot -- see
         // PushConstantSSAO's comment in shaderIO.h), so this is a plain toggle, not an enum with only one real member.
         nri::Pipeline m_ssaoPipeline{};
@@ -2366,6 +2412,8 @@ namespace Nox
         // Custom Lit (CustomLitShaders.h): the deferred lighting and the forward shader compiled with the project's Material Shaders.
         nri::Pipeline m_customLitPipeline;
         nri::Pipeline m_transparentLitCustomPipeline;
+        nri::Pipeline m_transparentLitCustomNoRTPipeline;
+        nri::Pipeline m_transparentLitCustomRasterLeanPipeline;
         std::vector<std::string> m_customLitPaths; // slot -> Material Shader path ("" : none), as the pass's pipeline in use has them
         std::vector<std::string> m_customLitRequestedPaths; // as the latest build request gave them (the next one keeps these slots)
         CustomLitStatus m_customLitStatus;
@@ -2376,6 +2424,8 @@ namespace Nox
             std::mutex Mutex;
             nri::Pipeline Deferred;
             nri::Pipeline Forward;
+            nri::Pipeline ForwardNoRT;
+            nri::Pipeline ForwardRasterLean;
             bool DeferredDone = false;
             bool ForwardDone = false;
             bool Failed = false;
@@ -2385,6 +2435,10 @@ namespace Nox
             // The material graphs' variant of the G-buffer resolve (both pipelines: with and without motion vectors).
             nri::Pipeline GBuffer;
             nri::Pipeline GBufferNoVelocity;
+            nri::Pipeline GBufferNoVT;
+            nri::Pipeline GBufferNoVelocityNoVT;
+            nri::Pipeline GBufferStaticNoVT;
+            nri::Pipeline GBufferNoVelocityStaticNoVT;
             nri::Pipeline Visibility;
             nri::Pipeline ShadowDepthMask;
             nri::Pipeline StableDepth;
@@ -2419,6 +2473,10 @@ namespace Nox
         // materials are packed with -- all three as the variant in use has them.
         nri::Pipeline m_gbufferGraphPipeline;
         nri::Pipeline m_gbufferGraphPipelineNoVelocity;
+        nri::Pipeline m_gbufferGraphPipelineNoVT;
+        nri::Pipeline m_gbufferGraphPipelineNoVelocityNoVT;
+        nri::Pipeline m_gbufferGraphPipelineStaticNoVT;
+        nri::Pipeline m_gbufferGraphPipelineNoVelocityStaticNoVT;
         nri::Pipeline m_visibilityGraphPipeline;        // (Masked buckets of the visibility pass)
         nri::Pipeline m_shadowDepthMaskGraphPipeline;   // (Masked / unlit buckets of the shadow maps)
         nri::Pipeline m_stableEntityDepthGraphPipeline; // (the editor's stable entity IDs / depth)
@@ -2511,6 +2569,7 @@ namespace Nox
         std::array<void*, MAX_FRAMES_IN_FLIGHT> m_irradianceSunUniformsMapped{};
         std::array<nri::Buffer, MAX_FRAMES_IN_FLIGHT> m_irradianceSunCullViews;
         nri::Pipeline m_irradianceCapturePipeline;
+        nri::Pipeline m_irradianceCaptureNoVTPipeline;
         nri::Pipeline m_irradiancePackPipeline;
         nri::Pipeline m_irradianceRelightPipeline;
         struct IrradianceCaptureFrame
