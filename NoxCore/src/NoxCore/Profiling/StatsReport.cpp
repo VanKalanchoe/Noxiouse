@@ -49,8 +49,10 @@ namespace Nox
             return static_cast<double>(bytes) / BytesPerMegabyte;
         }
 
-        std::string_view UpscaleModeName(nri::UpscalerMode mode)
+        std::string_view UpscaleModeName(nri::UpscalerMode mode, bool metalFX)
         {
+            if (mode == NRI_UPSCALER_MODE_DLAA)
+                return metalFX ? "Native AA" : "DLAA";
             constexpr std::array<std::string_view, 6> Names = { "Off", "DLAA", "Quality", "Balanced", "Performance", "UltraPerformance" };
             const size_t index = static_cast<size_t>(mode);
             return index < Names.size() ? Names[index] : "Unknown";
@@ -79,14 +81,27 @@ namespace Nox
         // Only the settings that are active for the current pipeline, mirroring the editor's Settings panel.
         void AppendRendererSettings(std::string& out, Renderer& renderer)
         {
-            const bool dlssActive = renderer.isDLSSEnabled() && renderer.getUpscaleMode() != NRI_UPSCALER_MODE_OFF;
-            const bool rayReconstruction = dlssActive && renderer.isDLSSRayReconstructionEnabled();
+            const bool upscalerActive = renderer.isUpscalerActive();
+            const bool upscalerDenoiser = renderer.isUpscalerDenoiserActive();
+            const bool nrdAvailable = renderer.isNRDAvailable();
+            const char* upscalerName = renderer.getUpscalerName();
+            const char* denoiserShortName = renderer.getUpscalerDenoiserShortName();
 
             out += "Renderer\n";
-            if (dlssActive)
-                AppendSetting(out, "DLSS: {} | Ray Reconstruction {}", UpscaleModeName(renderer.getUpscaleMode()), OnOff(rayReconstruction));
+            if (upscalerActive)
+            {
+                AppendSetting(out, "{}: {} | {} {}", upscalerName,
+                              UpscaleModeName(renderer.getUpscaleMode(), renderer.isUsingMetalFX()),
+                              renderer.getUpscalerDenoiserToggleName(), OnOff(upscalerDenoiser));
+            }
+            else if (renderer.isDLSSSupported())
+            {
+                AppendSetting(out, "{}: OFF", upscalerName);
+            }
             else
-                AppendSetting(out, "DLSS: OFF");
+            {
+                AppendSetting(out, "Upscaler: Unavailable");
+            }
 
             if (renderer.isPathTracingEnabled())
             {
@@ -113,21 +128,34 @@ namespace Nox
                     AppendSetting(out, "ReSTIR DI/GI with path tracer: OFF");
                 }
 
-                AppendSetting(out, "Denoiser: {}", rayReconstruction ? "DLSS RR" : DenoiserName(static_cast<uint8_t>(renderer.getNRDPTDenoiser())));
+                AppendSetting(out, "Denoiser: {}", upscalerDenoiser ? std::string_view(denoiserShortName)
+                                                                    : (nrdAvailable ? DenoiserName(static_cast<uint8_t>(renderer.getNRDPTDenoiser())) : std::string_view("Off")));
             }
             else if (renderer.getRayTracingEnabled())
             {
                 AppendSetting(out, "Pipeline: Hybrid Ray Tracing");
 
                 if (renderer.getRayTracingShadows())
-                    AppendSetting(out, "RT shadows: ON | NRD SIGMA {}", OnOff(renderer.getNRDShadowsEnabled()));
+                {
+                    if (nrdAvailable)
+                        AppendSetting(out, "RT shadows: ON | NRD SIGMA {}", OnOff(renderer.getNRDShadowsEnabled()));
+                    else
+                        AppendSetting(out, "RT shadows: ON");
+                }
                 else
+                {
                     AppendSetting(out, "RT shadows: OFF");
+                }
 
                 if (renderer.getRayTracingReflections())
-                    AppendSetting(out, "RT reflections: ON | denoiser {}", rayReconstruction ? "DLSS RR" : DenoiserName(static_cast<uint8_t>(renderer.getNRDReflectionDenoiser())));
+                {
+                    AppendSetting(out, "RT reflections: ON | denoiser {}", upscalerDenoiser ? std::string_view(denoiserShortName)
+                                                                                            : (nrdAvailable ? DenoiserName(static_cast<uint8_t>(renderer.getNRDReflectionDenoiser())) : std::string_view("Off")));
+                }
                 else
+                {
                     AppendSetting(out, "RT reflections: OFF");
+                }
 
                 switch (renderer.getDiffuseGIMode())
                 {
@@ -143,7 +171,7 @@ namespace Nox
                 case 2:
                     AppendSetting(out, "Diffuse GI: ReSTIR GI | spatial samples {} | max history {} | denoiser {}",
                                   renderer.getReSTIRGINumSpatialSamples(), renderer.getReSTIRGIMaxHistoryLength(),
-                                  DenoiserName(static_cast<uint8_t>(renderer.getNRDGIDenoiser())));
+                                  nrdAvailable ? DenoiserName(static_cast<uint8_t>(renderer.getNRDGIDenoiser())) : std::string_view("Off"));
                     break;
                 case 4:
                     AppendSetting(out, "Diffuse GI: Raster Probe Volume ({}) | {} probes, {} captured, {} waiting | captures {} / relights {} per frame",
@@ -161,7 +189,8 @@ namespace Nox
                     AppendSetting(out, "Direct lighting: ReSTIR DI | local light samples {} | infinite light samples {} | spatial samples {} | max history {} | ReGIR {} | denoiser {}",
                                   renderer.getReSTIRDINumLocalLightSamples(), renderer.getReSTIRDINumInfiniteLightSamples(),
                                   renderer.getReSTIRDINumSpatialSamples(), renderer.getReSTIRDIMaxHistoryLength(),
-                                  OnOff(renderer.getReGIREnabled()), DenoiserName(static_cast<uint8_t>(renderer.getNRDDIDenoiser())));
+                                  OnOff(renderer.getReGIREnabled()),
+                                  nrdAvailable ? DenoiserName(static_cast<uint8_t>(renderer.getNRDDIDenoiser())) : std::string_view("Off"));
                 }
                 else
                 {

@@ -30,7 +30,7 @@ namespace Nox
         const bool reflectionDistance = rayReconstruction && frame.rtReflectionsAdded && !frame.restirPTActive && !frame.pathTracerActive;
         if (rayReconstruction && !pathTracerGuides)
         {
-            m_renderGraph.AddPass("RR Guides", RGPassFlags::None,
+            m_renderGraph.AddPass(isUsingMetalFX() ? "MetalFX Guides" : "RR Guides", RGPassFlags::None,
                 [&](RGBuilder& builder)
                 {
                     builder.Read(resources.Depth);
@@ -84,15 +84,18 @@ namespace Nox
                                 : nullptr;
             if (bad && !m_dlssCameraWarned)
             {
-                NOX_CORE_WARN("DLSS: the camera's {} is not invertible (det view {:g}, det projection {:g}, previous {:g} / {:g}, render {}x{}, "
-                              "near {:g}, fov {:g})", bad, glm::determinant(uniformData.view), glm::determinant(uniformData.nonJitteredProj),
+                NOX_CORE_WARN("{}: the camera's {} is not invertible (det view {:g}, det projection {:g}, previous {:g} / {:g}, render {}x{}, "
+                              "near {:g}, fov {:g})", getUpscalerName(), bad, glm::determinant(uniformData.view), glm::determinant(uniformData.nonJitteredProj),
                               glm::determinant(uniformData.prevView), glm::determinant(uniformData.prevProj), m_renderSize.width,
                               m_renderSize.height, m_cameraNear, m_cameraFOV);
             }
             m_dlssCameraWarned = bad != nullptr;
         }
 
-        m_renderGraph.AddPass("DLSS", RGPassFlags::OwnCommandBuffer,
+        const char* passName = isUsingMetalFX()
+            ? (rayReconstruction ? "MetalFX Denoised" : getUpscalerName())
+            : (rayReconstruction ? "DLSS RR" : "DLSS");
+        m_renderGraph.AddPass(passName, RGPassFlags::OwnCommandBuffer,
             [&](RGBuilder& builder)
             {
                 ReadLitScene(builder, resources, frame.restirPTActive, frame.pathTracerActive, frame.ptNRDAdded, frame.pathTracerWriteIndex);
@@ -118,7 +121,8 @@ namespace Nox
                 if (rayReconstruction && frame.rrColorBeforeTransparency)
                     builder.Read(resources.RRColorBeforeTransparency);
                 builder.Write(resources.DLSSOutput);
-                builder.RecordExclusive("Streamline");
+                if (!isUsingMetalFX())
+                    builder.RecordExclusive("Streamline");
             },
             [this, res = &resources, rayReconstruction, pathTracerGuides](RGPassContext& context)
             {

@@ -1006,13 +1006,15 @@ namespace Nox
         bool isPathTracingAccumulation() const { return m_pathTracingAccumulation; }
         void setNRDShadowsEnabled(bool enabled)
         {
+            if (!isNRDAvailable())
+                enabled = false;
             if (m_nrdShadowsEnabled != enabled)
             {
                 m_nrdShadowsEnabled = enabled;
                 m_renderGraph.ResetHistory(NRDHistoryKey);
             }
         }
-        bool getNRDShadowsEnabled() const { return m_nrdShadowsEnabled; }
+        bool getNRDShadowsEnabled() const { return m_nrdShadowsEnabled && isNRDAvailable(); }
         Nox::NRDReflectionDenoiser getNRDReflectionDenoiser() const { return m_nrdReflectionDenoiser; }
         void setNRDReflectionDenoiser(Nox::NRDReflectionDenoiser mode);
 
@@ -1159,11 +1161,10 @@ namespace Nox
         // each frame blends into the reprojected history. The path tracer accumulates by itself and skips it.
         void setTAAEnabled(bool enabled) { m_taaEnabled = enabled; }
         bool getTAAEnabled() const { return m_taaEnabled; }
-        // Whether TAA resolves this frame: on, DLSS not evaluating, no path tracer.
+        // Whether TAA resolves this frame: on, upscaler not evaluating, no path tracer.
         bool isTAAActive() const
         {
-            const bool dlss = m_dlssEnabled && m_dlssMode != NRI_UPSCALER_MODE_OFF && isDLSSSupported();
-            return m_taaEnabled && m_taaPipeline && !dlss && !m_pathTracingEnabled;
+            return m_taaEnabled && m_taaPipeline && !isUpscalerActive() && !m_pathTracingEnabled;
         }
         void setCameraJitterEnabled(bool enabled) { m_cameraJitterEnabled = enabled; }
         bool getCameraJitterEnabled() const { return m_cameraJitterEnabled; }
@@ -1356,15 +1357,84 @@ namespace Nox
         nri::UpscalerMode getUpscaleMode() const { return m_dlssMode; }
         bool isDLSSSupported() const
         {
-            return m_device && (nri::isUpscalerSupported(m_device, NRI_UPSCALER_TYPE_DLSS_SR) ||
-                                nri::isUpscalerSupported(m_device, NRI_UPSCALER_TYPE_METALFX_TEMPORAL));
+            return static_cast<bool>(m_dlssSR);
         }
         void setDLSSRayReconstructionEnabled(bool enabled);
         bool isDLSSRayReconstructionEnabled() const { return m_dlssRayReconstructionEnabled; }
         bool isDLSSRayReconstructionSupported() const
         {
-            return m_device && (nri::isUpscalerSupported(m_device, NRI_UPSCALER_TYPE_DLSS_RR) ||
-                                nri::isUpscalerSupported(m_device, NRI_UPSCALER_TYPE_METALFX_DENOISED));
+            return static_cast<bool>(m_dlssRR);
+        }
+        bool isMetalBackend() const
+        {
+            return m_device && m_device.getAPI() == NRI_GRAPHICS_API_METAL;
+        }
+        bool isNRDAvailable() const
+        {
+            return m_device && nri::isDenoiserAvailable(m_device);
+        }
+        bool isUsingMetalFX() const
+        {
+            if (m_upscalerSRType.has_value())
+            {
+                return *m_upscalerSRType == NRI_UPSCALER_TYPE_METALFX_TEMPORAL ||
+                       *m_upscalerSRType == NRI_UPSCALER_TYPE_METALFX_DENOISED ||
+                       *m_upscalerSRType == NRI_UPSCALER_TYPE_METALFX_SPATIAL;
+            }
+            if (m_upscalerRRType.has_value())
+                return *m_upscalerRRType == NRI_UPSCALER_TYPE_METALFX_DENOISED;
+            return isMetalBackend();
+        }
+        bool isUpscalerActive() const
+        {
+            return m_dlssEnabled && m_dlssMode != NRI_UPSCALER_MODE_OFF && isDLSSSupported();
+        }
+        bool isUpscalerDenoiserActive() const
+        {
+            return isUpscalerActive() && m_dlssRayReconstructionEnabled && isDLSSRayReconstructionSupported();
+        }
+        bool doesUpscalerNeedJitter() const
+        {
+            return isUpscalerActive() && (m_upscalerSRType != NRI_UPSCALER_TYPE_METALFX_SPATIAL || isUpscalerDenoiserActive());
+        }
+        const char* getUpscalerName() const
+        {
+            if (m_upscalerSRType.has_value())
+            {
+                switch (*m_upscalerSRType)
+                {
+                case NRI_UPSCALER_TYPE_DLSS_SR: return "DLSS";
+                case NRI_UPSCALER_TYPE_METALFX_TEMPORAL: return "MetalFX";
+                case NRI_UPSCALER_TYPE_METALFX_SPATIAL: return "MetalFX Spatial";
+                default: break;
+                }
+            }
+            return isMetalBackend() ? "MetalFX" : "DLSS";
+        }
+        const char* getUpscalerNativeAAModeName() const
+        {
+            return isUsingMetalFX() ? "Native AA" : "DLAA";
+        }
+        const char* getUpscalerDenoiserName() const
+        {
+            if (m_upscalerRRType.has_value())
+            {
+                switch (*m_upscalerRRType)
+                {
+                case NRI_UPSCALER_TYPE_DLSS_RR: return "DLSS Ray Reconstruction";
+                case NRI_UPSCALER_TYPE_METALFX_DENOISED: return "MetalFX Denoised";
+                default: break;
+                }
+            }
+            return isUsingMetalFX() ? "MetalFX Denoised" : "DLSS Ray Reconstruction";
+        }
+        const char* getUpscalerDenoiserShortName() const
+        {
+            return isUsingMetalFX() ? "MetalFX Denoised" : "DLSS RR";
+        }
+        const char* getUpscalerDenoiserToggleName() const
+        {
+            return isUsingMetalFX() ? "MetalFX Denoised" : "Ray Reconstruction";
         }
 
     private:
@@ -3485,6 +3555,8 @@ namespace Nox
         float m_cameraFOV = 30.0f;
         nri::Upscaler m_dlssSR{};
         nri::Upscaler m_dlssRR{};
+        std::optional<nri::UpscalerType> m_upscalerSRType;
+        std::optional<nri::UpscalerType> m_upscalerRRType;
         nri::Denoiser m_denoiser{};
         NoxUI::UIDrawList m_uiDrawList;
         NoxUI::UIDrawList m_gameUIDrawList;

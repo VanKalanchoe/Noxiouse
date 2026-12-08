@@ -145,11 +145,12 @@ namespace Nox
                         c->RenderQuality = "Custom";
                     Project::SaveActive();
                 },
-                "Each preset sets every feature on or off. Raster rungs trace no rays: Raster Low: shadow maps, SSAO, SSR, raster probe "
-                "volume GI, DLSS Performance. Raster Medium: + contact shadows, GTAO, DLSS Balanced. Raster High: + SSGI, Auto Exposure, OIT. "
-                "Ray Traced Low: RT sun shadows, screen-probe GI (24 px), SSAO, DLSS Performance. Ray Traced Medium: + RT reflections, probes "
-                "16 px, DLSS Balanced. Ray Traced High: + RTAO, RT glass, DLSS Quality. Ray Traced Ultra: High with every light shadowed, Ray "
-                "Reconstruction, Auto Exposure, OIT. The project opens with it; changing a setting in Renderer Settings makes it Custom for "
+                std::string("Each preset sets every feature on or off. Raster rungs trace no rays: Raster Low: shadow maps, SSAO, SSR, raster probe "
+                "volume GI, ") + r->getUpscalerName() + " Performance. Raster Medium: + contact shadows, GTAO, " + r->getUpscalerName() +
+                " Balanced. Raster High: + SSGI, Auto Exposure, OIT. Ray Traced Low: RT sun shadows, screen-probe GI (24 px), SSAO, " +
+                r->getUpscalerName() + " Performance. Ray Traced Medium: + RT reflections, probes 16 px, " + r->getUpscalerName() +
+                " Balanced. Ray Traced High: + RTAO, RT glass, " + r->getUpscalerName() + " Quality. Ray Traced Ultra: High with every light shadowed, " +
+                r->getUpscalerDenoiserToggleName() + ", Auto Exposure, OIT. The project opens with it; changing a setting in Renderer Settings makes it Custom for "
                 "this session.");
             rendering.Text([r]() { return std::string("The renderer's settings now equal: ") + Renderer::GetQualityName(r->GetCurrentQuality()); });
 

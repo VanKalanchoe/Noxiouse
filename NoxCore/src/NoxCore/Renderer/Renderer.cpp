@@ -630,13 +630,37 @@ namespace Nox
         m_device = nri::createDevice(deviceDesc);
         NOX_CORE_ASSERT(m_device, "Failed to create NRI device");
         if (nri::isUpscalerSupported(m_device, NRI_UPSCALER_TYPE_DLSS_SR))
+        {
             m_dlssSR = nri::createUpscaler(m_device, NRI_UPSCALER_TYPE_DLSS_SR);
+            if (m_dlssSR)
+                m_upscalerSRType = NRI_UPSCALER_TYPE_DLSS_SR;
+        }
         else if (nri::isUpscalerSupported(m_device, NRI_UPSCALER_TYPE_METALFX_TEMPORAL))
+        {
             m_dlssSR = nri::createUpscaler(m_device, NRI_UPSCALER_TYPE_METALFX_TEMPORAL);
+            if (m_dlssSR)
+                m_upscalerSRType = NRI_UPSCALER_TYPE_METALFX_TEMPORAL;
+        }
+        else if (nri::isUpscalerSupported(m_device, NRI_UPSCALER_TYPE_METALFX_SPATIAL))
+        {
+            m_dlssSR = nri::createUpscaler(m_device, NRI_UPSCALER_TYPE_METALFX_SPATIAL);
+            if (m_dlssSR)
+                m_upscalerSRType = NRI_UPSCALER_TYPE_METALFX_SPATIAL;
+        }
         if (nri::isUpscalerSupported(m_device, NRI_UPSCALER_TYPE_DLSS_RR))
+        {
             m_dlssRR = nri::createUpscaler(m_device, NRI_UPSCALER_TYPE_DLSS_RR);
+            if (m_dlssRR)
+                m_upscalerRRType = NRI_UPSCALER_TYPE_DLSS_RR;
+        }
         else if (nri::isUpscalerSupported(m_device, NRI_UPSCALER_TYPE_METALFX_DENOISED))
+        {
             m_dlssRR = nri::createUpscaler(m_device, NRI_UPSCALER_TYPE_METALFX_DENOISED);
+            if (m_dlssRR)
+                m_upscalerRRType = NRI_UPSCALER_TYPE_METALFX_DENOISED;
+        }
+        if (!isNRDAvailable())
+            m_nrdShadowsEnabled = false;
         const double deviceMs = millisecondsSince(startupBegin);
 
         // Staging for every upload, right after the device: startup already uploads (textures, IBL inputs). A ring on
@@ -1307,9 +1331,9 @@ namespace Nox
         setPathTracingEnabled(false);
         setRayTracingEnabled(preset.RayTracing);
         setRayTracingShadows(preset.RTShadows);
-        setNRDShadowsEnabled(true);
+        setNRDShadowsEnabled(isNRDAvailable());
         setRayTracingReflections(preset.RTReflections);
-        if (preset.RTReflections)
+        if (preset.RTReflections && isNRDAvailable())
             setNRDReflectionDenoiser(Nox::NRDReflectionDenoiser::REBLUR);
         if (preset.RTAO)
             setRTAOEnabled(true);
@@ -1319,10 +1343,10 @@ namespace Nox
         setDiffuseGIMode(preset.DiffuseGI);
         setDDGIEnabled(preset.DiffuseGI == 1 || preset.DiffuseGI == 3);
         m_screenProbeTileSize = preset.ScreenProbeTile;
-        if (preset.DiffuseGI == 2)
+        if (preset.DiffuseGI == 2 && isNRDAvailable())
             setNRDGIDenoiser(Nox::NRDDiffuseDenoiser::REBLUR);
         setDirectLightingMode(preset.DirectLighting);
-        if (preset.DirectLighting == 1)
+        if (preset.DirectLighting == 1 && isNRDAvailable())
             setNRDDIDenoiser(Nox::NRDDiffuseDenoiser::REBLUR);
         if (isDLSSSupported())
         {
@@ -1549,7 +1573,7 @@ namespace Nox
                 if (anyDisabled)
                 {
                     m_renderGraph.ResetHistory(NRDHistoryKey);
-                    NOX_CORE_INFO("[Denoising] DLSS Ray Reconstruction activated: NRD REBLUR/RELAX automatically disabled (mutually exclusive).");
+                    NOX_CORE_INFO("[Denoising] {} activated: NRD REBLUR/RELAX automatically disabled (mutually exclusive).", getUpscalerDenoiserName());
                 }
             }
         }
@@ -1557,25 +1581,29 @@ namespace Nox
 
     void Renderer::setNRDReflectionDenoiser(Nox::NRDReflectionDenoiser mode)
     {
+        if (!isNRDAvailable())
+            mode = Nox::NRDReflectionDenoiser::Off;
         if (m_nrdReflectionDenoiser != mode)
         {
             m_nrdReflectionDenoiser = mode;
             m_renderGraph.ResetHistory(NRDHistoryKey);
 
-            // Mutual Exclusion: NRD REBLUR/RELAX conflicts with DLSS Ray Reconstruction
+            // Mutual Exclusion: NRD REBLUR/RELAX conflicts with upscaler denoising (DLSS-RR / MetalFX Denoised)
             if (mode != Nox::NRDReflectionDenoiser::Off && m_dlssRayReconstructionEnabled)
             {
                 m_dlssRayReconstructionEnabled = false;
                 m_renderGraph.ResetHistory(DLSSHistoryKey);
                 if (m_dlssEnabled)
                     m_pendingRenderResolutionUpdate = true;
-                NOX_CORE_INFO("[Denoising] NRD Reflection Denoiser activated: DLSS Ray Reconstruction automatically disabled (mutually exclusive).");
+                NOX_CORE_INFO("[Denoising] NRD Reflection Denoiser activated: {} automatically disabled (mutually exclusive).", getUpscalerDenoiserName());
             }
         }
     }
 
     void Renderer::setNRDGIDenoiser(Nox::NRDDiffuseDenoiser mode)
     {
+        if (!isNRDAvailable())
+            mode = Nox::NRDDiffuseDenoiser::Off;
         if (m_nrdGIDenoiser != mode)
         {
             m_nrdGIDenoiser = mode;
@@ -1587,13 +1615,15 @@ namespace Nox
                 m_renderGraph.ResetHistory(DLSSHistoryKey);
                 if (m_dlssEnabled)
                     m_pendingRenderResolutionUpdate = true;
-                NOX_CORE_INFO("[Denoising] NRD GI Denoiser activated: DLSS Ray Reconstruction automatically disabled (mutually exclusive).");
+                NOX_CORE_INFO("[Denoising] NRD GI Denoiser activated: {} automatically disabled (mutually exclusive).", getUpscalerDenoiserName());
             }
         }
     }
 
     void Renderer::setNRDDIDenoiser(Nox::NRDDiffuseDenoiser mode)
     {
+        if (!isNRDAvailable())
+            mode = Nox::NRDDiffuseDenoiser::Off;
         if (m_nrdDIDenoiser != mode)
         {
             m_nrdDIDenoiser = mode;
@@ -1605,13 +1635,15 @@ namespace Nox
                 m_renderGraph.ResetHistory(DLSSHistoryKey);
                 if (m_dlssEnabled)
                     m_pendingRenderResolutionUpdate = true;
-                NOX_CORE_INFO("[Denoising] NRD DI Denoiser activated: DLSS Ray Reconstruction automatically disabled (mutually exclusive).");
+                NOX_CORE_INFO("[Denoising] NRD DI Denoiser activated: {} automatically disabled (mutually exclusive).", getUpscalerDenoiserName());
             }
         }
     }
 
     void Renderer::setNRDPTDenoiser(Nox::NRDDiffuseDenoiser mode)
     {
+        if (!isNRDAvailable())
+            mode = Nox::NRDDiffuseDenoiser::Off;
         if (m_nrdPTDenoiser != mode)
         {
             m_nrdPTDenoiser = mode;
@@ -1623,7 +1655,7 @@ namespace Nox
                 m_renderGraph.ResetHistory(DLSSHistoryKey);
                 if (m_dlssEnabled)
                     m_pendingRenderResolutionUpdate = true;
-                NOX_CORE_INFO("[Denoising] NRD Path Tracer Denoiser activated: DLSS Ray Reconstruction automatically disabled (mutually exclusive).");
+                NOX_CORE_INFO("[Denoising] NRD Path Tracer Denoiser activated: {} automatically disabled (mutually exclusive).", getUpscalerDenoiserName());
             }
         }
     }
@@ -5915,7 +5947,7 @@ namespace Nox
         autoExposureDesc.Usage = NRI_TEXTURE_USAGE_STORAGE;
         autoExposureDesc.MipLevels = 9;
         resources.AutoExposure = graph.CreateTexture("Auto Exposure", autoExposureDesc);
-        resources.DLSSOutput = graph.CreateTexture("DLSS Output", outputTarget(NRI_FORMAT_R16G16B16A16_SFLOAT));
+        resources.DLSSOutput = graph.CreateTexture(isUsingMetalFX() ? "MetalFX Output" : "DLSS Output", outputTarget(NRI_FORMAT_R16G16B16A16_SFLOAT));
 
         resources.RawShadowMask = graph.CreateTexture("Raw Shadow Mask", renderTarget(NRI_FORMAT_R16G16_SFLOAT));
         resources.DenoisedShadowMask = graph.CreateTexture("Denoised Shadow Mask", renderTarget(NRI_FORMAT_R16G16_SFLOAT));
@@ -6274,17 +6306,15 @@ namespace Nox
             uniformData.textureLodBias = upscaleBias;
             uniformData.pathTracerTexLodBias = upscaleBias - 1.0f;
             uniformData.mipFeedbackLodBias = m_pathTracingEnabled ? uniformData.pathTracerTexLodBias : uniformData.textureLodBias;
-            uniformData.rayReconstructionActive = (m_dlssEnabled && m_dlssMode != NRI_UPSCALER_MODE_OFF && isDLSSSupported() &&
-                                                   m_dlssRayReconstructionEnabled && isDLSSRayReconstructionSupported()) ? 1u : 0u;
+            uniformData.rayReconstructionActive = isUpscalerDenoiserActive() ? 1u : 0u;
         }
         {
             // Ray tracing resolution: which pixel of each block the reduced RT passes trace this frame (all four over four frames).
             static constexpr uint32_t BlockOrder[4][2] = { { 0, 0 }, { 1, 1 }, { 1, 0 }, { 0, 1 } };
             // Full resolution when an upsample pipeline is missing (a pass would then trace its full extent with the reduced
-            // pattern: garbage), and under DLSS Ray Reconstruction (it wants its own per-pixel noise, not 2x2-upsampled input).
+            // pattern: garbage), and under upscaler denoising (DLSS-RR / MetalFX Denoised want per-pixel noise, not 2x2-upsampled input).
             const bool upsampleReady = m_rtUpsamplePipelines[0] && m_rtUpsamplePipelines[1] && m_rtUpsamplePipelines[2];
-            const bool rayReconstruction = m_dlssEnabled && m_dlssMode != NRI_UPSCALER_MODE_OFF && m_dlssRayReconstructionEnabled &&
-                                           isDLSSRayReconstructionSupported();
+            const bool rayReconstruction = isUpscalerDenoiserActive();
             uniformData.rtSubsample = (upsampleReady && !rayReconstruction) ? std::max(m_rtSubsample, 1u) : 1u;
             const uint32_t* offset = BlockOrder[m_sceneFrameCounter % 4];
             uniformData.rtSubsampleOffset = uniformData.rtSubsample > 1 ? (offset[0] | (offset[1] << 16)) : 0u;
@@ -7938,7 +7968,7 @@ namespace Nox
         // not just "DLSS enabled" (mode == Off means evaluateDLSS never runs, so jitter shouldn't
         // either - the "Camera Subpixel Jitter" toggle only has an effect while DLSS is genuinely off).
         const bool enableJitter =
-            (m_cameraJitterEnabled || isTAAActive() || (m_dlssEnabled && m_dlssMode != NRI_UPSCALER_MODE_OFF && isDLSSSupported()))
+            (m_cameraJitterEnabled || isTAAActive() || doesUpscalerNeedJitter())
             && m_viewportSize.width > 0
             && m_viewportSize.height > 0;
 
@@ -8090,8 +8120,7 @@ namespace Nox
         // will actually run this frame, matching that exact gate in RecordCommandBuffer.
         const bool enableJitter =
             !m_orthographic && // the jitter offsets the projection's perspective terms, which an ortho projection does not have
-            (m_cameraJitterEnabled || isTAAActive() ||
-                (m_dlssEnabled && m_dlssMode != NRI_UPSCALER_MODE_OFF && isDLSSSupported()))
+            (m_cameraJitterEnabled || isTAAActive() || doesUpscalerNeedJitter())
             && m_viewportSize.width > 0
             && m_viewportSize.height > 0;
         // Only advance temporal state once per frame (ignores secondary calls like OnOverlayRender)
