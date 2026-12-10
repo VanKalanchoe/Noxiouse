@@ -54,6 +54,8 @@ namespace Nox
         void SetAcousticMaterial(AssetHandle handle, NoxAudio::AcousticMaterial material);
         // A material's physical surface (empty: Default); saved in the registry.
         void SetPhysicalSurface(AssetHandle handle, const std::string& surface);
+        // A texture's Filter (Linear / Nearest): saved in the registry; the renderer re-packs the materials using it (no reimport).
+        void SetTextureFilter(AssetHandle handle, TextureFilter filter);
         
         void ImportAsset(const std::filesystem::path& sourcePath, const std::filesystem::path& destPath, AssetType targetType = AssetType::None, const MeshImportSettings& meshSettings = {});
         // Registers an asset file that already exists (relative to the asset directory) and returns its handle.

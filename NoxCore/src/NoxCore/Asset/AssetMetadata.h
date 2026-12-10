@@ -28,6 +28,15 @@ namespace Nox
     };
     inline constexpr uint32_t VirtualTextureAutoSize = 4096;
 
+    // How a texture is filtered where it is drawn (Unreal's texture Filter): Linear blends the texels (photos, painted textures);
+    // Nearest keeps each texel a sharp square (pixel art, block textures). Mips are kept either way (no shimmer far away). Not cooked
+    // into the texels: changing it needs no reimport.
+    enum class TextureFilter : uint8_t
+    {
+        Linear = 0,
+        Nearest
+    };
+
     struct TextureSpecification
     {
         bool flip = false;
@@ -35,6 +44,7 @@ namespace Nox
         nri::ImageFormat format = NRI_FORMAT_SRGBA8; // Default to sRGB
         TextureCompression compression = TextureCompression::Default;
         VirtualTextureMode virtualTexture = VirtualTextureMode::Auto;
+        TextureFilter filter = TextureFilter::Linear;
     };
     
     // Unreal Interchange: merge the imported meshes of a kind into fewer submeshes (one per material). glTF has no

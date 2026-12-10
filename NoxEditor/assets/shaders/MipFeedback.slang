@@ -93,8 +93,8 @@ void reportMaterialTextureLod(UniformBufferObject ubo, uint textureIndex, float2
         return;
     if (isVirtualMaterialTexture(textureIndex))
         reportVirtualTextureFeedback(ubo, textureIndex, uv, lod);
-    else if (textureIndex < MipFeedbackSlots)
-        reportMipFeedbackLod(ubo, textureIndex, lod);
+    else if ((textureIndex & ~MaterialTextureNearest) < MipFeedbackSlots) // (the slot: a filter flag is not part of it)
+        reportMipFeedbackLod(ubo, textureIndex & ~MaterialTextureNearest, lod);
 }
 
 // The mip (or virtual texture tile) the texture is asked for by these UV derivatives (raster passes).
@@ -104,6 +104,6 @@ void reportMipFeedback(UniformBufferObject ubo, uint textureIndex, float2 uv, fl
         return;
     if (isVirtualMaterialTexture(textureIndex))
         reportVirtualTextureFeedback(ubo, textureIndex, uv, virtualTextureLod(virtualTextureOf(ubo, textureIndex), ddxUV, ddyUV) + ubo.mipFeedbackLodBias);
-    else if (textureIndex < MipFeedbackSlots)
-        reportMipFeedbackLod(ubo, textureIndex, relativeMipLod(ubo, textureIndex, ddxUV, ddyUV));
+    else if ((textureIndex & ~MaterialTextureNearest) < MipFeedbackSlots)
+        reportMipFeedbackLod(ubo, textureIndex & ~MaterialTextureNearest, relativeMipLod(ubo, textureIndex, ddxUV, ddyUV));
 }

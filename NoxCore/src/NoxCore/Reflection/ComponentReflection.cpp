@@ -406,13 +406,21 @@ namespace Nox
                 .Field("FallingPieces",   &VoxelWorldComponent::FallingPieces)
                     .DisplayName("Falling Pieces")
                     .Tooltip("In Play: a dig takes out what it leaves unconnected to the ground (a pillar cut at its foot, an overhang dug "
-                             "free) and drops it as a physics body. Multiplayer: every machine drops its own copy")
+                             "free) and drops it as a physics body that can be dug further. Multiplayer: the server's pieces, the same in "
+                             "every window")
                 .Field("MaxPieceVoxels",  &VoxelWorldComponent::MaxPieceVoxels)
                     .DisplayName("Max Piece Voxels").Range(1.0, 1000000.0)
                     .Tooltip("The largest group of voxels that can fall: a larger one counts as attached (cave ceilings, the terrain)")
                 .Field("PieceLifetime",   &VoxelWorldComponent::PieceLifetime)
                     .DisplayName("Piece Lifetime (s)").Speed(0.5f).Range(0.0, 3600.0).Format("{:.0f}")
                     .Tooltip("How long a fallen piece stays before it disappears, in seconds (0: until Play stops)")
+                .Field("PiecesSettle",    &VoxelWorldComponent::PiecesSettle)
+                    .DisplayName("Pieces Settle")
+                    .Tooltip("A fallen piece that has come to rest on the world turns back into world voxels where it lies (a tumbled piece "
+                             "is filled into the grid as it lies); off: pieces stay physics bodies until Piece Lifetime")
+                .Field("PieceSettleSeconds", &VoxelWorldComponent::PieceSettleSeconds)
+                    .DisplayName("Settle After (s)").Speed(0.1f).Range(0.1, 600.0).Format("{:.1f}")
+                    .Tooltip("How long a fallen piece must lie still on the world before it settles into voxels, in seconds")
                 .Field("Endless",         &VoxelWorldComponent::Endless)
                     .Tooltip("An endless world: generated around the camera (and the players) as they move, the far parts unloaded. Region "
                              "Radius is then not used. Every Voxel Primary Visibility draws it")

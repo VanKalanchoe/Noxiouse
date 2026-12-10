@@ -435,4 +435,43 @@ namespace Nox::Voxel
         piece = std::move(grid);
         return true;
     }
+
+    std::vector<std::pair<glm::ivec3, MaterialId>> PieceToWorldVoxels(const VoxelWorld& piece, const glm::dmat4& localToWorld)
+    {
+        std::vector<std::pair<glm::ivec3, MaterialId>> out;
+        std::vector<glm::ivec3> voxels;
+        PieceVoxels(piece, voxels);
+        if (voxels.empty())
+            return out;
+        glm::ivec3 lo = voxels.front(), hi = voxels.front();
+        for (const glm::ivec3& v : voxels)
+        {
+            lo = glm::min(lo, v);
+            hi = glm::max(hi, v);
+        }
+        // The piece's box turned into the world: the world voxels to test.
+        glm::dvec3 worldLo(1e18), worldHi(-1e18);
+        for (int corner = 0; corner < 8; ++corner)
+        {
+            const glm::dvec3 p((corner & 1) ? hi.x + 1 : lo.x, (corner & 2) ? hi.y + 1 : lo.y, (corner & 4) ? hi.z + 1 : lo.z);
+            const glm::dvec3 w(localToWorld * glm::dvec4(p, 1.0));
+            worldLo = glm::min(worldLo, w);
+            worldHi = glm::max(worldHi, w);
+        }
+        const glm::dmat4 worldToLocal = glm::inverse(localToWorld);
+        const glm::ivec3 from(glm::floor(worldLo)), to(glm::floor(worldHi));
+        for (int32_t y = from.y; y <= to.y; ++y)
+            for (int32_t z = from.z; z <= to.z; ++z)
+                for (int32_t x = from.x; x <= to.x; ++x)
+                {
+                    const glm::dvec3 local(worldToLocal * glm::dvec4(glm::dvec3(x, y, z) + glm::dvec3(0.5), 1.0));
+                    const glm::ivec3 cell(glm::floor(local + glm::dvec3(1e-9))); // (a centre exactly on a face: the cell above it, every time)
+                    if (glm::any(glm::lessThan(cell, lo)) || glm::any(glm::greaterThan(cell, hi)))
+                        continue;
+                    const MaterialId material = piece.GetVoxel(cell);
+                    if (material != Air)
+                        out.emplace_back(glm::ivec3(x, y, z), material);
+                }
+        return out;
+    }
 }

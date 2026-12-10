@@ -2783,6 +2783,33 @@ namespace Nox
                 Notify(NoxUI::UINotificationSeverity::Info, "Reimporting", manager->GetMetadata(handle).FilePath.filename().string());
             }
         }, false, hasSource || entry.Type == AssetType::Texture2D });
+        if (entry.Type == AssetType::Texture2D)
+        {
+            // Unreal's texture Filter: the selected textures (or this one) drawn smooth or with sharp texels -- no reimport.
+            auto setFilter = [this, handle](TextureFilter filter)
+            {
+                EditorAssetManager* manager = Assets();
+                if (!manager)
+                    return;
+                std::vector<AssetHandle> handles;
+                if (m_Tiles && m_Tiles->m_Selected.contains(handle))
+                    handles.assign(m_Tiles->m_Selected.begin(), m_Tiles->m_Selected.end());
+                else
+                    handles.push_back(handle);
+                for (AssetHandle selectedHandle : handles)
+                    if (manager->GetMetadata(selectedHandle).Type == AssetType::Texture2D)
+                        manager->SetTextureFilter(selectedHandle, filter);
+                Notify(NoxUI::UINotificationSeverity::Info, filter == TextureFilter::Nearest ? "Texture Filter: Pixel (Nearest)" : "Texture Filter: Smooth (Linear)",
+                       handles.size() == 1 ? manager->GetMetadata(handle).FilePath.filename().string() : std::format("{} textures", handles.size()));
+            };
+            const bool nearest = metadata.TextureSpec.filter == TextureFilter::Nearest;
+            NoxUI::UIMenuItem filterMenu{ "Texture Filter", "", {}, false, true, false, false,
+                                          "How the texture is drawn: Smooth blends its texels (photos, painted textures); Pixel keeps each texel a sharp "
+                                          "square (pixel art, voxel block textures). Applies to the selected textures; no reimport." };
+            filterMenu.SubItems.push_back({ "Smooth (Linear)", "", [setFilter]() { setFilter(TextureFilter::Linear); }, false, true, !nearest });
+            filterMenu.SubItems.push_back({ "Pixel (Nearest)", "", [setFilter]() { setFilter(TextureFilter::Nearest); }, false, true, nearest });
+            items.push_back(std::move(filterMenu));
+        }
         items.push_back({ "", "", {}, true });
         items.push_back({ "Copy Path", "", [this, path = entry.Path]()
         {

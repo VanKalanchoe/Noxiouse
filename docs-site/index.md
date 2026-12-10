@@ -113,6 +113,7 @@ file-reference
 
 ## What's New (November 2026)
 
+- **Voxel finish (2026-12-10):** pixel-sharp textures (Content Browser > Texture Filter > Pixel (Nearest)), block textures on fallen pieces, pieces settling back into world blocks when they come to rest (multiplayer: placed by the server), corner shading on far coarse cells, block textures in the bounce-light probes and the Unlit view. See Assets & Streaming section 5.
 - **Falling pieces in step across players (2026-12-10):** in multiplayer the server owns fallen voxel pieces -- their position, motion and voxels are replicated, so every window shows them land and get dug the same way; NoxEditor's Play and NoxRuntime log the renderer settings in effect for comparing their look. See Assets & Streaming section 5.
 - **Click where the cursor is (2026-12-05):** C# `Input.MousePosition`, `Input.IsMouseInView` and `Camera.ScreenPointToRay` (script API 27) -- the ray through a pixel of the game's view; VoxelDigTest digs where the cursor points (the view's centre only during mouse look). See the C# API reference.
 - **Diggable falling pieces (Voxel plan VX8 part 2, 2026-12-05):** a fallen voxel piece can be dug like the world -- the hole cuts its look and collision, a piece dug through splits in two, one dug away goes; in multiplayer every machine digs its own copy. C# `VoxelHit.VoxelCenter` / `Piece` (script API 26). See Assets & Streaming section 5.

@@ -913,6 +913,10 @@ STATIC_CONST uint32_t MipFeedbackNone = 0xFFFFFFFF;
 // column), always mapping the finest resident tile at or above it -- its own when resident, else an ancestor's -- so a sample takes
 // one lookup and never finds a hole. The tail stands in when no ancestor is resident.
 STATIC_CONST uint32_t MaterialTextureVirtual = 0x40000000;
+// A material texture index with this flag is sampled with the nearest-texel filter (the texture's Filter: Nearest -- pixel art, block
+// textures; mips kept). MaterialTextureFlags: every flag bit, masked off to get the image's slot.
+STATIC_CONST uint32_t MaterialTextureNearest = 0x20000000;
+STATIC_CONST uint32_t MaterialTextureFlags = 0x60000000;
 STATIC_CONST uint32_t VirtualTileSize = 128;    // texels of a tile, without borders (VirtualTextureLayout::TileSize)
 STATIC_CONST uint32_t VirtualTileBorder = 4;    // texels on each side, copied from the neighbors (filtering stays in the tile)
 STATIC_CONST uint32_t VirtualTileStride = 136;  // VirtualTileSize + 2 * VirtualTileBorder: a pool slot's texels per side

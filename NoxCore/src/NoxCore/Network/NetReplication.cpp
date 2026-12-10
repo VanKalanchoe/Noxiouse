@@ -196,6 +196,8 @@ namespace Nox::Net
         }
         if (m_Client)
             m_Client->OnMessage = nullptr;
+        if (m_Scene)
+            m_Scene->SetVoxelPlaceHandler({});
         if (m_HooksInstalled && m_Scene)
             if (IPhysics3DScene* physics = m_Scene->GetPhysics3DScene())
                 physics->SetTickCallbacks({}, {});
@@ -205,6 +207,8 @@ namespace Nox::Net
 
     void NetReplication::SetScene(Scene* scene)
     {
+        if (m_Scene && m_Scene != scene)
+            m_Scene->SetVoxelPlaceHandler({}); // (the old scene places its own voxels again)
         m_Scene = scene;
         m_LastStates.clear();
         m_NextRead.clear();
@@ -246,6 +250,9 @@ namespace Nox::Net
                                        { return s_VoxelEditFilter ? s_VoxelEditFilter(client, brush, material) : std::string(); });
                 m_Voxel->SetEditApplied([](uint32_t client, const Voxel::VoxelBrush& brush, const std::string& material, const Voxel::BrushResult& result)
                                         { if (s_VoxelEditApplied) s_VoxelEditApplied(client, brush, material, result); });
+                // A settling piece's voxels: placed by the sync (here and on every client).
+                m_Scene->SetVoxelPlaceHandler([this](const std::vector<std::pair<glm::ivec3, uint16_t>>& voxels)
+                                              { if (m_Voxel) m_Voxel->PlaceVoxels(voxels); });
             }
             else
                 m_Voxel = std::make_unique<Voxel::VoxelNetSync>(Voxel::VoxelNetSync::Role::Client, *m_VoxelHost,

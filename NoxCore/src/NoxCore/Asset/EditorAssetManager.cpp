@@ -546,6 +546,16 @@ namespace Nox
         SerializeAssetRegistry();
     }
 
+    void EditorAssetManager::SetTextureFilter(AssetHandle handle, TextureFilter filter)
+    {
+        const auto found = m_AssetRegistry.find(handle);
+        if (m_ReadOnly || found == m_AssetRegistry.end() || found->second.Type != AssetType::Texture2D || found->second.TextureSpec.filter == filter)
+            return;
+        found->second.TextureSpec.filter = filter;
+        SerializeAssetRegistry();
+        Renderer::OnTextureSettingsChanged(); // (the materials and voxel worlds sample it with the new filter from the next frame)
+    }
+
     void EditorAssetManager::OnAssetModifiedOnDisk(const std::filesystem::path& absolutePath)
     {
         // Runs on the watcher thread: only queue the path, Update() matches it against the registry.
@@ -2289,6 +2299,8 @@ namespace Nox
             if (metadata.TextureSpec.virtualTexture != VirtualTextureMode::Auto)
                 out << YAML::Key << "VirtualTexture" << YAML::Value
                     << (metadata.TextureSpec.virtualTexture == VirtualTextureMode::On ? "On" : "Off");
+            if (metadata.TextureSpec.filter != TextureFilter::Linear)
+                out << YAML::Key << "Filter" << YAML::Value << "Nearest";
             out << YAML::EndMap;
         }
 
@@ -2642,6 +2654,8 @@ namespace Nox
                                                         : mode == "Off" ? VirtualTextureMode::Off
                                                                         : VirtualTextureMode::Auto;
                 }
+                if (specNode["Filter"])
+                    metadata.TextureSpec.filter = specNode["Filter"].as<std::string>() == "Nearest" ? TextureFilter::Nearest : TextureFilter::Linear;
             }
 
             if (const YAML::Node surface = node["PhysicalSurface"])

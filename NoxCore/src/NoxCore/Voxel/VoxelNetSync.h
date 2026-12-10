@@ -45,8 +45,9 @@ namespace Nox::Voxel
         ChunkRequest = 68, // client -> server
         Chunks = 69,       // server -> client
         Reveal = 70,       // server -> a client: secret voxels exposed near that client's entities (§3b; each client its own)
+        Place = 71,        // server -> clients: voxels the game placed (a fallen piece settling into the world, 2026-12-10)
     };
-    constexpr uint8_t VoxelNetFirstMessage = 64, VoxelNetLastMessage = 70;
+    constexpr uint8_t VoxelNetFirstMessage = 64, VoxelNetLastMessage = 71;
 
     // What the server allows a client's brushes (the Voxel World component's fields). 0: no limit.
     struct VoxelNetLimits
@@ -114,6 +115,9 @@ namespace Nox::Voxel
         // Returns what was applied here; `refused` says why nothing was (a client before the server's world arrived, a brush over
         // the limits).
         VoxelSceneWorld::EditResult Apply(const VoxelBrush& brush, const std::string& material, std::string* refused = nullptr);
+        // Server: voxels the game places (a fallen piece settling back into the world) -- set here and sent to every synchronized client,
+        // which sets the same. Not a player's brush: no limits, no edit filter. Nothing on a client (the server places).
+        VoxelSceneWorld::EditResult PlaceVoxels(const std::vector<std::pair<glm::ivec3, MaterialId>>& voxels);
 
         // A message of this layer (its type byte read already: VoxelNetFirstMessage .. VoxelNetLastMessage). False: malformed (the
         // caller drops the connection). Messages that need the world wait while it is being built (Update applies them).
@@ -214,6 +218,10 @@ namespace Nox::Voxel
         void ClientVoxelPositions(uint32_t client, const VoxelSceneWorld& world, std::vector<glm::dvec3>& out);
         void FlushReveals(VoxelSceneWorld& world);
         void SendReveals(uint32_t client, const std::vector<std::pair<glm::ivec3, MaterialId>>& revealed, VoxelSceneWorld& world);
+        // A list of voxels (a palette of material names, then each voxel's index): Reveal's and Place's encoding.
+        void SendVoxelList(uint32_t client, VoxelNetMessage type, const std::vector<std::pair<glm::ivec3, MaterialId>>& voxels, VoxelSceneWorld& world);
+        bool ReadVoxelList(NoxNet::NetReader& reader, VoxelSceneWorld& world, std::vector<std::pair<glm::ivec3, MaterialId>>& voxels, uint32_t& count);
+        bool ReceivePlace(NoxNet::NetReader& reader, VoxelSceneWorld& world);
         // Client
         bool Process(uint8_t type, NoxNet::NetReader& reader, VoxelSceneWorld& world);
         bool ReceiveEdit(NoxNet::NetReader& reader, VoxelSceneWorld& world);

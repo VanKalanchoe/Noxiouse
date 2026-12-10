@@ -1067,6 +1067,10 @@ namespace Nox
         bool FallingPieces = true;
         int32_t MaxPieceVoxels = 20000;
         float PieceLifetime = 30.0f;
+        // A piece that has rested (its body asleep) PieceSettleSeconds on the world's voxels turns back into world voxels where it lies
+        // (2026-12-10; the server decides in multiplayer). Off: pieces stay bodies until PieceLifetime.
+        bool PiecesSettle = true;
+        float PieceSettleSeconds = 2.0f;
         // The edits made in the editor (VX5 part 2: the Voxel Brush tool), saved with the scene ("VoxelWorldEdits"), replayed when the
         // world is built. Immutable: each edit makes a new one (null: none).
         std::shared_ptr<const Voxel::VoxelEdits> Edits;
@@ -1100,6 +1104,7 @@ namespace Nox
         uint64_t Key = 0;
         uint32_t ContentVersion = 0;
         bool Predicted = false;
+        float RestSeconds = 0.0f; // how long its body has been asleep (settling)
     };
 
     // Runtime state for a VfxComponent instance (not serialized).

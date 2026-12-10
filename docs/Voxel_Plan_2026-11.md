@@ -565,7 +565,14 @@ pieces -- NetworkIdentity on its pieces, pose and motion through the NET5 physic
 (Voxel::EncodePiece, re-sent when a dig changes them); clients show a predicted copy matched by Voxel::PieceKey until the server's
 arrives, and dig no piece themselves. Also: a log line when a piece's lifetime ends (the "disappears after a few seconds" report was the
 30 s lifetime, which split parts share), and both programs log the renderer settings in effect (the "NoxRuntime is darker" report:
-editor-only Renderer Settings changes). Offline: key and contents round trip (53 checks); the replication not run here.
+editor-only Renderer Settings changes). Offline: key and contents round trip (53 checks); the replication not run here. User-tested
+2026-12-10 after the relevancy fix ("works now").
+
+**Voxel leftovers (2026-12-10, the user's choice):** a texture Filter (Nearest: pixel-sharp, everywhere the texture is drawn), block
+textures on pieces (DynamicMeshes sections), pieces settling into world voxels at rest (Pieces Settle / Settle After; the server places
+them in multiplayer: VoxelNetSync::PlaceVoxels), corner shading on coarse cells (voxel_occupied_lod), block textures in the irradiance
+probe capture and the Unlit view. Offline: 54 checks; shaders compiled for Vulkan and D3D12. Not run on a GPU here. Open: corner
+shading in the forward views.
 
 The voxel draw (box list + DDA, depth only) in every pass that draws geometry itself: sun shadow cascades (cascade caching invalidated
 by edits inside a cascade's bounds), the local-light shadow atlas, the irradiance volume and reflection probe captures, extra views

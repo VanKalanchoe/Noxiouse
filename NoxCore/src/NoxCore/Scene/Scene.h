@@ -4,6 +4,7 @@
 #include <ankerl/unordered_dense.h>
 #include <entt/entt.hpp>
 #include <filesystem>
+#include <functional>
 #include <map>
 #include <memory>
 #include <string>
@@ -189,6 +190,10 @@ namespace Nox
         // server's id -- the client's predicted copy with the same key goes; and new contents for one already here (dug on the server).
         Entity SpawnReplicatedVoxelPiece(UUID id, std::span<const uint8_t> content, const TransformComponent& transform);
         bool SetVoxelPieceContent(Entity entity, std::span<const uint8_t> content);
+        // Who places a settling piece's voxels: a multiplayer server's voxel sync (NetReplication installs it: placed there and sent to
+        // every client); none: this scene sets them itself (single player).
+        using VoxelPlaceHandler = std::function<void(const std::vector<std::pair<glm::ivec3, uint16_t>>&)>;
+        void SetVoxelPlaceHandler(VoxelPlaceHandler handler) { m_VoxelPlaceHandler = std::move(handler); }
         // How long a client's predicted piece waits for the server's before it goes (seconds).
         static constexpr float PredictedPieceSeconds = 3.0f;
         // Multiplayer's voxel sync (VX5 part 3, Voxel/VoxelNetSync): the ready world this scene edits (its own copy, made on the first
@@ -494,6 +499,11 @@ namespace Nox
         // built on a worker thread once the world is ready and goes to the physics scene while Play / Simulate runs; `wait` (Play /
         // Simulate start): the world and its collision are finished first, as a level load, so nothing falls through the ground.
         void UpdateVoxelWorld(bool wait = false);
+        // Main thread, once a frame in Play: the fallen pieces age (gone after their lifetime) and settle back into the world (Pieces Settle).
+        void UpdateVoxelPieces(float deltaTime);
+        // A resting piece's voxels into the world where they lie (only into air, and only when one stands on a world voxel); false: not now.
+        bool SettleVoxelPiece(Entity entity);
+        VoxelPlaceHandler m_VoxelPlaceHandler;
         void UpdateVoxelCollision();
         static const VoxelWorldCacheEntry* FindCachedVoxelWorld(const Voxel::VoxelSceneWorldDesc& desc);
         static void RememberVoxelWorld(const std::shared_ptr<Voxel::VoxelSceneWorld>& world, const std::shared_ptr<Voxel::VoxelCollision>& collision);

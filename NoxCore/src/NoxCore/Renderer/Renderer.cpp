@@ -311,12 +311,28 @@ namespace Nox
 
         std::erase_if(s_TextureDescriptorCache, [&](const auto& entry)
         {
-            return std::find(slots.begin(), slots.end(), static_cast<uint32_t>(entry.second) & ~shaderio::MaterialTextureVirtual) != slots.end();
+            return std::find(slots.begin(), slots.end(), static_cast<uint32_t>(entry.second) & ~shaderio::MaterialTextureFlags) != slots.end();
         });
 
         // GPU materials may still point at the freed slots.
         if (s_Instance)
             s_Instance->m_gpuMaterialsDirty = true;
+    }
+
+    void Renderer::OnTextureSettingsChanged()
+    {
+        s_TextureDescriptorCache.clear();
+        if (s_Instance)
+        {
+            s_Instance->m_gpuMaterialsDirty = true;
+            s_Instance->m_voxels.TexturesPending = true; // (block textures resolved again: VoxelPasses compares and uploads)
+        }
+    }
+
+    // The flags a texture asset's settings add to its material texture index (Nearest: its Filter).
+    static uint32_t MaterialTextureSettingFlags(AssetHandle handle)
+    {
+        return handle != 0 && AssetManager::GetMetadata(handle).TextureSpec.filter == TextureFilter::Nearest ? shaderio::MaterialTextureNearest : 0u;
     }
 
     // Main thread. Returns true when the misses were dropped (the registry changed, a missing texture may exist now).
@@ -365,7 +381,8 @@ namespace Nox
         }
 
         const uint32_t slot = texture->GetDescriptorIndexSlot();
-        const int descriptorIndex = static_cast<int>(s_VirtualTextureSlots.contains(slot) ? slot | shaderio::MaterialTextureVirtual : slot);
+        const int descriptorIndex = static_cast<int>((s_VirtualTextureSlots.contains(slot) ? slot | shaderio::MaterialTextureVirtual : slot) |
+                                                     MaterialTextureSettingFlags(handle));
         descriptorCache.emplace(path, descriptorIndex);
         return descriptorIndex;
     }
@@ -386,7 +403,7 @@ namespace Nox
             return 0xFFFFFFFFu;
         held.push_back(Ref<Asset>(texture)); // (a slot in use is never freed: the asset stays loaded while the materials hold it)
         const uint32_t slot = texture->GetDescriptorIndexSlot();
-        return s_VirtualTextureSlots.contains(slot) ? slot | shaderio::MaterialTextureVirtual : slot;
+        return (s_VirtualTextureSlots.contains(slot) ? slot | shaderio::MaterialTextureVirtual : slot) | MaterialTextureSettingFlags(handle);
     }
 
     void Renderer::CollectAssetReferences(std::unordered_set<AssetHandle>& outHandles) const
