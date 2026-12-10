@@ -124,6 +124,10 @@ namespace Nox
         void SnapSelectionToFloor();
         void SnapSelectionToGrid();
         AssetHandle GetShapeAsset(PrimitiveShape shape);
+        // The Basic template's floor material (Unreal's WorldGridMaterial): a grid texture made here (1 m squares, 10 cm lines) laid out
+        // in world space by a material graph (World Position / 1 m -> Texture Sample), so it stays true however the floor is scaled. In the
+        // project's Materials/WorldGrid/ (the project's own, shipped like any of its assets); 0 when it could not be made.
+        AssetHandle GetWorldGridMaterial();
         AssetHandle RegisterSceneAsset(const std::filesystem::path& scenePath);
         void AdoptStartSceneIfNone(const std::filesystem::path& scenePath);
         void ApplyBasicSceneView();
@@ -301,6 +305,8 @@ namespace Nox
         Scope<StreamingTestWorldGenerator> m_TestWorldGeneration;
         // File > Package Game / Server, Create > Streaming Test World (EditorLayerDialogs.cpp).
         void ShowPackageDialog(bool server);
+        // File > Save Project as Template...: copies the project into the user templates the Project Manager lists.
+        void ShowSaveTemplateDialog();
         void ShowStreamingTestWorldDialog();
         void CancelStreamingTestWorld();
         // The MCP server (EditorLayerMcp.cpp; NoxEditor's tools through Mcp::EditorContext). An MCP edit names the next undo step.

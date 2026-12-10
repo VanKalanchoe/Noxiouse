@@ -44,6 +44,8 @@
 
 #include "NoxCore/Asset/AssetManager.h"
 #include "NoxCore/Asset/Material.h"
+#include "NoxCore/Asset/MaterialSerializer.h"
+#include "NoxCore/Core/Version.h"
 #include "NoxCore/Asset/SceneImporter.h"
 #include "NoxCore/Asset/TextureImporter.h"
 #include "NoxCore/Audio/AudioMixer.h"
@@ -523,6 +525,12 @@ namespace Nox
             MaterialEdits::Clear(); // (asked about before: what is left belonged to the project being left)
             SaveLayoutFiles(); // the project being left keeps its layout
         }
+        if (const std::string problem = ProjectLibrary::CheckProjectCompatibility(path); !problem.empty())
+        {
+            NOX_CORE_ERROR("Could not open the project '{}': {}", path.string(), problem);
+            Notify(NoxUI::UINotificationSeverity::Error, "Project not opened", problem);
+            return false;
+        }
         if (!Project::Load(path))
         {
             NOX_CORE_ERROR("Could not open the project '{}'", path.string());
@@ -561,6 +569,15 @@ namespace Nox
         if (!m_CustomLitSignature.empty())
             WriteMaterialShaderEditorSettings();
 
+        // The scripts project finds this computer's engine through Intermediate/Nox.Engine.props (written on every opening, as Unity
+        // regenerates its .csproj files); one made before that names an absolute path and is upgraded first.
+        {
+            std::string propsError;
+            if (!ProjectLibrary::WriteEngineProps(Project::GetActiveProjectDirectory(), propsError))
+                NOX_CORE_WARN("Scripts: {}", propsError);
+            if (const std::filesystem::path csproj = ScriptEngine::GetProjectScriptsProject(); !csproj.empty())
+                ProjectLibrary::UpgradeScriptsProject(csproj, Project::GetActiveProjectDirectory());
+        }
         m_ScriptBuilder.SetProject(ScriptEngine::GetProjectScriptsProject());
         if (ScriptEngine::IsInitialized())
         {
@@ -574,8 +591,12 @@ namespace Nox
         else if (hadProject)
             NewScene();
 
-        if (m_CreateBasicScene && project && project->GetConfig().StartScene == 0)
+        // A new Basic project's scene (Saved/NewProject.txt until it is saved: a first opening that failed builds it the next time).
+        const bool basicPending = project && ProjectLibrary::HasPendingBasicScene(Project::GetActiveProjectDirectory());
+        if ((m_CreateBasicScene || basicPending) && project && project->GetConfig().StartScene == 0)
             CreateBasicScene();
+        else if (basicPending)
+            ProjectLibrary::ClearPendingBasicScene(Project::GetActiveProjectDirectory()); // (it has a Start Scene: nothing to build)
         m_CreateBasicScene = false;
 
         {
@@ -1330,6 +1351,8 @@ namespace Nox
             instance.AtFileLayout = true;
             floor.GetComponent<TransformComponent>().Scale = glm::vec3(50.0f, 1.0f, 50.0f);
             floor.MarkTransformDirty();
+            if (const AssetHandle grid = GetWorldGridMaterial(); grid != 0)
+                floor.AddComponent<MaterialComponent>().MaterialAssets = { grid };
             floor.AddComponent<RigidBody3DComponent>().Type = RigidBody3DComponent::BodyType::Static;
             auto& box = floor.AddComponent<BoxCollider3DComponent>();
             box.HalfExtents = glm::vec3(WorldUnits::FromMeters(0.5f), WorldUnits::FromMeters(0.05f), WorldUnits::FromMeters(0.5f));
@@ -1337,12 +1360,18 @@ namespace Nox
             AssetManager::RequestAsset(plane);
         }
 
+        // A perspective camera that flies in Play (the project's FreeCamera behaviour, Unreal's default spectator).
         Entity camera = scene.CreateEntity("Camera");
-        camera.AddComponent<CameraComponent>().Primary = true;
+        auto& cameraComponent = camera.AddComponent<CameraComponent>();
+        cameraComponent.Primary = true;
+        cameraComponent.Camera.SetProjectionType(SceneCamera::ProjectionType::Perspective);
         auto& cameraTransform = camera.GetComponent<TransformComponent>();
         cameraTransform.Translation = glm::dvec3(0.0, WorldUnits::FromMeters(2.0f), WorldUnits::FromMeters(8.0f));
         cameraTransform.Rotation = glm::vec3(glm::radians(-12.0f), 0.0f, 0.0f);
         camera.MarkTransformDirty();
+        if (const std::filesystem::path csproj = ScriptEngine::GetProjectScriptsProject();
+            !csproj.empty() && std::filesystem::exists(csproj.parent_path() / "Source" / "FreeCamera.cs"))
+            camera.AddComponent<ScriptComponent>().ClassNames = { Project::GetActive()->GetConfig().Name + ".FreeCamera" };
 
         const std::filesystem::path path = Project::GetActiveAssetDirectory() / "Scenes" / "Main.nox";
         std::error_code error;
@@ -1350,10 +1379,132 @@ namespace Nox
         SerializeScene(m_EditorScene, path);
         m_EditorScenePath = path;
         AdoptStartSceneIfNone(path);
+        ProjectLibrary::ClearPendingBasicScene(Project::GetActiveProjectDirectory());
         SetSceneContext(m_ActiveScene);
         m_HistoryCheckRequested = true;
         m_ApplyBasicSceneView = true;
         ApplyBasicSceneView();
+    }
+
+    AssetHandle EditorLayer::GetWorldGridMaterial()
+    {
+        Ref<Project> project = Project::GetActive();
+        if (!project)
+            return 0;
+        auto assets = project->GetEditorAssetManager();
+        const std::filesystem::path folder = "Materials/WorldGrid";
+        const std::filesystem::path materialPath = folder / "WorldGrid.nmat";
+        if (const AssetHandle existing = assets->FindHandleByPath(materialPath, AssetType::Material); existing != 0)
+            return existing;
+
+        const std::filesystem::path assetDirectory = Project::GetActiveAssetDirectory();
+        std::error_code error;
+        std::filesystem::create_directories(assetDirectory / folder, error);
+
+        // The texture: one metre, 1024 pixels -- a mid grey, a line every 10 cm and a darker, wider one on the metre (its edges, so the
+        // tiles join into one line), a medium one at 50 cm. Mipmapped on import: the lines fade into the grey far away instead of shimmering.
+        const std::filesystem::path texturePath = folder / "WorldGrid.png";
+        if (!std::filesystem::exists(assetDirectory / texturePath, error))
+        {
+            constexpr int size = 1024;
+            std::vector<uint8_t> pixels(size * size * 3);
+            auto lineShade = [](int p) -> int
+            {
+                const int fromMetre = std::min(p, size - 1 - p);         // distance to the tile's edge
+                if (fromMetre < 3)
+                    return 70;                                           // the metre
+                const int fromHalf = std::abs(p - size / 2);
+                if (fromHalf < 2)
+                    return 92;                                           // 50 cm
+                const int tenth = size / 10;
+                const int fromTenth = std::min(p % tenth, tenth - p % tenth);
+                if (fromTenth < 1 || (p % tenth == 0))
+                    return 108;                                          // 10 cm
+                return 0;
+            };
+            for (int y = 0; y < size; ++y)
+                for (int x = 0; x < size; ++x)
+                {
+                    int shade = 128;
+                    const int a = lineShade(x), b = lineShade(y);
+                    if (a != 0)
+                        shade = std::min(shade, a);
+                    if (b != 0)
+                        shade = std::min(shade, b);
+                    uint8_t* pixel = &pixels[(static_cast<size_t>(y) * size + x) * 3];
+                    pixel[0] = pixel[1] = pixel[2] = static_cast<uint8_t>(shade);
+                }
+            if (!stbi_write_png((assetDirectory / texturePath).string().c_str(), size, size, 3, pixels.data(), size * 3))
+            {
+                NOX_CORE_ERROR("World grid: could not write {}", (assetDirectory / texturePath).generic_string());
+                return 0;
+            }
+        }
+        if (assets->FindHandleByPath(texturePath, AssetType::Texture2D) == 0)
+            assets->ImportAsset(texturePath, {}, AssetType::Texture2D);
+        const AssetHandle texture = assets->FindHandleByPath(texturePath, AssetType::Texture2D);
+        if (texture == 0)
+        {
+            NOX_CORE_ERROR("World grid: {} could not be imported", texturePath.generic_string());
+            return 0;
+        }
+
+        // The graph: the pixel's world position in metres, its X and Z as the texture's UV (World Position -> Divide -> Component Mask
+        // -> Texture Sample -> Base Color; Roughness 0.85).
+        const std::filesystem::path graphPath = folder / "WorldGrid.nmatgraph";
+        if (!std::filesystem::exists(assetDirectory / graphPath, error))
+        {
+            const std::string graph = std::format(
+                "Domain: MaterialGraph\n"
+                "OutputNode: 1\n"
+                "NextNodeId: 7\n"
+                "Nodes:\n"
+                "  - Id: 1\n    Type: Material Output\n    Position: [900, 0]\n    Properties:\n      []\n"
+                "  - Id: 2\n    Type: World Position\n    Position: [0, 0]\n    Properties:\n      []\n"
+                "  - Id: 3\n    Type: Divide\n    Position: [180, 0]\n    Properties:\n"
+                "      - Name: A\n        Value:\n          Float: 0\n"
+                "      - Name: B\n        Value:\n          Float: {}\n"
+                "  - Id: 4\n    Type: Component Mask\n    Position: [360, 0]\n    Properties:\n"
+                "      - Name: R\n        Value:\n          Bool: true\n"
+                "      - Name: G\n        Value:\n          Bool: false\n"
+                "      - Name: B\n        Value:\n          Bool: true\n"
+                "      - Name: A\n        Value:\n          Bool: false\n"
+                "  - Id: 5\n    Type: Texture Sample\n    Position: [560, 0]\n    Properties:\n"
+                "      - Name: Texture\n        Value:\n          U64: {}\n"
+                "      - Name: Parameter Name\n        Value:\n          Str: Grid\n"
+                "      - Name: Normal Map\n        Value:\n          Bool: false\n"
+                "  - Id: 6\n    Type: Constant\n    Position: [560, 260]\n    Properties:\n"
+                "      - Name: Value\n        Value:\n          Float: 0.85\n"
+                "Links:\n"
+                "  - FromNode: 2\n    FromPin: 0\n    ToNode: 3\n    ToPin: 0\n"
+                "  - FromNode: 3\n    FromPin: 0\n    ToNode: 4\n    ToPin: 0\n"
+                "  - FromNode: 4\n    FromPin: 0\n    ToNode: 5\n    ToPin: 0\n"
+                "  - FromNode: 5\n    FromPin: 0\n    ToNode: 1\n    ToPin: 0\n"
+                "  - FromNode: 6\n    FromPin: 0\n    ToNode: 1\n    ToPin: 2\n"
+                "Parameters:\n"
+                "  []\n",
+                WorldUnits::FromMeters(1.0f), static_cast<uint64_t>(texture));
+            std::ofstream(assetDirectory / graphPath, std::ios::binary | std::ios::trunc) << graph;
+        }
+        if (assets->FindHandleByPath(graphPath, AssetType::MaterialGraph) == 0 && assets->RegisterExistingFile(graphPath, AssetType::MaterialGraph) == 0)
+        {
+            NOX_CORE_ERROR("World grid: {} could not be registered", graphPath.generic_string());
+            return 0;
+        }
+
+        MaterialData material;
+        material.Name = "WorldGrid";
+        material.SurfaceGraph = graphPath.generic_string();
+        material.RoughnessFactor = 0.85f;
+        if (!MaterialSerializer::Serialize(assetDirectory / materialPath, material))
+        {
+            NOX_CORE_ERROR("World grid: could not write {}", (assetDirectory / materialPath).generic_string());
+            return 0;
+        }
+        const AssetHandle handle = assets->RegisterExistingFile(materialPath, AssetType::Material);
+        if (handle != 0)
+            NOX_CORE_INFO("World grid: {} (1 m squares, 10 cm lines, laid out in world space by {})", materialPath.generic_string(), graphPath.generic_string());
+        return handle;
     }
 
     void EditorLayer::ApplyBasicSceneView()
@@ -4581,6 +4732,9 @@ namespace Nox
                 {"Save Scene As...", m_Commands.ShortcutText("File.SaveSceneAs"), [this]() { m_Commands.Execute("File.SaveSceneAs"); }},
                 {"Save All", m_Commands.ShortcutText("File.SaveAll"), [this]() { m_Commands.Execute("File.SaveAll"); }, false, true, false, false,
                  "The scene, every asset editor's unsaved edits, the materials edited in the Inspector and the mixer."},
+                {"", "", {}, true},
+                {"Save Project as Template...", "", [this]() { ShowSaveTemplateDialog(); }, false, true, false, false,
+                 "Copies this project (assets, scenes, scripts, settings) into your templates: the Project Manager's New Project page lists it."},
                 {"", "", {}, true},
                 {"Package Game...", "", [this]() { ShowPackageDialog(false); }, false, true, false, false,
                  "A folder that runs the game on its own (the runtime, scripts, shaders and the cooked assets the scenes need)."},

@@ -4,6 +4,7 @@
 #include <vector>
 
 #include "NoxCore/Core/core.h"
+#include "NoxCore/Core/Version.h"
 
 #include "NoxCore/Asset/RuntimeAssetManager.h"
 #include "NoxCore/Asset/EditorAssetManager.h"
@@ -17,6 +18,9 @@ namespace Nox
     struct ProjectConfig
     {
         std::string Name = "Untitled";
+        // What the file says (kProjectFormatVersion when it is saved) and the engine version that last saved it (Version.h).
+        int FormatVersion = kProjectFormatVersion;
+        std::string EngineVersion;
 
         AssetHandle StartScene;
 
@@ -102,6 +106,8 @@ namespace Nox
         }
         
         ProjectConfig& GetConfig() { return m_Config; }
+        // The .nproj it was loaded from or last saved to (empty for a project made with New() and never saved).
+        const std::filesystem::path& GetProjectFile() const { return m_ProjectFile; }
 
         static Ref<Project> GetActive() { return s_ActiveProject; }
         // No Ref/shared_ptr copies: asset lookups run from many tasks per frame, and copying those handles writes the

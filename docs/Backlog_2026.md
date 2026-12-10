@@ -597,6 +597,17 @@ Built items many of which the user has not tested yet (marked "untested"); the p
   Emission Scale, only meshes with Emit entries are lights. Open: the user's path tracer renders black (not caused by the import as far as
   the code shows; isolation asked).
 
+- 2026-12-10 (waiting for the user's test): **project creation for a real game** (the user's list: a clean base to ship a game
+  from). Project Manager redesigned (Recent Projects / New Project pages, template tiles + Details card, Location / Name / Create bar);
+  Render Quality (Auto per player's GPU) and the C# checkbox removed -- the scripts project is always made; name checks (C# keywords,
+  Nox / System / Microsoft, device names, 64 chars); a failed create deletes what it made; `.gitignore` (with `.nox/`) + `.gitattributes`
+  (Git / Git LFS / None); `FormatVersion` + `EngineVersion` in the `.nproj` (`Core/Version.h`; a newer format refused); the `.csproj`
+  references ScriptCore through `Intermediate/Nox.Engine.props` (no absolute paths; old generated references upgraded on open); user
+  templates (File > Save Project as Template..., renames on create); Basic: world grid floor material, perspective camera, FreeCamera
+  script; `SceneCamera` defaults to perspective 60 degrees. Offline: `Tests/ProjectTests.inl` (62 checks) and a generated project's
+  scripts built with dotnet (both reference variants). Not tested in the editor yet. Next in the same request: start-up inside the
+  frame loop (no splash window) + hitch log, the shippable editor layout, Input N4, shipping settings / player settings / save games.
+
 - 2026-12-10 (waiting for the user's test): Project Manager **Location > Browse...** opens SDL's file save window
   (`Utility::SaveFileAsync(filter, defaultLocation, done)`, the same kind of window as the importer and File > New Project) instead of
   SDL's folder picker, which on Windows is the old tree dialog: pick the folder, type the name, Save; Location and Project Name fill in.
