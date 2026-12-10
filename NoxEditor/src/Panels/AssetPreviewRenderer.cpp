@@ -99,7 +99,8 @@ namespace Nox
         if (!renderer || !Project::GetActive() || !AssetManager::IsAssetHandleValid(handle))
             return false;
         const std::filesystem::path path = CachePath(handle);
-        const std::filesystem::path assetPath = Project::GetActiveAssetDirectory() / AssetManager::GetMetadata(handle).FilePath;
+        const AssetMetadata metadata = AssetManager::GetMetadata(handle);
+        const std::filesystem::path assetPath = Project::GetActiveAssetDirectory() / metadata.FilePath;
         std::error_code error;
         const auto cachedTime = std::filesystem::last_write_time(path, error);
         if (error)
@@ -107,6 +108,14 @@ namespace Nox
         const auto assetTime = std::filesystem::last_write_time(assetPath, error);
         if (error || cachedTime < assetTime)
             return false;
+        // Its source too (a model's .glb changed in Blender: the cooked mesh is only cooked again when it next loads, its date older).
+        if (!metadata.SourceFilePath.empty() && metadata.SourceFilePath != metadata.FilePath)
+        {
+            const auto sourceTime = std::filesystem::last_write_time(Project::GetActiveAssetDirectory() / metadata.SourceFilePath, error);
+            if (!error && cachedTime < sourceTime)
+                return false;
+            error.clear();
+        }
 
         std::ifstream file(path, std::ios::binary);
         char magic[4] = {};

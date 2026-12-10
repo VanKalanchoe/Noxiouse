@@ -563,6 +563,9 @@ Built items many of which the user has not tested yet (marked "untested"); the p
   NoxToolsTest "import: the files a glTF references". Not yet re-run by the user. Then (user's Windows build): NoxToolsTest failed to
   link -- duplicate main: the test pulled MeshImporter.obj (tinygltf's implementation lived there), and through it Application.obj (SDL's
   callback main). tinygltf's implementation moved to Asset/TinyGltf.cpp; ToolsTest's getenv replaced (_dupenv_s on Windows).
+  User: the import works now. Then: **a model exported over from Blender changed in the scene, its thumbnail stayed old** -- the watcher's
+  reimport never told the thumbnails, and the disk cache compared only with the cooked file. Fixed: SetSourcesChangedCallback ->
+  AssetPreviewRenderer::Invalidate for every asset of the changed source; LoadCached also checks the source file's date. Not yet re-run.
 - 2026-12-05 (user test of block textures): **Content Browser > Import of a PNG did nothing** -- ImportFile only scanned for cooked .ntex
   files. Fixed: a picture is registered as a Texture2D (cooked file Textures/<name>.ntex) and requested, so it cooks at once.
 - 2026-12-05 (user test, multiplayer rules step 4): **block textures changed to other pictures, then ErrorDeviceLost** -- the

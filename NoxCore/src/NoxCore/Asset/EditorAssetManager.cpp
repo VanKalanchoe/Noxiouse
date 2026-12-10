@@ -289,6 +289,20 @@ namespace Nox
         {
             ReimportAsset(handle);
         }
+        // Every asset made from a changed file (a model's meshes and materials share its source; an unloaded one is not reimported but
+        // its thumbnail is out of date all the same), for the editor's thumbnails.
+        if (!toReimport.empty() && m_SourcesChanged)
+        {
+            std::set<std::filesystem::path> sources;
+            for (AssetHandle handle : toReimport)
+                if (const auto entry = m_AssetRegistry.find(handle); entry != m_AssetRegistry.end())
+                    sources.insert(entry->second.SourceFilePath.lexically_normal());
+            std::vector<AssetHandle> changed;
+            for (const auto& [handle, metadata] : m_AssetRegistry)
+                if (sources.contains(metadata.SourceFilePath.lexically_normal()))
+                    changed.push_back(handle);
+            m_SourcesChanged(changed);
+        }
 
         PublishLoadedAssets();
         PublishSplitImports();
