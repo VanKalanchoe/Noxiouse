@@ -2013,8 +2013,9 @@ namespace Nox
 
     void EditorLayer::EndMultiplayerPlay()
     {
-        m_PlayProcesses.clear();
+        // The session first (the players hear "server shut down" and log it), then the players' processes are closed.
         m_PlaySession.reset();
+        m_PlayProcesses.clear();
         m_PlaySessionEnded = false;
     }
 
