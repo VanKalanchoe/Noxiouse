@@ -52,6 +52,9 @@ namespace Nox
         // asset loads crawl.
         s_CoreLogger->flush_on(spdlog::level::warn);
         s_ClientLogger->flush_on(spdlog::level::warn);
+        // The rest at least once a second: a process ended from outside (the editor closing its multiplayer Play's players, the task
+        // manager) keeps its log up to then.
+        spdlog::flush_every(std::chrono::seconds(1));
 
 #if defined(__APPLE__) && !NOX_DIST
         // Apple's Metal API validation layer writes failed assertions directly to stderr rather than through a user

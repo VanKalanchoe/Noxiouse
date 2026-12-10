@@ -2612,8 +2612,10 @@ namespace Nox
         piece.Key = key;
         // Multiplayer: the server's pieces are replicated (their motion through the physics replication, their voxels as a property);
         // a client's own are predictions until the server's arrive (SpawnReplicatedVoxelPiece makes those, with the server's id).
+        // Always relevant: a piece is part of the voxel world, whose edits reach every player wherever it is (and a player need not
+        // own a replicated entity for the cull distance to measure from -- Voxel.nox's players own none).
         if (m_NetMode == NetMode::Server)
-            entity.AddComponent<NetworkIdentityComponent>();
+            entity.AddComponent<NetworkIdentityComponent>().AlwaysRelevant = true;
         else if (m_NetMode == NetMode::Client && id == 0)
         {
             piece.Predicted = true;
@@ -2662,8 +2664,10 @@ namespace Nox
         Entity entity = SpawnVoxelPiece(std::move(grid), center, transform, key, id);
         if (!entity)
             return {};
-        entity.AddComponent<NetworkIdentityComponent>();
+        entity.AddComponent<NetworkIdentityComponent>().AlwaysRelevant = true;
         entity.GetComponent<VoxelPieceComponent>().Lifetime = 0.0f; // (the server removes it)
+        NOX_CORE_INFO("Voxel World: the server's piece arrived ({} voxels){}", entity.GetComponent<VoxelPieceComponent>().Voxels,
+                      predicted.empty() ? "" : " -- it replaces this client's copy");
         return entity;
     }
 

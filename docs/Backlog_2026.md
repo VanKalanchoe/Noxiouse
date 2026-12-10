@@ -543,6 +543,11 @@ Built items many of which the user has not tested yet (marked "untested"); the p
   themselves. **"Pieces disappear after ~5 s"**: the 30 s Piece Lifetime from the fall, shared by split parts -- now logged when it ends;
   the manual steps were rewritten for Voxel.nox's 1 m blocks. **"NoxRuntime darker than NoxEditor"**: editor-only Renderer Settings;
   both now log "Renderer settings in effect" at Play for comparison (not yet compared). NoxToolsTest "VX8: replicated pieces" (53 checks).
+- 2026-12-10 (user test of replicated pieces): **the player's piece vanished after ~3 s while the editor's kept rolling** -- relevancy:
+  Voxel.nox's players own no replicated entity, so the server's piece (Cull Distance 150 m) never reached them and the predicted copy
+  expired. Fixed: pieces AlwaysRelevant. **The player's log stopped early** -- info lines flushed only on warnings and Stop killed the
+  process: spdlog::flush_every(1 s), and EndMultiplayerPlay ends the session before closing the players. Brightness: the two "Renderer
+  settings in effect" lines were equal except the resolution -- auto exposure metering each window's own view.
 - 2026-12-05 (user test of block textures): **Content Browser > Import of a PNG did nothing** -- ImportFile only scanned for cooked .ntex
   files. Fixed: a picture is registered as a Texture2D (cooked file Textures/<name>.ntex) and requested, so it cooks at once.
 - 2026-12-05 (user test, multiplayer rules step 4): **block textures changed to other pictures, then ErrorDeviceLost** -- the
