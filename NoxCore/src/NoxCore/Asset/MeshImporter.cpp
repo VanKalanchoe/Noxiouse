@@ -17,14 +17,12 @@
 #include <string_view>
 #include <vector>
 
-#define TINYGLTF3_IMPLEMENTATION
-#define TINYGLTF3_ENABLE_FS 
 #include <glm/gtx/matrix_decompose.hpp>
 #include "NoxCore/Animation/Animator.h"
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/quaternion.hpp>
 
-#include "tiny_gltf_v3.h"
+#include "tiny_gltf_v3.h" // (its implementation: Asset/TinyGltf.cpp)
 
 #include "meshoptimizer.h"
 // meshoptimizer's cluster LOD builder (demo/clusterlod.h), implemented in this file as its header asks.

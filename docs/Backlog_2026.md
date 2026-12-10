@@ -560,7 +560,9 @@ Built items many of which the user has not tested yet (marked "untested"); the p
 - 2026-12-10 (user report): **importing a .glb copied its whole source folder** (2043 files into Models/blendtest) -- the Content Browser's
   model import copied every file beside the model recursively (since the September browser; not a voxel change). Fixed: only the model
   and the files it references (Asset/GltfFiles GltfReferencedFiles: buffer and image URIs, a same-name .dds), missing ones reported.
-  NoxToolsTest "import: the files a glTF references". Not yet re-run by the user.
+  NoxToolsTest "import: the files a glTF references". Not yet re-run by the user. Then (user's Windows build): NoxToolsTest failed to
+  link -- duplicate main: the test pulled MeshImporter.obj (tinygltf's implementation lived there), and through it Application.obj (SDL's
+  callback main). tinygltf's implementation moved to Asset/TinyGltf.cpp; ToolsTest's getenv replaced (_dupenv_s on Windows).
 - 2026-12-05 (user test of block textures): **Content Browser > Import of a PNG did nothing** -- ImportFile only scanned for cooked .ntex
   files. Fixed: a picture is registered as a Texture2D (cooked file Textures/<name>.ntex) and requested, so it cooks at once.
 - 2026-12-05 (user test, multiplayer rules step 4): **block textures changed to other pictures, then ErrorDeviceLost** -- the
