@@ -13,6 +13,8 @@
 
 #include <cstdint>
 #include <memory>
+#include <span>
+#include <string>
 #include <vector>
 
 namespace Nox::Voxel
@@ -73,6 +75,15 @@ namespace Nox::Voxel
         glm::ivec3 Voxel{ 0 };
         MaterialId Material = 0;
     };
+    // Multiplayer pieces (server-authoritative, 2026-12-10). PieceKey: a loose piece's identity from its voxels and materials (every
+    // machine finds the same pieces, so the same keys): a client's own copy of a piece is matched to the server's by it.
+    uint64_t PieceKey(const LoosePiece& piece);
+    // A piece's contents as bytes (its grid's chunks, zstd-compressed, with its key and Center) -- what the server replicates; Decode
+    // makes the grid again (false with `error` on anything malformed).
+    std::vector<uint8_t> EncodePiece(const VoxelWorld& piece, uint64_t key, const glm::dvec3& center);
+    bool DecodePiece(std::span<const uint8_t> data, const VoxelWorldSettings& settings, std::shared_ptr<VoxelWorld>& piece, uint64_t& key,
+                     glm::dvec3& center, std::string& error);
+
     PieceRayHit RaycastPiece(const VoxelWorld& piece, const glm::dmat4& localToWorld, const glm::dvec3& origin, const glm::dvec3& direction,
                              double maxDistance);
 }

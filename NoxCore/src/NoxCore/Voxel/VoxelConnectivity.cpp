@@ -4,6 +4,7 @@
 #include <ankerl/unordered_dense.h>
 
 #include <algorithm>
+#include <cstring>
 #include <deque>
 
 namespace Nox::Voxel
@@ -328,5 +329,110 @@ namespace Nox::Voxel
         result.Voxel = hit.Voxel;
         result.Material = piece.GetVoxel(hit.Voxel);
         return result;
+    }
+
+    uint64_t PieceKey(const LoosePiece& piece)
+    {
+        uint64_t hash = 14695981039346656037ull; // FNV-1a over each voxel and its material
+        auto mix = [&hash](uint32_t value)
+        {
+            for (int b = 0; b < 4; ++b)
+            {
+                hash ^= (value >> (b * 8)) & 0xffu;
+                hash *= 1099511628211ull;
+            }
+        };
+        for (size_t i = 0; i < piece.Voxels.size(); ++i)
+        {
+            mix(static_cast<uint32_t>(piece.Voxels[i].x));
+            mix(static_cast<uint32_t>(piece.Voxels[i].y));
+            mix(static_cast<uint32_t>(piece.Voxels[i].z));
+            mix(i < piece.Materials.size() ? piece.Materials[i] : 0u);
+        }
+        return hash == 0 ? 1 : hash; // (0: no key)
+    }
+
+    namespace
+    {
+        constexpr uint8_t PieceFormat = 1;
+        constexpr uint32_t MaxPieceChunks = 4096;
+
+        template <typename T> void Put(std::vector<uint8_t>& out, const T& value)
+        {
+            const auto* bytes = reinterpret_cast<const uint8_t*>(&value);
+            out.insert(out.end(), bytes, bytes + sizeof(T)); // (little-endian machines only, as the rest of the voxel formats)
+        }
+        template <typename T> bool Get(std::span<const uint8_t> data, size_t& at, T& value)
+        {
+            if (at + sizeof(T) > data.size())
+                return false;
+            std::memcpy(&value, data.data() + at, sizeof(T));
+            at += sizeof(T);
+            return true;
+        }
+    }
+
+    std::vector<uint8_t> EncodePiece(const VoxelWorld& piece, uint64_t key, const glm::dvec3& center)
+    {
+        std::vector<std::pair<glm::ivec3, const VoxelChunk*>> chunks;
+        piece.ForEachChunk([&chunks](const glm::ivec3& chunk, const VoxelChunk& data) { if (!data.IsEmpty()) chunks.emplace_back(chunk, &data); });
+        std::sort(chunks.begin(), chunks.end(), [](const auto& a, const auto& b) { return std::tie(a.first.y, a.first.z, a.first.x) < std::tie(b.first.y, b.first.z, b.first.x); });
+        std::vector<uint8_t> out;
+        Put(out, PieceFormat);
+        Put(out, key);
+        Put(out, center.x);
+        Put(out, center.y);
+        Put(out, center.z);
+        Put(out, static_cast<uint32_t>(chunks.size()));
+        for (const auto& [chunk, data] : chunks)
+        {
+            const std::vector<uint8_t> encoded = data->Encode();
+            Put(out, chunk.x);
+            Put(out, chunk.y);
+            Put(out, chunk.z);
+            Put(out, static_cast<uint32_t>(encoded.size()));
+            out.insert(out.end(), encoded.begin(), encoded.end());
+        }
+        return out;
+    }
+
+    bool DecodePiece(std::span<const uint8_t> data, const VoxelWorldSettings& settings, std::shared_ptr<VoxelWorld>& piece, uint64_t& key,
+                     glm::dvec3& center, std::string& error)
+    {
+        size_t at = 0;
+        uint8_t format = 0;
+        uint32_t count = 0;
+        if (!Get(data, at, format) || format != PieceFormat || !Get(data, at, key) || !Get(data, at, center.x) || !Get(data, at, center.y) ||
+            !Get(data, at, center.z) || !Get(data, at, count) || count > MaxPieceChunks)
+        {
+            error = "not a voxel piece (format or header)";
+            return false;
+        }
+        auto grid = std::make_shared<VoxelWorld>(settings);
+        for (uint32_t i = 0; i < count; ++i)
+        {
+            glm::ivec3 chunk;
+            uint32_t size = 0;
+            if (!Get(data, at, chunk.x) || !Get(data, at, chunk.y) || !Get(data, at, chunk.z) || !Get(data, at, size) || at + size > data.size())
+            {
+                error = "a chunk cut short";
+                return false;
+            }
+            auto decoded = std::make_unique<VoxelChunk>();
+            if (!VoxelChunk::Decode(data.subspan(at, size), *decoded, error) || !grid->Insert(chunk, std::move(decoded)))
+            {
+                if (error.empty())
+                    error = "a chunk outside the vertical limits";
+                return false;
+            }
+            at += size;
+        }
+        if (at != data.size())
+        {
+            error = "bytes after the last chunk";
+            return false;
+        }
+        piece = std::move(grid);
+        return true;
     }
 }

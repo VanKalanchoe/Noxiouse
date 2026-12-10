@@ -1094,6 +1094,12 @@ namespace Nox
         // origin is (voxel units) -- a local point p is (p - Center) x voxel size in the entity's space.
         std::shared_ptr<Voxel::VoxelWorld> Grid;
         glm::dvec3 Center{ 0.0 };
+        // Multiplayer (2026-12-10: the server's pieces are replicated -- every machine sees them fall alike). Key: Voxel::PieceKey of
+        // the voxels it fell as (0: a part split off); ContentVersion: raised whenever its voxels change (the server sends them again);
+        // Predicted: a client's own copy, shown until the server's piece with the same Key arrives (or gone after a few seconds).
+        uint64_t Key = 0;
+        uint32_t ContentVersion = 0;
+        bool Predicted = false;
     };
 
     // Runtime state for a VfxComponent instance (not serialized).

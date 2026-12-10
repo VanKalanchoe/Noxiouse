@@ -185,6 +185,12 @@ namespace Nox
             UUID Piece = 0;
         };
         bool RaycastVoxelPieces(const glm::dvec3& origin, const glm::vec3& direction, double maxDistance, VoxelPieceHit& hit);
+        // Multiplayer clients (NetReplication): a piece the server replicates, made from its contents (Voxel::EncodePiece) with the
+        // server's id -- the client's predicted copy with the same key goes; and new contents for one already here (dug on the server).
+        Entity SpawnReplicatedVoxelPiece(UUID id, std::span<const uint8_t> content, const TransformComponent& transform);
+        bool SetVoxelPieceContent(Entity entity, std::span<const uint8_t> content);
+        // How long a client's predicted piece waits for the server's before it goes (seconds).
+        static constexpr float PredictedPieceSeconds = 3.0f;
         // Multiplayer's voxel sync (VX5 part 3, Voxel/VoxelNetSync): the ready world this scene edits (its own copy, made on the first
         // call; null while none is built), and what follows a change made to it directly -- the collision of the chunks it touched
         // (`lo` / `hi`: the voxel box) and their physics bodies.
@@ -594,7 +600,9 @@ namespace Nox
         std::unordered_map<UUID, std::pair<glm::vec3, glm::vec3>> m_PieceMotion;
         // A piece from its grid: its mesh and boxes made (again); false when it has no voxels left.
         bool RebuildVoxelPiece(Entity entity);
-        Entity SpawnVoxelPiece(std::shared_ptr<Voxel::VoxelWorld> grid, const glm::dvec3& center, const TransformComponent& transform);
+        Entity SpawnVoxelPiece(std::shared_ptr<Voxel::VoxelWorld> grid, const glm::dvec3& center, const TransformComponent& transform,
+                               uint64_t key = 0, UUID id = 0);
+        void OnVoxelPieceDestroyed(entt::registry& registry, entt::entity entity);
         glm::dmat4 VoxelPieceToWorldVoxels(Entity entity) const;
         std::vector<entt::entity> m_PendingActiveChanges;
         bool m_IsPaused = false;

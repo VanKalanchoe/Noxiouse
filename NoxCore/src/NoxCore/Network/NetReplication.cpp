@@ -18,6 +18,7 @@
 #include "NoxCore/Scene/Scene.h"
 #include "NoxCore/Scripting/IScriptBackend.h"
 #include "NoxCore/Scripting/ScriptEngine.h"
+#include "NoxCore/Voxel/VoxelConnectivity.h"
 #include "NoxCore/Voxel/VoxelNetSync.h"
 
 namespace Nox::Net
@@ -33,7 +34,8 @@ namespace Nox::Net
         constexpr size_t MovementProperty = 3; // a character's movement state and the last input applied (empty without a character)
         constexpr size_t PhysicsProperty = 4;  // a dynamic body's velocities and sleep (NET5; empty for anything else)
         constexpr size_t AnimationProperty = 5; // an animator graph's parameters and montages (NET5)
-        constexpr size_t FirstScriptProperty = 6;
+        constexpr size_t VoxelPieceProperty = 6; // a fallen voxel piece's voxels (Voxel::EncodePiece; empty for anything else, 2026-12-10)
+        constexpr size_t FirstScriptProperty = 7;
 
         // The physics property: asleep (1 byte), or awake with the linear and angular velocities.
         std::vector<uint8_t> EncodeBodyMotion(const IPhysics3DScene::BodyNetState& body)
@@ -527,6 +529,18 @@ namespace Nox::Net
                 if (simulated)
                     state->Properties[PhysicsProperty] = EncodeBodyMotion(body);
             }
+            // A fallen voxel piece: its voxels, encoded again only when they changed (a dig on the server; ContentVersion).
+            if (entity.HasComponent<VoxelPieceComponent>())
+            {
+                const auto& piece = entity.GetComponent<VoxelPieceComponent>();
+                if (piece.Grid)
+                {
+                    auto& cached = m_PieceContents[id];
+                    if (cached.first != piece.ContentVersion || cached.second.empty())
+                        cached = { piece.ContentVersion, Voxel::EncodePiece(*piece.Grid, piece.Key, piece.Center) };
+                    state->Properties[VoxelPieceProperty] = cached.second;
+                }
+            }
             if (identity.ReplicateAnimation && entity.HasComponent<AnimatorComponent>() && entity.GetComponent<AnimatorComponent>().Graph != 0)
                 state->Properties[AnimationProperty] = EncodeAnimation(BuildAnimationState(entity, id));
             IPhysics3DScene::CharacterNetState character;
@@ -556,6 +570,7 @@ namespace Nox::Net
         }
         m_LastStates = states;
         m_NextRead = std::move(nextRead);
+        std::erase_if(m_PieceContents, [&states](const auto& entry) { return !states.contains(entry.first); }); // (pieces gone)
         world.Entities = std::move(states);
     }
 
@@ -779,9 +794,9 @@ namespace Nox::Net
             m_Predicted.erase(id);
             m_AnimationPending.erase(id);
             m_AppliedMontages.erase(id);
-            if (before->Prefab != 0)
-                if (Entity entity = m_Scene->GetEntityByUUID(UUID(id)))
-                    m_Scene->QueueDestroy(entity);
+            // (A fallen voxel piece is the server's too: it goes like a spawned entity.)
+            if (Entity entity = m_Scene->GetEntityByUUID(UUID(id)); entity && (before->Prefab != 0 || entity.HasComponent<VoxelPieceComponent>()))
+                m_Scene->QueueDestroy(entity);
         }
         m_World = world;
         UpdateHidden();
@@ -879,6 +894,22 @@ namespace Nox::Net
         if (state.Properties.size() < FirstScriptProperty)
             return;
         Entity entity = m_Scene->GetEntityByUUID(UUID(id));
+        if (!entity && !state.Properties[VoxelPieceProperty].empty())
+        {
+            // A fallen voxel piece of the server's: made here from its voxels with the server's id (it replaces this client's own copy).
+            TransformComponent transform;
+            DecodePosition(state.Properties[PositionProperty], PositionQuantum(), transform.Translation);
+            glm::quat rotation;
+            if (DecodeRotation(state.Properties[RotationProperty], rotation))
+                transform.Rotation = glm::eulerAngles(rotation);
+            entity = m_Scene->SpawnReplicatedVoxelPiece(UUID(id), state.Properties[VoxelPieceProperty], transform);
+            if (!entity)
+                return;
+            created = true;
+        }
+        else if (entity && !created && entity.HasComponent<VoxelPieceComponent>() && Differs(before, state, VoxelPieceProperty) &&
+                 !state.Properties[VoxelPieceProperty].empty())
+            m_Scene->SetVoxelPieceContent(entity, state.Properties[VoxelPieceProperty]); // (dug on the server)
         if (!entity)
         {
             if (state.Prefab == 0)

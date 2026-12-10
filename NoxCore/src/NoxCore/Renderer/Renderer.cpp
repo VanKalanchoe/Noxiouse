@@ -8250,6 +8250,21 @@ namespace Nox
     void Renderer::EndScene()
     {
         m_renderer2D->EndScene();
+        if (!m_settingsLogFor.empty())
+        {
+            static constexpr const char* giNames[] = { "Environment (IBL)", "DDGI", "ReSTIR GI", "Screen Probes", "Raster Probe Volume" };
+            const PostProcessSettings& post = activePostEffects();
+            NOX_CORE_INFO("Renderer settings in effect ({}): quality {}, ray tracing {}, Diffuse GI {}, shadows {}; exposure {} (camera "
+                          "compensation {:+.1f} EV, Manual EV100 {:.1f}; Renderer Settings: Auto Exposure {}, Exposure Compensation {:+.1f} EV); "
+                          "tonemapping {}, gamma {:.2f}, IBL Ambient Scale {:.2f}; post effects from {} (bloom {}); render {} x {}, output {} x {}",
+                          m_settingsLogFor, GetQualityName(GetCurrentQuality()), m_rayTracingEnabled ? "on" : "off",
+                          m_diffuseGIMode < 5 ? giNames[m_diffuseGIMode] : "?", m_shadowsEnabled ? "on" : "off",
+                          m_autoExposure ? "auto" : "manual", m_exposureCompensation, m_manualEV100, m_viewportAutoExposure ? "on" : "off",
+                          m_viewportExposureCompensation, m_tonemapMode, m_gamma, m_scaleIBLAmbient,
+                          m_hasScenePostProcess ? "the scene's Post Process Volume" : "Renderer Settings", post.Bloom ? "on" : "off",
+                          m_renderSize.width, m_renderSize.height, getOutputSize().width, getOutputSize().height);
+            m_settingsLogFor.clear();
+        }
     }
 
     void Renderer::SubmitExtraView(uint32_t index, const EditorCamera& camera, nri::Extent2D size, const shaderio::PushConstantGrid* grid, bool preview,
