@@ -557,6 +557,10 @@ Built items many of which the user has not tested yet (marked "untested"); the p
   ShadowMapPasses: a far cascade with a changed bound inside its view-depth range (and its box) is drawn that frame. User: "shadows
   work now". Then the last leftover: corner shading in the forward views (Material_TransparentLit_Mesh reads GpuMeshVertexOcclusion as
   the G-buffer does; the voxel forward path passes its corner shading through it). Shaders compiled; not yet run.
+- 2026-12-10 (user report): **importing a .glb copied its whole source folder** (2043 files into Models/blendtest) -- the Content Browser's
+  model import copied every file beside the model recursively (since the September browser; not a voxel change). Fixed: only the model
+  and the files it references (Asset/GltfFiles GltfReferencedFiles: buffer and image URIs, a same-name .dds), missing ones reported.
+  NoxToolsTest "import: the files a glTF references". Not yet re-run by the user.
 - 2026-12-05 (user test of block textures): **Content Browser > Import of a PNG did nothing** -- ImportFile only scanned for cooked .ntex
   files. Fixed: a picture is registered as a Texture2D (cooked file Textures/<name>.ntex) and requested, so it cooks at once.
 - 2026-12-05 (user test, multiplayer rules step 4): **block textures changed to other pictures, then ErrorDeviceLost** -- the
