@@ -1,4 +1,5 @@
 #pragma once
+#include <functional>
 
 #include "AssetLoader.h"
 #include "TextureStreamer.h"
@@ -45,6 +46,10 @@ namespace Nox
         // Once per frame, main thread: reimports edited sources and publishes the background loads that finished.
         void Update();
         void ReimportAsset(AssetHandle handle, bool force = false);
+        // Told every asset whose source file changed on disk (the file watcher: every asset made from that file, loaded or not), after
+        // the loaded ones were reimported -- the editor draws their thumbnails again. Main thread.
+        using SourcesChangedCallback = std::function<void(const std::vector<AssetHandle>&)>;
+        void SetSourcesChangedCallback(SourcesChangedCallback callback) { m_SourcesChanged = std::move(callback); }
         // A sound's Load Type (Audio/AudioTypes.h): saved in the registry, and the clip reloaded with it if it is loaded (playing
         // voices keep the clip they started with).
         void SetAudioImportSettings(AssetHandle handle, const AudioImportSettings& settings);
@@ -254,5 +259,6 @@ namespace Nox
         size_t m_TexturePathMissesRegistrySize = 0;
 
         bool m_ReadOnly = false;
+        SourcesChangedCallback m_SourcesChanged;
     };
 }

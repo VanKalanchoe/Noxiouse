@@ -543,7 +543,16 @@ namespace Nox
             m_Renderer->ApplyProjectRendererSettings(project->GetConfig().Renderer);
         }
         if (project && project->GetEditorAssetManager())
+        {
             project->GetEditorAssetManager()->Init();
+            // A model or texture changed on disk (Blender exported over it): its Content Browser thumbnails are drawn again (the scene
+            // already shows the reimported asset).
+            project->GetEditorAssetManager()->SetSourcesChangedCallback([](const std::vector<AssetHandle>& handles)
+            {
+                for (AssetHandle handle : handles)
+                    AssetPreviewRenderer::Get().Invalidate(handle);
+            });
+        }
         AudioMixer::LoadProjectMixer(true);
         if (m_Renderer)
             m_Renderer->InitializeCustomLitShaders();
