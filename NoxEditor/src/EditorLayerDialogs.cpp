@@ -7,6 +7,7 @@
 #include "NoxCore/Core/Application.h"
 #include "NoxCore/Core/Log.h"
 #include "NoxCore/Project/Project.h"
+#include "ProjectManager/ProjectLibrary.h"
 #include <NoxUI/Core/UIBuilder.h>
 #include <NoxUI/Core/UIContext.h>
 #include "NoxCore/UI/Core/UILayer.h"
@@ -89,6 +90,60 @@ namespace Nox
         content->AddChild(package);
         content->AddChild(resultRef);
         NoxUI::UIModal::ShowCustom(*context, server ? "Package Server" : "Package Game", content, { { "Close", {} } }, 640.0f);
+    }
+
+    void EditorLayer::ShowSaveTemplateDialog()
+    {
+        UILayer* uiLayer = Application::Get().GetUILayer();
+        if (!uiLayer || !Project::GetActive())
+            return;
+        if (m_SceneState != SceneState::Edit)
+        {
+            Notify(NoxUI::UINotificationSeverity::Warning, "Save Project as Template", "Stop Play first.");
+            return;
+        }
+        NoxUI::UIContext* context = &uiLayer->GetContext();
+        // (Kept by the closures for as long as the dialog is open.)
+        auto name = std::make_shared<std::string>(Project::GetActive()->GetConfig().Name);
+        auto description = std::make_shared<std::string>();
+
+        auto content = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Vertical, 6.0f);
+        content->WidthMode = NoxUI::UISizeMode::Fill;
+        NoxUI::UIPropertyRows rows(content, context);
+        rows.Note("Copies this project -- Assets, scenes, Scripts/Source, Config and the .nproj -- into your templates folder ("
+                  + ProjectLibrary::UserTemplatesDirectory().generic_string() + "). Intermediate, Saved, Build, .nox, .git, bin and obj "
+                  "are left out. A project made from it gets its own name: the .nproj, the scripts project, the C# namespace and the "
+                  "scripts named in scenes and prefabs are renamed. Its picture is <Project>.png next to the .nproj, else Saved/Thumbnail.png (the project's thumbnail). Saving under a "
+                  "name that exists replaces that template.");
+        rows.String("Template Name", name.get(), "a folder name, e.g. Factory Base");
+        rows.String("Description", description.get(), "one line shown under the name");
+
+        auto result = NoxUI::Label("", 13.5f);
+        Ref<NoxUI::UILabel> resultRef = result;
+        resultRef->WordWrap = true;
+        resultRef->WidthMode = NoxUI::UISizeMode::Fill;
+        Ref<NoxUI::UIButton> save(new NoxUI::UIButton("Save Template", [this, resultRef, name, description]()
+        {
+            SaveScene(); // the scene as edited is what the template holds
+            Project::SaveActive();
+            std::string error;
+            const std::filesystem::path folder =
+                ProjectLibrary::SaveProjectAsTemplate(Project::GetActive()->GetProjectFile(), *name, *description, error);
+            if (folder.empty())
+            {
+                resultRef->Text = "Failed: " + error;
+                Notify(NoxUI::UINotificationSeverity::Error, "Save Project as Template failed", error);
+                return;
+            }
+            resultRef->Text = "Saved to " + folder.generic_string() + ". File > Project Manager... > New Project lists it.";
+            Notify(NoxUI::UINotificationSeverity::Success, "Template saved", folder.generic_string());
+        }));
+        save->StyleVariant = "primary";
+        save->HAlign = NoxUI::UIAlignment::Start;
+        save->Tooltip = "Saves the scene and the project, then copies the project into your templates.";
+        content->AddChild(save);
+        content->AddChild(resultRef);
+        NoxUI::UIModal::ShowCustom(*context, "Save Project as Template", content, { { "Close", {} } }, 640.0f);
     }
 
     void EditorLayer::ShowStreamingTestWorldDialog()

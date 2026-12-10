@@ -12,17 +12,17 @@
 #include <NoxUI/Core/UIContext.h>
 #include "NoxCore/Asset/TextureImporter.h"
 #include "NoxCore/Core/Application.h"
+#include "NoxCore/Core/Version.h"
 #include "NoxCore/Core/Window.h"
 #include "NoxCore/Renderer/Renderer.h"
 #include <NoxUI/Core/UIBuilder.h>
 #include "NoxCore/UI/Core/UILayer.h"
+#include <NoxUI/Layout/UIWrapBox.h>
 #include <NoxUI/Widgets/UIBadge.h>
 #include <NoxUI/Widgets/UIDropdown.h>
 #include <NoxUI/Widgets/UIImage.h>
 #include <NoxUI/Widgets/UISearchBar.h>
-#include <NoxUI/Widgets/UISegmentedControl.h>
 #include "NoxCore/Utils/Utils.h"
-#include "ProjectManager/ProjectLibrary.h"
 
 namespace Nox
 {
@@ -55,39 +55,70 @@ namespace Nox
             return text;
         }
 
-        // The project's Render Quality choices: "Auto" (the preset this GPU should run) and the presets by their names.
-        std::vector<std::string> QualityChoices()
-        {
-            std::vector<std::string> choices{ "Auto" };
-            for (Renderer::RenderQuality quality : Renderer::QualityPresets)
-                choices.push_back(Renderer::GetQualityName(quality));
-            return choices;
-        }
-
         void ShowInFolder(const std::filesystem::path& folder)
         {
             SDL_OpenURL(("file:///" + folder.generic_string()).c_str());
         }
+
+        NoxUI::UIColor Muted() { return NoxUI::ThemeColor("TextMuted", { 0.58f, 0.62f, 0.69f, 1.0f }); }
+        NoxUI::UIColor ErrorRed() { return NoxUI::ThemeColor("StatusError", { 0.92f, 0.36f, 0.38f, 1.0f }); }
+
+        Ref<NoxUI::UILabel> MutedLabel(const std::string& text, bool wrap = true)
+        {
+            auto label = NoxUI::Label(text).FillWidth();
+            label->WordWrap = wrap;
+            label->UseColorOverride = true;
+            label->ColorOverride = Muted();
+            return label;
+        }
+
+        // A picture, or the first letter of `name` on a card of the same size when there is none.
+        Ref<NoxUI::UIElement> PictureOrInitial(const Ref<Texture2D>& picture, const std::string& name, float width, float height, bool fillWidth)
+        {
+            if (picture && picture->GetDescriptorIndexSlot() != ~0u)
+            {
+                auto image = NoxUI::MakeUI<NoxUI::UIImage>(picture->GetDescriptorIndexSlot(), NoxUI::UIVec2{ width, height });
+                image->CornerRadius = NoxUI::UICornerRadius::All(4.0f);
+                if (fillWidth)
+                {
+                    image->WidthMode = NoxUI::UISizeMode::Fill;
+                    image->HeightMode = NoxUI::UISizeMode::Auto;
+                    image->AspectRatio = width / height;
+                }
+                return image;
+            }
+            const std::string initial(1, name.empty() ? '?' : static_cast<char>(std::toupper(static_cast<unsigned char>(name.front()))));
+            auto initialLabel = NoxUI::Label(initial, height * 0.5f).Fill().Align(NoxUI::UIAlignment::Center, NoxUI::UIAlignment::Center);
+            initialLabel->UseColorOverride = true;
+            initialLabel->ColorOverride = NoxUI::ThemeColor("ProjectInitial", { 0.78f, 0.84f, 0.94f, 1.0f });
+            auto box = NoxUI::VStack(0.0f, { initialLabel }).Style("Card").Background(true);
+            if (fillWidth)
+            {
+                box->WidthMode = NoxUI::UISizeMode::Fill;
+                box->HeightMode = NoxUI::UISizeMode::Fixed;
+                box->FixedSize.y = height;
+            }
+            else
+                box.FixedSize(width, height);
+            return box;
+        }
+
+        const char* kUnitsChoices[] = { "Centimeters (1 unit = 1 cm, like Unreal)", "Meters (1 unit = 1 m, like Godot / Unity)" };
+        const char* kVersioningChoices[] = { "Git (.gitignore + .gitattributes)", "Git with LFS for large files", "None" };
     }
 
     ProjectManagerLayer::ProjectManagerLayer() : Layer("ProjectManagerLayer")
     {
         if (auto win = Application::Get().getWindow(); win && win->getHandle())
-            SDL_SetWindowTitle(win->getHandle(), "Nox Project Manager");
+            SDL_SetWindowTitle(win->getHandle(), (std::string("Nox Project Manager - ") + kEngineVersion).c_str());
 
         m_OpenLast = ProjectLibrary::GetOpenLastProjectAtStartup();
         m_NewLocation = ProjectLibrary::GetDefaultProjectLocation().generic_string();
 
-        for (int i = 0; i < 2; ++i)
-        {
-            std::error_code error;
-            const auto tmpl = i == 0 ? ProjectLibrary::ProjectTemplate::Basic : ProjectLibrary::ProjectTemplate::Blank;
-            const std::filesystem::path pic = ProjectLibrary::TemplatePicturePath(tmpl);
-            if (!pic.empty() && std::filesystem::exists(pic, error))
-                m_TemplatePictures[i] = TextureImporter::LoadTexture2D(pic, { .flip = false, .generateMips = false });
-        }
-
         RefreshEntries();
+        RefreshTemplates();
+        // No project yet: straight to New Project (Unreal's browser opens on its templates when nothing was opened before).
+        m_Page = m_Projects.empty() ? Page::NewProject : Page::Recent;
         BuildUI();
     }
 
@@ -97,7 +128,7 @@ namespace Nox
         for (Entry& entry : m_Projects)
             if (entry.Thumbnail)
                 Renderer::DeferAssetRelease(entry.Thumbnail);
-        for (Ref<Texture2D>& picture : m_TemplatePictures)
+        for (auto& [path, picture] : m_Pictures)
             if (picture)
                 Renderer::DeferAssetRelease(picture);
     }
@@ -106,19 +137,44 @@ namespace Nox
     {
     }
 
-    void ProjectManagerLayer::OpenProjectFile(const std::filesystem::path& projectFile, bool createBasicScene)
+    Ref<Texture2D> ProjectManagerLayer::TemplatePicture(const std::filesystem::path& picture)
+    {
+        if (picture.empty())
+            return nullptr;
+        if (const auto found = m_Pictures.find(picture); found != m_Pictures.end())
+            return found->second;
+        std::error_code error;
+        Ref<Texture2D> texture;
+        if (std::filesystem::exists(picture, error))
+            texture = TextureImporter::LoadTexture2D(picture, { .flip = false, .generateMips = false });
+        m_Pictures[picture] = texture;
+        return texture;
+    }
+
+    void ProjectManagerLayer::OpenProjectFile(const std::filesystem::path& projectFile)
     {
         if (m_Opening || projectFile.empty())
             return;
 
-        std::error_code error;
-        if (!std::filesystem::exists(projectFile, error))
+        auto showError = [this](const std::string& text)
         {
             if (m_OpenErrorLabel)
             {
-                m_OpenErrorLabel->Text = "The project file " + projectFile.generic_string() + " does not exist (moved or deleted?).";
+                m_OpenErrorLabel->Text = text;
                 m_OpenErrorLabel->Visible = true;
             }
+            if (m_Page != Page::Recent)
+                ShowPage(Page::Recent);
+        };
+        std::error_code error;
+        if (!std::filesystem::exists(projectFile, error))
+        {
+            showError("The project file " + projectFile.generic_string() + " does not exist (moved or deleted?).");
+            return;
+        }
+        if (const std::string problem = ProjectLibrary::CheckProjectCompatibility(projectFile); !problem.empty())
+        {
+            showError(problem);
             return;
         }
 
@@ -128,12 +184,13 @@ namespace Nox
         ProjectLibrary::RememberRecentProject(projectFile);
         m_Opening = true;
 
+        // (a new Basic project's scene is built by the editor from the project's Saved/NewProject.txt)
         const std::filesystem::path file = projectFile;
-        Application::Get().QueueAfterFrame([file, createBasicScene]()
+        Application::Get().QueueAfterFrame([file]()
         {
             Application& app = Application::Get();
             app.PopLayer<ProjectManagerLayer>();
-            app.PushLayer<EditorLayer>(file, createBasicScene);
+            app.PushLayer<EditorLayer>(file, false);
         });
     }
 
@@ -153,6 +210,7 @@ namespace Nox
             e.Sample = isSample;
             e.Name = e.Exists ? ProjectLibrary::ReadProjectName(file) : file.stem().string();
             e.Modified = e.Exists ? Age(file) : std::string();
+            e.Problem = e.Exists ? ProjectLibrary::CheckProjectCompatibility(file) : std::string();
             const std::filesystem::path pic = e.Exists ? ProjectLibrary::FindProjectPicture(file) : std::filesystem::path();
             if (!pic.empty())
                 e.Thumbnail = TextureImporter::LoadTexture2D(pic, { .flip = false, .generateMips = false });
@@ -161,18 +219,20 @@ namespace Nox
 
         const std::filesystem::path sample = ProjectLibrary::FindSampleProject();
         for (const std::filesystem::path& file : ProjectLibrary::LoadRecentProjects())
-        {
-            const bool isSample = !sample.empty() && file == sample;
-            pushEntry(file, isSample);
-        }
+            pushEntry(file, !sample.empty() && file == sample);
 
         if (!sample.empty())
         {
-            const bool alreadyListed = std::any_of(m_Projects.begin(), m_Projects.end(),
-                [&sample](const Entry& e) { return e.File == sample; });
+            const bool alreadyListed = std::any_of(m_Projects.begin(), m_Projects.end(), [&sample](const Entry& e) { return e.File == sample; });
             if (!alreadyListed)
                 pushEntry(sample, true);
         }
+    }
+
+    void ProjectManagerLayer::RefreshTemplates()
+    {
+        m_Templates = ProjectLibrary::ListTemplates();
+        m_TemplateIndex = std::clamp(m_TemplateIndex, 0, static_cast<int>(m_Templates.size()) - 1);
     }
 
     void ProjectManagerLayer::RebuildProjectList()
@@ -182,9 +242,9 @@ namespace Nox
 
         m_ProjectList->ClearChildren();
         const std::string needle = ToLower(m_SearchFilter);
-        const NoxUI::UIColor muted = NoxUI::ThemeColor("TextMuted", { 0.58f, 0.62f, 0.69f, 1.0f });
         const NoxUI::UIColor accent = NoxUI::ThemeColor("Accent", { 0.26f, 0.53f, 0.96f, 1.0f });
         const NoxUI::UIColor missingRed = NoxUI::ThemeColor("StatusError", { 0.84f, 0.31f, 0.33f, 1.0f });
+        const NoxUI::UIColor warning = NoxUI::ThemeColor("Warning", { 0.85f, 0.62f, 0.22f, 1.0f });
 
         int shown = 0;
         for (const Entry& entry : m_Projects)
@@ -198,143 +258,87 @@ namespace Nox
             }
             ++shown;
 
-            Ref<NoxUI::UIElement> thumbWidget;
-            if (entry.Thumbnail)
+            auto titleRow = NoxUI::HStack(8.0f, { NoxUI::Label(entry.Name).VAlign(NoxUI::UIAlignment::Center) });
+            auto badge = [&](const char* text, const NoxUI::UIColor& color)
             {
-                auto thumb = NoxUI::MakeUI<NoxUI::UIImage>(entry.Thumbnail->GetDescriptorIndexSlot(), NoxUI::UIVec2{ 128.0f, 72.0f });
-                thumb->CornerRadius = NoxUI::UICornerRadius::All(4.0f);
-                thumbWidget = thumb;
-            }
-            else
-            {
-                const std::string initial(1, entry.Name.empty() ? '?' : static_cast<char>(std::toupper(static_cast<unsigned char>(entry.Name.front()))));
-                auto initialLabel = NoxUI::Label(initial, 38.0f)
-                    .Fill()
-                    .Align(NoxUI::UIAlignment::Center, NoxUI::UIAlignment::Center);
-                initialLabel->UseColorOverride = true;
-                initialLabel->ColorOverride = NoxUI::ThemeColor("ProjectInitial", { 0.78f, 0.84f, 0.94f, 1.0f });
-                auto placeholder = NoxUI::VStack(0.0f, { initialLabel })
-                    .FixedSize(128.0f, 72.0f)
-                    .Style("Card")
-                    .Background(true);
-                thumbWidget = placeholder;
-            }
-
-            auto titleRow = NoxUI::HStack(8.0f, {
-                NoxUI::Label(entry.Name).VAlign(NoxUI::UIAlignment::Center)
-            });
+                auto b = NoxUI::MakeUI<NoxUI::UIBadge>(text, color);
+                b->VAlign = NoxUI::UIAlignment::Center;
+                titleRow->AddChild(b);
+            };
             if (entry.Sample)
-            {
-                auto badge = NoxUI::MakeUI<NoxUI::UIBadge>("Sample", accent);
-                badge->VAlign = NoxUI::UIAlignment::Center;
-                titleRow->AddChild(badge);
-            }
+                badge("Sample", accent);
             if (!entry.Exists)
-            {
-                auto missing = NoxUI::MakeUI<NoxUI::UIBadge>("Missing", missingRed);
-                missing->VAlign = NoxUI::UIAlignment::Center;
-                titleRow->AddChild(missing);
-            }
+                badge("Missing", missingRed);
+            if (!entry.Problem.empty())
+                badge("Newer Nox", warning);
             if (!entry.Modified.empty())
             {
-                auto modLabel = NoxUI::Label(entry.Modified).VAlign(NoxUI::UIAlignment::Center);
-                modLabel->UseColorOverride = true;
-                modLabel->ColorOverride = muted;
+                auto modLabel = MutedLabel(entry.Modified, false);
+                modLabel->WidthMode = NoxUI::UISizeMode::Auto;
+                modLabel->VAlign = NoxUI::UIAlignment::Center;
                 titleRow->AddChild(modLabel);
             }
 
-            auto pathLabel = NoxUI::Label(entry.File.parent_path().generic_string()).FillWidth();
-            pathLabel->WordWrap = true;
-            pathLabel->UseColorOverride = true;
-            pathLabel->ColorOverride = entry.Exists ? muted : missingRed;
+            auto pathLabel = MutedLabel(entry.Problem.empty() ? entry.File.parent_path().generic_string() : entry.Problem);
+            if (!entry.Exists || !entry.Problem.empty())
+                pathLabel->ColorOverride = entry.Exists ? warning : missingRed;
 
             auto infoCol = NoxUI::VStack(4.0f, { titleRow, pathLabel }).FillWidth().VAlign(NoxUI::UIAlignment::Center);
-
-            auto openBtn = NoxUI::Button("Open", [this, file = entry.File]()
-            {
-                OpenProjectFile(file);
-            }).Primary().Enabled(entry.Exists).VAlign(NoxUI::UIAlignment::Center);
-
-            auto folderBtn = NoxUI::Button("Folder", [folder = entry.File.parent_path()]()
-            {
-                ShowInFolder(folder);
-            }).Tooltip("Show in Folder").Enabled(entry.Exists).VAlign(NoxUI::UIAlignment::Center);
-
+            const bool canOpen = entry.Exists && entry.Problem.empty();
+            auto openBtn = NoxUI::Button("Open", [this, file = entry.File]() { OpenProjectFile(file); })
+                               .Primary().Enabled(canOpen).VAlign(NoxUI::UIAlignment::Center);
+            auto folderBtn = NoxUI::Button("Show in Folder", [folder = entry.File.parent_path()]() { ShowInFolder(folder); })
+                                 .Enabled(entry.Exists).VAlign(NoxUI::UIAlignment::Center);
             auto actions = NoxUI::HStack(6.0f, { openBtn, folderBtn }).VAlign(NoxUI::UIAlignment::Center);
             if (!entry.Sample)
             {
-                auto removeBtn = NoxUI::Button("X", [this, file = entry.File]()
+                auto removeBtn = NoxUI::Button("Remove from List", [this, file = entry.File]()
                 {
                     ProjectLibrary::ForgetRecentProject(file);
                     RefreshEntries();
                     RebuildProjectList();
-                }).Tooltip("Remove from recent list").VAlign(NoxUI::UIAlignment::Center);
+                }).Tooltip("Takes it off this list only: nothing is deleted").VAlign(NoxUI::UIAlignment::Center);
                 actions->AddChild(removeBtn);
             }
 
-            auto card = NoxUI::HStack(12.0f, { thumbWidget, infoCol, actions })
-                .Style("Panel")
-                .Background(true)
-                .Padding(10.0f)
-                .FillWidth();
+            auto card = NoxUI::HStack(12.0f, { PictureOrInitial(entry.Thumbnail, entry.Name, 128.0f, 72.0f, false), infoCol, actions })
+                            .Style("Panel")
+                            .Background(true)
+                            .Padding(10.0f)
+                            .FillWidth();
             card->HeightMode = NoxUI::UISizeMode::Auto;
-
             m_ProjectList->AddChild(card);
         }
 
         if (shown == 0)
-        {
-            auto empty = NoxUI::Label("No matching projects. Create one on the right or Browse for a .nproj file.");
-            empty->UseColorOverride = true;
-            empty->ColorOverride = muted;
-            m_ProjectList->AddChild(empty);
-        }
+            m_ProjectList->AddChild(MutedLabel(m_Projects.empty()
+                ? "No projects yet. Make one under New Project, or open a .nproj with Open Other..."
+                : "No project matches the search."));
+    }
+
+    ProjectLibrary::NewProjectSettings ProjectManagerLayer::CurrentSettings() const
+    {
+        ProjectLibrary::NewProjectSettings settings;
+        if (m_TemplateIndex >= 0 && m_TemplateIndex < static_cast<int>(m_Templates.size()))
+            settings.Template = m_Templates[m_TemplateIndex];
+        settings.Name = m_NewName;
+        settings.Location = m_NewLocation;
+        settings.WorldUnitsPerMeter = settings.Template.Kind == ProjectLibrary::ProjectTemplate::User ? settings.Template.WorldUnitsPerMeter
+                                    : (m_UnitsIndex == 0 ? 100.0f : 1.0f);
+        settings.Versioning = m_VersioningIndex == 0 ? ProjectLibrary::VersionControl::Git
+                            : m_VersioningIndex == 1 ? ProjectLibrary::VersionControl::GitLfs
+                            : ProjectLibrary::VersionControl::None;
+        return settings;
     }
 
     void ProjectManagerLayer::UpdateNewProjectPreview()
     {
-        for (int i = 0; i < 2; ++i)
-        {
-            if (m_TemplateTiles[i])
-                m_TemplateTiles[i]->StyleVariant = (m_TemplateIndex == i) ? "selected" : "";
-        }
-
-        const std::vector<std::string> qualities = QualityChoices();
-        m_QualityIndex = std::clamp(m_QualityIndex, 0, static_cast<int>(qualities.size()) - 1);
-
-        ProjectLibrary::NewProjectSettings settings;
-        settings.Template = (m_TemplateIndex == 0)
-            ? ProjectLibrary::ProjectTemplate::Basic
-            : ProjectLibrary::ProjectTemplate::Blank;
-        settings.Name = m_NewName;
-        settings.Location = m_NewLocation;
-        settings.WorldUnitsPerMeter = (m_UnitsIndex == 0) ? 100.0f : 1.0f;
-        settings.RenderQuality = qualities[m_QualityIndex];
-        settings.CreateScripts = m_CreateScripts;
-
+        const ProjectLibrary::NewProjectSettings settings = CurrentSettings();
         const std::string err = ProjectLibrary::ValidateNewProject(settings);
         if (m_CreatesLabel)
         {
-            if (err.empty())
-            {
-                const std::filesystem::path nproj = settings.Location / settings.Name / (settings.Name + ".nproj");
-                m_CreatesLabel->Text = "Creates: " + nproj.generic_string();
-                m_CreatesLabel->Visible = true;
-            }
-            else
-                m_CreatesLabel->Visible = false;
-        }
-        if (m_CreatesDetailsLabel)
-        {
-            if (err.empty())
-            {
-                m_CreatesDetailsLabel->Text = settings.Template == ProjectLibrary::ProjectTemplate::Basic
-                    ? "with Assets/ (Scenes with the Main scene, Scripts) and a .gitignore."
-                    : "with Assets/ (Scenes, Scripts) and a .gitignore.";
-                m_CreatesDetailsLabel->Visible = true;
-            }
-            else
-                m_CreatesDetailsLabel->Visible = false;
+            m_CreatesLabel->Text = err.empty() ? "Creates " + (settings.Location / settings.Name / (settings.Name + ".nproj")).generic_string() : std::string();
+            m_CreatesLabel->Visible = err.empty();
         }
         if (m_ErrorLabel)
         {
@@ -345,50 +349,127 @@ namespace Nox
             m_CreateButton->SetEnabled(err.empty());
     }
 
-    void ProjectManagerLayer::BuildUI()
+    void ProjectManagerLayer::RebuildTemplateTiles()
     {
+        if (!m_TemplateTiles)
+            return;
+        m_TemplateTiles->ClearChildren();
+        for (int i = 0; i < static_cast<int>(m_Templates.size()); ++i)
+        {
+            const ProjectLibrary::TemplateInfo& info = m_Templates[i];
+            auto tile = NoxUI::VStack(6.0f, {
+                PictureOrInitial(TemplatePicture(info.Picture), info.Name, 192.0f, 108.0f, false),
+                NoxUI::Label(info.Name),
+                MutedLabel(info.Summary)
+            })
+            .Style("TemplateCard", m_TemplateIndex == i ? "selected" : "")
+            .Background(true)
+            .Padding(8.0f)
+            .Tooltip(info.Kind == ProjectLibrary::ProjectTemplate::User ? "Your template (File > Save Project as Template...)" : "Made by the engine")
+            .FixedSize(208.0f, 0.0f);
+            tile->HeightMode = NoxUI::UISizeMode::Auto;
+            tile->HitTestMode = NoxUI::UIHitTestMode::Self;
+            tile->Focusable = true;
+            NoxUI::UIElement* raw = tile.Get().get();
+            tile->OnMouseUp = [this, i, raw](const NoxUI::UIPointerEvent& e)
+            {
+                if (e.Button != 1 || !raw->GetBounds().Contains(e.Position))
+                    return false;
+                m_TemplateIndex = i;
+                // (deferred: this tile is among the children rebuilt)
+                Application::Get().QueueAfterFrame([this, alive = m_Alive]()
+                {
+                    if (!*alive)
+                        return;
+                    RebuildTemplateTiles();
+                    RebuildTemplateDetails();
+                    UpdateNewProjectPreview();
+                });
+                return true;
+            };
+            m_TemplateTiles->AddChild(tile);
+        }
+    }
+
+    void ProjectManagerLayer::RebuildTemplateDetails()
+    {
+        if (!m_TemplateDetails || m_Templates.empty())
+            return;
         UILayer* uiLayer = Application::Get().GetUILayer();
         if (!uiLayer)
             return;
+        m_TemplateDetails->ClearChildren();
+        const ProjectLibrary::TemplateInfo& info = m_Templates[std::clamp(m_TemplateIndex, 0, static_cast<int>(m_Templates.size()) - 1)];
+        const bool user = info.Kind == ProjectLibrary::ProjectTemplate::User;
 
-        const NoxUI::UIColor muted = NoxUI::ThemeColor("TextMuted", { 0.58f, 0.62f, 0.69f, 1.0f });
-        const NoxUI::UIColor errorRed = NoxUI::ThemeColor("StatusError", { 0.92f, 0.36f, 0.38f, 1.0f });
+        m_TemplateDetails->AddChild(PictureOrInitial(TemplatePicture(info.Picture), info.Name, 320.0f, 180.0f, true));
+        m_TemplateDetails->AddChild(NoxUI::Label(info.Name, 24.0f));
+        m_TemplateDetails->AddChild(MutedLabel(info.Description.empty() ? info.Summary : info.Description));
+        if (user && !info.EngineVersion.empty())
+            m_TemplateDetails->AddChild(MutedLabel("Saved with Nox " + info.EngineVersion + " from the project " + info.SourceName + "."));
+        m_TemplateDetails->AddChild(NoxUI::Separator());
+        m_TemplateDetails->AddChild(NoxUI::Label("Project Defaults"));
 
-        auto subtitle = NoxUI::Label("Open a project or make a new one. Every game is its own project: its own folder, assets, scenes and C# scripts.")
-            .FillWidth();
-        subtitle->WordWrap = true;
-        subtitle->UseColorOverride = true;
-        subtitle->ColorOverride = muted;
+        m_TemplateDetails->AddChild(NoxUI::Label("World Units"));
+        if (user)
+            m_TemplateDetails->AddChild(MutedLabel(std::string("From the template: ") + (info.WorldUnitsPerMeter == 100.0f ? kUnitsChoices[0]
+                                                   : info.WorldUnitsPerMeter == 1.0f ? kUnitsChoices[1] : "custom")));
+        else
+        {
+            auto units = NoxUI::MakeUI<NoxUI::UIDropdown>(&uiLayer->GetContext(), std::vector<std::string>{ kUnitsChoices[0], kUnitsChoices[1] },
+                                                          m_UnitsIndex, [this](int idx) { m_UnitsIndex = idx; UpdateNewProjectPreview(); });
+            units->WidthMode = NoxUI::UISizeMode::Fill;
+            units->Tooltip = "What one unit of a position is. Imported models are scaled to it. The one choice that cannot be changed later\n"
+                             "without re-placing what is built -- which is why it is asked here and the rest is in Project Settings.";
+            m_TemplateDetails->AddChild(units);
+        }
 
-        auto topBar = NoxUI::HStack(12.0f, {
-            NoxUI::VStack(2.0f, {
-                NoxUI::Label("Nox Project Manager"),
-                subtitle
-            }).FillWidth(),
-            NoxUI::CheckBox("Open the last project when the editor starts", m_OpenLast, [this](bool v)
+        m_TemplateDetails->AddChild(NoxUI::Label("Version Control"));
+        auto versioning = NoxUI::MakeUI<NoxUI::UIDropdown>(&uiLayer->GetContext(),
+                                                           std::vector<std::string>{ kVersioningChoices[0], kVersioningChoices[1], kVersioningChoices[2] },
+                                                           m_VersioningIndex, [this](int idx) { m_VersioningIndex = idx; UpdateNewProjectPreview(); });
+        versioning->WidthMode = NoxUI::UISizeMode::Fill;
+        versioning->Tooltip = "Git: a .gitignore (caches, builds, the MCP token in .nox/) and a .gitattributes (line endings, binary files).\n"
+                              "Git with LFS: pictures, models, sounds and cooked assets stored with Git LFS (run `git lfs install` once per computer).\n"
+                              "Run `git init` in the project folder yourself: the files only prepare it.";
+        m_TemplateDetails->AddChild(versioning);
+        m_TemplateDetails->AddChild(MutedLabel("Everything else -- render quality, window mode, physics surfaces -- is in Project Settings once the project is open."));
+
+        if (user)
+        {
+            m_TemplateDetails->AddChild(NoxUI::Separator());
+            m_TemplateDetails->AddChild(NoxUI::Button("Delete Template", [this, folder = info.Folder]()
             {
-                m_OpenLast = v;
-                ProjectLibrary::SetOpenLastProjectAtStartup(v);
-            }).VAlign(NoxUI::UIAlignment::Center),
-            NoxUI::Button("Browse...", [this]()
-            {
-                Utility::OpenFileAsync("Nox Project\0nproj\0", [this, alive = m_Alive](std::string file)
+                std::string error;
+                if (!ProjectLibrary::DeleteUserTemplate(folder, error))
                 {
-                    if (*alive && !file.empty())
-                        OpenProjectFile(file);
+                    if (m_ErrorLabel)
+                    {
+                        m_ErrorLabel->Text = error;
+                        m_ErrorLabel->Visible = true;
+                    }
+                    return;
+                }
+                Application::Get().QueueAfterFrame([this, alive = m_Alive]()
+                {
+                    if (!*alive)
+                        return;
+                    m_TemplateIndex = 0;
+                    RefreshTemplates();
+                    RebuildTemplateTiles();
+                    RebuildTemplateDetails();
+                    UpdateNewProjectPreview();
                 });
-            }).VAlign(NoxUI::UIAlignment::Center)
-        })
-        .Style("TopBar")
-        .Background(true)
-        .Padding(16.0f, 12.0f)
-        .FillWidth();
-        topBar->HeightMode = NoxUI::UISizeMode::Auto;
+            }).Tooltip("Deletes the template's folder (" + info.Folder.generic_string() + "); projects made from it are not touched"));
+        }
+    }
 
+    Ref<NoxUI::UIElement> ProjectManagerLayer::BuildRecentPage()
+    {
         m_OpenErrorLabel = NoxUI::Label().FillWidth();
         m_OpenErrorLabel->WordWrap = true;
         m_OpenErrorLabel->UseColorOverride = true;
-        m_OpenErrorLabel->ColorOverride = errorRed;
+        m_OpenErrorLabel->ColorOverride = ErrorRed();
         m_OpenErrorLabel->Visible = false;
 
         auto searchBar = NoxUI::MakeUI<NoxUI::UISearchBar>("Search recent projects...");
@@ -399,111 +480,48 @@ namespace Nox
         };
 
         m_ProjectList = NoxUI::Scroll({}, 10.0f);
+        m_ProjectList->WidthMode = NoxUI::UISizeMode::Fill;
+        m_ProjectList->HeightMode = NoxUI::UISizeMode::Fill;
         RebuildProjectList();
 
-        auto leftColumn = NoxUI::Card("Projects", {
-            m_OpenErrorLabel,
-            searchBar,
-            m_ProjectList
-        }).Fill(1.45f);
+        return NoxUI::Card("Recent Projects", { m_OpenErrorLabel, searchBar, m_ProjectList }).Fill();
+    }
 
-        struct TemplateCardInfo
-        {
-            const char* Name;
-            const char* Summary;
-            const char* Tooltip;
-        };
-        static constexpr TemplateCardInfo kTemplates[2] = {
-            {
-                "Basic",
-                "Sky, sun, floor, camera",
-                "Starts on a scene with a procedural sky (clouds, sun, moon at night), a sun light, a 50 m floor\n"
-                "with collision and a camera: Unreal's default level. Saved as Scenes/Main, the project's Start Scene."
-            },
-            {
-                "Blank",
-                "Empty scene",
-                "Starts on an empty scene: nothing in it, so the view is black until you add a sky or lights."
-            }
-        };
+    Ref<NoxUI::UIElement> ProjectManagerLayer::BuildNewProjectPage()
+    {
+        // Templates (left) and the chosen one's details (right).
+        auto wrap = NoxUI::Wrap(10.0f, 10.0f, {});
+        wrap->WidthMode = NoxUI::UISizeMode::Fill;
+        wrap->HeightMode = NoxUI::UISizeMode::Auto;
+        m_TemplateTiles = wrap.Get();
+        RebuildTemplateTiles();
+        auto templatesScroll = NoxUI::Scroll({ wrap }, 8.0f);
+        templatesScroll->WidthMode = NoxUI::UISizeMode::Fill;
+        templatesScroll->HeightMode = NoxUI::UISizeMode::Fill;
+        auto templatesCard = NoxUI::Card("Templates", { templatesScroll }).Fill(1.6f);
 
-        auto templateRow = NoxUI::HStack(10.0f, {}).FillWidth();
-        templateRow->HeightMode = NoxUI::UISizeMode::Auto;
-        for (int i = 0; i < 2; ++i)
-        {
-            const uint32_t picSlot = m_TemplatePictures[i] ? m_TemplatePictures[i]->GetDescriptorIndexSlot() : ~0u;
-            Ref<NoxUI::UIElement> pic;
-            if (picSlot != ~0u)
-            {
-                auto img = NoxUI::MakeUI<NoxUI::UIImage>(picSlot, NoxUI::UIVec2{ 160.0f, 90.0f });
-                img->WidthMode = NoxUI::UISizeMode::Fill;
-                img->HeightMode = NoxUI::UISizeMode::Auto;
-                img->AspectRatio = 16.0f / 9.0f;
-                img->CornerRadius = NoxUI::UICornerRadius::All(4.0f);
-                pic = img;
-            }
-            else
-            {
-                auto fallbackLabel = NoxUI::Label(kTemplates[i].Name, 22.0f)
-                    .Fill()
-                    .Align(NoxUI::UIAlignment::Center, NoxUI::UIAlignment::Center);
-                fallbackLabel->UseColorOverride = true;
-                fallbackLabel->ColorOverride = NoxUI::ThemeColor("ProjectInitial", { 0.78f, 0.84f, 0.94f, 1.0f });
-                auto fallbackBox = NoxUI::VStack(0.0f, { fallbackLabel })
-                    .Style("Card")
-                    .Background(true)
-                    .FillWidth();
-                fallbackBox->HeightMode = NoxUI::UISizeMode::Fixed;
-                fallbackBox->FixedSize.y = 90.0f;
-                pic = fallbackBox;
-            }
+        m_TemplateDetails = NoxUI::VStack(8.0f, {}).FillWidth();
+        m_TemplateDetails->HeightMode = NoxUI::UISizeMode::Auto;
+        RebuildTemplateDetails();
+        auto detailsScroll = NoxUI::Scroll({ m_TemplateDetails }, 8.0f);
+        detailsScroll->WidthMode = NoxUI::UISizeMode::Fill;
+        detailsScroll->HeightMode = NoxUI::UISizeMode::Fill;
+        auto detailsCard = NoxUI::Card("Details", { detailsScroll }).Fill(1.0f);
 
-            auto nameLabel = NoxUI::Label(kTemplates[i].Name);
-            auto descLabel = NoxUI::Label(kTemplates[i].Summary).FillWidth();
-            descLabel->WordWrap = true;
-            descLabel->UseColorOverride = true;
-            descLabel->ColorOverride = muted;
-
-            auto tile = NoxUI::VStack(6.0f, { pic, nameLabel, descLabel })
-                .Style("TemplateCard", m_TemplateIndex == i ? "selected" : "")
-                .Background(true)
-                .Padding(8.0f)
-                .Tooltip(kTemplates[i].Tooltip)
-                .FillWidth();
-            tile->HeightMode = NoxUI::UISizeMode::Auto;
-            tile->VAlign = NoxUI::UIAlignment::Start;
-            tile->HitTestMode = NoxUI::UIHitTestMode::Self;
-            tile->Focusable = true;
-            tile->OnMouseUp = [this, i](const NoxUI::UIPointerEvent& e)
-            {
-                if (e.Button == 1 && m_TemplateTiles[i] && m_TemplateTiles[i]->GetBounds().Contains(e.Position))
-                {
-                    m_TemplateIndex = i;
-                    UpdateNewProjectPreview();
-                    return true;
-                }
-                return false;
-            };
-
-            m_TemplateTiles[i] = tile.Get();
-            templateRow->AddChild(tile);
-        }
-
+        // Name and location (bottom), Unreal's Project Location / Project Name row.
         m_NameInput = NoxUI::TextInput(m_NewName, "Project name").FillWidth();
-        m_NameInput->Tooltip = "Also the C# namespace of its scripts: letters, digits and _.";
+        m_NameInput->Tooltip = "Also the folder, the C# namespace and the scripts' assembly: letters A-Z, digits and _, not starting with a digit.";
         m_NameInput->OnChanged = [this](const std::string& s)
         {
             m_NewName = s;
             UpdateNewProjectPreview();
         };
-
         m_LocationInput = NoxUI::TextInput(m_NewLocation, "Folder path").FillWidth();
         m_LocationInput->OnChanged = [this](const std::string& s)
         {
             m_NewLocation = s;
             UpdateNewProjectPreview();
         };
-
         // Where the project goes, in the same Explorer-style dialog as Import (a save dialog: the folder and the project's name at once --
         // the project is made in <folder>/<name>/; SDL's folder picker on Windows is the old tree view).
         auto browseFolderBtn = NoxUI::Button("Browse...", [this]()
@@ -525,61 +543,16 @@ namespace Nox
             });
         }).Tooltip("Choose the folder and type the project's name: it is made in <folder>/<name>/");
 
-        auto unitsDropdown = NoxUI::MakeUI<NoxUI::UIDropdown>(
-            &uiLayer->GetContext(),
-            std::vector<std::string>{
-                "Centimeters (1 unit = 1 cm, like Unreal)",
-                "Meters (1 unit = 1 m, like Godot / Unity)"
-            },
-            m_UnitsIndex,
-            [this](int idx) { m_UnitsIndex = idx; }
-        );
-        unitsDropdown->WidthMode = NoxUI::UISizeMode::Fill;
-        unitsDropdown->Tooltip = "What one unit of a position is. Imported models are scaled to it; it cannot be changed later\nwithout re-placing what is built.";
-
-        const std::vector<std::string> qualities = QualityChoices();
-        auto qualityDropdown = NoxUI::MakeUI<NoxUI::UIDropdown>(
-            &uiLayer->GetContext(),
-            qualities,
-            m_QualityIndex,
-            [this](int idx) { m_QualityIndex = idx; }
-        );
-        qualityDropdown->WidthMode = NoxUI::UISizeMode::Fill;
-        qualityDropdown->Tooltip = "The renderer preset the project opens with (Auto: the one this GPU should run). Changeable later in Settings.";
-
-        m_CreatesLabel = NoxUI::Label().FillWidth();
-        m_CreatesLabel->WordWrap = true;
-        m_CreatesLabel->UseColorOverride = true;
-        m_CreatesLabel->ColorOverride = muted;
-        m_CreatesLabel->Visible = false;
-
-        m_CreatesDetailsLabel = NoxUI::Label().FillWidth();
-        m_CreatesDetailsLabel->WordWrap = true;
-        m_CreatesDetailsLabel->UseColorOverride = true;
-        m_CreatesDetailsLabel->ColorOverride = muted;
-        m_CreatesDetailsLabel->Visible = false;
-
+        m_CreatesLabel = MutedLabel({});
         m_ErrorLabel = NoxUI::Label().FillWidth();
         m_ErrorLabel->WordWrap = true;
         m_ErrorLabel->UseColorOverride = true;
-        m_ErrorLabel->ColorOverride = errorRed;
+        m_ErrorLabel->ColorOverride = ErrorRed();
         m_ErrorLabel->Visible = false;
 
-        m_CreateButton = NoxUI::Button("Create & Open", [this]()
+        m_CreateButton = NoxUI::Button("Create", [this]()
         {
-            const std::vector<std::string> qualityList = QualityChoices();
-            const int qIdx = std::clamp(m_QualityIndex, 0, static_cast<int>(qualityList.size()) - 1);
-
-            ProjectLibrary::NewProjectSettings settings;
-            settings.Template = (m_TemplateIndex == 0)
-                ? ProjectLibrary::ProjectTemplate::Basic
-                : ProjectLibrary::ProjectTemplate::Blank;
-            settings.Name = m_NewName;
-            settings.Location = m_NewLocation;
-            settings.WorldUnitsPerMeter = (m_UnitsIndex == 0) ? 100.0f : 1.0f;
-            settings.RenderQuality = qualityList[qIdx];
-            settings.CreateScripts = m_CreateScripts;
-
+            const ProjectLibrary::NewProjectSettings settings = CurrentSettings();
             std::string error;
             const std::filesystem::path created = ProjectLibrary::CreateProject(settings, error);
             if (created.empty())
@@ -591,38 +564,107 @@ namespace Nox
                 }
                 return;
             }
-            ProjectLibrary::SetDefaultProjectLocation(settings.Location);
-            OpenProjectFile(created, settings.Template == ProjectLibrary::ProjectTemplate::Basic);
-        }).Primary().HAlign(NoxUI::UIAlignment::End);
+            OpenProjectFile(created);
+        }).Primary().Tooltip("Makes the project and opens it in the editor");
 
-        auto rightFormScroll = NoxUI::Scroll({
-            templateRow,
-            NoxUI::Label("Project Name"),
-            m_NameInput,
-            NoxUI::Label("Location"),
-            NoxUI::HStack(6.0f, { m_LocationInput, browseFolderBtn }).FillWidth(),
-            NoxUI::Label("World Units"),
-            unitsDropdown,
-            NoxUI::Label("Render Quality"),
-            qualityDropdown,
-            NoxUI::CheckBox("Create the scripts project (with an example Rotator behaviour)", m_CreateScripts, [this](bool v) { m_CreateScripts = v; }),
-            NoxUI::Separator(),
+        auto locationLabel = NoxUI::Label("Location").VAlign(NoxUI::UIAlignment::Center);
+        auto nameLabel = NoxUI::Label("Name").VAlign(NoxUI::UIAlignment::Center);
+        auto bottom = NoxUI::VStack(6.0f, {
+            NoxUI::HStack(8.0f, { locationLabel, m_LocationInput, browseFolderBtn, nameLabel, m_NameInput, m_CreateButton }).FillWidth(),
             m_CreatesLabel,
-            m_CreatesDetailsLabel,
             m_ErrorLabel
-        }, 8.0f);
-
-        auto rightColumn = NoxUI::Card("New Project", {
-            rightFormScroll,
-            m_CreateButton
-        }).Fill(1.0f);
+        })
+        .Style("Panel")
+        .Background(true)
+        .Padding(12.0f)
+        .FillWidth();
+        bottom->HeightMode = NoxUI::UISizeMode::Auto;
 
         UpdateNewProjectPreview();
+        return NoxUI::VStack(12.0f, {
+            NoxUI::HStack(12.0f, { templatesCard, detailsCard }).Fill(),
+            bottom
+        }).Fill();
+    }
+
+    void ProjectManagerLayer::ShowPage(Page page)
+    {
+        m_Page = page;
+        if (m_RecentNav)
+            m_RecentNav->StyleVariant = page == Page::Recent ? "primary" : "";
+        if (m_NewNav)
+            m_NewNav->StyleVariant = page == Page::NewProject ? "primary" : "";
+        if (!m_Content)
+            return;
+        m_Content->ClearChildren();
+        m_ProjectList = nullptr;
+        m_TemplateTiles = nullptr;
+        m_TemplateDetails = nullptr;
+        m_NameInput = nullptr;
+        m_LocationInput = nullptr;
+        m_CreatesLabel = nullptr;
+        m_ErrorLabel = nullptr;
+        m_CreateButton = nullptr;
+        m_OpenErrorLabel = nullptr;
+        m_Content->AddChild(page == Page::Recent ? BuildRecentPage() : BuildNewProjectPage());
+    }
+
+    void ProjectManagerLayer::BuildUI()
+    {
+        UILayer* uiLayer = Application::Get().GetUILayer();
+        if (!uiLayer)
+            return;
+
+        auto title = NoxUI::Label("Nox Project Manager", 22.0f);
+        auto version = MutedLabel(std::string("Nox ") + kEngineVersion + "  -  every game is its own project: its own folder, assets, scenes and C# scripts.");
+        auto topBar = NoxUI::HStack(12.0f, {
+            NoxUI::VStack(2.0f, { title, version }).FillWidth(),
+            NoxUI::CheckBox("Open the last project when the editor starts", m_OpenLast, [this](bool v)
+            {
+                m_OpenLast = v;
+                ProjectLibrary::SetOpenLastProjectAtStartup(v);
+            }).VAlign(NoxUI::UIAlignment::Center)
+        })
+        .Style("TopBar")
+        .Background(true)
+        .Padding(16.0f, 12.0f)
+        .FillWidth();
+        topBar->HeightMode = NoxUI::UISizeMode::Auto;
+
+        // Sidebar: the two pages, and a .nproj that is not listed.
+        auto navigate = [this](Page page)
+        {
+            Application::Get().QueueAfterFrame([this, page, alive = m_Alive]()
+            {
+                if (*alive)
+                    ShowPage(page);
+            });
+        };
+        m_RecentNav = NoxUI::Button("Recent Projects", [navigate]() { navigate(Page::Recent); }).FillWidth();
+        m_NewNav = NoxUI::Button("New Project", [navigate]() { navigate(Page::NewProject); }).FillWidth();
+        auto openOther = NoxUI::Button("Open Other...", [this]()
+        {
+            Utility::OpenFileAsync("Nox Project\0nproj\0", [this, alive = m_Alive](std::string file)
+            {
+                if (*alive && !file.empty())
+                    OpenProjectFile(file);
+            });
+        }).Tooltip("Opens a project (.nproj) that is not in the list").FillWidth();
+        auto sidebar = NoxUI::VStack(8.0f, { m_RecentNav, m_NewNav, NoxUI::Separator(), openOther })
+                           .Style("Panel")
+                           .Background(true)
+                           .Padding(10.0f);
+        sidebar->WidthMode = NoxUI::UISizeMode::Fixed;
+        sidebar->FixedSize.x = 200.0f;
+        sidebar->HeightMode = NoxUI::UISizeMode::Fill;
+
+        m_Content = NoxUI::VStack(0.0f, {}).Fill();
+        ShowPage(m_Page);
 
         uiLayer->SetRoot(
             NoxUI::VStack(14.0f, {
                 topBar,
-                NoxUI::HStack(14.0f, { leftColumn, rightColumn }).Fill()
+                NoxUI::HStack(14.0f, { sidebar, m_Content }).Fill()
             })
             .Padding(16.0f)
             .Style("Background")

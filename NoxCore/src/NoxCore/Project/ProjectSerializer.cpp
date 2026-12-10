@@ -4,6 +4,7 @@
 #include <yaml-cpp/yaml.h>
 
 #include "NoxCore/Core/Log.h"
+#include "NoxCore/Core/Version.h"
 
 namespace Nox
 {
@@ -22,6 +23,8 @@ namespace Nox
             {
                 out << YAML::BeginMap; // Project
                 out << YAML::Key << "Name" << YAML::Value << config.Name;
+                out << YAML::Key << "FormatVersion" << YAML::Value << kProjectFormatVersion;
+                out << YAML::Key << "EngineVersion" << YAML::Value << kEngineVersion;
                 out << YAML::Key << "StartScene" << YAML::Value << (uint64_t)config.StartScene;
                 out << YAML::Key << "AssetDirectory" << YAML::Value << config.AssetDirectory.string();
                 out << YAML::Key << "AssetRegistryPath" << YAML::Value << config.AssetRegistryPath.string();
@@ -77,14 +80,25 @@ namespace Nox
         {
             data = YAML::LoadFile(filePath.string());
         }
-        catch (YAML::ParserException e)
+        catch (const YAML::Exception& e)
         {
             NOX_CORE_ERROR("Failed to load project file '{0}'\n    {1}", filePath.string(), e.what());
+            return false;
         }
 
         auto projectNode = data["Project"];
         if (!projectNode)
             return false;
+
+        config.FormatVersion = projectNode["FormatVersion"] ? projectNode["FormatVersion"].as<int>() : 0;
+        config.EngineVersion = projectNode["EngineVersion"] ? projectNode["EngineVersion"].as<std::string>() : std::string();
+        if (config.FormatVersion > kProjectFormatVersion)
+        {
+            NOX_CORE_ERROR("The project '{}' was saved by a newer Nox ({}, project format {}); this one ({}) reads format {} at most: open it with "
+                           "that version or newer", filePath.string(), config.EngineVersion.empty() ? std::string("unknown") : config.EngineVersion,
+                           config.FormatVersion, kEngineVersion, kProjectFormatVersion);
+            return false;
+        }
 
         config.Name = projectNode["Name"].as<std::string>();
         config.StartScene = projectNode["StartScene"].as<uint64_t>();

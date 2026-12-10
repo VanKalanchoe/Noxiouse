@@ -38,9 +38,11 @@ namespace Nox
         void RecalculateProjection();
 
     private:
-        ProjectionType m_ProjectionType = ProjectionType::Orthographic;
+        // A new camera is a 3D one (as in Unreal and Godot): perspective, 60 degrees vertical -- Unreal's 90 degrees horizontal at 16:9.
+        // Scenes store both, so cameras saved before keep theirs.
+        ProjectionType m_ProjectionType = ProjectionType::Perspective;
         
-        float m_PerspectiveFOV = glm::radians(45.0f);
+        float m_PerspectiveFOV = glm::radians(60.0f);
         // Real 3D lengths (U6): go through WorldUnits so a gameplay camera's clip planes stay the same real distance whatever the
         // project's world unit is. The orthographic values below are 2D/sprite-camera conventions, not physical lengths -- untouched.
         float m_PerspectiveNear = WorldUnits::FromMeters(0.1f), m_PerspectiveFar = WorldUnits::FromMeters(1000.0f);

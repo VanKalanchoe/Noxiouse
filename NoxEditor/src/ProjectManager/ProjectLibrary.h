@@ -10,6 +10,10 @@
 // number of games live side by side and each opens on its own.
 namespace Nox::ProjectLibrary
 {
+    // Where the recent list, the manager's settings and the user's templates are kept: SDL's per-user folder (Windows
+    // %APPDATA%/Nox/NoxEditor/). A test points it at a folder of its own (empty path: back to SDL's).
+    void SetSettingsFolderOverride(const std::filesystem::path& folder);
+
     // Most recent first (at most 10), absolute paths of .nproj files.
     std::vector<std::filesystem::path> LoadRecentProjects();
     void RememberRecentProject(const std::filesystem::path& projectFile);
@@ -24,6 +28,10 @@ namespace Nox::ProjectLibrary
 
     // The Name in a .nproj (its file name when it cannot be read).
     std::string ReadProjectName(const std::filesystem::path& projectFile);
+    // Why this editor cannot open the project (empty: it can): a project saved by a newer engine, whose project format is higher than
+    // this one reads (Project.h kProjectFormatVersion), or a file that is not a project. Read before opening, so the Project Manager
+    // says so instead of opening and failing.
+    std::string CheckProjectCompatibility(const std::filesystem::path& projectFile);
 
     // The project's picture in the Project Manager (Unreal's Saved/AutoScreenshot.png): the editor's view, taken when a scene is saved
     // and once after the project opens if it has none.
@@ -36,28 +44,88 @@ namespace Nox::ProjectLibrary
     // The sample project of the repository the editor was built in (Facerun), if the editor runs from its build folder there.
     std::filesystem::path FindSampleProject();
 
-    // What a new project starts with (Unreal's templates): Basic opens on a level with a sky, a sun, a floor and a camera (Unreal's
-    // default "Basic" level); Blank on nothing at all (black until something is added).
-    enum class ProjectTemplate { Basic, Blank };
-    // The template's picture (shipped with the editor, Unreal's template Media/ images): assets/Templates/<Template>.png, 16:9.
+    // ------------------------------------------------------------------------------------------------------------------ templates
+    // The engine's own templates (Unreal's Blank / Basic): Basic opens on a level with a sky, a sun, a grid floor and a camera that
+    // flies in Play; Blank on nothing at all (black until something is added). The editor builds Basic's scene the first time the project
+    // opens (its floor mesh, grid texture and material go through the asset pipeline, which needs the open project).
+    enum class ProjectTemplate { Basic, Blank, User };
+
+    // A template the New Project page offers: the engine's two, then the user's own (Unreal's custom templates, Unity's project templates):
+    // a project saved with File > Save Project as Template, kept in the user's settings folder (UserTemplatesDirectory()/<Name>/) as
+    // Template.yaml (name, description, the project name inside), Template.png (its picture) and Project/ (the project's files).
+    struct TemplateInfo
+    {
+        ProjectTemplate Kind = ProjectTemplate::Basic;
+        std::string Name;
+        std::string Summary;      // one line under the tile
+        std::string Description;  // the details pane
+        std::filesystem::path Picture;
+        // User templates only:
+        std::filesystem::path Folder;      // UserTemplatesDirectory()/<folder>
+        std::string SourceName;            // the project's Name inside (replaced by the new project's)
+        float WorldUnitsPerMeter = 100.0f; // the template project's (a user template keeps its own units)
+        std::string EngineVersion;         // the engine that saved it
+    };
+    std::filesystem::path UserTemplatesDirectory();
+    // Basic, Blank, then the user's templates by name.
+    std::vector<TemplateInfo> ListTemplates();
+    // The engine template's picture (shipped with the editor, Unreal's template Media/ images): assets/Templates/<Template>.png, 16:9.
     std::filesystem::path TemplatePicturePath(ProjectTemplate projectTemplate);
+
+    // Saves the project as a user template named `templateName` (a folder name; one that exists is replaced): its files without what
+    // the editor makes again (Intermediate/, Saved/, Build/, .nox/, the scripts' bin/ obj/ Binaries/, IDE folders), its picture, and
+    // Template.yaml. Returns the template's folder, or empty with `error` set.
+    std::filesystem::path SaveProjectAsTemplate(const std::filesystem::path& projectFile, const std::string& templateName,
+                                                const std::string& description, std::string& error);
+    // Deletes a user template's folder (only inside UserTemplatesDirectory()).
+    bool DeleteUserTemplate(const std::filesystem::path& folder, std::string& error);
+
+    // ------------------------------------------------------------------------------------------------------------------ new project
+    // Godot's "Version Control Metadata": Git writes a .gitignore (what the editor makes again, the machine's settings, the MCP token in
+    // .nox/) and a .gitattributes (text line endings, binary files never merged as text); Git LFS also stores the binary files (pictures,
+    // models, sounds, cooked assets) with Git LFS -- needs `git lfs install` on every computer that clones it.
+    enum class VersionControl { None, Git, GitLfs };
+    std::string GitIgnoreText();
+    std::string GitAttributesText(bool lfs);
 
     struct NewProjectSettings
     {
-        ProjectTemplate Template = ProjectTemplate::Basic;
-        std::string Name;                 // also the C# namespace and assembly: letters, digits, '_', not starting with a digit
+        TemplateInfo Template;            // default: Basic
+        std::string Name;                 // also the C# namespace and assembly (ValidateProjectName)
         std::filesystem::path Location;   // the project's folder is Location/Name
-        float WorldUnitsPerMeter = 100.0f;// 100 = 1 unit is 1 cm (Unreal), 1 = 1 unit is 1 m (Godot, Unity)
-        std::string RenderQuality = "Auto";
-        bool CreateScripts = true;        // a C# scripts project with one example behaviour
+        float WorldUnitsPerMeter = 100.0f;// 100 = 1 unit is 1 cm (Unreal), 1 = 1 unit is 1 m (Godot, Unity); a user template keeps its own
+        VersionControl Versioning = VersionControl::Git;
     };
+    // Why a name cannot be a project's (empty: it can): it is the folder, the .nproj, the C# namespace and the scripts' assembly, so
+    // letters, digits and '_', not starting with a digit, not a C# keyword, not a namespace the scripts already use (Nox, System,
+    // Microsoft), not a name Windows reserves for devices (CON, NUL, COM1, ...).
+    std::string ValidateProjectName(const std::string& name);
     // Why a project cannot be made with these settings (empty: it can).
     std::string ValidateNewProject(const NewProjectSettings& settings);
-    // Makes Location/Name/ with <Name>.nproj, Assets/ (Scenes, Scripts, an empty asset registry), the C# project and a .gitignore.
-    // Returns the .nproj, or empty with `error` set.
+    // Makes Location/Name/ with <Name>.nproj, Assets/ (Scenes, Scripts with the C# project, an empty asset registry), the version
+    // control files and the template's picture -- or a copy of a user template with its name replaced. On failure nothing is left behind
+    // (the folder is removed again when this call made it). Returns the .nproj, or empty with `error` set.
     std::filesystem::path CreateProject(const NewProjectSettings& settings, std::string& error);
 
-    // A C# scripts project for an existing project that has none (Assets/Scripts/<Name>.csproj + an example behaviour).
+    // The engine template the editor still has to build when the project opens (Basic's scene): written into Saved/NewProject.txt by
+    // CreateProject, so a project whose first opening failed builds it the next time; cleared once the scene is saved.
+    bool HasPendingBasicScene(const std::filesystem::path& projectDirectory);
+    void ClearPendingBasicScene(const std::filesystem::path& projectDirectory);
+
+    // ------------------------------------------------------------------------------------------------------------------ scripts
+    // A C# scripts project for an existing project that has none (Assets/Scripts/<Name>.csproj + the example behaviours Rotator and
+    // FreeCamera), referencing the engine through the project's Intermediate/Nox.Engine.props (WriteEngineProps).
     bool CreateScriptsProject(const std::filesystem::path& projectDirectory, const std::filesystem::path& assetDirectory, const std::string& name,
                               std::string& error);
+    // Where this computer's engine is, for the scripts project: Intermediate/Nox.Engine.props with NoxScriptCoreDll (the
+    // Nox.ScriptCore.dll next to this editor) or NoxScriptCoreProject (the repository's Nox.ScriptCore.csproj). Not in version control:
+    // the editor writes it whenever the project opens (as Unity regenerates its .csproj files), so the project moves between folders and
+    // computers and the .csproj never holds an absolute path.
+    bool WriteEngineProps(const std::filesystem::path& projectDirectory, std::string& error);
+    // The scripts project of a project made before Nox.Engine.props (its engine reference an absolute path the editor wrote): that
+    // reference replaced by the props import. False when the .csproj is not one the editor made that way (left as it is).
+    bool UpgradeScriptsProject(const std::filesystem::path& csproj, const std::filesystem::path& projectDirectory);
+    // What the scripts project's engine reference is (the text CreateScriptsProject puts in the .csproj), for the project whose .csproj is
+    // in `scriptsDirectory`.
+    std::string EngineReferenceText(const std::filesystem::path& projectDirectory, const std::filesystem::path& scriptsDirectory);
 }

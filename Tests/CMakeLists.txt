@@ -14,6 +14,9 @@ target_link_libraries(NoxToolsTest PRIVATE NoxCore)
 target_precompile_headers(NoxToolsTest PRIVATE "${CMAKE_SOURCE_DIR}/NoxCore/src/NoxPCH.h")
 set_target_properties(NoxToolsTest PROPERTIES RUNTIME_OUTPUT_DIRECTORY "$<TARGET_FILE_DIR:NoxEditor>")
 add_dependencies(NoxToolsTest NoxEditor)
+# The Project Manager's file side (ProjectLibrary: New Project, templates, the scripts project's engine reference) -- files only.
+target_sources(NoxToolsTest PRIVATE "${CMAKE_SOURCE_DIR}/NoxEditor/src/ProjectManager/ProjectLibrary.cpp")
+target_include_directories(NoxToolsTest PRIVATE "${CMAKE_SOURCE_DIR}/NoxEditor/src" "${CMAKE_SOURCE_DIR}/Tests")
 # (with the editor's MCP protocol layer when it is built: NOX_WITH_MCP)
 if(APPLE)
     set_target_properties(NoxNetTest NoxToolsTest PROPERTIES
