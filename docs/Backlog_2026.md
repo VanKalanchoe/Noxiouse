@@ -597,6 +597,10 @@ Built items many of which the user has not tested yet (marked "untested"); the p
   Emission Scale, only meshes with Emit entries are lights. Open: the user's path tracer renders black (not caused by the import as far as
   the code shows; isolation asked).
 
+- 2026-12-10 (waiting for the user's test): Project Manager **Location > Browse...** opens SDL's file save window
+  (`Utility::SaveFileAsync(filter, defaultLocation, done)`, the same kind of window as the importer and File > New Project) instead of
+  SDL's folder picker, which on Windows is the old tree dialog: pick the folder, type the name, Save; Location and Project Name fill in.
+
 - 2026-11-12 (waiting for the user's test): **Project Manager** (`NoxEditor/src/ProjectManager/`): the editor opens with it when no
   project is given -- recent projects (+ the Facerun sample), New Project (name, location, world units, render quality, C# scripts
   project with an example Rotator referencing the editor's Nox.ScriptCore.dll, .gitignore), Browse, Show in Folder, Remove from List,

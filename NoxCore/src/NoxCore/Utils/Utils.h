@@ -23,6 +23,8 @@ namespace Nox
         // `done` gets every path picked, none when cancelled.
         static void OpenFilesAsync(const char* filter, const std::string& defaultLocation, std::function<void(std::vector<std::string>)> done);
         static void SaveFileAsync(const char* filter, std::function<void(std::string)> done);
+        // The same, opening at `defaultLocation` (a folder, or a file path whose name is filled in).
+        static void SaveFileAsync(const char* filter, const std::string& defaultLocation, std::function<void(std::string)> done);
         static void OpenFolderAsync(const char* defaultLocation, std::function<void(std::string)> done);
         // Main thread, once a frame (Application::Run): the answers that came in are given to their callers.
         static void DeliverDialogResults();
