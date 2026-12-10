@@ -247,6 +247,30 @@ namespace Nox
                 draw[cascade] = true;
                 continue;
             }
+            // Something that moved (or deforms) where this cascade shades -- its stretch of view depth -- is drawn this frame: a map drawn a
+            // few frames ago holds it where it was, and it would shadow itself there (a falling piece's top dark and flickering, reported
+            // 2026-12-10). Elsewhere the far cascades still take turns; what moves where another cascade shades leaves this one cached.
+            {
+                const float rangeNear = cascade == 0 ? nearDistance : cascades.splitFar[cascade - 1];
+                const float rangeFar = cascades.splitFar[cascade];
+                const float halfSize = 1.0f / cache.Projection[0][0];
+                bool moverHere = false;
+                for (size_t index = 0; index < m_frameChangedBounds.size() && !moverHere; ++index)
+                {
+                    const glm::vec4& sphere = m_frameChangedBounds[index];
+                    const float depth = glm::dot(glm::vec3(sphere) - cameraPosition, cameraForward);
+                    if (depth + sphere.w < rangeNear || depth - sphere.w > rangeFar)
+                        continue;
+                    const glm::vec3 p(cache.View * glm::vec4(glm::vec3(sphere), 1.0f));
+                    moverHere = std::abs(p.x) - sphere.w <= halfSize && std::abs(p.y) - sphere.w <= halfSize;
+                }
+                if (moverHere)
+                {
+                    cache.Dirty = true;
+                    draw[cascade] = true;
+                    continue;
+                }
+            }
             if (cache.Dirty)
                 continue;
             cache.Dirty = geometryChanged || m_shadowCascadeViews[cascade] != cache.View || m_shadowCascadeProjections[cascade] != cache.Projection;
