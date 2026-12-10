@@ -13,6 +13,7 @@
 #include "NoxCore/Profiling/Profiler.h"
 #include "NoxCore/Profiling/StatsOverlayLayer.h"
 #include "NoxCore/Console/Console.h"
+#include "NoxCore/Core/EngineFolder.h"
 #include "NoxCore/Core/Input.h"
 #include "NoxCore/Events/InputEvents.h"
 #include "NoxCore/Events/WindowEvents.h"
@@ -363,6 +364,22 @@ SDL_AppResult SDL_AppInit(void** appstate, int argc, char* argv[])
     args.Count = argc;
     args.Args = argv;
 
+    // The engine folder (assets/shaders, fonts, templates: EngineFolder.h) becomes the working directory, wherever the program was
+    // started from -- before the log opens, so Nox.log is always there. The start folder is kept for relative command-line paths.
+    {
+        std::error_code error;
+        args.LaunchDirectory = std::filesystem::current_path(error);
+    }
+    const char* executableFolder = SDL_GetBasePath();
+    const char* requestedEngineFolder = args.Value("--engine-folder");
+    const Nox::EngineFolderSearch engineFolder = Nox::FindEngineFolder(requestedEngineFolder ? std::filesystem::path(requestedEngineFolder) : std::filesystem::path(),
+                                                                       args.LaunchDirectory, executableFolder ? std::filesystem::path(executableFolder) : std::filesystem::path());
+    if (!engineFolder.Folder.empty())
+    {
+        std::error_code error;
+        std::filesystem::current_path(engineFolder.Folder, error);
+    }
+
     // Each program of a multiplayer test its own log (several NoxRuntimes in one folder wrote into one Nox.log, mixed):
     // NoxServer.log, NoxListen.log, NoxClient-<name>.log (--name; else the process id); Nox.log otherwise (the editor, a game).
     std::string logFile = "Nox.log";
@@ -387,6 +404,18 @@ SDL_AppResult SDL_AppInit(void** appstate, int argc, char* argv[])
         logFile = "NoxClient-" + name + ".log";
     }
     Nox::Log::Init(logFile); // todo: make it disalable when shipping
+    if (!engineFolder.Folder.empty())
+        NOX_CORE_INFO("Engine folder: {} ({})", engineFolder.Folder.generic_string(), engineFolder.How);
+    else if (args.IsDedicatedServer())
+        NOX_CORE_INFO("Engine folder: none found -- a dedicated server reads none (working in {})", args.LaunchDirectory.generic_string());
+    else
+    {
+        std::string looked;
+        for (const std::filesystem::path& folder : engineFolder.Looked)
+            looked += "\n  " + folder.generic_string();
+        NOX_CORE_ERROR("Engine folder not found: no assets/shaders in{}\nStart the program from its folder, or pass --engine-folder=<the folder "
+                       "that holds assets/>.", looked);
+    }
 
     // Node-graph domains register their node types once, here, regardless of editor vs. future standalone
     // runtime (NodeTypeRegistry has no de-duplication, so this must run exactly once).

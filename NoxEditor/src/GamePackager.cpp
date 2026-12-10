@@ -256,7 +256,8 @@ namespace Nox
             if (std::filesystem::exists(engineAssets / folder))
                 copier.Tree(engineAssets / folder, output / "assets" / folder, [](const std::filesystem::path&, bool) { return false; });
             else
-                report.Warnings.push_back(std::string("The engine's assets/") + folder + " folder was not found (is the editor running from NoxEditor/?)");
+                report.Warnings.push_back(std::string("The engine's assets/") + folder + " folder was not found in the engine folder " + std::filesystem::current_path().generic_string() +
+                                          " (see the \"Engine folder\" line at the top of the Output Log; --engine-folder=<path> picks one)");
         }
 
         std::vector<AssetHandle> roots{ config.StartScene };

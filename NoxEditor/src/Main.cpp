@@ -29,8 +29,8 @@ namespace Nox
 
         auto* application = new Application(spec);
         std::filesystem::path project;
-        if (const char* projectFile = args.ProjectFile())
-            project = projectFile;
+        if (args.ProjectFile())
+            project = args.ProjectPath(); // (a relative path is relative to where the editor was started)
         else if (!args.HasSwitch("--project-manager") && ProjectLibrary::GetOpenLastProjectAtStartup())
         {
             const std::vector<std::filesystem::path> recent = ProjectLibrary::LoadRecentProjects();

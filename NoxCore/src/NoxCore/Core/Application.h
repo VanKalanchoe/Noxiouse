@@ -1,5 +1,6 @@
 #pragma once
 #include <algorithm>
+#include <filesystem>
 #include <functional>
 #include <vector>
 #include <string>
@@ -28,6 +29,9 @@ namespace Nox
     {
         int Count = 0;
         char** Args = nullptr;
+        // The working directory the program was started in (SDL_AppInit, before it moves to the engine folder -- EngineFolder.h):
+        // relative paths on the command line are relative to it.
+        std::filesystem::path LaunchDirectory;
 
         const char* operator[](int index) const
         {
@@ -74,7 +78,7 @@ namespace Nox
             constexpr std::string_view names[] = { "--project", "--connect", "--port", "--name", "--server-name", "--max-clients",
                                                    "--tickrate", "--net-emulation", "--net-lag", "--net-jitter", "--net-loss",
                                                    "--net-rate", "--scene", "--net-client-rate", "--connect-retry", "--window-pos",
-                                                   "--window-size", "--exec", "--mcp-port", "--mcp-access" };
+                                                   "--window-size", "--exec", "--mcp-port", "--mcp-access", "--engine-folder" };
             for (std::string_view known : names)
                 if (name == known)
                     return true;
@@ -113,6 +117,16 @@ namespace Nox
             if (const char* project = Value("--project"))
                 return project;
             return FirstPositional();
+        }
+        // ProjectFile() as a path: a relative one is relative to the folder the program was started in (not to the engine folder
+        // it works in). Empty when none is given.
+        std::filesystem::path ProjectPath() const
+        {
+            const char* project = ProjectFile();
+            if (!project)
+                return {};
+            const std::filesystem::path path(project);
+            return path.is_absolute() || LaunchDirectory.empty() ? path : LaunchDirectory / path;
         }
         // The graphics API asked for: --dx12 / --d3d12 (Windows) or --vk / --vulkan; the last one given wins; Vulkan by default.
         bool WantsD3D12() const

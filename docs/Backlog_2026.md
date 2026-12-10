@@ -598,6 +598,13 @@ Built items many of which the user has not tested yet (marked "untested"); the p
   Emission Scale, only meshes with Emit entries are lights. Open: the user's path tracer renders black (not caused by the import as far as
   the code shows; isolation asked).
 
+- 2026-12-10 (waiting for the user's test): **stand-alone editor** (the user: "should the noxeditor be shippable like godot exe?").
+  `Core/EngineFolder` finds the folder with `assets/shaders` (`--engine-folder`, the start folder, the executable's folder, up to six
+  parents and their `NoxEditor/`) and `SDL_AppInit` makes it the working directory before the log opens; relative `.nproj` paths on
+  the command line are relative to the start folder (`ApplicationCommandLineArgs::ProjectPath`). `cmake --install <build> --config
+  Release --component NoxEditor` installs the editor's output folder and `NoxEditor/assets` (without `modelsold`; nothing in
+  `NoxEditor/assets` is moved or deleted). Tested here: `Tests/EngineFolderTests.inl` (12 checks), the install rules in a small CMake
+  project; not run here: the real install and a GPU start from the installed folder.
 - 2026-12-10 (waiting for the user's test): **start-up screen + hitch log** (the user: "remove the slang compile window, the SDL
   window should always be fluid"). `Renderer/StartupScreen` draws the start in the main window with clear rectangles only (no
   pipeline; public domain 8x8 font), from the pipeline builds' idle / created / compile callbacks, pumping events; steps from the
