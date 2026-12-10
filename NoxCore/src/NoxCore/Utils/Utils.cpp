@@ -229,6 +229,14 @@ namespace Nox
         SDL_ShowSaveFileDialog(AsyncDialogCallback, dialog, Application::Get().getWindow()->getHandle(), dialog->Filters, 2, SDL_GetBasePath());
     }
 
+    void Utility::SaveFileAsync(const char* filter, const std::string& defaultLocation, std::function<void(std::string)> done)
+    {
+        AsyncDialog* dialog = MakeDialog(filter, std::move(done));
+        dialog->DefaultLocation = defaultLocation;
+        SDL_ShowSaveFileDialog(AsyncDialogCallback, dialog, Application::Get().getWindow()->getHandle(), dialog->Filters, 2,
+                               dialog->DefaultLocation.empty() ? SDL_GetBasePath() : dialog->DefaultLocation.c_str());
+    }
+
     void Utility::OpenFolderAsync(const char* defaultLocation, std::function<void(std::string)> done)
     {
         AsyncDialog* dialog = MakeDialog(nullptr, std::move(done));

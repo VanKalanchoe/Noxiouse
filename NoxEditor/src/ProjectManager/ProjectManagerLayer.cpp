@@ -504,18 +504,26 @@ namespace Nox
             UpdateNewProjectPreview();
         };
 
+        // Where the project goes, in the same Explorer-style dialog as Import (a save dialog: the folder and the project's name at once --
+        // the project is made in <folder>/<name>/; SDL's folder picker on Windows is the old tree view).
         auto browseFolderBtn = NoxUI::Button("Browse...", [this]()
         {
-            Utility::OpenFolderAsync(m_NewLocation.empty() ? nullptr : m_NewLocation.c_str(), [this, alive = m_Alive](std::string folder)
+            const std::string name = m_NewName.empty() ? std::string("MyGame") : m_NewName;
+            const std::string start = m_NewLocation.empty() ? std::string() : (std::filesystem::path(m_NewLocation) / (name + ".nproj")).string();
+            Utility::SaveFileAsync("Nox Project\0nproj\0", start, [this, alive = m_Alive](std::string chosen)
             {
-                if (!*alive || folder.empty())
+                if (!*alive || chosen.empty())
                     return;
-                m_NewLocation = std::filesystem::path(folder).generic_string();
+                const std::filesystem::path path(chosen);
+                m_NewLocation = path.parent_path().generic_string();
+                m_NewName = path.stem().string();
                 if (m_LocationInput)
                     m_LocationInput->Text = m_NewLocation;
+                if (m_NameInput)
+                    m_NameInput->Text = m_NewName;
                 UpdateNewProjectPreview();
             });
-        });
+        }).Tooltip("Choose the folder and type the project's name: it is made in <folder>/<name>/");
 
         auto unitsDropdown = NoxUI::MakeUI<NoxUI::UIDropdown>(
             &uiLayer->GetContext(),
