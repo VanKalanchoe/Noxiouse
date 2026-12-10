@@ -2,6 +2,13 @@ cmake_minimum_required(VERSION 3.31)
 
 project(Noxiouse VERSION 1.0 LANGUAGES C CXX)
 
+# `cmake --install <build folder> --config Release --component NoxEditor` puts a stand-alone editor (NoxEditor, NoxRuntime, the .NET script core and the
+# engine's assets in one folder, which runs from anywhere: NoxEditor/CMakeLists.txt) into <build folder>/NoxEditorInstall unless
+# --prefix names another folder (the component keeps out the headers and libraries the vendored libraries install). Not Program Files: the shader cache and the log are written next to the program.
+if(CMAKE_INSTALL_PREFIX_INITIALIZED_TO_DEFAULT)
+    set(CMAKE_INSTALL_PREFIX "${CMAKE_BINARY_DIR}/NoxEditorInstall" CACHE PATH "Where cmake --install puts the stand-alone editor" FORCE)
+endif()
+
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)

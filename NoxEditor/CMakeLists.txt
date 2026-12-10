@@ -65,6 +65,38 @@ add_custom_target(NoxManagedScripts ALL
 )
 add_dependencies(${PROJECT_NAME} NoxManagedScripts)
 
+# The stand-alone editor (`cmake --install <build folder> --config Release --component NoxEditor [--prefix <folder>]`, after a build): everything the build
+# put next to NoxEditor (NoxRuntime, the DLLs, Scripts/Core, the Slang modules) and the engine's assets folder, side by side -- the
+# folder Godot or an Unreal binary build ships. The program finds its assets next to itself (EngineFolder.h), so it runs from any
+# folder, a shortcut or a double-click. Left out: debug files, logs, the tests, and what the editor makes on its own (shader caches,
+# generated shaders, the window layout); NOX_INSTALL_SKIP_ASSET_FOLDERS lists asset folders no code reads.
+set(NOX_INSTALL_SKIP_ASSET_FOLDERS "modelsold" CACHE STRING "NoxEditor/assets folders cmake --install leaves out (a ; list)")
+install(DIRECTORY "$<TARGET_FILE_DIR:${PROJECT_NAME}>/" DESTINATION . COMPONENT NoxEditor USE_SOURCE_PERMISSIONS
+    PATTERN "*.pdb" EXCLUDE
+    PATTERN "*.ilk" EXCLUDE
+    PATTERN "*.exp" EXCLUDE
+    PATTERN "*.lib" EXCLUDE
+    PATTERN "*.log" EXCLUDE
+    PATTERN "*.dot" EXCLUDE
+    PATTERN "imgui.ini" EXCLUDE
+    PATTERN "shader_cache*" EXCLUDE
+    PATTERN "shaders" EXCLUDE
+    PATTERN "NoxToolsTest*" EXCLUDE
+    PATTERN "NoxNetTest*" EXCLUDE
+    PATTERN "Facerun" EXCLUDE
+    # (single-configuration generators -- Ninja, Makefiles -- build into the folder that also holds CMake's own files)
+    PATTERN "CMakeFiles" EXCLUDE
+    PATTERN "*.cmake" EXCLUDE
+    PATTERN "Makefile" EXCLUDE
+    PATTERN "*.ninja" EXCLUDE
+    PATTERN "CMakeCache.txt" EXCLUDE
+    PATTERN "NoxEditorInstall" EXCLUDE)
+set(NOX_INSTALL_ASSET_EXCLUDES)
+foreach(NOX_SKIPPED_FOLDER ${NOX_INSTALL_SKIP_ASSET_FOLDERS})
+    list(APPEND NOX_INSTALL_ASSET_EXCLUDES PATTERN "${NOX_SKIPPED_FOLDER}" EXCLUDE)
+endforeach()
+install(DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/assets" DESTINATION . COMPONENT NoxEditor ${NOX_INSTALL_ASSET_EXCLUDES})
+
 add_custom_command(TARGET ${PROJECT_NAME} POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E make_directory
         "$<TARGET_FILE_DIR:${PROJECT_NAME}>/assets/Templates"

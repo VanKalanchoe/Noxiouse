@@ -556,13 +556,15 @@ namespace Nox
     std::filesystem::path RuntimeLayer::FindProjectFile() const
     {
         const ApplicationCommandLineArgs& args = Application::Get().GetSpecification().CommandLineArgs;
-        if (const char* project = args.ProjectFile())
-            return std::filesystem::path(project);
+        if (args.ProjectFile())
+            return args.ProjectPath(); // (a relative path is relative to where the game was started)
 
         // A packaged game keeps its project in Game/ next to the executable (File > Package Game in the editor).
+        // The folder the game was started in first (the working directory is the engine folder by now: EngineFolder.h).
+        const std::filesystem::path launchDirectory = args.LaunchDirectory;
         const std::filesystem::path workingDirectory = std::filesystem::current_path();
         const std::filesystem::path executableDirectory(SDL_GetBasePath());
-        for (const std::filesystem::path& directory : { workingDirectory, executableDirectory, executableDirectory / "Game", workingDirectory / ".." / "Facerun" })
+        for (const std::filesystem::path& directory : { launchDirectory, workingDirectory, executableDirectory, executableDirectory / "Game", workingDirectory / ".." / "Facerun" })
         {
             const std::filesystem::path project = FirstProjectIn(directory);
             if (!project.empty())
