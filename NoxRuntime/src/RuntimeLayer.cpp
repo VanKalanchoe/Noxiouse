@@ -148,6 +148,8 @@ namespace Nox
         m_StartSceneHandle = startScene;
         DetermineNetRole();
         StartNetworking(); // (a server's replication exists before its scene's scripts start)
+        if (m_Renderer)
+            m_Renderer->showStartupStep("Loading the game", "The start scene and its scripts.");
         StartScene(startScene);
 
         if (m_Headless)

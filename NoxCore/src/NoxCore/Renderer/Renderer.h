@@ -26,6 +26,7 @@
 #include "NoxCore/Core/WorldUnits.h"
 #include "PostProcessSettings.h"
 #include "CustomLitShaders.h"
+#include "StartupScreen.h"
 #include "MaterialGraph.h"
 #include "GpuScene.h"
 #include "NoxCore/Voxel/VoxelGpuData.h"
@@ -377,6 +378,14 @@ namespace Nox
 
         void drawFrame();
         void resizeWindow();
+        // The start-up screen (StartupScreen): a step of a layer's own start shown in the main window ("Opening MyGame"), drawn now;
+        // nothing once the start is over (any time after the first frame).
+        void showStartupStep(const std::string& step, const std::string& detail = {});
+        bool isStarting() const { return static_cast<bool>(m_startupScreen); }
+        // Called by the frame loop before the first frame's layers: the pipelines still building on the pool (made after the
+        // start's wait, built while the layers attached) are waited for with the screen drawn, then the screen goes. Without it the
+        // first frame's binds waited for them with a frozen window.
+        void finishStartup();
 
         void BeginScene(const Camera& camera, const glm::dmat4& cameraWorldMatrix);
         // Large world coordinates (Engine_Architecture_Plan_2026.md §5.14a): the GPU's world space is centred on this point, which
@@ -3402,6 +3411,8 @@ namespace Nox
         uint32_t m_visibleTriangleCount = 0;
 
         uint32_t frameIndex = 0;
+        // Alive from the swapchain to finishStartup (destroyed first in ~Renderer: it uses the device and the swapchain).
+        std::unique_ptr<StartupScreen> m_startupScreen;
 
         bool framebufferResized = false;
         // Debounces OS window-resize-driven swapchain recreation the same way m_viewportResizePending
