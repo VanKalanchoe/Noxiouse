@@ -404,6 +404,11 @@ FSOutput shadeSurface(VSOutput vertIn, bool isFrontFace, PushConstantMeshlets pu
 {
     FSOutput output;
     transmittance = float3(1.0);
+    // GpuMeshVertexOcclusion: the vertex colour's alpha is ambient occlusion, not opacity (the voxel chunk meshes' and pieces' corner
+    // shading; the voxel forward path's too) -- as the G-buffer reads it (GBufferMaterial.slang), multiplied into the occlusion below.
+    const bool colorIsOcclusion = (instance.vertexColors & GpuMeshVertexOcclusion) != 0u;
+    const float vertexOcclusion = colorIsOcclusion ? saturate(vertIn.color.a) : 1.0;
+    const float4 vertexColor = colorIsOcclusion ? float4(vertIn.color.rgb, 1.0) : vertIn.color;
 
     UniformBufferObject ubo = loadUbo(pushConstant.matrixReference);
 
@@ -449,7 +454,7 @@ FSOutput shadeSurface(VSOutput vertIn, bool isFrontFace, PushConstantMeshlets pu
         graphIn.vertexInterpDy[1] = ddy(vertIn.vertexInterp1);
         graphIn.vertexInterpDy[2] = ddy(vertIn.vertexInterp2);
         graphIn.vertexInterpDy[3] = ddy(vertIn.vertexInterp3);
-        graphIn.vertexColor = vertIn.color;
+        graphIn.vertexColor = vertexColor;
         graphIn.view = normalize(ubo.cameraWorldPos.xyz - vertIn.worldPos);
         const float4 graphClip = mul(ubo.proj, mul(ubo.view, float4(vertIn.worldPos, 1.0)));
         graphIn.screenUV = graphClip.w > 1e-6 ? float2(graphClip.x / graphClip.w * 0.5 + 0.5, 0.5 - graphClip.y / graphClip.w * 0.5) : float2(0.5);
@@ -515,7 +520,7 @@ FSOutput shadeSurface(VSOutput vertIn, bool isFrontFace, PushConstantMeshlets pu
         {
             maskBaseColor = SampleMaterialTextureBias(ubo, instance.baseColorTextureIndex, sampLinearHandle, instance_texture_uv(instance, instance.baseColorTextureSet, vertIn.uv0, vertIn.uv1), ubo.textureLodBias, allowVirtualTextures) * instance.baseColorFactor;
         }
-        if (maskBaseColor.a * vertIn.color.a < instance.alphaMaskCutoff)
+        if (maskBaseColor.a * vertexColor.a < instance.alphaMaskCutoff)
         {
             discard;
         }
@@ -580,7 +585,7 @@ FSOutput shadeSurface(VSOutput vertIn, bool isFrontFace, PushConstantMeshlets pu
         float3 baseColorSpecularPart = specular - (float3(c_MinRoughness) * (1.0 - metallic) * (1.0 / max(metallic, epsilon)));
         baseColor = float4(lerp(baseColorDiffusePart, baseColorSpecularPart, metallic * metallic), diffuseSample.a);
     }
-    baseColor *= vertIn.color; // glTF COLOR_0 (Material_PBR_Mesh.slang's meshMain; white without)
+    baseColor *= vertexColor; // glTF COLOR_0 (Material_PBR_Mesh.slang's meshMain; white without)
 
 #ifdef NOX_MATERIAL_GRAPH
     // A material graph: the Material Output pins it connects replace the material's values (normal, emissive and occlusion below,
@@ -1024,6 +1029,7 @@ FSOutput shadeSurface(VSOutput vertIn, bool isFrontFace, PushConstantMeshlets pu
         ao = 1.0 + instance.occlusionStrength *
                    (SampleMaterialTextureBias(ubo, instance.occlusionTextureIndex, sampLinearHandle, instance_texture_uv(instance, instance.occlusionTextureSet, vertIn.uv0, vertIn.uv1), ubo.textureLodBias, allowVirtualTextures).r - 1.0);
     }
+    ao *= vertexOcclusion;
 #ifdef NOX_MATERIAL_GRAPH
     if ((graphOutputs & MaterialGraphOutputOcclusion) != 0u)
         ao = saturate(graphOut.occlusion);
@@ -1370,7 +1376,7 @@ FSOutputProbeCapture evaluateProbeCapture(VSOutput vertIn, bool isFrontFace, Pus
     float4 baseColor = instance.workflow == PBR_WORKFLOW_METALLIC_ROUGHNESS ? instance.baseColorFactor : instance.diffuseFactor;
     if (instance.baseColorTextureIndex != 0xFFFFFFFF)
         baseColor *= SampleMaterialTextureBias(ubo, instance.baseColorTextureIndex, sampLinearHandle, instance_texture_uv(instance, instance.baseColorTextureSet, vertIn.uv0, vertIn.uv1), ubo.textureLodBias, allowVirtualTextures);
-    baseColor *= vertIn.color;
+    baseColor *= (instance.vertexColors & GpuMeshVertexOcclusion) != 0u ? float4(vertIn.color.rgb, 1.0) : vertIn.color; // (alpha: occlusion, not opacity)
     if (instance.alphaMode == 1 && baseColor.a < instance.alphaMaskCutoff)
         discard;
 
@@ -1495,7 +1501,21 @@ bool voxel_forward(VoxelBrickVertex input, PushConstantVoxelBricks pushConstant,
     vertIn.pos = input.pos;
     vertIn.worldPos = hit.renderPos;
     vertIn.normal = hit.normal;
-    vertIn.color = float4(1.0);
+    // The corner shading (as the G-buffer resolve: per voxel, or per cell on a coarse level) through the vertex occlusion.
+    float cornerOcclusion = 1.0;
+    if (hit.face >= 0 && hit.face < 6)
+    {
+        const int3 voxel = BufferRef<GpuVoxelChunk>(world.chunksReference)[hit.slot].chunk * 64 + hit.local;
+        if (hit.lod == 0u)
+            cornerOcclusion = voxel_corner_occlusion(world, voxel, uint(hit.face), voxel_in_face(world, voxel, uint(hit.face), hitVoxel));
+        else
+        {
+            const int3 cell = voxel >> int(hit.lod);
+            cornerOcclusion = voxel_corner_occlusion(world, cell, uint(hit.face), voxel_in_cell_face(world, cell, hit.lod, uint(hit.face), hitVoxel), hit.lod);
+        }
+    }
+    instance.vertexColors = GpuMeshVertexColors | GpuMeshVertexOcclusion;
+    vertIn.color = float4(1.0, 1.0, 1.0, cornerOcclusion);
     vertIn.entityID = world.entityID;
     vertIn.tangent = float4(abs(hit.normal.x) > 0.5 ? float3(0.0, 0.0, 1.0) : float3(1.0, 0.0, 0.0), 1.0);
 

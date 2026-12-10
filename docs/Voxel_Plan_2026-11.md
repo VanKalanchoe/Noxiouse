@@ -571,8 +571,9 @@ editor-only Renderer Settings changes). Offline: key and contents round trip (53
 **Voxel leftovers (2026-12-10, the user's choice):** a texture Filter (Nearest: pixel-sharp, everywhere the texture is drawn), block
 textures on pieces (DynamicMeshes sections), pieces settling into world voxels at rest (Pieces Settle / Settle After; the server places
 them in multiplayer: VoxelNetSync::PlaceVoxels), corner shading on coarse cells (voxel_occupied_lod), block textures in the irradiance
-probe capture and the Unlit view. Offline: 54 checks; shaders compiled for Vulkan and D3D12. Not run on a GPU here. Open: corner
-shading in the forward views.
+probe capture and the Unlit view. Offline: 54 checks; shaders compiled for Vulkan and D3D12. Then corner shading in the forward views
+(vertex occlusion read by the forward shader; the voxel forward path through it). The cached-cascade self-shadow of moving pieces fixed
+and confirmed by the user ("shadows work now"). The voxel plan's list is done.
 
 The voxel draw (box list + DDA, depth only) in every pass that draws geometry itself: sun shadow cascades (cascade caching invalidated
 by edits inside a cascade's bounds), the local-light shadow atlas, the irradiance volume and reflection probe captures, extra views
