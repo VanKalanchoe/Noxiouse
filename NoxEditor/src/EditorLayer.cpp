@@ -531,6 +531,13 @@ namespace Nox
             Notify(NoxUI::UINotificationSeverity::Error, "Project not opened", problem);
             return false;
         }
+        // Steps of the editor's start on the start-up screen (nothing once the editor runs: a project opened later shows none).
+        auto startupStep = [this](const std::string& step, const std::string& detail)
+        {
+            if (m_Renderer)
+                m_Renderer->showStartupStep(step, detail);
+        };
+        startupStep("Opening " + path.stem().string(), path.generic_string());
         if (!Project::Load(path))
         {
             NOX_CORE_ERROR("Could not open the project '{}'", path.string());
@@ -552,6 +559,7 @@ namespace Nox
         }
         if (project && project->GetEditorAssetManager())
         {
+            startupStep("Reading the assets", "The asset registry and the files that changed since the last opening.");
             project->GetEditorAssetManager()->Init();
             // A model or texture changed on disk (Blender exported over it): its Content Browser thumbnails are drawn again (the scene
             // already shows the reimported asset).
@@ -581,13 +589,17 @@ namespace Nox
         m_ScriptBuilder.SetProject(ScriptEngine::GetProjectScriptsProject());
         if (ScriptEngine::IsInitialized())
         {
+            startupStep("Loading the scripts", "The project's C# assembly.");
             ScriptEngine::LoadProjectAssembly();
             BuildScriptsIfNeverBuilt();
         }
 
         const AssetHandle startScene = project ? project->GetConfig().StartScene : AssetHandle(0);
         if (startScene != 0)
+        {
+            startupStep("Opening the start scene", "Its entities, then the assets it uses (streamed in after the first frames).");
             OpenScene(startScene);
+        }
         else if (hadProject)
             NewScene();
 

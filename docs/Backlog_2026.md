@@ -58,6 +58,7 @@ tested since 2026-11-15 moved to "Closed" (the 2026-11-26 entry).
 | NoxUI cheaper UI shader | Low gain measured; low priority |
 | NoxRHI D3D12 composite | A full-screen pass costs ~0.15 ms more than on Vulkan (fixed per frame; a PIX capture would show where) -- optional |
 | NoxRHI D3D12 waitable swapchain | Lower latency while a window is held to the monitor's rate -- optional |
+| NoxRHI non-blocking pipeline-build query | A call that says how many pool builds are left without waiting (today only `finishPipelineBuilds`, which waits): the engine's start could then run in the frame loop instead of drawing its start-up screen from the wait's callbacks (2026-12-10) |
 
 ## Closed (checked against the code 2026-10-30)
 
@@ -596,6 +597,15 @@ Built items many of which the user has not tested yet (marked "untested"); the p
   Third test: reloaded textures now reach the renderer (slot invalidated; palette written in place); emission `_emit` x 2^(`_flux` + 1) x
   Emission Scale, only meshes with Emit entries are lights. Open: the user's path tracer renders black (not caused by the import as far as
   the code shows; isolation asked).
+
+- 2026-12-10 (waiting for the user's test): **start-up screen + hitch log** (the user: "remove the slang compile window, the SDL
+  window should always be fluid"). `Renderer/StartupScreen` draws the start in the main window with clear rectangles only (no
+  pipeline; public domain 8x8 font), from the pipeline builds' idle / created / compile callbacks, pumping events; steps from the
+  editor's OpenProject and NoxRuntime; `Renderer::finishStartup` waits for the pipelines made after the start's wait before the
+  first frame's layers (they froze the first frame). `ShaderCompileSplash` removed. Hitch log: `Profiling/HitchMonitor`, frames over
+  `core.HitchMs` (100 ms) logged with their phases and slowest layer, one line every 2 s. Offline: `Tests/StartupTests.inl` (10
+  checks); the layout rendered to a picture and looked at. Not run on a GPU here. Still waiting on the main thread (drawing while it
+  waits): a start fully in the frame loop needs a non-blocking pipeline-build query in NoxRHI (Outside this repository).
 
 - 2026-12-10 (waiting for the user's test): **project creation for a real game** (the user's list: a clean base to ship a game
   from). Project Manager redesigned (Recent Projects / New Project pages, template tiles + Details card, Location / Name / Create bar);

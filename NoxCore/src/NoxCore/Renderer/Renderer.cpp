@@ -3,7 +3,6 @@
 #include "NoxCore/Renderer/Font.h"
 #include "NoxCore/Core/Application.h"
 #include "NoxCore/Math/Math.h"
-#include "ShaderCompileSplash.h"
 #include <SDL3/SDL_filesystem.h>
 #include "NoxCore/Project/ProjectRendererSettings.h"
 #include <Rtxdi/GI/ReSTIRGI.h>
@@ -692,10 +691,11 @@ namespace Nox
 #endif
 
         {
-            // A progress window while pipelines are created, should shaders have to be compiled (first start, changed shaders).
-            ShaderCompileSplash splash(std::filesystem::path(basePath ? basePath : "") / "shaders" / (m_isEditor ? "pipeline_count_editor.txt" : "pipeline_count.txt"));
+            // The start drawn in the main window while the pipelines are created (StartupScreen, made with the swapchain).
             const auto initBegin = std::chrono::steady_clock::now();
             initRenderer();
+            if (m_startupScreen)
+                m_startupScreen->EndPipelineCount();
             const char* apiName = api == NRI_GRAPHICS_API_D3D12 ? "Streamline / NGX and D3D12"
                                 : api == NRI_GRAPHICS_API_METAL ? "Metal"
                                 : "Streamline / NGX and Vulkan";
@@ -946,6 +946,7 @@ namespace Nox
     Renderer::~Renderer()
     {
         NOX_CORE_INFO("Renderer Shutdown");
+        m_startupScreen.reset(); // (a start that never reached its first frame)
         // A Material Shader / material graph build still compiling on its worker thread (it uses the device and the compiler): told to
         // stop before its next stage, then waited for (the compile it is in finishes first; a closing editor waited for every stage).
         if (m_customLitBuild)
@@ -1013,9 +1014,43 @@ namespace Nox
         m_lastWindowResizeRequestTime = std::chrono::steady_clock::now();
     }
 
+    void Renderer::showStartupStep(const std::string& step, const std::string& detail)
+    {
+        if (m_startupScreen)
+            m_startupScreen->SetStep(step, detail);
+    }
+
+    void Renderer::finishStartup()
+    {
+        if (!m_startupScreen)
+            return;
+        const auto started = std::chrono::steady_clock::now();
+        m_startupScreen->SetStep("Finishing the pipelines", "The last ones were built while the project loaded.");
+        m_device.finishPipelineBuilds();
+        m_startupScreen.reset(); // (waits for its last frames on the GPU)
+        NOX_CORE_INFO("Start-up: waited {:.0f} ms for the last pipelines before the first frame",
+                      std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count());
+    }
+
     void Renderer::initRenderer()
     {
         createSwapChain();
+        {
+            // The start-up screen in the main window from its first moment (the window was white until the first frame), drawn while
+            // the pipelines below build (the old separate shader compile window is gone).
+            const char* basePath = SDL_GetBasePath();
+            m_startupScreen = std::make_unique<StartupScreen>(
+                m_device, m_swapChain, frameIndex, MAX_FRAMES_IN_FLIGHT, m_window ? m_window->getHandle() : nullptr,
+                [this]()
+                {
+                    // Resized during the start: only the swapchain (no scene resources exist yet; recreateSwapChain makes them).
+                    m_device.waitIdle();
+                    m_swapChain.reset();
+                    createSwapChain();
+                },
+                std::filesystem::path(basePath ? basePath : "") / "shaders" / (m_isEditor ? "pipeline_count_editor.txt" : "pipeline_count.txt"));
+            m_startupScreen->Draw(true);
+        }
         createCompiler();
         // The forward shader is the slowest module by far (~13 s) and many pipelines use it (transparent lit, AVBOIT, probe
         // captures, extra views): it starts compiling first, so it is done by the time they need it instead of being picked at random.
@@ -1080,8 +1115,9 @@ namespace Nox
         // ReSTIR PT
         createReSTIRPTPipelines(false);
         // The pipelines above were handed to worker threads where their shaders were cached (PipelineVK): all done before anything
-        // draws, those that need the shader compiler built here (with this progress window still up).
+        // draws, those that need the shader compiler built here (with the start-up screen drawn while it waits).
         m_device.finishPipelineBuilds();
+        m_startupScreen->SetStep("Preparing the renderer", "Buffers, render targets and the scene's GPU data.");
 
         createCommandPool();
         createUniformBuffers();
@@ -1130,7 +1166,7 @@ namespace Nox
 
         initGeometryBuffers();
 
-        // The procedural sky's pipelines with the others, behind the start's splash: made when a sky was first selected, they took
+        // The procedural sky's pipelines with the others, behind the start-up screen: made when a sky was first selected, they took
         // ~5 s of compiling there (on every start after a shader change).
         createProceduralSkyPipelines();
         {

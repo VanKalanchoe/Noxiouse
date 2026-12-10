@@ -12,6 +12,7 @@
 
 #include "NoxCore/Profiling/Profiler.h"
 #include "NoxCore/Profiling/StatsOverlayLayer.h"
+#include "NoxCore/Console/Console.h"
 #include "NoxCore/Core/Input.h"
 #include "NoxCore/Events/InputEvents.h"
 #include "NoxCore/Events/WindowEvents.h"
@@ -88,6 +89,12 @@ namespace Nox
         });
 #endif
         m_JobSystem = std::make_unique<NoxTasks::JobSystem>();
+        {
+            // The hitch log's threshold (HitchMonitor): 0 turns it off.
+            TConsoleVariable<float>* hitchMs = Console::Get().RegisterVariable<float>("core.HitchMs",
+                "A main-thread frame longer than this many milliseconds is written to the log with where its time went (0: off)", 100.0f, 0.0f, 10000.0f);
+            hitchMs->OnChanged([this, hitchMs](ConsoleVariable&) { m_HitchMonitor.SetThresholdMs(hitchMs->Get()); });
+        }
         NoxNet::SetLogCallback([](NoxNet::LogLevel level, std::string_view message)
         {
             switch (level)
@@ -179,35 +186,78 @@ namespace Nox
         {
             NOX_PROFILE_SCOPE("Frame");
 
+            // The pipelines the start left building (made while the layers attached): waited for with the start-up screen drawn,
+            // before any layer can bind one (the first frame used to wait in its binds, the window frozen).
+            bool startupFrame = false;
+            if (renderer && renderer->isStarting())
+            {
+                renderer->finishStartup();
+                startupFrame = true;
+            }
+
             const double currentTime = GetTime();
             Timestep timestep = static_cast<float>(currentTime - m_LastFrameTime);
             m_LastFrameTime = currentTime;
+            // The hitch log's phases (milliseconds): what ran between the frames (the events), then each part of this one.
+            const double eventsMs = m_LastFrameEndTime >= 0.0 ? (currentTime - m_LastFrameEndTime) * 1000.0 : 0.0;
+            double mark = currentTime;
+            auto lap = [&mark]()
+            {
+                const double now = GetTime();
+                const double ms = (now - mark) * 1000.0;
+                mark = now;
+                return ms;
+            };
+            std::string_view slowestLayer;
+            double slowestLayerMs = 0.0;
+            std::vector<double> layerMs(m_LayerStack.size(), 0.0);
+
             Input::BeginFrame(); // the mouse motion since the last frame, for game scripts
             Utility::DeliverDialogResults(); // file dialogs opened without waiting: their answers, on this thread
+            const double dialogsMs = lap();
 
             // Main layer update here
             {
                 NOX_PROFILE_SCOPE("Layers OnUpdate");
-                for (const std::unique_ptr<Layer>& layer : m_LayerStack)
-                    layer->OnUpdate(timestep);
+                for (size_t index = 0; index < m_LayerStack.size(); ++index)
+                {
+                    const double before = GetTime();
+                    m_LayerStack[index]->OnUpdate(timestep);
+                    layerMs[index] += (GetTime() - before) * 1000.0;
+                }
             }
+            const double updateMs = lap();
             // After the scene set the listener and its sources' positions: the mixer's values and snapshot blend, then voices that
             // ended are released and the rest sent to the mixer thread.
             AudioMixer::Update(timestep);
             AudioEngine::Update(timestep);
+            const double audioMs = lap();
 
             // NOTE: rendering can be done elsewhere (eg. render thread)
             {
                 NOX_PROFILE_SCOPE("Layers OnRender");
-                for (const std::unique_ptr<Layer>& layer : m_LayerStack)
-                    layer->OnRender();
+                for (size_t index = 0; index < m_LayerStack.size(); ++index)
+                {
+                    const double before = GetTime();
+                    m_LayerStack[index]->OnRender();
+                    layerMs[index] += (GetTime() - before) * 1000.0;
+                }
             }
+            const double layerRenderMs = lap();
+            for (size_t index = 0; index < m_LayerStack.size() && index < layerMs.size(); ++index)
+                if (layerMs[index] > slowestLayerMs)
+                {
+                    slowestLayerMs = layerMs[index];
+                    slowestLayer = m_LayerStack[index]->GetName();
+                }
 
             if (renderer)
                 renderer->drawFrame();
+            const double rendererMs = lap();
 
             if (auto* vpMgr = NoxUI::UIViewportManager::GetActive())
                 vpMgr->UpdateAndRender(timestep.GetSeconds());
+            const double windowsMs = lap();
 
             // Frame sync point (§5.3): no frame graph task runs past this.
             m_JobSystem->ResetFrameArenas();
@@ -218,6 +268,18 @@ namespace Nox
                 m_AfterFrame.clear();
                 for (std::function<void()>& action : actions)
                     action();
+            }
+            const double afterFrameMs = lap();
+
+            // (The start's own wait is logged by finishStartup; a headless server's events include its tick sleep, not counted.)
+            if (!startupFrame)
+            {
+                const HitchMonitor::Phase phases[] = {
+                    { "events", m_Specification.Headless ? 0.0 : eventsMs }, { "dialogs", dialogsMs }, { "layers update", updateMs },
+                    { "audio", audioMs }, { "layers render", layerRenderMs }, { "renderer", rendererMs }, { "windows", windowsMs },
+                    { "after-frame actions", afterFrameMs } };
+                if (const std::string hitch = m_HitchMonitor.EndFrame(GetTime(), phases, slowestLayer, slowestLayerMs); !hitch.empty())
+                    NOX_CORE_WARN("{}", hitch);
             }
         }
 
@@ -235,6 +297,7 @@ namespace Nox
             if (next > now)
                 SDL_DelayPrecise(static_cast<Uint64>((next - now) * 1'000'000'000.0));
         }
+        m_LastFrameEndTime = GetTime();
     }
 
     bool Application::IsHeadless()
@@ -342,7 +405,7 @@ SDL_AppResult SDL_AppInit(void** appstate, int argc, char* argv[])
 SDL_AppResult SDL_AppEvent(void* appstate, SDL_Event* currentEvent)
 {
     // SDL can call this (and SDL_AppIterate) before SDL_AppInit has returned: Windows runs a modal loop while a window is dragged
-    // (the shader compile splash, the main window) and SDL keeps the program iterating from inside it. Nothing exists yet then.
+    // (the main window during the start-up screen) and SDL keeps the program iterating from inside it. Nothing exists yet then.
     auto applicationState = static_cast<Nox::AppState*>(appstate);
     if (!applicationState || !applicationState->app)
         return SDL_APP_CONTINUE;
@@ -492,6 +555,7 @@ SDL_AppResult SDL_AppIterate(void* appstate)
 
     if (minimized)
     {
+        applicationState->app->ForgetFrameGap(); // (no frames while minimized: not a hitch)
         SDL_Delay(10);
         return SDL_APP_CONTINUE;
     }

@@ -9,6 +9,7 @@
 #include "NoxCore/Core/Window.h"
 #include "NoxCore/Core/Layer.h"
 #include "NoxCore/Events/Event.h"
+#include "NoxCore/Profiling/HitchMonitor.h"
 
 namespace NoxTasks
 {
@@ -222,6 +223,8 @@ namespace Nox
         static bool IsHeadless();
         // Seconds the last frame worked: from its start to its end, without the headless loop's sleep until the next tick.
         double GetLastFrameWorkTime() const { return m_LastFrameWorkTime; }
+        // The time until the next frame is not a hitch (the window was minimized: no frames on purpose).
+        void ForgetFrameGap() { m_LastFrameEndTime = -1.0; }
         uint32_t GetTickRate() const { return (std::max)(m_Specification.TickRate, 1u); }
         const ApplicationSpecification& GetSpecification() const { return m_Specification; }
         std::shared_ptr<Window> getWindow() { return m_Window; }
@@ -251,6 +254,9 @@ namespace Nox
         std::vector<std::function<void()>> m_AfterFrame;
         double m_LastFrameTime = 0.0;
         double m_LastFrameWorkTime = 0.0;
+        // The hitch log (HitchMonitor): the end of the last frame, so the events handled between two frames count too.
+        HitchMonitor m_HitchMonitor;
+        double m_LastFrameEndTime = -1.0;
     };
 
     extern Application* CreateApplication(ApplicationCommandLineArgs args);
