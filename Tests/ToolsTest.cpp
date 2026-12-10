@@ -12,6 +12,7 @@
 #include <fstream>
 
 #include <cstdio>
+#include <cstdlib>
 #include <filesystem>
 #include <format>
 #include <memory>
@@ -46,6 +47,23 @@ namespace
         Report(!ok, std::string(ok ? "ok   " : "FAIL ") + std::format(format, std::forward<Args>(args)...));
     }
 }
+// An environment variable's value ("" when unset) -- _dupenv_s on Windows (getenv is deprecated there: not thread-safe), getenv elsewhere.
+static std::string EnvironmentVariable(const char* name)
+{
+#ifdef _WIN32
+    char* value = nullptr;
+    size_t length = 0;
+    std::string result;
+    if (_dupenv_s(&value, &length, name) == 0 && value)
+        result = value;
+    std::free(value);
+    return result;
+#else
+    const char* value = std::getenv(name);
+    return value ? std::string(value) : std::string();
+#endif
+}
+
 #define CHECK(condition, ...) Check((condition), __VA_ARGS__)
 #define SECTION(name) Report(false, std::string("== ") + (name))
 
@@ -730,7 +748,7 @@ void surface(MaterialGraphInputs i, inout MaterialGraphOutputs o)
     CHECK(CompileMaterialGraph(CreateEmptyMaterialGraph()).Valid && CompileMaterialGraph(CreateEmptyMaterialGraph()).Outputs == 0,
           "an empty graph compiles and writes nothing (the material as it is)");
 
-    if (const char* dump = std::getenv("NOX_MATERIAL_GRAPH_DUMP"))
+    if (const std::string dump = EnvironmentVariable("NOX_MATERIAL_GRAPH_DUMP"); !dump.empty())
     {
         std::ofstream file(std::string(dump) + "/graph0.slang");
         file << program.Code;
