@@ -1066,6 +1066,7 @@ window.NOX_MANUAL_PAGES = [
             "### Pieces in multiplayer (NoxEditor, NoxRuntime)",
             "",
             "1. **NoxEditor:** build NoxEditor and **NoxRuntime** (building NoxEditor does not build NoxRuntime). Set **Piece Lifetime (s)** to **0**.",
+            "   If the Voxel World entity still has the `Facerun.VoxelRulesTest` script from *Try the game rules* (its Script card in the **Inspector**), player 2's builds cost stone and the start is protected: on that Script card set **Stone Cost Per Build** to `0` and **Protected Radius** to `0`, then **File > Save Scene** (the server's own brushes were never checked: that is why the editor could build freely).",
             "2. **NoxEditor:** start Play as a listen server with player 2 (the multiplayer Play of the *Multiplayer rules* test). Fly the editor's camera and player 2's camera so both see the same spot (more than 10 m from the start).",
             "3. **NoxRuntime (player 2's window):** build the 7-block tower with the arm and cut it as in *Try it* steps 3 - 5.",
             "4. **NoxRuntime and NoxEditor:** the piece falls in both windows and lands **in the same place, the same way round**. Player 2's Output Log (`NoxClient-Player2.log`) says *Voxel World: a piece of 7 voxels fell (2 boxes) -- shown until the server's arrives*; the editor's says *... -- replicated*.",
