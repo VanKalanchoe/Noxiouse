@@ -255,6 +255,7 @@ namespace Nox::Net
         // Server
         std::unordered_map<ClientId, ClientReplication> m_Clients;
         std::unordered_map<NetId, EntityStatePtr> m_LastStates; // reused while an entity is unchanged (snapshots share them)
+        std::unordered_map<NetId, std::pair<uint32_t, std::vector<uint8_t>>> m_PieceContents; // server: fallen pieces' encoded voxels by version
         std::unordered_map<NetId, double> m_NextRead;           // entities with an update rate: when they are read again
         std::unordered_set<NetId> m_StartupIds;                 // the scene's own replicated entities (a client has them already)
         std::vector<RelevancyEntity> m_RelevancyEntities;       // this snapshot's, in the grid

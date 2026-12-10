@@ -537,6 +537,12 @@ Built items many of which the user has not tested yet (marked "untested"); the p
   view space looks along +Z (the renderer's view is scale(1, 1, -1) * inverse(camera)), and the ray from the inverse projection was not
   flipped back into the camera's -Z. The game UI's world-space pointer rays had the same error (they used the same maths). Fixed in
   Scene::ScreenPointToRay; checked numerically (the centre ray along the camera's forward, points on rays project back to their pixel).
+- 2026-12-10 (user test of diggable pieces): **pieces fall in different places in each multiplayer window** -- each machine simulated its
+  own copy. Fixed: the server's pieces are replicated (NetworkIdentity, NET5 physics replication, voxels as NetReplication's
+  VoxelPieceProperty via Voxel::EncodePiece); clients show a predicted copy (Voxel::PieceKey) until the server's arrives and dig no piece
+  themselves. **"Pieces disappear after ~5 s"**: the 30 s Piece Lifetime from the fall, shared by split parts -- now logged when it ends;
+  the manual steps were rewritten for Voxel.nox's 1 m blocks. **"NoxRuntime darker than NoxEditor"**: editor-only Renderer Settings;
+  both now log "Renderer settings in effect" at Play for comparison (not yet compared). NoxToolsTest "VX8: replicated pieces" (53 checks).
 - 2026-12-05 (user test of block textures): **Content Browser > Import of a PNG did nothing** -- ImportFile only scanned for cooked .ntex
   files. Fixed: a picture is registered as a Texture2D (cooked file Textures/<name>.ntex) and requested, so it cooks at once.
 - 2026-12-05 (user test, multiplayer rules step 4): **block textures changed to other pictures, then ErrorDeviceLost** -- the

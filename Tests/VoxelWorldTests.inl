@@ -1426,6 +1426,92 @@ static void TestVoxelFallingPieces()
           sceneExpected, pieceVoxelsLeft, rays, rayWrong, sameOnB);
 }
 
+// Multiplayer pieces (2026-12-10): a piece's key from its voxels (the same on every machine, another for other voxels) and its contents
+// as bytes for the replication -- read back exactly (voxels and materials, Center, key); cut short, padded or garbled bytes refused.
+static void TestVoxelPieceReplication()
+{
+    using namespace VoxelWorldTest;
+    SECTION("VX8: replicated pieces (key, contents)");
+
+    // A 5 x 4 x 3 block of four materials, a 70-voxel tail across a chunk border (local x 60..69 -> chunk 1).
+    LoosePiece piece;
+    for (int z = 0; z < 3; ++z)
+        for (int y = 0; y < 4; ++y)
+            for (int x = 0; x < 5; ++x)
+            {
+                piece.Voxels.emplace_back(100 + x, 40 + y, -7 + z);
+                piece.Materials.push_back(MaterialId(1 + (x + y + z) % 4));
+            }
+    for (int x = 0; x < 70; ++x)
+    {
+        piece.Voxels.emplace_back(105 + x, 41, -6);
+        piece.Materials.push_back(MaterialId(2));
+    }
+    piece.Min = glm::ivec3(100, 40, -7);
+    piece.Max = glm::ivec3(174, 43, -5);
+    LoosePiece same = piece, other = piece;
+    other.Materials[7] = MaterialId(4) == other.Materials[7] ? MaterialId(1) : MaterialId(4);
+    const uint64_t key = PieceKey(piece);
+    const bool keysRight = key != 0 && PieceKey(same) == key && PieceKey(other) != key;
+
+    std::vector<glm::ivec3> local;
+    for (const glm::ivec3& v : piece.Voxels)
+        local.push_back(v - piece.Min);
+    std::shared_ptr<VoxelWorld> grid = MakePieceWorld(local, piece.Materials, VoxelWorldSettings{});
+    const glm::dvec3 center(37.5, 2.0, 1.5);
+    const std::vector<uint8_t> bytes = EncodePiece(*grid, key, center);
+
+    std::shared_ptr<VoxelWorld> back;
+    uint64_t keyBack = 0;
+    glm::dvec3 centerBack(0.0);
+    std::string error;
+    const bool decoded = DecodePiece(bytes, VoxelWorldSettings{}, back, keyBack, centerBack, error);
+    uint64_t wrong = 0;
+    std::vector<glm::ivec3> voxelsBack;
+    std::vector<MaterialId> materialsBack;
+    if (decoded)
+    {
+        for (size_t i = 0; i < local.size(); ++i)
+            wrong += back->GetVoxel(local[i]) != piece.Materials[i];
+        PieceVoxels(*back, voxelsBack, &materialsBack);
+    }
+    const bool same2 = decoded && EncodePiece(*back, keyBack, centerBack) == bytes; // (encoding the same contents: the same bytes)
+
+    // Malformed: every cut, padding, a wrong format byte, a garbled chunk.
+    uint64_t cutsAccepted = 0;
+    for (size_t cut = 0; cut < bytes.size(); cut += std::max<size_t>(1, bytes.size() / 97))
+    {
+        std::shared_ptr<VoxelWorld> scratch;
+        uint64_t k = 0;
+        glm::dvec3 c(0.0);
+        std::string e;
+        cutsAccepted += DecodePiece(std::span(bytes.data(), cut), VoxelWorldSettings{}, scratch, k, c, e);
+    }
+    std::vector<uint8_t> padded = bytes;
+    padded.push_back(0);
+    std::vector<uint8_t> format = bytes;
+    format[0] = 9;
+    std::vector<uint8_t> garbled = bytes;
+    for (size_t i = 60; i < garbled.size() && i < 90; ++i)
+        garbled[i] ^= 0x5a;
+    auto refuses = [](const std::vector<uint8_t>& data)
+    {
+        std::shared_ptr<VoxelWorld> scratch;
+        uint64_t k = 0;
+        glm::dvec3 c(0.0);
+        std::string e;
+        return !DecodePiece(data, VoxelWorldSettings{}, scratch, k, c, e) && !e.empty();
+    };
+    const bool malformedRefused = cutsAccepted == 0 && refuses(padded) && refuses(format) && refuses(garbled);
+
+    CHECK(keysRight && decoded && wrong == 0 && voxelsBack.size() == local.size() && keyBack == key && centerBack == center && same2 && malformedRefused,
+          "a 130-voxel piece of 4 materials over 2 chunks: key {:016x} (the same voxels: the same key {}, one material changed: another {}); "
+          "{} bytes, read back {} ({}) with {} voxels wrong, {} of {} voxels, key {} and Center {}; encoded again the same {}; cut short "
+          "accepted {} times, padded / wrong format / garbled refused {}",
+          key, PieceKey(same) == key, PieceKey(other) != key, bytes.size(), decoded, error, wrong, voxelsBack.size(), local.size(),
+          keyBack == key ? "kept" : "LOST", centerBack == center ? "kept" : "LOST", same2, cutsAccepted, malformedRefused);
+}
+
 // VX8 part 2, diggable pieces (Voxel/VoxelConnectivity: MakePieceWorld, DigPiece, ConnectedGroups, RaycastPiece; VoxelBrush::ContainsPoint):
 // a 10 x 3 x 3 bar in its own grid, turned and moved, dug through its middle by a world brush -- exactly the voxels whose turned centres
 // lie in the sphere, the bar in two groups; a build or a brush far away takes nothing; a ray finds the voxel aimed at through the turn.

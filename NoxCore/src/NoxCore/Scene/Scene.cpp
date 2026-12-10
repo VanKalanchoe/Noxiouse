@@ -335,6 +335,7 @@ namespace Nox
         m_Registry.on_destroy<AnimatorComponent>().connect<&Scene::OnMeshEntityChanged>(*this);
         m_Registry.on_construct<RigidBody3DComponent>().connect<&Scene::OnPhysics3DComponentChanged>(*this);
         m_Registry.on_destroy<RigidBody3DComponent>().connect<&Scene::OnPhysics3DComponentChanged>(*this);
+        m_Registry.on_destroy<VoxelPieceComponent>().connect<&Scene::OnVoxelPieceDestroyed>(*this);
         m_Registry.on_construct<BoxCollider3DComponent>().connect<&Scene::OnPhysics3DComponentChanged>(*this);
         m_Registry.on_destroy<BoxCollider3DComponent>().connect<&Scene::OnPhysics3DComponentChanged>(*this);
         m_Registry.on_construct<SphereCollider3DComponent>().connect<&Scene::OnPhysics3DComponentChanged>(*this);
@@ -2562,6 +2563,19 @@ namespace Nox
         {
             if (piece.Voxels.empty())
                 continue;
+            // A client whose copy of the server's piece came first (the snapshot before the edit's message): nothing to predict.
+            if (m_NetMode == NetMode::Client)
+            {
+                const uint64_t key = Voxel::PieceKey(piece);
+                bool arrived = false;
+                for (auto handle : GetAllEntitiesWith<VoxelPieceComponent>())
+                {
+                    const auto& existing = m_Registry.get<VoxelPieceComponent>(handle);
+                    arrived = arrived || (!existing.Predicted && existing.Key == key);
+                }
+                if (arrived)
+                    continue;
+            }
             // Its own voxels, local from its lowest corner; the entity at its middle.
             std::vector<glm::ivec3> local;
             local.reserve(piece.Voxels.size());
@@ -2571,19 +2585,21 @@ namespace Nox
             const glm::dvec3 center = glm::dvec3(piece.Max - piece.Min + glm::ivec3(1)) * 0.5;
             TransformComponent transform;
             transform.Translation = (glm::dvec3(piece.Min) + center) * voxelUnits;
-            if (Entity entity = SpawnVoxelPiece(std::move(grid), center, transform))
-                NOX_CORE_INFO("Voxel World: a piece of {} voxels fell ({} boxes)", piece.Voxels.size(), entity.GetComponent<VoxelPieceComponent>().Boxes.size());
+            if (Entity entity = SpawnVoxelPiece(std::move(grid), center, transform, Voxel::PieceKey(piece)))
+                NOX_CORE_INFO("Voxel World: a piece of {} voxels fell ({} boxes){}", piece.Voxels.size(), entity.GetComponent<VoxelPieceComponent>().Boxes.size(),
+                              m_NetMode == NetMode::Client ? " -- shown until the server's arrives" : m_NetMode == NetMode::Server ? " -- replicated" : "");
         }
     }
 
-    Entity Scene::SpawnVoxelPiece(std::shared_ptr<Voxel::VoxelWorld> grid, const glm::dvec3& center, const TransformComponent& transform)
+    Entity Scene::SpawnVoxelPiece(std::shared_ptr<Voxel::VoxelWorld> grid, const glm::dvec3& center, const TransformComponent& transform,
+                                  uint64_t key, UUID id)
     {
         Entity owner(static_cast<entt::entity>(m_VoxelWorldEntity), this);
         const VoxelWorldComponent* component = owner && owner.HasComponent<VoxelWorldComponent>() ? &owner.GetComponent<VoxelWorldComponent>() : nullptr;
         const AssetHandle mesh = DynamicMeshes::Create();
         if (mesh == 0)
             return {};
-        Entity entity = CreateEntity("Voxel Piece");
+        Entity entity = id != 0 ? CreateEntityWithUUID(id, "Voxel Piece") : CreateEntity("Voxel Piece");
         entity.GetComponent<TransformComponent>() = transform;
         entity.AddComponent<MeshComponent>().Mesh = mesh;
         auto& body = entity.AddComponent<RigidBody3DComponent>();
@@ -2593,13 +2609,90 @@ namespace Nox
         piece.Grid = std::move(grid);
         piece.Center = center;
         piece.Lifetime = component ? std::max(component->PieceLifetime, 0.0f) : 30.0f;
+        piece.Key = key;
+        // Multiplayer: the server's pieces are replicated (their motion through the physics replication, their voxels as a property);
+        // a client's own are predictions until the server's arrive (SpawnReplicatedVoxelPiece makes those, with the server's id).
+        if (m_NetMode == NetMode::Server)
+            entity.AddComponent<NetworkIdentityComponent>();
+        else if (m_NetMode == NetMode::Client && id == 0)
+        {
+            piece.Predicted = true;
+            piece.Lifetime = PredictedPieceSeconds;
+        }
         if (!RebuildVoxelPiece(entity))
         {
-            DestroyEntity(entity);
-            DynamicMeshes::Destroy(mesh);
+            DestroyEntity(entity); // (its mesh goes with it: OnVoxelPieceDestroyed)
             return {};
         }
         return entity;
+    }
+
+    void Scene::OnVoxelPieceDestroyed(entt::registry& registry, entt::entity handle)
+    {
+        // However a piece goes (its lifetime, dug away, the server removed it, the scene ends): its mesh goes too.
+        const VoxelPieceComponent& piece = registry.get<VoxelPieceComponent>(handle);
+        if (piece.Mesh != 0)
+            DynamicMeshes::Destroy(piece.Mesh);
+    }
+
+    Entity Scene::SpawnReplicatedVoxelPiece(UUID id, std::span<const uint8_t> content, const TransformComponent& transform)
+    {
+        if (!m_VoxelWorld || !m_VoxelWorld->IsReady())
+            return {};
+        std::shared_ptr<Voxel::VoxelWorld> grid;
+        uint64_t key = 0;
+        glm::dvec3 center(0.0);
+        std::string error;
+        if (!Voxel::DecodePiece(content, m_VoxelWorld->World()->Settings(), grid, key, center, error))
+        {
+            NOX_CORE_ERROR("Voxel World: the server's piece {} could not be read: {}", static_cast<uint64_t>(id), error);
+            return {};
+        }
+        // The client's own copy of it (predicted from the same dig): replaced by the server's.
+        std::vector<Entity> predicted;
+        if (key != 0)
+            for (auto handle : GetAllEntitiesWith<VoxelPieceComponent>())
+            {
+                const auto& piece = m_Registry.get<VoxelPieceComponent>(handle);
+                if (piece.Predicted && piece.Key == key)
+                    predicted.emplace_back(handle, this);
+            }
+        for (Entity entity : predicted)
+            DestroyEntity(entity);
+        Entity entity = SpawnVoxelPiece(std::move(grid), center, transform, key, id);
+        if (!entity)
+            return {};
+        entity.AddComponent<NetworkIdentityComponent>();
+        entity.GetComponent<VoxelPieceComponent>().Lifetime = 0.0f; // (the server removes it)
+        return entity;
+    }
+
+    bool Scene::SetVoxelPieceContent(Entity entity, std::span<const uint8_t> content)
+    {
+        if (!entity || !entity.HasComponent<VoxelPieceComponent>() || !m_VoxelWorld || !m_VoxelWorld->IsReady())
+            return false;
+        std::shared_ptr<Voxel::VoxelWorld> grid;
+        uint64_t key = 0;
+        glm::dvec3 center(0.0);
+        std::string error;
+        if (!Voxel::DecodePiece(content, m_VoxelWorld->World()->Settings(), grid, key, center, error))
+        {
+            NOX_CORE_ERROR("Voxel World: the server's piece {} could not be read: {}", static_cast<uint64_t>(entity.GetUUID()), error);
+            return false;
+        }
+        auto& piece = entity.GetComponent<VoxelPieceComponent>();
+        piece.Grid = std::move(grid);
+        piece.Center = center;
+        glm::vec3 linear(0.0f), angular(0.0f);
+        if (m_Physics3DScene)
+        {
+            linear = m_Physics3DScene->GetLinearVelocity(entity);
+            angular = m_Physics3DScene->GetAngularVelocity(entity);
+        }
+        if (!RebuildVoxelPiece(entity))
+            return false; // (empty: the server removes it)
+        m_PieceMotion[entity.GetUUID()] = { linear, angular };
+        return true;
     }
 
     bool Scene::RebuildVoxelPiece(Entity entity)
@@ -2676,6 +2769,7 @@ namespace Nox
         }
         entity.GetComponent<RigidBody3DComponent>().Mass =
             static_cast<float>(std::clamp(voxels.size() * voxelMeters * voxelMeters * voxelMeters * 2000.0, 1.0, 1.0e7));
+        ++piece.ContentVersion; // (the server sends its voxels again)
         m_PendingPhysics3D.insert(entity.GetUUID()); // (its body made (again) with the next physics sync)
         return true;
     }
@@ -2692,7 +2786,8 @@ namespace Nox
 
     uint64_t Scene::DigVoxelPieces(const Voxel::VoxelBrush& brush, std::vector<std::pair<uint16_t, uint32_t>>& removed)
     {
-        if (!m_IsRunning || !m_VoxelWorld || !m_VoxelWorld->IsReady())
+        // (A multiplayer client digs no piece itself: the server digs its pieces and sends their new voxels to every client.)
+        if (!m_IsRunning || !m_VoxelWorld || !m_VoxelWorld->IsReady() || m_NetMode == NetMode::Client)
             return 0;
         const double voxelUnits = static_cast<double>(WorldUnits::FromMeters(m_VoxelWorld->Desc().VoxelSize));
         const glm::dvec3 brushCenter = glm::dvec3(brush.Center) / static_cast<double>(Voxel::VoxelBrush::FixedOne); // world voxels
@@ -2756,10 +2851,8 @@ namespace Nox
             }
             if (!RebuildVoxelPiece(entity))
             {
-                const AssetHandle mesh = entity.GetComponent<VoxelPieceComponent>().Mesh;
                 NOX_CORE_INFO("Voxel World: a fallen piece was dug away ({} voxels)", dug.Removed);
-                DestroyEntity(entity); // (dug away)
-                DynamicMeshes::Destroy(mesh);
+                DestroyEntity(entity); // (dug away; its mesh goes with it)
                 continue;
             }
             m_PieceMotion[entity.GetUUID()] = { linear, angular };
@@ -3930,9 +4023,14 @@ namespace Nox
             }
             for (Entity entity : expired)
             {
-                const AssetHandle mesh = entity.GetComponent<VoxelPieceComponent>().Mesh;
-                DestroyEntity(entity);
-                DynamicMeshes::Destroy(mesh);
+                const auto& piece = entity.GetComponent<VoxelPieceComponent>();
+                if (piece.Predicted)
+                    NOX_CORE_INFO("Voxel World: the server's copy of a fallen piece did not arrive in {:.0f} s: this client's copy is removed",
+                                  PredictedPieceSeconds);
+                else
+                    NOX_CORE_INFO("Voxel World: a fallen piece's Piece Lifetime ended ({:.0f} s after it fell): removed ({} voxels)", piece.Lifetime,
+                                  piece.Voxels);
+                DestroyEntity(entity); // (its mesh goes with it)
             }
         }
 

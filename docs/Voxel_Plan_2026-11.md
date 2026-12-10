@@ -560,6 +560,13 @@ Fix after the user's report (2026-12-05): VoxelDigTest aims through the mouse cu
 the view's centre only during mouse look -- it used the centre line always, so clicks off-centre dug elsewhere. Then fixed: the first
 version's ray pointed backwards (view-space +Z not flipped to the camera's -Z).
 
+**Replicated pieces (2026-12-10, after the user's multiplayer test: "they fall differently in different spots"):** the server owns the
+pieces -- NetworkIdentity on its pieces, pose and motion through the NET5 physics replication, voxels as a replicated property
+(Voxel::EncodePiece, re-sent when a dig changes them); clients show a predicted copy matched by Voxel::PieceKey until the server's
+arrives, and dig no piece themselves. Also: a log line when a piece's lifetime ends (the "disappears after a few seconds" report was the
+30 s lifetime, which split parts share), and both programs log the renderer settings in effect (the "NoxRuntime is darker" report:
+editor-only Renderer Settings changes). Offline: key and contents round trip (53 checks); the replication not run here.
+
 The voxel draw (box list + DDA, depth only) in every pass that draws geometry itself: sun shadow cascades (cascade caching invalidated
 by edits inside a cascade's bounds), the local-light shadow atlas, the irradiance volume and reflection probe captures, extra views
 (ortho, previews), editor picking and the selection outline. Screen-space passes, deferred lighting, TAA / DLSS / NRD, fog, outlines
@@ -577,7 +584,7 @@ and post effects need nothing.
 | **VX5** | Brushes (§2): integer-space edits, dirty bricks, uploads, collision rebuilds, debris VFX, C# API (`VoxelWorld.Apply(brush)`, queries: raycast to a voxel, material at a point), edit logs with compaction saved per cell, generator version in the world, brush ops over the network validated by the server with brick-hash checks; the secret layer and its reveals (§3b) | Digging and building in Play, saved and loaded, in multiplayer; an X-ray client sees only revealed ores |
 | **VX6** | Streaming + LOD: chunks by distance through world partition, brick mips (2x2x2: the most common non-air index), LOD per distance, upload budget, an endless generated world | Flying across an endless world at the frame-rate target |
 | **VX7** | RT preset: NoxRHI AABB BLAS (Vulkan, D3D12), a BLAS per chunk (refit on edits), procedural-candidate handling in the shared ray-query code (one brick-hit function), the path tracer; secondary rays on coarser mips -- **built 2026-12-05 differently:** the chunk meshes (with their LOD) as ray traced only instances (see §5 Built VX7) | RT shadows, AO, reflections, GI, DDGI, ReSTIR and the path tracer see voxels; RT preset frame time measured |
-| VX8 | Per-object voxel grids (dynamic, 2.5-5 cm), connectivity -> falling pieces, a custom Jolt voxel shape if destruction needs it -- **part 1 built 2026-12-05:** connectivity and falling pieces as rigid bodies (compound of boxes), tested; **part 2 built 2026-12-05:** per-piece voxel grids, dug (split, removed) and hit by rays, in multiplayer too | A cut pillar falls (tested); a fallen piece is dug through and splits |
+| VX8 | Per-object voxel grids (dynamic, 2.5-5 cm), connectivity -> falling pieces, a custom Jolt voxel shape if destruction needs it -- **part 1 built 2026-12-05:** connectivity and falling pieces as rigid bodies (compound of boxes), tested; **part 2 built 2026-12-05:** per-piece voxel grids, dug (split, removed) and hit by rays, in multiplayer too | A cut pillar falls (tested); a fallen piece is dug through and splits (tested); multiplayer pieces replicated from the server (2026-12-10) |
 | VX9 | glTF -> voxels at import (OpenVDB mesh-to-volume for the inside, colours from the glTF textures matched to the palette) -- **built 2026-12-05** with a winding-number vote instead of OpenVDB (§5 status) | A glTF model stamped into a Voxel World, solid inside |
 
 Not planned now: water and other fluids, falling sand / gravity voxels (later, if the game wants them).

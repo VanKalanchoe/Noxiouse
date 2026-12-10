@@ -1789,6 +1789,8 @@ namespace Nox
 
     void EditorLayer::OnScenePlay()
     {
+        if (m_Renderer)
+            m_Renderer->RequestSettingsLog("NoxEditor Play"); // (to compare with NoxRuntime's line)
         if (m_PrefabMode.Active)
         {
             Notify(NoxUI::UINotificationSeverity::Info, "Not in Prefab Mode", "Exit Prefab Mode (toolbar) to play the level.");

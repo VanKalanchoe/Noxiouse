@@ -745,6 +745,10 @@ namespace Nox
         float getGamma() const { return m_gamma; }
         void setGamma(float gamma) { m_gamma = gamma; }
         float getScaleIBLAmbient() const { return m_scaleIBLAmbient; }
+        // Logs what decides the image's brightness and look (quality, GI, exposure, tonemapping, gamma, IBL scale, post effects,
+        // resolutions) once, at the end of the next scene that has run its camera's exposure: Play in the editor and NoxRuntime's
+        // start ask for it, so the two lines can be compared (`who` names the program).
+        void RequestSettingsLog(std::string who) { m_settingsLogFor = std::move(who); }
         void setScaleIBLAmbient(float scale) { m_scaleIBLAmbient = scale; }
         // RayTracing
         // This master toggle changes the EFFECTIVE state of shadows/reflections too (both are
@@ -2832,6 +2836,7 @@ namespace Nox
         float m_manualEV100 = 2.0f; // DefaultManualEV100 (Components.h)
         bool m_autoExposure = false;
         bool m_viewportAutoExposure = false;
+        std::string m_settingsLogFor; // RequestSettingsLog: empty when none is asked for
         float m_exposureCompensation = 0.0f;
         float m_autoExposureMinEV = -16.0f;
         float m_autoExposureMaxEV = 16.0f;

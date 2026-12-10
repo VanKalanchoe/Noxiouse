@@ -599,6 +599,8 @@ namespace Nox
         if (Replication())
             Replication()->SetScene(m_Scene.get());
         m_Scene->OnRuntimeStart();
+        if (m_Renderer)
+            m_Renderer->RequestSettingsLog("NoxRuntime"); // (to compare with the editor's Play line)
         m_UnloadUnusedAssetsRequested = true;
 #if NOX_PROFILE_STATS
         Profiler::Get().ResetStats();
