@@ -1040,7 +1040,7 @@ window.NOX_MANUAL_PAGES = [
             "",
             "Since 2026-12-10 the far coarse cells of Brick Boxes and Compute Rays (2 x 2 x 2 / 4 x 4 x 4 voxels, **LOD Distance**) get corner shading too, per cell; the bounce-light probes (**Diffuse GI** *Raster Probe Volume*) take the textures' average colours and the **Unlit** view shows the textures.",
             "",
-            "**Not yet:** other viewports and reflection probe captures show the textures without the corner shading.",
+            "Since 2026-12-10 the other viewports and reflection probe captures (the forward views) show the corner shading too -- on the voxels, the Chunk Meshes and fallen pieces alike.",
             "",
             "## Falling pieces (NoxEditor, NoxRuntime)",
             "",
