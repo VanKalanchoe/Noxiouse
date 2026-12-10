@@ -1,6 +1,7 @@
 // NoxToolsTest: the engine console's registry (docs/MCP_Plan_2026-11.md §4), from MCP0 the MCP protocol layer, the MagicaVoxel
 // reader / mesher (VoxTests.inl) and the voxel world's chunks, generator and stamping (VoxelWorldTests.inl; docs/Voxel_Plan_2026-11.md)
 // -- without a window, GPU or editor. Exit code 0 when every check passed; the results also go to NoxToolsTest.log (working folder).
+#include "NoxCore/Asset/GltfFiles.h"
 #include "NoxCore/Console/Console.h"
 #include "NoxCore/Core/Log.h"
 #include "NoxCore/Renderer/CustomLitShaders.h"
@@ -51,6 +52,47 @@ namespace
 #ifdef NOX_TOOLS_TEST_MCP
 #include "McpTests.inl"
 #endif
+
+// Import (2026-12-10): a model picked from outside the project brings only the files it references (GltfReferencedFiles), not its whole
+// folder -- a .gltf in a folder with unrelated files: its .bin and two images (a URI with %20, one named twice, an embedded data: image
+// left out); a self-contained file names none; a file that is not glTF is refused.
+static void TestGltfReferencedFiles()
+{
+    SECTION("import: the files a glTF references");
+    const std::filesystem::path root = std::filesystem::temp_directory_path() / "nox_gltf_files_test";
+    std::error_code ignored;
+    std::filesystem::remove_all(root, ignored);
+    std::filesystem::create_directories(root / "textures", ignored);
+    std::filesystem::create_directories(root / "unrelated", ignored);
+    auto write = [](const std::filesystem::path& path, const void* data, size_t size)
+    {
+        std::ofstream out(path, std::ios::binary);
+        out.write(static_cast<const char*>(data), static_cast<std::streamsize>(size));
+    };
+    const float positions[9] = { 0, 0, 0, 1, 0, 0, 0, 1, 0 };
+    write(root / "buf.bin", positions, sizeof(positions));
+    static const unsigned char png[] = { 137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1, 8, 6, 0, 0, 0, 31, 21, 196, 137, 0, 0, 0, 13, 73, 68, 65, 84, 120, 156, 99, 248, 207, 192, 240, 31, 0, 5, 0, 1, 255, 137, 153, 61, 29, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130 };
+    write(root / "textures" / "My Tex.png", png, sizeof(png));
+    write(root / "side.png", png, sizeof(png));
+    const std::string gltf = "{\"asset\": {\"version\": \"2.0\"}, \"buffers\": [{\"uri\": \"buf.bin\", \"byteLength\": 36}], \"bufferViews\": [{\"buffer\": 0, \"byteLength\": 36}], \"accessors\": [{\"bufferView\": 0, \"componentType\": 5126, \"count\": 3, \"type\": \"VEC3\", \"min\": [0, 0, 0], \"max\": [1, 1, 0]}], \"images\": [{\"uri\": \"textures/My%20Tex.png\"}, {\"uri\": \"side.png\"}, {\"uri\": \"textures/My%20Tex.png\"}, {\"uri\": \"data:image/png;base64,iVBORw0KGgo=\"}], \"meshes\": [{\"primitives\": [{\"attributes\": {\"POSITION\": 0}}]}], \"nodes\": [{\"mesh\": 0}], \"scenes\": [{\"nodes\": [0]}], \"scene\": 0}";
+    write(root / "model.gltf", gltf.data(), gltf.size());
+    write(root / "unrelated" / "big.zip", "xxxxxxxxxx", 10);
+    write(root / "other.hdr", "x", 1);
+
+    std::vector<Nox::GltfReferencedFile> files;
+    std::string error;
+    const bool read = Nox::GltfReferencedFiles(root / "model.gltf", files, error);
+    const bool exact = read && files.size() == 3 && files[0].Relative == "buf.bin" && !files[0].Image &&
+                       files[1].Relative == std::filesystem::path("textures/My Tex.png").lexically_normal() && files[1].Image &&
+                       files[2].Relative == "side.png" && files[2].Image;
+    std::vector<Nox::GltfReferencedFile> none;
+    std::string notGltf;
+    const bool refused = !Nox::GltfReferencedFiles(root / "other.hdr", none, notGltf) && !notGltf.empty();
+    std::filesystem::remove_all(root, ignored);
+    CHECK(exact && refused, "a .gltf beside unrelated files: {} file(s) referenced ({}), the unrelated ones left out; a file that is not glTF refused {}",
+          files.size(), read ? "read" : error, refused);
+}
+
 #include "VoxTests.inl"
 #include "VoxelWorldTests.inl"
 #include "VoxelPhysicsTests.inl"
@@ -801,6 +843,7 @@ int main()
     TestVoxelNearCollision();
     TestVoxelBlockLook();
     TestMeshVoxelizer();
+    TestGltfReferencedFiles();
     TestVoxelFallingPieces();
     TestVoxelDiggablePieces();
     TestVoxelPieceReplication();

@@ -24,6 +24,7 @@
 #include "NoxCore/Asset/MeshImporter.h"
 #include "NoxCore/Asset/VoxImporter.h"
 #include "NoxCore/Asset/GltfVoxelizer.h"
+#include "NoxCore/Asset/GltfFiles.h"
 #include "NoxCore/Asset/VfxAsset.h"
 #include "NoxCore/Audio/AudioGraph.h"
 #include "NoxCore/Core/Application.h"
@@ -2620,28 +2621,62 @@ namespace Nox
             }
             if (!externalSource.empty())
             {
-                // The file and what sits beside it (its .bin, its textures) come into a folder of their own; a .vox holds everything
-                // itself, so only it is copied.
+                // The model and the files it references (a .gltf's .bin and textures, at the paths it names them by) come into a folder of
+                // their own -- never the rest of the folder it sits in (until 2026-12-10 every file beside it was copied, sub-folders too:
+                // a model picked from a folder of test assets brought in thousands of files). A .vox and a self-contained .glb: the file only.
                 std::error_code error;
                 const std::filesystem::path packageDirectory = m_BaseDirectory / relativeSource.parent_path();
+                const std::filesystem::path sourceDirectory = externalSource.parent_path();
                 std::filesystem::create_directories(packageDirectory, error);
-                if (VoxImporter::IsVoxFile(externalSource))
-                    std::filesystem::copy_file(externalSource, packageDirectory / externalSource.filename(), std::filesystem::copy_options::overwrite_existing, error);
-                else
+                std::vector<std::filesystem::path> copies{ externalSource.filename() };
+                std::vector<std::string> problems;
+                if (!VoxImporter::IsVoxFile(externalSource))
                 {
-                    for (const auto& dependency : std::filesystem::directory_iterator(externalSource.parent_path(), error))
+                    std::vector<GltfReferencedFile> referenced;
+                    std::string readError;
+                    if (!GltfReferencedFiles(externalSource, referenced, readError))
+                        problems.push_back(externalSource.filename().string() + ": " + readError);
+                    for (const GltfReferencedFile& file : referenced)
                     {
-                        std::filesystem::copy(dependency.path(), packageDirectory / dependency.path().filename(),
-                                              std::filesystem::copy_options::recursive | std::filesystem::copy_options::overwrite_existing, error);
-                        if (error)
-                            break;
+                        if (file.Relative.empty() || file.Relative.is_absolute() || *file.Relative.begin() == "..")
+                        {
+                            problems.push_back(file.Relative.generic_string() + " is outside the model's folder: not copied (move it beside the model)");
+                            continue;
+                        }
+                        copies.push_back(file.Relative);
+                        // An image may come as a same-name .dds (the importer takes it when the image itself is missing, as Donut does).
+                        if (file.Image)
+                        {
+                            std::filesystem::path dds = file.Relative;
+                            dds.replace_extension(".dds");
+                            if (std::filesystem::exists(sourceDirectory / dds, error))
+                                copies.push_back(dds);
+                        }
                     }
                 }
-                if (error)
+                size_t copied = 0;
+                for (const std::filesystem::path& relative : copies)
                 {
-                    Notify(NoxUI::UINotificationSeverity::Error, "Import failed", "Could not copy the files: " + error.message());
-                    return;
+                    const std::filesystem::path from = sourceDirectory / relative, to = packageDirectory / relative;
+                    if (!std::filesystem::is_regular_file(from, error))
+                    {
+                        problems.push_back(relative.generic_string() + " is missing");
+                        continue;
+                    }
+                    std::filesystem::create_directories(to.parent_path(), error);
+                    if (!std::filesystem::copy_file(from, to, std::filesystem::copy_options::overwrite_existing, error) && error)
+                    {
+                        Notify(NoxUI::UINotificationSeverity::Error, "Import failed", "Could not copy " + relative.generic_string() + ": " + error.message());
+                        return;
+                    }
+                    ++copied;
                 }
+                NOX_CORE_INFO("Import: {} copied into {} with {} file(s) it references", externalSource.filename().string(),
+                              relativeSource.parent_path().generic_string(), copied - 1);
+                for (const std::string& problem : problems)
+                    NOX_CORE_WARN("Import: {}", problem);
+                if (!problems.empty())
+                    Notify(NoxUI::UINotificationSeverity::Warning, "Import: files missing", problems.front() + (problems.size() > 1 ? std::format(" (+{} more: see the Output Log)", problems.size() - 1) : ""));
             }
             // VX9: voxelized into <name>.vox beside it, then that through Import Voxel Model (at the same voxel size: the same size
             // in the world).
