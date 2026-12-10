@@ -508,28 +508,64 @@ namespace Nox::Voxel
     void VoxelNetSync::SendReveals(uint32_t client, const std::vector<std::pair<glm::ivec3, MaterialId>>& revealed, VoxelSceneWorld& world)
     {
         m_Stats.Revealed += revealed.size();
+        SendVoxelList(client, VoxelNetMessage::Reveal, revealed, world);
+    }
+
+    void VoxelNetSync::SendVoxelList(uint32_t client, VoxelNetMessage type, const std::vector<std::pair<glm::ivec3, MaterialId>>& voxels,
+                                     VoxelSceneWorld& world)
+    {
         const size_t piece = MaxChunksPerMessage * 64;
-        for (size_t first = 0; first < revealed.size(); first += piece)
+        for (size_t first = 0; first < voxels.size(); first += piece)
         {
-            const size_t count = std::min(piece, revealed.size() - first);
+            const size_t count = std::min(piece, voxels.size() - first);
             // The materials by name (a palette of those in this message), then each voxel and its palette index.
             std::vector<MaterialId> palette;
             for (size_t i = first; i < first + count; ++i)
-                if (std::find(palette.begin(), palette.end(), revealed[i].second) == palette.end())
-                    palette.push_back(revealed[i].second);
+                if (std::find(palette.begin(), palette.end(), voxels[i].second) == palette.end())
+                    palette.push_back(voxels[i].second);
             NoxNet::NetWriter writer(32 + count * 14);
-            writer.WriteU8(static_cast<uint8_t>(VoxelNetMessage::Reveal));
+            writer.WriteU8(static_cast<uint8_t>(type));
             writer.WriteVarU32(static_cast<uint32_t>(palette.size()));
             for (MaterialId material : palette)
                 writer.WriteString(std::string_view(world.MaterialTable().Get(material).Name).substr(0, MaxMaterialName));
             writer.WriteVarU32(static_cast<uint32_t>(count));
             for (size_t i = first; i < first + count; ++i)
             {
-                WriteChunk(writer, revealed[i].first);
-                writer.WriteVarU32(static_cast<uint32_t>(std::find(palette.begin(), palette.end(), revealed[i].second) - palette.begin()));
+                WriteChunk(writer, voxels[i].first);
+                writer.WriteVarU32(static_cast<uint32_t>(std::find(palette.begin(), palette.end(), voxels[i].second) - palette.begin()));
             }
             Send(client, writer);
         }
+    }
+
+    VoxelSceneWorld::EditResult VoxelNetSync::PlaceVoxels(const std::vector<std::pair<glm::ivec3, MaterialId>>& voxels)
+    {
+        VoxelSceneWorld* world = m_Host.EditableVoxelWorld();
+        if (m_Role != Role::Server || !world || voxels.empty())
+            return {};
+        glm::ivec3 lo, hi;
+        VoxelSceneWorld::EditResult result = world->SetVoxels(voxels, lo, hi);
+        if (result.Brush.ChangedChunks.empty() && result.Brush.LoadedChunks.empty())
+            return result;
+        result.ChangedMin = lo;
+        result.ChangedMax = hi;
+        m_Host.VoxelWorldEdited(result, lo, hi);
+        ++m_Stats.Applied;
+        for (const std::vector<glm::ivec3>* list : { &result.Brush.ChangedChunks, &result.Brush.LoadedChunks })
+            for (const glm::ivec3& chunk : *list)
+            {
+                m_Touched.insert(ChunkKey(chunk)); // (a joining client gets these chunks)
+                ForgetHash(ChunkKey(chunk));
+            }
+        if (m_Limits.HideSecretLayer)
+        {
+            EnsureSecrets(*world, &result.Brush.LoadedChunks);
+            UpdateExposure(*world, lo - glm::ivec3(1), hi + glm::ivec3(1));
+        }
+        for (const auto& [client, state] : m_Clients)
+            if (state.Synchronized)
+                SendVoxelList(client, VoxelNetMessage::Place, voxels, *world);
+        return result;
     }
 
     // ---------------------------------------------------------------------------------------------------------------------------------
@@ -601,7 +637,7 @@ namespace Nox::Voxel
         }
         if (type != static_cast<uint8_t>(VoxelNetMessage::Edit) && type != static_cast<uint8_t>(VoxelNetMessage::Reject) &&
             type != static_cast<uint8_t>(VoxelNetMessage::WorldState) && type != static_cast<uint8_t>(VoxelNetMessage::Chunks) &&
-            type != static_cast<uint8_t>(VoxelNetMessage::Reveal))
+            type != static_cast<uint8_t>(VoxelNetMessage::Reveal) && type != static_cast<uint8_t>(VoxelNetMessage::Place))
             return false;
         // In order: while the world is being built (or older messages wait), this one waits too.
         VoxelSceneWorld* world = m_Queue.empty() ? m_Host.EditableVoxelWorld() : nullptr;
@@ -919,6 +955,7 @@ namespace Nox::Voxel
         case VoxelNetMessage::Chunks: return ReceiveChunks(reader, world);
         case VoxelNetMessage::WorldState: return ReceiveWorldState(reader, world);
         case VoxelNetMessage::Reveal: return ReceiveReveal(reader, world);
+        case VoxelNetMessage::Place: return ReceivePlace(reader, world);
         default: return false;
         }
     }
@@ -1065,7 +1102,29 @@ namespace Nox::Voxel
         return true;
     }
 
-    bool VoxelNetSync::ReceiveReveal(NoxNet::NetReader& reader, VoxelSceneWorld& world)
+    bool VoxelNetSync::ReceivePlace(NoxNet::NetReader& reader, VoxelSceneWorld& world)
+    {
+        std::vector<std::pair<glm::ivec3, MaterialId>> voxels;
+        uint32_t count = 0;
+        if (!ReadVoxelList(reader, world, voxels, count))
+            return false;
+        // The voxels the server placed (a piece settled); this machine's pending brushes go on top again.
+        glm::ivec3 lo, hi;
+        VoxelSceneWorld::EditResult result = world.SetVoxels(voxels, lo, hi);
+        if (result.Brush.ChangedChunks.empty() && result.Brush.LoadedChunks.empty())
+            return true;
+        result.ChangedMin = lo;
+        result.ChangedMax = hi;
+        m_Host.VoxelWorldEdited(result, lo, hi);
+        ++m_Stats.Applied;
+        std::vector<glm::ivec3> chunks = result.Brush.ChangedChunks;
+        chunks.insert(chunks.end(), result.Brush.LoadedChunks.begin(), result.Brush.LoadedChunks.end());
+        Reapply(chunks, world);
+        return true;
+    }
+
+    bool VoxelNetSync::ReadVoxelList(NoxNet::NetReader& reader, VoxelSceneWorld& world, std::vector<std::pair<glm::ivec3, MaterialId>>& voxels,
+                                     uint32_t& count)
     {
         const uint32_t paletteCount = reader.ReadVarU32();
         if (paletteCount > 4096)
@@ -1076,13 +1135,12 @@ namespace Nox::Voxel
             const std::string name = reader.ReadString(MaxMaterialName);
             const MaterialId id = world.MaterialTable().Find(name);
             if (id == Air)
-                VOXEL_NET_REPORT(Warning, "Voxel network: no voxel material '{}' here for a revealed voxel", name);
+                VOXEL_NET_REPORT(Warning, "Voxel network: no voxel material '{}' here for a voxel the server set", name);
             palette.push_back(id);
         }
-        const uint32_t count = reader.ReadVarU32();
+        count = reader.ReadVarU32();
         if (count > MaxChunksPerMessage * 64)
             return false;
-        std::vector<std::pair<glm::ivec3, MaterialId>> voxels;
         voxels.reserve(count);
         for (uint32_t i = 0; i < count && !reader.IsFailed(); ++i)
         {
@@ -1093,7 +1151,14 @@ namespace Nox::Voxel
             if (palette[index] != Air)
                 voxels.emplace_back(voxel, palette[index]);
         }
-        if (!reader.IsAtEnd())
+        return reader.IsAtEnd();
+    }
+
+    bool VoxelNetSync::ReceiveReveal(NoxNet::NetReader& reader, VoxelSceneWorld& world)
+    {
+        std::vector<std::pair<glm::ivec3, MaterialId>> voxels;
+        uint32_t count = 0;
+        if (!ReadVoxelList(reader, world, voxels, count))
             return false;
         // The secret voxels as the server has them; this machine's pending brushes go on top again (one may have dug one already).
         glm::ivec3 lo, hi;

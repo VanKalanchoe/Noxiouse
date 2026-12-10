@@ -1504,12 +1504,48 @@ static void TestVoxelPieceReplication()
     };
     const bool malformedRefused = cutsAccepted == 0 && refuses(padded) && refuses(format) && refuses(garbled);
 
-    CHECK(keysRight && decoded && wrong == 0 && voxelsBack.size() == local.size() && keyBack == key && centerBack == center && same2 && malformedRefused,
+    // Settling (2026-12-10): the piece's world voxels as it lies. Moved by whole voxels: voxel for voxel; turned 90 degrees about Y:
+    // the same 130 voxels turned; turned 37 / 20 degrees: about as many (point sampling), each inside the turned bounds, the same twice.
+    auto settleSet = [](const std::vector<std::pair<glm::ivec3, MaterialId>>& list)
+    {
+        std::set<std::tuple<int, int, int, int>> out;
+        for (const auto& [v, m] : list)
+            out.insert({ v.x, v.y, v.z, m });
+        return out;
+    };
+    const glm::dmat4 moved = glm::translate(glm::dmat4(1.0), glm::dvec3(piece.Min));
+    std::set<std::tuple<int, int, int, int>> expectMoved;
+    for (size_t i = 0; i < piece.Voxels.size(); ++i)
+        expectMoved.insert({ piece.Voxels[i].x, piece.Voxels[i].y, piece.Voxels[i].z, piece.Materials[i] });
+    const bool settleMoved = settleSet(PieceToWorldVoxels(*grid, moved)) == expectMoved;
+    // 90 degrees about Y around the box's middle (whole voxels again: the box is 75 x 4 x 3 -- odd x odd, so turned centres stay on centres).
+    const glm::dvec3 middle(37.5, 2.0, 1.5);
+    const glm::dmat4 turned90 = glm::translate(glm::dmat4(1.0), glm::dvec3(200.5, 10.0, 20.5)) *
+                                glm::rotate(glm::dmat4(1.0), glm::radians(90.0), glm::dvec3(0, 1, 0)) * glm::translate(glm::dmat4(1.0), -middle);
+    std::set<std::tuple<int, int, int, int>> expect90;
+    for (size_t i = 0; i < local.size(); ++i)
+    {
+        const glm::dvec3 c(turned90 * glm::dvec4(glm::dvec3(local[i]) + glm::dvec3(0.5), 1.0));
+        const glm::ivec3 v(glm::floor(c));
+        expect90.insert({ v.x, v.y, v.z, piece.Materials[i] });
+    }
+    const auto settled90 = PieceToWorldVoxels(*grid, turned90);
+    const bool settle90 = settleSet(settled90) == expect90 && settled90.size() == local.size();
+    const glm::dmat4 turnedOdd = glm::translate(glm::dmat4(1.0), glm::dvec3(-50.3, 7.7, 3.1)) *
+                                 glm::rotate(glm::dmat4(1.0), glm::radians(37.0), glm::dvec3(0, 1, 0)) *
+                                 glm::rotate(glm::dmat4(1.0), glm::radians(20.0), glm::dvec3(1, 0, 0)) * glm::translate(glm::dmat4(1.0), -middle);
+    const auto settledOdd = PieceToWorldVoxels(*grid, turnedOdd);
+    const bool settleOddCount = settledOdd.size() >= local.size() * 7 / 10 && settledOdd.size() <= local.size() * 13 / 10;
+    const bool settleRepeat = PieceToWorldVoxels(*grid, turnedOdd) == settledOdd;
+
+    CHECK(settleMoved && settle90 && settleOddCount && settleRepeat && keysRight && decoded && wrong == 0 && voxelsBack.size() == local.size() && keyBack == key && centerBack == center && same2 && malformedRefused,
           "a 130-voxel piece of 4 materials over 2 chunks: key {:016x} (the same voxels: the same key {}, one material changed: another {}); "
           "{} bytes, read back {} ({}) with {} voxels wrong, {} of {} voxels, key {} and Center {}; encoded again the same {}; cut short "
-          "accepted {} times, padded / wrong format / garbled refused {}",
+          "accepted {} times, padded / wrong format / garbled refused {}; settled into the world: moved {} voxel for voxel, turned 90 "
+          "degrees {} ({} voxels), turned 37 / 20 degrees {} voxels (of 130) the same twice {}",
           key, PieceKey(same) == key, PieceKey(other) != key, bytes.size(), decoded, error, wrong, voxelsBack.size(), local.size(),
-          keyBack == key ? "kept" : "LOST", centerBack == center ? "kept" : "LOST", same2, cutsAccepted, malformedRefused);
+          keyBack == key ? "kept" : "LOST", centerBack == center ? "kept" : "LOST", same2, cutsAccepted, malformedRefused, settleMoved,
+          settle90 ? "exact" : "WRONG", settled90.size(), settledOdd.size(), settleRepeat);
 }
 
 // VX8 part 2, diggable pieces (Voxel/VoxelConnectivity: MakePieceWorld, DigPiece, ConnectedGroups, RaycastPiece; VoxelBrush::ContainsPoint):
@@ -2564,6 +2600,30 @@ static void TestVoxelNetEdits()
           clientPiece.PieceVoxelsRemoved, pieceRefused.empty() ? "" : " -- refused: " + pieceRefused, clientPiece.Brush.ChangedVoxels,
           serverPiece.PieceVoxelsRemoved, piecesAlike ? "alike" : "DIFFERENT", serverHost.Piece.size(), serverHost.Edited - worldVoxelsBefore,
           differAfterPieces);
+
+    // 8. A piece settling (2026-12-10): the server places its voxels (an L of stone in the air) -- every client gets the same chunks.
+    std::vector<std::pair<glm::ivec3, MaterialId>> settled;
+    for (int y = 0; y < 6; ++y)
+        settled.emplace_back(glm::ivec3(-12, pieceY + y, -12), stone);
+    for (int x = 1; x < 4; ++x)
+        settled.emplace_back(glm::ivec3(-12 + x, pieceY + 5, -12), stone);
+    const VoxelSceneWorld::EditResult placedHere = server.PlaceVoxels(settled);
+    const VoxelSceneWorld::EditResult placedOnClient = clients[1]->PlaceVoxels(settled); // (a client places nothing)
+    settle();
+    uint64_t placedWrong = 0;
+    for (const auto& [voxel, material] : settled)
+    {
+        placedWrong += serverHost.EditableVoxelWorld()->World()->GetVoxel(voxel) != material;
+        for (auto& [id, host] : clientHosts)
+            placedWrong += host.EditableVoxelWorld()->World()->GetVoxel(voxel) != material;
+    }
+    size_t differAfterPlace = 0;
+    for (auto& [id, host] : clientHosts)
+        differAfterPlace += differences(id);
+    CHECK(!placedHere.Brush.ChangedChunks.empty() && placedOnClient.Brush.ChangedChunks.empty() && placedWrong == 0 && differAfterPlace == 0,
+          "a settled piece's 9 voxels placed by the server ({} chunk(s) changed; a client's call places nothing: {}): on the server and every "
+          "client {} wrong, {} chunks differ", placedHere.Brush.ChangedChunks.size(), placedOnClient.Brush.ChangedChunks.empty(), placedWrong,
+          differAfterPlace);
 }
 
 // Chunk meshes after edits (VX5 part 4): only the parts VoxelMeshState::Update names are meshed again, and every part's mesh then equals

@@ -5,6 +5,7 @@
 #include <glm/glm.hpp>
 
 #include "NoxCore/Asset/Asset.h"
+#include "NoxCore/Renderer/DataTypes.h"
 
 namespace Nox
 {
@@ -35,6 +36,18 @@ namespace Nox
         static bool SetData(AssetHandle mesh, std::span<const glm::vec3> positions, std::span<const uint32_t> indices,
                             std::span<const glm::vec3> normals = {}, std::span<const glm::vec2> uvs = {}, std::span<const glm::vec4> colors = {},
                             bool alphaIsOcclusion = false);
+        // Geometry in sections, each a submesh with its own material (a textured voxel piece: one section per block texture). Per
+        // section as SetData (normals per vertex; UVs and colours optional, one per position), `alphaIsOcclusion` for every section.
+        // Replaces SetColor / SetMaterial's material. False, leaving the mesh as it was, when a section's arrays do not fit together.
+        struct Section
+        {
+            std::vector<glm::vec3> Positions, Normals;
+            std::vector<glm::vec2> UVs;
+            std::vector<glm::vec4> Colors;
+            std::vector<uint32_t> Indices;
+            MaterialData Material;
+        };
+        static bool SetSections(AssetHandle mesh, std::span<const Section> sections, bool alphaIsOcclusion = false);
         // No geometry (the mesh stays, drawing nothing).
         static void Clear(AssetHandle mesh);
         // The mesh's own material: base color (alpha below 1 is drawn see-through), metallic, roughness, emission.

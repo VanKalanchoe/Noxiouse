@@ -1348,6 +1348,8 @@ namespace Nox
 
         // Drops cached path -> bindless-slot entries for the given (now freed) texture slots.
         static void InvalidateTextureDescriptorSlots(const std::vector<uint32_t>& slots);
+        // A texture's settings that the material texture index carries changed (its Filter): every material and voxel world is packed again.
+        static void OnTextureSettingsChanged();
 
         static void UnloadMesh(const MeshHandle& handle)
         {

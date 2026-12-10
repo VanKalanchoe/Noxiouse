@@ -1300,6 +1300,7 @@ namespace Nox
             FlushPendingDestroy();
         }
         UpdateVoxelWorld();
+        UpdateVoxelPieces(step ? static_cast<float>(ts) : 0.0f);
         RunUpdateSystems(ts, step, step);
         if (step)
         {
@@ -2629,6 +2630,103 @@ namespace Nox
         return entity;
     }
 
+    void Scene::UpdateVoxelPieces(float deltaTime)
+    {
+        if (!m_IsRunning || !m_VoxelWorld || !m_VoxelWorld->IsReady())
+            return;
+        Entity owner(static_cast<entt::entity>(m_VoxelWorldEntity), this);
+        const VoxelWorldComponent* component = m_VoxelWorldEntity >= 0 && owner && owner.HasComponent<VoxelWorldComponent>() ? &owner.GetComponent<VoxelWorldComponent>() : nullptr;
+        const bool settle = component && component->PiecesSettle && m_NetMode != NetMode::Client && m_Physics3DScene; // (a client: the server settles)
+        const float settleSeconds = component ? std::max(component->PieceSettleSeconds, 0.1f) : 2.0f;
+        const float step = std::clamp(deltaTime, 0.0f, 0.1f);
+        std::vector<Entity> expired, resting;
+        for (auto handle : GetAllEntitiesWith<VoxelPieceComponent>())
+        {
+            auto& piece = m_Registry.get<VoxelPieceComponent>(handle);
+            piece.Age += step;
+            if (settle && !piece.Predicted)
+            {
+                IPhysics3DScene::BodyNetState body;
+                const bool asleep = m_Physics3DScene->GetBodyNetState(Entity(handle, this), body) && body.Sleeping;
+                piece.RestSeconds = asleep ? piece.RestSeconds + step : 0.0f;
+                if (piece.RestSeconds >= settleSeconds)
+                {
+                    resting.emplace_back(handle, this);
+                    continue;
+                }
+            }
+            if (piece.Lifetime > 0.0f && piece.Age > piece.Lifetime)
+                expired.emplace_back(handle, this);
+        }
+        for (Entity entity : resting)
+        {
+            if (SettleVoxelPiece(entity))
+                DestroyEntity(entity); // (its voxels are the world's now; its mesh goes with it)
+            else
+                entity.GetComponent<VoxelPieceComponent>().RestSeconds = settleSeconds * 0.5f; // (tried again in a moment: resting on another piece)
+        }
+        for (Entity entity : expired)
+        {
+            const auto& piece = entity.GetComponent<VoxelPieceComponent>();
+            if (piece.Predicted)
+                NOX_CORE_INFO("Voxel World: the server's copy of a fallen piece did not arrive in {:.0f} s: this client's copy is removed",
+                              PredictedPieceSeconds);
+            else
+                NOX_CORE_INFO("Voxel World: a fallen piece's Piece Lifetime ended ({:.0f} s after it fell): removed ({} voxels)", piece.Lifetime,
+                              piece.Voxels);
+            DestroyEntity(entity); // (its mesh goes with it)
+        }
+    }
+
+    bool Scene::SettleVoxelPiece(Entity entity)
+    {
+        const auto& piece = entity.GetComponent<VoxelPieceComponent>();
+        if (!piece.Grid)
+            return false;
+        // Where its voxels lie in the world (a turned piece filled into the grid as it lies), into air only.
+        const std::vector<std::pair<glm::ivec3, Voxel::MaterialId>> covered = Voxel::PieceToWorldVoxels(*piece.Grid, VoxelPieceToWorldVoxels(entity));
+        const Voxel::VoxelWorld& world = *m_VoxelWorld->World();
+        auto key = [](const glm::ivec3& v)
+        {
+            return (static_cast<uint64_t>(static_cast<uint32_t>(v.x + (1 << 20)) & 0x1FFFFF) << 42) |
+                   (static_cast<uint64_t>(static_cast<uint32_t>(v.y + (1 << 20)) & 0x1FFFFF) << 21) |
+                   static_cast<uint64_t>(static_cast<uint32_t>(v.z + (1 << 20)) & 0x1FFFFF);
+        };
+        std::unordered_set<uint64_t> own;
+        std::vector<std::pair<glm::ivec3, uint16_t>> placed;
+        for (const auto& [voxel, material] : covered)
+            if (world.GetVoxel(voxel) == Voxel::Air)
+            {
+                placed.emplace_back(voxel, material);
+                own.insert(key(voxel));
+            }
+        // It must stand on the world (a voxel of the world under one of its own): one lying on another piece waits for that one.
+        bool supported = false;
+        for (const auto& [voxel, material] : placed)
+        {
+            const glm::ivec3 below = voxel - glm::ivec3(0, 1, 0);
+            if (!own.contains(key(below)) && world.GetVoxel(below) != Voxel::Air)
+            {
+                supported = true;
+                break;
+            }
+        }
+        if (placed.empty() || !supported)
+            return false;
+        if (m_VoxelPlaceHandler)
+            m_VoxelPlaceHandler(placed); // (a multiplayer server: placed and sent to every client)
+        else
+        {
+            MakeVoxelWorldEditable(false);
+            glm::ivec3 lo, hi;
+            const Voxel::VoxelSceneWorld::EditResult result = m_VoxelWorld->SetVoxels(placed, lo, hi);
+            if (!result.Brush.ChangedChunks.empty() || !result.Brush.LoadedChunks.empty())
+                OnVoxelWorldEdited(result.Brush.ChangedChunks, result.Brush.LoadedChunks, lo, hi, nullptr);
+        }
+        NOX_CORE_INFO("Voxel World: a fallen piece settled into the world ({} voxels placed, the piece had {})", placed.size(), piece.Voxels);
+        return true;
+    }
+
     void Scene::OnVoxelPieceDestroyed(entt::registry& registry, entt::entity handle)
     {
         // However a piece goes (its lifetime, dug away, the server removed it, the scene ends): its mesh goes too.
@@ -2736,11 +2834,10 @@ namespace Nox
                         corners.Add(chunk, part, quads);
                         parts.emplace_back(chunk, part, std::move(quads));
                     }
-        std::vector<glm::vec3> positions, normals;
-        std::vector<glm::vec4> colors;
-        std::vector<uint32_t> indices;
-        float roughness = 0.0f, metallic = 0.0f;
-        size_t surfaces = 0;
+        // One section per look (block texture, roughness, metallic, emission) -- the chunk meshes' surfaces, so a piece has the world's
+        // block textures and corner shading.
+        std::vector<DynamicMeshes::Section> sections;
+        std::vector<std::tuple<uint64_t, float, float, glm::vec3>> looks;
         const glm::vec3 shift = glm::vec3(-piece.Center * voxelUnits);
         for (const auto& [chunk, part, quads] : parts)
         {
@@ -2748,22 +2845,35 @@ namespace Nox
                                                                    glm::ivec3(0), &corners, 1.0f, m_VoxelWorld->Desc().CornerOcclusion);
             for (const Voxel::VoxelMeshSurface& surface : mesh.Surfaces)
             {
-                const uint32_t first = static_cast<uint32_t>(positions.size());
+                const auto look = std::make_tuple(surface.Texture, surface.Roughness, surface.Metallic, surface.Emission);
+                size_t at = std::find(looks.begin(), looks.end(), look) - looks.begin();
+                if (at == looks.size())
+                {
+                    looks.push_back(look);
+                    DynamicMeshes::Section section;
+                    section.Material.Name = "Voxel Piece";
+                    section.Material.BaseColorFactor = glm::vec4(1.0f); // (the colour is the vertices')
+                    section.Material.RoughnessFactor = std::clamp(surface.Roughness, 0.0f, 1.0f);
+                    section.Material.MetallicFactor = std::clamp(surface.Metallic, 0.0f, 1.0f);
+                    section.Material.EmissiveFactor = surface.Emission;
+                    if (surface.Texture != 0 && AssetManager::IsAssetHandleValid(surface.Texture))
+                        section.Material.BaseColorTexturePath = AssetManager::GetMetadata(surface.Texture).FilePath.generic_string();
+                    sections.push_back(std::move(section));
+                }
+                DynamicMeshes::Section& section = sections[at];
+                const uint32_t first = static_cast<uint32_t>(section.Positions.size());
                 for (size_t v = 0; v < surface.Positions.size(); ++v)
                 {
-                    positions.push_back(surface.Positions[v] + shift);
-                    normals.push_back(surface.Normals[v]);
-                    colors.push_back(surface.Colors[v]);
+                    section.Positions.push_back(surface.Positions[v] + shift);
+                    section.Normals.push_back(surface.Normals[v]);
+                    section.Colors.push_back(surface.Colors[v]);
+                    section.UVs.push_back(v < surface.UVs.size() ? surface.UVs[v] : glm::vec2(0.0f));
                 }
                 for (uint32_t index : surface.Indices)
-                    indices.push_back(first + index);
-                roughness += surface.Roughness;
-                metallic += surface.Metallic;
-                ++surfaces;
+                    section.Indices.push_back(first + index);
             }
         }
-        DynamicMeshes::SetData(piece.Mesh, positions, indices, normals, {}, colors, true);
-        DynamicMeshes::SetColor(piece.Mesh, glm::vec4(1.0f), surfaces ? metallic / surfaces : 0.0f, surfaces ? roughness / surfaces : 0.9f);
+        DynamicMeshes::SetSections(piece.Mesh, sections, true);
         // Its collider: the voxels merged into boxes (the exact shape); its mass from its voxels (rock: 2 t/m^3).
         piece.Boxes.clear();
         for (const Voxel::VoxelBox& box : Voxel::MergeIntoBoxes(voxels))
@@ -4010,31 +4120,6 @@ namespace Nox
                     // Submitted in SubmitLights() so it participates in RT shadows, GI & deferred lighting.
                     break;
                 }
-            }
-        }
-
-        // Falling voxel pieces (VX8): gone after their lifetime.
-        if (m_IsRunning)
-        {
-            std::vector<Entity> expired;
-            const float step = std::clamp(m_FrameInput.Timestep, 0.0f, 0.1f);
-            for (auto handle : GetAllEntitiesWith<VoxelPieceComponent>())
-            {
-                auto& piece = m_Registry.get<VoxelPieceComponent>(handle);
-                piece.Age += step;
-                if (piece.Lifetime > 0.0f && piece.Age > piece.Lifetime)
-                    expired.emplace_back(handle, this);
-            }
-            for (Entity entity : expired)
-            {
-                const auto& piece = entity.GetComponent<VoxelPieceComponent>();
-                if (piece.Predicted)
-                    NOX_CORE_INFO("Voxel World: the server's copy of a fallen piece did not arrive in {:.0f} s: this client's copy is removed",
-                                  PredictedPieceSeconds);
-                else
-                    NOX_CORE_INFO("Voxel World: a fallen piece's Piece Lifetime ended ({:.0f} s after it fell): removed ({} voxels)", piece.Lifetime,
-                                  piece.Voxels);
-                DestroyEntity(entity); // (its mesh goes with it)
             }
         }
 

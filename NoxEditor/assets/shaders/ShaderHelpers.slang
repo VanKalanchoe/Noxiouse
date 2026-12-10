@@ -319,7 +319,7 @@ bool isVirtualMaterialTexture(uint textureIndex)
 // The image: a virtual texture's tail.
 Texture2D MaterialTexture(UniformBufferObject ubo, uint textureIndex)
 {
-    const uint slot = textureIndex == 0xFFFFFFFFu ? 0u : (ubo.imageHeapIndexOffset + (textureIndex & ~MaterialTextureVirtual));
+    const uint slot = textureIndex == 0xFFFFFFFFu ? 0u : (ubo.imageHeapIndexOffset + (textureIndex & ~MaterialTextureFlags));
 #ifdef NOX_VULKAN
     return Texture2D.Handle(uint2(slot, 0));
 #else
@@ -328,7 +328,7 @@ Texture2D MaterialTexture(UniformBufferObject ubo, uint textureIndex)
 }
 GpuVirtualTexture virtualTextureOf(UniformBufferObject ubo, uint textureIndex)
 {
-    return BufferRef<GpuVirtualTexture>(ubo.virtualTexturesReference)[textureIndex & ~MaterialTextureVirtual];
+    return BufferRef<GpuVirtualTexture>(ubo.virtualTexturesReference)[textureIndex & ~MaterialTextureFlags];
 }
 uint2 virtualMipSize(GpuVirtualTexture vt, uint mip)
 {
@@ -411,18 +411,35 @@ float4 sampleVirtualTexture(UniformBufferObject ubo, uint textureIndex, SamplerS
     return color;
 }
 
-float4 SampleMaterialTextureGrad(UniformBufferObject ubo, uint textureIndex, SamplerState samplerState, float2 uv, float2 ddxUV, float2 ddyUV,
-                                 bool allowVirtualTextures = true)
+// The texture's own filter: MaterialTextureNearest (its Filter is Nearest) samples with the nearest-texel sampler (repeating) instead
+// of the caller's. (Each helper branches and passes the sampler on: DXIL cannot keep a sampler in a mutable local.)
+bool isNearestMaterialTexture(uint textureIndex)
+{
+    return textureIndex != 0xFFFFFFFFu && (textureIndex & MaterialTextureNearest) != 0u;
+}
+
+float4 sampleMaterialTextureGradWith(UniformBufferObject ubo, uint textureIndex, SamplerState samplerState, float2 uv, float2 ddxUV, float2 ddyUV,
+                                     bool allowVirtualTextures)
 {
     if (allowVirtualTextures && isVirtualMaterialTexture(textureIndex))
         return sampleVirtualTexture(ubo, textureIndex, samplerState, uv, virtualTextureLod(virtualTextureOf(ubo, textureIndex), ddxUV, ddyUV),
                                     ddxUV, ddyUV, true);
     return MaterialTexture(ubo, textureIndex).SampleGrad(samplerState, uv, ddxUV, ddyUV);
 }
+float4 SampleMaterialTextureGrad(UniformBufferObject ubo, uint textureIndex, SamplerState samplerState, float2 uv, float2 ddxUV, float2 ddyUV,
+                                 bool allowVirtualTextures = true)
+{
+    if (isNearestMaterialTexture(textureIndex))
+        return sampleMaterialTextureGradWith(ubo, textureIndex, SamplerState.Handle(uint2(SamplerIndex::SAMPLER_NEAREST_REPEAT, 0)), uv, ddxUV, ddyUV,
+                                             allowVirtualTextures);
+    return sampleMaterialTextureGradWith(ubo, textureIndex, samplerState, uv, ddxUV, ddyUV, allowVirtualTextures);
+}
 float4 SampleMaterialTexture(UniformBufferObject ubo, uint textureIndex, SamplerState samplerState, float2 uv, bool allowVirtualTextures = true)
 {
     if (allowVirtualTextures && isVirtualMaterialTexture(textureIndex))
         return SampleMaterialTextureGrad(ubo, textureIndex, samplerState, uv, ddx(uv), ddy(uv), true);
+    if (isNearestMaterialTexture(textureIndex))
+        return MaterialTexture(ubo, textureIndex).Sample(SamplerState.Handle(uint2(SamplerIndex::SAMPLER_NEAREST_REPEAT, 0)), uv);
     return MaterialTexture(ubo, textureIndex).Sample(samplerState, uv);
 }
 float4 SampleMaterialTextureBias(UniformBufferObject ubo, uint textureIndex, SamplerState samplerState, float2 uv, float bias,
@@ -433,13 +450,22 @@ float4 SampleMaterialTextureBias(UniformBufferObject ubo, uint textureIndex, Sam
         const float scale = exp2(bias);
         return SampleMaterialTextureGrad(ubo, textureIndex, samplerState, uv, ddx(uv) * scale, ddy(uv) * scale, true);
     }
+    if (isNearestMaterialTexture(textureIndex))
+        return MaterialTexture(ubo, textureIndex).SampleBias(SamplerState.Handle(uint2(SamplerIndex::SAMPLER_NEAREST_REPEAT, 0)), uv, bias);
     return MaterialTexture(ubo, textureIndex).SampleBias(samplerState, uv, bias);
 }
 float4 SampleMaterialTextureLevel(UniformBufferObject ubo, uint textureIndex, SamplerState samplerState, float2 uv, float lod,
                                   bool allowVirtualTextures = true)
 {
     if (allowVirtualTextures && isVirtualMaterialTexture(textureIndex))
+    {
+        if (isNearestMaterialTexture(textureIndex))
+            return sampleVirtualTexture(ubo, textureIndex, SamplerState.Handle(uint2(SamplerIndex::SAMPLER_NEAREST_REPEAT, 0)), uv, lod, float2(0.0),
+                                        float2(0.0), false);
         return sampleVirtualTexture(ubo, textureIndex, samplerState, uv, lod, float2(0.0), float2(0.0), false);
+    }
+    if (isNearestMaterialTexture(textureIndex))
+        return MaterialTexture(ubo, textureIndex).SampleLevel(SamplerState.Handle(uint2(SamplerIndex::SAMPLER_NEAREST_REPEAT, 0)), uv, lod);
     return MaterialTexture(ubo, textureIndex).SampleLevel(samplerState, uv, lod);
 }
 // Texels of the full-resolution mip and the mip count (LOD from ray cones and footprints, mip feedback).

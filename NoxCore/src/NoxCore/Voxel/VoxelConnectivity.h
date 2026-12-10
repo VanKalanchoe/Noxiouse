@@ -75,6 +75,11 @@ namespace Nox::Voxel
         glm::ivec3 Voxel{ 0 };
         MaterialId Material = 0;
     };
+    // A piece settling back into the world (2026-12-10): the world voxels it covers as it lies -- each world voxel in its turned bounds
+    // whose centre falls inside one of its solid voxels (point sampling: a turned piece fills its outline without holes; one lying on the
+    // grid maps voxel for voxel). `localToWorld` as DigPiece's. Sorted by voxel (y, z, x), each once.
+    std::vector<std::pair<glm::ivec3, MaterialId>> PieceToWorldVoxels(const VoxelWorld& piece, const glm::dmat4& localToWorld);
+
     // Multiplayer pieces (server-authoritative, 2026-12-10). PieceKey: a loose piece's identity from its voxels and materials (every
     // machine finds the same pieces, so the same keys): a client's own copy of a piece is matched to the server's by it.
     uint64_t PieceKey(const LoosePiece& piece);

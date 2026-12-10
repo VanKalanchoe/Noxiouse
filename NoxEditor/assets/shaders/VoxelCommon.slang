@@ -231,6 +231,29 @@ bool voxel_occupied(GpuVoxelWorld world, int3 voxel)
     return voxel_solid(world, entry & VOXEL_ENTRY_PAYLOAD, local & 7);
 }
 
+// A coarse level's cell (VX6 brick mips: lod 1 cells of 2^3 voxels, lod 2 of 4^3; `cell` in that level's cells, absolute) solid -- read
+// from its chunk's coarse bricks, as the coarse walk sees it; lod 0: voxel_occupied. Outside the grid or in a missing chunk: air.
+bool voxel_occupied_lod(GpuVoxelWorld world, int3 cell, uint lod)
+{
+    if (lod == 0u)
+        return voxel_occupied(world, cell);
+    const int perChunk = 64 >> int(lod);                 // cells along a chunk
+    const int3 chunk = (cell << int(lod)) >> 6;           // (arithmetic shifts: floor for negative cells too)
+    const int3 g = chunk - world.gridMin;
+    if (any(g < 0) || any(g >= world.gridSize))
+        return false;
+    const uint slot = BufferRef<uint>(world.gridReference)[uint(g.x + world.gridSize.x * (g.y + world.gridSize.y * g.z))];
+    if (slot == VOXEL_NO_CHUNK || slot >= world.chunkCount)
+        return false;
+    const int3 local = cell - chunk * perChunk;
+    const uint entry = voxel_brick_entry(world, slot, voxel_lod_brick_index(lod, local >> 3));
+    if (entry == 0u)
+        return false;
+    if ((entry & VOXEL_ENTRY_UNIFORM) != 0u)
+        return true;
+    return voxel_solid(world, entry & VOXEL_ENTRY_PAYLOAD, local & 7);
+}
+
 // A face corner's light level (0..3, as Minecraft's smooth lighting): two solid sides close it (0), else 3 less each solid side and the
 // solid diagonal.
 float voxel_corner_level(bool side1, bool side2, bool corner)
@@ -241,8 +264,10 @@ float voxel_corner_level(bool side1, bool side2, bool corner)
 // The occlusion at a point of face `face` of world voxel `voxel` (absolute): the four corner levels from the voxels in front of the face
 // (the face's plane moved one voxel out), bilinear over the face at `inFace` (0..1 along the face's u and v axes), 1 - strength x the
 // darkness. 1 when switched off.
-float voxel_corner_occlusion(GpuVoxelWorld world, int3 voxel, uint face, float2 inFace)
+float voxel_corner_occlusion(GpuVoxelWorld world, int3 voxel, uint face, float2 inFace, uint lod = 0u)
 {
+    // (lod > 0: `voxel` is a coarse level's cell, its neighbours read at that level -- far away the cells' corners darken as the voxels'
+    // do near; inFace on the cell's face)
     if (world.cornerOcclusion <= 0.0 || face >= 6u)
         return 1.0;
     const int d = int(face >> 1u), u = (d + 1) % 3, v = (d + 2) % 3;
@@ -251,12 +276,12 @@ float voxel_corner_occlusion(GpuVoxelWorld world, int3 voxel, uint face, float2 
     eu[u] = 1;
     ev[v] = 1;
     const int3 q = voxel + n;
-    const bool u0 = voxel_occupied(world, q - eu), u1 = voxel_occupied(world, q + eu);
-    const bool v0 = voxel_occupied(world, q - ev), v1 = voxel_occupied(world, q + ev);
-    const float a00 = voxel_corner_level(u0, v0, voxel_occupied(world, q - eu - ev));
-    const float a10 = voxel_corner_level(u1, v0, voxel_occupied(world, q + eu - ev));
-    const float a11 = voxel_corner_level(u1, v1, voxel_occupied(world, q + eu + ev));
-    const float a01 = voxel_corner_level(u0, v1, voxel_occupied(world, q - eu + ev));
+    const bool u0 = voxel_occupied_lod(world, q - eu, lod), u1 = voxel_occupied_lod(world, q + eu, lod);
+    const bool v0 = voxel_occupied_lod(world, q - ev, lod), v1 = voxel_occupied_lod(world, q + ev, lod);
+    const float a00 = voxel_corner_level(u0, v0, voxel_occupied_lod(world, q - eu - ev, lod));
+    const float a10 = voxel_corner_level(u1, v0, voxel_occupied_lod(world, q + eu - ev, lod));
+    const float a11 = voxel_corner_level(u1, v1, voxel_occupied_lod(world, q + eu + ev, lod));
+    const float a01 = voxel_corner_level(u0, v1, voxel_occupied_lod(world, q - eu + ev, lod));
     const float2 t = saturate(inFace);
     const float level = lerp(lerp(a00, a10, t.x), lerp(a01, a11, t.x), t.y);
     return 1.0 - world.cornerOcclusion * (3.0 - level) / 3.0;
@@ -269,6 +294,14 @@ float2 voxel_in_face(GpuVoxelWorld world, int3 voxel, uint face, float3 voxelPos
     const float3 inVoxel = voxelPos - float3(voxel - world.originVoxel);
     const int d = int(min(face, 5u) >> 1u);
     return float2(inVoxel[(d + 1) % 3], inVoxel[(d + 2) % 3]);
+}
+// The same on a coarse level's cell (`cell` in that level's cells: its edge is 2^lod voxels).
+float2 voxel_in_cell_face(GpuVoxelWorld world, int3 cell, uint lod, uint face, float3 voxelPos)
+{
+    const float size = float(1u << lod);
+    const float3 inCell = (voxelPos - float3((cell << int(lod)) - world.originVoxel)) / size;
+    const int d = int(min(face, 5u) >> 1u);
+    return float2(inCell[(d + 1) % 3], inCell[(d + 2) % 3]);
 }
 
 // How many voxels a camera pixel covers at renderPos on a face with normal n (the slant stretches it, up to 4x).

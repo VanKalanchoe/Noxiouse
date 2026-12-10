@@ -165,12 +165,19 @@
         const float3 surface = voxel_surface_color(ubo, material, face, voxelPos,
                                                    voxel_pixel_voxels(ubo, world, worldPos, normal, pushConstant.viewportSize.y),
                                                    allowVirtualTextures);
-        // Corner ambient occlusion at full detail (a coarse level's cells: none -- far away it does not show).
+        // Corner ambient occlusion -- at full detail per voxel; on a coarse level per cell, its neighbours read at that level (as the coarse
+        // chunk meshes bake it).
         float occlusion = 1.0;
-        if (lod == 0u && face < 6u)
+        if (face < 6u)
         {
             const int3 voxel = BufferRef<GpuVoxelChunk>(world.chunksReference)[slot].chunk * 64 + local;
-            occlusion = voxel_corner_occlusion(world, voxel, face, voxel_in_face(world, voxel, face, voxelPos));
+            if (lod == 0u)
+                occlusion = voxel_corner_occlusion(world, voxel, face, voxel_in_face(world, voxel, face, voxelPos));
+            else
+            {
+                const int3 cell = voxel >> int(lod); // (local: the cell's lowest corner voxel)
+                occlusion = voxel_corner_occlusion(world, cell, face, voxel_in_cell_face(world, cell, lod, face, voxelPos), lod);
+            }
         }
         output.albedo = float4(saturate(surface * lodTint), occlusion);
         output.normal = (pushConstant.debugMode == 2) ? float4(normal * 0.5 + 0.5, roughness) : float4(normal, roughness);

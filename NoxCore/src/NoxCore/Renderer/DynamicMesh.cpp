@@ -163,6 +163,84 @@ namespace Nox
         return true;
     }
 
+    bool DynamicMeshes::SetSections(AssetHandle handle, std::span<const Section> sections, bool alphaIsOcclusion)
+    {
+        DynamicMesh* entry = Find(handle, "SetSections");
+        if (!entry)
+            return false;
+        for (const Section& section : sections)
+        {
+            const size_t count = section.Positions.size();
+            bool fits = section.Indices.size() % 3 == 0 && section.Normals.size() == count && (section.UVs.empty() || section.UVs.size() == count) &&
+                        (section.Colors.empty() || section.Colors.size() == count);
+            for (uint32_t index : section.Indices)
+                fits = fits && index < count;
+            if (!fits)
+            {
+                NOX_CORE_ERROR("DynamicMeshes::SetSections: a section's arrays do not fit together ({} positions, {} normals, {} UVs, {} colours, {} indices)",
+                               count, section.Normals.size(), section.UVs.size(), section.Colors.size(), section.Indices.size());
+                return false;
+            }
+        }
+        std::vector<MeshHandle> uploaded;
+        std::vector<MaterialData> materials;
+        std::vector<std::string> names;
+        Triangles triangles;
+        for (const Section& section : sections)
+        {
+            if (section.Positions.empty() || section.Indices.empty())
+                continue;
+            MeshData data;
+            data.Name = section.Material.Name.empty() ? "Dynamic Mesh Section" : section.Material.Name;
+            data.VertexColors = !section.Colors.empty();
+            data.VertexColorOcclusion = data.VertexColors && alphaIsOcclusion;
+            data.Vertices.resize(section.Positions.size());
+            for (size_t v = 0; v < section.Positions.size(); ++v)
+            {
+                shaderio::Vertex& vertex = data.Vertices[v];
+                vertex.pos = section.Positions[v];
+                const float length = glm::length(section.Normals[v]);
+                vertex.normal = length > 1e-12f ? section.Normals[v] / length : glm::vec3(0.0f, 1.0f, 0.0f);
+                vertex.tangent = TangentFor(glm::vec3(vertex.normal));
+                if (!section.UVs.empty())
+                    vertex.uv0 = section.UVs[v];
+                if (!section.Colors.empty())
+                    vertex.color = section.Colors[v];
+            }
+            MeshImporter::BuildRuntimeGeometry(data, section.Indices, false);
+            if (data.Draws.empty())
+                continue;
+            uploaded.push_back(Renderer::UploadMesh(data, section.Material.Mode == AlphaMode::Opaque));
+            materials.push_back(section.Material);
+            names.push_back(data.Name);
+            const uint32_t first = static_cast<uint32_t>(triangles.Positions.size());
+            triangles.Positions.insert(triangles.Positions.end(), section.Positions.begin(), section.Positions.end());
+            for (uint32_t index : section.Indices)
+                triangles.Indices.push_back(first + index);
+        }
+        if (uploaded.empty())
+        {
+            Clear(handle);
+            return true;
+        }
+        // The new submeshes and their materials in, the old freed: the entities drawing it register again this frame.
+        StaticMesh& mesh = *entry->Mesh;
+        std::vector<MeshHandle> previous = std::move(mesh.m_SubMeshes);
+        mesh.m_SubMeshes = std::move(uploaded);
+        mesh.m_SubmeshNames = std::move(names);
+        mesh.m_Materials = std::move(materials);
+        mesh.m_MaterialAssets.assign(mesh.m_SubMeshes.size(), AssetHandle(0));
+        for (const MeshHandle& old : previous)
+        {
+            if (old.IsValid())
+                Renderer::UnloadMesh(old);
+        }
+        entry->Triangles = std::move(triangles);
+        Renderer::MarkMeshMaterialsChanged();
+        s_Changed.push_back(handle);
+        return true;
+    }
+
     void DynamicMeshes::Clear(AssetHandle handle)
     {
         DynamicMesh* entry = Find(handle, "Clear");

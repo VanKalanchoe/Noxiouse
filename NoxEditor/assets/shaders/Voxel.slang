@@ -405,7 +405,10 @@ bool voxel_brick_capture(VoxelBrickVertex input, PushConstantVoxelBricks pushCon
         return false;
     const GpuVoxelMaterial material = voxel_material(world, voxel_material_id_lod(world, hit.slot, hit.local, hit.lod));
     const float2 octahedral = oct_encode(hit.normal);
-    result.albedo = float4(saturate(material.baseColor.rgb) * (1.0 - saturate(material.metallic)), octahedral.x);
+    // The block texture's colour where it has one (2026-12-10) -- its smallest mips: the face's average colour is what the bounce light
+    // needs (one texel per voxel and coarser), as the meshes' captures sample theirs.
+    const float3 surface = voxel_surface_color(ubo, material, hit.face >= 0 ? uint(hit.face) : 6u, voxel_from_render(world, hit.renderPos), 1.0, false);
+    result.albedo = float4(saturate(surface) * (1.0 - saturate(material.metallic)), octahedral.x);
     result.emission = float4(max(material.emission.rgb, float3(0.0)), octahedral.y);
     result.depth = voxel_view_depth(ubo, hit.renderPos, false);
     return true;
@@ -530,7 +533,11 @@ bool voxel_brick_unlit(VoxelBrickVertex input, PushConstantVoxelBricks pushConst
     if (!voxel_hit_from_eye(world, input.entry, ubo.cameraWorldPos.xyz, input.renderPos, hit))
         return false;
     const GpuVoxelMaterial material = voxel_material(world, voxel_material_id_lod(world, hit.slot, hit.local, hit.lod));
-    color = float4(saturate(material.baseColor.rgb) + max(material.emission.rgb, float3(0.0)), 1.0);
+    // The block texture as the lit views show it (2026-12-10): its mip from the hit's footprint between neighbouring pixels.
+    const float3 voxelPos = voxel_from_render(world, hit.renderPos);
+    const float pixelVoxels = clamp(max(length(ddx(voxelPos)), length(ddy(voxelPos))), 1e-3, 4.0);
+    const float3 surface = voxel_surface_color(ubo, material, hit.face >= 0 ? uint(hit.face) : 6u, voxelPos, pixelVoxels, false);
+    color = float4(saturate(surface) + max(material.emission.rgb, float3(0.0)), 1.0);
     entityID = world.entityID;
     depth = voxel_view_depth(ubo, hit.renderPos, false);
     return true;
