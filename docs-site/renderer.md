@@ -137,7 +137,7 @@ Two families, as games offer them: the **Raster** rungs trace no rays at all, th
 | Feature | Setting | How it works | Equivalent |
 | :--- | :--- | :--- | :--- |
 | **Sun cascaded shadow maps** | Sun Shadows | 4 stable cascades of 2048, PCSS soft edges (filter 1.5-24 texels), resolved into the same shadow mask the RT shadows write | Unreal / Godot CSM |
-| **Cascade caching** | Cache Cascades | A cascade is drawn again only where the scene changed inside it (the GPU scene reports changed bounds); the far cascades take turns | Unreal's cached shadow maps |
+| **Cascade caching** | Cache Cascades | A cascade is drawn again only where the scene changed inside it (the GPU scene reports changed bounds); the far cascades take turns -- except one where something moved (or deforms) within the view depth it shades: drawn that frame, else the moving thing would shadow itself from where it was (2026-12-10) | Unreal's cached shadow maps |
 | **Local-light shadow atlas** | Local Light Shadows | Spot / point / rect light shadows in one 4096 atlas, tile size by screen size, up to 8 views a frame | Godot's shadow atlas |
 | **Contact shadows** | Contact Shadows | A short screen-space ray towards the light per pixel, for the detail shadow maps miss | Unreal contact shadows |
 | **GTAO** | Ambient Occlusion | Ground-truth AO (horizon slices), classic SSAO still selectable | Unreal / Godot GTAO |
