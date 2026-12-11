@@ -328,7 +328,8 @@ namespace Nox
                        "2. An Input Mapping Context binds keys, mouse buttons and gamepad sticks to actions: Space to IA_Jump, W A S D to IA_Move.\n"
                        "3. The contexts listed below are on from the first frame. A script reads an action -- "
                        "Input.Action(\"IA_Jump\").Triggered, Input.Action(\"IA_Move\").Vector2 -- so players can rebind its keys.\n"
-                       "Make both in the Content Browser: + Add > Input Action / Input Mapping Context; double-click one to edit it. A "
+                       "Make both in the Content Browser: + Add > Input Action / Input Mapping Context; double-click one to edit it (or Edit Keys... "
+                       "below for a default context: keys are added in its Mappings card with Add Mapping, not here). A "
                        "script can also read a key directly (Input.IsKeyDown(KeyCode.Space)) without any of this.");
             input.Note("Priority: when two contexts bind the same key, the one with the higher Priority gets it first; if its action has "
                        "Consume Input ticked, the lower contexts do not see that key.");
@@ -356,6 +357,14 @@ namespace Nox
                         c->InputContexts[i].Priority = value;
                         Project::SaveActive();
                     }, -1000, 1000, "Higher first. Ties: the one later in this list wins.", true);
+                // The keys are not set here: they are the context asset's own mappings (its editor window, as in Unreal).
+                if (config->InputContexts[i].Context != 0 && m_Hooks.OpenAsset)
+                    details.Button("Edit Keys...", [this, i]()
+                    {
+                        const ProjectConfig* c = Config();
+                        if (c && i < c->InputContexts.size() && c->InputContexts[i].Context != 0 && m_Hooks.OpenAsset)
+                            m_Hooks.OpenAsset(static_cast<uint64_t>(c->InputContexts[i].Context));
+                    }, "Opens this Input Mapping Context's window: its Mappings card binds keys, mouse and gamepad to actions (Add Mapping)");
                 details.Button("Remove", [this, i]()
                 {
                     ProjectConfig* c = Config();

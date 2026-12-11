@@ -7804,6 +7804,13 @@ namespace Nox
         }
     }
 
+    void Renderer::WaitDeviceIdle()
+    {
+        // Every queue's work done (the editor going back to the Project Manager: the frames in flight drew the project's assets).
+        if (m_device)
+            m_device.waitIdle();
+    }
+
     void Renderer::ShutdownNoxUI()
     {
         if (!m_noxUIInitialized)
