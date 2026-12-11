@@ -232,11 +232,8 @@ namespace Nox
                 return "the graph editor could not be opened";
             return editor->ApplyExternalEdit(std::move(replacement)) ? std::string() : std::string("the graph could not be saved (read_log)");
         };
-        context.Package = [this](const PackageSettings& settings)
-        {
-            SaveScene(); // the scene as edited is what ships (the Package dialog does the same)
-            return PackageGame(settings);
-        };
+        context.Package = [this](const PackageSettings& settings, std::string& error) { return StartPackageJob(settings, error); };
+        context.CurrentPackage = [this]() { return m_PackageJob; };
         // (NoxEditor's multiplayer Play does not start the players' MCP servers yet: runtime_call finds none.)
         context.Runtimes = []() { return std::vector<Mcp::RuntimeEndpoint>{}; };
         m_Mcp = std::make_unique<Mcp::McpEditor>(std::move(context));

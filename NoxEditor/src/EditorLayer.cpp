@@ -412,6 +412,7 @@ namespace Nox
 #if NOX_WITH_MCP
         DestroyMcpServer(); // (first: its calls reach into the editor)
 #endif
+        m_PackageJob.reset(); // (a package still being written is cancelled and its thread joined, before the project goes)
         EndMultiplayerPlay();
         SaveEditorCameras();
         ScriptEngine::Shutdown();
@@ -3853,6 +3854,7 @@ namespace Nox
 #if NOX_WITH_MCP
         UpdateMcpServer(); // (the tool calls that came in run here, at the start of the frame)
 #endif
+        PollPackageJob(); // (File > Package Game runs on a worker thread: its notification when it ends)
         if (m_ResetLayoutRequested)
         {
             // Here, between frames: the menu that asked for it is gone and no UI event is being dispatched.

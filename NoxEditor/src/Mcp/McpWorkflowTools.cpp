@@ -121,24 +121,22 @@ namespace Nox::Mcp
             return result;
         }
 
-        PackageReport& LastPackage()
+        // A package job as the tools answer it: while it runs its step and progress, then how it ended.
+        Json PackageJson(const PackageJob& job)
         {
-            static PackageReport report;
-            return report;
-        }
-        bool& HasLastPackage()
-        {
-            static bool has = false;
-            return has;
-        }
-        bool& LastPackageWasServer()
-        {
-            static bool server = false;
-            return server;
-        }
-        Json PackageJson(const PackageReport& report, bool server)
-        {
-            Json json{ { "success", report.Success }, { "server", server } };
+            const bool server = job.GetSettings().Server;
+            if (!job.IsDone())
+            {
+                const PackageProgress progress = job.GetProgress();
+                return Json{ { "running", true }, { "server", server }, { "step", job.IsCancelling() ? std::string("Cancelling") : progress.Step },
+                             { "files", progress.FilesDone }, { "filesTotal", progress.FilesTotal },
+                             { "megabytes", static_cast<double>(progress.BytesDone) / (1024.0 * 1024.0) },
+                             { "megabytesTotal", static_cast<double>(progress.BytesTotal) / (1024.0 * 1024.0) }, { "seconds", progress.Seconds } };
+            }
+            const PackageReport& report = job.GetReport();
+            Json json{ { "success", report.Success }, { "server", server }, { "seconds", report.Seconds } };
+            if (report.Cancelled)
+                json["cancelled"] = true;
             if (!report.Success)
                 json["error"] = report.Error;
             else
@@ -430,15 +428,17 @@ namespace Nox::Mcp
             tool.Title = "Package the game";
             tool.Description = "File > Package Game (or Package Server with 'server'): saves the scene, then writes a folder that runs the game "
                                "on its own -- the runtime named after the project, the engine's files, and only the assets the scenes need, "
-                               "cooked. The editor waits while it works (as with the dialog); answers the executable, size and warnings. A big "
-                               "project can outlast the call's minute: then get_package_result reads the result.";
+                               "cooked. It runs on a worker thread (the editor keeps running, File > Package Game shows its progress) and "
+                               "answers when it is done: the executable, size and warnings. After 'timeout' seconds it answers {running, step, "
+                               "progress} instead: get_package_result then reads the progress and, later, the result.";
             tool.InputSchema = Schema()
                                    .String("output", "The output folder: an absolute path outside the project", true)
                                    .Boolean("server", "A dedicated server instead of the game (no window, GPU or sound; default false)")
                                    .Boolean("all_scenes", "Every scene, not only the start scene (default false)")
                                    .Boolean("pack_files", "The assets in one Content.npak (default true)")
                                    .Boolean("precompiled_shaders_only", "Without the shader compiler (default true)")
-                                   .Boolean("self_contained_dotnet", "Copy the .NET runtime in (about 70 MB; default false)");
+                                   .Boolean("self_contained_dotnet", "Copy the .NET runtime in (about 70 MB; default false)")
+                                   .Number("timeout", "Seconds to wait for the result before answering with the progress (default 45)", false, 1.0, MaxWaitSeconds);
             tool.Access = NoxMcp::ToolAccess::Execute;
             tool.Handler = [context](const Json& arguments, ToolDone done)
             {
@@ -475,13 +475,33 @@ namespace Nox::Mcp
                 settings.PrecompiledShadersOnly = arguments.value("precompiled_shaders_only", true);
                 settings.SelfContainedDotNet = arguments.value("self_contained_dotnet", false);
                 NOX_CORE_INFO("MCP: packaging the {} into {}", settings.Server ? "dedicated server" : "game", output.generic_string());
-                LastPackage() = context.Package(settings);
-                HasLastPackage() = true;
-                LastPackageWasServer() = settings.Server;
-                Json result = PackageJson(LastPackage(), settings.Server);
-                ToolResult answer = ToolResult::Data(result);
-                answer.IsError = !LastPackage().Success;
-                done(std::move(answer));
+                std::string refused;
+                std::shared_ptr<PackageJob> job = context.Package(settings, refused);
+                if (!job)
+                {
+                    done(ToolResult::Error(refused));
+                    return;
+                }
+                const double start = Now();
+                const double timeout = arguments.value("timeout", 45.0);
+                context.EveryFrame([done, job, start, timeout]()
+                {
+                    if (job->IsDone())
+                    {
+                        ToolResult answer = ToolResult::Data(PackageJson(*job));
+                        answer.IsError = !job->GetReport().Success;
+                        done(std::move(answer));
+                        return true;
+                    }
+                    if (Now() - start > timeout)
+                    {
+                        Json progress = PackageJson(*job);
+                        progress["note"] = "still packaging: get_package_result in a while";
+                        done(ToolResult::Data(progress));
+                        return true;
+                    }
+                    return false;
+                });
             };
             tools.push_back(std::move(tool));
         }
@@ -491,16 +511,13 @@ namespace Nox::Mcp
             Tool tool;
             tool.Name = "get_package_result";
             tool.Title = "Last package result";
-            tool.Description = "The result of the last package_game: success, the executable, size, warnings or the error.";
+            tool.Description = "The last package (package_game's or the File > Package Game dialog's): while it runs its step and progress, then "
+                               "success, the executable, size, warnings or the error.";
             tool.InputSchema = Schema();
-            tool.Handler = [](const Json&, ToolDone done)
+            tool.Handler = [context](const Json&, ToolDone done)
             {
-                if (!HasLastPackage())
-                {
-                    done(ToolResult::Data(Json{ { "last", nullptr } }));
-                    return;
-                }
-                done(ToolResult::Data(Json{ { "last", PackageJson(LastPackage(), LastPackageWasServer()) } }));
+                std::shared_ptr<PackageJob> job = context.CurrentPackage ? context.CurrentPackage() : nullptr;
+                done(ToolResult::Data(Json{ { "last", job ? PackageJson(*job) : Json() } }));
             };
             tools.push_back(std::move(tool));
         }

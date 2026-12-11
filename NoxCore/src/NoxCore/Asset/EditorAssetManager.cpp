@@ -2427,6 +2427,11 @@ namespace Nox
 
     void EditorAssetManager::SerializeAssetRegistry(const std::filesystem::path& path, const std::unordered_set<AssetHandle>& handles) const
     {
+        WriteRegistryFile(path, AssetRegistryText(handles).c_str());
+    }
+
+    std::string EditorAssetManager::AssetRegistryText(const std::unordered_set<AssetHandle>& handles) const
+    {
         YAML::Emitter out;
         out << YAML::BeginMap; // Root
         out << YAML::Key << "AssetRegistry" << YAML::Value << YAML::BeginSeq;
@@ -2437,7 +2442,7 @@ namespace Nox
         }
         out << YAML::EndSeq;
         out << YAML::EndMap; // Root
-        WriteRegistryFile(path, out.c_str());
+        return out.c_str();
     }
 
     void EditorAssetManager::SerializeAssetRegistryAsync()
