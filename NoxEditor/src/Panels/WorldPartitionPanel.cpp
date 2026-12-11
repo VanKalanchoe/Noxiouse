@@ -420,7 +420,7 @@ namespace Nox
 
         // ---- Settings ----
         {
-            NoxUI::UIPropertyRows settings = rows.Section("Settings", false, &m_Expanded);
+            NoxUI::UIPropertyRows settings = rows.Section("Settings", false, m_Expanded.Get());
             settings.Drag("Loading Range (m)", [getScene]() { Ref<Scene> s = getScene(); return s ? s->GetWorldPartition().Settings.LoadingRange : 0.0f; },
                 [this, getScene, fields](float v)
                 {
@@ -485,7 +485,7 @@ namespace Nox
         }
         else
         {
-            NoxUI::UIPropertyRows hlod = rows.Section("HLOD", false, &m_Expanded,
+            NoxUI::UIPropertyRows hlod = rows.Section("HLOD", false, m_Expanded.Get(),
                 "Unreal's World Partition HLODs: every cell's static meshes merged, simplified and baked into one mesh, shown while the cell is out.");
             hlod.Check("Show HLODs", [getScene]() { Ref<Scene> s = getScene(); return s && s->GetShowHLODs(); },
                        [getScene](bool v) { if (Ref<Scene> s = getScene()) s->SetShowHLODs(v); },

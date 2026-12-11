@@ -169,7 +169,7 @@ namespace Nox
 
         // ---- View ----
         {
-            NoxUI::UIPropertyRows view = rows.Section("View", true, &m_Expanded);
+            NoxUI::UIPropertyRows view = rows.Section("View", true, m_Expanded.Get());
             view.Text([hooks]()
             {
                 Entity hovered = hooks.Hovered ? hooks.Hovered() : Entity{};
@@ -216,7 +216,7 @@ namespace Nox
 
         // ---- Anti-Aliasing and Transparency ----
         {
-            NoxUI::UIPropertyRows aa = rows.Section("Anti-Aliasing and Transparency", false, &m_Expanded);
+            NoxUI::UIPropertyRows aa = rows.Section("Anti-Aliasing and Transparency", false, m_Expanded.Get());
             const auto pathTracing = [r]() { return r->isPathTracingEnabled(); };
             const auto upscalerActive = [r]() { return r->isUpscalerActive(); };
             const auto upscalerNeedsJitter = [r]() { return r->doesUpscalerNeedJitter(); };
@@ -268,7 +268,7 @@ namespace Nox
         // ---- Upscaling (DLSS / MetalFX) ----
         {
             const std::string sectionTitle = r->isDLSSSupported() ? ("Upscaling (" + upscalerName + ")") : std::string("Upscaling");
-            NoxUI::UIPropertyRows upscale = rows.Section(sectionTitle, false, &m_Expanded);
+            NoxUI::UIPropertyRows upscale = rows.Section(sectionTitle, false, m_Expanded.Get());
             if (!r->isDLSSSupported())
             {
                 upscale.Note(r->isMetalBackend()
@@ -305,7 +305,7 @@ namespace Nox
 
         // ---- Shadows ----
         {
-            NoxUI::UIPropertyRows sh = rows.Section("Shadows", false, &m_Expanded);
+            NoxUI::UIPropertyRows sh = rows.Section("Shadows", false, m_Expanded.Get());
             sh.Check("Shadows", [r]() { return r->getShadowsEnabled(); }, [r](bool v) { r->setShadowsEnabled(v); },
                      "Every shadow, whatever renders it (Unreal's Show > Shadows). Off: lights shine everywhere they reach. The path tracer "
                      "always traces its shadows.");
@@ -376,7 +376,7 @@ namespace Nox
 
         // ---- Path Tracing ----
         {
-            NoxUI::UIPropertyRows pt = rows.Section("Path Tracing", false, &m_Expanded);
+            NoxUI::UIPropertyRows pt = rows.Section("Path Tracing", false, m_Expanded.Get());
             pt.Check("Path Tracing", [r]() { return r->isPathTracingEnabled(); }, [r](bool v) { r->setPathTracingEnabled(v); },
                      "Unified light transport: the whole image path traced (the ground truth to compare against).");
             RefInt(pt, "Max Bounces", &r->getPathTracerMaxBounces(), 1, 32,
@@ -437,7 +437,7 @@ namespace Nox
         // ---- Raster effects (not with the path tracer) ----
         const auto notPathTracing = [r]() { return !r->isPathTracingEnabled(); };
         {
-            NoxUI::UIPropertyRows ao = rows.Section("Ambient Occlusion", false, &m_Expanded);
+            NoxUI::UIPropertyRows ao = rows.Section("Ambient Occlusion", false, m_Expanded.Get());
             rows.ShowWhen(ao.GetCard(), notPathTracing);
             ao.Note("RTAO is under Hybrid Ray Tracing; both feed the same occlusion (one at a time).");
             ao.Check("SSAO", [r]() { return r->getSSAOEnabled(); }, [r](bool v) { r->setSSAOEnabled(v); }, "Screen-space ambient occlusion. Turning RTAO on turns it off.");
@@ -457,7 +457,7 @@ namespace Nox
             shared.Slider("Power", [r]() { return r->getSSAOPower(); }, [r](float v) { r->setSSAOPower(v); }, 0.5f, 4.0f, "{:.2f}");
         }
         {
-            NoxUI::UIPropertyRows ssr = rows.Section("Screen-Space Reflections", false, &m_Expanded);
+            NoxUI::UIPropertyRows ssr = rows.Section("Screen-Space Reflections", false, m_Expanded.Get());
             rows.ShowWhen(ssr.GetCard(), notPathTracing);
             ssr.Check("Screen-Space Reflections", [r]() { return r->getSSREnabled(); }, [r](bool v) { r->setSSREnabled(v); },
                       "The mirror reflection marched through the depth buffer; where it finds nothing the probes / environment show. Runs "
@@ -475,7 +475,7 @@ namespace Nox
                       "Surfaces up to this roughness get SSR (fading over the last 0.15); rougher ones keep the reflection probes.");
         }
         {
-            NoxUI::UIPropertyRows gi = rows.Section("Raster GI, Fog and Probes", false, &m_Expanded);
+            NoxUI::UIPropertyRows gi = rows.Section("Raster GI, Fog and Probes", false, m_Expanded.Get());
             rows.ShowWhen(gi.GetCard(), notPathTracing);
             gi.Check("Raster Probe Volume (Diffuse GI)", [r]() { return r->getDiffuseGIMode() == 4; },
                      [r](bool v) { r->setDiffuseGIMode(v ? 4u : 0u); r->setDDGIEnabled(false); },
@@ -530,7 +530,7 @@ namespace Nox
 
         // ---- Hybrid Ray Tracing ----
         {
-            NoxUI::UIPropertyRows rt = rows.Section("Hybrid Ray Tracing", false, &m_Expanded);
+            NoxUI::UIPropertyRows rt = rows.Section("Hybrid Ray Tracing", false, m_Expanded.Get());
             rows.ShowWhen(rt.GetCard(), notPathTracing);
             rt.Check("Hybrid Ray Tracing", [r]() { return r->getRayTracingEnabled(); }, [r](bool v) { r->setRayTracingEnabled(v); });
             NoxUI::UIPropertyRows on = rt.Group();
@@ -678,7 +678,7 @@ namespace Nox
 
         // ---- Denoising ----
         {
-            NoxUI::UIPropertyRows dn = rows.Section("Denoising", false, &m_Expanded);
+            NoxUI::UIPropertyRows dn = rows.Section("Denoising", false, m_Expanded.Get());
             const auto hybrid = [r]() { return !r->isPathTracingEnabled() && r->getRayTracingEnabled(); };
             const auto anyHybridRT = [=]()
             {
@@ -740,7 +740,7 @@ namespace Nox
 
         // ---- Streaming ----
         {
-            NoxUI::UIPropertyRows st = rows.Section("Streaming", false, &m_Expanded);
+            NoxUI::UIPropertyRows st = rows.Section("Streaming", false, m_Expanded.Get());
             st.Header("Textures");
             st.Text([]()
             {
@@ -798,7 +798,7 @@ namespace Nox
 
         // ---- Voxel World (VX2: a scene with a Voxel World component) ----
         {
-            NoxUI::UIPropertyRows vx = rows.Section("Voxel World", false, &m_Expanded);
+            NoxUI::UIPropertyRows vx = rows.Section("Voxel World", false, m_Expanded.Get());
             vx.Choice("Voxel Primary Visibility", { "Brick Boxes", "Compute Rays", "Chunk Meshes" }, [r]() { return static_cast<int>(r->GetVoxelVisibility()); },
                 [r](int v) { r->SetVoxelVisibility(static_cast<Renderer::VoxelVisibility>(v)); },
                 "How the voxel world is drawn (the picture is the same; Measure All compares their cost). Brick Boxes: the visible 8x8x8 "
@@ -866,7 +866,7 @@ namespace Nox
 
         // ---- Post effects (the editor's) ----
         {
-            NoxUI::UIPropertyRows post = rows.Section("Post Effects", false, &m_Expanded,
+            NoxUI::UIPropertyRows post = rows.Section("Post Effects", false, m_Expanded.Get(),
                 "The editor's own, used while no Post Process Volume in the scene applies. Not saved: a volume's settings are what is saved "
                 "with the scene and ships (Unreal's Post Process Volume).");
             post.Text([r]() { return r->HasScenePostProcess() ? std::string("A Post Process Volume in the scene applies now: edit its settings in the Inspector.") : std::string(); }, kWarn);
@@ -878,7 +878,7 @@ namespace Nox
 
         // ---- Diagnostics ----
         {
-            NoxUI::UIPropertyRows diag = rows.Section("Diagnostics", false, &m_Expanded);
+            NoxUI::UIPropertyRows diag = rows.Section("Diagnostics", false, m_Expanded.Get());
 #if NOX_PROFILE_STATS
             diag.Check("Nox Stats Window (F3)",
                 []() { StatsOverlayLayer* stats = Application::Get().GetLayer<StatsOverlayLayer>(); return stats && stats->IsVisible(); },

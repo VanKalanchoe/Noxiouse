@@ -328,7 +328,7 @@ namespace Nox
         rows.Note("Scripts read this action by its file name: Input.Action(\"" + m_Name + "\"). Keys are bound to it in an Input Mapping Context.");
         auto changed = [this](bool rebuild) { Changed(rebuild); };
 
-        NoxUI::UIPropertyRows action = rows.Section("Action", true, &m_Expanded);
+        NoxUI::UIPropertyRows action = rows.Section("Action", true, m_Expanded.Get());
         action.String("Description", &m_Data.Description, "What it does (for you)", [this]() { Changed(); });
         action.Choice("Value Type", { "Digital (bool)", "Axis1D (float)", "Axis2D (Vector2)", "Axis3D (Vector3)" },
             [this]() { return static_cast<int>(m_Data.ValueType); },
@@ -341,14 +341,14 @@ namespace Nox
         action.Check("Consume Input", [this]() { return m_Data.ConsumeInput; }, [this](bool v) { m_Data.ConsumeInput = v; Changed(); },
             "On: a key this action uses (while actuated) is not seen by lower-priority mapping contexts.");
 
-        NoxUI::UIPropertyRows triggers = rows.Section("Triggers", true, &m_Expanded,
+        NoxUI::UIPropertyRows triggers = rows.Section("Triggers", true, m_Expanded.Get(),
             "When the action fires. Used by every mapping of this action that has no triggers of its own.");
-        BuildTriggers(triggers, "Action", [this]() { return &m_Data.Triggers; }, changed, m_Expanded,
+        BuildTriggers(triggers, "Action", [this]() { return &m_Data.Triggers; }, changed, m_Expanded.Map,
                       "None: an implicit Down (fires every frame a key is held) unless a mapping has its own.");
 
-        NoxUI::UIPropertyRows modifiers = rows.Section("Modifiers", true, &m_Expanded,
+        NoxUI::UIPropertyRows modifiers = rows.Section("Modifiers", true, m_Expanded.Get(),
             "Change the value after each mapping's own modifiers (a dead zone or a sensitivity for every key).");
-        BuildModifiers(modifiers, "Action", [this]() { return &m_Data.Modifiers; }, changed, m_Expanded);
+        BuildModifiers(modifiers, "Action", [this]() { return &m_Data.Modifiers; }, changed, m_Expanded.Map);
     }
 
     // ---- Input Mapping Context ----
@@ -436,7 +436,7 @@ namespace Nox
                   "Input.AddMappingContext(\"" + m_Name + "\", priority).");
         auto changed = [this](bool rebuild) { Changed(rebuild); };
 
-        NoxUI::UIPropertyRows top = rows.Section("Context", true, &m_Expanded);
+        NoxUI::UIPropertyRows top = rows.Section("Context", true, m_Expanded.Get());
         top.String("Description", &m_Data.Description, "When it is on (for you)", [this]() { Changed(); });
 
         // Presets: W A S D + left stick (a move) / mouse + right stick (a look), for an action picked from the project's.
@@ -458,7 +458,7 @@ namespace Nox
             *anchor = button.get();
         }
 
-        NoxUI::UIPropertyRows mappings = rows.Section("Mappings", true, &m_Expanded);
+        NoxUI::UIPropertyRows mappings = rows.Section("Mappings", true, m_Expanded.Get());
         if (m_Data.Mappings.empty())
             mappings.Note("No mappings yet: Add Mapping, or a preset above.");
         for (size_t i = 0; i < m_Data.Mappings.size(); ++i)
@@ -466,7 +466,7 @@ namespace Nox
             const InputKeyMapping& mapping = m_Data.Mappings[i];
             const std::string title = std::to_string(i + 1) + ". " + std::string(KeyName(mapping.BoundKey)) + "  ->  " +
                                       AssetDisplayName(mapping.Action, "(no action)");
-            NoxUI::UIPropertyRows card = mappings.Section(title, true, &m_Expanded);
+            NoxUI::UIPropertyRows card = mappings.Section(title, true, m_Expanded.Get());
 
             InspectorCardBuilder slot{ card.GetBody(), {}, context };
             slot.AddAssetSlot("Action", mapping.Action, { AssetType::InputAction },
@@ -515,8 +515,8 @@ namespace Nox
                                          "the choice is saved per player. Two mappings with one name are rebound together.");
             card.String("Display Name", &m_Data.Mappings[i].DisplayName, "What a controls menu shows (\"Move Forward\")", [this]() { Changed(); });
 
-            BuildModifiers(card, "Mapping", [this, i]() { InputKeyMapping* m = Mapping(i); return m ? &m->Modifiers : nullptr; }, changed, m_Expanded);
-            BuildTriggers(card, "Mapping", [this, i]() { InputKeyMapping* m = Mapping(i); return m ? &m->Triggers : nullptr; }, changed, m_Expanded,
+            BuildModifiers(card, "Mapping", [this, i]() { InputKeyMapping* m = Mapping(i); return m ? &m->Modifiers : nullptr; }, changed, m_Expanded.Map);
+            BuildTriggers(card, "Mapping", [this, i]() { InputKeyMapping* m = Mapping(i); return m ? &m->Triggers : nullptr; }, changed, m_Expanded.Map,
                           "No triggers: the action's are used (or an implicit Down).");
 
             card.Button("Duplicate Mapping", [this, i]()

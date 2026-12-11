@@ -1,5 +1,6 @@
 #pragma once
 
+#include "EditorUIState.h"
 #include <functional>
 #include <set>
 #include <string>
@@ -62,7 +63,7 @@ namespace Nox
         Ref<NoxUI::UIElement> m_Root;
         Ref<NoxUI::UIStackBox> m_Body;
         Ref<NoxUI::UIElement> m_Map; // (a WorldPartitionMap, defined in the .cpp)
-        std::unordered_map<std::string, bool> m_Expanded;
+        EditorSectionState m_Expanded{ "WorldPartition" }; // (which sections are open, saved per project)
         uint64_t m_Signature = 0;
         bool m_Rebuild = true;
         bool m_ShowInViewport = true;

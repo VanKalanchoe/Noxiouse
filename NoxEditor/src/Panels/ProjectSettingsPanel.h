@@ -1,5 +1,6 @@
 #pragma once
 
+#include "EditorUIState.h"
 #include <functional>
 #include <future>
 #include <string>
@@ -60,7 +61,7 @@ namespace Nox
         Ref<NoxUI::UIStackBox> m_Body;
         Ref<NoxUI::UIStackBox> m_Surfaces;
         std::vector<Ref<NoxUI::UITextInput>> m_SurfaceFields; // index i: surface i (none for "Default")
-        std::unordered_map<std::string, bool> m_Expanded;
+        EditorSectionState m_Expanded{ "ProjectSettings" }; // (which sections are open, saved per project)
         std::future<MaterialAuditResult> m_AuditFuture;
         MaterialAuditResult m_AuditResult;
         bool m_AuditCompleted = false;
