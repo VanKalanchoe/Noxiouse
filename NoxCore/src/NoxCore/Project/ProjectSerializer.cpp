@@ -35,6 +35,16 @@ namespace Nox
                 out << YAML::Key << "WindowMode" << YAML::Value << config.WindowMode;
                 out << YAML::Key << "AudioMixer" << YAML::Value << config.AudioMixer.generic_string();
                 out << YAML::Key << "PhysicalSurfaces" << YAML::Value << YAML::Flow << config.PhysicalSurfaces;
+                if (!config.Company.empty())
+                    out << YAML::Key << "Company" << YAML::Value << config.Company;
+                if (!config.InputContexts.empty())
+                {
+                    out << YAML::Key << "InputContexts" << YAML::Value << YAML::BeginSeq;
+                    for (const ProjectInputContext& context : config.InputContexts)
+                        out << YAML::Flow << YAML::BeginMap << YAML::Key << "Context" << YAML::Value << static_cast<uint64_t>(context.Context)
+                            << YAML::Key << "Priority" << YAML::Value << context.Priority << YAML::EndMap;
+                    out << YAML::EndSeq;
+                }
                 const ProjectRendererSettings& renderer = config.Renderer;
                 if (renderer.RayTracingResolution >= 0 || renderer.DiffuseGI >= 0 || renderer.ShadowedLights >= 0 || renderer.OIT >= 0 || renderer.TAA >= 0 ||
                     renderer.Shadows >= 0 || renderer.SunShadows >= 0 || renderer.LocalShadows >= 0 || renderer.ContactShadows >= 0 ||
@@ -121,6 +131,20 @@ namespace Nox
             config.PhysicalSurfaces.clear();
             for (const YAML::Node& surface : surfaces)
                 config.PhysicalSurfaces.push_back(surface.as<std::string>());
+        }
+        if (projectNode["Company"])
+            config.Company = projectNode["Company"].as<std::string>();
+        config.InputContexts.clear();
+        if (const YAML::Node contexts = projectNode["InputContexts"]; contexts && contexts.IsSequence())
+        {
+            for (const YAML::Node& context : contexts)
+            {
+                ProjectInputContext entry;
+                entry.Context = context["Context"].as<uint64_t>(0);
+                entry.Priority = context["Priority"].as<int>(0);
+                if (entry.Context)
+                    config.InputContexts.push_back(entry);
+            }
         }
         if (config.PhysicalSurfaces.empty() || config.PhysicalSurfaces.front() != "Default")
         {

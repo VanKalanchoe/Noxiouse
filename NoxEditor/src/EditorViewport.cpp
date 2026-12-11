@@ -604,7 +604,7 @@ namespace Nox
         glm::dvec3 point{ 0.0 };
         if (!PickWorldPoint(point))
             return;
-        if (m_Ctx.Tools->SnapEnabled != Input::IsKeyPressed(SDL_SCANCODE_LCTRL))
+        if (m_Ctx.Tools->SnapEnabled != Input::IsKeyDown(Key::LeftControl))
         {
             const double step = m_Ctx.Tools->LocationSnapWorldUnits();
             point = glm::round(point / step) * step;
@@ -758,7 +758,7 @@ namespace Nox
         if (!RayFromScreen(mousePos, rayOrig, rayDir))
             return;
 
-        const bool snap = m_Ctx.Tools->SnapEnabled != Input::IsKeyPressed(SDL_SCANCODE_LCTRL);
+        const bool snap = m_Ctx.Tools->SnapEnabled != Input::IsKeyDown(Key::LeftControl);
         glm::mat4 newWorld = m_DragInitialEntityWorldRender;
 
         auto axisIndex = [](GizmoPart part) -> int
@@ -1004,7 +1004,7 @@ namespace Nox
             return true;
         }
 
-        const bool alt = Input::IsKeyPressed(SDL_SCANCODE_LALT) || Input::IsKeyPressed(SDL_SCANCODE_RALT);
+        const bool alt = Input::IsKeyDown(Key::LeftAlt) || Input::IsKeyDown(Key::RightAlt);
         if (alt)
         {
             if (m_Ctx.OnCaptureChanged)
@@ -1143,8 +1143,8 @@ namespace Nox
             }
         }
 
-        const bool shift = Input::IsKeyPressed(SDL_SCANCODE_LSHIFT) || Input::IsKeyPressed(SDL_SCANCODE_RSHIFT);
-        const bool ctrl = Input::IsKeyPressed(SDL_SCANCODE_LCTRL) || Input::IsKeyPressed(SDL_SCANCODE_RCTRL);
+        const bool shift = Input::IsKeyDown(Key::LeftShift) || Input::IsKeyDown(Key::RightShift);
+        const bool ctrl = Input::IsKeyDown(Key::LeftControl) || Input::IsKeyDown(Key::RightControl);
         CommitClickSelection(shift, ctrl);
 
         m_LeftTracking = true;
@@ -1177,8 +1177,8 @@ namespace Nox
             if (m_Ctx.Tools->IsBoxSelecting)
             {
                 m_Ctx.Tools->IsBoxSelecting = false;
-                const bool shift = Input::IsKeyPressed(SDL_SCANCODE_LSHIFT) || Input::IsKeyPressed(SDL_SCANCODE_RSHIFT);
-                const bool ctrl = Input::IsKeyPressed(SDL_SCANCODE_LCTRL) || Input::IsKeyPressed(SDL_SCANCODE_RCTRL);
+                const bool shift = Input::IsKeyDown(Key::LeftShift) || Input::IsKeyDown(Key::RightShift);
+                const bool ctrl = Input::IsKeyDown(Key::LeftControl) || Input::IsKeyDown(Key::RightControl);
                 CommitBoxSelection(shift, ctrl);
             }
             return true;
@@ -1237,7 +1237,7 @@ namespace Nox
         if (m_Ctx.Tools->MeasureTool && hovered)
         {
             hasCursor = PickWorldPoint(worldCursor);
-            if (hasCursor && m_Ctx.Tools->SnapEnabled != Input::IsKeyPressed(SDL_SCANCODE_LCTRL))
+            if (hasCursor && m_Ctx.Tools->SnapEnabled != Input::IsKeyDown(Key::LeftControl))
             {
                 const double step = m_Ctx.Tools->LocationSnapWorldUnits();
                 worldCursor = glm::round(worldCursor / step) * step;
@@ -1465,7 +1465,7 @@ namespace Nox
 
         if (m_Ctx.Tools->GizmoUsing && m_Ctx.Tools->GizmoMode == ViewportGizmoMode::Translate)
         {
-            const bool snap = m_Ctx.Tools->SnapEnabled != Input::IsKeyPressed(SDL_SCANCODE_LCTRL);
+            const bool snap = m_Ctx.Tools->SnapEnabled != Input::IsKeyDown(Key::LeftControl);
             if (snap)
             {
                 DrawMeasureLine(drawList, view, proj, glm::vec3(m_Ctx.Tools->GizmoDragStart[3]),

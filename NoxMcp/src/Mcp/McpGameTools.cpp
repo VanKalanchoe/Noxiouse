@@ -12,7 +12,6 @@
 #include <map>
 #include <memory>
 
-#include <SDL3/SDL_keyboard.h>
 
 #include "stb_image_write.h"
 
@@ -62,40 +61,6 @@ namespace Nox::Mcp
             }
         }
 
-        struct KeyName
-        {
-            const char* Name;
-            int Scancode;
-        };
-
-        // The C# KeyCode names (NoxScriptCore/Source/Input.cs): the same numbers as SDL's scancodes.
-        const std::vector<KeyName>& KeyTable()
-        {
-            static const std::vector<KeyName> table = []()
-            {
-                std::vector<KeyName> keys;
-                static const char* letters[] = { "A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L", "M",
-                                                 "N", "O", "P", "Q", "R", "S", "T", "U", "V", "W", "X", "Y", "Z" };
-                for (int i = 0; i < 26; ++i)
-                    keys.push_back({ letters[i], SDL_SCANCODE_A + i });
-                static const char* digits[] = { "Alpha1", "Alpha2", "Alpha3", "Alpha4", "Alpha5", "Alpha6", "Alpha7", "Alpha8", "Alpha9", "Alpha0" };
-                for (int i = 0; i < 10; ++i)
-                    keys.push_back({ digits[i], SDL_SCANCODE_1 + i });
-                static const char* functions[] = { "F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9", "F10", "F11", "F12" };
-                for (int i = 0; i < 12; ++i)
-                    keys.push_back({ functions[i], SDL_SCANCODE_F1 + i });
-                for (const KeyName& key : std::initializer_list<KeyName>{
-                         { "Return", SDL_SCANCODE_RETURN }, { "Escape", SDL_SCANCODE_ESCAPE }, { "Backspace", SDL_SCANCODE_BACKSPACE },
-                         { "Tab", SDL_SCANCODE_TAB }, { "Space", SDL_SCANCODE_SPACE }, { "Right", SDL_SCANCODE_RIGHT }, { "Left", SDL_SCANCODE_LEFT },
-                         { "Down", SDL_SCANCODE_DOWN }, { "Up", SDL_SCANCODE_UP }, { "LeftControl", SDL_SCANCODE_LCTRL },
-                         { "LeftShift", SDL_SCANCODE_LSHIFT }, { "LeftAlt", SDL_SCANCODE_LALT }, { "RightControl", SDL_SCANCODE_RCTRL },
-                         { "RightShift", SDL_SCANCODE_RSHIFT }, { "RightAlt", SDL_SCANCODE_RALT } })
-                    keys.push_back(key);
-                return keys;
-            }();
-            return table;
-        }
-
         int MouseButton(const std::string& name)
         {
             const std::string lower = Lower(name);
@@ -112,7 +77,7 @@ namespace Nox::Mcp
             static void Apply(const InputPlayer::Frame& frame)
             {
                 for (const auto& [key, down] : frame.Keys)
-                    Input::SetInjectedKey(static_cast<SDL_Scancode>(key), down);
+                    Input::SetInjectedKey(static_cast<Key>(static_cast<uint16_t>(key)), down);
                 for (const auto& [button, down] : frame.Buttons)
                     Input::SetInjectedMouseButton(button, down);
                 if (frame.MoveX != 0.0f || frame.MoveY != 0.0f)
@@ -128,30 +93,21 @@ namespace Nox::Mcp
         }
     }
 
+    // The engine's key names (NoxCore/Input/Key.h, the same as C#'s KeyCode): "W", "Space", "LeftShift", "Alpha1", plus the short
+    // names people write ("Enter", "Esc", "Ctrl", "Shift", "1") and SDL's ("Left Shift", "Keypad 4"). Keyboard keys only: the mouse
+    // buttons go in mouse_buttons.
     int KeyScancode(const std::string& name)
     {
-        const std::string lower = Lower(name);
-        for (const KeyName& key : KeyTable())
-            if (Lower(key.Name) == lower)
-                return key.Scancode;
-        // Short names people write.
-        static const std::map<std::string, int> aliases{
-            { "enter", SDL_SCANCODE_RETURN }, { "esc", SDL_SCANCODE_ESCAPE }, { "shift", SDL_SCANCODE_LSHIFT }, { "ctrl", SDL_SCANCODE_LCTRL },
-            { "control", SDL_SCANCODE_LCTRL }, { "alt", SDL_SCANCODE_LALT }, { "leftctrl", SDL_SCANCODE_LCTRL }, { "rightctrl", SDL_SCANCODE_RCTRL },
-            { "0", SDL_SCANCODE_0 }, { "1", SDL_SCANCODE_1 }, { "2", SDL_SCANCODE_2 }, { "3", SDL_SCANCODE_3 }, { "4", SDL_SCANCODE_4 },
-            { "5", SDL_SCANCODE_5 }, { "6", SDL_SCANCODE_6 }, { "7", SDL_SCANCODE_7 }, { "8", SDL_SCANCODE_8 }, { "9", SDL_SCANCODE_9 } };
-        if (auto it = aliases.find(lower); it != aliases.end())
-            return it->second;
-        // SDL's own names ("Left Shift", "Keypad 4" ...).
-        const SDL_Scancode scancode = SDL_GetScancodeFromName(name.c_str());
-        return scancode == SDL_SCANCODE_UNKNOWN ? 0 : static_cast<int>(scancode);
+        const std::optional<Key> key = KeyFromName(name);
+        return key && GetKeyDevice(*key) == KeyDevice::Keyboard ? static_cast<int>(*key) : 0;
     }
 
     std::vector<std::string> KeyNames()
     {
         std::vector<std::string> names;
-        for (const KeyName& key : KeyTable())
-            names.push_back(key.Name);
+        for (Key key : AllKeys())
+            if (GetKeyDevice(key) == KeyDevice::Keyboard)
+                names.emplace_back(KeyName(key));
         return names;
     }
 

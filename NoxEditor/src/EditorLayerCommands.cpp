@@ -52,9 +52,9 @@ namespace Nox
             const auto mods = key.GetModifiers();
             KeyChord chord;
             chord.Key = NoxUI::Detail::TranslateSDLScancode(static_cast<SDL_Scancode>(scancode));
-            chord.Ctrl = (mods & SDL_KMOD_CTRL) != 0 || Input::IsKeyPressed(SDL_SCANCODE_LCTRL) || Input::IsKeyPressed(SDL_SCANCODE_RCTRL);
-            chord.Shift = (mods & SDL_KMOD_SHIFT) != 0 || Input::IsKeyPressed(SDL_SCANCODE_LSHIFT) || Input::IsKeyPressed(SDL_SCANCODE_RSHIFT);
-            chord.Alt = (mods & SDL_KMOD_ALT) != 0 || Input::IsKeyPressed(SDL_SCANCODE_LALT) || Input::IsKeyPressed(SDL_SCANCODE_RALT);
+            chord.Ctrl = (mods & SDL_KMOD_CTRL) != 0 || Input::IsKeyDown(Key::LeftControl) || Input::IsKeyDown(Key::RightControl);
+            chord.Shift = (mods & SDL_KMOD_SHIFT) != 0 || Input::IsKeyDown(Key::LeftShift) || Input::IsKeyDown(Key::RightShift);
+            chord.Alt = (mods & SDL_KMOD_ALT) != 0 || Input::IsKeyDown(Key::LeftAlt) || Input::IsKeyDown(Key::RightAlt);
             return chord;
         }
     }

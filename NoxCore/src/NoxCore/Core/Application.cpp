@@ -15,6 +15,7 @@
 #include "NoxCore/Console/Console.h"
 #include "NoxCore/Core/EngineFolder.h"
 #include "NoxCore/Core/Input.h"
+#include "NoxCore/Input/InputSystem.h"
 #include "NoxCore/Events/InputEvents.h"
 #include "NoxCore/Events/WindowEvents.h"
 #include "NoxCore/Renderer/Renderer.h"
@@ -134,6 +135,9 @@ namespace Nox
             m_Specification.WindowSpec.IsVulkan = false;
 #endif
         m_Window = std::make_shared<Window>(m_Specification.WindowSpec);
+        // Gamepads (Input N4): SDL reports each pad as it is plugged in, and the ones already there, as SDL_EVENT_GAMEPAD_ADDED.
+        if (!SDL_InitSubSystem(SDL_INIT_GAMEPAD))
+            NOX_CORE_WARN("Input: SDL's gamepad support did not start ({}): no gamepads", SDL_GetError());
 
         renderer = std::make_unique<Renderer>(m_Window, m_Specification.isEditor);
 
@@ -213,7 +217,8 @@ namespace Nox
             double slowestLayerMs = 0.0;
             std::vector<double> layerMs(m_LayerStack.size(), 0.0);
 
-            Input::BeginFrame(); // the mouse motion since the last frame, for game scripts
+            Input::BeginFrame(); // this frame's key edges and mouse motion (the real devices and the game's view)
+            InputSystem::Update(timestep); // the game's input actions (the active mapping contexts), before the layers run the game
             Utility::DeliverDialogResults(); // file dialogs opened without waiting: their answers, on this thread
             const double dialogsMs = lap();
 
@@ -525,6 +530,7 @@ SDL_AppResult SDL_AppEvent(void* appstate, SDL_Event* currentEvent)
     case SDL_EVENT_MOUSE_BUTTON_DOWN:
         {
             Uint8 sdlButton = currentEvent->button.button;
+            Nox::Input::OnMouseButtonEvent(sdlButton, true);
 
             Nox::MouseButtonPressedEvent event(sdlButton);
             applicationState->app->RaiseEvent(event);
@@ -534,6 +540,7 @@ SDL_AppResult SDL_AppEvent(void* appstate, SDL_Event* currentEvent)
     case SDL_EVENT_MOUSE_BUTTON_UP:
         {
             Uint8 sdlButton = currentEvent->button.button;
+            Nox::Input::OnMouseButtonEvent(sdlButton, false);
 
             Nox::MouseButtonReleasedEvent event(sdlButton);
             applicationState->app->RaiseEvent(event);
@@ -544,12 +551,49 @@ SDL_AppResult SDL_AppEvent(void* appstate, SDL_Event* currentEvent)
         {
             // Keys are the layers' (the editor's shortcuts skip text fields; the runtime quits on Esc): handled here, before them,
             // F froze the culling view and Esc quit the editor while a name was typed or an entity framed.
-            SDL_Scancode scan = currentEvent->key.scancode; // maybe keycode better ?
+            // The key's place (scancode = Nox::Key's HID value), not the layout's letter: KeyDisplayName gives the letter.
+            const int scan = static_cast<int>(currentEvent->key.scancode);
             bool repeat = (currentEvent->key.repeat != 0);
+            Nox::Input::OnKeyEvent(static_cast<Nox::Key>(scan), true); // (a repeat changes nothing there)
 
             Nox::KeyPressedEvent event(scan, repeat, currentEvent->key.mod);
             applicationState->app->RaiseEvent(event);
 
+            return SDL_APP_CONTINUE;
+        }
+    case SDL_EVENT_KEY_UP:
+        {
+            const int scan = static_cast<int>(currentEvent->key.scancode);
+            Nox::Input::OnKeyEvent(static_cast<Nox::Key>(scan), false);
+            Nox::KeyReleasedEvent event(scan);
+            applicationState->app->RaiseEvent(event);
+            return SDL_APP_CONTINUE;
+        }
+    case SDL_EVENT_WINDOW_FOCUS_LOST:
+        {
+            Nox::Input::OnFocusLost(); // (SDL sends key-ups for held keys too; this also lets go of mouse buttons held off-window)
+            return SDL_APP_CONTINUE;
+        }
+    case SDL_EVENT_GAMEPAD_ADDED:
+        {
+            Nox::Input::OnGamepadAdded(static_cast<uint32_t>(currentEvent->gdevice.which));
+            return SDL_APP_CONTINUE;
+        }
+    case SDL_EVENT_GAMEPAD_REMOVED:
+        {
+            Nox::Input::OnGamepadRemoved(static_cast<uint32_t>(currentEvent->gdevice.which));
+            return SDL_APP_CONTINUE;
+        }
+    case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
+    case SDL_EVENT_GAMEPAD_BUTTON_UP:
+        {
+            Nox::Input::OnGamepadButtonEvent(static_cast<uint32_t>(currentEvent->gbutton.which), currentEvent->gbutton.button,
+                                             currentEvent->type == SDL_EVENT_GAMEPAD_BUTTON_DOWN);
+            return SDL_APP_CONTINUE;
+        }
+    case SDL_EVENT_GAMEPAD_AXIS_MOTION:
+        {
+            Nox::Input::OnGamepadAxisEvent(static_cast<uint32_t>(currentEvent->gaxis.which), currentEvent->gaxis.axis, currentEvent->gaxis.value);
             return SDL_APP_CONTINUE;
         }
     case SDL_EVENT_TEXT_INPUT:

@@ -10,6 +10,7 @@
 #include "NoxCore/Project/Project.h"
 #include "NoxCore/Project/ProjectRendererSettings.h"
 #include "NoxCore/Renderer/Renderer.h"
+#include "Panels/InspectorWidgets.h"
 #include <NoxUI/Core/UIBuilder.h>
 #include <NoxUI/Layout/UILayout.h>
 #include <NoxUI/Widgets/UIButton.h>
@@ -245,6 +246,60 @@ namespace Nox
             choice("Motion Blur", &ProjectRendererSettings::MotionBlur, { { 0, "Off" }, { 1, "On" } });
             choice("Order-Independent Transparency", &ProjectRendererSettings::OIT, { { 0, "Off" }, { 1, "Weighted Blended" }, { 2, "AVBOIT" } });
             choice("Temporal Anti-Aliasing", &ProjectRendererSettings::TAA, { { 0, "Off" }, { 1, "On" } });
+        }
+
+        // ---- Input ----
+        {
+            NoxUI::UIPropertyRows input = rows.Section("Input", true, &m_Expanded,
+                "Unreal's Default Mapping Contexts: the Input Mapping Contexts that are on from the start of Play (NoxEditor) and of the "
+                "game (NoxRuntime). Scripts add and remove others (Input.AddMappingContext).");
+            input.Note("Higher priority wins: a key a higher context uses for an action that consumes input is not seen by lower ones.");
+            for (size_t i = 0; i < config->InputContexts.size(); ++i)
+            {
+                InspectorCardBuilder slot{ input.GetBody(), {}, context };
+                slot.AddAssetSlot("Default Context " + std::to_string(i + 1), config->InputContexts[i].Context, { AssetType::InputMappingContext },
+                    [this, i](AssetHandle handle)
+                    {
+                        ProjectConfig* c = Config();
+                        if (!c || i >= c->InputContexts.size())
+                            return;
+                        c->InputContexts[i].Context = handle;
+                        Project::SaveActive();
+                        m_Rebuild = true;
+                    }, "(pick an Input Mapping Context)");
+                NoxUI::UIPropertyRows details = input.Group();
+                details.Int("Priority",
+                    [i]() { const ProjectConfig* c = Config(); return c && i < c->InputContexts.size() ? c->InputContexts[i].Priority : 0; },
+                    [i](int value)
+                    {
+                        ProjectConfig* c = Config();
+                        if (!c || i >= c->InputContexts.size())
+                            return;
+                        c->InputContexts[i].Priority = value;
+                        Project::SaveActive();
+                    }, -1000, 1000, "Higher first. Ties: the one later in this list wins.", true);
+                details.Button("Remove", [this, i]()
+                {
+                    ProjectConfig* c = Config();
+                    if (!c || i >= c->InputContexts.size())
+                        return;
+                    c->InputContexts.erase(c->InputContexts.begin() + static_cast<std::ptrdiff_t>(i));
+                    Project::SaveActive();
+                    m_Rebuild = true;
+                }, "Take this context off the default list (the asset stays)");
+            }
+            if (config->InputContexts.empty())
+                input.Note("None yet: Content Browser > Add > Input Mapping Context, then Add Default Context here.");
+            input.Button("Add Default Context", [this]()
+            {
+                if (ProjectConfig* c = Config())
+                {
+                    c->InputContexts.push_back({});
+                    Project::SaveActive();
+                    m_Rebuild = true;
+                }
+            });
+            input.Note("Players' rebound keys: InputBindings.yaml in the player's folder (Play: <Project>/Saved/Player).");
         }
 
         // ---- Packaged game ----

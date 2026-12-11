@@ -37,7 +37,7 @@ tested since 2026-11-15 moved to "Closed" (the 2026-11-26 entry).
 | N3 | **Landscape:** heightfield terrain with sculpt (raise, smooth, flatten, noise) and paint tools, material layers blended by weight maps and tied to physical surfaces (footsteps, Jolt heightfield collider), LOD + streaming with world partition, foliage / grass scattering painted per layer |
 | S1 | **Generated C# bindings for material parameters** (saved 2026-12-10 after comparing s&box's Borealis: each shader gets a generated C# class, so a wrong or renamed parameter is a compile error instead of a value that silently does nothing). Today a script sets parameters by name -- `MeshComponent.SetScalarParameter("Dissolve", t)` / `SetVectorParameter` -- and a typo only shows when the game runs. Would mean: per material graph / Material Shader a generated C# type with its parameters (names, types, ranges), regenerated when the graph changes, used through typed setters. On hold: the material / shader system may still change -- build it once that settles. |
 | P2 | **Profiler capture on demand** (saved 2026-12-10, same comparison: s&box's F11 captures a lag spike at once, with CPU scopes, GPU timings, GC pauses and allocations, readable by AI agents). Today: **Window > Profiler** keeps frames only while its window is open (frame graph, timeline of the GPU queues and threads, scope table, slow frames kept apart, Save / Load `.noxprof`). Missing: a hotkey that saves the last few seconds as a capture at any time (also in NoxRuntime, without the window), .NET GC pauses and managed allocations in it, and an MCP tool to record and read captures. Not now. |
-| N4 | **Input actions + save games:** Enhanced-Input-like Input Action and Mapping Context assets (keys, gamepad, modifiers and triggers such as hold / double tap, rebinding in the game, saved per user); save games: a SaveGame object with slots, serialized script fields and entity state, async save / load |
+| N4 | **Input actions + save games:** Enhanced-Input-like Input Action and Mapping Context assets (keys, gamepad, modifiers and triggers such as hold / double tap, rebinding in the game, saved per user) -- **input part built 2026-12-11** (engine `Key` codes, gamepads, actions / contexts / modifiers / triggers, rebinding saved per player, editors, C# API 28; not built: split-screen, chorded / combo triggers, a controls menu widget); save games: a SaveGame object with slots, serialized script fields and entity state, async save / load |
 
 ### Ignore for now
 
@@ -597,6 +597,20 @@ Built items many of which the user has not tested yet (marked "untested"); the p
   Third test: reloaded textures now reach the renderer (slot invalidated; palette written in place); emission `_emit` x 2^(`_flux` + 1) x
   Emission Scale, only meshes with Emit entries are lights. Open: the user's path tracer renders black (not caused by the import as far as
   the code shows; isolation asked).
+
+- 2026-12-11 (waiting for the user's test): **Input N4, input part** (the user: "input needs a complete rework or is the current
+  system correct? I'm using SDL scancodes, should it be behind my own?"). The engine's own `Key` codes (`Input/Key.h`: keyboard by
+  HID position as Unreal's FKey and SDL's scancodes, mouse buttons and axes, gamepad), display names from the player's layout;
+  `InputDeviceState` with frame edges, gamepads opened through SDL, the game's view merged with MCP's injected keys; Enhanced-Input
+  `.ninputaction` / `.ninputcontext` assets (value types, Sum / Highest Absolute, Consume Input, Dead Zone / Negate / Swizzle / Scalar,
+  Down / Pressed / Released / Hold / Hold And Release / Tap, Unreal's states and events, contexts by priority) evaluated by
+  `PlayerInput` once a frame; `InputSystem` (default contexts from Project Settings > Input, rebinding saved to
+  `InputBindings.yaml` in the player's folder); Input Action / Input Mapping Context editors with *Press a Key...* and WASD / look
+  presets; the editor camera and shortcuts on `Key`; MCP's keys on `Key`; packager roots and scripts' quoted names as references;
+  C# script API 28 (`Input.Action`, `WasKeyPressed`, `GetAxis2D`, gamepads, rebinding). New Basic projects get `Input/IMC_Default`
+  and a FreeCamera on actions (gamepad too). Offline: `Tests/InputTests.inl` (53 checks); ScriptCore and the template script built
+  with dotnet. Not run here: the editor windows, a real gamepad, InputSystem inside a project. Existing projects keep their
+  FreeCamera.cs and get no Input/ assets by themselves.
 
 - 2026-12-10 (waiting for the user's test): **stand-alone editor** (the user: "should the noxeditor be shippable like godot exe?").
   `Core/EngineFolder` finds the folder with `assets/shaders` (`--engine-folder`, the start folder, the executable's folder, up to six

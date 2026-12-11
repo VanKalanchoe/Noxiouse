@@ -14,6 +14,7 @@
 #include "NoxCore/Core/Application.h"
 #include "NoxCore/Asset/EditorAssetManager.h"
 #include "NoxCore/Core/Input.h"
+#include "NoxCore/Input/InputSystem.h"
 #include "NoxCore/Physics/Physics3DScene.h"
 #include "NoxCore/Project/Project.h"
 #include "NoxCore/Core/Log.h"
@@ -93,7 +94,7 @@ namespace Nox
 
         Coral::Bool32 IsKeyDown(int32_t keycode)
         {
-            return Input::IsGameKeyDown(static_cast<SDL_Scancode>(keycode)); // (the keyboard while the game has it, and injected keys)
+            return Input::IsGameKeyDown(Input::KeyFromCode(keycode)); // (the keyboard while the game has it, and injected keys)
         }
 
         Coral::Bool32 IsMouseButtonDown(int32_t button)
@@ -138,6 +139,157 @@ namespace Nox
         Coral::Bool32 InputIsMouseInView()
         {
             return Input::GameCursorInView();
+        }
+
+        // Input N4 (2026-12-10): edges, any key's value (gamepads), input actions, mapping contexts, rebinding. Strings come back as
+        // UTF-8 written into a buffer of the script's (its length returned; the script asks again with a big enough buffer).
+        int32_t CopyOut(const std::string& text, uint8_t* buffer, int32_t capacity)
+        {
+            if (buffer && capacity > 0)
+                std::memcpy(buffer, text.data(), std::min<size_t>(text.size(), static_cast<size_t>(capacity)));
+            return static_cast<int32_t>(text.size());
+        }
+
+        // Bits: 1 down, 2 pressed this frame, 4 released this frame. `gamepad`: a slot, or -1 for any pad.
+        int32_t InputGetKeyState(int32_t keycode, int32_t gamepad)
+        {
+            const Key key = Input::KeyFromCode(keycode);
+            const InputDeviceState& devices = Input::GetGameDevices();
+            return (devices.IsDown(key, gamepad) ? 1 : 0) | (devices.WasPressed(key, gamepad) ? 2 : 0) | (devices.WasReleased(key, gamepad) ? 4 : 0);
+        }
+
+        void InputGetKeyValue(int32_t keycode, int32_t gamepad, glm::vec3* outValue)
+        {
+            const InputVector value = Input::GetGameDevices().GetValue(Input::KeyFromCode(keycode), gamepad);
+            *outValue = glm::vec3(value.X, value.Y, value.Z);
+        }
+
+        int32_t InputGetAnyKeyPressed()
+        {
+            return static_cast<int32_t>(Input::GetGameDevices().FirstPressedKey());
+        }
+
+        Coral::Bool32 InputIsGamepadConnected(int32_t slot)
+        {
+            const InputDeviceState& devices = Input::GetGameDevices();
+            if (slot >= 0)
+                return devices.IsGamepadConnected(slot);
+            for (int i = 0; i < InputDeviceState::kMaxGamepads; ++i) // (-1: any pad)
+                if (devices.IsGamepadConnected(i))
+                    return true;
+            return false;
+        }
+
+        int32_t InputGetKeyName(int32_t keycode, Coral::Bool32 display, uint8_t* buffer, int32_t capacity)
+        {
+            const Key key = Input::KeyFromCode(keycode);
+            return CopyOut(display ? KeyDisplayName(key) : std::string(KeyName(key)), buffer, capacity);
+        }
+
+        int32_t InputKeyFromName(Coral::String name)
+        {
+            const std::optional<Key> key = KeyFromName(std::string(name));
+            return key ? static_cast<int32_t>(*key) : 0;
+        }
+
+        uint64_t InputFindAction(Coral::String name)
+        {
+            const std::string text(name);
+            const AssetHandle handle = InputSystem::FindAction(text);
+            if (!handle)
+                NOX_CORE_WARN("[C#] Input.Action(\"{}\"): no Input Action asset of that name (Content Browser > Add > Input Action)", text);
+            return static_cast<uint64_t>(handle);
+        }
+
+        // The blittable mirror of Nox.InputActionValue (Input.cs).
+        struct ScriptActionState
+        {
+            glm::vec3 Value;
+            int32_t State;
+            int32_t Events;
+            float ElapsedSeconds;
+            float TriggeredSeconds;
+        };
+
+        void InputGetActionState(uint64_t action, ScriptActionState* out)
+        {
+            const InputActionState& state = InputSystem::GetAction(AssetHandle(action));
+            out->Value = glm::vec3(state.Value.X, state.Value.Y, state.Value.Z);
+            out->State = static_cast<int32_t>(state.State);
+            out->Events = static_cast<int32_t>(state.Events);
+            out->ElapsedSeconds = state.ElapsedSeconds;
+            out->TriggeredSeconds = state.TriggeredSeconds;
+        }
+
+        AssetHandle FindContextFor(Coral::String name, const char* call)
+        {
+            const std::string text(name);
+            const AssetHandle handle = InputSystem::FindContext(text);
+            if (!handle)
+                NOX_CORE_WARN("[C#] {}(\"{}\"): no Input Mapping Context asset of that name", call, text);
+            return handle;
+        }
+
+        Coral::Bool32 InputAddMappingContext(Coral::String name, int32_t priority)
+        {
+            if (!OnMainThread("Input.AddMappingContext"))
+                return false;
+            const AssetHandle handle = FindContextFor(name, "Input.AddMappingContext");
+            return handle && InputSystem::AddContext(handle, priority);
+        }
+
+        Coral::Bool32 InputRemoveMappingContext(Coral::String name)
+        {
+            if (!OnMainThread("Input.RemoveMappingContext"))
+                return false;
+            const AssetHandle handle = FindContextFor(name, "Input.RemoveMappingContext");
+            if (!handle || !InputSystem::HasContext(handle))
+                return false;
+            InputSystem::RemoveContext(handle);
+            return true;
+        }
+
+        Coral::Bool32 InputHasMappingContext(Coral::String name)
+        {
+            const AssetHandle handle = InputSystem::FindContext(std::string(name));
+            return handle && InputSystem::HasContext(handle);
+        }
+
+        Coral::Bool32 InputRebind(Coral::String mappableName, int32_t keycode)
+        {
+            return OnMainThread("Input.Rebind") && InputSystem::Rebind(std::string(mappableName), Input::KeyFromCode(keycode));
+        }
+
+        Coral::Bool32 InputResetBinding(Coral::String mappableName)
+        {
+            return OnMainThread("Input.ResetBinding") && InputSystem::ResetBinding(std::string(mappableName));
+        }
+
+        void InputResetAllBindings()
+        {
+            if (OnMainThread("Input.ResetAllBindings"))
+                InputSystem::ResetAllBindings();
+        }
+
+        int32_t InputGetBoundKey(Coral::String mappableName, Coral::Bool32 defaultKey)
+        {
+            const std::string name(mappableName);
+            return static_cast<int32_t>(defaultKey ? InputSystem::GetDefaultKey(name) : InputSystem::GetBoundKey(name));
+        }
+
+        int32_t InputFindBindingConflict(Coral::String mappableName, int32_t keycode, uint8_t* buffer, int32_t capacity)
+        {
+            return CopyOut(InputSystem::FindConflict(std::string(mappableName), Input::KeyFromCode(keycode)), buffer, capacity);
+        }
+
+        // "Name\tDisplay Name\tDefault key code\tBound key code\n" per mappable key, in the contexts' order.
+        int32_t InputGetMappableKeys(uint8_t* buffer, int32_t capacity)
+        {
+            std::string text;
+            for (const MappableKey& key : InputSystem::GetMappableKeys())
+                text += std::format("{}\t{}\t{}\t{}\n", key.Name, key.DisplayName, static_cast<int>(key.DefaultKey),
+                                    static_cast<int>(InputSystem::GetBoundKey(key.Name)));
+            return CopyOut(text, buffer, capacity);
         }
 
         // Camera.ViewSize / ScreenPointToRay: the game view's size in pixels, and the ray through one of its pixels from the primary camera.
@@ -2285,6 +2437,23 @@ namespace Nox
         assembly.AddInternalCall("Nox.InternalCalls", "Input_IsCursorLocked", reinterpret_cast<void*>(&InputIsCursorLocked));
         assembly.AddInternalCall("Nox.InternalCalls", "Input_GetMousePosition", reinterpret_cast<void*>(&InputGetMousePosition));
         assembly.AddInternalCall("Nox.InternalCalls", "Input_IsMouseInView", reinterpret_cast<void*>(&InputIsMouseInView));
+        assembly.AddInternalCall("Nox.InternalCalls", "Input_GetKeyState", reinterpret_cast<void*>(&InputGetKeyState));
+        assembly.AddInternalCall("Nox.InternalCalls", "Input_GetKeyValue", reinterpret_cast<void*>(&InputGetKeyValue));
+        assembly.AddInternalCall("Nox.InternalCalls", "Input_GetAnyKeyPressed", reinterpret_cast<void*>(&InputGetAnyKeyPressed));
+        assembly.AddInternalCall("Nox.InternalCalls", "Input_IsGamepadConnected", reinterpret_cast<void*>(&InputIsGamepadConnected));
+        assembly.AddInternalCall("Nox.InternalCalls", "Input_GetKeyName", reinterpret_cast<void*>(&InputGetKeyName));
+        assembly.AddInternalCall("Nox.InternalCalls", "Input_KeyFromName", reinterpret_cast<void*>(&InputKeyFromName));
+        assembly.AddInternalCall("Nox.InternalCalls", "Input_FindAction", reinterpret_cast<void*>(&InputFindAction));
+        assembly.AddInternalCall("Nox.InternalCalls", "Input_GetActionState", reinterpret_cast<void*>(&InputGetActionState));
+        assembly.AddInternalCall("Nox.InternalCalls", "Input_AddMappingContext", reinterpret_cast<void*>(&InputAddMappingContext));
+        assembly.AddInternalCall("Nox.InternalCalls", "Input_RemoveMappingContext", reinterpret_cast<void*>(&InputRemoveMappingContext));
+        assembly.AddInternalCall("Nox.InternalCalls", "Input_HasMappingContext", reinterpret_cast<void*>(&InputHasMappingContext));
+        assembly.AddInternalCall("Nox.InternalCalls", "Input_Rebind", reinterpret_cast<void*>(&InputRebind));
+        assembly.AddInternalCall("Nox.InternalCalls", "Input_ResetBinding", reinterpret_cast<void*>(&InputResetBinding));
+        assembly.AddInternalCall("Nox.InternalCalls", "Input_ResetAllBindings", reinterpret_cast<void*>(&InputResetAllBindings));
+        assembly.AddInternalCall("Nox.InternalCalls", "Input_GetBoundKey", reinterpret_cast<void*>(&InputGetBoundKey));
+        assembly.AddInternalCall("Nox.InternalCalls", "Input_FindBindingConflict", reinterpret_cast<void*>(&InputFindBindingConflict));
+        assembly.AddInternalCall("Nox.InternalCalls", "Input_GetMappableKeys", reinterpret_cast<void*>(&InputGetMappableKeys));
         assembly.AddInternalCall("Nox.InternalCalls", "Camera_GetViewSize", reinterpret_cast<void*>(&CameraGetViewSize));
         assembly.AddInternalCall("Nox.InternalCalls", "Camera_ScreenPointToRay", reinterpret_cast<void*>(&CameraScreenPointToRay));
         assembly.AddInternalCall("Nox.InternalCalls", "Scene_Instantiate", reinterpret_cast<void*>(&SceneInstantiate));

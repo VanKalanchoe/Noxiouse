@@ -1,34 +1,127 @@
 #include "Input.h"
 
+#include <algorithm>
+#include <array>
+
+#include <SDL3/SDL_gamepad.h>
 #include <SDL3/SDL_keyboard.h>
+#include <SDL3/SDL_mouse.h>
 #include "NoxCore/Core/Application.h"
+#include "NoxCore/Core/Log.h"
 
 namespace Nox
 {
-    // Definition of static member variables
-    float Input::x = 0.0f;  // Initializing static variable 'x'
-    float Input::y = 0.0f;  // Initializing static variable 'y'
-    
-    bool Input::IsKeyPressed(SDL_Scancode key)
+    namespace
     {
-        auto state = SDL_GetKeyboardState(NULL);
-        return state[key];
+        // The opened pads by slot (InputDeviceState's slots): closed when they are unplugged.
+        std::array<SDL_Gamepad*, InputDeviceState::kMaxGamepads> s_Gamepads{};
     }
-    
-    bool Input::IsMouseButtonPressed(SDL_MouseButtonFlags button)
-    {
-        auto state = SDL_GetMouseState(nullptr, nullptr);
 
-        // Was: `== state`, an exact match against the WHOLE button bitmask -- true only if this was the only button down, so
-        // holding right-click while so much as brushing another button (or a stray extra bit some frame) read as "not held"
-        // that frame, flickering the fly camera's cursor hide/rotation on and off. A button can be down alongside others.
-        return (SDL_BUTTON_MASK(button) & state) != 0;
+    void Input::OnMouseButtonEvent(int button, bool down)
+    {
+        const Key key = MouseButtonKey(button);
+        if (key != Key::None)
+            s_Devices.OnKey(key, down);
+    }
+
+    void Input::OnGamepadAdded(uint32_t id)
+    {
+        if (s_Devices.FindGamepadSlot(id) >= 0)
+            return; // (SDL also reports the pads that were there at start)
+        const int slot = s_Devices.FreeGamepadSlot();
+        if (slot < 0)
+        {
+            NOX_CORE_WARN("Input: gamepad {} ignored -- {} are connected already", id, InputDeviceState::kMaxGamepads);
+            return;
+        }
+        SDL_Gamepad* pad = SDL_OpenGamepad(static_cast<SDL_JoystickID>(id));
+        if (!pad)
+        {
+            NOX_CORE_WARN("Input: gamepad {} could not be opened: {}", id, SDL_GetError());
+            return;
+        }
+        s_Gamepads[slot] = pad;
+        s_Devices.OnGamepadConnected(slot, id);
+        const char* name = SDL_GetGamepadName(pad);
+        NOX_CORE_INFO("Input: gamepad connected in slot {}: {}", slot, name ? name : "(no name)");
+    }
+
+    void Input::OnGamepadRemoved(uint32_t id)
+    {
+        const int slot = s_Devices.FindGamepadSlot(id);
+        if (slot < 0)
+            return;
+        if (s_Gamepads[slot])
+            SDL_CloseGamepad(s_Gamepads[slot]);
+        s_Gamepads[slot] = nullptr;
+        s_Devices.OnGamepadDisconnected(slot);
+        NOX_CORE_INFO("Input: gamepad in slot {} disconnected", slot);
+    }
+
+    void Input::OnGamepadButtonEvent(uint32_t id, int sdlButton, bool down)
+    {
+        const int slot = s_Devices.FindGamepadSlot(id);
+        if (slot >= 0 && sdlButton >= 0)
+            s_Devices.OnGamepadButton(slot, static_cast<Key>(kGamepadKeyFirst + sdlButton), down);
+    }
+
+    void Input::OnGamepadAxisEvent(uint32_t id, int sdlAxis, int16_t value)
+    {
+        const int slot = s_Devices.FindGamepadSlot(id);
+        if (slot < 0 || sdlAxis < 0 || sdlAxis >= 6)
+            return;
+        // Sticks -32768..32767, triggers 0..32767 (SDL3).
+        const float normalized = std::clamp(static_cast<float>(value) / 32767.0f, -1.0f, 1.0f);
+        s_Devices.OnGamepadAxis(slot, static_cast<Key>(static_cast<int>(Key::GamepadLeftX) + sdlAxis), normalized);
+    }
+
+    void Input::OnFocusLost()
+    {
+        s_Devices.ReleaseAll();
+    }
+
+    void Input::BeginFrame()
+    {
+        s_Devices.BeginFrame();
+        s_Injected.BeginFrame();
+        s_GameDevices = InputDeviceState{};
+        s_GameDevices.MergeFrame(s_Devices, s_GameKeysEnabled, s_GameMouseEnabled, s_GameKeysEnabled);
+        s_GameDevices.MergeFrame(s_Injected, true, true, true);
+
+        s_FrameMouseDelta = s_PendingMouseDelta;
+        s_FrameScroll = s_PendingScroll;
+        s_PendingMouseDelta = glm::vec2(0.0f);
+        s_PendingScroll = 0.0f;
+        s_InjectedFrameMouseDelta = glm::vec2(0.0f);
+        s_InjectedFrameScroll = 0.0f;
+    }
+
+    void Input::SetInjectedKey(Key key, bool down)
+    {
+        const KeyDevice device = GetKeyDevice(key);
+        if (device == KeyDevice::Keyboard || device == KeyDevice::Mouse)
+            s_Injected.OnKey(key, down);
+    }
+
+    void Input::SetInjectedMouseButton(int button, bool down)
+    {
+        const Key key = MouseButtonKey(button);
+        if (key != Key::None)
+            s_Injected.OnKey(key, down);
+    }
+
+    void Input::ClearInjected()
+    {
+        s_Injected.ReleaseAll();
+        s_InjectedFrameMouseDelta = glm::vec2(0.0f);
+        s_InjectedFrameScroll = 0.0f;
     }
 
     glm::vec2 Input::GetMousePosition()
     {
-        SDL_GetMouseState(&x,&y);
-        return {x, y};
+        float x = 0.0f, y = 0.0f;
+        SDL_GetMouseState(&x, &y);
+        return { x, y };
     }
 
     float Input::GetMouseX()

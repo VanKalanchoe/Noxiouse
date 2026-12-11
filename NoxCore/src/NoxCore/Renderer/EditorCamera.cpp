@@ -122,9 +122,9 @@ namespace Nox
 			m_TargetsValid = true;
 		}
 
-		const bool altHeld = Input::IsKeyPressed(SDL_SCANCODE_LALT);
+		const bool altHeld = Input::IsKeyDown(Key::LeftAlt);
 		// Godot / UE5: plain right mouse button (no Alt) flies with WASD instead of Blender-style Alt+drag orbiting.
-		const bool flying = !altHeld && !IsOrthographic() && Input::IsMouseButtonPressed(SDL_BUTTON_RIGHT) && (acceptInput || m_WasFlying);
+		const bool flying = !altHeld && !IsOrthographic() && Input::IsKeyDown(Key::MouseRight) && (acceptInput || m_WasFlying);
 
 		// Where the click happened: restored on release, so the cursor reappears exactly where it went missing instead of
 		// wherever it ended up. The cursor's ICON is still hidden through ImGui's own cursor state (EditorLayer's
@@ -174,14 +174,14 @@ namespace Nox
 		{
 			if (altHeld && acceptInput)
 			{
-				if (Input::IsMouseButtonPressed(SDL_BUTTON_MIDDLE))
+				if (Input::IsKeyDown(Key::MouseMiddle))
 					MousePan(delta);
-				else if (Input::IsMouseButtonPressed(SDL_BUTTON_LEFT))
+				else if (Input::IsKeyDown(Key::MouseLeft))
 				{
 					if (!IsOrthographic()) // an ortho view keeps its axis
 						MouseRotate(delta);
 				}
-				else if (Input::IsMouseButtonPressed(SDL_BUTTON_RIGHT))
+				else if (Input::IsKeyDown(Key::MouseRight))
 					MouseZoom(delta.y);
 			}
 		}
@@ -211,7 +211,7 @@ namespace Nox
 	{
 		float delta = e.GetYOffset() * 0.1f;
 		// While flying, the wheel changes fly speed instead of dollying (Godot / UE5).
-		if (!IsOrthographic() && !Input::IsKeyPressed(SDL_SCANCODE_LALT) && Input::IsMouseButtonPressed(SDL_BUTTON_RIGHT))
+		if (!IsOrthographic() && !Input::IsKeyDown(Key::LeftAlt) && Input::IsKeyDown(Key::MouseRight))
 		{
 			m_FlySpeed = std::clamp(m_FlySpeed * std::exp(delta * 2.0f), WorldUnits::FromCentimeters(10.0f), WorldUnits::FromMeters(1000.0f));
 			return false;
@@ -242,19 +242,19 @@ namespace Nox
 		// Move: WASD forward/strafe, E/Q up/down (the gizmo's own Q/W/E/R now live on a toolbar, not these keys), Shift to go faster.
 		// Forward/Right/Up already reflect the new look direction (Yaw/Pitch were just updated above).
 		glm::vec3 move(0.0f);
-		if (Input::IsKeyPressed(SDL_SCANCODE_W)) move += GetForwardDirection();
-		if (Input::IsKeyPressed(SDL_SCANCODE_S)) move -= GetForwardDirection();
-		if (Input::IsKeyPressed(SDL_SCANCODE_D)) move += GetRightDirection();
-		if (Input::IsKeyPressed(SDL_SCANCODE_A)) move -= GetRightDirection();
-		if (Input::IsKeyPressed(SDL_SCANCODE_E)) move += GetUpDirection();
-		if (Input::IsKeyPressed(SDL_SCANCODE_Q)) move -= GetUpDirection();
+		if (Input::IsKeyDown(Key::W)) move += GetForwardDirection();
+		if (Input::IsKeyDown(Key::S)) move -= GetForwardDirection();
+		if (Input::IsKeyDown(Key::D)) move += GetRightDirection();
+		if (Input::IsKeyDown(Key::A)) move -= GetRightDirection();
+		if (Input::IsKeyDown(Key::E)) move += GetUpDirection();
+		if (Input::IsKeyDown(Key::Q)) move -= GetUpDirection();
 
 		glm::vec3 offset(0.0f);
 		const float lengthSq = glm::dot(move, move);
 		if (lengthSq > 1e-6f)
 		{
 			move *= 1.0f / std::sqrt(lengthSq);
-			const float speed = m_FlySpeed * (Input::IsKeyPressed(SDL_SCANCODE_LSHIFT) ? 3.0f : 1.0f);
+			const float speed = m_FlySpeed * (Input::IsKeyDown(Key::LeftShift) ? 3.0f : 1.0f);
 			offset = move * speed * ts;
 		}
 

@@ -31,6 +31,7 @@
 #include "NoxCore/UI/Core/UILayer.h"
 #include "NoxCore/Core/Log.h"
 #include "NoxCore/Core/WorldUnits.h"
+#include "NoxCore/Input/InputAssets.h"
 #include "NoxCore/Project/Project.h"
 #include "NoxCore/Renderer/CustomLitShaders.h"
 #include "NoxCore/Renderer/MaterialGraph.h"
@@ -87,6 +88,8 @@ namespace Nox
         case AssetType::Volume:            return { "Volume",         NoxUI::ThemeColor("AssetVolume", { 0.72f, 0.44f, 0.96f, 1.0f }) };
         case AssetType::Vfx:               return { "VFX",            NoxUI::ThemeColor("AssetVfx", { 1.00f, 0.45f, 0.28f, 1.0f }) };
         case AssetType::UIDocument:        return { "UI Screen",      NoxUI::ThemeColor("AssetUI", { 0.24f, 0.68f, 0.98f, 1.0f }) };
+        case AssetType::InputAction:       return { "Input Action",   NoxUI::ThemeColor("AssetInputAction", { 0.98f, 0.40f, 0.40f, 1.0f }) };
+        case AssetType::InputMappingContext: return { "Input Context", NoxUI::ThemeColor("AssetInputContext", { 0.98f, 0.56f, 0.46f, 1.0f }) };
         default:                           return { "File",           NoxUI::ThemeColor("AssetFile", { 0.62f, 0.66f, 0.74f, 1.0f }) };
         }
     }
@@ -206,6 +209,28 @@ namespace Nox
             Line(d, { c.x, c.y - h * 0.45f }, { c.x, c.y + h }, t, color);
             break;
         }
+        case AssetType::InputAction:
+        {
+            // A key cap with an arrow on it (a key doing something).
+            const float h = s * 0.36f;
+            d.AddRoundedRect({ c.x - h, c.y - h }, { c.x + h, c.y + h }, Darker(color, 0.30f), glm::vec4(s * 0.08f), t, color);
+            Line(d, { c.x - h * 0.45f, c.y }, { c.x + h * 0.40f, c.y }, t * 1.3f, color);
+            Line(d, { c.x + h * 0.40f, c.y }, { c.x + h * 0.05f, c.y - h * 0.35f }, t * 1.3f, color);
+            Line(d, { c.x + h * 0.40f, c.y }, { c.x + h * 0.05f, c.y + h * 0.35f }, t * 1.3f, color);
+            break;
+        }
+        case AssetType::InputMappingContext:
+        {
+            // A row of key caps over a space bar (a keyboard layout).
+            const float k = s * 0.18f;
+            for (int i = 0; i < 3; ++i)
+            {
+                const float x = c.x + (static_cast<float>(i) - 1.0f) * k * 1.25f;
+                d.AddRoundedRect({ x - k * 0.5f, c.y - k * 1.15f }, { x + k * 0.5f, c.y - k * 0.15f }, Darker(color, 0.30f), glm::vec4(s * 0.03f), t, color);
+            }
+            d.AddRoundedRect({ c.x - k * 1.75f, c.y + k * 0.25f }, { c.x + k * 1.75f, c.y + k * 1.05f }, Darker(color, 0.30f), glm::vec4(s * 0.03f), t, color);
+            break;
+        }
         case AssetType::Skeleton:
         {
             // A bone.
@@ -303,7 +328,7 @@ namespace Nox
         constexpr NoxUI::UIThemeToken kFolderColor{ "ContentFolder", { 0.86f, 0.70f, 0.38f, 1.0f } };
         constexpr NoxUI::UIThemeToken kScriptColor{ "ContentScript", { 0.44f, 0.62f, 0.95f, 1.0f } };
 
-        constexpr const char* kFilterNames[] = { "All Types", "Meshes", "Materials", "Textures", "Prefabs", "Scenes", "Animation", "Audio", "Scripts", "Volumes", "VFX", "UI Screens" };
+        constexpr const char* kFilterNames[] = { "All Types", "Meshes", "Materials", "Textures", "Prefabs", "Scenes", "Animation", "Audio", "Scripts", "Volumes", "VFX", "UI Screens", "Input" };
 
         std::string ToLower(std::string_view text)
         {
@@ -1488,6 +1513,7 @@ namespace Nox
         case 9: return type == AssetType::Volume;
         case 10: return type == AssetType::Vfx;
         case 11: return type == AssetType::UIDocument;
+        case 12: return type == AssetType::InputAction || type == AssetType::InputMappingContext;
         default: return true;
         }
     }
@@ -1952,7 +1978,8 @@ namespace Nox
             const auto found = typeByPath.find(file.lexically_normal().generic_string());
             const AssetType userType = found != typeByPath.end() ? found->second : AssetType::None;
             const bool text = file.extension() == ".noxcell" || userType == AssetType::Scene || userType == AssetType::Prefab || userType == AssetType::AnimationGraph ||
-                              userType == AssetType::AudioGraph || userType == AssetType::AudioMixer || userType == AssetType::Timeline || userType == AssetType::MaterialGraph;
+                              userType == AssetType::AudioGraph || userType == AssetType::AudioMixer || userType == AssetType::Timeline || userType == AssetType::MaterialGraph ||
+                              userType == AssetType::InputMappingContext;
             (text ? rewritten : kept).push_back(file.generic_string());
         }
 
@@ -2196,6 +2223,28 @@ namespace Nox
         if (!vfx.Save(path))
         {
             Notify(NoxUI::UINotificationSeverity::Error, "VFX System not created", path.generic_string());
+            return;
+        }
+        AdoptNewFile(path);
+    }
+
+    void ContentBrowserPanel::CreateInputAction()
+    {
+        const std::filesystem::path path = UniquePath(m_CurrentDirectory, "NewInputAction", ".ninputaction");
+        if (!InputAssetIO::SaveAction(path, InputActionData{}))
+        {
+            Notify(NoxUI::UINotificationSeverity::Error, "Input Action not created", path.generic_string());
+            return;
+        }
+        AdoptNewFile(path);
+    }
+
+    void ContentBrowserPanel::CreateInputMappingContext()
+    {
+        const std::filesystem::path path = UniquePath(m_CurrentDirectory, "NewInputContext", ".ninputcontext");
+        if (!InputAssetIO::SaveContext(path, InputMappingContextData{}))
+        {
+            Notify(NoxUI::UINotificationSeverity::Error, "Input Mapping Context not created", path.generic_string());
             return;
         }
         AdoptNewFile(path);
@@ -2746,6 +2795,11 @@ namespace Nox
                           "Multi-layer GPU VFX asset (.nvfx): particles, trails, beams, decals, distortion, volumes, fog, lights." });
         items.push_back({ "UI Screen (.nui)", "", [this]() { CreateUIDocument(); }, false, true, false, false,
                           "NoxUI declarative screen (.nui): edited visually in UI Studio and auto-cooked to .nuib binary on package." });
+        items.push_back({ "", "", {}, true });
+        items.push_back({ "Input Action", "", [this]() { CreateInputAction(); }, false, true, false, false,
+                          "Something the player does (Jump, Move, Look): its value type, triggers and modifiers. Scripts read it by its name." });
+        items.push_back({ "Input Mapping Context", "", [this]() { CreateInputMappingContext(); }, false, true, false, false,
+                          "Keys, mouse and gamepad bound to Input Actions; turned on with a priority (Project Settings > Input, or a script)." });
         items.push_back({ "", "", {}, true });
         items.push_back({ "C# Script", "", [this]() { CreateScript(); }, false, true, false, false,
                           "A behaviour class from the template, in Scripts/Source." });

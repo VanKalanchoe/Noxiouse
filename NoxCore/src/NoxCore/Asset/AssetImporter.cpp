@@ -16,6 +16,7 @@
 #include "VolumeImporter.h"
 #include "VfxAsset.h"
 #include "UIDocumentAsset.h"
+#include "NoxCore/Input/InputAssets.h"
 #include "NoxCore/Core/Log.h"
 #include "NoxCore/Project/Project.h"
 #include "NoxCore/Renderer/Font.h"
@@ -115,6 +116,12 @@ namespace Nox
                 return {};
             doc->Handle = h;
             return Ref<Asset>(doc);
+        }},
+        { AssetType::InputAction, [](AssetHandle h, const AssetMetadata& meta) -> Ref<Asset> {
+            return Ref<Asset>(InputAssetIO::ImportAction(h, meta));
+        }},
+        { AssetType::InputMappingContext, [](AssetHandle h, const AssetMetadata& meta) -> Ref<Asset> {
+            return Ref<Asset>(InputAssetIO::ImportContext(h, meta));
         }}
     };
     

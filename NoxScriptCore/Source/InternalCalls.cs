@@ -27,6 +27,23 @@ internal static unsafe class InternalCalls
     private static delegate*<uint> Input_IsCursorLocked;
     private static delegate*<Vector2*, void> Input_GetMousePosition;
     private static delegate*<uint> Input_IsMouseInView;
+    private static delegate*<int, int, int> Input_GetKeyState;
+    private static delegate*<int, int, Vector3*, void> Input_GetKeyValue;
+    private static delegate*<int> Input_GetAnyKeyPressed;
+    private static delegate*<int, uint> Input_IsGamepadConnected;
+    private static delegate*<int, uint, byte*, int, int> Input_GetKeyName;
+    private static delegate*<NativeString, int> Input_KeyFromName;
+    private static delegate*<NativeString, ulong> Input_FindAction;
+    private static delegate*<ulong, InputActionValue*, void> Input_GetActionState;
+    private static delegate*<NativeString, int, uint> Input_AddMappingContext;
+    private static delegate*<NativeString, uint> Input_RemoveMappingContext;
+    private static delegate*<NativeString, uint> Input_HasMappingContext;
+    private static delegate*<NativeString, int, uint> Input_Rebind;
+    private static delegate*<NativeString, uint> Input_ResetBinding;
+    private static delegate*<void> Input_ResetAllBindings;
+    private static delegate*<NativeString, uint, int> Input_GetBoundKey;
+    private static delegate*<NativeString, int, byte*, int, int> Input_FindBindingConflict;
+    private static delegate*<byte*, int, int> Input_GetMappableKeys;
     private static delegate*<Vector2*, void> Camera_GetViewSize;
     private static delegate*<float, float, Vector3d*, Vector3*, uint> Camera_ScreenPointToRay;
     private static delegate*<NativeString, double, double, double, ulong> Scene_Instantiate;
@@ -173,6 +190,117 @@ internal static unsafe class InternalCalls
     }
 
     internal static float GetScrollDelta() => Input_GetScrollDelta();
+
+    internal static int GetKeyState(int keycode, int gamepad) => Input_GetKeyState(keycode, gamepad);
+
+    internal static Vector3 GetKeyValue(int keycode, int gamepad)
+    {
+        Vector3 value;
+        Input_GetKeyValue(keycode, gamepad, &value);
+        return value;
+    }
+
+    internal static int GetAnyKeyPressed() => Input_GetAnyKeyPressed();
+    internal static bool IsGamepadConnected(int gamepad) => Input_IsGamepadConnected(gamepad) != 0;
+
+    // The engine writes UTF-8 into a buffer of ours (its length first, then the bytes), as GetMetadata.
+    private static string ReadText(System.Func<System.IntPtr, int, int> write)
+    {
+        int length = write(System.IntPtr.Zero, 0);
+        if (length <= 0)
+            return string.Empty;
+        byte[] bytes = new byte[length];
+        fixed (byte* buffer = bytes)
+            length = write((System.IntPtr)buffer, bytes.Length);
+        return length <= 0 ? string.Empty : Encoding.UTF8.GetString(bytes, 0, Math.Min(length, bytes.Length));
+    }
+
+    internal static string GetKeyName(int keycode, bool display) =>
+        ReadText((buffer, capacity) => Input_GetKeyName(keycode, display ? 1u : 0u, (byte*)buffer, capacity));
+
+    internal static int KeyFromName(string name)
+    {
+        using NativeString nativeName = new(name);
+        return Input_KeyFromName(nativeName);
+    }
+
+    internal static ulong FindInputAction(string name)
+    {
+        using NativeString nativeName = new(name);
+        return Input_FindAction(nativeName);
+    }
+
+    internal static InputActionValue GetInputActionState(ulong action)
+    {
+        InputActionValue value;
+        Input_GetActionState(action, &value);
+        return value;
+    }
+
+    internal static bool AddMappingContext(string name, int priority)
+    {
+        using NativeString nativeName = new(name);
+        return Input_AddMappingContext(nativeName, priority) != 0;
+    }
+
+    internal static bool RemoveMappingContext(string name)
+    {
+        using NativeString nativeName = new(name);
+        return Input_RemoveMappingContext(nativeName) != 0;
+    }
+
+    internal static bool HasMappingContext(string name)
+    {
+        using NativeString nativeName = new(name);
+        return Input_HasMappingContext(nativeName) != 0;
+    }
+
+    internal static bool Rebind(string mappableName, int keycode)
+    {
+        using NativeString nativeName = new(mappableName);
+        return Input_Rebind(nativeName, keycode) != 0;
+    }
+
+    internal static bool ResetBinding(string mappableName)
+    {
+        using NativeString nativeName = new(mappableName);
+        return Input_ResetBinding(nativeName) != 0;
+    }
+
+    internal static void ResetAllBindings() => Input_ResetAllBindings();
+
+    internal static int GetBoundKey(string mappableName, bool defaultKey)
+    {
+        using NativeString nativeName = new(mappableName);
+        return Input_GetBoundKey(nativeName, defaultKey ? 1u : 0u);
+    }
+
+    internal static string FindBindingConflict(string mappableName, int keycode)
+    {
+        NativeString nativeName = new(mappableName);
+        try
+        {
+            return ReadText((buffer, capacity) => Input_FindBindingConflict(nativeName, keycode, (byte*)buffer, capacity));
+        }
+        finally
+        {
+            nativeName.Dispose();
+        }
+    }
+
+    internal static MappableKey[] GetMappableKeys()
+    {
+        string text = ReadText((buffer, capacity) => Input_GetMappableKeys((byte*)buffer, capacity));
+        var keys = new System.Collections.Generic.List<MappableKey>();
+        foreach (string line in text.Split('\n', System.StringSplitOptions.RemoveEmptyEntries))
+        {
+            string[] parts = line.Split('\t');
+            if (parts.Length < 4)
+                continue;
+            keys.Add(new MappableKey(parts[0], parts[1], (KeyCode)int.Parse(parts[2]), (KeyCode)int.Parse(parts[3])));
+        }
+        return keys.ToArray();
+    }
     internal static void SetCursorLocked(bool locked) => Input_SetCursorLocked(locked ? 1u : 0u);
     internal static bool IsCursorLocked() => Input_IsCursorLocked() != 0;
 

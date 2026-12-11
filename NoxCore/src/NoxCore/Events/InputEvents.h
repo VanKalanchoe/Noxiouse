@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Event.h"
+#include "NoxCore/Input/Key.h"
 
 #include <cstdint>
 #include <format>
@@ -29,7 +30,8 @@ namespace Nox {
 	class KeyEvent : public Event
 	{
 	public:
-		inline int GetKeyCode() const { return m_KeyCode; }
+		inline int GetKeyCode() const { return m_KeyCode; } // SDL's scancode (the physical key)
+		inline Key GetKey() const { return static_cast<Key>(static_cast<uint16_t>(m_KeyCode)); }
 		
 		EVENT_CLASS_CATEGORY(EventCategoryKeyboard | EventCategoryInput)
 	protected:

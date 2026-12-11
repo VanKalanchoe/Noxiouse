@@ -31,6 +31,8 @@ namespace Nox
         case AssetType::Volume: return "AssetType::Volume";
         case AssetType::Vfx: return "AssetType::Vfx";
         case AssetType::UIDocument: return "AssetType::UIDocument";
+        case AssetType::InputAction: return "AssetType::InputAction";
+        case AssetType::InputMappingContext: return "AssetType::InputMappingContext";
         }
 
         return "AssetType::<Invalid>";
@@ -63,6 +65,8 @@ namespace Nox
         if (assetType == "AssetType::Volume") return AssetType::Volume;
         if (assetType == "AssetType::Vfx") return AssetType::Vfx;
         if (assetType == "AssetType::UIDocument") return AssetType::UIDocument;
+        if (assetType == "AssetType::InputAction") return AssetType::InputAction;
+        if (assetType == "AssetType::InputMappingContext") return AssetType::InputMappingContext;
 
         return AssetType::None;
     }

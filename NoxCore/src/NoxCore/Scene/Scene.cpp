@@ -41,6 +41,7 @@
 #include "NoxCore/Project/Project.h"
 #include "NoxCore/Renderer/DynamicMesh.h"
 #include "NoxCore/Scripting/ScriptEngine.h"
+#include "NoxCore/Input/InputSystem.h"
 #include "NoxCore/Voxel/VoxelCollision.h"
 #include "NoxCore/Voxel/VoxelEdits.h"
 #include "NoxCore/Core/Hash.h"
@@ -1202,6 +1203,9 @@ namespace Nox
         StartTimelines();
         StartParticles();
         StartAudio();
+        // The player's input actions: the project's default contexts and saved key bindings, before scripts start (they add
+        // contexts in OnCreate). Started once per Play: a scene change keeps the contexts (EditorLayer / RuntimeLayer end it).
+        InputSystem::BeginPlay();
         
         // Scripting
         {

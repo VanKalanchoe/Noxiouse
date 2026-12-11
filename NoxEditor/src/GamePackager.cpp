@@ -265,6 +265,10 @@ namespace Nox
             roots.push_back(mixer);
         else
             report.Warnings.push_back("The project's audio mixer (" + config.AudioMixer.generic_string() + ") is not in the asset registry: the game uses the default buses");
+        // The default input mapping contexts (Project Settings > Input) and, through them, their actions.
+        for (const ProjectInputContext& input : config.InputContexts)
+            if (input.Context && assetManager->IsAssetHandleValid(input.Context))
+                roots.push_back(input.Context);
         if (settings.AllScenes)
         {
             for (const auto& [handle, metadata] : assetManager->GetAssetRegistry())
