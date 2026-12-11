@@ -23,6 +23,15 @@ tokens:
   TextMuted: "#9A9FAD"
   TextFaint: "#6E7381"
   ProjectInitial: "#9A9FAD"
+  # Editor panels' own marks for selection, hover and status (no blue, plan step U6). Colours that say what something is (gizmo
+  # axes, pin types, asset and entity kinds) keep their colours.
+  StatusInfo: "#C3C7D1"
+  InspectorSelectionBadge: "#EDEEF2"
+  TableRowSelected: "#EDEEF22E"
+  TransitionHovered: "#FFFFFF"
+  ClipRange: "#EDEEF233"
+  ClipRangeEdge: "#EDEEF2"
+  TimelineMuteBox: "#9A9FAD"
 
 # Switches the editor reads (UITheme::GetSetting).
 settings:

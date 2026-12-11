@@ -40,7 +40,6 @@ namespace Nox
         std::string m_Name;
         Ref<NoxUI::UIStackBox> m_Body;
         Ref<NoxUI::UIElement> m_SaveButton;
-        Ref<NoxUI::UIElement> m_Status;
         Ref<NoxUI::UIElement> m_Preview;
         std::unordered_map<std::string, bool> m_ExpandedSections;
         std::string m_LastRenderingStyle;

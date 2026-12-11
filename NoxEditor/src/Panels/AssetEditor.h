@@ -12,6 +12,7 @@
 
 namespace NoxUI
 {
+        class UIButton;
         class UIDockSpace;
         class UIElement;
     }
@@ -58,6 +59,11 @@ namespace Nox
         std::function<void(NoxUI::UINotification)> Notify;
         std::function<void(AssetHandle)> OpenAsset;
     };
+
+    // The Save button every asset editor's toolbar has, kept up to date once a frame: lit ("on") while there are unsaved edits,
+    // greyed out otherwise, its tooltip naming the file (`note` added on a line of its own). The file name is not repeated next to
+    // the button: the tab names the asset (with "*" while unsaved), and saving says so in a toast (Notify).
+    void RefreshSaveButton(NoxUI::UIButton& button, bool dirty, AssetHandle handle, const std::string& note = {});
 
     // Which editor opens an asset type (Unreal's asset type actions): a type registers a factory; the Content Browser and the
     // Inspector open assets through it, and the editor layer has no switch over asset types.

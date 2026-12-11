@@ -51,7 +51,6 @@ namespace Nox
         bool m_Rebuild = true;
         Ref<NoxUI::UIStackBox> m_Body;
         Ref<NoxUI::UIElement> m_SaveButton;
-        Ref<NoxUI::UIElement> m_Status;
         EditorSectionState m_Expanded{ "InputAssetEditor" }; // (which sections are open, saved per project)
     };
 

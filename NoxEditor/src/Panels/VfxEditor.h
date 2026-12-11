@@ -12,6 +12,7 @@ namespace NoxUI
 {
     class UIStackBox;
     class UITimeline;
+    class UIButton;
     class UILabel;
 }
 
@@ -71,6 +72,6 @@ namespace Nox
         Ref<NoxUI::UIStackBox> m_DetailsBox;
         Ref<NoxUI::UITimeline> m_Timeline;
         Ref<NoxUI::UILabel> m_TimeLabel;
-        Ref<NoxUI::UILabel> m_StatusLabel;
+        Ref<NoxUI::UIButton> m_SaveButton;
     };
 }

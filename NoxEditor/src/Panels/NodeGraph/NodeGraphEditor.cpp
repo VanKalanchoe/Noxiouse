@@ -510,9 +510,7 @@ namespace Nox
         if (m_SaveButton)
         {
             // Only something to save makes it a button to press (Unreal greys it out too).
-            m_SaveButton->StyleVariant = m_Dirty ? "on" : "";
-            m_SaveButton->SetEnabled(m_Dirty);
-            m_SaveButton->Tooltip = m_Dirty ? "Write the graph to its file (Ctrl+S)" : "Saved: nothing changed since";
+            RefreshSaveButton(*m_SaveButton, m_Dirty, m_Handle, "Ctrl+S in this window");
         }
         if (m_UndoButton)
             m_UndoButton->SetEnabled(!m_UndoStack.empty() || m_EditPending);
@@ -521,7 +519,7 @@ namespace Nox
         if (m_Status)
         {
             const size_t nodes = m_Asset ? m_Asset->Graph.Nodes.size() : 0;
-            m_Status->Text = m_Kind + "   |   " + std::to_string(nodes) + (nodes == 1 ? " node" : " nodes") + (m_Dirty ? "   |   unsaved" : "");
+            m_Status->Text = m_Kind + "   |   " + std::to_string(nodes) + (nodes == 1 ? " node" : " nodes");
         }
     }
 

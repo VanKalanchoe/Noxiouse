@@ -239,7 +239,7 @@ namespace Nox
         root->Padding = NoxUI::UIThickness::All(10.0f);
         m_Root = root;
 
-        // Toolbar: Save, the clip's file and figures.
+        // Toolbar: Save (lit while unsaved; the tab names the clip), the clip's figures.
         auto bar = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Horizontal, 8.0f);
         bar->WidthMode = NoxUI::UISizeMode::Fill;
         Ref<NoxUI::UIButton> save(new NoxUI::UIButton("Save", [this]() { Save(); }));
@@ -249,11 +249,9 @@ namespace Nox
         root->AddChild(bar);
         NoxUI::AppendSync(*bar, [this, save, info]()
         {
-            save->SetEnabled(m_Dirty);
-            save->StyleVariant = m_Dirty ? "on" : "";
+            RefreshSaveButton(*save, m_Dirty, m_Clip);
             const AnimationSequence* clip = Clip(m_Clip);
-            info->Text = clip ? std::format("{}   |   {:.3f} s, {} channels, {:.0f} ticks per second{}", AssetManager::GetMetadata(m_Clip).FilePath.generic_string(),
-                                            clip->Duration, clip->Channels.size(), clip->TicksPerSecond, m_Dirty ? "   |   unsaved" : "")
+            info->Text = clip ? std::format("{:.3f} s, {} channels, {:.0f} ticks per second", clip->Duration, clip->Channels.size(), clip->TicksPerSecond)
                               : std::string("Loading");
         });
 

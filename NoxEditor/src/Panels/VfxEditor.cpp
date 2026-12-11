@@ -153,8 +153,6 @@ namespace Nox
     void VfxEditor::MarkDirty(bool restartPreview)
     {
         m_Dirty = true;
-        if (m_StatusLabel)
-            m_StatusLabel->Text = "Unsaved changes *";
         SyncScenePreview(restartPreview);
         SyncTimelineMarkers();
     }
@@ -203,8 +201,6 @@ namespace Nox
         }
         asset->FilePath = savePath;
         m_Dirty = false;
-        if (m_StatusLabel)
-            m_StatusLabel->Text = "Saved";
         if (Notify)
             Notify({ NoxUI::UINotificationSeverity::Success, "VFX saved", savePath.filename().string() });
     }
@@ -217,8 +213,6 @@ namespace Nox
         if (!asset->Load(asset->FilePath))
             return false;
         m_Dirty = false;
-        if (m_StatusLabel)
-            m_StatusLabel->Text = "Reverted";
         m_SelectedLayer = asset->Layers.empty() ? -1 : 0;
         RebuildLeftPane();
         RebuildDetailsPane();
@@ -250,15 +244,28 @@ namespace Nox
         auto toolbar = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Horizontal, 6.0f);
         toolbar->WidthMode = NoxUI::UISizeMode::Fill;
 
-        auto saveBtn = NoxUI::Button("Save .nvfx", [this]() { Save(); });
+        // Save (lit while unsaved; the tab names the asset, a toast says it was saved), Revert, the presets, the preview.
+        auto saveBtn = NoxUI::Button("Save", [this]() { Save(); });
         saveBtn->Padding = NoxUI::UIThickness::Symmetric(10.0f, 4.0f);
+        m_SaveButton = saveBtn;
         toolbar->AddChild(saveBtn);
 
-        auto revertBtn = NoxUI::Button("Revert", [this]() { RevertToDisk(); });
+        auto revertBtn = NoxUI::Button("Revert", [this]()
+        {
+            if (!m_Dirty)
+                return;
+            const bool reverted = RevertToDisk();
+            if (Notify)
+                Notify(reverted ? NoxUI::UINotification{ NoxUI::UINotificationSeverity::Info, "VFX reverted", "Back to the saved file." }
+                                : NoxUI::UINotification{ NoxUI::UINotificationSeverity::Error, "Not reverted", "The file could not be read back. The edits stay." });
+        });
         revertBtn->Padding = NoxUI::UIThickness::Symmetric(8.0f, 4.0f);
+        revertBtn->Tooltip = "Drop the unsaved edits: the asset as its file has it";
         toolbar->AddChild(revertBtn);
 
-        toolbar->AddChild(NoxUI::Label("| Presets:", 13.0f));
+        auto presetsLabel = NoxUI::Label("Presets", 15.0f).TextColor("TextMuted").VAlign(NoxUI::UIAlignment::Center).Get();
+        presetsLabel->Margin = NoxUI::UIThickness{ 12.0f, 0.0f, 0.0f, 0.0f };
+        toolbar->AddChild(presetsLabel);
         for (const char* preset : { "Teleport", "Fireball", "Lightning" })
         {
             auto pBtn = NoxUI::Button(preset, [this, name = std::string(preset)]()
@@ -277,7 +284,6 @@ namespace Nox
             toolbar->AddChild(pBtn);
         }
 
-        toolbar->AddChild(NoxUI::Label("|", 13.0f));
         auto playBtn = NoxUI::Button("Play / Pause", [this]()
         {
             m_Playing = !m_Playing;
@@ -295,10 +301,6 @@ namespace Nox
         restartBtn->Padding = NoxUI::UIThickness::Symmetric(8.0f, 4.0f);
         toolbar->AddChild(restartBtn);
 
-        m_StatusLabel = NoxUI::Label("Ready", 13.0f);
-        m_StatusLabel->WidthMode = NoxUI::UISizeMode::Fill;
-        m_StatusLabel->FlexWeight = 1.0f;
-        toolbar->AddChild(m_StatusLabel);
 
         root->AddChild(toolbar);
         root->AddChild(NoxUI::MakeUI<NoxUI::UISeparator>());
@@ -743,6 +745,8 @@ namespace Nox
         const auto now = std::chrono::steady_clock::now();
         const float dt = std::clamp(std::chrono::duration<float>(now - m_LastTick).count(), 0.0f, 0.1f);
         m_LastTick = now;
+        if (m_SaveButton)
+            RefreshSaveButton(*m_SaveButton, m_Dirty, m_Handle);
 
         VfxAsset* asset = GetAsset();
         if (!asset)
