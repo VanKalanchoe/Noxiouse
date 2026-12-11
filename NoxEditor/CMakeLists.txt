@@ -99,6 +99,9 @@ foreach(NOX_SKIPPED_FOLDER ${NOX_INSTALL_SKIP_ASSET_FOLDERS})
     list(APPEND NOX_INSTALL_ASSET_EXCLUDES PATTERN "${NOX_SKIPPED_FOLDER}" EXCLUDE)
 endforeach()
 install(DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/assets" DESTINATION . COMPONENT NoxEditor ${NOX_INSTALL_ASSET_EXCLUDES})
+# RTXDI's shader headers, which the ReSTIR shaders include: the installed editor (and the games it packages) find them through the
+# renderer's search path assets/shaders/ThirdParty/RTXDI/Include (the source tree's NoxCore/vendors/RTXDI is not next to an install).
+install(DIRECTORY "${CMAKE_SOURCE_DIR}/NoxCore/vendors/RTXDI/Include" DESTINATION assets/shaders/ThirdParty/RTXDI COMPONENT NoxEditor)
 
 add_custom_command(TARGET ${PROJECT_NAME} POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E make_directory

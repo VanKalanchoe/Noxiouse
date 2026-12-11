@@ -30,6 +30,13 @@ namespace Nox
         };
     }
 
+    nri::Pipeline Renderer::createBuiltPipeline(const nri::PipelineDesc& desc)
+    {
+        nri::Pipeline pipeline = m_device.createPipeline(desc, m_shaderCompiler.handle());
+        pipeline.requireBuilt(); // (built now: its result is final)
+        return pipeline;
+    }
+
     nri::Pipeline Renderer::buildCustomLitDeferredPipeline(bool forceCompile)
     {
         // Built on the calling thread, a compile error thrown at once (nri::PipelineDesc::buildNow): a Material Shader is the project's
@@ -42,7 +49,7 @@ namespace Nox
         desc.shaders.push_back({ .stage = NRI_SHADER_STAGE_TASK, .entryPoint = "taskMain", .sourcePath = source });
         desc.shaders.push_back({ .stage = NRI_SHADER_STAGE_MESH, .entryPoint = "meshMain", .sourcePath = source });
         desc.shaders.push_back({ .stage = NRI_SHADER_STAGE_FRAGMENT, .entryPoint = "fragMain", .sourcePath = source });
-        return m_device.createPipeline(desc, m_shaderCompiler.handle());
+        return createBuiltPipeline(desc);
     }
 
     nri::Pipeline Renderer::buildCustomLitForwardPipeline(bool forceCompile, bool withGraphs, const char* fragEntry)
@@ -59,7 +66,7 @@ namespace Nox
         const std::string meshSource = withGraphs && std::filesystem::exists(graphMesh) ? graphMesh.generic_string() : std::string("assets/shaders/Material_PBR_Mesh.slang");
         desc.shaders.push_back({ .stage = NRI_SHADER_STAGE_MESH, .entryPoint = "meshMain", .sourcePath = meshSource });
         desc.shaders.push_back({ .stage = NRI_SHADER_STAGE_FRAGMENT, .entryPoint = fragEntry, .sourcePath = CustomLitShaders::ForwardSourcePath().generic_string() });
-        return m_device.createPipeline(desc, m_shaderCompiler.handle());
+        return createBuiltPipeline(desc);
     }
 
     nri::Pipeline Renderer::buildMaterialGraphGBufferPipeline(bool forceCompile, bool writeVelocity, bool allowVirtualTextures, bool allowSkinning)
@@ -67,7 +74,7 @@ namespace Nox
         nri::PipelineDesc desc = gbufferPipelineDesc(CustomLitShaders::GBufferSourcePath().generic_string(), writeVelocity, allowVirtualTextures, allowSkinning);
         desc.forceCompile = forceCompile;
         desc.buildNow = true;
-        return m_device.createPipeline(desc, m_shaderCompiler.handle());
+        return createBuiltPipeline(desc);
     }
 
     nri::Pipeline Renderer::buildMaterialGraphVisibilityPipeline(bool forceCompile, bool shadowDepth)
@@ -82,7 +89,7 @@ namespace Nox
         desc.shaders.push_back({ .stage = NRI_SHADER_STAGE_TASK, .entryPoint = "taskMain", .sourcePath = "assets/shaders/Material_PBR_MeshTask.slang" });
         desc.shaders.push_back({ .stage = NRI_SHADER_STAGE_MESH, .entryPoint = "meshMain", .sourcePath = source });
         desc.shaders.push_back({ .stage = NRI_SHADER_STAGE_FRAGMENT, .entryPoint = shadowDepth ? "depthMaskFragMain" : "fragMain", .sourcePath = source });
-        return m_device.createPipeline(desc, m_shaderCompiler.handle());
+        return createBuiltPipeline(desc);
     }
 
     nri::Pipeline Renderer::buildMaterialGraphRayTracingOffsetPipeline(bool forceCompile)
@@ -94,7 +101,7 @@ namespace Nox
         desc.buildNow = true;
         desc.shaders.push_back({ .stage = NRI_SHADER_STAGE_COMPUTE, .entryPoint = "computeMain",
                                  .sourcePath = CustomLitShaders::RayTracingOffsetSourcePath().generic_string() });
-        return m_device.createPipeline(desc, m_shaderCompiler.handle());
+        return createBuiltPipeline(desc);
     }
 
     nri::Pipeline Renderer::buildMaterialGraphEditorPipeline(bool selection)
@@ -107,7 +114,7 @@ namespace Nox
         desc.shaders.push_back({ .stage = NRI_SHADER_STAGE_TASK, .entryPoint = "taskMain", .sourcePath = "assets/shaders/Material_PBR_MeshTask.slang" });
         desc.shaders.push_back({ .stage = NRI_SHADER_STAGE_MESH, .entryPoint = "meshMain", .sourcePath = source });
         desc.shaders.push_back({ .stage = NRI_SHADER_STAGE_FRAGMENT, .entryPoint = "fragMain", .sourcePath = source });
-        return m_device.createPipeline(desc, m_shaderCompiler.handle());
+        return createBuiltPipeline(desc);
     }
 
     bool Renderer::createCustomLitPipelines(bool forceCompile)
@@ -765,7 +772,7 @@ namespace Nox
                 const BuildThreadPriority priority;
                 nri::PipelineDesc desc = rayTracingPassDesc(pass, graphMasks, false);
                 desc.buildNow = true;
-                return m_device.createPipeline(desc, m_shaderCompiler.handle());
+                return createBuiltPipeline(desc);
             });
         RayTracingPassPipelines pipelines;
         std::exception_ptr error;
@@ -804,7 +811,29 @@ namespace Nox
         const uint64_t hash = wanted ? rayTracingGraphsHash() : 0;
         if (wanted == m_rayTracingGraphMasks && hash == m_rayTracingGraphMasksHash)
             return;
-        installRayTracingPassPipelines(buildRayTracingPassPipelines(wanted), wanted, hash);
+        // A variant that cannot be built (a packaged game whose shader cache lacks it -- the user's crash: "No precompiled binary for
+        // .../ReSTIRDIFinalShadingGraphMask.slang and slang.dll is not available") must not end the game: the passes keep the variants
+        // without the graphs (the materials' own values in ray tracing), or, if those fail too, the pipelines they have.
+        try
+        {
+            installRayTracingPassPipelines(buildRayTracingPassPipelines(wanted), wanted, hash);
+            return;
+        }
+        catch (const std::exception& e)
+        {
+            NOX_CORE_ERROR("Material graphs: the ray tracing passes' {} variants could not be built ({})", wanted ? "graph" : "plain", e.what());
+        }
+        if (!wanted || !m_rayTracingGraphMasks)
+            return;
+        try
+        {
+            installRayTracingPassPipelines(buildRayTracingPassPipelines(false), false, 0);
+        }
+        catch (const std::exception& e)
+        {
+            NOX_CORE_ERROR("Material graphs: the ray tracing passes' plain variants could not be built either ({}); they keep the pipelines "
+                           "they had", e.what());
+        }
     }
 
     void Renderer::waitForCustomLitBuild()

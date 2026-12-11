@@ -1807,7 +1807,7 @@ namespace Nox
 
     void Renderer::bakePathTracerShaderTable()
     {
-        if (!m_pathTracerPipeline)
+        if (!m_pathTracerPipeline || m_pathTracerPipeline.hasFailed()) // (built now: hasFailed is final; such a pipeline has no handles)
             return;
         uint32_t handleSize = nriGetPipelineShaderGroupHandleSize(m_pathTracerPipeline.handle());
         if (handleSize == 0) handleSize = nriGetDeviceShaderGroupHandleSize(m_device.handle());
@@ -2389,7 +2389,10 @@ namespace Nox
         m_shaderCompiler = nri::createSlangCompiler();
         if (m_device)
             m_shaderCompiler.setTargetAPI(m_device.getAPI());
-        static constexpr std::array<std::string_view, 16> kSearchPaths = {
+        // RTXDI's headers: from the source tree next to the editor, else from assets/shaders/ThirdParty/RTXDI (a packaged game and an
+        // installed editor get them there -- GamePackager / the install rules). Last on the list, so the editor's own resolution and
+        // with it the shader cache's keys stay the same: the key hashes the included files' contents, which are the same files.
+        static constexpr std::array<std::string_view, 18> kSearchPaths = {
             "../NoxCore/src/NoxCore/Renderer",
             "shaders",
             "../shaders",
@@ -2405,7 +2408,9 @@ namespace Nox
             "../../../NoxCore/vendors/RTXDI/Include/Rtxdi",
             "../NoxCore/vendors/RTXDI/shaders",
             "../../NoxCore/vendors/RTXDI/shaders",
-            "../../../NoxCore/vendors/RTXDI/shaders"
+            "../../../NoxCore/vendors/RTXDI/shaders",
+            "assets/shaders/ThirdParty/RTXDI/Include",
+            "assets/shaders/ThirdParty/RTXDI/Include/Rtxdi"
         };
         m_shaderCompiler.setSearchPaths(kSearchPaths);
     }
@@ -5931,7 +5936,10 @@ namespace Nox
         // requested: the plain path tracer can consume their primary-surface lighting buffers (RTXPT-style hybrid).
         // Not without a TLAS: an empty scene (everything deleted) has none, and tracing a null or freed acceleration
         // structure is a device loss. The TLAS is prepared before the graph is built (drawFrame).
-        frame.runPathTracer = (m_pathTracingEnabled || m_debugMode == 18 || m_debugMode == 19) && uniformData.tlasDeviceAddress != 0;
+        // A path tracer whose pipeline did not build (a packaged game whose shader cache lacks it) leaves the frame to the hybrid
+        // renderer, not black.
+        frame.runPathTracer = (m_pathTracingEnabled || m_debugMode == 18 || m_debugMode == 19) && uniformData.tlasDeviceAddress != 0 &&
+                              !(m_pathTracerCompute ? m_pathTracerComputePipeline : m_pathTracerPipeline).hasFailed();
         frame.pathTracerUsesRTXDI = frame.runPathTracer && m_pathTracerUsesRTXDI;
         frame.totalDDGIProbes = getDDGIProbeCountTotal();
 
@@ -6870,7 +6878,16 @@ namespace Nox
             for (auto& [pipelineName, reloadFn] : reloads)
             {
                 NOX_CORE_INFO("Hot-reloading pipeline: {}", pipelineName);
-                reloadFn();
+                // A shader saved with an error: NoxRHI fails a hot reload's create (forceCompile) so the pipelines that work stay in
+                // place -- an uncaught error here ended the editor on D3D12 (Vulkan falls back to the last working binary itself).
+                try
+                {
+                    reloadFn();
+                }
+                catch (const std::exception& error)
+                {
+                    NOX_CORE_ERROR("Hot reload of {} failed; the pipeline keeps its last working build: {}", pipelineName, error.what());
+                }
             }
             return;
         }

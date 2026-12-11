@@ -1651,6 +1651,9 @@ namespace Nox
         void createSceneOutlinePipeline(bool forceCompile = false);
         // The Custom Lit pass's and the forward variant's pipelines from the generated sources (CustomLitShaders.h); false when they fail.
         bool createCustomLitPipelines(bool forceCompile);
+        // A pipeline built now (desc.buildNow) that throws when it does not build -- for the builds with a fallback of their own (Custom
+        // Lit, the graph variants): NoxRHI otherwise gives back a pipeline that did not build and skips its work. Any thread.
+        nri::Pipeline createBuiltPipeline(const nri::PipelineDesc& desc);
         nri::Pipeline buildCustomLitDeferredPipeline(bool forceCompile); // (any thread; throws when it does not compile)
         // `withGraphs`: its mesh stage with the material graphs too (a graph's World Position Offset: CustomLitShaders::ForwardMeshSourcePath).
         nri::Pipeline buildCustomLitForwardPipeline(bool forceCompile, bool withGraphs, const char* fragEntry = "fragMain");

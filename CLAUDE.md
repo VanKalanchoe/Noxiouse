@@ -29,6 +29,21 @@
   add_repo tool (push access), commit there, push, then point the Noxiouse submodule at the new commit in the same change. Do not
   call a bug "outside this session" because it is in NoxRHI. (NoxUI, NoxTasks, NoxNet, NoxMCP, NoxAudio are the user's libraries too.)
 
+## Standing permissions and rules (the user said these more than once -- never lose them)
+- **The user's own libraries may be changed and pushed** (the user: "its my library so you can push in it", "i gave you permission to
+  noxrhi and all my other modules"): **NoxRHI, NoxUI, NoxMCP, NoxNet, NoxAudio, NoxTasks** (submodules under `NoxCore/vendors/`,
+  repositories `VanKalanchoe/<Name>`). When the right fix is in one of them, fix it there -- never a workaround in the engine because
+  "it is outside this repository". Attach it with `add_repo` (access `push`), commit on **`main` and push straight to `main`** (the
+  user: "push to main directly" -- no side branches in the libraries; this session's proxy cannot delete remote branches), then
+  commit the engine's new submodule pointer together with the engine change (stage that submodule on purpose, nothing else under
+  `NoxCore/vendors`).
+- **Never half-baked.** When something does not work the right way, or the right fix is unclear, **ask the user** instead of shipping a
+  partial fix or a workaround.
+- Do not change `Renderer::createTextureImage` / `TEXTURE_PATH_FOX` (loads `assets/models/Fox/Texture.png` at every start) unless the
+  user says so.
+- Never move, delete or add things in `NoxEditor/assets` (the engine's assets) unless asked; "project folder" means the game project.
+- File dialogs: SDL's (`Utility::OpenFileAsync` / `SaveFileAsync`, like the importer), never `IFileOpenDialog`.
+
 ## The user's local test assets (on their machine, NOT in git -- never assume they are missing)
 `.gitignore` excludes `Facerun/Assets/Models` and `*.nanim`, and some test scenes are not committed, so a fresh clone (this cloud
 container) does not have them. The user has, under `Facerun/Assets`:

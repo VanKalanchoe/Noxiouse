@@ -315,6 +315,28 @@ namespace Nox
                                           " (see the \"Engine folder\" line at the top of the Output Log; --engine-folder=<path> picks one)");
         }
 
+        // RTXDI's headers (ReSTIR DI / GI / PT and their material graph variants include them). A shader's cache key hashes the files it
+        // includes, so a game that cannot find them computes other keys than the editor and finds no binary -- the packaged game's
+        // "No precompiled binary for 'assets/shaders/RTXDI/...'" on 2026-12-11. The editor reads them from the source tree; an installed
+        // editor already has them in assets/shaders/ThirdParty (copied above). The game finds them there (Renderer::createCompiler).
+        if (!settings.Server && !std::filesystem::exists(output / "assets/shaders/ThirdParty/RTXDI/Include"))
+        {
+            bool found = false;
+            for (const char* candidate : { "../NoxCore/vendors/RTXDI/Include", "../../NoxCore/vendors/RTXDI/Include", "../../../NoxCore/vendors/RTXDI/Include" })
+            {
+                const std::filesystem::path include = std::filesystem::current_path() / candidate;
+                if (!std::filesystem::exists(include / "Rtxdi"))
+                    continue;
+                copier.Tree(include, output / "assets/shaders/ThirdParty/RTXDI/Include", [](const std::filesystem::path&, bool) { return false; });
+                found = true;
+                break;
+            }
+            if (!found)
+                report.Warnings.push_back("RTXDI's shader headers (NoxCore/vendors/RTXDI/Include) were not found next to the engine folder " +
+                                          std::filesystem::current_path().generic_string() +
+                                          ": the game cannot find the ReSTIR shaders' binaries and runs without ReSTIR (its fallbacks)");
+        }
+
         std::vector<AssetHandle> roots{ config.StartScene };
         if (const AssetHandle mixer = assetManager->FindHandleByPath(config.AudioMixer, AssetType::AudioMixer))
             roots.push_back(mixer);

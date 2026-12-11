@@ -598,6 +598,20 @@ Built items many of which the user has not tested yet (marked "untested"); the p
   Emission Scale, only meshes with Emit entries are lights. Open: the user's path tracer renders black (not caused by the import as far as
   the code shows; isolation asked).
 
+- 2026-12-11 (waiting for the user's test): **the packaged game crashed at start** (the user's `NoxPackaged.log`: 13 ReSTIR
+  pipelines *No precompiled binary ... and slang.dll is not available*, then *Unhandled exception: nriCreatePipeline* on
+  `ReSTIRDIFinalShadingGraphMask.slang`). Cause 1: a shader's cache key hashes the files it includes; the game did not find RTXDI's
+  headers (the editor reads them from `NoxCore/vendors/RTXDI/Include`), so it looked for other keys than the editor compiled.
+  `GamePackager` copies them into `assets/shaders/ThirdParty/RTXDI/Include`, the install step too, `Renderer::createCompiler` searches
+  there last (the editor's keys unchanged). Cause 2: a failed create threw out of the renderer. **NoxRHI 8497ddf, e187c42, 4c2ae10
+  (main):** a pipeline that does not build is created as a failed pipeline on every backend (D3D12 included), its work skipped at bind,
+  `hasFailed()` (never waits) / `error()` / `requireBuilt()`; a hot reload still fails the create. Engine: ReSTIR GI / DI /
+  presampling / PT run only with pipelines that built, a failed path tracer leaves the frame to the hybrid renderer, Custom Lit and the
+  graph variants keep their fallbacks through `createBuiltPipeline`, the hot reload loop catches errors (ended the editor on D3D12).
+  Offline: NoxRHI `PipelineFailureTest` 18 checks (Linux; Windows CI). Not run here: the engine on a GPU, a packaged game.
+  Still open from the same report: Package Game freezes the editor (17.9 s on the main thread) and copies the whole binary folder
+  (2.6 GB); the game logs *file not found* for `assets/models/Fox/Texture.png` (`Renderer::createTextureImage`, left as it is).
+
 - 2026-12-11 (waiting for the user's test): **shipping settings, player settings, save games** (the user: "a clean base I can
   use to make a shippable game. settings and so on"). Project Settings > Description (Display Name, Company, Version, Copyright,
   Choose Icon... / Clear Icon; an icon from outside is copied to `<Project>/Icon.png`) and Packaged Game > Default Resolution

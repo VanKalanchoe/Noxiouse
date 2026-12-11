@@ -8,6 +8,13 @@
 
 #include "FrameGraphResources.h"
 
+namespace
+{
+    // Created and built: a pipeline that did not build (a packaged game whose shader cache lacks it) is skipped by NoxRHI, so a pass
+    // that needs it does not run and the frame takes the pass's fallback (IBL ambient, the brute-force light loop, the plain path tracer).
+    bool Usable(const nri::Pipeline& pipeline) { return pipeline && !pipeline.hasFailed(); }
+}
+
 namespace Nox
 {
     void Renderer::addReSTIRGIPasses()
@@ -18,7 +25,7 @@ namespace Nox
                                  isReSTIRGIRequested() &&
                                  m_hasTLASBuild && m_sceneTLAS && (uniformData.tlasDeviceAddress != 0) &&
                                  (uniformData.sceneInstancesReference != 0) &&
-                                 m_restirGIInitialPipeline && m_restirGITemporalPipeline && m_restirGISpatialPipeline &&
+                                 Usable(m_restirGIInitialPipeline) && Usable(m_restirGITemporalPipeline) && Usable(m_restirGISpatialPipeline) &&
                                  m_restirGINeighborOffsetsBuffer;
         // When it does not run, resolveFrameUniforms falls back (IBL ambient for GI mode 2).
         if (!runReSTIRGI)
@@ -299,8 +306,8 @@ namespace Nox
         const bool runPresampling = rtxdiLighting && rtxdiLocalLightCount() > 0 &&
                                     (!m_frame.runPathTracer || m_frame.pathTracerUsesRTXDI) &&
                                     (m_rayTracingEnabled || m_frame.pathTracerUsesRTXDI) &&
-                                    m_restirDIPresamplePipeline && m_restirDIPresampleReGIRPipeline &&
-                                    m_restirDIWriteLightPDFPipeline && m_restirDIReduceLightPDFMipPipeline &&
+                                    Usable(m_restirDIPresamplePipeline) && Usable(m_restirDIPresampleReGIRPipeline) &&
+                                    Usable(m_restirDIWriteLightPDFPipeline) && Usable(m_restirDIReduceLightPDFMipPipeline) &&
                                     (uniformData.lightDataReference != 0);
         if (!runPresampling)
             return;
@@ -479,8 +486,8 @@ namespace Nox
                                  (m_rayTracingEnabled || m_frame.pathTracerUsesRTXDI) &&
                                  m_directLightingMode == 1 &&
                                  m_hasTLASBuild && m_sceneTLAS && (uniformData.tlasDeviceAddress != 0) &&
-                                 m_restirDIInitialPipeline && m_restirDITemporalPipeline &&
-                                 m_restirDISpatialPipeline && m_restirDIFinalShadingPipeline &&
+                                 Usable(m_restirDIInitialPipeline) && Usable(m_restirDITemporalPipeline) &&
+                                 Usable(m_restirDISpatialPipeline) && Usable(m_restirDIFinalShadingPipeline) &&
                                  m_restirGINeighborOffsetsBuffer && (uniformData.lightDataReference != 0);
         // When it does not run, resolveFrameUniforms falls back to the brute-force loop (e.g. TLAS build pending).
         if (!runReSTIRDI)
@@ -781,7 +788,7 @@ namespace Nox
 
     void Renderer::addReSTIRPTPasses()
     {
-        const bool runReSTIRPT = m_frame.runPathTracer && m_restirPTEnabled && m_restirPTInitialPipeline && m_restirPTFinalShadingPipeline &&
+        const bool runReSTIRPT = m_frame.runPathTracer && m_restirPTEnabled && Usable(m_restirPTInitialPipeline) && Usable(m_restirPTFinalShadingPipeline) &&
                                  m_restirPTContext && (uniformData.tlasDeviceAddress != 0) && (uniformData.lightDataReference != 0);
         if (!runReSTIRPT)
             return;
@@ -806,7 +813,7 @@ namespace Nox
         frame.ptFinalShadingInputBuffer = ptBufferIndices.finalShadingInputBufferIndex;
         // Temporal resampling only runs when the resampling mode needs it, so the buffer indices genuinely differ (None
         // mode leaves both equal to 0, matching Initial's own gate).
-        frame.restirPTTemporalActive = m_restirPTTemporalPipeline && frame.ptTemporalInputBuffer != frame.ptInitialOutputBuffer;
+        frame.restirPTTemporalActive = Usable(m_restirPTTemporalPipeline) && frame.ptTemporalInputBuffer != frame.ptInitialOutputBuffer;
         // NRD PT flushes its history when the camera moved (shared with the plain path tracer's view tracking).
         frame.restirPTCameraMoved = (uniformData.view != m_pathTracerPrevView);
         m_pathTracerPrevView = uniformData.view;
