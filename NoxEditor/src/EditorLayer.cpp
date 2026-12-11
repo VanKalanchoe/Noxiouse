@@ -5085,7 +5085,7 @@ namespace Nox
                 {
                     if (!m_ProjectSettings.GetRoot())
                         m_ProjectSettings.BuildUI(&uiLayer->GetContext());
-                    OpenToolWindow("Project Settings", m_ProjectSettings.GetRoot(), { 470.0f, 640.0f });
+                    OpenToolWindow("Project Settings", m_ProjectSettings.GetRoot(), { 980.0f, 700.0f });
                 }, false, true, false, false, "What the project keeps: start scene, render quality and its saved settings, game window, physical surfaces."},
                 {"Render Graph", "", [this, uiLayer]()
                 {

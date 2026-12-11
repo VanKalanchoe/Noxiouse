@@ -17,6 +17,7 @@
 #include <NoxUI/Core/UIBuilder.h>
 #include <NoxUI/Layout/UILayout.h>
 #include <NoxUI/Widgets/UIButton.h>
+#include <NoxUI/Widgets/UICategorySidebar.h>
 #include <NoxUI/Widgets/UILabel.h>
 #include <NoxUI/Widgets/UIScrollView.h>
 #include <NoxUI/Widgets/UITextInput.h>
@@ -43,6 +44,104 @@ namespace Nox
         }
 
         constexpr auto kQualities = Renderer::QualityPresets;
+
+        constexpr const char* kSavedNote = "Saved in the project file at each change.";
+
+        std::string Lower(std::string text)
+        {
+            for (char& c : text)
+                c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+            return text;
+        }
+
+        // What the search looks at in one row of a page: a property row's label, every other label's text (headers, notes,
+        // buttons' text), not the values in fields and choices.
+        void CollectSearchText(const NoxUI::UIElement& element, std::string& out)
+        {
+            if (const auto* row = dynamic_cast<const NoxUI::UIPropertyRow*>(&element))
+            {
+                if (!row->GetChildren().empty())
+                    CollectSearchText(*row->GetChildren().front(), out);
+                return;
+            }
+            if (const auto* label = dynamic_cast<const NoxUI::UILabel*>(&element))
+            {
+                out += label->Text;
+                out += '\n';
+                return;
+            }
+            for (const Ref<NoxUI::UIElement>& child : element.GetChildren())
+                if (child)
+                    CollectSearchText(*child, out);
+        }
+
+        bool RowMatches(const NoxUI::UIElement& row, const std::string& lowerQuery)
+        {
+            std::string text;
+            CollectSearchText(row, text);
+            return Lower(std::move(text)).find(lowerQuery) != std::string::npos;
+        }
+    }
+
+    NoxUI::UIPropertyRows ProjectSettingsPanel::BeginPage(const std::string& id, const std::string& title, const std::string& subtitle,
+                                                         const std::string& subtitleTooltip)
+    {
+        Page page;
+        page.Id = id;
+        auto root = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Vertical, 4.0f);
+        root->WidthMode = NoxUI::UISizeMode::Fill;
+        auto heading = NoxUI::Label(title, 28.0f).Get();
+        root->AddChild(heading);
+        auto line = NoxUI::Label(subtitle, 16.0f).TextColor("TextMuted").Get();
+        line->WordWrap = true;
+        line->WidthMode = NoxUI::UISizeMode::Fill;
+        line->Tooltip = subtitleTooltip.empty() ? std::string(kSavedNote) : (subtitleTooltip + "\n\n" + kSavedNote);
+        root->AddChild(line);
+        page.Body = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Vertical, 8.0f);
+        page.Body->WidthMode = NoxUI::UISizeMode::Fill;
+        page.Body->Margin = NoxUI::UIThickness{ 0.0f, 18.0f, 0.0f, 0.0f };
+        root->AddChild(page.Body);
+        page.Root = root;
+        m_Pages.push_back(page);
+        return NoxUI::UIPropertyRows(page.Body, m_Context);
+    }
+
+    void ProjectSettingsPanel::ShowSelectedPage()
+    {
+        if (!m_PageHost)
+            return;
+        m_PageHost->ClearChildren();
+        for (const Page& page : m_Pages)
+            if (page.Id == m_Selected)
+                m_PageHost->AddChild(page.Root);
+    }
+
+    int ProjectSettingsPanel::PageMatches(const std::string& id, const std::string& query) const
+    {
+        const std::string lower = Lower(query);
+        int count = 0;
+        for (const Page& page : m_Pages)
+            if (page.Id == id)
+                for (const Ref<NoxUI::UIElement>& row : page.Body->GetChildren())
+                    if (row && RowMatches(*row, lower))
+                        ++count;
+        return count;
+    }
+
+    void ProjectSettingsPanel::ApplySearch()
+    {
+        // Rows that do not match are hidden on every page; a page with none left drops out of the list (MatchCount), and the
+        // first page still listed is shown when the one picked dropped out.
+        const std::string lower = Lower(m_Query);
+        for (const Page& page : m_Pages)
+            for (const Ref<NoxUI::UIElement>& row : page.Body->GetChildren())
+                if (row)
+                    row->Visible = lower.empty() || RowMatches(*row, lower);
+        if (!m_Sidebar)
+            return;
+        const std::vector<std::string> visible = m_Sidebar->GetVisibleIds();
+        if (!visible.empty() && std::find(visible.begin(), visible.end(), m_Selected) == visible.end())
+            m_Sidebar->SetSelected(visible.front(), true);
     }
 
     const Ref<NoxUI::UIElement>& ProjectSettingsPanel::BuildUI(NoxUI::UIContext* context)
@@ -50,33 +149,36 @@ namespace Nox
         m_Context = context;
         m_SurfaceFields.clear();
         m_Rebuild = false;
-        // The root stays (it is in a window); built again, only what is in it changes.
-        Ref<NoxUI::UIStackBox> root = m_Root ? Ref<NoxUI::UIStackBox>(static_cast<NoxUI::UIStackBox*>(m_Root.get())) : Ref<NoxUI::UIStackBox>(NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Vertical, 0.0f));
+        // The root stays (it is in a window); built again, only what is in it changes. Left: the category list with its search;
+        // right: the picked category's page (a title, one muted line, then its rows -- flat, no collapsing sections).
+        Ref<NoxUI::UIStackBox> root = m_Root ? Ref<NoxUI::UIStackBox>(static_cast<NoxUI::UIStackBox*>(m_Root.get())) : Ref<NoxUI::UIStackBox>(NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Horizontal, 0.0f));
         root->ClearChildren();
         root->WidthMode = NoxUI::UISizeMode::Fill;
         root->HeightMode = NoxUI::UISizeMode::Fill;
         root->StyleClass = "Surface";
         root->DrawBackground = true;
+        m_Root = root;
+        m_Pages.clear();
+
+        m_Sidebar = NoxUI::MakeUI<NoxUI::UICategorySidebar>();
+        root->AddChild(m_Sidebar);
         auto scroll = NoxUI::MakeUI<NoxUI::UIScrollView>();
         scroll->WidthMode = NoxUI::UISizeMode::Fill;
         scroll->HeightMode = NoxUI::UISizeMode::Fill;
         root->AddChild(scroll);
-        m_Body = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Vertical, 6.0f);
-        m_Body->WidthMode = NoxUI::UISizeMode::Fill;
-        m_Body->Padding = NoxUI::UIThickness::All(8.0f);
-        scroll->AddChild(m_Body);
-        m_Root = root;
+        m_PageHost = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Vertical, 0.0f);
+        m_PageHost->WidthMode = NoxUI::UISizeMode::Fill;
+        m_PageHost->Padding = NoxUI::UIThickness{ 32.0f, 24.0f, 32.0f, 32.0f };
+        scroll->AddChild(m_PageHost);
 
         ProjectConfig* config = Config();
         Renderer* r = m_Hooks.Render;
         if (!config || !r)
             return m_Root;
-        NoxUI::UIPropertyRows rows(m_Body, context);
-        rows.Note("Saved in the project file at each change.");
 
         // ---- Description (Unreal's Project > Description): what players see of the packaged game ----
         {
-            NoxUI::UIPropertyRows description = rows.Section("Description", true, m_Expanded.Get(),
+            NoxUI::UIPropertyRows description = BeginPage("description", "Description", "What players see of the packaged game.",
                 "The packaged game's name, maker, version and icon: its window title, the executable's icon and Details tab (Windows), "
                 "the player's folder for settings and saves, and C# Game.DisplayName / Version / Company.");
             auto save = []() { Project::SaveActive(); };
@@ -96,12 +198,7 @@ namespace Nox
                 return std::format("Executable version: {}.{}.{}.{}", numbers[0], numbers[1], numbers[2], numbers[3]);
             });
             description.String("Copyright", &config->Copyright, "(c) 2026 My Studio", save, "The executable's copyright line (Windows: Details tab).");
-            description.Text([]()
-            {
-                const ProjectConfig* c = Config();
-                return std::string("Icon: ") + (c && !c->Icon.empty() ? c->Icon.generic_string() : std::string("(none: the default icon)"));
-            });
-            description.Button("Choose Icon", [this]()
+            Ref<NoxUI::UIButton> chooseIcon(new NoxUI::UIButton("Choose Icon", [this]()
             {
                 Utility::OpenFileAsync("PNG image\0png\0", [this](std::string chosen)
                 {
@@ -128,9 +225,10 @@ namespace Nox
                     Project::SaveActive();
                     m_Rebuild = true;
                 });
-            }, "A PNG, square, 256 x 256 or larger (made into the sizes 16 to 256 when the game is packaged). One outside the project folder is "
-               "copied into it as Icon.png.");
-            description.Button("Clear Icon", [this]()
+            }));
+            chooseIcon->Tooltip = "A PNG, square, 256 x 256 or larger (made into the sizes 16 to 256 when the game is packaged). One outside the "
+                                  "project folder is copied into it as Icon.png.";
+            Ref<NoxUI::UIButton> clearIcon(new NoxUI::UIButton("Clear Icon", [this]()
             {
                 if (ProjectConfig* c = Config())
                 {
@@ -138,12 +236,20 @@ namespace Nox
                     Project::SaveActive();
                     m_Rebuild = true;
                 }
-            });
+            }));
+            clearIcon->SetEnabled(!config->Icon.empty());
+            // One row: the icon's file (or "Default icon"), then Choose / Clear.
+            auto iconName = NoxUI::Label(config->Icon.empty() ? std::string("Default icon") : config->Icon.generic_string())
+                                .TextColor(config->Icon.empty() ? "TextMuted" : "Text").VAlign(NoxUI::UIAlignment::Center).Get();
+            iconName->WidthMode = NoxUI::UISizeMode::Fill;
+            auto iconRow = NoxUI::HStack(8.0f, { iconName, chooseIcon, clearIcon }).Get();
+            iconRow->WidthMode = NoxUI::UISizeMode::Fill;
+            description.Row("Icon", iconRow, "The executable's and the game window's icon.");
         }
 
         // ---- Maps ----
         {
-            NoxUI::UIPropertyRows maps = rows.Section("Maps", true, m_Expanded.Get());
+            NoxUI::UIPropertyRows maps = BeginPage("maps", "Maps", "The scene the editor and the game start in.");
             // The list is read when the row is made; a scene saved later shows after the panel is opened again.
             const auto scenes = Scenes();
             std::vector<std::string> names{ "(none: an empty scene)" };
@@ -175,7 +281,9 @@ namespace Nox
 
         // ---- Rendering ----
         {
-            NoxUI::UIPropertyRows rendering = rows.Section("Rendering", true, m_Expanded.Get());
+            NoxUI::UIPropertyRows rendering = BeginPage("rendering", "Rendering", "The quality preset and the settings saved on top of it.",
+                "The project opens with the preset; the settings below replace the preset's choice for one feature each. Renderer "
+                "Settings (Window > Renderer Settings) changes them for this session only.");
             std::vector<std::string> names{ std::string("Auto (") + Renderer::GetQualityName(r->GetRecommendedQuality()) + " for this GPU)" };
             for (Renderer::RenderQuality quality : kQualities)
                 names.push_back(Renderer::GetQualityName(quality));
@@ -320,19 +428,16 @@ namespace Nox
 
         // ---- Input ----
         {
-            NoxUI::UIPropertyRows input = rows.Section("Input", true, m_Expanded.Get(),
-                "Which key bindings work from the start of Play (NoxEditor) and of the game (NoxRuntime) -- Unreal's Default Mapping "
-                "Contexts. Scripts turn others on and off (Input.AddMappingContext / RemoveMappingContext).");
-            input.Note("How input works (Unreal's Enhanced Input), in three parts:\n"
-                       "1. An Input Action is something the player does: IA_Jump (a button), IA_Move (two axes).\n"
-                       "2. An Input Mapping Context binds keys, mouse buttons and gamepad sticks to actions: Space to IA_Jump, W A S D to IA_Move.\n"
-                       "3. The contexts listed below are on from the first frame. A script reads an action -- "
-                       "Input.Action(\"IA_Jump\").Triggered, Input.Action(\"IA_Move\").Vector2 -- so players can rebind its keys.\n"
-                       "Make both in the Content Browser: Add > Input Action / Input Mapping Context; double-click one to edit it (or Edit Keys "
-                       "below for a default context: keys are added in its Mappings card with Add Mapping, not here). A "
-                       "script can also read a key directly (Input.IsKeyDown(KeyCode.Space)) without any of this.");
-            input.Note("Priority: when two contexts bind the same key, the one with the higher Priority gets it first; if its action has "
-                       "Consume Input ticked, the lower contexts do not see that key.");
+            NoxUI::UIPropertyRows input = BeginPage("input", "Input", "The key bindings that work from the first frame of Play and of the game.",
+                "How input works (Unreal's Enhanced Input), in three parts:\n"
+                "1. An Input Action is something the player does: IA_Jump (a button), IA_Move (two axes).\n"
+                "2. An Input Mapping Context binds keys, mouse buttons and gamepad sticks to actions: Space to IA_Jump, W A S D to IA_Move.\n"
+                "3. The contexts listed here are on from the first frame (Unreal's Default Mapping Contexts); scripts turn others on and off "
+                "(Input.AddMappingContext / RemoveMappingContext). A script reads an action -- Input.Action(\"IA_Jump\").Triggered, "
+                "Input.Action(\"IA_Move\").Vector2 -- so players can rebind its keys.\n"
+                "Make both in the Content Browser: Add > Input Action / Input Mapping Context; double-click one to edit it (or Edit Keys "
+                "here for a default context). A script can also read a key directly (Input.IsKeyDown(KeyCode.Space)) without any of this.\n"
+                "Players' rebound keys: InputBindings.yaml in the player's folder (Play: <Project>/Saved/Player).");
             for (size_t i = 0; i < config->InputContexts.size(); ++i)
             {
                 InspectorCardBuilder slot{ input.GetBody(), {}, context };
@@ -356,7 +461,8 @@ namespace Nox
                             return;
                         c->InputContexts[i].Priority = value;
                         Project::SaveActive();
-                    }, -1000, 1000, "Higher first. Ties: the one later in this list wins.", true);
+                    }, -1000, 1000, "When two contexts bind the same key, the one with the higher Priority gets it first; if its action has "
+                       "Consume Input ticked, the lower contexts do not see that key. Ties: the one later in this list wins.", true);
                 // The keys are not set here: they are the context asset's own mappings (its editor window, as in Unreal).
                 if (config->InputContexts[i].Context != 0 && m_Hooks.OpenAsset)
                     details.Button("Edit Keys", [this, i]()
@@ -386,12 +492,13 @@ namespace Nox
                     m_Rebuild = true;
                 }
             });
-            input.Note("Players' rebound keys: InputBindings.yaml in the player's folder (Play: <Project>/Saved/Player).");
         }
 
         // ---- Packaged game ----
         {
-            NoxUI::UIPropertyRows game = rows.Section("Packaged Game", false, m_Expanded.Get());
+            NoxUI::UIPropertyRows game = BeginPage("game", "Packaged Game", "How the game's window opens.",
+                "Players' own settings (window, resolution, v-sync, quality, volume, the game's values): Settings.yaml in the player's "
+                "folder (Play: <Project>/Saved/Player). Saves: SaveGames/ there.");
             static const char* modes[] = { "Windowed", "Borderless", "Fullscreen" };
             game.Choice("Game Window", { modes[0], modes[1], modes[2] },
                 []() { const ProjectConfig* c = Config(); return c ? static_cast<int>(ParseWindowMode(c->WindowMode)) : 1; },
@@ -405,20 +512,46 @@ namespace Nox
             game.Int("Default Resolution Height", []() { const ProjectConfig* c = Config(); return c ? static_cast<int>(c->ResolutionHeight) : 1080; },
                 [](int value) { if (ProjectConfig* c = Config()) { c->ResolutionHeight = static_cast<uint32_t>(value); Project::SaveActive(); } }, 240, 16384,
                 "The game window's height in pixels when it opens Windowed.", true);
-            game.Note("Players' own settings (window, resolution, v-sync, quality, volume, the game's values): Settings.yaml in the player's "
-                      "folder (Play: <Project>/Saved/Player). Saves: SaveGames/ there.");
         }
 
         // ---- Physics ----
         {
-            NoxUI::UIPropertyRows physics = rows.Section("Physical Surfaces", false, m_Expanded.Get(),
-                "Unreal's Physical Surface types: materials (Material editor) and bodies (Rigid Body 3D) pick one; footstep notifies play a sound per surface.");
-            physics.Note("Rename a surface in its field (Enter or click away applies it); materials and the open scene's bodies that use it follow.");
+            NoxUI::UIPropertyRows physics = BeginPage("surfaces", "Physical Surfaces", "The surface types materials and bodies pick.",
+                "Unreal's Physical Surface types: materials (Material editor) and bodies (Rigid Body 3D) pick one; footstep notifies play a "
+                "sound per surface. Rename a surface in its field (Enter or click away applies it); materials and the open scene's bodies "
+                "that use it follow.");
             m_Surfaces = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Vertical, 3.0f);
             m_Surfaces->WidthMode = NoxUI::UISizeMode::Fill;
             physics.GetBody()->AddChild(m_Surfaces);
             RebuildSurfaces();
         }
+
+        // The category list (groups Project / Engine). Colours only show with the theme's "category_icons: color" (no blue).
+        m_Sidebar->SetItems({
+            { "description", "Description", "lucide:info", "Project", "name company version copyright icon", { 0.85f, 0.62f, 0.22f, 1.0f } },
+            { "maps", "Maps", "lucide:map", "Project", "start scene level", { 0.24f, 0.68f, 0.48f, 1.0f } },
+            { "game", "Packaged Game", "lucide:package", "Project", "window resolution fullscreen borderless", { 0.85f, 0.47f, 0.23f, 1.0f } },
+            { "rendering", "Rendering", "lucide:sparkles", "Engine", "quality preset style", { 0.83f, 0.37f, 0.56f, 1.0f } },
+            { "input", "Input", "lucide:gamepad-2", "Engine", "keys mapping context action", { 0.61f, 0.75f, 0.23f, 1.0f } },
+            { "surfaces", "Physical Surfaces", "lucide:layers", "Engine", "physics footsteps", { 0.72f, 0.54f, 0.35f, 1.0f } },
+        });
+        m_Sidebar->MatchCount = [this](const NoxUI::UICategorySidebar::Item& item, const std::string& query) { return PageMatches(item.Id, query); };
+        m_Sidebar->OnSelect = [this](const std::string& id)
+        {
+            m_Selected = id;
+            ShowSelectedPage();
+        };
+        m_Sidebar->OnSearchChanged = [this](const std::string& query)
+        {
+            m_Query = query;
+            ApplySearch();
+        };
+        m_Sidebar->SetSelected(m_Selected);
+        m_Selected = m_Sidebar->GetSelected();
+        if (!m_Query.empty())
+            m_Sidebar->SetQuery(m_Query);
+        ApplySearch();
+        ShowSelectedPage();
         return m_Root;
     }
 
@@ -439,7 +572,7 @@ namespace Nox
             row->WidthMode = NoxUI::UISizeMode::Fill;
             if (i == 0)
             {
-                auto label = NoxUI::Label("Default  (a surface without one; always there)", 13.5f);
+                auto label = NoxUI::Label("Default  (a surface without one; always there)").TextColor("TextMuted");
                 row->AddChild(label);
                 m_SurfaceFields.push_back(nullptr);
                 m_Surfaces->AddChild(row);

@@ -16,13 +16,16 @@ namespace NoxUI
         class UIElement;
         class UIStackBox;
         class UITextInput;
+        class UICategorySidebar;
+        class UIPropertyRows;
     }
 
 namespace Nox
 {
     class Renderer;
 
-    // Window > Project Settings: what the project keeps (the .nproj, saved at each change): the start scene, the render quality
+    // Window > Project Settings: a category list with search at the left, the picked category's page at the right (flat rows,
+    // help in tooltips). What the project keeps (the .nproj, saved at each change): the start scene, the render quality
     // preset and the renderer settings saved on top of it, the packaged game's window, the physical surfaces. Split from the old
     // editor's Settings window, which mixed these with session-only renderer switches (those are in Renderer Settings).
     class ProjectSettingsPanel
@@ -54,6 +57,20 @@ namespace Nox
             size_t TotalMaterials = 0;
         };
 
+        struct Page
+        {
+            std::string Id;
+            Ref<NoxUI::UIElement> Root;   // title, one muted line, Body
+            Ref<NoxUI::UIStackBox> Body;  // the rows (what the search filters)
+        };
+
+        // A new page: its title, one muted line (the longer help in its tooltip); its rows go into the returned builder.
+        NoxUI::UIPropertyRows BeginPage(const std::string& id, const std::string& title, const std::string& subtitle,
+                                        const std::string& subtitleTooltip = {});
+        void ShowSelectedPage();
+        void ApplySearch();
+        int PageMatches(const std::string& id, const std::string& query) const;
+
         void StartMaterialAudit();
         void RebuildSurfaces();
         void CommitSurface(size_t index, const std::string& name);
@@ -61,10 +78,13 @@ namespace Nox
         Hooks m_Hooks;
         NoxUI::UIContext* m_Context = nullptr;
         Ref<NoxUI::UIElement> m_Root;
-        Ref<NoxUI::UIStackBox> m_Body;
+        Ref<NoxUI::UICategorySidebar> m_Sidebar;
+        Ref<NoxUI::UIStackBox> m_PageHost;
+        std::vector<Page> m_Pages;
+        std::string m_Selected = "description"; // (kept while the editor runs)
+        std::string m_Query;
         Ref<NoxUI::UIStackBox> m_Surfaces;
         std::vector<Ref<NoxUI::UITextInput>> m_SurfaceFields; // index i: surface i (none for "Default")
-        EditorSectionState m_Expanded{ "ProjectSettings" }; // (which sections are open, saved per project)
         std::future<MaterialAuditResult> m_AuditFuture;
         MaterialAuditResult m_AuditResult;
         bool m_AuditCompleted = false;
