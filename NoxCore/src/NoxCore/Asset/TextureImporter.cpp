@@ -6,8 +6,7 @@
 #include <fstream>
 #include <mutex>
 
-#define STB_IMAGE_IMPLEMENTATION
-#include <stb_image.h>
+#include <stb_image.h> // (implemented in Utils/StbImage.cpp)
 
 #define TINYDDSLOADER_IMPLEMENTATION
 #include "NoxCore/Renderer/tinyddsloader.h"
