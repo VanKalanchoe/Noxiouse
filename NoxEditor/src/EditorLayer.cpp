@@ -5079,7 +5079,7 @@ namespace Nox
                 {
                     if (!m_RendererSettings.GetRoot())
                         m_RendererSettings.BuildUI(&uiLayer->GetContext());
-                    OpenToolWindow("Renderer Settings", m_RendererSettings.GetRoot(), { 470.0f, 720.0f });
+                    OpenToolWindow("Renderer Settings", m_RendererSettings.GetRoot(), { 1000.0f, 720.0f });
                 }, false, true, false, false, "How this session renders: debug views, exposure, upscaling, shadows, ray tracing, GI, denoisers, streaming, post effects (not saved)."},
                 {"Project Settings", "", [this, uiLayer]()
                 {
