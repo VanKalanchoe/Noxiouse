@@ -119,7 +119,7 @@ namespace Nox
 
         void CreateBasicScene();
         // The Basic template's input (Unreal's templates' IA_ / IMC_ assets): Input/IA_Move, IA_MouseLook, IA_GamepadLook, IA_Fly,
-        // IA_Fast, IA_LookHold and IMC_Default (the project's default context), made once; FreeCamera reads them.
+        // IA_Fast, IA_LookHold and IMC_Default (the project's default context), made once -- the starting set for the game's own player (FlyCamera reads the keys directly, like the editor camera).
         void CreateBasicInput();
         void CreateShape(PrimitiveShape shape, const std::string& folder = {});
         void PlaceAssets(const std::vector<AssetHandle>& handles, const glm::dvec3& point, const std::string& folder);

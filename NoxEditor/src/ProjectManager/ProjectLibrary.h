@@ -114,7 +114,7 @@ namespace Nox::ProjectLibrary
 
     // ------------------------------------------------------------------------------------------------------------------ scripts
     // A C# scripts project for an existing project that has none (Assets/Scripts/<Name>.csproj + the example behaviours Rotator and
-    // FreeCamera), referencing the engine through the project's Intermediate/Nox.Engine.props (WriteEngineProps).
+    // FlyCamera), referencing the engine through the project's Intermediate/Nox.Engine.props (WriteEngineProps).
     bool CreateScriptsProject(const std::filesystem::path& projectDirectory, const std::filesystem::path& assetDirectory, const std::string& name,
                               std::string& error);
     // Where this computer's engine is, for the scripts project: Intermediate/Nox.Engine.props with NoxScriptCoreDll (the

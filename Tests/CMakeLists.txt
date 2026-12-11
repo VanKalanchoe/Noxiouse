@@ -19,6 +19,8 @@ target_sources(NoxToolsTest PRIVATE "${CMAKE_SOURCE_DIR}/NoxEditor/src/ProjectMa
 # The packaged executable's Windows resources (icon, version info): built as plain data, compared with the resource compiler's bytes.
 target_sources(NoxToolsTest PRIVATE "${CMAKE_SOURCE_DIR}/NoxEditor/src/Packaging/ExecutableResources.cpp")
 target_include_directories(NoxToolsTest PRIVATE "${CMAKE_SOURCE_DIR}/NoxEditor/src" "${CMAKE_SOURCE_DIR}/Tests")
+# The repository, for tests that compare generated files with checked-in ones (the Basic template's FlyCamera.cs with Facerun's).
+target_compile_definitions(NoxToolsTest PRIVATE NOX_TESTS_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
 # (with the editor's MCP protocol layer when it is built: NOX_WITH_MCP)
 if(APPLE)
     set_target_properties(NoxNetTest NoxToolsTest PROPERTIES

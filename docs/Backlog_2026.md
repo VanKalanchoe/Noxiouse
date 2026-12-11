@@ -667,6 +667,23 @@ Built items many of which the user has not tested yet (marked "untested"); the p
     / Version Control as segmented buttons and a line explaining the choice, Project Name (Enter creates) / Location / Create Project
     bar; new theme styles (PMSidebar, NavItem, ProjectCard, ProjectThumb, PMDetails, PMFooter). Syntax-checked (also with the Windows
     macros); not seen here: the container's Vulkan (lavapipe) lacks the device extensions NoxRHI needs, so the window cannot be drawn.
+  - Fixed after the user's test 2026-12-11 ("you broke the editor camera, nothing moves"): since Input N4 the editor camera reads
+    `Input::IsKeyDown`, but `SDL_AppEvent` gave each event to NoxUI first and returned when the UI consumed it -- the viewport is a UI
+    widget, so right mouse and W A S D over it never reached `Input`. `RecordInputDevices` (`Core/Application.cpp`) now records every
+    event into the device state before the UI filter (the game's view is still separate). Not run here (needs the editor).
+  - Fixed after the user's test 2026-12-11 ("that FreeCamera sucks, use the FlyCamera my scenes use"): the template writes Facerun's
+    `FlyCamera.cs` word for word with the project's namespace, and the Basic camera gets `<Name>.FlyCamera`; `ProjectTests.inl`
+    compares it with Facerun's file (`NOX_TESTS_SOURCE_DIR`; 173 checks). The input assets are still made (starting set). Projects
+    made earlier keep FreeCamera.cs. Not run in Play here.
+  - Fixed after the user's test 2026-12-11: Coral's *Added ALC* / *Loading assembly* lines were logged as errors (red); the message
+    callback in `DotNetBackend.cpp` now maps Coral's levels (Trace / Info to info, Warning, Error). Not run here.
+  - Redesigned a third time after the user's test 2026-12-11 ("still looks bad, New Project as a tab, the name at the bottom is hard to
+    reach"): `ProjectManagerView` (NoxUI only, no engine) + `ProjectManagerLayer` (data, actions). One Projects page under a top bar,
+    cards in a grid that follows the window width (click opens, right-click / ... for Show in Folder / Remove from List), and New
+    Project as a window (templates left; picture, description, Project Name, Location, World Units, Version Control right; Create
+    Project bottom right). Theme: PMTopBar, ProjectCard, ProjectThumb, TemplateCard replace the sidebar styles (nothing else in
+    `NoxEditor/assets` touched). Seen here: the view drawn on the CPU (NoxUI's draw list rasterized like UIPrimitives.slang) at 1440
+    and 1100 px, empty, and with the window open; not yet on a GPU or with the editor's data.
 
 - 2026-12-10 (waiting for the user's test): Project Manager **Location > Browse...** opens SDL's file save window
   (`Utility::SaveFileAsync(filter, defaultLocation, done)`, the same kind of window as the importer and File > New Project) instead of
