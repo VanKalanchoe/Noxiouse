@@ -657,6 +657,16 @@ Built items many of which the user has not tested yet (marked "untested"); the p
   script; `SceneCamera` defaults to perspective 60 degrees. Offline: `Tests/ProjectTests.inl` (62 checks) and a generated project's
   scripts built with dotnet (both reference variants). Not tested in the editor yet. Next in the same request: start-up inside the
   frame loop (no splash window) + hitch log, the shippable editor layout, Input N4, shipping settings / player settings / save games.
+  - Fixed after the user's test 2026-12-11: **New Project > Basic > Create closed the editor** (`Nox.log` ended with *Entity already
+    has component!*). The Basic floor has a Plane model instance plus the WorldGrid `MaterialComponent`; when the Plane streamed in,
+    `ModelInstance::spawn`'s single-mesh path called `AddComponent<MaterialComponent>()` again. Spawn now keeps the root's own material
+    (and animator), `MeshComponent` via `AddOrReplaceComponent`. No offline test (needs a loaded mesh asset); not run here.
+  - Redesigned again after the user's test 2026-12-11 ("looks bad, make it modern and intuitive"): sidebar (Projects with a count,
+    New Project, Open Project..., Reopen last project, version), project cards in a grid (click selects, double-click opens within
+    450 ms, selection bar with Show in Folder / Remove from List / Open, empty state), template cards + details panel with World Units
+    / Version Control as segmented buttons and a line explaining the choice, Project Name (Enter creates) / Location / Create Project
+    bar; new theme styles (PMSidebar, NavItem, ProjectCard, ProjectThumb, PMDetails, PMFooter). Syntax-checked (also with the Windows
+    macros); not seen here: the container's Vulkan (lavapipe) lacks the device extensions NoxRHI needs, so the window cannot be drawn.
 
 - 2026-12-10 (waiting for the user's test): Project Manager **Location > Browse...** opens SDL's file save window
   (`Utility::SaveFileAsync(filter, defaultLocation, done)`, the same kind of window as the importer and File > New Project) instead of
