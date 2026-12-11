@@ -1463,7 +1463,7 @@ namespace Nox
 
         CreateBasicInput();
 
-        // A perspective camera that flies in Play (the project's FreeCamera behaviour, Unreal's default spectator).
+        // A perspective camera that flies in Play (the project's FlyCamera behaviour: the editor camera's fly mode).
         Entity camera = scene.CreateEntity("Camera");
         auto& cameraComponent = camera.AddComponent<CameraComponent>();
         cameraComponent.Primary = true;
@@ -1473,8 +1473,8 @@ namespace Nox
         cameraTransform.Rotation = glm::vec3(glm::radians(-12.0f), 0.0f, 0.0f);
         camera.MarkTransformDirty();
         if (const std::filesystem::path csproj = ScriptEngine::GetProjectScriptsProject();
-            !csproj.empty() && std::filesystem::exists(csproj.parent_path() / "Source" / "FreeCamera.cs"))
-            camera.AddComponent<ScriptComponent>().ClassNames = { Project::GetActive()->GetConfig().Name + ".FreeCamera" };
+            !csproj.empty() && std::filesystem::exists(csproj.parent_path() / "Source" / "FlyCamera.cs"))
+            camera.AddComponent<ScriptComponent>().ClassNames = { Project::GetActive()->GetConfig().Name + ".FlyCamera" };
 
         const std::filesystem::path path = Project::GetActiveAssetDirectory() / "Scenes" / "Main.nox";
         std::error_code error;

@@ -246,92 +246,123 @@ namespace Nox::ProjectLibrary
                    "}\n";
         }
 
-        std::string FreeCameraSource(const std::string& name)
+        // The sample project's FlyCamera (Facerun/Assets/Scripts/Source/FlyCamera.cs), word for word but the namespace: the editor
+        // camera's fly mode in Play (right mouse button looks, WASD / E / Q, Shift, the wheel changes the speed), the same feel as the
+        // viewport. Keep the two the same.
+        std::string FlyCameraSource(const std::string& name)
         {
-            return "using Nox;\n"
-                   "\n"
-                   "namespace " + name + ";\n"
-                   "\n"
-                   "// Flies the camera it is on in Play, like Unreal's default spectator: hold the right mouse button and move the mouse to look,\n"
-                   "// W A S D to move, E / Q up and down, Shift faster, the mouse wheel changes the speed. A gamepad: the left stick moves, the right\n"
-                   "// stick looks, the triggers fly up and down, the left shoulder is faster.\n"
-                   "// It reads the Basic template's input actions (Input/IA_*.ninputaction, bound in Input/IMC_Default.ninputcontext -- double-click them\n"
-                   "// in the Content Browser to change the keys); without them (another template) it reads the keys directly.\n"
-                   "public sealed class FreeCamera : EntityBehaviour\n"
-                   "{\n"
-                   "    [Expose] public float MetersPerSecond = 6.0f;\n"
-                   "    [Expose] public float FastMultiplier = 4.0f;\n"
-                   "    [Expose] public float DegreesPerPixel = 0.15f;\n"
-                   "\n"
-                   "    InputAction m_Move, m_MouseLook, m_GamepadLook, m_Fly, m_Fast, m_LookHold;\n"
-                   "\n"
-                   "    protected override void OnCreate()\n"
-                   "    {\n"
-                   "        m_Move = Input.Action(\"IA_Move\");\n"
-                   "        m_MouseLook = Input.Action(\"IA_MouseLook\");\n"
-                   "        m_GamepadLook = Input.Action(\"IA_GamepadLook\");\n"
-                   "        m_Fly = Input.Action(\"IA_Fly\");\n"
-                   "        m_Fast = Input.Action(\"IA_Fast\");\n"
-                   "        m_LookHold = Input.Action(\"IA_LookHold\");\n"
-                   "    }\n"
-                   "\n"
-                   "    protected override void OnUpdate(float deltaTime)\n"
-                   "    {\n"
-                   "        bool actions = m_Move.IsValid;\n"
-                   "        TransformComponent transform = GetComponent<TransformComponent>();\n"
-                   "        Vector3 rotation = transform.LocalRotation; // radians: X pitch (up positive), Y yaw\n"
-                   "\n"
-                   "        bool mouseLook = actions ? m_LookHold.IsActuated : Input.IsMouseButtonDown(MouseButton.Right);\n"
-                   "        Input.CursorLocked = mouseLook;\n"
-                   "        // Pixels this frame, X right and Y up (IA_GamepadLook scales the right stick to the same).\n"
-                   "        Vector2 look = new(0.0f, 0.0f);\n"
-                   "        if (mouseLook)\n"
-                   "            look = actions ? m_MouseLook.Vector2 : new Vector2(Input.MouseDelta.X, -Input.MouseDelta.Y);\n"
-                   "        if (actions)\n"
-                   "            look = look + m_GamepadLook.Vector2;\n"
-                   "        if (look.X != 0.0f || look.Y != 0.0f)\n"
-                   "        {\n"
-                   "            float radiansPerPixel = DegreesPerPixel * (System.MathF.PI / 180.0f);\n"
-                   "            rotation.Y -= look.X * radiansPerPixel;\n"
-                   "            rotation.X = System.Math.Clamp(rotation.X + look.Y * radiansPerPixel, -1.55f, 1.55f);\n"
-                   "            transform.LocalRotation = rotation;\n"
-                   "        }\n"
-                   "\n"
-                   "        if (Input.ScrollDelta != 0.0f)\n"
-                   "            MetersPerSecond = System.Math.Clamp(MetersPerSecond * System.MathF.Pow(1.2f, Input.ScrollDelta), 0.5f, 200.0f);\n"
-                   "\n"
-                   "        // The view direction from the angles (the camera looks down its -Z), and its right and up.\n"
-                   "        float cosPitch = System.MathF.Cos(rotation.X);\n"
-                   "        Vector3 forward = new(-System.MathF.Sin(rotation.Y) * cosPitch, System.MathF.Sin(rotation.X), -System.MathF.Cos(rotation.Y) * cosPitch);\n"
-                   "        Vector3 right = new(System.MathF.Cos(rotation.Y), 0.0f, -System.MathF.Sin(rotation.Y));\n"
-                   "        Vector3 up = new(0.0f, 1.0f, 0.0f);\n"
-                   "\n"
-                   "        Vector2 walk;\n"
-                   "        float vertical;\n"
-                   "        bool fast;\n"
-                   "        if (actions)\n"
-                   "        {\n"
-                   "            walk = m_Move.Vector2;\n"
-                   "            vertical = m_Fly.Value;\n"
-                   "            fast = m_Fast.IsActuated;\n"
-                   "        }\n"
-                   "        else\n"
-                   "        {\n"
-                   "            walk = new Vector2((Input.IsKeyDown(KeyCode.D) ? 1.0f : 0.0f) - (Input.IsKeyDown(KeyCode.A) ? 1.0f : 0.0f),\n"
-                   "                               (Input.IsKeyDown(KeyCode.W) ? 1.0f : 0.0f) - (Input.IsKeyDown(KeyCode.S) ? 1.0f : 0.0f));\n"
-                   "            vertical = (Input.IsKeyDown(KeyCode.E) ? 1.0f : 0.0f) - (Input.IsKeyDown(KeyCode.Q) ? 1.0f : 0.0f);\n"
-                   "            fast = Input.IsKeyDown(KeyCode.LeftShift);\n"
-                   "        }\n"
-                   "        Vector3 move = forward * walk.Y + right * walk.X + up * vertical;\n"
-                   "        float length = System.MathF.Sqrt(move.X * move.X + move.Y * move.Y + move.Z * move.Z);\n"
-                   "        if (length < 0.0001f)\n"
-                   "            return;\n"
-                   "        // A stick pushed half way moves at half speed; keys together (W + D) are not faster than one.\n"
-                   "        float amount = System.MathF.Min(length, 1.0f);\n"
-                   "        float speed = WorldUnits.FromMeters(MetersPerSecond) * (fast ? FastMultiplier : 1.0f);\n"
-                   "        transform.LocalPosition = transform.LocalPosition + move * (speed * amount * deltaTime / length);\n"
-                   "    }\n"
-                   "}\n";
+            return std::string(R"CS(using System;
+using Nox;
+
+)CS") + "namespace " + name + ";\n" + R"CS(
+/// <summary>
+/// The editor camera's fly mode, in Play: put it on the camera entity. Hold the right mouse button to look around (the cursor is
+/// locked meanwhile, as in the editor), WASD to move, E / Q up and down, Shift for 3x; the wheel, while looking, changes the speed.
+/// The same feel as the viewport: 5 m/s, the editor's look sensitivity, no roll.
+/// </summary>
+public sealed class FlyCamera : EntityBehaviour
+{
+    [Expose] public float SpeedMetersPerSecond = 5.0f;
+    [Expose] public float FastMultiplier = 3.0f;
+    // Radians per pixel of mouse motion: the editor camera's 0.003 x 0.8.
+    [Expose] public float LookSensitivity = 0.0024f;
+    // Off: the mouse always looks (locked for the whole of Play, like a first person game).
+    [Expose] public bool LookWithRightMouseButton = true;
+
+    const float MaxPitch = 1.553f; // 89 degrees: straight up or down has no yaw left
+    const float MinSpeed = 0.1f, MaxSpeed = 1000.0f; // m/s, the editor's range
+
+    float m_Pitch;
+    float m_Yaw;
+
+    protected override void OnCreate()
+    {
+        // Where the camera looks now, as pitch and yaw: from its forward direction, whatever Euler angles it was given (the gizmo
+        // can store the same rotation as X 180 / Z 180).
+        Vector3 forward = Rotate(GetComponent<TransformComponent>().WorldRotation, new Vector3(0.0f, 0.0f, -1.0f));
+        m_Pitch = MathF.Asin(Math.Clamp(forward.Y, -1.0f, 1.0f));
+        m_Yaw = MathF.Atan2(-forward.X, -forward.Z);
+    }
+
+    protected override void OnDestroy()
+    {
+        if (Input.CursorLocked)
+            Input.CursorLocked = false;
+    }
+
+    protected override void OnUpdate(float deltaTime)
+    {
+        bool looking = !LookWithRightMouseButton || Input.IsMouseButtonDown(MouseButton.Right);
+        if (looking != Input.CursorLocked)
+            Input.CursorLocked = looking;
+
+        TransformComponent transform = GetComponent<TransformComponent>();
+        Transform world = transform.World;
+        bool changed = false;
+
+        if (looking)
+        {
+            // Mouse right turns right, mouse down looks down (the editor's signs).
+            Vector2 delta = Input.MouseDelta;
+            if (delta.X != 0.0f || delta.Y != 0.0f)
+            {
+                m_Yaw -= delta.X * LookSensitivity;
+                m_Pitch = Math.Clamp(m_Pitch - delta.Y * LookSensitivity, -MaxPitch, MaxPitch);
+                world.Rotation = new Vector3(m_Pitch, m_Yaw, 0.0f);
+                changed = true;
+            }
+            float scroll = Input.ScrollDelta;
+            if (scroll != 0.0f)
+                SpeedMetersPerSecond = Math.Clamp(SpeedMetersPerSecond * MathF.Exp(scroll * 0.2f), MinSpeed, MaxSpeed);
+        }
+
+        // Forward, right and up of the view (yaw about world up, then pitch about the camera's right).
+        float cosPitch = MathF.Cos(m_Pitch), sinPitch = MathF.Sin(m_Pitch);
+        float cosYaw = MathF.Cos(m_Yaw), sinYaw = MathF.Sin(m_Yaw);
+        Vector3 forwardDirection = new(-cosPitch * sinYaw, sinPitch, -cosPitch * cosYaw);
+        Vector3 rightDirection = new(cosYaw, 0.0f, -sinYaw);
+        Vector3 upDirection = new(sinPitch * sinYaw, cosPitch, sinPitch * cosYaw);
+
+        Vector3 move = new();
+        if (Input.IsKeyDown(KeyCode.W)) move += forwardDirection;
+        if (Input.IsKeyDown(KeyCode.S)) move -= forwardDirection;
+        if (Input.IsKeyDown(KeyCode.D)) move += rightDirection;
+        if (Input.IsKeyDown(KeyCode.A)) move -= rightDirection;
+        if (Input.IsKeyDown(KeyCode.E)) move += upDirection;
+        if (Input.IsKeyDown(KeyCode.Q)) move -= upDirection;
+
+        float length = MathF.Sqrt(move.X * move.X + move.Y * move.Y + move.Z * move.Z);
+        if (length > 1e-3f)
+        {
+            float speed = WorldUnits.FromMeters(SpeedMetersPerSecond) * (Input.IsKeyDown(KeyCode.LeftShift) ? FastMultiplier : 1.0f);
+            world.Position += move * (speed * deltaTime / length);
+            changed = true;
+        }
+
+        if (changed)
+            transform.World = world;
+    }
+
+    // A direction turned by Euler angles in radians, the engine's order (glm::quat(euler): X, then Y, then Z).
+    static Vector3 Rotate(Vector3 euler, Vector3 v)
+    {
+        float cx = MathF.Cos(euler.X * 0.5f), sx = MathF.Sin(euler.X * 0.5f);
+        float cy = MathF.Cos(euler.Y * 0.5f), sy = MathF.Sin(euler.Y * 0.5f);
+        float cz = MathF.Cos(euler.Z * 0.5f), sz = MathF.Sin(euler.Z * 0.5f);
+        float w = cx * cy * cz + sx * sy * sz;
+        float x = sx * cy * cz - cx * sy * sz;
+        float y = cx * sy * cz + sx * cy * sz;
+        float z = cx * cy * sz - sx * sy * cz;
+
+        // v + 2w (q x v) + 2 q x (q x v)
+        Vector3 q = new(x, y, z);
+        Vector3 t = Cross(q, v) * 2.0f;
+        return v + t * w + Cross(q, t);
+    }
+
+    static Vector3 Cross(Vector3 a, Vector3 b) => new(a.Y * b.Z - a.Z * b.Y, a.Z * b.X - a.X * b.Z, a.X * b.Y - a.Y * b.X);
+}
+)CS";
         }
 
         // Line-based: a .nproj's Name and ScriptModulePath for a copy of a project under another name.
@@ -673,7 +704,7 @@ namespace Nox::ProjectLibrary
             basic.Summary = "Sky, sun, grid floor, flying camera";
             basic.Description = "Starts on a scene like Unreal's default level: a procedural sky (clouds, sun, moon at night) and a sun light in a "
                                 "Lighting folder, a 50 m floor with collision and a world grid (1 m squares, 10 cm lines, true at any scale), and "
-                                "a perspective camera that flies in Play (FreeCamera: hold the right mouse button to look, W A S D, E / Q, or a gamepad). "
+                                "a perspective camera that flies in Play (FlyCamera, the editor camera's fly mode: hold the right mouse button to look, W A S D, E / Q, Shift). "
                                 "Saved as Scenes/Main, the project's Start Scene. Input actions in Input/ (IA_Move, IA_MouseLook ...) "
                                 "bound in Input/IMC_Default, the project's default mapping context.";
             basic.Picture = TemplatePicturePath(ProjectTemplate::Basic);
@@ -685,7 +716,7 @@ namespace Nox::ProjectLibrary
             blank.Name = "Blank";
             blank.Summary = "Empty scene";
             blank.Description = "Starts on an empty scene: nothing in it, so the view is black until you add a sky or lights. The scripts project "
-                                "is made all the same (Rotator and FreeCamera examples).";
+                                "is made all the same (Rotator and FlyCamera examples).";
             blank.Picture = TemplatePicturePath(ProjectTemplate::Blank);
             templates.push_back(blank);
         }
@@ -1084,8 +1115,8 @@ namespace Nox::ProjectLibrary
             return false;
         if (!std::filesystem::exists(scripts / "Source/Rotator.cs", fileError) && !WriteText(scripts / "Source/Rotator.cs", RotatorSource(name), error))
             return false;
-        if (!std::filesystem::exists(scripts / "Source/FreeCamera.cs", fileError) &&
-            !WriteText(scripts / "Source/FreeCamera.cs", FreeCameraSource(name), error))
+        if (!std::filesystem::exists(scripts / "Source/FlyCamera.cs", fileError) &&
+            !WriteText(scripts / "Source/FlyCamera.cs", FlyCameraSource(name), error))
             return false;
         return WriteEngineProps(projectDirectory, error);
     }

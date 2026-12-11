@@ -13,6 +13,7 @@ Noxiouse features a first-class **C# scripting runtime** powered by **.NET 10 (`
   2. Snapshots the live value of every `[Expose]` field/property on every active script instance (`FieldSnapshot`).
   3. Loads and validates the **new** `Coral::AssemblyLoadContext` first (Coral `320c90d` isolates reflection caches per context), checks `kScriptApiVersion = 23`, and reflects all `EntityBehaviour` types, fields, properties, enums, and events. If anything fails, only the new context is unloaded and the currently running scripts keep executing untouched.
   4. On success, swaps in the new context, unloads the old context, recreates script instances, restores live `[Expose]` values from the snapshot, re-binds all `EventBindings`, and calls `OnAfterReload()`.
+- **Coral's log levels (2026-12-11):** the message callback set in `DotNetBackend.cpp` maps Coral's `MessageLevel`: Error to an error, Warning to a warning, Trace and Info (*Added ALC ...*, *Loading assembly ...*) to normal info lines; before, every Coral message was logged as an error (red).
 
 ### B. `EntityBehaviour` Lifecycle, Properties, Enums & Events
 Every gameplay script inherits from `Nox.EntityBehaviour`:

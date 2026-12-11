@@ -69,9 +69,23 @@ static void TestProjectLibrary()
     const std::string props = ReadAll(directory / "Intermediate/Nox.Engine.props");
     CHECK(Contains(props, "<NoxScriptCoreDll>") && Contains(props, "<NoxScriptCoreProject>") && Contains(props, kEngineVersion),
           "Intermediate/Nox.Engine.props is written with this computer's engine");
+    const std::string flyCamera = ReadAll(directory / "Assets/Scripts/Source/FlyCamera.cs");
     CHECK(Contains(ReadAll(directory / "Assets/Scripts/Source/Rotator.cs"), "namespace MyGame;") &&
-          Contains(ReadAll(directory / "Assets/Scripts/Source/FreeCamera.cs"), "public sealed class FreeCamera : EntityBehaviour"),
-          "the example behaviours Rotator and FreeCamera are written in the project's namespace");
+          Contains(flyCamera, "namespace MyGame;") && Contains(flyCamera, "public sealed class FlyCamera : EntityBehaviour") &&
+          !std::filesystem::exists(directory / "Assets/Scripts/Source/FreeCamera.cs"),
+          "the example behaviours Rotator and FlyCamera are written in the project's namespace");
+#ifdef NOX_TESTS_SOURCE_DIR
+    {
+        // The template's FlyCamera is the sample project's, word for word but the namespace (the user's camera: the editor's feel).
+        std::string sample = ReadAll(std::filesystem::path(NOX_TESTS_SOURCE_DIR) / "Facerun/Assets/Scripts/Source/FlyCamera.cs");
+        sample.erase(std::remove(sample.begin(), sample.end(), '\r'), sample.end());
+        std::string generated = flyCamera;
+        generated.erase(std::remove(generated.begin(), generated.end(), '\r'), generated.end());
+        if (const size_t at = sample.find("namespace Facerun;"); at != std::string::npos)
+            sample.replace(at, std::string("namespace Facerun;").size(), "namespace MyGame;");
+        CHECK(!sample.empty() && generated == sample, "the template's FlyCamera.cs is Facerun's FlyCamera.cs with the project's namespace");
+    }
+#endif
     const std::string gitignore = ReadAll(directory / ".gitignore");
     CHECK(Contains(gitignore, ".nox/") && Contains(gitignore, "Intermediate/") && Contains(gitignore, "Saved/") && Contains(gitignore, "Assets/Scripts/obj/"),
           "the .gitignore leaves out .nox/ (the MCP token), Intermediate/, Saved/ and the scripts' build output");

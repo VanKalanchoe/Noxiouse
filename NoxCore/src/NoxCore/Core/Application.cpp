@@ -435,6 +435,54 @@ SDL_AppResult SDL_AppInit(void** appstate, int argc, char* argv[])
     return SDL_APP_CONTINUE; /* carry on with the program! */
 }
 
+namespace
+{
+    // The real devices' state (Nox::Input: keys, mouse buttons, motion, wheel, pads) follows every event, before the UI sees it:
+    // it is what the devices ARE, not who the event went to. The UI takes the events over its widgets -- the editor's viewport is
+    // one -- so recording only what the UI left over lost the right mouse button and WASD over the viewport (the editor camera
+    // stood still). Before Input N4 the camera asked SDL (SDL_GetKeyboardState / SDL_GetMouseState), which the UI never filtered.
+    void RecordInputDevices(const SDL_Event& e)
+    {
+        switch (e.type)
+        {
+        case SDL_EVENT_MOUSE_MOTION:
+            Nox::Input::AddMouseMotion(e.motion.xrel, e.motion.yrel); // also in relative mode, where x / y stand still
+            break;
+        case SDL_EVENT_MOUSE_WHEEL:
+            Nox::Input::AddMouseWheel(e.wheel.y);
+            break;
+        case SDL_EVENT_MOUSE_BUTTON_DOWN:
+        case SDL_EVENT_MOUSE_BUTTON_UP:
+            Nox::Input::OnMouseButtonEvent(e.button.button, e.type == SDL_EVENT_MOUSE_BUTTON_DOWN);
+            break;
+        case SDL_EVENT_KEY_DOWN:
+        case SDL_EVENT_KEY_UP:
+            // The key's place (scancode = Nox::Key's HID value), not the layout's letter: KeyDisplayName gives the letter.
+            // (a repeat changes nothing there)
+            Nox::Input::OnKeyEvent(static_cast<Nox::Key>(static_cast<int>(e.key.scancode)), e.type == SDL_EVENT_KEY_DOWN);
+            break;
+        case SDL_EVENT_WINDOW_FOCUS_LOST:
+            Nox::Input::OnFocusLost(); // (SDL sends key-ups for held keys too; this also lets go of mouse buttons held off-window)
+            break;
+        case SDL_EVENT_GAMEPAD_ADDED:
+            Nox::Input::OnGamepadAdded(static_cast<uint32_t>(e.gdevice.which));
+            break;
+        case SDL_EVENT_GAMEPAD_REMOVED:
+            Nox::Input::OnGamepadRemoved(static_cast<uint32_t>(e.gdevice.which));
+            break;
+        case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
+        case SDL_EVENT_GAMEPAD_BUTTON_UP:
+            Nox::Input::OnGamepadButtonEvent(static_cast<uint32_t>(e.gbutton.which), e.gbutton.button, e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN);
+            break;
+        case SDL_EVENT_GAMEPAD_AXIS_MOTION:
+            Nox::Input::OnGamepadAxisEvent(static_cast<uint32_t>(e.gaxis.which), e.gaxis.axis, e.gaxis.value);
+            break;
+        default:
+            break;
+        }
+    }
+}
+
 /* This function runs when a new event (mouse input, keypresses, etc) occurs. */
 SDL_AppResult SDL_AppEvent(void* appstate, SDL_Event* currentEvent)
 {
@@ -443,6 +491,8 @@ SDL_AppResult SDL_AppEvent(void* appstate, SDL_Event* currentEvent)
     auto applicationState = static_cast<Nox::AppState*>(appstate);
     if (!applicationState || !applicationState->app)
         return SDL_APP_CONTINUE;
+
+    RecordInputDevices(*currentEvent);
 
     if (Nox::UILayer* uiLayer = applicationState->app->GetUILayer())
     {
@@ -512,7 +562,6 @@ SDL_AppResult SDL_AppEvent(void* appstate, SDL_Event* currentEvent)
     case SDL_EVENT_MOUSE_MOTION:
         {
             SDL_MouseMotionEvent motion = currentEvent->motion;
-            Nox::Input::AddMouseMotion(motion.xrel, motion.yrel); // also in relative mode, where x / y stand still
 
             Nox::MouseMovedEvent event(static_cast<double>(motion.x), static_cast<double>(motion.y));
             applicationState->app->RaiseEvent(event);
@@ -521,7 +570,6 @@ SDL_AppResult SDL_AppEvent(void* appstate, SDL_Event* currentEvent)
         }
     case SDL_EVENT_MOUSE_WHEEL:
         {
-            Nox::Input::AddMouseWheel(currentEvent->wheel.y);
             Nox::MouseScrolledEvent event(currentEvent->wheel.x, currentEvent->wheel.y);
             applicationState->app->RaiseEvent(event);
 
@@ -530,7 +578,6 @@ SDL_AppResult SDL_AppEvent(void* appstate, SDL_Event* currentEvent)
     case SDL_EVENT_MOUSE_BUTTON_DOWN:
         {
             Uint8 sdlButton = currentEvent->button.button;
-            Nox::Input::OnMouseButtonEvent(sdlButton, true);
 
             Nox::MouseButtonPressedEvent event(sdlButton);
             applicationState->app->RaiseEvent(event);
@@ -540,7 +587,6 @@ SDL_AppResult SDL_AppEvent(void* appstate, SDL_Event* currentEvent)
     case SDL_EVENT_MOUSE_BUTTON_UP:
         {
             Uint8 sdlButton = currentEvent->button.button;
-            Nox::Input::OnMouseButtonEvent(sdlButton, false);
 
             Nox::MouseButtonReleasedEvent event(sdlButton);
             applicationState->app->RaiseEvent(event);
@@ -551,10 +597,8 @@ SDL_AppResult SDL_AppEvent(void* appstate, SDL_Event* currentEvent)
         {
             // Keys are the layers' (the editor's shortcuts skip text fields; the runtime quits on Esc): handled here, before them,
             // F froze the culling view and Esc quit the editor while a name was typed or an entity framed.
-            // The key's place (scancode = Nox::Key's HID value), not the layout's letter: KeyDisplayName gives the letter.
             const int scan = static_cast<int>(currentEvent->key.scancode);
             bool repeat = (currentEvent->key.repeat != 0);
-            Nox::Input::OnKeyEvent(static_cast<Nox::Key>(scan), true); // (a repeat changes nothing there)
 
             Nox::KeyPressedEvent event(scan, repeat, currentEvent->key.mod);
             applicationState->app->RaiseEvent(event);
@@ -564,38 +608,11 @@ SDL_AppResult SDL_AppEvent(void* appstate, SDL_Event* currentEvent)
     case SDL_EVENT_KEY_UP:
         {
             const int scan = static_cast<int>(currentEvent->key.scancode);
-            Nox::Input::OnKeyEvent(static_cast<Nox::Key>(scan), false);
             Nox::KeyReleasedEvent event(scan);
             applicationState->app->RaiseEvent(event);
             return SDL_APP_CONTINUE;
         }
-    case SDL_EVENT_WINDOW_FOCUS_LOST:
-        {
-            Nox::Input::OnFocusLost(); // (SDL sends key-ups for held keys too; this also lets go of mouse buttons held off-window)
-            return SDL_APP_CONTINUE;
-        }
-    case SDL_EVENT_GAMEPAD_ADDED:
-        {
-            Nox::Input::OnGamepadAdded(static_cast<uint32_t>(currentEvent->gdevice.which));
-            return SDL_APP_CONTINUE;
-        }
-    case SDL_EVENT_GAMEPAD_REMOVED:
-        {
-            Nox::Input::OnGamepadRemoved(static_cast<uint32_t>(currentEvent->gdevice.which));
-            return SDL_APP_CONTINUE;
-        }
-    case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
-    case SDL_EVENT_GAMEPAD_BUTTON_UP:
-        {
-            Nox::Input::OnGamepadButtonEvent(static_cast<uint32_t>(currentEvent->gbutton.which), currentEvent->gbutton.button,
-                                             currentEvent->type == SDL_EVENT_GAMEPAD_BUTTON_DOWN);
-            return SDL_APP_CONTINUE;
-        }
-    case SDL_EVENT_GAMEPAD_AXIS_MOTION:
-        {
-            Nox::Input::OnGamepadAxisEvent(static_cast<uint32_t>(currentEvent->gaxis.which), currentEvent->gaxis.axis, currentEvent->gaxis.value);
-            return SDL_APP_CONTINUE;
-        }
+    // (focus and gamepads: recorded by RecordInputDevices above)
     case SDL_EVENT_TEXT_INPUT:
         {
             if (currentEvent->text.text)

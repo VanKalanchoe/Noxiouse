@@ -2193,9 +2193,16 @@ namespace Nox
 
         Coral::HostSettings settings;
         settings.CoralDirectory = runtimeDirectory.string();
-        settings.MessageCallback = [](std::string_view message, Coral::MessageLevel)
+        // Coral says how serious each message is: "Added ALC ..." is Trace and "Loading assembly ..." Info -- they were all logged
+        // as errors (red in the Output Log on every script reload).
+        settings.MessageCallback = [](std::string_view message, Coral::MessageLevel level)
         {
-            NOX_CORE_ERROR("[Coral] {}", message);
+            switch (level)
+            {
+            case Coral::MessageLevel::Error: NOX_CORE_ERROR("[Coral] {}", message); break;
+            case Coral::MessageLevel::Warning: NOX_CORE_WARN("[Coral] {}", message); break;
+            default: NOX_CORE_INFO("[Coral] {}", message); break;
+            }
         };
         settings.ExceptionCallback = [](std::string_view message)
         {
