@@ -19,6 +19,7 @@
 #include <NoxUI/Layout/UILayout.h>
 #include <NoxUI/Widgets/UIButton.h>
 #include <NoxUI/Widgets/UICategorySidebar.h>
+#include <NoxUI/Widgets/UISettingsView.h>
 #include <NoxUI/Widgets/UILabel.h>
 #include <NoxUI/Widgets/UIScrollView.h>
 #include <NoxUI/Widgets/UITextInput.h>
@@ -48,101 +49,28 @@ namespace Nox
 
         constexpr const char* kSavedNote = "Saved in the project file at each change.";
 
-        std::string Lower(std::string text)
+        // The category list (groups Project / Engine). Colours only show with the theme's "category_icons: color" (no blue).
+        const std::vector<NoxUI::UICategorySidebar::Item>& Categories()
         {
-            for (char& c : text)
-                c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-            return text;
-        }
-
-        // What the search looks at in one row of a page: a property row's label, every other label's text (headers, notes,
-        // buttons' text), not the values in fields and choices.
-        void CollectSearchText(const NoxUI::UIElement& element, std::string& out)
-        {
-            if (const auto* row = dynamic_cast<const NoxUI::UIPropertyRow*>(&element))
-            {
-                if (!row->GetChildren().empty())
-                    CollectSearchText(*row->GetChildren().front(), out);
-                return;
-            }
-            if (const auto* label = dynamic_cast<const NoxUI::UILabel*>(&element))
-            {
-                out += label->Text;
-                out += '\n';
-                return;
-            }
-            for (const Ref<NoxUI::UIElement>& child : element.GetChildren())
-                if (child)
-                    CollectSearchText(*child, out);
-        }
-
-        bool RowMatches(const NoxUI::UIElement& row, const std::string& lowerQuery)
-        {
-            std::string text;
-            CollectSearchText(row, text);
-            return Lower(std::move(text)).find(lowerQuery) != std::string::npos;
+            static const std::vector<NoxUI::UICategorySidebar::Item> items{
+                { "description", "Description", "lucide:info", "Project", "name company version copyright icon", { 0.85f, 0.62f, 0.22f, 1.0f } },
+                { "maps", "Maps", "lucide:map", "Project", "start scene level", { 0.24f, 0.68f, 0.48f, 1.0f } },
+                { "game", "Packaged Game", "lucide:package", "Project", "window resolution fullscreen borderless", { 0.85f, 0.47f, 0.23f, 1.0f } },
+                { "rendering", "Rendering", "lucide:sparkles", "Engine", "quality preset style", { 0.83f, 0.37f, 0.56f, 1.0f } },
+                { "input", "Input", "lucide:gamepad-2", "Engine", "keys mapping context action", { 0.61f, 0.75f, 0.23f, 1.0f } },
+                { "surfaces", "Physical Surfaces", "lucide:layers", "Engine", "physics footsteps", { 0.72f, 0.54f, 0.35f, 1.0f } },
+            };
+            return items;
         }
     }
 
     NoxUI::UIPropertyRows ProjectSettingsPanel::BeginPage(const std::string& id, const std::string& title, const std::string& subtitle,
                                                          const std::string& subtitleTooltip)
     {
-        Page page;
-        page.Id = id;
-        auto root = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Vertical, 4.0f);
-        root->WidthMode = NoxUI::UISizeMode::Fill;
-        auto heading = NoxUI::Label(title, 28.0f).Get();
-        root->AddChild(heading);
-        auto line = NoxUI::Label(subtitle, 16.0f).TextColor("TextMuted").Get();
-        line->WordWrap = true;
-        line->WidthMode = NoxUI::UISizeMode::Fill;
-        line->Tooltip = subtitleTooltip.empty() ? std::string(kSavedNote) : (subtitleTooltip + "\n\n" + kSavedNote);
-        root->AddChild(line);
-        page.Body = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Vertical, 8.0f);
-        page.Body->WidthMode = NoxUI::UISizeMode::Fill;
-        page.Body->Margin = NoxUI::UIThickness{ 0.0f, 18.0f, 0.0f, 0.0f };
-        root->AddChild(page.Body);
-        page.Root = root;
-        m_Pages.push_back(page);
-        return NoxUI::UIPropertyRows(page.Body, m_Context);
-    }
-
-    void ProjectSettingsPanel::ShowSelectedPage()
-    {
-        if (!m_PageHost)
-            return;
-        m_PageHost->ClearChildren();
-        for (const Page& page : m_Pages)
-            if (page.Id == m_Selected)
-                m_PageHost->AddChild(page.Root);
-    }
-
-    int ProjectSettingsPanel::PageMatches(const std::string& id, const std::string& query) const
-    {
-        const std::string lower = Lower(query);
-        int count = 0;
-        for (const Page& page : m_Pages)
-            if (page.Id == id)
-                for (const Ref<NoxUI::UIElement>& row : page.Body->GetChildren())
-                    if (row && RowMatches(*row, lower))
-                        ++count;
-        return count;
-    }
-
-    void ProjectSettingsPanel::ApplySearch()
-    {
-        // Rows that do not match are hidden on every page; a page with none left drops out of the list (MatchCount), and the
-        // first page still listed is shown when the one picked dropped out.
-        const std::string lower = Lower(m_Query);
-        for (const Page& page : m_Pages)
-            for (const Ref<NoxUI::UIElement>& row : page.Body->GetChildren())
-                if (row)
-                    row->Visible = lower.empty() || RowMatches(*row, lower);
-        if (!m_Sidebar)
-            return;
-        const std::vector<std::string> visible = m_Sidebar->GetVisibleIds();
-        if (!visible.empty() && std::find(visible.begin(), visible.end(), m_Selected) == visible.end())
-            m_Sidebar->SetSelected(visible.front(), true);
+        for (const NoxUI::UICategorySidebar::Item& item : Categories())
+            if (item.Id == id)
+                return m_View->AddPage(item, title, subtitle, subtitleTooltip, m_Context);
+        return m_View->AddPage({ id, title }, title, subtitle, subtitleTooltip, m_Context);
     }
 
     const Ref<NoxUI::UIElement>& ProjectSettingsPanel::BuildUI(NoxUI::UIContext* context)
@@ -150,32 +78,27 @@ namespace Nox
         m_Context = context;
         m_SurfaceFields.clear();
         m_Rebuild = false;
-        // The root stays (it is in a window); built again, only what is in it changes. Left: the category list with its search;
-        // right: the picked category's page (a title, one muted line, then its rows -- flat, no collapsing sections).
-        Ref<NoxUI::UIStackBox> root = m_Root ? Ref<NoxUI::UIStackBox>(static_cast<NoxUI::UIStackBox*>(m_Root.get())) : Ref<NoxUI::UIStackBox>(NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Horizontal, 0.0f));
-        root->ClearChildren();
-        root->WidthMode = NoxUI::UISizeMode::Fill;
-        root->HeightMode = NoxUI::UISizeMode::Fill;
-        root->StyleClass = "Surface";
-        root->DrawBackground = true;
-        m_Root = root;
-        m_Pages.clear();
-
-        m_Sidebar = NoxUI::MakeUI<NoxUI::UICategorySidebar>();
-        root->AddChild(m_Sidebar);
-        auto scroll = NoxUI::MakeUI<NoxUI::UIScrollView>();
-        scroll->WidthMode = NoxUI::UISizeMode::Fill;
-        scroll->HeightMode = NoxUI::UISizeMode::Fill;
-        root->AddChild(scroll);
-        m_PageHost = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Vertical, 0.0f);
-        m_PageHost->WidthMode = NoxUI::UISizeMode::Fill;
-        m_PageHost->Padding = NoxUI::UIThickness{ 32.0f, 24.0f, 32.0f, 32.0f };
-        scroll->AddChild(m_PageHost);
+        // The root stays (it is in a window); built again, only its pages change. Left: the category list with its search; right:
+        // the picked category's page (a title, one muted line, then its rows -- flat, no collapsing sections). NoxUI::UISettingsView.
+        if (!m_View)
+        {
+            m_View = NoxUI::MakeUI<NoxUI::UISettingsView>();
+            m_View->RowStyle.Switches = true;
+            m_View->RowStyle.SliderWithField = true;
+            m_View->RowStyle.GroupIndent = 24.0f;
+            m_View->TooltipFooter = kSavedNote;
+            m_View->SetSelected("description");
+        }
+        m_Root = m_View;
+        m_View->Clear();
 
         ProjectConfig* config = Config();
         Renderer* r = m_Hooks.Render;
         if (!config || !r)
+        {
+            m_View->Finish();
             return m_Root;
+        }
 
         // ---- Description (Unreal's Project > Description): what players see of the packaged game ----
         {
@@ -475,32 +398,7 @@ namespace Nox
             RebuildSurfaces();
         }
 
-        // The category list (groups Project / Engine). Colours only show with the theme's "category_icons: color" (no blue).
-        m_Sidebar->SetItems({
-            { "description", "Description", "lucide:info", "Project", "name company version copyright icon", { 0.85f, 0.62f, 0.22f, 1.0f } },
-            { "maps", "Maps", "lucide:map", "Project", "start scene level", { 0.24f, 0.68f, 0.48f, 1.0f } },
-            { "game", "Packaged Game", "lucide:package", "Project", "window resolution fullscreen borderless", { 0.85f, 0.47f, 0.23f, 1.0f } },
-            { "rendering", "Rendering", "lucide:sparkles", "Engine", "quality preset style", { 0.83f, 0.37f, 0.56f, 1.0f } },
-            { "input", "Input", "lucide:gamepad-2", "Engine", "keys mapping context action", { 0.61f, 0.75f, 0.23f, 1.0f } },
-            { "surfaces", "Physical Surfaces", "lucide:layers", "Engine", "physics footsteps", { 0.72f, 0.54f, 0.35f, 1.0f } },
-        });
-        m_Sidebar->MatchCount = [this](const NoxUI::UICategorySidebar::Item& item, const std::string& query) { return PageMatches(item.Id, query); };
-        m_Sidebar->OnSelect = [this](const std::string& id)
-        {
-            m_Selected = id;
-            ShowSelectedPage();
-        };
-        m_Sidebar->OnSearchChanged = [this](const std::string& query)
-        {
-            m_Query = query;
-            ApplySearch();
-        };
-        m_Sidebar->SetSelected(m_Selected);
-        m_Selected = m_Sidebar->GetSelected();
-        if (!m_Query.empty())
-            m_Sidebar->SetQuery(m_Query);
-        ApplySearch();
-        ShowSelectedPage();
+        m_View->Finish();
         return m_Root;
     }
 

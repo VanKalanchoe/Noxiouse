@@ -23,6 +23,7 @@
 #include <NoxUI/Core/UIBuilder.h>
 #include <NoxUI/Layout/UILayout.h>
 #include <NoxUI/Widgets/UIScrollView.h>
+#include <NoxUI/Widgets/UISettingsView.h>
 
 namespace Nox
 {
@@ -32,6 +33,35 @@ namespace Nox
         constexpr NoxUI::UIThemeToken kInfo{ "StatusInfo", { 0.45f, 0.78f, 1.0f, 1.0f } };
         constexpr NoxUI::UIThemeToken kWarn{ "StatusWarning", { 1.0f, 0.62f, 0.25f, 1.0f } };
         constexpr double kMB = 1024.0 * 1024.0;
+
+        constexpr const char* kNotSavedNote = "Not saved: these settings last for this editor session. What the project keeps is in Project "
+                                              "Settings > Rendering, what a scene keeps in its Post Process Volume.";
+
+        // The category list: what the renderer draws, grouped like Unreal's Project Settings > Rendering. Colours show only with the
+        // theme's "category_icons: color" (no blue).
+        NoxUI::UICategorySidebar::Item Category(const std::string& id)
+        {
+            static const std::vector<NoxUI::UICategorySidebar::Item> items{
+                { "view", "View", "lucide:eye", "View", "debug view tonemapping exposure gamma fov camera", { 0.85f, 0.62f, 0.22f, 1.0f } },
+                { "post", "Post Effects", "lucide:aperture", "View", "bloom depth of field motion blur outlines lut vignette", { 0.83f, 0.37f, 0.56f, 1.0f } },
+                { "aa", "Anti-Aliasing", "lucide:scan-line", "Image Quality", "taa jitter glass refraction transparency oit", { 0.61f, 0.75f, 0.23f, 1.0f } },
+                { "upscale", "Upscaling", "lucide:maximize-2", "Image Quality", "dlss metalfx ray reconstruction resolution", { 0.24f, 0.68f, 0.48f, 1.0f } },
+                { "shadows", "Shadows", "lucide:sun", "Lighting", "cascades shadow maps contact pcss", { 0.85f, 0.47f, 0.23f, 1.0f } },
+                { "ao", "Ambient Occlusion", "lucide:circle-dashed", "Lighting", "ssao gtao rtao", { 0.72f, 0.54f, 0.35f, 1.0f } },
+                { "ssr", "Screen-Space Reflections", "lucide:flip-vertical-2", "Lighting", "ssr reflections", { 0.55f, 0.62f, 0.70f, 1.0f } },
+                { "gi", "Raster GI, Fog and Probes", "lucide:cloud-fog", "Lighting", "ssgi volumetric fog irradiance reflection probes", { 0.60f, 0.70f, 0.75f, 1.0f } },
+                { "rt", "Hybrid Ray Tracing", "lucide:zap", "Lighting", "ray tracing ddgi restir screen probes lumen culling", { 0.90f, 0.75f, 0.25f, 1.0f } },
+                { "pt", "Path Tracing", "lucide:route", "Lighting", "path tracer bounces restir pt ground truth", { 0.75f, 0.45f, 0.80f, 1.0f } },
+                { "denoise", "Denoising", "lucide:sparkles", "Lighting", "nrd sigma reblur relax denoiser", { 0.50f, 0.75f, 0.65f, 1.0f } },
+                { "streaming", "Streaming", "lucide:hard-drive-download", "Engine", "textures geometry virtual textures pool", { 0.45f, 0.65f, 0.55f, 1.0f } },
+                { "voxels", "Voxel World", "lucide:boxes", "Engine", "voxel brick chunk lod", { 0.70f, 0.55f, 0.40f, 1.0f } },
+                { "diagnostics", "Diagnostics", "lucide:activity", "Engine", "stats frame graph report", { 0.85f, 0.40f, 0.40f, 1.0f } },
+            };
+            for (const NoxUI::UICategorySidebar::Item& item : items)
+                if (item.Id == id)
+                    return item;
+            return { id, id };
+        }
 
         std::string Format(const char* format, auto... args)
         {
@@ -99,7 +129,7 @@ namespace Nox
         outlines.Drag("Fade Distance (m)", [p]() { return p->OutlineFadeDistanceMeters; },
                       [p, changed](float v) { p->OutlineFadeDistanceMeters = v; if (changed) changed(); }, 0.5f, 0.0f, 100000.0f, "{:.1f}",
                       "Lines fade out towards this distance (0: never).");
-        rows.ShowWhen(outlines.GetBody(), [p]() { return p->Outlines; });
+        rows.EnableWhen(outlines.GetBody(), [p]() { return p->Outlines; });
 
         check("Bloom", &PostProcessSettings::Bloom,
               "Bright light bleeding into its surroundings (a blur chain over the whole image, blended in by Intensity; no threshold, as in UE).");
@@ -108,7 +138,7 @@ namespace Nox
         slider(bloom, "Radius", &PostProcessSettings::BloomRadius, 0.25f, 3.0f, "{:.2f}");
         slider(bloom, "Lens Flares", &PostProcessSettings::LensFlares, 0.0f, 2.0f, "{:.2f}",
                "Ghosts of bright areas mirrored through the centre, and a halo (UE's image-based flares).");
-        rows.ShowWhen(bloom.GetBody(), [p]() { return p->Bloom; });
+        rows.EnableWhen(bloom.GetBody(), [p]() { return p->Bloom; });
 
         check("Depth of Field", &PostProcessSettings::DepthOfField,
               "A thin lens: sharp at Focus Distance, blurred before and behind it by the f-number (smaller: more blur) and the camera's field of view.");
@@ -117,13 +147,13 @@ namespace Nox
                  0.05f, 0.05f, 10000.0f, "{:.2f}");
         slider(dof, "F-Stop", &PostProcessSettings::FStop, 0.7f, 32.0f, "f/{:.1f}");
         slider(dof, "Max Blur (px)", &PostProcessSettings::MaxBlurPixels, 1.0f, 48.0f, "{:.0f}");
-        rows.ShowWhen(dof.GetBody(), [p]() { return p->DepthOfField; });
+        rows.EnableWhen(dof.GetBody(), [p]() { return p->DepthOfField; });
 
         check("Motion Blur", &PostProcessSettings::MotionBlur, "Along each pixel's motion (camera and objects) over the open shutter.");
         NoxUI::UIPropertyRows motion = rows.Group();
         slider(motion, "Shutter", &PostProcessSettings::MotionBlurShutter, 0.0f, 1.0f, "{:.2f}");
         slider(motion, "Max Blur (px)", &PostProcessSettings::MotionBlurMaxPixels, 4.0f, 96.0f, "{:.0f}");
-        rows.ShowWhen(motion.GetBody(), [p]() { return p->MotionBlur; });
+        rows.EnableWhen(motion.GetBody(), [p]() { return p->MotionBlur; });
 
         slider(rows, "Saturation", &PostProcessSettings::Saturation, 0.0f, 2.0f, "{:.2f}");
         slider(rows, "Contrast", &PostProcessSettings::Contrast, 0.5f, 2.0f, "{:.2f}");
@@ -135,30 +165,35 @@ namespace Nox
                     "A colour grading LUT image (a strip of N slices of N x N, e.g. 256 x 16 or 1024 x 32, blue across the slices; UE's "
                     "format), applied after the tonemapper.");
         Ref<NoxUI::UIElement> lutStrength = slider(rows, "LUT Strength", &PostProcessSettings::LutStrength, 0.0f, 1.0f, "{:.2f}");
-        rows.ShowWhen(lutStrength, [p]() { return !p->LutPath.empty(); });
+        rows.EnableWhen(lutStrength, [p]() { return !p->LutPath.empty(); });
     }
 
     const Ref<NoxUI::UIElement>& RendererSettingsPanel::BuildUI(NoxUI::UIContext* context)
     {
-        auto root = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Vertical, 0.0f);
-        root->WidthMode = NoxUI::UISizeMode::Fill;
-        root->HeightMode = NoxUI::UISizeMode::Fill;
-        root->StyleClass = "Surface";
-        root->DrawBackground = true;
-        auto scroll = NoxUI::MakeUI<NoxUI::UIScrollView>();
-        scroll->WidthMode = NoxUI::UISizeMode::Fill;
-        scroll->HeightMode = NoxUI::UISizeMode::Fill;
-        root->AddChild(scroll);
-        auto body = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Vertical, 6.0f);
-        body->WidthMode = NoxUI::UISizeMode::Fill;
-        body->Padding = NoxUI::UIThickness::All(8.0f);
-        scroll->AddChild(body);
-        m_Root = root;
+        // A category list with search at the left, the picked category's page at the right (NoxUI::UISettingsView): switches,
+        // sliders with their value beside them, a setting's details indented under it and greyed out while it is off.
+        if (!m_View)
+        {
+            m_View = NoxUI::MakeUI<NoxUI::UISettingsView>();
+            m_View->RowStyle.Switches = true;
+            m_View->RowStyle.SliderWithField = true;
+            m_View->RowStyle.GroupIndent = 24.0f;
+            m_View->TooltipFooter = kNotSavedNote;
+            m_View->SetSelected("view");
+        }
+        m_Root = m_View;
+        m_View->Clear();
 
         Renderer* r = m_Hooks.Render;
         if (!r)
+        {
+            m_View->Finish();
             return m_Root;
-        NoxUI::UIPropertyRows rows(body, context);
+        }
+        const auto page = [this, context](const char* id, const std::string& title, const std::string& subtitle, const std::string& tooltip)
+        {
+            return m_View->AddPage(Category(id), title, subtitle, tooltip, context);
+        };
         Hooks hooks = m_Hooks;
         const bool metalFX = r->isUsingMetalFX();
         const bool nrdAvailable = r->isNRDAvailable();
@@ -169,7 +204,7 @@ namespace Nox
 
         // ---- View ----
         {
-            NoxUI::UIPropertyRows view = rows.Section("View", true, m_Expanded.Get());
+            NoxUI::UIPropertyRows view = page("view", "View", "What the viewport shows and how bright.", {});
             view.Text([hooks]()
             {
                 Entity hovered = hooks.Hovered ? hooks.Hovered() : Entity{};
@@ -216,7 +251,7 @@ namespace Nox
 
         // ---- Anti-Aliasing and Transparency ----
         {
-            NoxUI::UIPropertyRows aa = rows.Section("Anti-Aliasing and Transparency", false, m_Expanded.Get());
+            NoxUI::UIPropertyRows aa = page("aa", "Anti-Aliasing and Transparency", "Smooth edges, glass and see-through surfaces.", {});
             const auto pathTracing = [r]() { return r->isPathTracingEnabled(); };
             const auto upscalerActive = [r]() { return r->isUpscalerActive(); };
             const auto upscalerNeedsJitter = [r]() { return r->doesUpscalerNeedJitter(); };
@@ -268,7 +303,7 @@ namespace Nox
         // ---- Upscaling (DLSS / MetalFX) ----
         {
             const std::string sectionTitle = r->isDLSSSupported() ? ("Upscaling (" + upscalerName + ")") : std::string("Upscaling");
-            NoxUI::UIPropertyRows upscale = rows.Section(sectionTitle, false, m_Expanded.Get());
+            NoxUI::UIPropertyRows upscale = page("upscale", sectionTitle, "Render fewer pixels and let the upscaler fill in the rest.", {});
             if (!r->isDLSSSupported())
             {
                 upscale.Note(r->isMetalBackend()
@@ -299,13 +334,13 @@ namespace Nox
                     const nri::Extent2D output = r->getViewPortSize();
                     return Format("Rendering %ux%u -> %ux%u", render.width, render.height, output.width, output.height);
                 }, kInfo);
-                upscale.ShowWhen(on.GetBody(), [r]() { return r->isDLSSEnabled(); });
+                upscale.EnableWhen(on.GetBody(), [r]() { return r->isDLSSEnabled(); });
             }
         }
 
         // ---- Shadows ----
         {
-            NoxUI::UIPropertyRows sh = rows.Section("Shadows", false, m_Expanded.Get());
+            NoxUI::UIPropertyRows sh = page("shadows", "Shadows", "Sun and local light shadows, ray traced or from shadow maps.", {});
             sh.Check("Shadows", [r]() { return r->getShadowsEnabled(); }, [r](bool v) { r->setShadowsEnabled(v); },
                      "Every shadow, whatever renders it (Unreal's Show > Shadows). Off: lights shine everywhere they reach. The path tracer "
                      "always traces its shadows.");
@@ -368,7 +403,7 @@ namespace Nox
                       "A short ray towards the light per pixel through the depth buffer (UE's contact shadows): small shadows a shadow map "
                       "misses. Only on lights shadowed by shadow maps.");
             NoxUI::UIPropertyRows contact = all.Group();
-            all.ShowWhen(contact.GetBody(), [r]() { return r->getContactShadowsEnabled(); });
+            all.EnableWhen(contact.GetBody(), [r]() { return r->getContactShadowsEnabled(); });
             contact.Slider("Length (m)", [r]() { return WorldUnits::ToMeters(r->getContactShadowLength()); },
                            [r](float v) { r->setContactShadowLength(WorldUnits::FromMeters(v)); }, 0.01f, 2.0f, "{:.2f}");
             contact.Int("Steps", [r]() { return static_cast<int>(r->getContactShadowSamples()); }, [r](int v) { r->setContactShadowSamples(static_cast<uint32_t>(v)); }, 4, 32);
@@ -376,7 +411,7 @@ namespace Nox
 
         // ---- Path Tracing ----
         {
-            NoxUI::UIPropertyRows pt = rows.Section("Path Tracing", false, m_Expanded.Get());
+            NoxUI::UIPropertyRows pt = page("pt", "Path Tracing", "The whole image path traced: the reference to compare against.", {});
             pt.Check("Path Tracing", [r]() { return r->isPathTracingEnabled(); }, [r](bool v) { r->setPathTracingEnabled(v); },
                      "Unified light transport: the whole image path traced (the ground truth to compare against).");
             RefInt(pt, "Max Bounces", &r->getPathTracerMaxBounces(), 1, 32,
@@ -390,11 +425,11 @@ namespace Nox
                 "Compute: the same shaders in one compute shader with inline ray queries -- the default on D3D12, where the ray tracing "
                 "pipeline hangs the GPU.");
             NoxUI::UIPropertyRows on = pt.Group();
-            pt.ShowWhen(on.GetBody(), [r]() { return r->isPathTracingEnabled(); });
+            pt.EnableWhen(on.GetBody(), [r]() { return r->isPathTracingEnabled(); });
             on.Check("ReSTIR PT", [r]() { return r->getReSTIRPTEnabled(); }, [r](bool v) { r->setReSTIRPTEnabled(v); },
                      "RTXDI's ReSTIR PT reservoir resampling instead of the plain path tracer's accumulation (1 candidate combined via RIS).");
             NoxUI::UIPropertyRows restir = on.Group();
-            on.ShowWhen(restir.GetBody(), [r]() { return r->getReSTIRPTEnabled(); });
+            on.EnableWhen(restir.GetBody(), [r]() { return r->getReSTIRPTEnabled(); });
             restir.Check("Temporal Resampling (experimental)", [r]() { return r->getReSTIRPTTemporalEnabled(); }, [r](bool v) { r->setReSTIRPTTemporalEnabled(v); },
                          "Reuses last frame's path. Known issue: the lighting rotates even with a still camera -- for testing only.");
             RefInt(restir, "Initial Samples", &r->getReSTIRPTNumInitialSamples(), 1, 16, "Candidate paths per pixel, RIS-combined into one reservoir.");
@@ -403,7 +438,7 @@ namespace Nox
             on.Check("ReSTIR DI / GI With the Path Tracer", [r]() { return r->getPathTracerUsesRTXDI(); }, [r](bool v) { r->setPathTracerUsesRTXDI(v); },
                      "RTXPT-style hybrid: RTXDI ReSTIR DI / GI run first and the path tracer uses their primary-surface lighting.");
             NoxUI::UIPropertyRows hybrid = on.Group();
-            on.ShowWhen(hybrid.GetBody(), [r]() { return r->getPathTracerUsesRTXDI(); });
+            on.EnableWhen(hybrid.GetBody(), [r]() { return r->getPathTracerUsesRTXDI(); });
             hybrid.Choice("PT Diffuse GI", { "Off (path tracer only)", "ReSTIR GI (primary diffuse indirect)" },
                 [r]() { return r->getDiffuseGIMode() == 2 ? 1 : 0; },
                 [r](int v) { r->setDiffuseGIMode(v == 1 ? 2u : 0u); r->setDDGIEnabled(false); });
@@ -437,34 +472,34 @@ namespace Nox
         // ---- Raster effects (not with the path tracer) ----
         const auto notPathTracing = [r]() { return !r->isPathTracingEnabled(); };
         {
-            NoxUI::UIPropertyRows ao = rows.Section("Ambient Occlusion", false, m_Expanded.Get());
-            rows.ShowWhen(ao.GetCard(), notPathTracing);
+            NoxUI::UIPropertyRows ao = page("ao", "Ambient Occlusion", "Darkening where surfaces meet.", {});
+            m_View->EnablePageWhen("ao", notPathTracing, "Not used while Path Tracing is on (Path Tracing page).");
             ao.Note("RTAO is under Hybrid Ray Tracing; both feed the same occlusion (one at a time).");
             ao.Check("SSAO", [r]() { return r->getSSAOEnabled(); }, [r](bool v) { r->setSSAOEnabled(v); }, "Screen-space ambient occlusion. Turning RTAO on turns it off.");
             Ref<NoxUI::UIElement> method = ao.Choice("Method", { "Classic SSAO", "GTAO" }, [r]() { return static_cast<int>(r->getSSAOMethod()); },
                 [r](int v) { r->setSSAOMethod(static_cast<Renderer::SSAOMethod>(v)); },
                 "Classic: random points in a hemisphere tested against the depth buffer. GTAO (UE5's): the horizon on both sides of a few "
                 "slices per pixel -- closer to RTAO for the same radius.");
-            ao.ShowWhen(method, [r]() { return r->getSSAOEnabled(); });
+            ao.EnableWhen(method, [r]() { return r->getSSAOEnabled(); });
             NoxUI::UIPropertyRows gtao = ao.Group();
             ao.ShowWhen(gtao.GetBody(), [r]() { return r->getSSAOEnabled() && r->getSSAOMethod() == Renderer::SSAOMethod::GTAO; });
             gtao.Int("Slices", [r]() { return static_cast<int>(r->getGTAOSlices()); }, [r](int v) { r->setGTAOSlices(static_cast<uint32_t>(v)); }, 1, 4);
             gtao.Int("Steps per Side", [r]() { return static_cast<int>(r->getGTAOSteps()); }, [r](int v) { r->setGTAOSteps(static_cast<uint32_t>(v)); }, 2, 12);
             NoxUI::UIPropertyRows shared = ao.Group();
-            ao.ShowWhen(shared.GetBody(), [r]() { return r->getSSAOEnabled() || r->getRTAOEnabled(); });
+            ao.EnableWhen(shared.GetBody(), [r]() { return r->getSSAOEnabled() || r->getRTAOEnabled(); });
             shared.Slider("Radius (cm)", [r]() { return WorldUnits::ToCentimeters(r->getSSAORadius()); }, [r](float v) { r->setSSAORadius(WorldUnits::FromCentimeters(v)); },
                           1.0f, 200.0f, "{:.1f}");
             shared.Slider("Power", [r]() { return r->getSSAOPower(); }, [r](float v) { r->setSSAOPower(v); }, 0.5f, 4.0f, "{:.2f}");
         }
         {
-            NoxUI::UIPropertyRows ssr = rows.Section("Screen-Space Reflections", false, m_Expanded.Get());
-            rows.ShowWhen(ssr.GetCard(), notPathTracing);
+            NoxUI::UIPropertyRows ssr = page("ssr", "Screen-Space Reflections", "Mirror reflections of what is on screen.", {});
+            m_View->EnablePageWhen("ssr", notPathTracing, "Not used while Path Tracing is on (Path Tracing page).");
             ssr.Check("Screen-Space Reflections", [r]() { return r->getSSREnabled(); }, [r](bool v) { r->setSSREnabled(v); },
                       "The mirror reflection marched through the depth buffer; where it finds nothing the probes / environment show. Runs "
                       "wherever ray traced reflections do not; with them on, they take precedence.");
             ssr.Text([r]() { return r->getSSREnabled() && r->getRayTracingEnabled() && r->getRayTracingReflections() ? std::string("Not used now: ray traced reflections run.") : std::string(); }, kWarn);
             NoxUI::UIPropertyRows on = ssr.Group();
-            ssr.ShowWhen(on.GetBody(), [r]() { return r->getSSREnabled(); });
+            ssr.EnableWhen(on.GetBody(), [r]() { return r->getSSREnabled(); });
             on.Drag("Max Distance (m)", [r]() { return WorldUnits::ToMeters(r->getSSRMaxDistance()); }, [r](float v) { r->setSSRMaxDistance(WorldUnits::FromMeters(v)); },
                     0.5f, 0.5f, 1000.0f, "{:.1f}");
             on.Slider("Thickness (m)", [r]() { return WorldUnits::ToMeters(r->getSSRThickness()); }, [r](float v) { r->setSSRThickness(WorldUnits::FromMeters(v)); },
@@ -475,14 +510,14 @@ namespace Nox
                       "Surfaces up to this roughness get SSR (fading over the last 0.15); rougher ones keep the reflection probes.");
         }
         {
-            NoxUI::UIPropertyRows gi = rows.Section("Raster GI, Fog and Probes", false, m_Expanded.Get());
-            rows.ShowWhen(gi.GetCard(), notPathTracing);
+            NoxUI::UIPropertyRows gi = page("gi", "Raster GI, Fog and Probes", "Bounced light, fog and probes without ray tracing.", {});
+            m_View->EnablePageWhen("gi", notPathTracing, "Not used while Path Tracing is on (Path Tracing page).");
             gi.Check("Raster Probe Volume (Diffuse GI)", [r]() { return r->getDiffuseGIMode() == 4; },
                      [r](bool v) { r->setDiffuseGIMode(v ? 4u : 0u); r->setDDGIEnabled(false); },
                      "Diffuse light from around without ray tracing: probes capture what surrounds them once and are lit again every frame. "
                      "Without an Irradiance Volume entity the probes cover the whole scene.");
             NoxUI::UIPropertyRows probe = gi.Group();
-            gi.ShowWhen(probe.GetBody(), [r]() { return r->getDiffuseGIMode() == 4; });
+            gi.EnableWhen(probe.GetBody(), [r]() { return r->getDiffuseGIMode() == 4; });
             probe.Int("Captures per Frame", [r]() { return static_cast<int>(r->getIrradianceProbesPerFrame()); },
                       [r](int v) { r->setIrradianceProbesPerFrame(static_cast<uint32_t>(v)); }, 1, static_cast<int>(shaderio::MaxIrradianceProbesPerFrame));
             probe.Int("Relights per Frame", [r]() { return static_cast<int>(r->getIrradianceRelightsPerFrame()); },
@@ -500,7 +535,7 @@ namespace Nox
                      "A few rays per pixel through the depth buffer: the light bouncing off what is on screen, denoised over frames. Not used "
                      "with the RT GI modes.");
             NoxUI::UIPropertyRows ssgi = gi.Group();
-            gi.ShowWhen(ssgi.GetBody(), [r]() { return r->getSSGIEnabled(); });
+            gi.EnableWhen(ssgi.GetBody(), [r]() { return r->getSSGIEnabled(); });
             ssgi.Int("Rays per Pixel", [r]() { return static_cast<int>(r->getSSGIRays()); }, [r](int v) { r->setSSGIRays(static_cast<uint32_t>(v)); }, 1, 8);
             ssgi.Int("Steps per Ray", [r]() { return static_cast<int>(r->getSSGISteps()); }, [r](int v) { r->setSSGISteps(static_cast<uint32_t>(v)); }, 4, 64);
             ssgi.Slider("Distance (m)", [r]() { return WorldUnits::ToMeters(r->getSSGIDistance()); }, [r](float v) { r->setSSGIDistance(WorldUnits::FromMeters(v)); },
@@ -510,7 +545,7 @@ namespace Nox
                      "The Environment Light's Height Fog as a volume, lit by the sun and point / spot lights with their shadows (light "
                      "shafts). Needs the Height Fog on.");
             NoxUI::UIPropertyRows fog = gi.Group();
-            gi.ShowWhen(fog.GetBody(), [r]() { return r->getVolumetricFogEnabled(); });
+            gi.EnableWhen(fog.GetBody(), [r]() { return r->getVolumetricFogEnabled(); });
             fog.Drag("Distance (m)", [r]() { return WorldUnits::ToMeters(r->getVolumetricFogDistance()); },
                      [r](float v) { r->setVolumetricFogDistance(WorldUnits::FromMeters(v)); }, 1.0f, 1.0f, 1000.0f, "{:.0f}");
             fog.Int("Slices", [r]() { return static_cast<int>(r->getVolumetricFogSlices()); }, [r](int v) { r->setVolumetricFogSlices(static_cast<uint32_t>(v)); }, 16, 128);
@@ -530,11 +565,11 @@ namespace Nox
 
         // ---- Hybrid Ray Tracing ----
         {
-            NoxUI::UIPropertyRows rt = rows.Section("Hybrid Ray Tracing", false, m_Expanded.Get());
-            rows.ShowWhen(rt.GetCard(), notPathTracing);
+            NoxUI::UIPropertyRows rt = page("rt", "Hybrid Ray Tracing", "Ray traced shadows, reflections, occlusion and global illumination.", {});
+            m_View->EnablePageWhen("rt", notPathTracing, "Not used while Path Tracing is on (Path Tracing page).");
             rt.Check("Hybrid Ray Tracing", [r]() { return r->getRayTracingEnabled(); }, [r](bool v) { r->setRayTracingEnabled(v); });
             NoxUI::UIPropertyRows on = rt.Group();
-            rt.ShowWhen(on.GetBody(), [r]() { return r->getRayTracingEnabled(); });
+            rt.EnableWhen(on.GetBody(), [r]() { return r->getRayTracingEnabled(); });
             const auto rrActive = [r]() { return r->isUpscalerDenoiserActive(); };
             Ref<NoxUI::UIElement> resolution = on.Choice("Ray Tracing Resolution", { "Full (every pixel)", "Half (a quarter of the rays)" },
                 [=]() { return r->getRayTracingResolutionDivisor() > 1 && !rrActive() ? 1 : 0; },
@@ -547,7 +582,7 @@ namespace Nox
             Ref<NoxUI::UIElement> perPixel = on.Int("Shadowed Lights per Pixel (0: all)", [r]() { return static_cast<int>(r->getShadowRayLightLimit()); },
                 [r](int v) { r->setShadowRayLightLimit(static_cast<uint32_t>(v)); }, 0, 8,
                 "Each pixel traces shadow rays only for the lights that light it the most. The sun's soft shadow is always traced.");
-            on.ShowWhen(perPixel, [r]() { return r->getRayTracingShadows(); });
+            on.EnableWhen(perPixel, [r]() { return r->getRayTracingShadows(); });
             on.Check("Ray Tracing Reflections", [r]() { return r->getRayTracingReflections(); }, [r](bool v) { r->setRayTracingReflections(v); },
                      "Reflections traced against the scene (what is off screen too). Off: Screen-Space Reflections stand in.");
             on.Check("Ray Tracing Ambient Occlusion (RTAO)", [r]() { return r->getRTAOEnabled(); }, [r](bool v) { r->setRTAOEnabled(v); },
@@ -555,7 +590,7 @@ namespace Nox
             on.Check("Ray Tracing Culling", [r]() { return r->getRayTracingCulling(); }, [r](bool v) { r->setRayTracingCulling(v); },
                      "Leaves far, small objects out of what rays can hit (Unreal's ray tracing culling).");
             NoxUI::UIPropertyRows cull = on.Group();
-            on.ShowWhen(cull.GetBody(), [r]() { return r->getRayTracingCulling(); });
+            on.EnableWhen(cull.GetBody(), [r]() { return r->getRayTracingCulling(); });
             cull.Drag("Culling Radius (m)", [r]() { return WorldUnits::ToMeters(r->getRayTracingCullRadius()); },
                       [r](float v) { r->setRayTracingCullRadius(WorldUnits::FromMeters(v)); }, 1.0f, 0.0f, 100000.0f, "{:.0f}");
             cull.Slider("Culling Angle (deg)", [r]() { return r->getRayTracingCullAngle(); }, [r](float v) { r->setRayTracingCullAngle(v); }, 0.0f, 10.0f, "{:.2f}");
@@ -601,7 +636,7 @@ namespace Nox
             bool* boiling = &r->getReSTIRGIEnableBoilingFilter();
             float* strength = &r->getReSTIRGIBoilingFilterStrength();
             Ref<NoxUI::UIElement> strengthRow = restir.Slider("Boiling Filter Strength", [strength]() { return *strength; }, [strength](float v) { *strength = v; }, 0.0f, 1.0f, "{:.2f}");
-            restir.ShowWhen(strengthRow, [boiling]() { return *boiling; });
+            restir.EnableWhen(strengthRow, [boiling]() { return *boiling; });
 
             NoxUI::UIPropertyRows ddgi = on.Group();
             on.ShowWhen(ddgi.GetBody(), [r]() { return r->getDiffuseGIMode() == 1 || r->getDiffuseGIMode() == 3 || r->getDebugMode() == 17; });
@@ -666,7 +701,7 @@ namespace Nox
             bool* regir = &r->getReGIREnabled();
             RefBool(di, "ReGIR (world-space light grid)", regir, "Power-weighted local-light candidates baked into a world-space grid.");
             NoxUI::UIPropertyRows grid = di.Group();
-            di.ShowWhen(grid.GetBody(), [regir]() { return *regir; });
+            di.EnableWhen(grid.GetBody(), [regir]() { return *regir; });
             RefFloat(grid, "Cell Size (m)", &r->getReGIRCellSize(), 0.1f, 8.0f, "{:.2f}");
             {
                 InspectorCardBuilder vecs{ grid.GetBody(), {}, context };
@@ -678,7 +713,7 @@ namespace Nox
 
         // ---- Denoising ----
         {
-            NoxUI::UIPropertyRows dn = rows.Section("Denoising", false, m_Expanded.Get());
+            NoxUI::UIPropertyRows dn = page("denoise", "Denoising", "The filters that make the noisy ray traced signals smooth.", {});
             const auto hybrid = [r]() { return !r->isPathTracingEnabled() && r->getRayTracingEnabled(); };
             const auto anyHybridRT = [=]()
             {
@@ -740,7 +775,7 @@ namespace Nox
 
         // ---- Streaming ----
         {
-            NoxUI::UIPropertyRows st = rows.Section("Streaming", false, m_Expanded.Get());
+            NoxUI::UIPropertyRows st = page("streaming", "Streaming", "The texture, geometry and virtual texture pools.", {});
             st.Header("Textures");
             st.Text([]()
             {
@@ -798,7 +833,7 @@ namespace Nox
 
         // ---- Voxel World (VX2: a scene with a Voxel World component) ----
         {
-            NoxUI::UIPropertyRows vx = rows.Section("Voxel World", false, m_Expanded.Get());
+            NoxUI::UIPropertyRows vx = page("voxels", "Voxel World", "How a scene's voxel world is drawn.", {});
             vx.Choice("Voxel Primary Visibility", { "Brick Boxes", "Compute Rays", "Chunk Meshes" }, [r]() { return static_cast<int>(r->GetVoxelVisibility()); },
                 [r](int v) { r->SetVoxelVisibility(static_cast<Renderer::VoxelVisibility>(v)); },
                 "How the voxel world is drawn (the picture is the same; Measure All compares their cost). Brick Boxes: the visible 8x8x8 "
@@ -866,11 +901,12 @@ namespace Nox
 
         // ---- Post effects (the editor's) ----
         {
-            NoxUI::UIPropertyRows post = rows.Section("Post Effects", false, m_Expanded.Get(),
+            NoxUI::UIPropertyRows post = page("post", "Post Effects", "The editor's own, used while no Post Process Volume applies.",
                 "The editor's own, used while no Post Process Volume in the scene applies. Not saved: a volume's settings are what is saved "
                 "with the scene and ships (Unreal's Post Process Volume).");
             post.Text([r]() { return r->HasScenePostProcess() ? std::string("A Post Process Volume in the scene applies now: edit its settings in the Inspector.") : std::string(); }, kWarn);
             NoxUI::UIPropertyRows effects = post.Group();
+            effects.GetBody()->Padding.Left = 0.0f; // (one page: the effects are its rows, not a setting's details)
             AddPostProcessSettingsRows(effects, r->getPostEffects());
             post.EnableWhen(effects.GetBody(), [r]() { return !r->HasScenePostProcess(); });
             post.Note("Not saved: add a Post Process Volume to the scene to keep these and ship them with the game.");
@@ -878,7 +914,7 @@ namespace Nox
 
         // ---- Diagnostics ----
         {
-            NoxUI::UIPropertyRows diag = rows.Section("Diagnostics", false, m_Expanded.Get());
+            NoxUI::UIPropertyRows diag = page("diagnostics", "Diagnostics", "Stats and dumps for finding slow frames.", {});
 #if NOX_PROFILE_STATS
             diag.Check("Nox Stats Window (F3)",
                 []() { StatsOverlayLayer* stats = Application::Get().GetLayer<StatsOverlayLayer>(); return stats && stats->IsVisible(); },
@@ -890,6 +926,7 @@ namespace Nox
             diag.Button("Dump Frame Graph", [hooks]() { if (hooks.DumpFrameGraph) hooks.DumpFrameGraph(); },
                         "Writes SceneUpdate.dot (the scene's update systems) next to Nox.log; open it with GraphViz.");
         }
+        m_View->Finish();
         return m_Root;
     }
 

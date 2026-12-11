@@ -602,6 +602,7 @@ namespace Nox
             details->WidthMode = NoxUI::UISizeMode::Fill;
             details->Margin = NoxUI::UIThickness{ 42.0f, 4.0f, 4.0f, 0.0f };
             NoxUI::UIPropertyRows rows(details, m_Context);
+            rows.SetStyle({ true, true, 24.0f }); // switches, as on the other settings pages
 
             Ref<NoxUI::UISegmentedControl> kind(new NoxUI::UISegmentedControl(
                 std::vector<std::string>{ "Button", "Axis 1D", "Axis 2D", "Axis 3D" }, static_cast<int>(type),

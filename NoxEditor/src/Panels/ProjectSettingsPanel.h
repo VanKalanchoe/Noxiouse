@@ -17,7 +17,7 @@ namespace NoxUI
         class UIElement;
         class UIStackBox;
         class UITextInput;
-        class UICategorySidebar;
+        class UISettingsView;
         class UIPropertyRows;
     }
 
@@ -66,19 +66,10 @@ namespace Nox
             size_t TotalMaterials = 0;
         };
 
-        struct Page
-        {
-            std::string Id;
-            Ref<NoxUI::UIElement> Root;   // title, one muted line, Body
-            Ref<NoxUI::UIStackBox> Body;  // the rows (what the search filters)
-        };
-
-        // A new page: its title, one muted line (the longer help in its tooltip); its rows go into the returned builder.
+        // A new page under its category (the list in ProjectSettingsPanel.cpp): its title, one muted line (the longer help in its
+        // tooltip); its rows go into the returned builder.
         NoxUI::UIPropertyRows BeginPage(const std::string& id, const std::string& title, const std::string& subtitle,
                                         const std::string& subtitleTooltip = {});
-        void ShowSelectedPage();
-        void ApplySearch();
-        int PageMatches(const std::string& id, const std::string& query) const;
 
         void StartMaterialAudit();
         void RebuildSurfaces();
@@ -88,11 +79,7 @@ namespace Nox
         InputSettingsPage m_InputPage;
         NoxUI::UIContext* m_Context = nullptr;
         Ref<NoxUI::UIElement> m_Root;
-        Ref<NoxUI::UICategorySidebar> m_Sidebar;
-        Ref<NoxUI::UIStackBox> m_PageHost;
-        std::vector<Page> m_Pages;
-        std::string m_Selected = "description"; // (kept while the editor runs)
-        std::string m_Query;
+        Ref<NoxUI::UISettingsView> m_View; // the category list and the pages (the pick and the search kept while the editor runs)
         Ref<NoxUI::UIStackBox> m_Surfaces;
         std::vector<Ref<NoxUI::UITextInput>> m_SurfaceFields; // index i: surface i (none for "Default")
         std::future<MaterialAuditResult> m_AuditFuture;

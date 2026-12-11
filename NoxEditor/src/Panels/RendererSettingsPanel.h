@@ -1,6 +1,5 @@
 #pragma once
 
-#include "EditorUIState.h"
 #include <functional>
 #include <string>
 #include <unordered_map>
@@ -17,6 +16,7 @@ namespace NoxUI
         class UIContext;
         class UIElement;
         class UIPropertyRows;
+        class UISettingsView;
     }
 
 namespace Nox
@@ -28,7 +28,7 @@ namespace Nox
     // its own. `changed` after each edit.
     void AddPostProcessSettingsRows(NoxUI::UIPropertyRows& rows, PostProcessSettings& post, std::function<void()> changed = {});
 
-    // Window > Renderer Settings: how this session renders (debug views, exposure, anti-aliasing, DLSS, shadows, ray tracing, GI,
+    // Window > Renderer Settings (a category list and one page per category, NoxUI::UISettingsView): how this session renders (debug views, exposure, anti-aliasing, DLSS, shadows, ray tracing, GI,
     // denoisers, streaming pools, the editor's post effects). Not saved: what a project keeps is in Project Settings (the render
     // quality preset and its overrides) and in the scene (a Post Process Volume). Every row reads the renderer each frame, so a
     // preset, the console or MCP changing a setting shows here at once.
@@ -52,7 +52,7 @@ namespace Nox
     private:
         Hooks m_Hooks;
         Ref<NoxUI::UIElement> m_Root;
-        EditorSectionState m_Expanded{ "RendererSettings" }; // (which sections are open, saved per project)
+        Ref<NoxUI::UISettingsView> m_View; // the category list and the pages (the pick and the search kept while the editor runs)
         glm::vec3 m_FogAlbedo{ 1.0f };
     };
 }
