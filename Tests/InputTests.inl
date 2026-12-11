@@ -4,6 +4,7 @@
 #include "NoxCore/Input/InputAction.h"
 #include "NoxCore/Input/InputActionSerializer.h"
 #include "NoxCore/Input/InputDeviceState.h"
+#include "NoxCore/Input/InputMapEditing.h"
 #include "NoxCore/Input/Key.h"
 
 #include <cmath>
@@ -474,4 +475,73 @@ static void TestInput()
         CHECK(Near(backLeft.X, -1.0f) && Near(backLeft.Y, -1.0f) && Near(forwardRight.X, 1.0f) && Near(forwardRight.Y, 1.0f),
               "the WASD preset: S+A is (-1, -1), W+D is (1, 1) (got ({}, {}) and ({}, {}))", backLeft.X, backLeft.Y, forwardRight.X, forwardRight.Y);
     }
+    {
+        SECTION("Project Settings > Input: key directions, stick keys, names");
+        // Each direction's modifiers push a key's 1 the right way, and read back as that direction.
+        struct Case { InputKeyDirection Direction; float X, Y, Z; };
+        const Case cases[] = {
+            { InputKeyDirection::PositiveX, 1, 0, 0 }, { InputKeyDirection::NegativeX, -1, 0, 0 },
+            { InputKeyDirection::PositiveY, 0, 1, 0 }, { InputKeyDirection::NegativeY, 0, -1, 0 },
+            { InputKeyDirection::PositiveZ, 0, 0, 1 }, { InputKeyDirection::NegativeZ, 0, 0, -1 },
+        };
+        for (const Case& c : cases)
+        {
+            Rig rig;
+            InputActionData fly;
+            fly.ValueType = InputValueType::Axis3D;
+            rig.Actions[1] = fly;
+            InputMappingContextData context;
+            context.Mappings.push_back({ 1, Key::Space, ModifiersForDirection(c.Direction), {}, "", "" });
+            rig.Contexts[10] = context;
+            rig.Player.AddContext(10, 0);
+            rig.Devices.OnKey(Key::Space, true);
+            rig.Frame();
+            const InputVector v = rig.Action(1).Value;
+            bool custom = true;
+            const InputKeyDirection back = DirectionOfModifiers(ModifiersForDirection(c.Direction), &custom);
+            CHECK(Near(v.X, c.X) && Near(v.Y, c.Y) && Near(v.Z, c.Z) && back == c.Direction && !custom,
+                  "direction {}: a key reads ({}, {}, {}) and its modifiers read back as {} (custom {})", DirectionName(c.Direction), v.X, v.Y, v.Z,
+                  DirectionName(back), custom);
+        }
+        // The Input Mapping Context window's WASD preset reads as Up / Down / Left / Right; a Dead Zone does not change it; a Scale is custom.
+        InputModifier negateX = Negate(); negateX.NegateY = negateX.NegateZ = false;
+        InputModifier negateY = Negate(); negateY.NegateX = negateY.NegateZ = false;
+        CHECK(DirectionOfModifiers({ Swizzle() }) == InputKeyDirection::PositiveY && DirectionOfModifiers({ Swizzle(), negateY }) == InputKeyDirection::NegativeY &&
+              DirectionOfModifiers({ negateX }) == InputKeyDirection::NegativeX && DirectionOfModifiers({}) == InputKeyDirection::PositiveX,
+              "the WASD preset's modifiers read as Up, Down, Left, Right");
+        bool custom = true;
+        InputModifier deadZone;
+        CHECK(DirectionOfModifiers({ Swizzle(), deadZone }, &custom) == InputKeyDirection::PositiveY && !custom, "a Dead Zone keeps the direction and is not custom");
+        InputModifier scale; scale.Type = InputModifierType::Scale;
+        DirectionOfModifiers({ Swizzle(), scale }, &custom);
+        CHECK(custom, "a Scale modifier makes the mapping custom");
+        const std::vector<InputModifier> turned = WithDirection({ Swizzle(), deadZone }, InputKeyDirection::NegativeX);
+        CHECK(DirectionOfModifiers(turned) == InputKeyDirection::NegativeX && turned.size() == 2 && turned.back().Type == InputModifierType::DeadZone,
+              "WithDirection swaps the direction and keeps the Dead Zone");
+        // New keys.
+        CHECK(DefaultDirection(Key::W, InputValueType::Axis2D) == InputKeyDirection::PositiveY && DefaultDirection(Key::S, InputValueType::Axis2D) == InputKeyDirection::NegativeY &&
+              DefaultDirection(Key::A, InputValueType::Axis2D) == InputKeyDirection::NegativeX && DefaultDirection(Key::D, InputValueType::Axis2D) == InputKeyDirection::PositiveX &&
+              DefaultDirection(Key::E, InputValueType::Axis3D) == InputKeyDirection::PositiveZ && DefaultDirection(Key::Q, InputValueType::Axis1D) == InputKeyDirection::NegativeX &&
+              DefaultDirection(Key::Space, InputValueType::Bool) == InputKeyDirection::None &&
+              DefaultDirection(Key::GamepadLeftStick, InputValueType::Axis2D) == InputKeyDirection::None,
+              "new keys: W Up, S Down, A Left, D Right, E Forward (3D), Q minus (1D); none on a Button action or for a stick");
+        CHECK(KeyToBind(Key::GamepadLeftY, InputValueType::Axis2D) == Key::GamepadLeftStick && KeyToBind(Key::GamepadRightX, InputValueType::Axis3D) == Key::GamepadRightStick &&
+              KeyToBind(Key::MouseX, InputValueType::Axis2D) == Key::MouseXY && KeyToBind(Key::GamepadLeftY, InputValueType::Axis1D) == Key::GamepadLeftY &&
+              KeyToBind(Key::Space, InputValueType::Axis2D) == Key::Space,
+              "one stick axis pushed binds the whole stick on a 2D / 3D action, stays on a 1D one");
+        const std::vector<InputModifier> stick = ModifiersForNewKey(Key::GamepadLeftStick, InputValueType::Axis2D);
+        CHECK(stick.size() == 1 && stick[0].Type == InputModifierType::DeadZone && stick[0].DeadZone == InputDeadZoneKind::Radial,
+              "a new stick gets a radial Dead Zone and no direction");
+        // Names.
+        CHECK(MappableNameFor("Move", InputKeyDirection::PositiveY) == "Move Up" && MappableNameFor("Jump", InputKeyDirection::None) == "Jump",
+              "mappable names: Move Up, Jump");
+        CHECK(StripInputPrefix("IA_Jump") == "Jump" && StripInputPrefix("IMC_Default") == "Default" && StripInputPrefix("Jump") == "Jump" && StripInputPrefix("IA_") == "IA_",
+              "the IA_ / IMC_ prefix is dropped for display");
+        CHECK(InputNameMatch("IA_Jump", "IA_Jump") == 3 && InputNameMatch("IA_Jump", "ia_jump") == 2 && InputNameMatch("IA_Jump", "Jump") == 1 &&
+              InputNameMatch("IA_Jump", "jump") == 1 && InputNameMatch("Jump", "Jump") == 3 && InputNameMatch("IA_Jump", "Run") == 0 && InputNameMatch("Jump", "IA_Jump") == 0,
+              "script names: exact 3, case 2, without the prefix 1");
+        CHECK(SanitizeInputName("jump high") == "JumpHigh" && SanitizeInputName("IA_Fire") == "Fire" && SanitizeInputName("  ") == "" && SanitizeInputName("look-2") == "Look-2",
+              "typed names: jump high -> JumpHigh, IA_Fire -> Fire, blanks -> empty");
+    }
+
 }

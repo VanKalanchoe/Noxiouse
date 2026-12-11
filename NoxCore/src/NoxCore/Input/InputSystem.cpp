@@ -6,6 +6,7 @@
 #include "NoxCore/Core/Log.h"
 #include "NoxCore/Input/InputActionSerializer.h"
 #include "NoxCore/Input/InputAssets.h"
+#include "NoxCore/Input/InputMapEditing.h"
 #include "NoxCore/Project/Project.h"
 
 #include <algorithm>
@@ -23,14 +24,6 @@ namespace Nox
         std::unordered_map<uint64_t, Ref<InputMappingContextAsset>> s_ContextCache;
         std::unordered_map<uint64_t, Ref<InputActionAsset>> s_ActionCache;
 
-        bool EqualsNoCase(std::string_view a, std::string_view b)
-        {
-            return a.size() == b.size() && std::equal(a.begin(), a.end(), b.begin(), [](char x, char y)
-            {
-                return std::tolower(static_cast<unsigned char>(x)) == std::tolower(static_cast<unsigned char>(y));
-            });
-        }
-
         AssetHandle FindByNameOrPath(std::string_view nameOrPath, AssetType type)
         {
             const Ref<Project> project = Project::GetActive();
@@ -40,18 +33,24 @@ namespace Nox
             if (text.find('/') != std::string::npos || text.find('\\') != std::string::npos || text.find('.') != std::string::npos)
                 if (const AssetHandle handle = AssetManager::FindHandleByPath(std::filesystem::path(text), type))
                     return handle;
-            AssetHandle loose = 0;
+            // The file's name; else ignoring case; else without Unreal's prefix ("Jump" finds IA_Jump, the name Project Settings >
+            // Input gives the files it makes). The best match wins; the registry's first of equals.
+            AssetHandle best = 0;
+            int bestScore = 0;
             for (const auto& [handle, metadata] : project->GetEditorAssetManager()->GetAssetRegistry())
             {
                 if (metadata.Type != type)
                     continue;
-                const std::string stem = metadata.FilePath.stem().string();
-                if (stem == text)
+                const int score = InputNameMatch(metadata.FilePath.stem().string(), text);
+                if (score == 3)
                     return handle;
-                if (!loose && EqualsNoCase(stem, text))
-                    loose = handle;
+                if (score > bestScore)
+                {
+                    best = handle;
+                    bestScore = score;
+                }
             }
-            return loose;
+            return best;
         }
 
         Ref<InputMappingContextAsset> LoadContext(AssetHandle handle)
