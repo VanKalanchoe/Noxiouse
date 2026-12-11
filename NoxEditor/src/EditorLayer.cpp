@@ -5265,6 +5265,7 @@ namespace Nox
         ProjectSettingsPanel::Hooks projectHooks;
         projectHooks.Render = m_Renderer;
         projectHooks.ApplyQuality = [this](int quality) { ApplyQualityPreset(quality); };
+        projectHooks.OpenAsset = [this](uint64_t handle) { OpenAsset(AssetHandle(handle)); };
         projectHooks.SurfaceRenamed = [this](const std::string& from, const std::string& to)
         {
             if (!m_ActiveScene)

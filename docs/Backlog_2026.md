@@ -608,7 +608,9 @@ Built items many of which the user has not tested yet (marked "untested"); the p
   push the Project Manager. The mixer file NoxAudio makes is registered in `OpenProject` and by `PackageJob`. `IsPackagedGameFolder`
   skips `createTextureImage` in a packaged game (the user allowed this one change). Tested here: `IsPackagedGameFolder` (3 checks), the
   splash drawn under Xvfb. Not run here: the hand-over on Windows, going back and opening a project again with scripts, packaging.
-  Still open: no Streamline for the Project Manager.
+  Still open: no Streamline for the Project Manager. Fix after the user's build: `Renderer::WaitDeviceIdle` was declared but never
+  defined (lld-link undefined symbol) -- defined now. The user asked how keys are added to a mapping context ("i only see adding more
+  context"): Project Settings > Input rows have **Edit Keys...** (opens the context's editor: Mappings > Add Mapping).
 
 - 2026-12-11 (waiting for the user's test): **Project Settings > Input explained** (the user: "i dont understand your input system and
   the input section in project settings"). The Input card's notes now say in three steps what actions, mapping contexts and the
