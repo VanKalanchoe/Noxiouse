@@ -510,7 +510,7 @@ namespace Nox
         if (m_SaveButton)
         {
             // Only something to save makes it a button to press (Unreal greys it out too).
-            m_SaveButton->StyleVariant = m_Dirty ? "primary" : "";
+            m_SaveButton->StyleVariant = m_Dirty ? "on" : "";
             m_SaveButton->SetEnabled(m_Dirty);
             m_SaveButton->Tooltip = m_Dirty ? "Write the graph to its file (Ctrl+S)" : "Saved: nothing changed since";
         }
@@ -1289,7 +1289,7 @@ namespace Nox
                     Ref<NoxUI::UIButton> row(new NoxUI::UIButton(shown, [choose, name]() { choose(name); }));
                     row->WidthMode = NoxUI::UISizeMode::Fill;
                     if (name == current)
-                        row->StyleVariant = "primary";
+                        row->StyleVariant = "on";
                     listRaw->AddChild(row);
                 }
             };
@@ -1765,7 +1765,7 @@ namespace Nox
                 const char* text = m_AudioWanted ? "Stop" : "Play";
                 if (playRaw->GetText() != text)
                     playRaw->SetText(text);
-                playRaw->StyleVariant = m_AudioWanted ? "primary" : "";
+                playRaw->StyleVariant = m_AudioWanted ? "on" : "";
             });
             controls->AddChild(play);
             Ref<NoxUI::UILabel> status = MutedLabel("", 12.5f);

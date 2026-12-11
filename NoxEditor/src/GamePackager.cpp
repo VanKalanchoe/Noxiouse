@@ -524,7 +524,7 @@ namespace Nox
                     report.Warnings.push_back("Self-contained .NET: no .NET 10 runtime found (DOTNET_ROOT, Program Files/dotnet): the game needs one installed");
             }
 
-            for (const char* folder : { "shaders", "fonts", "textures" })
+            for (const char* folder : { "shaders", "fonts", "textures", "Icons/lucide" })
             {
                 if (settings.Server)
                     break;

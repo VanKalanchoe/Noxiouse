@@ -2359,7 +2359,7 @@ namespace Nox
                          playPauseBtn->FlexWeight = 1.0f;
                          playPauseBtn->Padding = NoxUI::UIThickness::Symmetric(8.0f, 4.0f);
                          if (isPlaying)
-                             playPauseBtn->StyleVariant = "primary";
+                             playPauseBtn->StyleVariant = "on";
                          mediaRow->AddChild(playPauseBtn);
 
                          auto stopBtn = NoxUI::Button("Stop", [this, entity]() mutable

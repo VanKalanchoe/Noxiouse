@@ -2065,10 +2065,10 @@ namespace Nox
                     // (restyled, not rebuilt: rebuilding would destroy the button running this)
                     state->Picked = candidate;
                     for (const auto& [button, handle] : state->Rows)
-                        button->StyleVariant = handle == candidate ? "primary" : "";
+                        button->StyleVariant = handle == candidate ? "on" : "";
                 }));
                 row->WidthMode = NoxUI::UISizeMode::Fill;
-                row->StyleVariant = candidate == state->Picked ? "primary" : "";
+                row->StyleVariant = candidate == state->Picked ? "on" : "";
                 state->Rows.emplace_back(row.get(), candidate);
                 listRaw->AddChild(row);
             }

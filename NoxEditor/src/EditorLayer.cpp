@@ -2378,10 +2378,10 @@ namespace Nox
             for (int i = 0; i < 3; ++i)
             {
                 if (modeBtns[i])
-                    modeBtns[i]->StyleVariant = (static_cast<int>(m_PlayNet.Mode) == i) ? "primary" : "";
+                    modeBtns[i]->StyleVariant = (static_cast<int>(m_PlayNet.Mode) == i) ? "on" : "";
                 if (emuBtns[i])
                 {
-                    emuBtns[i]->StyleVariant = (m_PlayNet.Emulation == i) ? "primary" : "";
+                    emuBtns[i]->StyleVariant = (m_PlayNet.Emulation == i) ? "on" : "";
                     emuBtns[i]->SetEnabled(netEnabled);
                 }
             }
@@ -2480,8 +2480,8 @@ namespace Nox
                 const bool netEnabled = m_PlayNet.Mode != PlayNetMode::Standalone;
                 for (int j = 0; j < 3; ++j)
                 {
-                    modeBtns[j]->StyleVariant = (i == j) ? "primary" : "";
-                    emuBtns[j]->StyleVariant = (m_PlayNet.Emulation == j) ? "primary" : "";
+                    modeBtns[j]->StyleVariant = (i == j) ? "on" : "";
+                    emuBtns[j]->StyleVariant = (m_PlayNet.Emulation == j) ? "on" : "";
                     emuBtns[j]->SetEnabled(netEnabled);
                 }
                 playersLabel->Text = std::format("Number of Players: {}", m_PlayNet.Players);
@@ -2494,7 +2494,7 @@ namespace Nox
             {
                 m_PlayNet.Emulation = i;
                 for (int j = 0; j < 3; ++j)
-                    emuBtns[j]->StyleVariant = (i == j) ? "primary" : "";
+                    emuBtns[j]->StyleVariant = (i == j) ? "on" : "";
             };
         }
 
@@ -4554,8 +4554,7 @@ namespace Nox
         m_SceneLoadProgressFill->HeightMode = NoxUI::UISizeMode::Fill;
         m_SceneLoadProgressFill->FixedSize = { 0.0f, 6.0f };
         m_SceneLoadProgressFill->DrawBackground = true;
-        m_SceneLoadProgressFill->StyleClass = "Button";
-        m_SceneLoadProgressFill->StyleVariant = "primary";
+        m_SceneLoadProgressFill->StyleClass = "ProgressFill";
         progressTrack->AddChild(m_SceneLoadProgressFill);
 
         m_SceneLoadBanner = NoxUI::VStack(4.0f, { m_SceneLoadTitleLabel, m_SceneLoadStageLabel, progressTrack })

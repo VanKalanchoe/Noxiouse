@@ -250,7 +250,7 @@ namespace Nox
         NoxUI::AppendSync(*bar, [this, save, info]()
         {
             save->SetEnabled(m_Dirty);
-            save->StyleVariant = m_Dirty ? "primary" : "";
+            save->StyleVariant = m_Dirty ? "on" : "";
             const AnimationSequence* clip = Clip(m_Clip);
             info->Text = clip ? std::format("{}   |   {:.3f} s, {} channels, {:.0f} ticks per second{}", AssetManager::GetMetadata(m_Clip).FilePath.generic_string(),
                                             clip->Duration, clip->Channels.size(), clip->TicksPerSecond, m_Dirty ? "   |   unsaved" : "")

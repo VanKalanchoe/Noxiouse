@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "Nox::UI Theme (.nstyle)",
-  "description": "Schema for Nox::UI .nstyle YAML theme files (tokens + style rules).",
+  "description": "Schema for Nox::UI .nstyle YAML theme files (tokens + settings + style rules).",
   "type": "object",
   "properties": {
     "tokens": {
@@ -10,6 +10,11 @@
       "additionalProperties": {
         "$ref": "#/$defs/color"
       }
+    },
+    "settings": {
+      "type": "object",
+      "description": "Named settings that are not colours, read by the application (UITheme::GetSetting), e.g. category_icons: mono | color.",
+      "additionalProperties": { "type": ["string", "number", "boolean"] }
     },
     "styles": {
       "type": "object",
