@@ -212,12 +212,6 @@ namespace Nox
         Ref<NoxUI::UIButton> save(new NoxUI::UIButton("Save", [this]() { Save(); }));
         m_SaveButton = save;
         bar->AddChild(save);
-        auto status = NoxUI::Label("", 13.0f);
-        status->UseColorOverride = true;
-        status->ColorOverride = NoxUI::ThemeColor("TextMuted", { 0.58f, 0.64f, 0.74f, 1.0f });
-        status->VAlign = NoxUI::UIAlignment::Center;
-        m_Status = status;
-        bar->AddChild(status);
         root->AddChild(bar);
 
         auto scroll = NoxUI::MakeUI<NoxUI::UIScrollView>();
@@ -276,18 +270,7 @@ namespace Nox
         if (!m_Body)
             return;
         if (auto* save = static_cast<NoxUI::UIButton*>(m_SaveButton.get()))
-        {
-            save->SetEnabled(m_Dirty);
-            save->StyleVariant = m_Dirty ? "on" : "";
-            save->Tooltip = m_Dirty ? "Write it to its file" : "Saved: nothing changed since";
-        }
-        if (auto* status = static_cast<NoxUI::UILabel*>(m_Status.get()))
-        {
-            std::string text = Project::GetActive() ? AssetManager::GetMetadata(m_Handle).FilePath.generic_string() : std::string();
-            if (m_Dirty)
-                text += "   |   unsaved (Play already uses the edits)";
-            status->Text = text;
-        }
+            RefreshSaveButton(*save, m_Dirty, m_Handle, m_Dirty ? "Play already uses the edits." : std::string());
         UpdateEditor();
         if (!m_Rebuild)
             return;

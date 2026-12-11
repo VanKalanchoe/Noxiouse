@@ -10,9 +10,26 @@
 #include <NoxUI/Layout/UIDockSpace.h>
 #include <NoxUI/Layout/UITabPanel.h>
 #include <NoxUI/Layout/UIWindow.h>
+#include <NoxUI/Widgets/UIButton.h>
 
 namespace Nox
 {
+    void RefreshSaveButton(NoxUI::UIButton& button, bool dirty, AssetHandle handle, const std::string& note)
+    {
+        const std::string file = AssetManager::GetMetadata(handle).FilePath.generic_string();
+        std::string tooltip = dirty ? "Write the changes to " + (file.empty() ? std::string("its file") : file)
+                                    : "Saved: " + (file.empty() ? std::string("nothing") : file + " has nothing") + " to save";
+        if (!note.empty())
+            tooltip += "\n" + note;
+        if (button.IsEnabled() != dirty)
+            button.SetEnabled(dirty);
+        const char* variant = dirty ? "on" : "";
+        if (button.StyleVariant != variant)
+            button.StyleVariant = variant;
+        if (button.Tooltip != tooltip)
+            button.Tooltip = tooltip;
+    }
+
     namespace
     {
         NoxUI::UIDockSpace* Dock()

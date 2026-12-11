@@ -33,18 +33,12 @@ namespace Nox
         root->DrawBackground = true;
         root->Padding = NoxUI::UIThickness::All(10.0f);
 
-        // Toolbar: Save (only when there is something to save), what is unsaved, the file.
+        // Toolbar: Save (lit while there is something to save; the tab names the material, a toast says it was saved).
         auto bar = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Horizontal, 8.0f);
         bar->WidthMode = NoxUI::UISizeMode::Fill;
         Ref<NoxUI::UIButton> save(new NoxUI::UIButton("Save", [this]() { Save(); }));
         m_SaveButton = save;
         bar->AddChild(save);
-        auto status = NoxUI::Label("", 13.0f);
-        status->UseColorOverride = true;
-        status->ColorOverride = NoxUI::ThemeColor("TextMuted", { 0.58f, 0.64f, 0.74f, 1.0f });
-        status->VAlign = NoxUI::UIAlignment::Center;
-        m_Status = status;
-        bar->AddChild(status);
         root->AddChild(bar);
 
         // The material on a sphere, drawn every frame this window shows (edits show at once).
@@ -106,19 +100,7 @@ namespace Nox
             return;
         const bool dirty = IsDirty();
         if (auto* save = static_cast<NoxUI::UIButton*>(m_SaveButton.get()))
-        {
-            save->SetEnabled(dirty);
-            save->StyleVariant = dirty ? "on" : "";
-            save->Tooltip = dirty ? "Write the material to its file" : "Saved: nothing changed since";
-        }
-        if (auto* status = static_cast<NoxUI::UILabel*>(m_Status.get()))
-        {
-            std::string text = Project::GetActive() && Project::GetActive()->GetEditorAssetManager()
-                ? Project::GetActive()->GetEditorAssetManager()->GetMetadata(m_Handle).FilePath.generic_string() : std::string();
-            if (dirty)
-                text += "   |   unsaved";
-            status->Text = text;
-        }
+            RefreshSaveButton(*save, dirty, m_Handle);
         if (auto* preview = static_cast<NoxUI::UIImage*>(m_Preview.get()))
         {
             Texture2D* sphere = AssetPreviewRenderer::Get().GetLivePreview(m_Handle, 160);

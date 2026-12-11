@@ -996,8 +996,7 @@ namespace Nox
         NoxUI::AppendSync(*root, [this, save, undo, redo, play, timeRef, duration, loop, preview, autoKey, curves, zoom, addTrack, statusRef]()
         {
             const Timeline* timeline = GetTimeline();
-            save->SetEnabled(m_Dirty);
-            save->StyleVariant = m_Dirty ? "on" : "";
+            RefreshSaveButton(*save, m_Dirty, m_Handle, "Ctrl+S in this window");
             undo->SetEnabled(!m_UndoStack.empty() || m_ChangePending);
             redo->SetEnabled(!m_RedoStack.empty() && !m_ChangePending);
             play->SetText(Playing ? "Pause" : "Play");
@@ -1016,7 +1015,7 @@ namespace Nox
             statusRef->Text = !timeline ? std::string("Loading")
                             : !editing ? std::string("Previews while editing (Play and Simulate play it on its Timeline Players).")
                             : !m_PlayerEntity ? std::string("No entity plays this timeline: add a Timeline Player to one and pick it.")
-                                              : "Playing on: " + m_PlayerEntity.GetName() + (m_Dirty ? "   |   unsaved" : "");
+                                              : "Playing on: " + m_PlayerEntity.GetName();
         });
 
         root->AddChild(Ref<TracksView>(new TracksView(this)));
