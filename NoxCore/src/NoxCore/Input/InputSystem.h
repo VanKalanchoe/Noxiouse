@@ -33,7 +33,7 @@ namespace Nox
         static bool HasContext(AssetHandle context);
         static void ClearContexts();
 
-        // By name (the file name without its extension, "Jump"; case-insensitive when no exact match) or by path relative to the
+        // By name (the file name without its extension, "Jump"; case-insensitive when no exact match; then without the IA_ / IMC_ prefix: "Jump" finds IA_Jump) or by path relative to the
         // asset folder ("Input/IA_Jump.ninputaction"). 0 when there is none.
         static AssetHandle FindAction(std::string_view nameOrPath);
         static AssetHandle FindContext(std::string_view nameOrPath);

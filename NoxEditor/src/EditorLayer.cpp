@@ -5286,6 +5286,17 @@ namespace Nox
         projectHooks.Render = m_Renderer;
         projectHooks.ApplyQuality = [this](int quality) { ApplyQualityPreset(quality); };
         projectHooks.OpenAsset = [this](uint64_t handle) { OpenAsset(AssetHandle(handle)); };
+        projectHooks.HasUnsavedEditor = [this](uint64_t handle)
+        {
+            const AssetEditor* editor = m_AssetEditors.Find(AssetHandle(handle));
+            return editor && editor->IsDirty();
+        };
+        projectHooks.AssetWritten = [this](uint64_t handle)
+        {
+            if (AssetEditor* editor = m_AssetEditors.Find(AssetHandle(handle)); editor && !editor->IsDirty())
+                editor->RevertToDisk();
+        };
+        projectHooks.AssetsCreated = [this]() { m_ContentBrowserPanel.Refresh(); };
         projectHooks.SurfaceRenamed = [this](const std::string& from, const std::string& to)
         {
             if (!m_ActiveScene)

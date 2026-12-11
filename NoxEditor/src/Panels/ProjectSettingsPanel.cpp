@@ -14,6 +14,7 @@
 #include "NoxCore/Renderer/Renderer.h"
 #include "NoxCore/Utils/Utils.h"
 #include "Panels/InspectorWidgets.h"
+#include "Panels/InputSettingsPage.h"
 #include <NoxUI/Core/UIBuilder.h>
 #include <NoxUI/Layout/UILayout.h>
 #include <NoxUI/Widgets/UIButton.h>
@@ -438,60 +439,8 @@ namespace Nox
                 "Make both in the Content Browser: Add > Input Action / Input Mapping Context; double-click one to edit it (or Edit Keys "
                 "here for a default context). A script can also read a key directly (Input.IsKeyDown(KeyCode.Space)) without any of this.\n"
                 "Players' rebound keys: InputBindings.yaml in the player's folder (Play: <Project>/Saved/Player).");
-            for (size_t i = 0; i < config->InputContexts.size(); ++i)
-            {
-                InspectorCardBuilder slot{ input.GetBody(), {}, context };
-                slot.AddAssetSlot("Default Context " + std::to_string(i + 1), config->InputContexts[i].Context, { AssetType::InputMappingContext },
-                    [this, i](AssetHandle handle)
-                    {
-                        ProjectConfig* c = Config();
-                        if (!c || i >= c->InputContexts.size())
-                            return;
-                        c->InputContexts[i].Context = handle;
-                        Project::SaveActive();
-                        m_Rebuild = true;
-                    }, "(pick an Input Mapping Context)");
-                NoxUI::UIPropertyRows details = input.Group();
-                details.Int("Priority",
-                    [i]() { const ProjectConfig* c = Config(); return c && i < c->InputContexts.size() ? c->InputContexts[i].Priority : 0; },
-                    [i](int value)
-                    {
-                        ProjectConfig* c = Config();
-                        if (!c || i >= c->InputContexts.size())
-                            return;
-                        c->InputContexts[i].Priority = value;
-                        Project::SaveActive();
-                    }, -1000, 1000, "When two contexts bind the same key, the one with the higher Priority gets it first; if its action has "
-                       "Consume Input ticked, the lower contexts do not see that key. Ties: the one later in this list wins.", true);
-                // The keys are not set here: they are the context asset's own mappings (its editor window, as in Unreal).
-                if (config->InputContexts[i].Context != 0 && m_Hooks.OpenAsset)
-                    details.Button("Edit Keys", [this, i]()
-                    {
-                        const ProjectConfig* c = Config();
-                        if (c && i < c->InputContexts.size() && c->InputContexts[i].Context != 0 && m_Hooks.OpenAsset)
-                            m_Hooks.OpenAsset(static_cast<uint64_t>(c->InputContexts[i].Context));
-                    }, "Opens this Input Mapping Context's window: its Mappings card binds keys, mouse and gamepad to actions (Add Mapping)");
-                details.Button("Remove", [this, i]()
-                {
-                    ProjectConfig* c = Config();
-                    if (!c || i >= c->InputContexts.size())
-                        return;
-                    c->InputContexts.erase(c->InputContexts.begin() + static_cast<std::ptrdiff_t>(i));
-                    Project::SaveActive();
-                    m_Rebuild = true;
-                }, "Take this context off the default list (the asset stays)");
-            }
-            if (config->InputContexts.empty())
-                input.Note("None yet: Content Browser > Add > Input Mapping Context, then Add Default Context here and pick it.");
-            input.Button("Add Default Context", [this]()
-            {
-                if (ProjectConfig* c = Config())
-                {
-                    c->InputContexts.push_back({});
-                    Project::SaveActive();
-                    m_Rebuild = true;
-                }
-            });
+            // The one-screen input map (InputSettingsPage): context tabs, actions with key chips, settings inline.
+            input.GetBody()->AddChild(m_InputPage.GetRoot(context));
         }
 
         // ---- Packaged game ----
@@ -690,6 +639,7 @@ namespace Nox
             m_AuditCompleted = true;
             m_Rebuild = true;
         }
+        m_InputPage.Update();
         if (m_Rebuild)
             BuildUI(m_Context);
         if (m_SurfacesDirty)
