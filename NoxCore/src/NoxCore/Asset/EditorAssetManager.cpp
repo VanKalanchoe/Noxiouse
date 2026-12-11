@@ -153,7 +153,9 @@ namespace Nox
         { ".vdb", AssetType::Volume },
         { ".nvfx", AssetType::Vfx },
         { ".nui", AssetType::UIDocument },
-        { ".nuib", AssetType::UIDocument }
+        { ".nuib", AssetType::UIDocument },
+        { ".ninputaction", AssetType::InputAction },
+        { ".ninputcontext", AssetType::InputMappingContext }
     };
 
     AssetType EditorAssetManager::GetAssetTypeFromExtension(const std::filesystem::path& extension)
@@ -1222,6 +1224,8 @@ namespace Nox
         case AssetType::AudioClip:
         case AssetType::AcousticData:
         case AssetType::Timeline:
+        case AssetType::InputAction: // (contexts name actions by handle; scripts by name, which a rename changes)
+        case AssetType::InputMappingContext:
         case AssetType::Material:
         case AssetType::Texture2D:
         case AssetType::StaticMesh:
@@ -1500,7 +1504,7 @@ namespace Nox
         bool IsReferencingType(AssetType type)
         {
             return type == AssetType::Scene || type == AssetType::Prefab || type == AssetType::AnimationGraph || type == AssetType::AudioGraph ||
-                   type == AssetType::MaterialGraph ||
+                   type == AssetType::MaterialGraph || type == AssetType::InputMappingContext ||
                    type == AssetType::AudioMixer || type == AssetType::Material ||
                    type == AssetType::Mesh || type == AssetType::StaticMesh || type == AssetType::SkeletalMesh;
         }
@@ -1690,7 +1694,7 @@ namespace Nox
         {
             if ((metadata.Type == AssetType::Scene || metadata.Type == AssetType::Prefab || metadata.Type == AssetType::AnimationGraph ||
                  metadata.Type == AssetType::AudioGraph || metadata.Type == AssetType::AudioMixer || metadata.Type == AssetType::Timeline ||
-                 metadata.Type == AssetType::MaterialGraph) && !metadata.FilePath.empty())
+                 metadata.Type == AssetType::MaterialGraph || metadata.Type == AssetType::InputMappingContext) && !metadata.FilePath.empty())
                 files.push_back(Project::GetActiveAssetDirectory() / metadata.FilePath);
         }
         // World cells: a world's entities that are not in its scene file.
@@ -1795,6 +1799,9 @@ namespace Nox
             // Scripts name sounds with the extension optional (Audio.PlayOneShot("Sounds/Explosion")).
             if (metadata.Type == AssetType::AudioClip)
                 byPath[NormalizeReferencePath(std::filesystem::path(metadata.FilePath).replace_extension().lexically_normal().generic_string())].push_back(handle);
+            // ... and input actions and contexts by their file name alone (Input.Action("Jump"), Input.AddMappingContext("Vehicle")).
+            if (metadata.Type == AssetType::InputAction || metadata.Type == AssetType::InputMappingContext)
+                byPath[NormalizeReferencePath(metadata.FilePath.stem().generic_string())].push_back(handle);
             if (!metadata.SourceFilePath.empty() && metadata.SourceFilePath != metadata.FilePath)
             {
                 const std::string source = NormalizeReferencePath(metadata.SourceFilePath.lexically_normal().generic_string());
@@ -1828,7 +1835,23 @@ namespace Nox
         for (AssetHandle root : roots)
             add(root);
         for (const std::filesystem::path& file : extraTokenFiles)
+        {
             addTokens(ReadReferenceTokens(file));
+            // A script's bare quoted names ("Jump"): input actions and contexts are named by their file name alone (indexed above).
+            const std::string content = ReadReferenceContent(file);
+            for (size_t open = content.find('"'); open != std::string::npos; open = content.find('"', open + 1))
+            {
+                const size_t close = content.find('"', open + 1);
+                if (close == std::string::npos)
+                    break;
+                const std::string_view word = std::string_view(content).substr(open + 1, close - open - 1);
+                if (!word.empty() && word.size() <= 128 && word.find_first_of("./\\\n") == std::string_view::npos)
+                    if (auto found = byPath.find(NormalizeReferencePath(word)); found != byPath.end())
+                        for (AssetHandle handle : found->second)
+                            add(handle);
+                open = close;
+            }
+        }
 
         while (!pending.empty())
         {

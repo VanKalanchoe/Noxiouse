@@ -54,7 +54,8 @@ namespace Nox
         bool IsTextAssetType(AssetType type)
         {
             return type == AssetType::Scene || type == AssetType::Prefab || type == AssetType::AnimationGraph || type == AssetType::AudioGraph ||
-                   type == AssetType::AudioMixer || type == AssetType::Timeline || type == AssetType::MaterialGraph;
+                   type == AssetType::AudioMixer || type == AssetType::Timeline || type == AssetType::MaterialGraph ||
+                   type == AssetType::InputMappingContext;
         }
     }
 

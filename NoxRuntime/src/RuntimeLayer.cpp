@@ -1,5 +1,6 @@
 #include "RuntimeLayer.h"
 #include "NoxCore/Audio/AudioMixer.h"
+#include "NoxCore/Input/InputSystem.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -310,6 +311,7 @@ namespace Nox
         if (m_Scene)
             m_Scene->OnRuntimeStop();
         m_Scene = nullptr;
+        InputSystem::EndPlay();
         ScriptEngine::Shutdown();
 
         Font::ReleaseDefault(); // the stats overlay's font, before the renderer goes (same as the editor)
@@ -539,12 +541,12 @@ namespace Nox
                 if (m_Scene->GetGameUI().DispatchKeyDown(static_cast<NoxUI::UIKey>(pressed.GetKeyCode()), pressed.GetModifiers(), pressed.IsRepeat()))
                     return true;
             }
-            if (pressed.GetKeyCode() == SDL_SCANCODE_RETURN && (pressed.GetModifiers() & SDL_KMOD_ALT) != 0 && !pressed.IsRepeat())
+            if (pressed.GetKey() == Key::Return && (pressed.GetModifiers() & SDL_KMOD_ALT) != 0 && !pressed.IsRepeat())
             {
                 Application::Get().getWindow()->ToggleFullscreen();
                 return true;
             }
-            if (pressed.GetKeyCode() == SDL_SCANCODE_ESCAPE && !pressed.IsRepeat())
+            if (pressed.GetKey() == Key::Escape && !pressed.IsRepeat())
             {
                 Quit();
                 return true;

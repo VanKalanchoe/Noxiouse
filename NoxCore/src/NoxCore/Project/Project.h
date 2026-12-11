@@ -15,6 +15,14 @@ namespace Nox
     // Where a project's mixer is when its .nproject does not say (docs/Audio_Architecture_Plan_2026.md §7).
     inline constexpr const char* kDefaultAudioMixerPath = "Audio/Mixer.nmixer";
 
+    // A mapping context every scene of the game starts with (Project Settings > Input; Unreal's default mapping contexts).
+    struct ProjectInputContext
+    {
+        AssetHandle Context = 0; // an input mapping context (.ninputcontext)
+        int Priority = 0;
+        bool operator==(const ProjectInputContext&) const = default;
+    };
+
     struct ProjectConfig
     {
         std::string Name = "Untitled";
@@ -48,6 +56,10 @@ namespace Nox
         // always there (what a surface without one is).
         std::vector<std::string> PhysicalSurfaces = { "Default", "Concrete", "Stone", "Grass", "Dirt", "Sand", "Gravel", "Wood",
                                                       "Metal", "Water", "Snow", "Carpet", "Tile", "Glass" };
+        // Input (NoxCore/Input/InputSystem.h): the mapping contexts active when a scene starts playing.
+        std::vector<ProjectInputContext> InputContexts;
+        // Who makes the game: with the name, where a player's settings and saves go (GetPlayerDataDirectory). Empty: "Nox".
+        std::string Company;
     };
     
     class Project : public RefCounted
@@ -121,6 +133,14 @@ namespace Nox
         std::shared_ptr<RuntimeAssetManager> GetRuntimeAssetManager() { return std::static_pointer_cast<RuntimeAssetManager>(m_AssetManager); }
         std::shared_ptr<EditorAssetManager> GetEditorAssetManager() { return std::static_pointer_cast<EditorAssetManager>(m_AssetManager); }
 
+        // True when loaded for a game (NoxRuntime: the read-only RuntimeAssetManager), false in the editor.
+        bool IsRuntime() const { return m_IsRuntime; }
+        // The folder a player's own files go in -- key bindings (InputBindings.yaml), settings, save games: in a game, the OS's
+        // per-user folder for it (SDL_GetPrefPath(Company, Name): %APPDATA%/<Company>/<Name>/ on Windows, ~/.local/share/<Company>/<Name>/
+        // on Linux); in the editor, <Project>/Saved/Player/ (Play does not touch a player's real files; Unreal's Saved/ too). Made
+        // when missing; empty without a project or when the folder cannot be made.
+        static std::filesystem::path GetPlayerDataDirectory();
+
         static Ref<Project> New();
         // `runtime`: the player's read-only RuntimeAssetManager instead of the editor's.
         static Ref<Project> Load(const std::filesystem::path& path, bool runtime = false);
@@ -133,6 +153,7 @@ namespace Nox
         std::filesystem::path m_ProjectDirectory;
         std::filesystem::path m_ProjectFile;
         std::shared_ptr<AssetManagerBase> m_AssetManager;
+        bool m_IsRuntime = false;
 
         inline static Ref<Project> s_ActiveProject;
     };

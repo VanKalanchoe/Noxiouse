@@ -31,7 +31,7 @@ namespace Nox
 
     bool StatsOverlayLayer::OnKeyPressed(KeyPressedEvent& event)
     {
-        if (event.IsRepeat() || event.GetKeyCode() != SDL_SCANCODE_F3)
+        if (event.IsRepeat() || event.GetKey() != Key::F3)
             return false;
 
         const uint16_t modifiers = event.GetModifiers(); // held when F3 went down (see KeyPressedEvent::GetModifiers)

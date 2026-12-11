@@ -118,6 +118,7 @@ static void TestGltfReferencedFiles()
 #include "ProjectTests.inl"
 #include "StartupTests.inl"
 #include "EngineFolderTests.inl"
+#include "InputTests.inl"
 
 using namespace Nox;
 
@@ -872,6 +873,7 @@ int main()
     TestProjectLibrary();
     TestStartupScreen();
     TestEngineFolder();
+    TestInput();
 #ifdef NOX_TOOLS_TEST_MCP
     TestMcp();
     TestMcpValidation();

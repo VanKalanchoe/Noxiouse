@@ -4,6 +4,9 @@
 #include "ProjectSerializer.h"
 #include "NoxCore/Core/WorldUnits.h"
 
+#include <SDL3/SDL_filesystem.h>
+#include <SDL3/SDL_stdinc.h>
+
 namespace Nox
 {
     std::filesystem::path Project::GetAssetAbsolutePath(const std::filesystem::path& path)
@@ -28,6 +31,7 @@ namespace Nox
         {
             project->m_ProjectDirectory = path.parent_path();
             project->m_ProjectFile = path;
+            project->m_IsRuntime = runtime;
             s_ActiveProject = project;
             WorldUnits::SetPerMeter(project->GetConfig().WorldUnitsPerMeter);
             // RuntimeAssetManager is the editor's pipeline in read-only mode, so both are reached through GetEditorAssetManager().
@@ -42,6 +46,31 @@ namespace Nox
         }
         
         return {};
+    }
+
+    std::filesystem::path Project::GetPlayerDataDirectory()
+    {
+        if (!s_ActiveProject)
+            return {};
+        std::filesystem::path folder;
+        const ProjectConfig& config = s_ActiveProject->m_Config;
+        if (s_ActiveProject->m_IsRuntime)
+        {
+            const std::string company = config.Company.empty() ? std::string("Nox") : config.Company;
+            const std::string name = config.Name.empty() ? std::string("Game") : config.Name;
+            if (char* pref = SDL_GetPrefPath(company.c_str(), name.c_str())) // (makes the folder)
+            {
+                folder = std::filesystem::path(reinterpret_cast<const char8_t*>(pref));
+                SDL_free(pref);
+            }
+        }
+        else
+            folder = s_ActiveProject->m_ProjectDirectory / "Saved" / "Player";
+        if (folder.empty())
+            return {};
+        std::error_code error;
+        std::filesystem::create_directories(folder, error);
+        return error ? std::filesystem::path() : folder;
     }
 
     bool Project::SaveActive()

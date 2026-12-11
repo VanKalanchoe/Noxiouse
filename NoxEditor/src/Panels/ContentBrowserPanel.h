@@ -147,6 +147,8 @@ namespace Nox
         void CreateTimeline();
         void CreateVfx();
         void CreateUIDocument();
+        void CreateInputAction();
+        void CreateInputMappingContext();
         void CreateScript();
         // `voxelCentimeters`: a .vox's voxel size to start with (a glTF voxelized at that size keeps its size in the world).
         void OpenModelImportDialog(const std::filesystem::path& relativeSource, const std::filesystem::path& externalSource,

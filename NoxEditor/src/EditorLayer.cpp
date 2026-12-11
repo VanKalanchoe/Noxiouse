@@ -1,5 +1,7 @@
 #include "EditorLayer.h"
 #include "VoxelBrushTool.h"
+#include "NoxCore/Input/InputSystem.h"
+#include "NoxCore/Input/InputAssets.h"
 #include <NoxUI/Rendering/UIFont.h>
 #if NOX_WITH_MCP
 #include "McpEditor.h"
@@ -11,6 +13,7 @@
 #include "Panels/VfxEditor.h"
 #include "Panels/UIStudioEditor.h"
 #include "Panels/MaterialEditor.h"
+#include "Panels/InputAssetEditors.h"
 #include "Panels/MaterialEdits.h"
 
 #include <algorithm>
@@ -1337,6 +1340,91 @@ namespace Nox
         }
     }
 
+    void EditorLayer::CreateBasicInput()
+    {
+        Ref<Project> project = Project::GetActive();
+        if (!project)
+            return;
+        auto assets = project->GetEditorAssetManager();
+        const std::filesystem::path folder = Project::GetActiveAssetDirectory() / "Input";
+        std::error_code error;
+        std::filesystem::create_directories(folder, error);
+        if (error)
+            return;
+
+        // An action file (kept if it is there already) and its handle.
+        auto action = [&](const char* name, InputValueType type, const char* description) -> AssetHandle
+        {
+            const std::filesystem::path relative = std::filesystem::path("Input") / (std::string(name) + ".ninputaction");
+            if (const AssetHandle existing = assets->FindHandleByPath(relative, AssetType::InputAction))
+                return existing;
+            InputActionData data;
+            data.ValueType = type;
+            data.Description = description;
+            if (!std::filesystem::exists(Project::GetActiveAssetDirectory() / relative, error) &&
+                !InputAssetIO::SaveAction(Project::GetActiveAssetDirectory() / relative, data))
+                return 0;
+            assets->ImportAsset(relative, relative, AssetType::InputAction);
+            return assets->FindHandleByPath(relative, AssetType::InputAction);
+        };
+        const AssetHandle move = action("IA_Move", InputValueType::Axis2D, "Walk / fly: X right, Y forward");
+        const AssetHandle mouseLook = action("IA_MouseLook", InputValueType::Axis2D, "The mouse's motion (pixels this frame, Y up), while IA_LookHold is held");
+        const AssetHandle gamepadLook = action("IA_GamepadLook", InputValueType::Axis2D, "The right stick, scaled to pixels a frame like the mouse");
+        const AssetHandle fly = action("IA_Fly", InputValueType::Axis1D, "Up (+1) and down (-1)");
+        const AssetHandle fast = action("IA_Fast", InputValueType::Bool, "Held: move faster");
+        const AssetHandle lookHold = action("IA_LookHold", InputValueType::Bool, "Held: the mouse looks (the cursor is locked)");
+
+        const std::filesystem::path contextRelative = "Input/IMC_Default.ninputcontext";
+        AssetHandle context = assets->FindHandleByPath(contextRelative, AssetType::InputMappingContext);
+        if (!context && !std::filesystem::exists(Project::GetActiveAssetDirectory() / contextRelative, error))
+        {
+            InputModifier swizzle;
+            swizzle.Type = InputModifierType::Swizzle;
+            InputModifier negateX;
+            negateX.Type = InputModifierType::Negate;
+            negateX.NegateY = negateX.NegateZ = false;
+            InputModifier negateY;
+            negateY.Type = InputModifierType::Negate;
+            negateY.NegateX = negateY.NegateZ = false;
+            InputModifier deadZone; // (Radial 0.2..1)
+            InputModifier stickToPixels;
+            stickToPixels.Type = InputModifierType::Scale;
+            stickToPixels.Scale = { 12.0f, 12.0f, 1.0f };
+
+            InputMappingContextData data;
+            data.Description = "The Basic template's controls: keyboard and mouse, and a gamepad";
+            auto map = [&](AssetHandle target, Key key, std::vector<InputModifier> modifiers, const char* mappable = "", const char* display = "")
+            {
+                data.Mappings.push_back({ static_cast<uint64_t>(target), key, std::move(modifiers), {}, mappable, display });
+            };
+            map(move, Key::W, { swizzle }, "MoveForward", "Move Forward");
+            map(move, Key::S, { swizzle, negateY }, "MoveBack", "Move Back");
+            map(move, Key::A, { negateX }, "MoveLeft", "Move Left");
+            map(move, Key::D, {}, "MoveRight", "Move Right");
+            map(move, Key::GamepadLeftStick, { deadZone });
+            map(mouseLook, Key::MouseXY, {});
+            map(gamepadLook, Key::GamepadRightStick, { deadZone, stickToPixels });
+            map(fly, Key::E, {}, "FlyUp", "Fly Up");
+            map(fly, Key::Q, { negateX }, "FlyDown", "Fly Down");
+            map(fly, Key::GamepadRightTrigger, {});
+            map(fly, Key::GamepadLeftTrigger, { negateX });
+            map(fast, Key::LeftShift, {}, "Fast", "Move Faster");
+            map(fast, Key::GamepadLeftShoulder, {});
+            map(lookHold, Key::MouseRight, {}, "LookHold", "Hold to Look");
+            if (InputAssetIO::SaveContext(Project::GetActiveAssetDirectory() / contextRelative, data))
+            {
+                assets->ImportAsset(contextRelative, contextRelative, AssetType::InputMappingContext);
+                context = assets->FindHandleByPath(contextRelative, AssetType::InputMappingContext);
+            }
+        }
+        if (context && project->GetConfig().InputContexts.empty())
+        {
+            project->GetConfig().InputContexts.push_back({ context, 0 });
+            Project::SaveActive();
+            NOX_CORE_INFO("Input: Input/IMC_Default is the project's default mapping context (Project Settings > Input)");
+        }
+    }
+
     void EditorLayer::CreateBasicScene()
     {
         NewScene();
@@ -1371,6 +1459,8 @@ namespace Nox
             box.Offset = glm::vec3(0.0f, -WorldUnits::FromMeters(0.05f), 0.0f);
             AssetManager::RequestAsset(plane);
         }
+
+        CreateBasicInput();
 
         // A perspective camera that flies in Play (the project's FreeCamera behaviour, Unreal's default spectator).
         Entity camera = scene.CreateEntity("Camera");
@@ -2490,6 +2580,7 @@ namespace Nox
         const double runtimeMs = since(runtimeStart);
 
         m_SceneState = SceneState::Edit;
+        InputSystem::EndPlay();
         if (Input::IsRelativeMouseMode())
             Input::SetRelativeMouseMode(false);
         Input::ClearInjected();
@@ -4290,9 +4381,9 @@ namespace Nox
         }
         else if (event.GetEventType() == EventType::MouseButtonReleased)
         {
-            const bool anyDown = Input::IsMouseButtonPressed(SDL_BUTTON_LEFT) ||
-                                 Input::IsMouseButtonPressed(SDL_BUTTON_RIGHT) ||
-                                 Input::IsMouseButtonPressed(SDL_BUTTON_MIDDLE);
+            const bool anyDown = Input::IsKeyDown(Key::MouseLeft) ||
+                                 Input::IsKeyDown(Key::MouseRight) ||
+                                 Input::IsKeyDown(Key::MouseMiddle);
             if (!anyDown)
                 m_ViewportMouseCaptured = false;
         }
@@ -5071,6 +5162,8 @@ namespace Nox
         registry.Register(AssetType::MaterialGraph, graph);
         registry.Register(AssetType::Material, [](AssetHandle handle) -> std::unique_ptr<AssetEditor> { return std::make_unique<MaterialEditor>(handle); });
         registry.Register(AssetType::AnimationSequence, [](AssetHandle handle) -> std::unique_ptr<AssetEditor> { return std::make_unique<AnimationClipEditor>(handle); });
+        registry.Register(AssetType::InputAction, [](AssetHandle handle) -> std::unique_ptr<AssetEditor> { return std::make_unique<InputActionEditor>(handle); });
+        registry.Register(AssetType::InputMappingContext, [](AssetHandle handle) -> std::unique_ptr<AssetEditor> { return std::make_unique<InputMappingContextEditor>(handle); });
         registry.Register(AssetType::Timeline, [this](AssetHandle handle) -> std::unique_ptr<AssetEditor>
         {
             TimelineEditor::Hooks timelineHooks;

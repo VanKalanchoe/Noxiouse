@@ -1,25 +1,37 @@
 #pragma once
 
-#include <array>
 #include <cstdint>
 
 #include <glm/glm.hpp>
-#include <SDL3/SDL_scancode.h>
-#include <SDL3/SDL_mouse.h>
+
+#include "NoxCore/Input/InputDeviceState.h"
+#include "NoxCore/Input/Key.h"
 
 namespace Nox
 {
+    // The keyboard, the mouse and the gamepads (Input N4, 2026-12). Keys are Nox::Key (NoxCore/Input/Key.h: HID codes for the keyboard,
+    // the mouse's and gamepads' keys after them) -- no SDL type in this API. Application feeds SDL's events into a device state
+    // (NoxCore/Input/InputDeviceState.h) and starts each frame with BeginFrame, so a key has edges: pressed this frame, released this
+    // frame, not only down.
+    //
+    // Two views:
+    //   - the real devices (IsKeyDown, WasKeyPressed, ...): the editor's own camera, gizmos and shortcuts;
+    //   - the game's (IsGameKeyDown, GetGameDevices, ...): the real devices while the game may have them (SetGameInputEnabled: the
+    //     editor gives the keys while the viewport is focused, the mouse while the cursor is over it), plus injected input (MCP's
+    //     inject_input). C# scripts and input actions (InputSystem) read this one.
     class Input
     {
-    public:  //replace with custom keycode
-        static bool IsKeyPressed(SDL_Scancode key);
+    public:
+        // ---- The real devices --------------------------------------------------------------------------------------------------
+        // Gamepad keys: any connected pad.
+        static bool IsKeyDown(Key key) { return s_Devices.IsDown(key); }
+        static bool WasKeyPressed(Key key) { return s_Devices.WasPressed(key); }
+        static bool WasKeyReleased(Key key) { return s_Devices.WasReleased(key); }
+        static const InputDeviceState& GetDevices() { return s_Devices; }
 
-        static bool IsMouseButtonPressed(SDL_MouseButtonFlags button);
         static glm::vec2 GetMousePosition();
         static float GetMouseX();
         static float GetMouseY();
-        static float x;
-        static float y;
 
         // Restores the cursor to a remembered position (the editor camera's fly mode: back to wherever it was hidden from, once
         // it's shown again). The hiding itself goes through ImGui's own cursor state (ImGui::SetMouseCursor(..._None)), not a raw
@@ -38,66 +50,70 @@ namespace Nox
         static bool IsRelativeMouseMode();
         static glm::vec2 GetRelativeMouseDelta();
 
-        // Game scripts' mouse (C# Input.MouseDelta / ScrollDelta): what the window's events moved during the last frame, in pixels
-        // (the wheel in notches), summed by Application and taken at the start of each frame. A sum of its own, not SDL's relative
-        // state: the editor camera drains that one (GetRelativeMouseDelta), and neither may take the other's motion.
-        static void AddMouseMotion(float dx, float dy) { s_PendingMouseDelta += glm::vec2(dx, dy); }
-        static void AddMouseWheel(float dy) { s_PendingScroll += dy; }
-        static void BeginFrame()
+        // ---- Fed by Application (SDL's events) ----------------------------------------------------------------------------------
+        static void OnKeyEvent(Key key, bool down) { s_Devices.OnKey(key, down); }
+        static void OnMouseButtonEvent(int button, bool down); // SDL's numbering: 1 left, 2 middle, 3 right, 4 X1, 5 X2
+        static void AddMouseMotion(float dx, float dy)
         {
-            s_FrameMouseDelta = s_PendingMouseDelta;
-            s_FrameScroll = s_PendingScroll;
-            s_PendingMouseDelta = glm::vec2(0.0f);
-            s_PendingScroll = 0.0f;
-            s_InjectedFrameMouseDelta = glm::vec2(0.0f);
-            s_InjectedFrameScroll = 0.0f;
+            s_PendingMouseDelta += glm::vec2(dx, dy);
+            s_Devices.OnMouseMotion(dx, dy);
         }
+        static void AddMouseWheel(float dy)
+        {
+            s_PendingScroll += dy;
+            s_Devices.OnMouseWheel(dy);
+        }
+        // Gamepads (SDL_EVENT_GAMEPAD_*; ids are SDL_JoystickID): a pad takes the first free slot (slot 0 is the first player's).
+        static void OnGamepadAdded(uint32_t id);
+        static void OnGamepadRemoved(uint32_t id);
+        static void OnGamepadButtonEvent(uint32_t id, int sdlButton, bool down);
+        static void OnGamepadAxisEvent(uint32_t id, int sdlAxis, int16_t value);
+        // The window lost focus: everything held is let go (released next frame).
+        static void OnFocusLost();
+        // Starts a frame: the edges and motion since the last frame become this frame's (both views).
+        static void BeginFrame();
+
+        // The game scripts' mouse (C# Input.MouseDelta / ScrollDelta): what the window's events moved during the last frame, in pixels
+        // (the wheel in notches). A sum of its own, not SDL's relative state: the editor camera drains that one (GetRelativeMouseDelta),
+        // and neither may take the other's motion.
         static glm::vec2 GetFrameMouseDelta() { return s_FrameMouseDelta; }
         static float GetFrameScroll() { return s_FrameScroll; }
 
+        // ---- The game's view ---------------------------------------------------------------------------------------------------
         // What game scripts may read. The editor turns them off while the viewport is not the target (a click in another panel
-        // must not shoot); a standalone game leaves them on. The C# Input API asks; the engine's own code does not.
+        // must not shoot); a standalone game leaves them on. Gamepads count as keys.
         static void SetGameInputEnabled(bool keys, bool mouse) { s_GameKeysEnabled = keys; s_GameMouseEnabled = mouse; }
         static bool GameKeysEnabled() { return s_GameKeysEnabled; }
         static bool GameMouseEnabled() { return s_GameMouseEnabled; }
 
         // Automation input (the editor's MCP inject_input; Unreal's automation input): keys and mouse buttons held as if pressed, and
-        // mouse motion / wheel notches, seen by game scripts only -- the editor's own camera, gizmos and panels read the real devices.
-        // Not gated by SetGameInputEnabled: an agent drives the game while the editor window is not the one in front. Whoever injects
-        // releases what it holds (ClearInjected lets go of everything: leaving Play, the MCP server stopping).
-        static void SetInjectedKey(SDL_Scancode key, bool down)
-        {
-            if (key > SDL_SCANCODE_UNKNOWN && key < SDL_SCANCODE_COUNT)
-                s_InjectedKeys[key] = down;
-        }
-        static void SetInjectedMouseButton(int button, bool down) // 1 left, 2 middle, 3 right (SDL's numbering, C# MouseButton)
-        {
-            if (button >= 1 && button <= 5)
-                s_InjectedButtons = down ? (s_InjectedButtons | SDL_BUTTON_MASK(button)) : (s_InjectedButtons & ~SDL_BUTTON_MASK(button));
-        }
-        // Motion and wheel count in this frame (inject before the game updates, as the editor does at the start of its frame).
+        // mouse motion / wheel notches, seen by the game only -- the editor's own camera, gizmos and panels read the real devices. Not
+        // gated by SetGameInputEnabled: an agent drives the game while the editor window is not the one in front. Keys and buttons count
+        // from the next frame (as a real key does); motion in this frame. Whoever injects releases what it holds (ClearInjected lets go
+        // of everything: leaving Play, the MCP server stopping). Keyboard and mouse keys only (no virtual gamepad yet).
+        static void SetInjectedKey(Key key, bool down);
+        static void SetInjectedMouseButton(int button, bool down); // 1 left, 2 middle, 3 right, 4 X1, 5 X2 (C# MouseButton)
         static void AddInjectedMouseMotion(float dx, float dy) { s_InjectedFrameMouseDelta += glm::vec2(dx, dy); }
         static void AddInjectedScroll(float dy) { s_InjectedFrameScroll += dy; }
-        static void ClearInjected()
+        static void ClearInjected();
+
+        // The game's devices this frame (what input actions evaluate): see the class comment.
+        static const InputDeviceState& GetGameDevices() { return s_GameDevices; }
+        static bool IsGameKeyDown(Key key) { return s_GameDevices.IsDown(key); }
+        static bool WasGameKeyPressed(Key key) { return s_GameDevices.WasPressed(key); }
+        static bool WasGameKeyReleased(Key key) { return s_GameDevices.WasReleased(key); }
+        static bool IsGameMouseButtonDown(int button) { return IsGameKeyDown(MouseButtonKey(button)); }
+        // The C# key from its number: Key::None for a number that names no key.
+        static Key KeyFromCode(int32_t code)
         {
-            s_InjectedKeys.fill(false);
-            s_InjectedButtons = 0;
-            s_InjectedFrameMouseDelta = glm::vec2(0.0f);
-            s_InjectedFrameScroll = 0.0f;
+            const Key key = static_cast<Key>(static_cast<uint16_t>(code));
+            return code > 0 && code < 0x10000 && IsKnownKey(key) ? key : Key::None;
+        }
+        static Key MouseButtonKey(int button) // 1..5 -> MouseLeft..MouseX2
+        {
+            return button >= 1 && button <= 5 ? static_cast<Key>(static_cast<int>(Key::MouseLeft) + button - 1) : Key::None;
         }
 
-        // What game scripts read (the C# Input API): the real devices while the game has them (SetGameInputEnabled), plus the
-        // injected input.
-        static bool IsGameKeyDown(SDL_Scancode key)
-        {
-            const bool injected = key > SDL_SCANCODE_UNKNOWN && key < SDL_SCANCODE_COUNT && s_InjectedKeys[key];
-            return injected || (s_GameKeysEnabled && IsKeyPressed(key));
-        }
-        static bool IsGameMouseButtonDown(int button)
-        {
-            const bool injected = button >= 1 && button <= 5 && (s_InjectedButtons & SDL_BUTTON_MASK(button)) != 0;
-            return injected || (s_GameMouseEnabled && IsMouseButtonPressed(static_cast<SDL_MouseButtonFlags>(button)));
-        }
         // The game view's cursor (C# Input.MousePosition): where the mouse is over the view the game draws into -- 0..1 from its
         // top-left corner (the editor's viewport, NoxRuntime's window) -- and whether it is over it. Set every frame by whoever shows the
         // game (EditorLayer, RuntimeLayer). While the cursor is locked (relative mode) it stays where it was locked.
@@ -110,7 +126,11 @@ namespace Nox
         static bool GameCursorInView() { return s_GameCursorInView && s_GameMouseEnabled; }
         static glm::vec2 GetGameMouseDelta() { return (s_GameMouseEnabled ? s_FrameMouseDelta : glm::vec2(0.0f)) + s_InjectedFrameMouseDelta; }
         static float GetGameScroll() { return (s_GameMouseEnabled ? s_FrameScroll : 0.0f) + s_InjectedFrameScroll; }
+
     private:
+        static inline InputDeviceState s_Devices;     // the real devices
+        static inline InputDeviceState s_Injected;    // MCP's held keys and buttons
+        static inline InputDeviceState s_GameDevices; // the game's view, rebuilt in BeginFrame
         static inline bool s_GameKeysEnabled = true;
         static inline bool s_GameMouseEnabled = true;
         static inline glm::vec2 s_GameCursor{ 0.5f };
@@ -120,8 +140,6 @@ namespace Nox
         static inline glm::vec2 s_FrameMouseDelta{ 0.0f };
         static inline float s_PendingScroll = 0.0f;
         static inline float s_FrameScroll = 0.0f;
-        static inline std::array<bool, SDL_SCANCODE_COUNT> s_InjectedKeys{};
-        static inline uint32_t s_InjectedButtons = 0;
         static inline glm::vec2 s_InjectedFrameMouseDelta{ 0.0f };
         static inline float s_InjectedFrameScroll = 0.0f;
     };
