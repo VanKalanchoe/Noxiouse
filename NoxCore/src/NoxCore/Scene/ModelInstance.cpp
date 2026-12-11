@@ -474,13 +474,15 @@ namespace Nox
                 const AssetHandle model = instance.Model;
                 const auto& clips = mesh.GetAnimationAssets();
 
-                auto& meshComponent = root.AddComponent<MeshComponent>();
+                // Components the root already carries stay (Unreal's per-actor overrides): its material slots, its animator.
+                auto& meshComponent = root.AddOrReplaceComponent<MeshComponent>();
                 meshComponent.Mesh = model;
                 meshComponent.SubmeshIndex = 0;
                 meshComponent.SubmeshCount = UINT32_MAX;
-                root.AddComponent<MaterialComponent>();
+                if (!root.HasComponent<MaterialComponent>())
+                    root.AddComponent<MaterialComponent>();
 
-                auto& animator = root.AddComponent<AnimatorComponent>();
+                auto& animator = root.HasComponent<AnimatorComponent>() ? root.GetComponent<AnimatorComponent>() : root.AddComponent<AnimatorComponent>();
                 animator.Skeleton = mesh.GetSkeletonAsset();
                 if (!clips.empty())
                     animator.Animation = clips.front();
@@ -517,11 +519,13 @@ namespace Nox
                     rootTransform.Scale *= placed.Scale;
                     root.MarkTransformDirty();
 
-                    auto& meshComponent = root.AddComponent<MeshComponent>();
+                    auto& meshComponent = root.AddOrReplaceComponent<MeshComponent>();
                     meshComponent.Mesh = model;
                     meshComponent.SubmeshIndex = only->FirstSubmesh;
                     meshComponent.SubmeshCount = only->SubmeshCount;
-                    root.AddComponent<MaterialComponent>();
+                    // A material the root already carries is its override (the Basic template's floor: the world grid) and stays.
+                    if (!root.HasComponent<MaterialComponent>())
+                        root.AddComponent<MaterialComponent>();
                     addNodeData(root, *only, NodeLinks{ model });
                     root.RemoveComponent<ModelInstanceComponent>(); // `instance` is gone
                     return true;
