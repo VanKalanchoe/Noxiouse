@@ -611,7 +611,11 @@ Built items many of which the user has not tested yet (marked "untested"); the p
   with MinGW. Not run here: the resource write on a real Windows .exe, the window at start, GameSettings in a running game.
   Fixed after the user's build (same day): NoxToolsTest did not compile on Windows -- `InputTests.inl` and `ShippingTests.inl`
   named a variable `small`, a macro in Windows' `rpcndr.h` (`#define small char`); renamed, and the Linux check now also runs
-  with windows.h's lowercase macros forced in.
+  with windows.h's lowercase macros forced in. Then NoxToolsTest did not link (`duplicate symbol: main` from NoxCore's
+  Application.obj): the tests called `Project::GetPlayerDataDirectory(config, ...)` in `Project.cpp`, whose `Load` creates the
+  asset managers, and the icon code needed stb_image_write from `HLODBuilder.cpp` -- both pulled in the engine and its `main`.
+  Moved the function to `Project/ProjectPaths.cpp` and stb's implementations to `Utils/StbImage.cpp`; the five December test
+  groups now link on Linux against only the files they use (172 checks pass).
 
 - 2026-12-11 (waiting for the user's test): **Input N4, input part** (the user: "input needs a complete rework or is the current
   system correct? I'm using SDL scancodes, should it be behind my own?"). The engine's own `Key` codes (`Input/Key.h`: keyboard by

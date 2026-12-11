@@ -4,9 +4,6 @@
 #include "ProjectSerializer.h"
 #include "NoxCore/Core/WorldUnits.h"
 
-#include <SDL3/SDL_filesystem.h>
-#include <SDL3/SDL_stdinc.h>
-
 namespace Nox
 {
     std::filesystem::path Project::GetAssetAbsolutePath(const std::filesystem::path& path)
@@ -48,33 +45,13 @@ namespace Nox
         return {};
     }
 
+    // (The overload taking a ProjectConfig is in ProjectPaths.cpp: it needs nothing else, so the offline tests and NoxRuntime's
+    // Main can use it without pulling in this file's asset managers.)
     std::filesystem::path Project::GetPlayerDataDirectory()
     {
         if (!s_ActiveProject)
             return {};
         return GetPlayerDataDirectory(s_ActiveProject->m_Config, s_ActiveProject->m_ProjectDirectory, s_ActiveProject->m_IsRuntime);
-    }
-
-    std::filesystem::path Project::GetPlayerDataDirectory(const ProjectConfig& config, const std::filesystem::path& projectDirectory, bool runtime)
-    {
-        std::filesystem::path folder;
-        if (runtime)
-        {
-            const std::string company = config.Company.empty() ? std::string("Nox") : config.Company;
-            const std::string name = config.Name.empty() ? std::string("Game") : config.Name;
-            if (char* pref = SDL_GetPrefPath(company.c_str(), name.c_str())) // (makes the folder)
-            {
-                folder = std::filesystem::path(reinterpret_cast<const char8_t*>(pref));
-                SDL_free(pref);
-            }
-        }
-        else
-            folder = projectDirectory / "Saved" / "Player";
-        if (folder.empty())
-            return {};
-        std::error_code error;
-        std::filesystem::create_directories(folder, error);
-        return error ? std::filesystem::path() : folder;
     }
 
     bool Project::SaveActive()
