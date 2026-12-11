@@ -2583,6 +2583,14 @@ namespace Nox
         return stillRunning <= 0;
     }
 
+    void DotNetBackend::UnloadModule()
+    {
+        s_ManagedUICallback = nullptr;
+        s_ManagedVoxelEdit = nullptr;
+        WaitForJobs(2000);
+        ClearModule();
+    }
+
     void DotNetBackend::ClearModule()
     {
         for (auto& [_, instance] : m_Instances)

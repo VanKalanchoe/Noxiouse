@@ -24,6 +24,8 @@ namespace Nox
         bool ScaleByDisplay = true;
         // Made no larger than the primary display's usable area (a 1920 x 1080 game window on a 1366 x 768 laptop).
         bool FitToDisplay = false;
+        // Made hidden (SDL_WINDOW_HIDDEN): shown by the renderer right before its swapchain, while a splash window covers the start.
+        bool StartHidden = false;
     };
     
     // Windowed; Borderless: covering the display at the desktop's resolution (no mode change, alt-tab is instant); Fullscreen:

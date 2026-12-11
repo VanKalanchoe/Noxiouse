@@ -94,6 +94,19 @@ namespace Nox
         m_UI.SetRoot(root);
     }
 
+    void UILayer::ResetDockSpace()
+    {
+        m_UI.SetRoot(nullptr);
+        if (m_ViewportManager)
+            m_ViewportManager->Shutdown(); // (the torn-out panels' windows; the manager stays and makes new ones)
+        if (!m_DockSpace)
+            return;
+        m_DockSpace->ClearPanels();
+        m_DockSpace->CanClosePanel = nullptr;
+        if (NoxUI::UIElement* parent = m_DockSpace->GetParent())
+            parent->RemoveChild(m_DockSpace);
+    }
+
     void UILayer::AttachDockSpace(NoxUI::UIDockSpace* dockSpace)
     {
         if (m_ViewportManager)

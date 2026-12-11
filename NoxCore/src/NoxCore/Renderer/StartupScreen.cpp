@@ -14,15 +14,8 @@ namespace Nox
 {
     namespace
     {
-        // The palette in sRGB (the swapchain is sRGB: cleared with the linear values), one a StartupScreenColor.
-        constexpr std::array<std::array<uint8_t, 3>, static_cast<size_t>(StartupScreenColor::Count)> kColors = { {
-            { 24, 24, 28 },    // Background (the old shader window's)
-            { 236, 236, 240 }, // Title
-            { 210, 210, 214 }, // Text
-            { 140, 140, 150 }, // Muted
-            { 50, 50, 58 },    // BarBack
-            { 70, 140, 255 },  // BarFill
-        } };
+        // The palette (StartupScreenLayout.h) is sRGB; the swapchain is sRGB too, so it is cleared with the linear values.
+        constexpr const auto& kColors = kStartupScreenColors;
 
         float SrgbToLinear(uint8_t value)
         {

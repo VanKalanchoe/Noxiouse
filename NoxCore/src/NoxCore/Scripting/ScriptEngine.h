@@ -20,6 +20,9 @@ namespace Nox
         static bool Initialize(const std::filesystem::path& executableDirectory, bool stageAssemblies = false);
         static bool IsInitialized() { return s_Backend != nullptr; }
         static void Shutdown();
+        // The project's assembly goes, the .NET runtime stays (the editor going back to the Project Manager; the next project's
+        // OpenProject loads its own with LoadProjectAssembly). Shutdown ends the runtime for good (the program ends).
+        static void UnloadProjectAssembly();
         // The active project's script assembly (and Nox.ScriptCore): the newest of the one next to the executable
         // (Scripts/<Name>/<Name>.dll: the editor's CMake build, a packaged game), the project's ScriptModulePath, and the
         // project's own build (Assets/Scripts/bin/<config>/<Name>.dll).

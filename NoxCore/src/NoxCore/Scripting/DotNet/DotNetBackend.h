@@ -48,6 +48,9 @@ namespace Nox
         Instance* FindInstance(ScriptInstanceHandle handle);
         const ScriptFieldInfo* FindExposedField(std::string_view className, std::string_view fieldName) const;
         void ClearModule();
+    public:
+        void UnloadModule() override;
+    private:
         void RegisterInternalCalls(Coral::ManagedAssembly& coreAssembly);
 
         Coral::HostInstance m_Host;

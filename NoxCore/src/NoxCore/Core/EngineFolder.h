@@ -24,4 +24,8 @@ namespace Nox
     // (up to 6) and their NoxEditor/ -- a build tree's bin folder finds the repository's NoxEditor/assets.
     EngineFolderSearch FindEngineFolder(const std::filesystem::path& requested, const std::filesystem::path& workingDirectory,
                                         const std::filesystem::path& executableDirectory);
+
+    // A game made by File > Package Game: a Game/ folder holding a project file (*.nproj) next to the executable. A build tree's
+    // NoxRuntime has none (it plays the project it is given or finds in Facerun/).
+    bool IsPackagedGameFolder(const std::filesystem::path& executableDirectory);
 }

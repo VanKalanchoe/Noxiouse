@@ -162,6 +162,8 @@ namespace Nox
         static bool SaveActive(const std::filesystem::path& path);
         // Back into the file it was loaded from.
         static bool SaveActive();
+        // No project is active any more (the editor going back to the Project Manager). The caller shut its asset manager down first.
+        static void CloseActive() { s_ActiveProject = nullptr; }
 
     private:
         ProjectConfig m_Config;

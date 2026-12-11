@@ -28,6 +28,9 @@ namespace Nox
         // Waits for the scripts' background jobs (Nox.Jobs) before their code is unloaded; false if some still run after
         // timeoutMilliseconds.
         virtual bool WaitForJobs(uint32_t timeoutMilliseconds) = 0;
+        // The loaded module goes (its instances, types and load context) and none comes; the runtime stays for the next LoadModule
+        // (the editor going back to the Project Manager: a .NET runtime cannot be started twice in one process).
+        virtual void UnloadModule() = 0;
         // Blocks until a debugger for the scripts attaches (at most timeoutMilliseconds); true once one is.
         virtual bool WaitForDebugger(uint32_t timeoutMilliseconds) = 0;
         virtual bool HasType(std::string_view fullName) const = 0;

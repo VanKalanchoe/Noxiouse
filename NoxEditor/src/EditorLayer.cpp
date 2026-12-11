@@ -96,6 +96,7 @@
 #include <NoxUI/Widgets/UITextInput.h>
 #include "NoxCore/Utils/Utils.h"
 #include "ProjectManager/ProcessLauncher.h"
+#include "ProjectManager/ProjectManagerLayer.h"
 #include "ProjectManager/ProjectLibrary.h"
 
 namespace Nox
@@ -434,7 +435,12 @@ namespace Nox
         EditorUIState::Get().SaveIfChanged(true); // (the panels' section maps are still alive here)
         EndMultiplayerPlay();
         SaveEditorCameras();
-        ScriptEngine::Shutdown();
+        // Back to the Project Manager: only the project's assembly goes (a .NET runtime cannot start twice in one process; the next
+        // project's OpenProject loads its own). The program ending: the runtime too.
+        if (m_ReturningToProjectManager)
+            ScriptEngine::UnloadProjectAssembly();
+        else
+            ScriptEngine::Shutdown();
 
         if (UILayer* uiLayer = Application::Get().GetUILayer())
         {
@@ -447,9 +453,12 @@ namespace Nox
         m_AssetEditors.CloseAll(); // (while the project's assets are still loaded; their windows are not saved in the layout)
         SaveLayoutFiles();
         AssetPreviewRenderer::Get().Clear();
+        AssetPreviewRenderer::Get().SetSphereProvider({}); // (it called into this layer)
         AssetPreviewRenderer::SetRenderer(nullptr);
         if (Project::GetActive() && Project::GetActive()->GetEditorAssetManager())
             Project::GetActive()->GetEditorAssetManager()->Shutdown();
+        if (m_ReturningToProjectManager)
+            Project::CloseActive(); // (its assets go with it; the GPU finished with them before this layer was popped)
     }
 
     void EditorLayer::BuildScriptsIfNeverBuilt()
@@ -594,6 +603,19 @@ namespace Nox
             });
         }
         AudioMixer::LoadProjectMixer(true);
+        // NoxAudio writes the project's mixer file the first time (a new project), not the asset manager, so it was never in the asset
+        // registry: Package Game then left it out (*the game uses the default buses*). It is registered here like any asset file.
+        if (project && project->GetEditorAssetManager())
+        {
+            const std::filesystem::path mixer = AudioMixer::ProjectMixerPath(project->GetConfig().AudioMixer);
+            std::error_code error;
+            const auto manager = project->GetEditorAssetManager();
+            if (std::filesystem::exists(Project::GetActiveAssetDirectory() / mixer, error) && !manager->FindHandleByPath(mixer, AssetType::AudioMixer))
+            {
+                manager->RegisterExistingFile(mixer, AssetType::AudioMixer);
+                NOX_CORE_INFO("Audio: registered the project's mixer {} as an asset", mixer.generic_string());
+            }
+        }
         if (m_Renderer)
             m_Renderer->InitializeCustomLitShaders();
 
@@ -678,31 +700,28 @@ namespace Nox
 
     void EditorLayer::OpenProjectManager()
     {
-        const char* base = SDL_GetBasePath();
-        const ApplicationCommandLineArgs& args = Application::Get().GetSpecification().CommandLineArgs;
-        std::filesystem::path fileName = args.Count > 0 && args.Args[0]
-            ? std::filesystem::path(args.Args[0]).filename()
-            : std::filesystem::path("NoxEditor");
-#ifdef _WIN32
-        if (!fileName.has_extension())
-            fileName += ".exe";
-#endif
-        const std::filesystem::path executable = std::filesystem::path(base ? base : "") / fileName;
-        std::vector<std::string> arguments{ "--project-manager" };
-        for (int index = 1; index < args.Count; ++index)
+        // In this editor (Unreal's and Godot's project browsers come back the same way): no second program, no second start of the
+        // graphics device and the pipelines (~4 s). Unsaved changes were asked about before (ConfirmUnsavedChanges).
+        if (m_SceneState != SceneState::Edit)
+            OnSceneStop();
+        m_ReturningToProjectManager = true;
+        const std::string projectName = Project::GetActive() ? Project::GetActive()->GetConfig().Name : std::string();
+        NOX_CORE_INFO("Project Manager: closing {} (in this editor)", projectName);
+        // After this frame: nothing of the editor runs while it goes.
+        Application::Get().QueueAfterFrame([]()
         {
-            if (ApplicationCommandLineArgs::IsSwitch(args.Args[index]) &&
-                std::string_view(args.Args[index]) != "--project-manager")
-                arguments.emplace_back(args.Args[index]);
-        }
-        std::string error;
-        if (!LaunchDetachedProcess(executable, arguments, error))
-        {
-            NOX_CORE_ERROR("Project Manager: cannot start {}: {}", executable.generic_string(), error);
-            return;
-        }
-        NOX_CORE_INFO("Project Manager: started {} --project-manager; this editor closes", executable.generic_string());
-        Application::Get().Shutdown();
+            const auto started = std::chrono::steady_clock::now();
+            Application& app = Application::Get();
+            // The frames in flight drew the project's meshes and textures: they finish before its assets go.
+            if (Renderer* renderer = app.GetRenderer())
+                renderer->WaitDeviceIdle();
+            app.PopLayer<EditorLayer>(); // (its destructor saves the layout, closes the asset editors, scripts and the project)
+            if (UILayer* ui = app.GetUILayer())
+                ui->ResetDockSpace(); // the editor's panels and their torn-out windows (they called into the layer just gone)
+            app.PushLayer<ProjectManagerLayer>();
+            NOX_CORE_INFO("Project Manager: back in {:.0f} ms",
+                          std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count());
+        });
     }
 
     void EditorLayer::NewScene()
@@ -2221,6 +2240,7 @@ namespace Nox
                 "--connect=127.0.0.1:" + std::to_string(port),
                 "--connect-retry=30",
                 "--windowed",
+                "--nosplash", // (no splash window in front of the editor for every player)
                 "--name=Player" + std::to_string(player),
                 "--scene=" + scene,
                 "--net-emulation=" + emulation,

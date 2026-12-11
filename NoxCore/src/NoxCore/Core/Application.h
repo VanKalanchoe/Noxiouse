@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <filesystem>
 #include <functional>
+#include <memory>
 #include <vector>
 #include <string>
 #include <string_view>
@@ -20,6 +21,7 @@ namespace NoxTasks
 namespace Nox
 {
     class Renderer;
+    class SplashWindow;
     class UILayer;
     class Application;
 
@@ -259,6 +261,8 @@ namespace Nox
         // raised as WindowClosedEvent; a layer that sets Handled keeps the program running (an editor asking to save).
         inline static bool s_QuitConfirmed = false;
     private:
+        // The splash (SplashWindow): from the start until the renderer shows the main window (before its swapchain).
+        std::unique_ptr<SplashWindow> m_Splash;
         std::shared_ptr<Window> m_Window;
         UILayer* m_UILayer = nullptr;
         /* We will use this renderer to draw into this window every frame. */

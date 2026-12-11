@@ -86,5 +86,14 @@ static void TestEngineFolder()
           search.Folder.generic_string());
     std::filesystem::current_path(previous, error);
 
+    // A packaged game (File > Package Game): Game/<Name>.nproj next to the executable. The build tree's NoxRuntime has no Game/
+    // (Renderer::createTextureImage skips the editor's sample texture only in the packaged one).
+    const std::filesystem::path packaged = root / "Packaged";
+    std::filesystem::create_directories(packaged / "Game");
+    CHECK(!IsPackagedGameFolder(packaged), "a Game/ folder without a project file is no packaged game");
+    std::ofstream(packaged / "Game" / "MyGame.nproj") << "Project:\n";
+    CHECK(IsPackagedGameFolder(packaged), "Game/MyGame.nproj next to the executable is a packaged game");
+    CHECK(!IsPackagedGameFolder(buildOutput) && !IsPackagedGameFolder({}), "a build tree's folder (or none) is no packaged game");
+
     std::filesystem::remove_all(root, error);
 }
