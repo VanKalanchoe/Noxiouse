@@ -20,6 +20,9 @@ endif()
 target_sources(${PROJECT_NAME} PRIVATE
     ${NOXEDITOR_FILES}
 )
+# Windows: the engine version in the executable's Details tab (Explorer > Properties > Details).
+include("${CMAKE_SOURCE_DIR}/cmake/NoxVersionInfo.cmake")
+nox_add_version_info(${PROJECT_NAME} "Nox Editor")
 target_link_libraries(${PROJECT_NAME} PRIVATE NoxCore NoxUI::EditorTools)
 target_precompile_headers(${PROJECT_NAME} PRIVATE "${CMAKE_SOURCE_DIR}/NoxCore/src/NoxPCH.h")
 

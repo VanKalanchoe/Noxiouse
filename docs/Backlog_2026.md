@@ -37,7 +37,7 @@ tested since 2026-11-15 moved to "Closed" (the 2026-11-26 entry).
 | N3 | **Landscape:** heightfield terrain with sculpt (raise, smooth, flatten, noise) and paint tools, material layers blended by weight maps and tied to physical surfaces (footsteps, Jolt heightfield collider), LOD + streaming with world partition, foliage / grass scattering painted per layer |
 | S1 | **Generated C# bindings for material parameters** (saved 2026-12-10 after comparing s&box's Borealis: each shader gets a generated C# class, so a wrong or renamed parameter is a compile error instead of a value that silently does nothing). Today a script sets parameters by name -- `MeshComponent.SetScalarParameter("Dissolve", t)` / `SetVectorParameter` -- and a typo only shows when the game runs. Would mean: per material graph / Material Shader a generated C# type with its parameters (names, types, ranges), regenerated when the graph changes, used through typed setters. On hold: the material / shader system may still change -- build it once that settles. |
 | P2 | **Profiler capture on demand** (saved 2026-12-10, same comparison: s&box's F11 captures a lag spike at once, with CPU scopes, GPU timings, GC pauses and allocations, readable by AI agents). Today: **Window > Profiler** keeps frames only while its window is open (frame graph, timeline of the GPU queues and threads, scope table, slow frames kept apart, Save / Load `.noxprof`). Missing: a hotkey that saves the last few seconds as a capture at any time (also in NoxRuntime, without the window), .NET GC pauses and managed allocations in it, and an MCP tool to record and read captures. Not now. |
-| N4 | **Input actions + save games:** Enhanced-Input-like Input Action and Mapping Context assets (keys, gamepad, modifiers and triggers such as hold / double tap, rebinding in the game, saved per user) -- **input part built 2026-12-11** (engine `Key` codes, gamepads, actions / contexts / modifiers / triggers, rebinding saved per player, editors, C# API 28; not built: split-screen, chorded / combo triggers, a controls menu widget); save games: a SaveGame object with slots, serialized script fields and entity state, async save / load |
+| N4 | **Input actions + save games:** Enhanced-Input-like Input Action and Mapping Context assets (keys, gamepad, modifiers and triggers such as hold / double tap, rebinding in the game, saved per user) -- **input part built 2026-12-11** (engine `Key` codes, gamepads, actions / contexts / modifiers / triggers, rebinding saved per player, editors, C# API 28; not built: split-screen, chorded / combo triggers, a controls menu widget); **save games built 2026-12-11**: C# `SaveGame` slots (JSON of the object a script fills, backup, async save / load) and the player's settings `GameSettings` / `Settings.yaml`, script API 29; not built: saving entity state automatically, cloud saves |
 
 ### Ignore for now
 
@@ -597,6 +597,18 @@ Built items many of which the user has not tested yet (marked "untested"); the p
   Third test: reloaded textures now reach the renderer (slot invalidated; palette written in place); emission `_emit` x 2^(`_flux` + 1) x
   Emission Scale, only meshes with Emit entries are lights. Open: the user's path tracer renders black (not caused by the import as far as
   the code shows; isolation asked).
+
+- 2026-12-11 (waiting for the user's test): **shipping settings, player settings, save games** (the user: "a clean base I can
+  use to make a shippable game. settings and so on"). Project Settings > Description (Display Name, Company, Version, Copyright,
+  Choose Icon... / Clear Icon; an icon from outside is copied to `<Project>/Icon.png`) and Packaged Game > Default Resolution
+  Width / Height in the `.nproj`; packaging writes the icon (16-256 px) and `VS_VERSIONINFO` into `<Project>.exe` on Windows
+  (`Packaging/ExecutableResources`, UpdateResourceW) and copies the PNG for the window; NoxRuntime opens at the player's or
+  project's size with the display name and icon. `PlayerSettings` (`Settings.yaml` in the player's folder: window mode, size,
+  v-sync, quality, master volume, the game's values) loaded before the window exists and applied at start; C# script API 29:
+  `Game`, `GameSettings`, `SaveGame` (JSON slots, `.bak`, `SaveAsync` / `LoadAsync`). NoxEditor / NoxRuntime get version
+  resources from `cmake/NoxVersionInfo.cmake`. Offline: `Tests/ShippingTests.inl` (35 checks; version info byte-identical to
+  windres, icon images identical to windres from our .ico), `Tests/ScriptCoreTests` (34 checks, dotnet run), Win32 path compiled
+  with MinGW. Not run here: the resource write on a real Windows .exe, the window at start, GameSettings in a running game.
 
 - 2026-12-11 (waiting for the user's test): **Input N4, input part** (the user: "input needs a complete rework or is the current
   system correct? I'm using SDL scancodes, should it be behind my own?"). The engine's own `Key` codes (`Input/Key.h`: keyboard by

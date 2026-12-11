@@ -52,9 +52,13 @@ namespace Nox
     {
         if (!s_ActiveProject)
             return {};
+        return GetPlayerDataDirectory(s_ActiveProject->m_Config, s_ActiveProject->m_ProjectDirectory, s_ActiveProject->m_IsRuntime);
+    }
+
+    std::filesystem::path Project::GetPlayerDataDirectory(const ProjectConfig& config, const std::filesystem::path& projectDirectory, bool runtime)
+    {
         std::filesystem::path folder;
-        const ProjectConfig& config = s_ActiveProject->m_Config;
-        if (s_ActiveProject->m_IsRuntime)
+        if (runtime)
         {
             const std::string company = config.Company.empty() ? std::string("Nox") : config.Company;
             const std::string name = config.Name.empty() ? std::string("Game") : config.Name;
@@ -65,7 +69,7 @@ namespace Nox
             }
         }
         else
-            folder = s_ActiveProject->m_ProjectDirectory / "Saved" / "Player";
+            folder = projectDirectory / "Saved" / "Player";
         if (folder.empty())
             return {};
         std::error_code error;

@@ -16,7 +16,10 @@
 #include "NoxCore/Core/Input.h"
 #include "NoxCore/Input/InputSystem.h"
 #include "NoxCore/Physics/Physics3DScene.h"
+#include "NoxCore/Project/PlayerSettings.h"
 #include "NoxCore/Project/Project.h"
+#include "NoxCore/Core/Window.h"
+#include <SDL3/SDL_video.h>
 #include "NoxCore/Core/Log.h"
 #include "NoxCore/Core/WorldUnits.h"
 #include "NoxCore/Math/Math.h"
@@ -289,6 +292,175 @@ namespace Nox
             for (const MappableKey& key : InputSystem::GetMappableKeys())
                 text += std::format("{}\t{}\t{}\t{}\n", key.Name, key.DisplayName, static_cast<int>(key.DefaultKey),
                                     static_cast<int>(InputSystem::GetBoundKey(key.Name)));
+            return CopyOut(text, buffer, capacity);
+        }
+
+        // Game / GameSettings (script API 29): the project's description and the player's settings (PlayerSettings.h).
+        // 0 display name, 1 version, 2 company, 3 project name, 4 the player's folder, 5 copyright.
+        int32_t GameGetInfo(int32_t what, uint8_t* buffer, int32_t capacity)
+        {
+            const Ref<Project> project = Project::GetActive();
+            if (!project)
+                return CopyOut({}, buffer, capacity);
+            const ProjectConfig& config = project->GetConfig();
+            switch (what)
+            {
+            case 0: return CopyOut(config.GetDisplayName(), buffer, capacity);
+            case 1: return CopyOut(config.Version, buffer, capacity);
+            case 2: return CopyOut(config.Company, buffer, capacity);
+            case 3: return CopyOut(config.Name, buffer, capacity);
+            case 4:
+            {
+                const std::u8string folder = Project::GetPlayerDataDirectory().generic_u8string();
+                return CopyOut(std::string(folder.begin(), folder.end()), buffer, capacity);
+            }
+            case 5: return CopyOut(config.Copyright, buffer, capacity);
+            default: return CopyOut({}, buffer, capacity);
+            }
+        }
+
+        struct ScriptPlayerSettings
+        {
+            int32_t WindowMode;
+            uint32_t Width;
+            uint32_t Height;
+            int32_t VSync;
+            float MasterVolume;
+        };
+
+        ResolvedPlayerSettings ResolvedSettings()
+        {
+            const Ref<Project> project = Project::GetActive();
+            if (!project)
+                return {};
+            const ProjectConfig& config = project->GetConfig();
+            return ResolvePlayerSettings(PlayerSettings::Get(), config.WindowMode, config.ResolutionWidth, config.ResolutionHeight, config.RenderQuality);
+        }
+
+        // `resolved`: what is in effect (the player's, else the project's); else the player's own (-1 / 0: the project's).
+        void SettingsGet(Coral::Bool32 resolved, ScriptPlayerSettings* out)
+        {
+            const PlayerSettingsData& player = PlayerSettings::Get();
+            if (resolved)
+            {
+                const ResolvedPlayerSettings settings = ResolvedSettings();
+                *out = { static_cast<int32_t>(ParseWindowMode(settings.WindowMode)), settings.Width, settings.Height, settings.VSync ? 1 : 0,
+                         settings.MasterVolume };
+            }
+            else
+                *out = { player.WindowMode.empty() ? -1 : static_cast<int32_t>(ParseWindowMode(player.WindowMode)), player.Width, player.Height,
+                         player.VSync, player.MasterVolume };
+        }
+
+        void SettingsSet(const ScriptPlayerSettings* in)
+        {
+            if (!OnMainThread("GameSettings"))
+                return;
+            PlayerSettingsData& player = PlayerSettings::Get();
+            player.WindowMode = in->WindowMode >= 0 && in->WindowMode <= 2 ? std::string(GetWindowModeName(static_cast<WindowMode>(in->WindowMode))) : std::string();
+            const bool sized = in->Width >= 320 && in->Height >= 240 && in->Width <= 16384 && in->Height <= 16384;
+            player.Width = sized ? in->Width : 0;
+            player.Height = sized ? in->Height : 0;
+            player.VSync = in->VSync < 0 ? -1 : (in->VSync != 0 ? 1 : 0);
+            player.MasterVolume = std::clamp(in->MasterVolume, 0.0f, 1.0f);
+        }
+
+        int32_t SettingsGetQuality(Coral::Bool32 resolved, uint8_t* buffer, int32_t capacity)
+        {
+            return CopyOut(resolved ? ResolvedSettings().RenderQuality : PlayerSettings::Get().RenderQuality, buffer, capacity);
+        }
+
+        void SettingsSetQuality(Coral::String quality)
+        {
+            if (OnMainThread("GameSettings.Quality"))
+                PlayerSettings::Get().RenderQuality = std::string(quality);
+        }
+
+        // -1: the key is not set.
+        int32_t SettingsGetValue(Coral::String key, uint8_t* buffer, int32_t capacity)
+        {
+            const auto& values = PlayerSettings::Get().Values;
+            const auto found = values.find(std::string(key));
+            return found == values.end() ? -1 : CopyOut(found->second, buffer, capacity);
+        }
+
+        void SettingsSetValue(Coral::String key, Coral::String value)
+        {
+            const std::string name(key);
+            if (OnMainThread("GameSettings.Set") && !name.empty())
+                PlayerSettings::Get().Values[name] = std::string(value);
+        }
+
+        Coral::Bool32 SettingsDeleteValue(Coral::String key)
+        {
+            return OnMainThread("GameSettings.DeleteKey") && PlayerSettings::Get().Values.erase(std::string(key)) > 0;
+        }
+
+        int32_t SettingsGetKeys(uint8_t* buffer, int32_t capacity)
+        {
+            std::string text;
+            for (const auto& [key, value] : PlayerSettings::Get().Values)
+                text += key + "\n";
+            return CopyOut(text, buffer, capacity);
+        }
+
+        void SettingsApply(Coral::Bool32 audioOnly)
+        {
+            if (!OnMainThread("GameSettings.Apply"))
+                return;
+            if (audioOnly)
+            {
+                if (!Application::IsHeadless())
+                    AudioMixer::SetGameVolume(NoxAudio::kAudioBusMaster, std::clamp(PlayerSettings::Get().MasterVolume, 0.0f, 1.0f));
+            }
+            else
+                PlayerSettings::Apply();
+        }
+
+        Coral::Bool32 SettingsSave()
+        {
+            return OnMainThread("GameSettings.Save") && PlayerSettings::Save();
+        }
+
+        void SettingsReload()
+        {
+            if (OnMainThread("GameSettings.Reload"))
+                PlayerSettings::Load();
+        }
+
+        void SettingsReset(Coral::Bool32 values)
+        {
+            if (OnMainThread("GameSettings.ResetToDefaults"))
+                PlayerSettings::ResetToDefaults(values);
+        }
+
+        int32_t SettingsGetQualityLevels(uint8_t* buffer, int32_t capacity)
+        {
+            std::string text = "Auto\n";
+            for (Renderer::RenderQuality quality : Renderer::QualityPresets)
+                text += std::string(Renderer::GetQualityName(quality)) + "\n";
+            return CopyOut(text, buffer, capacity);
+        }
+
+        // The full screen modes of the display the game's window is on, distinct sizes, largest first ("1920x1080\n...").
+        int32_t DisplayGetResolutions(uint8_t* buffer, int32_t capacity)
+        {
+            std::string text;
+            const auto window = Application::IsHeadless() ? nullptr : Application::Get().getWindow();
+            const SDL_DisplayID display = window && window->getHandle() ? SDL_GetDisplayForWindow(window->getHandle()) : SDL_GetPrimaryDisplay();
+            int count = 0;
+            if (SDL_DisplayMode** modes = display ? SDL_GetFullscreenDisplayModes(display, &count) : nullptr)
+            {
+                std::vector<std::pair<int, int>> sizes;
+                for (int i = 0; i < count; ++i)
+                    if (modes[i])
+                        sizes.emplace_back(modes[i]->w, modes[i]->h);
+                SDL_free(modes);
+                std::sort(sizes.begin(), sizes.end(), [](const auto& a, const auto& b) { return a.first != b.first ? a.first > b.first : a.second > b.second; });
+                sizes.erase(std::unique(sizes.begin(), sizes.end()), sizes.end());
+                for (const auto& [width, height] : sizes)
+                    text += std::format("{}x{}\n", width, height);
+            }
             return CopyOut(text, buffer, capacity);
         }
 
@@ -2454,6 +2626,21 @@ namespace Nox
         assembly.AddInternalCall("Nox.InternalCalls", "Input_GetBoundKey", reinterpret_cast<void*>(&InputGetBoundKey));
         assembly.AddInternalCall("Nox.InternalCalls", "Input_FindBindingConflict", reinterpret_cast<void*>(&InputFindBindingConflict));
         assembly.AddInternalCall("Nox.InternalCalls", "Input_GetMappableKeys", reinterpret_cast<void*>(&InputGetMappableKeys));
+        assembly.AddInternalCall("Nox.InternalCalls", "Game_GetInfo", reinterpret_cast<void*>(&GameGetInfo));
+        assembly.AddInternalCall("Nox.InternalCalls", "Settings_Get", reinterpret_cast<void*>(&SettingsGet));
+        assembly.AddInternalCall("Nox.InternalCalls", "Settings_Set", reinterpret_cast<void*>(&SettingsSet));
+        assembly.AddInternalCall("Nox.InternalCalls", "Settings_GetQuality", reinterpret_cast<void*>(&SettingsGetQuality));
+        assembly.AddInternalCall("Nox.InternalCalls", "Settings_SetQuality", reinterpret_cast<void*>(&SettingsSetQuality));
+        assembly.AddInternalCall("Nox.InternalCalls", "Settings_GetValue", reinterpret_cast<void*>(&SettingsGetValue));
+        assembly.AddInternalCall("Nox.InternalCalls", "Settings_SetValue", reinterpret_cast<void*>(&SettingsSetValue));
+        assembly.AddInternalCall("Nox.InternalCalls", "Settings_DeleteValue", reinterpret_cast<void*>(&SettingsDeleteValue));
+        assembly.AddInternalCall("Nox.InternalCalls", "Settings_GetKeys", reinterpret_cast<void*>(&SettingsGetKeys));
+        assembly.AddInternalCall("Nox.InternalCalls", "Settings_Apply", reinterpret_cast<void*>(&SettingsApply));
+        assembly.AddInternalCall("Nox.InternalCalls", "Settings_Save", reinterpret_cast<void*>(&SettingsSave));
+        assembly.AddInternalCall("Nox.InternalCalls", "Settings_Reload", reinterpret_cast<void*>(&SettingsReload));
+        assembly.AddInternalCall("Nox.InternalCalls", "Settings_Reset", reinterpret_cast<void*>(&SettingsReset));
+        assembly.AddInternalCall("Nox.InternalCalls", "Settings_GetQualityLevels", reinterpret_cast<void*>(&SettingsGetQualityLevels));
+        assembly.AddInternalCall("Nox.InternalCalls", "Display_GetResolutions", reinterpret_cast<void*>(&DisplayGetResolutions));
         assembly.AddInternalCall("Nox.InternalCalls", "Camera_GetViewSize", reinterpret_cast<void*>(&CameraGetViewSize));
         assembly.AddInternalCall("Nox.InternalCalls", "Camera_ScreenPointToRay", reinterpret_cast<void*>(&CameraScreenPointToRay));
         assembly.AddInternalCall("Nox.InternalCalls", "Scene_Instantiate", reinterpret_cast<void*>(&SceneInstantiate));

@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Nox.ScriptCore's plain-.NET parts tested without the engine: "dotnet run" in Tests/ScriptCoreTests (exit code 0: every check passed). -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <RootNamespace>Nox.Tests</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../NoxScriptCore/Source/SaveGameStore.cs" Link="SaveGameStore.cs" />
+    <Compile Include="../../NoxScriptCore/Source/Vector2.cs" Link="Vector2.cs" />
+    <Compile Include="../../NoxScriptCore/Source/Vector3.cs" Link="Vector3.cs" />
+    <Compile Include="../../NoxScriptCore/Source/Vector3d.cs" Link="Vector3d.cs" />
+  </ItemGroup>
+</Project>

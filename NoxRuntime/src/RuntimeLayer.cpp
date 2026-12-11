@@ -1,6 +1,8 @@
 #include "RuntimeLayer.h"
 #include "NoxCore/Audio/AudioMixer.h"
 #include "NoxCore/Input/InputSystem.h"
+#include "NoxCore/Project/PlayerSettings.h"
+#include <stb_image.h>
 
 #include <algorithm>
 #include <cstdio>
@@ -14,6 +16,7 @@
 #include <SDL3/SDL_events.h>
 #include <SDL3/SDL_filesystem.h>
 #include <SDL3/SDL_keyboard.h>
+#include <SDL3/SDL_surface.h>
 #include <SDL3/SDL_video.h>
 
 #include "NoxCore/Asset/AssetManager.h"
@@ -102,12 +105,14 @@ namespace Nox
             return;
         }
         NOX_CORE_INFO("NoxRuntime: {} '{}'", m_Headless ? "serving" : "playing", projectFile.generic_string());
-        m_ProjectName = Project::GetActive()->GetConfig().Name;
+        m_ProjectName = Project::GetActive()->GetConfig().GetDisplayName();
+        // The player's settings (Settings.yaml in the player's folder) over the project's: the window mode and size, v-sync and the
+        // quality preset ("Auto": the one this GPU should run, the fallback on smaller RT cards; the project's own renderer settings on
+        // top). A dedicated server has none.
+        PlayerSettings::Load();
+        PlayerSettings::Apply();
         if (m_Renderer)
         {
-            // The project's quality preset ("Auto": the one this GPU should run, the fallback on smaller RT cards).
-            m_Renderer->ApplyQualitySetting(Project::GetActive()->GetConfig().RenderQuality);
-            m_Renderer->ApplyProjectRendererSettings(Project::GetActive()->GetConfig().Renderer);
             // Its Material Shaders (Custom Lit): compiled from the project's files in a development run, the shipped ones in a package.
             m_Renderer->InitializeCustomLitShaders(true); // (built before the first frame: the game starts lit as it should be)
             // Initialize NoxUI runtime renderer & media backends (SVG/Lottie/FFmpeg) for in-game HUDs & World-Space 3D UI.
@@ -116,15 +121,10 @@ namespace Nox
         }
         AudioMixer::LoadProjectMixer(false); // its buses, effects and snapshots
 
-        // The project's window mode (Borderless by default); "--windowed" on the command line keeps a window (testing).
+        // (The window mode: PlayerSettings::Apply above -- the player's, else the project's; "--windowed" on the command line keeps a
+        // window for testing, --window-size / --window-pos made it there in Main.cpp.)
         if (!m_Headless)
-        {
-            const ApplicationCommandLineArgs& args = Application::Get().GetSpecification().CommandLineArgs;
-            const bool windowed = args.HasSwitch("--windowed");
-            if (!windowed)
-                Application::Get().getWindow()->SetMode(ParseWindowMode(Project::GetActive()->GetConfig().WindowMode));
-            // (--window-size / --window-pos: the window was created there -- Main.cpp.)
-        }
+            SetWindowIcon();
 
         // The RuntimeAssetManager (Project::Load(path, true)): the cooked assets as they are, nothing on disk is ever written.
         if (!ScriptEngine::Initialize(SDL_GetBasePath()))
@@ -557,7 +557,33 @@ namespace Nox
 
     std::filesystem::path RuntimeLayer::FindProjectFile() const
     {
-        const ApplicationCommandLineArgs& args = Application::Get().GetSpecification().CommandLineArgs;
+        return FindRuntimeProjectFile(Application::Get().GetSpecification().CommandLineArgs);
+    }
+
+    void RuntimeLayer::SetWindowIcon()
+    {
+        const ProjectConfig& config = Project::GetActive()->GetConfig();
+        const auto window = Application::Get().getWindow();
+        if (config.Icon.empty() || !window || !window->getHandle())
+            return;
+        const std::filesystem::path file = Project::GetProjectDirectory() / config.Icon;
+        int width = 0, height = 0, channels = 0;
+        stbi_uc* pixels = stbi_load(file.string().c_str(), &width, &height, &channels, 4);
+        if (!pixels)
+        {
+            NOX_CORE_WARN("NoxRuntime: the project's icon {} could not be read ({})", file.generic_string(), stbi_failure_reason());
+            return;
+        }
+        if (SDL_Surface* surface = SDL_CreateSurfaceFrom(width, height, SDL_PIXELFORMAT_RGBA32, pixels, width * 4))
+        {
+            SDL_SetWindowIcon(window->getHandle(), surface); // (SDL copies the pixels)
+            SDL_DestroySurface(surface);
+        }
+        stbi_image_free(pixels);
+    }
+
+    std::filesystem::path FindRuntimeProjectFile(const ApplicationCommandLineArgs& args)
+    {
         if (args.ProjectFile())
             return args.ProjectPath(); // (a relative path is relative to where the game was started)
 

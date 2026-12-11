@@ -6,10 +6,13 @@
 #include <NoxUI/Widgets/UIPropertyRows.h>
 #include "NoxCore/Asset/EditorAssetManager.h"
 #include "NoxCore/Asset/MaterialSerializer.h"
+#include "NoxCore/Core/Log.h"
+#include "NoxCore/Core/Version.h"
 #include "NoxCore/Core/Window.h"
 #include "NoxCore/Project/Project.h"
 #include "NoxCore/Project/ProjectRendererSettings.h"
 #include "NoxCore/Renderer/Renderer.h"
+#include "NoxCore/Utils/Utils.h"
 #include "Panels/InspectorWidgets.h"
 #include <NoxUI/Core/UIBuilder.h>
 #include <NoxUI/Layout/UILayout.h>
@@ -70,6 +73,73 @@ namespace Nox
             return m_Root;
         NoxUI::UIPropertyRows rows(m_Body, context);
         rows.Note("Saved in the project file at each change.");
+
+        // ---- Description (Unreal's Project > Description): what players see of the packaged game ----
+        {
+            NoxUI::UIPropertyRows description = rows.Section("Description", true, &m_Expanded,
+                "The packaged game's name, maker, version and icon: its window title, the executable's icon and Details tab (Windows), "
+                "the player's folder for settings and saves, and C# Game.DisplayName / Version / Company.");
+            auto save = []() { Project::SaveActive(); };
+            description.String("Display Name", &config->DisplayName, config->Name, save,
+                               "The game's name players see: the window title, the executable's description. Empty: the project's name.");
+            description.String("Company", &config->Company, "Nox", save,
+                               "Who makes the game: the executable's company, and with the project's name the player's folder "
+                               "(%APPDATA%/<Company>/<Name> on Windows). Change it before you ship: players' settings and saves stay in the old folder.");
+            description.String("Version", &config->Version, "1.0.0", save,
+                               "major.minor[.patch[.build]] (a tag after - is kept as text: 1.2.0-beta). The executable's version, C# Game.Version.");
+            description.Text([]()
+            {
+                const ProjectConfig* c = Config();
+                std::array<uint16_t, 4> numbers{};
+                if (!c || !ParseVersionNumbers(c->Version, numbers))
+                    return std::string("Version: not major.minor[.patch[.build]] numbers -- the executable gets 0.0.0.0");
+                return std::format("Executable version: {}.{}.{}.{}", numbers[0], numbers[1], numbers[2], numbers[3]);
+            });
+            description.String("Copyright", &config->Copyright, "(c) 2026 My Studio", save, "The executable's copyright line (Windows: Details tab).");
+            description.Text([]()
+            {
+                const ProjectConfig* c = Config();
+                return std::string("Icon: ") + (c && !c->Icon.empty() ? c->Icon.generic_string() : std::string("(none: the default icon)"));
+            });
+            description.Button("Choose Icon...", [this]()
+            {
+                Utility::OpenFileAsync("PNG image\0png\0", [this](std::string chosen)
+                {
+                    ProjectConfig* c = Config();
+                    if (chosen.empty() || !c)
+                        return;
+                    // Inside the project folder: kept where it is; elsewhere: copied in as Icon.png at the project's root (the project
+                    // carries its icon; not Build/, which new projects' .gitignore leaves out as packaged output).
+                    const std::filesystem::path projectDirectory = Project::GetProjectDirectory();
+                    std::error_code error;
+                    const std::filesystem::path picked = std::filesystem::weakly_canonical(chosen, error);
+                    std::filesystem::path relative = picked.lexically_relative(std::filesystem::weakly_canonical(projectDirectory, error));
+                    if (relative.empty() || relative.native().starts_with(std::filesystem::path("..").native()))
+                    {
+                        std::filesystem::copy_file(picked, projectDirectory / "Icon.png", std::filesystem::copy_options::overwrite_existing, error);
+                        if (error)
+                        {
+                            NOX_CORE_ERROR("Project Settings: the icon could not be copied into {}: {}", projectDirectory.generic_string(), error.message());
+                            return;
+                        }
+                        relative = "Icon.png";
+                    }
+                    c->Icon = relative;
+                    Project::SaveActive();
+                    m_Rebuild = true;
+                });
+            }, "A PNG, square, 256 x 256 or larger (made into the sizes 16 to 256 when the game is packaged). One outside the project folder is "
+               "copied into it as Icon.png.");
+            description.Button("Clear Icon", [this]()
+            {
+                if (ProjectConfig* c = Config())
+                {
+                    c->Icon.clear();
+                    Project::SaveActive();
+                    m_Rebuild = true;
+                }
+            });
+        }
 
         // ---- Maps ----
         {
@@ -310,7 +380,16 @@ namespace Nox
                 []() { const ProjectConfig* c = Config(); return c ? static_cast<int>(ParseWindowMode(c->WindowMode)) : 1; },
                 [](int index) { if (ProjectConfig* c = Config()) { c->WindowMode = modes[index]; Project::SaveActive(); } },
                 "How the packaged game opens (NoxRuntime): Borderless covers the screen at the desktop's resolution, Fullscreen switches "
-                "the display (exclusive). Alt+Enter toggles a window in the game.");
+                "the display (exclusive). Alt+Enter toggles a window in the game. A player's choice (C# GameSettings.WindowMode) wins.");
+            game.Int("Default Resolution Width", []() { const ProjectConfig* c = Config(); return c ? static_cast<int>(c->ResolutionWidth) : 1920; },
+                [](int value) { if (ProjectConfig* c = Config()) { c->ResolutionWidth = static_cast<uint32_t>(value); Project::SaveActive(); } }, 320, 16384,
+                "The game window's width in pixels when it opens Windowed (fitted to the screen), until the player picks a resolution "
+                "(C# GameSettings.Resolution).", true);
+            game.Int("Default Resolution Height", []() { const ProjectConfig* c = Config(); return c ? static_cast<int>(c->ResolutionHeight) : 1080; },
+                [](int value) { if (ProjectConfig* c = Config()) { c->ResolutionHeight = static_cast<uint32_t>(value); Project::SaveActive(); } }, 240, 16384,
+                "The game window's height in pixels when it opens Windowed.", true);
+            game.Note("Players' own settings (window, resolution, v-sync, quality, volume, the game's values): Settings.yaml in the player's "
+                      "folder (Play: <Project>/Saved/Player). Saves: SaveGames/ there.");
         }
 
         // ---- Physics ----

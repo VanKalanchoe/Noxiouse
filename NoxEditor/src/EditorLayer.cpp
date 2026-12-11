@@ -1,6 +1,7 @@
 #include "EditorLayer.h"
 #include "VoxelBrushTool.h"
 #include "NoxCore/Input/InputSystem.h"
+#include "NoxCore/Project/PlayerSettings.h"
 #include "NoxCore/Input/InputAssets.h"
 #include <NoxUI/Rendering/UIFont.h>
 #if NOX_WITH_MCP
@@ -2581,6 +2582,7 @@ namespace Nox
 
         m_SceneState = SceneState::Edit;
         InputSystem::EndPlay();
+        PlayerSettings::EndPlay(); // (the next Play reads Settings.yaml again)
         if (Input::IsRelativeMouseMode())
             Input::SetRelativeMouseMode(false);
         Input::ClearInjected();
