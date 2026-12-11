@@ -1,5 +1,6 @@
 #pragma once
 
+#include "EditorUIState.h"
 #include <cstdint>
 #include <functional>
 #include <string>
@@ -84,7 +85,8 @@ namespace Nox
         Ref<NoxUI::UIScrollView> m_ScrollView;
         Ref<NoxUI::UIStackBox> m_EmptyState;
 
-        std::unordered_map<std::string, bool> m_ExpandedCards;
+        EditorSectionState m_ExpandedCards{ "Inspector" }; // component cards by title (saved per project)
+        std::unordered_map<std::string, bool> m_AssetSections; // a material slot's inline properties, by slot and asset (this session only)
 
         std::function<void()> m_OnSceneMutated;
         std::function<void()> m_OnTagChanged;

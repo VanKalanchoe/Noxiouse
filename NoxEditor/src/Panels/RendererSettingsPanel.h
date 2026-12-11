@@ -1,5 +1,6 @@
 #pragma once
 
+#include "EditorUIState.h"
 #include <functional>
 #include <string>
 #include <unordered_map>
@@ -51,7 +52,7 @@ namespace Nox
     private:
         Hooks m_Hooks;
         Ref<NoxUI::UIElement> m_Root;
-        std::unordered_map<std::string, bool> m_Expanded;
+        EditorSectionState m_Expanded{ "RendererSettings" }; // (which sections are open, saved per project)
         glm::vec3 m_FogAlbedo{ 1.0f };
     };
 }

@@ -76,7 +76,7 @@ namespace Nox
 
         // ---- Description (Unreal's Project > Description): what players see of the packaged game ----
         {
-            NoxUI::UIPropertyRows description = rows.Section("Description", true, &m_Expanded,
+            NoxUI::UIPropertyRows description = rows.Section("Description", true, m_Expanded.Get(),
                 "The packaged game's name, maker, version and icon: its window title, the executable's icon and Details tab (Windows), "
                 "the player's folder for settings and saves, and C# Game.DisplayName / Version / Company.");
             auto save = []() { Project::SaveActive(); };
@@ -143,7 +143,7 @@ namespace Nox
 
         // ---- Maps ----
         {
-            NoxUI::UIPropertyRows maps = rows.Section("Maps", true, &m_Expanded);
+            NoxUI::UIPropertyRows maps = rows.Section("Maps", true, m_Expanded.Get());
             // The list is read when the row is made; a scene saved later shows after the panel is opened again.
             const auto scenes = Scenes();
             std::vector<std::string> names{ "(none: an empty scene)" };
@@ -175,7 +175,7 @@ namespace Nox
 
         // ---- Rendering ----
         {
-            NoxUI::UIPropertyRows rendering = rows.Section("Rendering", true, &m_Expanded);
+            NoxUI::UIPropertyRows rendering = rows.Section("Rendering", true, m_Expanded.Get());
             std::vector<std::string> names{ std::string("Auto (") + Renderer::GetQualityName(r->GetRecommendedQuality()) + " for this GPU)" };
             for (Renderer::RenderQuality quality : kQualities)
                 names.push_back(Renderer::GetQualityName(quality));
@@ -320,7 +320,7 @@ namespace Nox
 
         // ---- Input ----
         {
-            NoxUI::UIPropertyRows input = rows.Section("Input", true, &m_Expanded,
+            NoxUI::UIPropertyRows input = rows.Section("Input", true, m_Expanded.Get(),
                 "Unreal's Default Mapping Contexts: the Input Mapping Contexts that are on from the start of Play (NoxEditor) and of the "
                 "game (NoxRuntime). Scripts add and remove others (Input.AddMappingContext).");
             input.Note("Higher priority wins: a key a higher context uses for an action that consumes input is not seen by lower ones.");
@@ -374,7 +374,7 @@ namespace Nox
 
         // ---- Packaged game ----
         {
-            NoxUI::UIPropertyRows game = rows.Section("Packaged Game", false, &m_Expanded);
+            NoxUI::UIPropertyRows game = rows.Section("Packaged Game", false, m_Expanded.Get());
             static const char* modes[] = { "Windowed", "Borderless", "Fullscreen" };
             game.Choice("Game Window", { modes[0], modes[1], modes[2] },
                 []() { const ProjectConfig* c = Config(); return c ? static_cast<int>(ParseWindowMode(c->WindowMode)) : 1; },
@@ -394,7 +394,7 @@ namespace Nox
 
         // ---- Physics ----
         {
-            NoxUI::UIPropertyRows physics = rows.Section("Physical Surfaces", false, &m_Expanded,
+            NoxUI::UIPropertyRows physics = rows.Section("Physical Surfaces", false, m_Expanded.Get(),
                 "Unreal's Physical Surface types: materials (Material editor) and bodies (Rigid Body 3D) pick one; footstep notifies play a sound per surface.");
             physics.Note("Rename a surface in its field (Enter or click away applies it); materials and the open scene's bodies that use it follow.");
             m_Surfaces = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Vertical, 3.0f);

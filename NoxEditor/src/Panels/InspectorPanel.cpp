@@ -958,14 +958,14 @@ namespace Nox
             if (!bypassTitleFilter && !MatchesFilter(filterLower, title))
                 return;
 
-            if (!m_ExpandedCards.contains(title))
-                m_ExpandedCards[title] = true;
-            bool expanded = m_ExpandedCards[title];
+            if (!m_ExpandedCards.Map.contains(title))
+                m_ExpandedCards.Map[title] = true;
+            bool expanded = m_ExpandedCards.Map[title];
 
             auto res = CreateCollapsibleCard(
                 title,
                 expanded,
-                [this, title](bool next) { m_ExpandedCards[title] = next; },
+                [this, title](bool next) { m_ExpandedCards.Map[title] = next; },
                 removable,
                 onReset ? [this, onReset]() { onReset(); NotifyMutated(true); } : std::function<void()>{},
                 (removable && onRemove) ? [this, onRemove]() { onRemove(); NotifyMutated(true); } : std::function<void()>{});
@@ -1493,7 +1493,7 @@ namespace Nox
                              //   [...]  Make Unique, Reset to the mesh's material.
                              Ref<Material> slotMaterial = validMat ? AssetManager::GetAsset<Material>(handle) : nullptr;
                              const std::string expandKey = "MatInline_" + std::to_string(slot) + "_" + std::to_string(static_cast<uint64_t>(handle));
-                             const bool inlineOpen = slotMaterial && m_ExpandedCards.contains(expandKey) && m_ExpandedCards[expandKey];
+                             const bool inlineOpen = slotMaterial && m_AssetSections.contains(expandKey) && m_AssetSections[expandKey];
 
                              auto slotRow = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Horizontal, 4.0f);
                              slotRow->WidthMode = NoxUI::UISizeMode::Fill;
@@ -1517,13 +1517,13 @@ namespace Nox
                                      if (!body->GetChildren().empty())
                                          return;
                                      InspectorCardBuilder inlineBuilder{ body, mutate, uiContext };
-                                     PopulateMaterialPropertiesUI(handle, slotMaterial->GetData(), inlineBuilder, m_ExpandedCards,
+                                     PopulateMaterialPropertiesUI(handle, slotMaterial->GetData(), inlineBuilder, m_AssetSections,
                                          { m_OnOpenAsset, [this]() { m_Dirty = true; }, true });
                                  };
                                  slotRow->AddChild(CreateExpandToggle(inlineOpen,
                                      [this, expandKey, body = inlineBody, fillInline](bool open)
                                      {
-                                         m_ExpandedCards[expandKey] = open;
+                                         m_AssetSections[expandKey] = open;
                                          if (open)
                                              fillInline();
                                          body->Visible = open;

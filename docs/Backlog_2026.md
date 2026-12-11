@@ -598,6 +598,12 @@ Built items many of which the user has not tested yet (marked "untested"); the p
   Emission Scale, only meshes with Emit entries are lights. Open: the user's path tracer renders black (not caused by the import as far as
   the code shows; isolation asked).
 
+- 2026-12-11 (waiting for the user's test): **sections remember whether they are open** (the user: "collapse tabs should always start
+  collapsed or remember the last thing done in that panels ... is that a noxui problem or editor"). The editor's: NoxUI keeps the
+  state in a map the panel owns, the editor never saved it. `EditorUIState` / `EditorSectionState` save Renderer Settings, Project
+  Settings, World Partition, the input asset editors and the Inspector's component cards in `Saved/Layout/ExpandedSections.txt`
+  (written within a second of a change and at close). Test: `TestEditorUIState` 8 checks (run here standalone); not run in the editor.
+
 - 2026-12-11 (waiting for the user's test): **start-up time** (the user: "the start up screen comes late ... project load ... 3-5
   seconds ... going from project editor back to project manager ... takes a long time"). Their log: device creation 3645 ms, of it the
   first NGX query 1.7 s (NVIDIA's DLSS set-up), NGX checking each `nvngx_*.dll` next to the program (~160 ms each, frame generation's

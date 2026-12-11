@@ -1,4 +1,5 @@
 #include "EditorLayer.h"
+#include "EditorUIState.h"
 #include "VoxelBrushTool.h"
 #include "NoxCore/Input/InputSystem.h"
 #include "NoxCore/Project/PlayerSettings.h"
@@ -411,6 +412,8 @@ namespace Nox
         CreateMcpServer();
 #endif
         LoadViewportPrefs(); // the project's (Saved/Layout)
+        if (!LayoutDirectory().empty())
+            EditorUIState::Get().Load(LayoutDirectory() / "ExpandedSections.txt"); // which sections the user left open (before BuildUI)
         BuildUI(true);
         NOX_CORE_INFO("Project open: {:.0f} ms (editor panels and icons {:.0f}, project, assets and scene {:.0f}, .NET scripting {:.0f}, "
                       "commands, MCP and the editor's UI {:.0f} ms)",
@@ -428,6 +431,7 @@ namespace Nox
         DestroyMcpServer(); // (first: its calls reach into the editor)
 #endif
         m_PackageJob.reset(); // (a package still being written is cancelled and its thread joined, before the project goes)
+        EditorUIState::Get().SaveIfChanged(true); // (the panels' section maps are still alive here)
         EndMultiplayerPlay();
         SaveEditorCameras();
         ScriptEngine::Shutdown();
@@ -3870,6 +3874,7 @@ namespace Nox
         UpdateMcpServer(); // (the tool calls that came in run here, at the start of the frame)
 #endif
         PollPackageJob(); // (File > Package Game runs on a worker thread: its notification when it ends)
+        EditorUIState::Get().SaveIfChanged(); // (sections opened or closed: written within a second)
         if (!m_OpenTimingLogged)
         {
             // The first frame of the editor: what the user waits for after clicking a project (the rest of the start-up -- textures,

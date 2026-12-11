@@ -1,5 +1,6 @@
 #pragma once
 
+#include "EditorUIState.h"
 #include <string>
 #include <unordered_map>
 
@@ -51,7 +52,7 @@ namespace Nox
         Ref<NoxUI::UIStackBox> m_Body;
         Ref<NoxUI::UIElement> m_SaveButton;
         Ref<NoxUI::UIElement> m_Status;
-        std::unordered_map<std::string, bool> m_Expanded;
+        EditorSectionState m_Expanded{ "InputAssetEditor" }; // (which sections are open, saved per project)
     };
 
     class InputActionEditor final : public InputAssetEditorBase
