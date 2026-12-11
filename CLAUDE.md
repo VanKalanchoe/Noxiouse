@@ -59,6 +59,10 @@ container) does not have them. The user has, under `Facerun/Assets`:
 When a feature needs an animated character (animation replication, IK, root motion, montages), use these and ask the user to test
 with them; reference them by handle or path, and say that the files live only on the user's machine.
 
+- **Editor UI rules** (the user's, `docs/Editor_UI_Overhaul_Plan_2026-12.md`): flat + rounded, no blue, every button the same look
+  with an icon, no black text, no "..." on any label ("Open", not "Open..."), text at least 13 px (body 16-17 px), no nested
+  collapsing sections or boxes inside boxes, help text in tooltips. Show concepts and ask before changing the look.
+
 ## Engine facts worth keeping
 - World unit: centimetres in Facerun (WorldUnits); positions are double precision.
 - MCP plan: `docs/MCP_Plan_2026-11.md` (MCP0-MCP5 built). Shared server code is the `NoxMcp/` library (protocol, HTTP, token,
