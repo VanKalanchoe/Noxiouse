@@ -149,11 +149,11 @@ static void TestInput()
         InputModifier dead;
         dead.Lower = 0.2f;
         dead.Upper = 1.0f;
-        const InputVector small = dead.Apply({ 0.1f, 0.1f, 0.0f });
+        const InputVector smallPush = dead.Apply({ 0.1f, 0.1f, 0.0f });
         const InputVector half = dead.Apply({ 0.6f, 0.0f, 0.0f });
         dead.DeadZone = InputDeadZoneKind::Axial;
         const InputVector axial = dead.Apply({ 0.1f, -0.6f, 0.0f });
-        CHECK(small.IsZero() && Near(half.X, 0.5f) && Near(axial.X, 0.0f) && Near(axial.Y, -0.5f),
+        CHECK(smallPush.IsZero() && Near(half.X, 0.5f) && Near(axial.X, 0.0f) && Near(axial.Y, -0.5f),
               "dead zone: radial drops a small push and rescales; axial works per value ({}, {})", half.X, axial.Y);
         InputModifier negate = Negate();
         negate.NegateX = false;

@@ -609,6 +609,9 @@ Built items many of which the user has not tested yet (marked "untested"); the p
   resources from `cmake/NoxVersionInfo.cmake`. Offline: `Tests/ShippingTests.inl` (35 checks; version info byte-identical to
   windres, icon images identical to windres from our .ico), `Tests/ScriptCoreTests` (34 checks, dotnet run), Win32 path compiled
   with MinGW. Not run here: the resource write on a real Windows .exe, the window at start, GameSettings in a running game.
+  Fixed after the user's build (same day): NoxToolsTest did not compile on Windows -- `InputTests.inl` and `ShippingTests.inl`
+  named a variable `small`, a macro in Windows' `rpcndr.h` (`#define small char`); renamed, and the Linux check now also runs
+  with windows.h's lowercase macros forced in.
 
 - 2026-12-11 (waiting for the user's test): **Input N4, input part** (the user: "input needs a complete rework or is the current
   system correct? I'm using SDL scancodes, should it be behind my own?"). The engine's own `Key` codes (`Input/Key.h`: keyboard by
