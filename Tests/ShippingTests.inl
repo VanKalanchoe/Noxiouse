@@ -208,9 +208,9 @@ static void TestShipping()
               Read16(icon.Group, 6 + 4) == 1 && Read16(icon.Group, 6 + 6) == 32 && Read32(icon.Group, 6 + 8) == icon.Images[0].size() &&
               Read16(icon.Group, 6 + 12) == 1 && Read16(icon.Group, 6 + 14 * 6 + 12) == 7,
               "the group directory: type 1, 7 entries, 16 ... 0 (=256), 32 bits, sizes and ids 1..7");
-        const std::vector<uint8_t>& small = icon.Images[0];
-        CHECK(small.size() == 40 + 16 * 16 * 4 + 4 * 16 && Read32(small, 0) == 40 && Read32(small, 4) == 16 && Read32(small, 8) == 32 && Read16(small, 14) == 32,
-              "16 x 16: a 32-bit bitmap, height doubled for the mask ({} bytes)", small.size());
+        const std::vector<uint8_t>& icon16 = icon.Images[0];
+        CHECK(icon16.size() == 40 + 16 * 16 * 4 + 4 * 16 && Read32(icon16, 0) == 40 && Read32(icon16, 4) == 16 && Read32(icon16, 8) == 32 && Read16(icon16, 14) == 32,
+              "16 x 16: a 32-bit bitmap, height doubled for the mask ({} bytes)", icon16.size());
         CHECK(icon.Images[6].size() > 8 && std::memcmp(icon.Images[6].data(), "\x89PNG\r\n\x1a\n", 8) == 0, "256 x 256 is a PNG");
 
         const std::vector<uint8_t> big = Packaging::ResampleIcon(pixels.data(), 300, 200, 48);
@@ -225,7 +225,7 @@ static void TestShipping()
               "an edge pixel fades in alpha, not in colour (premultiplied: alpha {}, colour {} {} {})", edge[3], edge[0], edge[1], edge[2]);
         // The 16 x 16 mask: bits set where the pixel is transparent (the top band's first row is fully transparent).
         const size_t maskStart = 40 + 16 * 16 * 4;
-        CHECK(small[maskStart + 15 * 4] == 0xFF && small[maskStart + 15 * 4 + 1] == 0xFF && small[maskStart + 8 * 4] != 0xFF,
+        CHECK(icon16[maskStart + 15 * 4] == 0xFF && icon16[maskStart + 15 * 4 + 1] == 0xFF && icon16[maskStart + 8 * 4] != 0xFF,
               "the mask is set on the transparent band (the last mask row is the top), not across the picture");
 
         const std::vector<uint8_t> ico = Packaging::BuildIcoFile(icon);
