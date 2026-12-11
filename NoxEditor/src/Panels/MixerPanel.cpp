@@ -489,7 +489,7 @@ namespace Nox
         NoxUI::AppendSync(*bar, [this, save, undo, redo, headphones, voices, file]() // (on the bar: it holds them)
         {
             save->SetEnabled(AudioMixer::IsDirty() && !AudioMixer::GetPath().empty());
-            save->StyleVariant = AudioMixer::IsDirty() ? "primary" : "";
+            save->StyleVariant = AudioMixer::IsDirty() ? "on" : "";
             undo->SetEnabled(!m_UndoStack.empty() || m_PendingChange);
             redo->SetEnabled(!m_RedoStack.empty() && !m_PendingChange);
             headphones->Checked = AudioMixer::GetData().Headphones;
@@ -578,14 +578,14 @@ namespace Nox
         row->AddChild(Muted("Snapshot:"));
         const int32_t edited = AudioMixer::GetEditedSnapshot();
         Ref<NoxUI::UIButton> defaultButton(new NoxUI::UIButton("Default", []() { AudioMixer::SetEditedSnapshot(-1); }));
-        defaultButton->StyleVariant = edited < 0 ? "primary" : "";
+        defaultButton->StyleVariant = edited < 0 ? "on" : "";
         defaultButton->Tooltip = "The mix itself: every value as set here. Snapshots change some of these values.";
         row->AddChild(defaultButton);
         for (int32_t i = 0; i < static_cast<int32_t>(data.Snapshots.size()); ++i)
         {
             Ref<ContextBox> holder(new ContextBox(NoxUI::UIOrientation::Horizontal));
             Ref<NoxUI::UIButton> button(new NoxUI::UIButton(data.Snapshots[static_cast<size_t>(i)].Name, [i]() { AudioMixer::SetEditedSnapshot(i); }));
-            button->StyleVariant = edited == i ? "primary" : "";
+            button->StyleVariant = edited == i ? "on" : "";
             button->Tooltip = "Pick to hear it and to change it: what you change is stored in this snapshot. Right-click: Rename, Duplicate, Delete.";
             holder->AddChild(button);
             holder->OnContext = [this, i](const NoxUI::UIVec2& at)
@@ -700,7 +700,7 @@ namespace Nox
             strip->HeightMode = NoxUI::UISizeMode::Fill;
 
             Ref<NoxUI::UIButton> name(new NoxUI::UIButton(bus.Name, [this, id]() { m_SelectedBus = id; }));
-            name->StyleVariant = selected ? "primary" : "";
+            name->StyleVariant = selected ? "on" : "";
             name->Tooltip = "Select to edit its effects, sends and ducking below.";
             name->WidthMode = NoxUI::UISizeMode::Fill;
             strip->AddChild(name);
@@ -793,9 +793,9 @@ namespace Nox
                 else
                     std::snprintf(text, sizeof(text), "GR");
                 reduction->Text = text;
-                mute->StyleVariant = b->Mute ? "primary" : "";
-                solo->StyleVariant = b->Solo ? "primary" : "";
-                bypass->StyleVariant = b->Bypass ? "primary" : "";
+                mute->StyleVariant = b->Mute ? "on" : "";
+                solo->StyleVariant = b->Solo ? "on" : "";
+                bypass->StyleVariant = b->Bypass ? "on" : "";
             });
         }
         into.AddChild(strips);
@@ -932,7 +932,7 @@ namespace Nox
             NoxUI::AppendSync(*actions, [onOff, findEffect]() // (on its row: it holds the button)
             {
                 const AudioMixerEffect* e = findEffect();
-                onOff->StyleVariant = e && e->Bypass ? "primary" : "";
+                onOff->StyleVariant = e && e->Bypass ? "on" : "";
                 onOff->Tooltip = e && e->Bypass ? "Bypassed: the sound passes it untouched (click: on again)" : "Bypass: the sound passes it untouched";
             });
 

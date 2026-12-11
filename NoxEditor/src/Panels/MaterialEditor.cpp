@@ -108,7 +108,7 @@ namespace Nox
         if (auto* save = static_cast<NoxUI::UIButton*>(m_SaveButton.get()))
         {
             save->SetEnabled(dirty);
-            save->StyleVariant = dirty ? "primary" : "";
+            save->StyleVariant = dirty ? "on" : "";
             save->Tooltip = dirty ? "Write the material to its file" : "Saved: nothing changed since";
         }
         if (auto* status = static_cast<NoxUI::UILabel*>(m_Status.get()))

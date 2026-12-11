@@ -997,7 +997,7 @@ namespace Nox
         {
             const Timeline* timeline = GetTimeline();
             save->SetEnabled(m_Dirty);
-            save->StyleVariant = m_Dirty ? "primary" : "";
+            save->StyleVariant = m_Dirty ? "on" : "";
             undo->SetEnabled(!m_UndoStack.empty() || m_ChangePending);
             redo->SetEnabled(!m_RedoStack.empty() && !m_ChangePending);
             play->SetText(Playing ? "Pause" : "Play");

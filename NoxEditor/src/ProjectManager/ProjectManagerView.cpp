@@ -81,8 +81,8 @@ namespace Nox
         // The engine's mark: an "N" on an accent square.
         NoxUI::Ref<NoxUI::UIElement> LogoMark(float size)
         {
-            const NoxUI::UIColor white{ 1.0f, 1.0f, 1.0f, 1.0f };
-            auto letter = Text("N", size * 0.58f, &white);
+            auto letter = Text("N", size * 0.58f);
+            letter->InlineStyle.TextToken = "OnAccent"; // (read when drawn: dark on the white accent)
             letter->WidthMode = UISizeMode::Auto;
             letter->HAlign = UIAlignment::Center;
             auto mark = NoxUI::VStack(0.0f, { NoxUI::Spacer(), letter, NoxUI::Spacer() })
@@ -104,8 +104,8 @@ namespace Nox
                 return image;
             }
             const std::string initial(1, name.empty() ? '?' : static_cast<char>(std::toupper(static_cast<unsigned char>(name.front()))));
-            const NoxUI::UIColor initialColor = NoxUI::ThemeColor("ProjectInitial", { 0.62f, 0.72f, 0.90f, 1.0f });
-            auto letter = Text(initial, std::max(14.0f, height * 0.40f), &initialColor);
+            auto letter = Text(initial, std::max(14.0f, height * 0.40f));
+            letter->InlineStyle.TextToken = "ProjectInitial"; // (read when drawn; the text colour when the theme has no such token)
             letter->WidthMode = UISizeMode::Auto;
             letter->HAlign = UIAlignment::Center;
             // (spacers above and below: a stack puts its children from the top)

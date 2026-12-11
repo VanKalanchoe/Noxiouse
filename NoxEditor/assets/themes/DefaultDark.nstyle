@@ -1,17 +1,33 @@
 # Nox::UI Theme (.nstyle) - Live hot-reloaded by NOXWatcher
+# The editor's look (docs/Editor_UI_Overhaul_Plan_2026-12.md, "Flat + Soft", concept docs/ui-concepts/style-F.png): neutral greys,
+# no blue; white marks what is on or selected (Accent), with dark marks on it (OnAccent). Red (Danger) only on the confirm button
+# of an "Are you sure?" question.
 tokens:
-  Background: "#10131B"
-  Surface0: "#181C26FF"
-  Surface1: "#202533FF"
-  Surface2: "#2A3144FF"
-  Border: "#333C52FF"
-  Accent: "#4287F5"
-  AccentHover: "#5997F9"
+  Background: "#111318"
+  Surface0: "#14161C"
+  Surface1: "#1C1F27"
+  Surface2: "#242833"
+  Surface3: "#2C313D"
+  SurfaceOn: "#343945"
+  Field: "#15171D"
+  Border: "#22252E"
+  BorderHover: "#3A3F4B"
+  FocusEdge: "#8E94A3"
+  Accent: "#EDEEF2"
+  AccentHover: "#FFFFFF"
+  OnAccent: "#111318"
   Success: "#3CAD7B"
   Warning: "#D99D39"
-  Danger: "#D54F55"
-  Text: "#EAEDF3"
-  TextMuted: "#949DAF"
+  Danger: "#C9434C"
+  Text: "#EDEEF2"
+  TextMuted: "#9A9FAD"
+  TextFaint: "#6E7381"
+  ProjectInitial: "#9A9FAD"
+
+# Switches the editor reads (UITheme::GetSetting).
+settings:
+  # Settings sidebars' category icons: "mono" (one colour, the default) or "color" (each category its own colour) -- to try both.
+  category_icons: mono
 
 styles:
   Background:
@@ -67,7 +83,7 @@ styles:
 
   Button:
     fill: "$Surface1"
-    border_color: "$Border"
+    border_color: "$Surface1"
     border_thickness: 1.0
     corner_radius: 4
     padding: [10, 5]
@@ -77,37 +93,59 @@ styles:
 
   "Button:hover":
     fill: "$Surface2"
-    border_color: "$Accent"
-    text_color: "#FFFFFF"
+    border_color: "$Surface2"
+    text_color: "$Text"
 
   "Button:pressed":
-    fill: "#2A4E8C"
-    border_color: "$AccentHover"
+    fill: "$Surface3"
+    border_color: "$Surface3"
 
   "Button:disabled":
-    fill: "#161A24"
-    border_color: "#272D3D"
-    text_color: "$TextMuted"
+    fill: "$Field"
+    border_color: "$Field"
+    text_color: "$TextFaint"
 
+  # Every button looks the same (no coloured "primary" button).
   "Button.primary":
-    fill: "$Accent"
-    border_color: "$AccentHover"
-    text_color: "#FFFFFF"
+    fill: "$Surface1"
+    border_color: "$Surface1"
+    text_color: "$Text"
 
   "Button.primary:hover":
-    fill: "$AccentHover"
-    border_color: "#FFFFFF55"
+    fill: "$Surface2"
+    border_color: "$Surface2"
 
   "Button.primary:pressed":
-    fill: "#2F66BD"
+    fill: "$Surface3"
+    border_color: "$Surface3"
 
   "Button.primary:disabled":
-    fill: "#233554"
-    border_color: "#2F456E"
-    text_color: "#9AA8C2"
+    fill: "$Field"
+    border_color: "$Field"
+    text_color: "$TextFaint"
+
+  # A button that is on / selected (a mode that is picked, Mute while muting, Save while there is something to save).
+  "Button.on":
+    fill: "$SurfaceOn"
+    border_color: "$SurfaceOn"
+    text_color: "$Text"
+
+  "Button.on:hover":
+    fill: "#3B414E"
+    border_color: "#3B414E"
+
+  "Button.on:pressed":
+    fill: "#424857"
+    border_color: "#424857"
+
+  # The filled part of a progress bar (the scene loading banner).
+  ProgressFill:
+    fill: "$Accent"
+    border_thickness: 0
+    corner_radius: 3
 
   CheckBox:
-    fill: "#131620"
+    fill: "$Field"
     border_color: "$Border"
     border_thickness: 1.0
     corner_radius: 3
@@ -115,16 +153,16 @@ styles:
     font_size: 18
 
   "CheckBox:hover":
-    border_color: "$Accent"
+    border_color: "$FocusEdge"
 
   Slider:
-    fill: "#131620"
+    fill: "$Field"
     border_color: "$Border"
     text_color: "$TextMuted"
     font_size: 18
 
   DragScalar:
-    fill: "#131620"
+    fill: "$Field"
     border_color: "$Border"
     border_thickness: 1.0
     corner_radius: 3
@@ -133,14 +171,14 @@ styles:
     font_size: 18
 
   "DragScalar:hover":
-    border_color: "$Accent"
+    border_color: "$BorderHover"
 
   "DragScalar:focus":
-    border_color: "$AccentHover"
+    border_color: "$FocusEdge"
 
   TextInput:
-    fill: "#131620"
-    border_color: "$Border"
+    fill: "$Surface1"
+    border_color: "$Surface1"
     border_thickness: 1.0
     corner_radius: 3
     padding: [8, 5]
@@ -148,11 +186,12 @@ styles:
     font_size: 18
 
   "TextInput:hover":
-    border_color: "#4B5878"
+    border_color: "$BorderHover"
 
+  # The field being typed in: a light-grey edge.
   "TextInput:focus":
-    fill: "#151A28"
-    border_color: "$Accent"
+    fill: "$Field"
+    border_color: "$FocusEdge"
 
   TreeView:
     fill: "$Surface0"
@@ -173,7 +212,7 @@ styles:
 
   "SectionHeader:hover":
     fill: "$Surface2"
-    border_color: "$Accent"
+    border_color: "$Surface2"
 
   TabBar:
     fill: "$Surface0"
@@ -183,7 +222,7 @@ styles:
     padding: [6, 4, 6, 0]
 
   Tab:
-    fill: "#151923"
+    fill: "$Field"
     border_color: "#00000000"
     border_thickness: 1.0
     corner_radius: [3, 3, 0, 0]
@@ -196,9 +235,9 @@ styles:
     text_color: "$Text"
 
   "Tab.active":
-    fill: "#2A4975"
-    border_color: "$Accent"
-    text_color: "#FFFFFF"
+    fill: "$Surface2"
+    border_color: "$Surface2"
+    text_color: "$Text"
 
   MenuBar:
     fill: "$Surface0"
@@ -217,7 +256,7 @@ styles:
 
   "MenuTrigger:hover":
     fill: "$Surface2"
-    text_color: "#FFFFFF"
+    text_color: "$Text"
 
   MenuPopup:
     fill: "$Surface1"
@@ -238,11 +277,23 @@ styles:
     font_size: 16
 
   "MenuItem:hover":
-    fill: "$Accent"
-    text_color: "#FFFFFF"
+    fill: "$Surface2"
+    text_color: "$Text"
 
   "MenuItem:disabled":
     text_color: "$TextMuted"
+
+  # The current row of a list in a popup (a search picker's picked asset, the command palette's selection).
+  "MenuItem.primary":
+    fill: "$SurfaceOn"
+    text_color: "$Text"
+
+  TreeRow:
+    fill: "#00000000"
+    text_color: "$Text"
+
+  "TreeRow:hover":
+    fill: "$Surface2"
 
   Tooltip:
     fill: "$Surface1"
@@ -268,20 +319,20 @@ styles:
 
   "TemplateCard:hover":
     fill: "$Surface2"
-    border_color: "$Accent"
+    border_color: "$BorderHover"
 
   "TemplateCard.selected":
-    fill: "#1F2E47"
-    border_color: "$AccentHover"
+    fill: "$Surface2"
+    border_color: "$Accent"
     border_thickness: 2.0
 
   "TemplateCard.selected:hover":
-    fill: "#243654"
-    border_color: "$AccentHover"
+    fill: "$Surface3"
+    border_color: "$Accent"
 
   # Project Manager (NoxEditor/src/ProjectManager/ProjectManagerView.cpp)
   PMTopBar:
-    fill: "#141822"
+    fill: "$Surface0"
     border_color: "$Border"
     border_thickness: 1.0
     corner_radius: 0
@@ -305,7 +356,7 @@ styles:
 
   "ProjectCard:hover":
     fill: "$Surface1"
-    border_color: "$Accent"
+    border_color: "$BorderHover"
 
   ProjectThumb:
     fill: "$Surface2"
@@ -338,10 +389,11 @@ styles:
     font_size: 16
     transition_ms: 50
 
+  # Red only in "Are you sure?": the window's close button is neutral too.
   "TitleClose:hover":
-    fill: "$Danger"
-    text_color: "#FFFFFF"
+    fill: "$Surface2"
+    text_color: "$Text"
 
   "TitleClose:pressed":
-    fill: "#AE3840"
-    text_color: "#FFFFFF"
+    fill: "$Surface3"
+    text_color: "$Text"

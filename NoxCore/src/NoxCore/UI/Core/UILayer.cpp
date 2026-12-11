@@ -3,12 +3,12 @@
 #include <SDL3/SDL_keyboard.h>
 #include <NoxUI/Backends/noxui_impl_sdl3.h>
 #include <NoxUI/Core/UILog.h>
-#include <NoxUI/Rendering/UIFont.h>
 
 #include "NoxCore/Core/Log.h"
 #include "NoxCore/Core/Window.h"
 #include "NoxCore/Renderer/Font.h"
 #include "NoxCore/Renderer/Renderer.h"
+#include "NoxCore/UI/EngineUIAssets.h"
 #include <NoxUI/Core/UIElement.h>
 #include <NoxUI/Core/UIViewportManager.h>
 #include <NoxUI/Layout/UIDockSpace.h>
@@ -31,7 +31,7 @@ namespace Nox
             }
         });
 
-        NoxUI::UIFont::SetDefaultFontPath("assets/fonts/opensans/static/OpenSans-Regular.ttf");
+        RegisterEngineUIAssets(); // Inter + Lucide icons, the same in the editor and in games (EngineUIAssets.h)
 
         m_Theme = NoxUI::UITheme::CreateDefault();
         if (!m_ThemePath.empty())

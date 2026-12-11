@@ -38,7 +38,7 @@
 #include "NoxCore/Scene/Scene.h"
 #include "NoxCore/Scripting/ScriptEngine.h"
 #include "NoxCore/UI/GameUIManager.h"
-#include <NoxUI/Rendering/UIFont.h>
+#include "NoxCore/UI/EngineUIAssets.h"
 
 #if NOX_RUNTIME_MCP
 #include "McpRuntime.h"
@@ -116,7 +116,7 @@ namespace Nox
             // Its Material Shaders (Custom Lit): compiled from the project's files in a development run, the shipped ones in a package.
             m_Renderer->InitializeCustomLitShaders(true); // (built before the first frame: the game starts lit as it should be)
             // Initialize NoxUI runtime renderer & media backends (SVG/Lottie/FFmpeg) for in-game HUDs & World-Space 3D UI.
-            NoxUI::UIFont::SetDefaultFontPath("assets/fonts/opensans/static/OpenSans-Regular.ttf");
+            RegisterEngineUIAssets(); // Inter + Lucide icons, as in the editor (EngineUIAssets.h)
             m_Renderer->InitNoxUI(nullptr);
         }
         AudioMixer::LoadProjectMixer(false); // its buses, effects and snapshots

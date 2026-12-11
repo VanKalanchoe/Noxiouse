@@ -359,7 +359,7 @@ namespace Nox
                 }));
                 keyButton->WidthMode = NoxUI::UISizeMode::Fixed;
                 keyButton->FixedSize = { 150.0f, 24.0f };
-                keyButton->StyleVariant = capturing ? "primary" : "";
+                keyButton->StyleVariant = capturing ? "on" : "";
                 keyButton->Tooltip = primary ? "The key (click, then press the new one)" : "A second key (click, then press it)";
                 row->AddChild(keyButton);
             }
