@@ -365,23 +365,22 @@ namespace Nox
         ViewportOverlayToolbar m_ViewportToolbar;
         Entity m_HoveredEntity;
 
-        Ref<Texture2D> m_IconPlay;
-        Ref<Texture2D> m_IconStop;
-        Ref<Texture2D> m_IconPause;
-        Ref<Texture2D> m_IconSimulate;
-        Ref<Texture2D> m_IconStep;
-
-        Ref<NoxUI::UIStackBox> m_DocumentBar;
+        // The document tabs (the scene + open asset editors) sit in the viewports' top row while the scene is shown
+        // (m_ViewportTabsSlot) and in a row above the asset editor while one is shown (m_AssetTabRow); RefreshDocumentTabs moves
+        // the one strip between the two.
         Ref<NoxUI::UIStackBox> m_DocumentTabsBox;
+        Ref<NoxUI::UIStackBox> m_ViewportTopRow;
+        Ref<NoxUI::UIStackBox> m_ViewportTabsSlot;
+        Ref<NoxUI::UIStackBox> m_AssetTabRow;
         Ref<NoxUI::UIOverlayBox> m_WorkspaceHost;
         std::string m_LastSceneTabLabel;
 
-        Ref<NoxUI::UIStackBox> m_ToolBar;
-        Ref<NoxUI::UIIconButton> m_PlayBtnWrap;
-        Ref<NoxUI::UIIconButton> m_SimulateBtnWrap;
-        Ref<NoxUI::UIIconButton> m_PauseBtnWrap;
-        Ref<NoxUI::UIIconButton> m_StepBtnWrap;
-        Ref<UIVectorIconButton> m_PlaySettingsCogBtn;
+        Ref<NoxUI::UIStackBox> m_ToolBar;          // the play controls' pill, centred in the viewports' top row
+        Ref<NoxUI::UIButton> m_PlayBtnWrap;
+        Ref<NoxUI::UIButton> m_SimulateBtnWrap;
+        Ref<NoxUI::UIButton> m_PauseBtnWrap;
+        Ref<NoxUI::UIButton> m_StepBtnWrap;
+        Ref<NoxUI::UIButton> m_PlaySettingsCogBtn;
         Ref<NoxUI::UILabel> m_PlayNetStatusLabel;
         Ref<NoxUI::UIElement> m_PrefabBar;       // the toolbar in Prefab Mode: the prefab's name, Save, Save & Exit, Exit
         Ref<NoxUI::UILabel> m_PrefabBarLabel;

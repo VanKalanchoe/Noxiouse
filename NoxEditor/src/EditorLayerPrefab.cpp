@@ -63,24 +63,22 @@ namespace Nox
     {
         auto bar = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Horizontal, 6.0f);
         bar->VAlign = NoxUI::UIAlignment::Center;
-        Ref<NoxUI::UILabel> label(new NoxUI::UILabel("", 14.0f));
+        Ref<NoxUI::UILabel> label(new NoxUI::UILabel(""));
         label->VAlign = NoxUI::UIAlignment::Center;
-        label->UseColorOverride = true;
-        label->ColorOverride = NoxUI::ThemeColor("PrefabText", { 0.45f, 0.70f, 1.0f, 1.0f });
+        label->Margin = NoxUI::UIThickness::Symmetric(6.0f, 0.0f);
+        label->InlineStyle.TextToken = "TextMuted";
         label->Tooltip = "Prefab Mode: the prefab's entities on their own. The level comes back on Exit.";
         m_PrefabBarLabel = label;
         bar->AddChild(label);
-        const auto button = [&bar](const std::string& text, const std::string& tooltip, std::function<void()> onClick, bool primary = false)
+        const auto button = [&bar](const std::string& text, const std::string& tooltip, std::function<void()> onClick)
         {
             Ref<NoxUI::UIButton> made(new NoxUI::UIButton(text, std::move(onClick)));
             made->Tooltip = tooltip;
-            made->Padding = NoxUI::UIThickness::Symmetric(10.0f, 4.0f);
+            made->Padding = NoxUI::UIThickness::Symmetric(12.0f, 5.0f);
             made->VAlign = NoxUI::UIAlignment::Center;
-            if (primary)
-                made->StyleVariant = "primary";
             bar->AddChild(made);
         };
-        button("Save", "Write the prefab (Ctrl+S); the level's instances spawn again from it", [this]() { SavePrefabMode(); }, true);
+        button("Save", "Write the prefab (Ctrl+S); the level's instances spawn again from it", [this]() { SavePrefabMode(); });
         button("Save & Exit", "Save, then back to the level", [this]() { if (SavePrefabMode()) ExitPrefabMode(); });
         button("Exit", "Back to the level (asks first when there are unsaved changes)", [this]() { RequestExitPrefabMode(); });
         bar->Visible = false;

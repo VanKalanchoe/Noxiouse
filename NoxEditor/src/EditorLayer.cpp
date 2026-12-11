@@ -310,12 +310,6 @@ namespace Nox
         }
         m_Viewports[0].Open = true;
 
-        m_IconPlay = TextureImporter::LoadTexture2D("assets/Icons/PlayButton.ktx2", { .flip = true, .generateMips = false });
-        m_IconStop = TextureImporter::LoadTexture2D("assets/Icons/StopButton.ktx2", { .flip = true, .generateMips = false });
-        m_IconPause = TextureImporter::LoadTexture2D("assets/Icons/PauseButton.ktx2", { .flip = true, .generateMips = false });
-        m_IconSimulate = TextureImporter::LoadTexture2D("assets/Icons/SimulateButton.ktx2", { .flip = true, .generateMips = false });
-        m_IconStep = TextureImporter::LoadTexture2D("assets/Icons/StepButton.ktx2", { .flip = true, .generateMips = false });
-
         m_EditorScene = CreateRef<Scene>();
         m_ActiveScene = m_EditorScene;
         m_SceneHierarchyPanel.SetFocusEntityCallback([this](Entity entity) { FocusOnEntity(entity); });
@@ -3681,49 +3675,44 @@ namespace Nox
                                      + (m_SceneDirty ? " *" : "");
         m_LastSceneTabLabel = sceneLabel;
 
-        // 1. Rebuild sleek Unreal-style top-level Document Tabs
+        // 1. The tabs: flat, the shown one with the lighter "on" fill and white text, the others muted with no fill.
         m_DocumentTabsBox->ClearChildren();
 
-        auto makeTabChip = [&](const std::string& label, bool active, std::function<void()> onSelect, std::function<void()> onClose)
+        auto makeTabChip = [&](const std::string& label, const char* icon, bool active, std::function<void()> onSelect, std::function<void()> onClose)
         {
-            auto chip = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Horizontal, 4.0f);
+            auto chip = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Horizontal, 2.0f);
             chip->WidthMode = NoxUI::UISizeMode::Auto;
             chip->HeightMode = NoxUI::UISizeMode::Fixed;
-            chip->FixedSize = { 0.0f, 24.0f };
+            chip->FixedSize = { 0.0f, 34.0f };
             chip->VAlign = NoxUI::UIAlignment::Center;
-            chip->Padding = NoxUI::UIThickness::Symmetric(8.0f, 0.0f);
-            chip->DrawBackground = true;
-            chip->InlineStyle.CornerRadius = NoxUI::UICornerRadius::All(5.0f);
-            chip->InlineStyle.FillColor = active
-                ? NoxUI::UIColor{ 0.165f, 0.235f, 0.345f, 1.0f }
-                : NoxUI::UIColor{ 0.115f, 0.130f, 0.165f, 0.90f };
-            chip->InlineStyle.BorderThickness = 1.0f;
-            chip->InlineStyle.BorderColor = active
-                ? NoxUI::UIColor{ 0.255f, 0.560f, 0.960f, 0.95f }
-                : NoxUI::UIColor{ 0.220f, 0.250f, 0.310f, 0.55f };
+            chip->Padding = NoxUI::UIThickness::Symmetric(4.0f, 0.0f);
+            chip->DrawBackground = active;
+            chip->InlineStyle.CornerRadius = NoxUI::UICornerRadius::All(8.0f);
+            chip->InlineStyle.FillToken = "SurfaceOn";
+            chip->InlineStyle.BorderThickness = 0.0f;
 
-            auto selectBtn = NoxUI::MakeUI<NoxUI::UIButton>(label, std::move(onSelect));
+            Ref<NoxUI::UIButton> selectBtn(new NoxUI::UIButton(label, std::move(onSelect)));
+            selectBtn->AutoIcon = false;
+            selectBtn->Icon = icon;
             selectBtn->DrawBackground = false;
             selectBtn->HeightMode = NoxUI::UISizeMode::Fill;
-            selectBtn->Padding = NoxUI::UIThickness::Symmetric(2.0f, 0.0f);
+            selectBtn->Padding = NoxUI::UIThickness::Symmetric(8.0f, 0.0f);
             selectBtn->InlineStyle.BorderThickness = 0.0f;
-            selectBtn->InlineStyle.TextColor = active
-                ? NoxUI::UIColor{ 0.95f, 0.97f, 1.00f, 1.0f }
-                : NoxUI::UIColor{ 0.72f, 0.76f, 0.84f, 1.0f };
+            selectBtn->InlineStyle.TextToken = active ? "Text" : "TextMuted";
             selectBtn->VAlign = NoxUI::UIAlignment::Center;
             chip->AddChild(selectBtn);
 
             if (onClose)
             {
-                auto closeBtn = NoxUI::MakeUI<NoxUI::UIButton>("x", std::move(onClose));
+                Ref<NoxUI::UIButton> closeBtn(new NoxUI::UIButton("x", std::move(onClose)));
                 closeBtn->IconReplacesText = true;
-                closeBtn->DrawBackground = false;
+                closeBtn->IconSize = 14.0f;
                 closeBtn->WidthMode = NoxUI::UISizeMode::Fixed;
                 closeBtn->HeightMode = NoxUI::UISizeMode::Fixed;
-                closeBtn->FixedSize = { 16.0f, 16.0f };
+                closeBtn->FixedSize = { 24.0f, 24.0f };
                 closeBtn->Padding = NoxUI::UIThickness::All(0.0f);
-                closeBtn->InlineStyle.BorderThickness = 0.0f;
-                closeBtn->InlineStyle.TextColor = NoxUI::UIColor{ 0.65f, 0.70f, 0.78f, 0.95f };
+                closeBtn->DrawBackground = false;
+                closeBtn->InlineStyle.TextToken = "TextMuted";
                 closeBtn->Tooltip = "Close tab";
                 closeBtn->VAlign = NoxUI::UIAlignment::Center;
                 chip->AddChild(closeBtn);
@@ -3732,7 +3721,7 @@ namespace Nox
             m_DocumentTabsBox->AddChild(chip);
         };
 
-        makeTabChip("Scene: " + sceneLabel, activeTab == 0,
+        makeTabChip(sceneLabel, m_PrefabMode.Active ? "lucide:box" : "lucide:clapperboard", activeTab == 0,
             [this]() { m_AssetEditors.SetActiveWorkspaceTab(0); },
             nullptr);
 
@@ -3740,12 +3729,25 @@ namespace Nox
         {
             const AssetHandle h = tab.Handle;
             const std::string tabLabel = tab.Name + (tab.Dirty ? " *" : "");
-            makeTabChip(tabLabel, activeTab == h,
+            makeTabChip(tabLabel, "lucide:file", activeTab == h,
                 [this, h]() { m_AssetEditors.SetActiveWorkspaceTab(h); },
                 [this, h]() { m_AssetEditors.RequestCloseWorkspaceTab(h); });
         }
 
-        // 2. Sync full-workspace host: swap entire 3D Scene DockSpace vs active Document Tab root
+        // 2. The strip sits in the viewports' top row while the scene is shown, else in the row above the asset editor.
+        const Ref<NoxUI::UIStackBox>& tabsHome = (activeTab == 0) ? m_ViewportTabsSlot : m_AssetTabRow;
+        if (tabsHome && m_DocumentTabsBox->GetParent() != tabsHome.get())
+        {
+            if (m_ViewportTabsSlot)
+                m_ViewportTabsSlot->RemoveChild(m_DocumentTabsBox);
+            if (m_AssetTabRow)
+                m_AssetTabRow->RemoveChild(m_DocumentTabsBox);
+            tabsHome->AddChild(m_DocumentTabsBox);
+        }
+        if (m_AssetTabRow)
+            m_AssetTabRow->Visible = (activeTab != 0);
+
+        // 3. Sync full-workspace host: swap entire 3D Scene DockSpace vs active Document Tab root
         m_WorkspaceHost->ClearChildren();
         if (sceneDock)
         {
@@ -3780,16 +3782,21 @@ namespace Nox
         if (m_StepBtnWrap)
             m_StepBtnWrap->Visible = !isEdit && isPaused;
 
+        // Running: Play / Simulate turn into Stop (a square) with the "on" look; Pause shows "on" while paused.
         if (m_PlayBtnWrap)
         {
-            const Ref<Texture2D>& tex = isPlay ? m_IconStop : m_IconPlay;
-            m_PlayBtnWrap->Texture = tex ? tex->GetDescriptorIndexSlot() : ~0u;
+            m_PlayBtnWrap->Icon = isPlay ? "lucide:square" : "lucide:play";
+            m_PlayBtnWrap->SetText(isPlay ? "Stop" : "Play");
+            m_PlayBtnWrap->StyleVariant = isPlay ? "on" : "";
         }
         if (m_SimulateBtnWrap)
         {
-            const Ref<Texture2D>& tex = isSim ? m_IconStop : m_IconSimulate;
-            m_SimulateBtnWrap->Texture = tex ? tex->GetDescriptorIndexSlot() : ~0u;
+            m_SimulateBtnWrap->Icon = isSim ? "lucide:square" : "lucide:atom";
+            m_SimulateBtnWrap->SetText(isSim ? "Stop" : "Simulate");
+            m_SimulateBtnWrap->StyleVariant = isSim ? "on" : "";
         }
+        if (m_PauseBtnWrap)
+            m_PauseBtnWrap->StyleVariant = isPaused ? "on" : "";
         if (m_PlaySettingsCogBtn)
         {
             m_PlaySettingsCogBtn->SetEnabled(isEdit);
@@ -4629,19 +4636,25 @@ namespace Nox
             m_ViewportSlotRoots[index] = root;
         }
 
-        // Play / Simulate / Pause / Step: compact 24x24 icon buttons for the sleek 32px top document bar.
-        const auto makeToolbarIconBtn = [](const Ref<Texture2D>& icon, const std::string& tip, std::function<void()> onClick)
+        // Play / Simulate / Pause / Step / Play Settings: icon buttons (Lucide) in one pill, centred in the viewports' top row.
+        // The text is the tooltip's subject and what a program without the icon set shows.
+        const auto makePlayButton = [](const std::string& text, const char* icon, const std::string& tip, std::function<void()> onClick)
         {
-            auto btn = NoxUI::UIIconButton::FromTexture(icon ? icon->GetDescriptorIndexSlot() : ~0u, tip, std::move(onClick));
+            Ref<NoxUI::UIButton> btn(new NoxUI::UIButton(text, std::move(onClick)));
+            btn->Icon = icon;
+            btn->IconReplacesText = true;
+            btn->IconSize = 18.0f;
+            btn->Tooltip = tip;
             btn->WidthMode = NoxUI::UISizeMode::Fixed;
             btn->HeightMode = NoxUI::UISizeMode::Fixed;
-            btn->FixedSize = { 24.0f, 24.0f };
-            btn->Padding = NoxUI::UIThickness::All(3.0f);
+            btn->FixedSize = { 36.0f, 30.0f };
+            btn->Padding = NoxUI::UIThickness::All(0.0f);
             btn->VAlign = NoxUI::UIAlignment::Center;
+            btn->InlineStyle.CornerRadius = NoxUI::UICornerRadius::All(8.0f);
             return btn;
         };
 
-        m_PlayBtnWrap = makeToolbarIconBtn(m_IconPlay, "Play / Stop (Esc)", [this]()
+        m_PlayBtnWrap = makePlayButton("Play", "lucide:play", "Play / Stop (Esc)", [this]()
         {
             if (m_SceneState == SceneState::Play)
                 OnSceneStop();
@@ -4649,7 +4662,7 @@ namespace Nox
                 OnScenePlay();
         });
 
-        m_SimulateBtnWrap = makeToolbarIconBtn(m_IconSimulate, "Simulate / Stop", [this]()
+        m_SimulateBtnWrap = makePlayButton("Simulate", "lucide:atom", "Simulate / Stop: physics and scripts run, you keep the editor camera", [this]()
         {
             if (m_SceneState == SceneState::Simulate)
                 OnSceneStop();
@@ -4657,67 +4670,71 @@ namespace Nox
                 OnSceneSimulate();
         });
 
-        m_PauseBtnWrap = makeToolbarIconBtn(m_IconPause, "Pause / Resume", [this]()
+        m_PauseBtnWrap = makePlayButton("Pause", "lucide:pause", "Pause / Resume", [this]()
         {
             if (m_SceneState != SceneState::Edit && m_ActiveScene)
                 m_ActiveScene->SetPaused(!m_ActiveScene->IsPaused());
             RefreshToolBar();
         });
 
-        m_StepBtnWrap = makeToolbarIconBtn(m_IconStep, "Step one frame", [this]()
+        m_StepBtnWrap = makePlayButton("Step", "lucide:step-forward", "Step one frame", [this]()
         {
             if (m_SceneState != SceneState::Edit && m_ActiveScene)
                 m_ActiveScene->Step();
         });
 
-        m_PlaySettingsCogBtn = NoxUI::MakeUI<UIVectorIconButton>(
-            EditorIconKind::Cogwheel,
+        m_PlaySettingsCogBtn = makePlayButton("Play Settings", "lucide:settings",
             "Play Settings (Multiplayer: Net Mode, Players, Emulation)",
             [this]() { ShowPlaySettingsOverlay(m_PlaySettingsCogBtn.get()); });
-        m_PlaySettingsCogBtn->FixedSize = { 24.0f, 24.0f };
-        m_PlaySettingsCogBtn->IconScale = 1.15f;
-        m_PlaySettingsCogBtn->VAlign = NoxUI::UIAlignment::Center;
 
-        m_PlayNetStatusLabel = NoxUI::Label("").VAlign(NoxUI::UIAlignment::Center).Margin(4.0f, 0.0f);
-        m_PlayNetStatusLabel->UseColorOverride = true;
-        m_PlayNetStatusLabel->ColorOverride = NoxUI::ThemeColor("PlayNetStatus", { 0.72f, 0.78f, 0.86f, 1.0f });
+        m_PlayNetStatusLabel = NoxUI::Label("").VAlign(NoxUI::UIAlignment::Center).Margin(8.0f, 0.0f).TextColor("TextMuted");
         m_PlayNetStatusLabel->Visible = false;
 
-        m_ToolBar = NoxUI::HStack(3.0f, {
+        m_ToolBar = NoxUI::HStack(2.0f, {
             BuildPrefabBar(),
             m_PlayBtnWrap,
             m_SimulateBtnWrap,
             m_PauseBtnWrap,
             m_StepBtnWrap,
-            m_PlaySettingsCogBtn,
-            m_PlayNetStatusLabel
-        }).Padding(4.0f, 0.0f).Get();
+            m_PlaySettingsCogBtn
+        }).Padding(3.0f, 3.0f).Bg("Surface1").Radius(10.0f).Get();
         m_ToolBar->WidthMode = NoxUI::UISizeMode::Auto;
-        m_ToolBar->HeightMode = NoxUI::UISizeMode::Fill;
+        m_ToolBar->HeightMode = NoxUI::UISizeMode::Auto;
         m_ToolBar->VAlign = NoxUI::UIAlignment::Center;
         m_ToolBar->Visible = m_ShowToolBar;
         RefreshToolBar();
 
-        // Unreal-style top-level Document Tab strip + compact 32px integrated Play/Pause bar.
-        m_DocumentTabsBox = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Horizontal, 3.0f);
+        // The document tabs: the scene first, then each open asset editor (RefreshDocumentTabs fills it and moves it between the
+        // viewports' top row and the asset editors' tab row).
+        m_DocumentTabsBox = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Horizontal, 2.0f);
         m_DocumentTabsBox->WidthMode = NoxUI::UISizeMode::Auto;
-        m_DocumentTabsBox->HeightMode = NoxUI::UISizeMode::Fill;
+        m_DocumentTabsBox->HeightMode = NoxUI::UISizeMode::Auto;
         m_DocumentTabsBox->VAlign = NoxUI::UIAlignment::Center;
 
-        auto docSpacer = NoxUI::MakeUI<NoxUI::UIElement>();
-        docSpacer->WidthMode = NoxUI::UISizeMode::Fill;
-        docSpacer->HeightMode = NoxUI::UISizeMode::Fill;
+        // The viewports' top row (only as wide as the viewports): tabs at the left, the play pill in the middle, the multiplayer
+        // status at the right. The two sides share the width equally, so the pill stays centred; long tab lists are clipped.
+        m_ViewportTabsSlot = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Horizontal, 0.0f);
+        m_ViewportTabsSlot->WidthMode = NoxUI::UISizeMode::Fill;
+        m_ViewportTabsSlot->HeightMode = NoxUI::UISizeMode::Fill;
+        m_ViewportTabsSlot->ClipChildren = true;
+        auto rightSpacer = NoxUI::MakeUI<NoxUI::UIElement>();
+        rightSpacer->WidthMode = NoxUI::UISizeMode::Fill;
+        auto rightSlot = NoxUI::HStack(0.0f, { rightSpacer, m_PlayNetStatusLabel }).Get();
+        rightSlot->WidthMode = NoxUI::UISizeMode::Fill;
+        rightSlot->HeightMode = NoxUI::UISizeMode::Fill;
+        rightSlot->ClipChildren = true;
+        m_ViewportTopRow = NoxUI::HStack(8.0f, { m_ViewportTabsSlot, m_ToolBar, rightSlot }).Padding(6.0f, 4.0f).Get();
+        m_ViewportTopRow->WidthMode = NoxUI::UISizeMode::Fill;
+        m_ViewportTopRow->HeightMode = NoxUI::UISizeMode::Fixed;
+        m_ViewportTopRow->FixedSize = { 0.0f, 44.0f };
 
-        m_DocumentBar = NoxUI::HStack(6.0f, {
-            m_DocumentTabsBox,
-            docSpacer,
-            m_ToolBar
-        }).Padding(6.0f, 3.0f).Style("TopBar").Background(true).Get();
-        m_DocumentBar->WidthMode = NoxUI::UISizeMode::Fill;
-        m_DocumentBar->HeightMode = NoxUI::UISizeMode::Fixed;
-        m_DocumentBar->FixedSize = { 0.0f, 32.0f };
-        m_DocumentBar->InlineStyle.BorderThickness = 1.0f;
-        m_DocumentBar->InlineStyle.BorderToken = "$Border";
+        // The tab row above an asset editor (shown only while one is shown: the scene's tabs are in the viewports' row).
+        m_AssetTabRow = NoxUI::HStack(0.0f, {}).Padding(6.0f, 4.0f).Style("Surface").Background(true).Get();
+        m_AssetTabRow->WidthMode = NoxUI::UISizeMode::Fill;
+        m_AssetTabRow->HeightMode = NoxUI::UISizeMode::Fixed;
+        m_AssetTabRow->FixedSize = { 0.0f, 44.0f };
+        m_AssetTabRow->ClipChildren = true;
+        m_AssetTabRow->Visible = false;
 
         // Inner dock space inside "Viewports" holds Viewport 1..4 (matching ImGui NoxViewportDockSpace),
         // so Toolbar / Scene Hierarchy can dock across the full width/height of all 4 viewports cleanly.
@@ -4748,9 +4765,12 @@ namespace Nox
         }
 
         // Dock outer panels: Viewports Center -> Scene Hierarchy Left -> Toolbar Top of Viewports (no tab strip)
+        auto viewportsRoot = NoxUI::VStack(0.0f, { m_ViewportTopRow, m_ViewportDockSpace }).Get();
+        viewportsRoot->WidthMode = NoxUI::UISizeMode::Fill;
+        viewportsRoot->HeightMode = NoxUI::UISizeMode::Fill;
         uiLayer->AddPanel(
             "Viewports",
-            m_ViewportDockSpace,
+            viewportsRoot,
             NoxUI::UIDockDropZone::Center,
             {},
             0.5f,
@@ -5049,7 +5069,7 @@ namespace Nox
                         }
                     }
                 }, false, true, m_ShowInspector},
-                {"Toolbar", "", [this]()
+                {"Play Controls", "", [this]()
                 {
                     m_ShowToolBar = !m_ShowToolBar;
                     if (m_ToolBar)
@@ -5156,7 +5176,7 @@ namespace Nox
         uiLayer->SetRoot(
             NoxUI::VStack(0.0f, {
                            menuBar,
-                           m_DocumentBar,
+                           m_AssetTabRow,
                            m_CenterArea,
                            m_StatusBar
                        })
