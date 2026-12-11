@@ -215,7 +215,7 @@ namespace Nox
                 Timeline* timeline = m_Editor->GetTimeline();
                 if (!timeline)
                 {
-                    d.AddText("Loading...", nullptr, { b.Min.x + 8.0f, b.Min.y + 8.0f }, 13.0f, NoxUI::ThemeColor("TextMuted", { 0.6f, 0.6f, 0.65f, 1.0f }));
+                    d.AddText("Loading", nullptr, { b.Min.x + 8.0f, b.Min.y + 8.0f }, 13.0f, NoxUI::ThemeColor("TextMuted", { 0.6f, 0.6f, 0.65f, 1.0f }));
                     return;
                 }
                 const float duration = std::max(timeline->Duration, 0.01f);
@@ -981,7 +981,7 @@ namespace Nox
         zoom->Format = "Zoom {:.0f} px/s";
         zoom->WidthMode = NoxUI::UISizeMode::Fixed;
         zoom->FixedSize = { 150.0f, 24.0f };
-        Ref<NoxUI::UIButton> addTrack(new NoxUI::UIButton("+ Track"));
+        Ref<NoxUI::UIButton> addTrack(new NoxUI::UIButton("Add Track"));
         NoxUI::UIButton* addRaw = addTrack.get();
         addTrack->OnClick = [this, addRaw]() { ShowAddTrackMenu(addRaw->GetBounds()); };
         addTrack->Tooltip = "A property of the player or an entity under it";
@@ -1013,7 +1013,7 @@ namespace Nox
                 zoom->Value = PixelsPerSecond;
             addTrack->SetEnabled(m_PlayerEntity);
             const bool editing = m_Hooks.Editing && m_Hooks.Editing();
-            statusRef->Text = !timeline ? std::string("Loading...")
+            statusRef->Text = !timeline ? std::string("Loading")
                             : !editing ? std::string("Previews while editing (Play and Simulate play it on its Timeline Players).")
                             : !m_PlayerEntity ? std::string("No entity plays this timeline: add a Timeline Player to one and pick it.")
                                               : "Playing on: " + m_PlayerEntity.GetName() + (m_Dirty ? "   |   unsaved" : "");

@@ -642,7 +642,7 @@ namespace Nox
             NotifyMutated(false);
         };
 
-        auto addCompBtn = NoxUI::Button("+ Add").Tooltip("Add a component to this entity");
+        auto addCompBtn = NoxUI::Button("Add").Tooltip("Add a component to this entity");
         addCompBtn->StyleVariant = "primary";
         addCompBtn->Padding = NoxUI::UIThickness::Symmetric(10.0f, 5.0f);
         addCompBtn->WidthMode = NoxUI::UISizeMode::Auto;
@@ -669,7 +669,7 @@ namespace Nox
         m_SelectionBadge->ColorOverride = NoxUI::ThemeColor("InspectorSelectionBadge", { 0.45f, 0.72f, 0.98f, 1.0f });
         m_SelectionBadge->Visible = false;
 
-        m_FilterBar = NoxUI::MakeUI<NoxUI::UISearchBar>("Filter components & properties...");
+        m_FilterBar = NoxUI::MakeUI<NoxUI::UISearchBar>("Filter components & properties");
         m_FilterBar->WidthMode = NoxUI::UISizeMode::Fill;
         m_FilterBar->OnSearchChanged = [this](const std::string& q)
         {
@@ -1291,7 +1291,7 @@ namespace Nox
                      {
                          auto& comp = entity.GetComponent<ModelInstanceComponent>();
                          c.AddReadonly("Model", AssetDisplayName(comp.Model));
-                         c.AddReadonly("Status", comp.Spawned ? "Spawned" : "Loading...");
+                         c.AddReadonly("Status", comp.Spawned ? "Spawned" : "Loading");
                          if (!comp.RemovedNodes.empty())
                          {
                              auto restoreBtn = NoxUI::Button("Restore Removed Nodes (" + std::to_string(comp.RemovedNodes.size()) + ")",
@@ -1534,6 +1534,7 @@ namespace Nox
                              auto pickBtn = NoxUI::Button(matLabel).Tooltip(overridden
                                  ? "Material overridden on this entity. Click to change."
                                  : "Click to assign or override material asset.");
+                             pickBtn->AutoIcon = false; // shows the asset, not an action
                              pickBtn->WidthMode = NoxUI::UISizeMode::Fill;
                              pickBtn->FlexWeight = 1.0f;
                              pickBtn->Padding = NoxUI::UIThickness::Symmetric(8.0f, 4.0f);
@@ -1672,6 +1673,7 @@ namespace Nox
                                  entity.PatchComponent<MaterialComponent>();
                                  NotifyMutated(true);
                              });
+                             rmBtn->IconReplacesText = true;
                              rmBtn->WidthMode = NoxUI::UISizeMode::Fixed;
                              rmBtn->HeightMode = NoxUI::UISizeMode::Fixed;
                              rmBtn->FixedSize = { 24.0f, 24.0f };
@@ -1709,7 +1711,7 @@ namespace Nox
                              c.AddRow("", rmBtn);
                          }
 
-                         auto addParamBtn = NoxUI::Button("+ Add Parameter");
+                         auto addParamBtn = NoxUI::Button("Add Parameter");
                          addParamBtn->Padding = NoxUI::UIThickness::Symmetric(8.0f, 4.0f);
                          NoxUI::UIButton* addParamPtr = addParamBtn.Get().get();
                          addParamBtn->OnClick = [this, addParamPtr, entity]() mutable
@@ -1871,6 +1873,7 @@ namespace Nox
                                  }
                                  NotifyMutated(true);
                              }).Tooltip("Remove script class");
+                             removeBtn->IconReplacesText = true;
                              removeBtn->WidthMode = NoxUI::UISizeMode::Fixed;
                              removeBtn->HeightMode = NoxUI::UISizeMode::Fixed;
                              removeBtn->FixedSize = { 24.0f, 24.0f };
@@ -2187,7 +2190,7 @@ namespace Nox
                                  for (const ScriptEventInfo& ev : ScriptEngine::GetExposedEvents(className))
                                  {
                                      auto& bindings = comp.EventBindings[className][ev.Name];
-                                     auto addBindBtn = NoxUI::Button("+ Bind", [this, &bindings]()
+                                     auto addBindBtn = NoxUI::Button("Add Binding", [this, &bindings]()
                                      {
                                          bindings.emplace_back();
                                          NotifyMutated(true);
@@ -2272,7 +2275,7 @@ namespace Nox
                              }
                          }
 
-                         auto addScriptBtn = NoxUI::Button("+ Add Script Class", [this, &comp]()
+                         auto addScriptBtn = NoxUI::Button("Add Script Class", [this, &comp]()
                          {
                              comp.ClassNames.emplace_back();
                              NotifyMutated(true);
@@ -2419,6 +2422,7 @@ namespace Nox
                          auto clipRow = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Horizontal, 4.0f);
                          clipRow->WidthMode = NoxUI::UISizeMode::Fill;
                          auto clipBtn = NoxUI::Button(clipLabel);
+                         clipBtn->AutoIcon = false; // shows the asset, not an action
                          clipBtn->WidthMode = NoxUI::UISizeMode::Fill;
                          clipBtn->FlexWeight = 1.0f;
                          clipBtn->Padding = NoxUI::UIThickness::Symmetric(8.0f, 4.0f);
@@ -2483,6 +2487,7 @@ namespace Nox
                                  ac.Animator.PlayAnimation(nullptr);
                                  NotifyMutated(true);
                              });
+                             clrClip->IconReplacesText = true;
                              clrClip->WidthMode = NoxUI::UISizeMode::Fixed;
                              clrClip->HeightMode = NoxUI::UISizeMode::Fixed;
                              clrClip->FixedSize = { 24.0f, 24.0f };
@@ -2507,6 +2512,7 @@ namespace Nox
                          auto graphRow = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Horizontal, 4.0f);
                          graphRow->WidthMode = NoxUI::UISizeMode::Fill;
                          auto graphBtn = NoxUI::Button(AssetDisplayName(comp.Graph));
+                         graphBtn->AutoIcon = false; // shows the asset, not an action
                          graphBtn->WidthMode = NoxUI::UISizeMode::Fill;
                          graphBtn->FlexWeight = 1.0f;
                          graphBtn->Padding = NoxUI::UIThickness::Symmetric(8.0f, 4.0f);
@@ -2539,6 +2545,7 @@ namespace Nox
                                  entity.GetComponent<AnimatorComponent>().Graph = 0;
                                  NotifyMutated(true);
                              });
+                             clrGr->IconReplacesText = true;
                              clrGr->WidthMode = NoxUI::UISizeMode::Fixed;
                              clrGr->HeightMode = NoxUI::UISizeMode::Fixed;
                              clrGr->FixedSize = { 24.0f, 24.0f };
@@ -2962,6 +2969,7 @@ namespace Nox
                                      comp.Runtime.NeedsRestart = true;
                                      NotifyMutated(true);
                                  });
+                                 btn->AutoIcon = false; // a preset name, not an action
                                  btn->Padding = NoxUI::UIThickness::Symmetric(6.0f, 3.0f);
                                  presetRow->AddChild(btn);
                              }
@@ -2979,7 +2987,7 @@ namespace Nox
                              addLayerRow2->WidthMode = NoxUI::UISizeMode::Fill;
                              for (int lt = 0; lt < 8; ++lt)
                              {
-                                 auto addBtn = NoxUI::Button(std::string("+") + layerTypeNames[lt], [this, asset, &comp, lt]()
+                                 auto addBtn = NoxUI::Button(std::string(layerTypeNames[lt]), [this, asset, &comp, lt]()
                                  {
                                      VfxLayer nl{};
                                      nl.Name = std::string(layerTypeNames[lt]) + " " + std::to_string(asset->Layers.size() + 1);
@@ -2989,6 +2997,7 @@ namespace Nox
                                      comp.Runtime.NeedsRestart = true;
                                      NotifyMutated(true);
                                  });
+                                 addBtn->Icon = "lucide:plus";
                                  addBtn->Padding = NoxUI::UIThickness::Symmetric(4.0f, 2.0f);
                                  (lt < 4 ? addLayerRow1 : addLayerRow2)->AddChild(addBtn);
                              }
@@ -3018,6 +3027,7 @@ namespace Nox
                                      comp.Runtime.NeedsRestart = true;
                                      NotifyMutated(true);
                                  });
+                                 delBtn->IconReplacesText = true;
                                  delBtn->WidthMode = NoxUI::UISizeMode::Fixed;
                                  delBtn->HeightMode = NoxUI::UISizeMode::Fixed;
                                  delBtn->FixedSize = { 22.0f, 22.0f };
@@ -3100,6 +3110,7 @@ namespace Nox
                                      comp.Values.erase(comp.Values.begin() + static_cast<ptrdiff_t>(i));
                                  NotifyMutated(true);
                              });
+                             delBtn->IconReplacesText = true;
                              delBtn->WidthMode = NoxUI::UISizeMode::Fixed;
                              delBtn->HeightMode = NoxUI::UISizeMode::Fixed;
                              delBtn->FixedSize = { 24.0f, 24.0f };
@@ -3109,7 +3120,7 @@ namespace Nox
                              kvRow->AddChild(delBtn);
                              c.Body->AddChild(kvRow);
                          }
-                         auto addBtn = NoxUI::Button("+ Add Key/Value", [this, &comp]()
+                         auto addBtn = NoxUI::Button("Add Key/Value", [this, &comp]()
                          {
                              comp.Values.emplace_back("Key", "Value");
                              NotifyMutated(true);

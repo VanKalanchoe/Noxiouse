@@ -12,6 +12,7 @@ extern "C" {
 }
 #endif
 
+#include "EditorButtonIcons.h"
 #include "EditorLayer.h"
 #include "ProjectManager/ProjectLibrary.h"
 #include "ProjectManager/ProjectManagerLayer.h"
@@ -27,6 +28,7 @@ namespace Nox
         spec.CommandLineArgs = args;
         spec.isEditor = true;
 
+        RegisterEditorButtonIcons(); // every editor button gets an icon chosen from its text (EditorButtonIcons.h)
         auto* application = new Application(spec);
         std::filesystem::path project;
         if (args.ProjectFile())

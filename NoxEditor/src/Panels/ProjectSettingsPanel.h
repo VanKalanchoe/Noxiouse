@@ -35,7 +35,7 @@ namespace Nox
             std::function<void(int quality)> ApplyQuality;
             // A physical surface was renamed: what uses the old name in the open scene follows (materials are done here).
             std::function<void(const std::string& from, const std::string& to)> SurfaceRenamed;
-            // Opens an asset's editor (Input > Edit Keys...: the mapping context's window, where its keys are bound).
+            // Opens an asset's editor (Input > Edit Keys: the mapping context's window, where its keys are bound).
             std::function<void(uint64_t handle)> OpenAsset;
         };
 

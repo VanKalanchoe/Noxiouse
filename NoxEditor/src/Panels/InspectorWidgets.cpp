@@ -157,7 +157,7 @@ namespace Nox
         for (AssetPickerOption& option : options)
             rows.push_back({ std::move(option.Label), std::move(option.Detail), static_cast<uint64_t>(option.Handle) });
         NoxUI::UISearchPickerSettings settings;
-        settings.Placeholder = "Filter assets...";
+        settings.Placeholder = "Filter assets";
         settings.NoneLabel = emptyLabel;
         settings.NoMatches = "No matching assets";
         settings.AlignRight = alignRight;
@@ -552,6 +552,7 @@ namespace Nox
         slotRow->VAlign = NoxUI::UIAlignment::Center;
 
         auto pickBtn = NoxUI::Button(AssetDisplayName(current, emptyText));
+        pickBtn->AutoIcon = false; // shows the asset, not an action
         pickBtn->WidthMode = NoxUI::UISizeMode::Fill;
         pickBtn->FlexWeight = 1.0f;
         pickBtn->Padding = NoxUI::UIThickness::Symmetric(8.0f, 4.0f);
@@ -585,6 +586,7 @@ namespace Nox
                 if (onAssign) onAssign(AssetHandle(0));
                 if (mutate) mutate(true);
             }).Tooltip("Clear asset");
+            clearBtn->IconReplacesText = true;
             clearBtn->WidthMode = NoxUI::UISizeMode::Fixed;
             clearBtn->HeightMode = NoxUI::UISizeMode::Fixed;
             clearBtn->FixedSize = { 24.0f, 24.0f };
@@ -709,6 +711,7 @@ namespace Nox
                 : AssetHandle(0);
 
             auto pickBtn = NoxUI::Button(TexturePathDisplayName(texturePath));
+            pickBtn->AutoIcon = false; // shows the file, not an action
             pickBtn->WidthMode = NoxUI::UISizeMode::Fill;
             pickBtn->FlexWeight = 1.0f;
             pickBtn->Padding = NoxUI::UIThickness::Symmetric(8.0f, 4.0f);
@@ -751,6 +754,7 @@ namespace Nox
                     texturePath.clear();
                     notifySavedRebuild();
                 }).Tooltip("Clear texture");
+                clearBtn->IconReplacesText = true;
                 clearBtn->WidthMode = NoxUI::UISizeMode::Fixed;
                 clearBtn->HeightMode = NoxUI::UISizeMode::Fixed;
                 clearBtn->FixedSize = { 24.0f, 24.0f };
@@ -897,6 +901,7 @@ namespace Nox
             auto shRow = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Horizontal, 4.0f);
             shRow->WidthMode = NoxUI::UISizeMode::Fill;
             auto pickBtn = NoxUI::Button(TexturePathDisplayName(data.CustomShader));
+            pickBtn->AutoIcon = false; // shows the file, not an action
             pickBtn->WidthMode = NoxUI::UISizeMode::Fill;
             pickBtn->FlexWeight = 1.0f;
             pickBtn->Padding = NoxUI::UIThickness::Symmetric(8.0f, 4.0f);
@@ -954,6 +959,7 @@ namespace Nox
             auto grRow = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Horizontal, 4.0f);
             grRow->WidthMode = NoxUI::UISizeMode::Fill;
             auto pickBtn = NoxUI::Button(TexturePathDisplayName(data.SurfaceGraph));
+            pickBtn->AutoIcon = false; // shows the file, not an action
             pickBtn->WidthMode = NoxUI::UISizeMode::Fill;
             pickBtn->FlexWeight = 1.0f;
             pickBtn->Padding = NoxUI::UIThickness::Symmetric(8.0f, 4.0f);
@@ -1000,6 +1006,7 @@ namespace Nox
                     data.SurfaceGraph.clear();
                     notifySavedRebuild();
                 }).Tooltip("Clear surface graph / shader");
+                clrBtn->IconReplacesText = true;
                 clrBtn->WidthMode = NoxUI::UISizeMode::Fixed;
                 clrBtn->HeightMode = NoxUI::UISizeMode::Fixed;
                 clrBtn->FixedSize = { 24.0f, 24.0f };
@@ -1066,6 +1073,7 @@ namespace Nox
                             {
                                 const AssetHandle texHandle = assets ? assets->FindHandleByPath(it->Texture, AssetType::Texture2D) : AssetHandle(0);
                                 auto texBtn = NoxUI::Button(TexturePathDisplayName(it->Texture));
+                                texBtn->AutoIcon = false; // shows the file, not an action
                                 texBtn->WidthMode = NoxUI::UISizeMode::Fill;
                                 texBtn->FlexWeight = 1.0f;
                                 texBtn->Padding = NoxUI::UIThickness::Symmetric(8.0f, 4.0f);

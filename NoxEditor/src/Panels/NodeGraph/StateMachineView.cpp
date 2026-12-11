@@ -523,8 +523,8 @@ namespace Nox
             if (m_View.Zoom >= 0.5f)
             {
                 const std::string count = transition.AtStateEnd && transition.Rules.empty() ? std::string("E") : std::to_string(transition.Rules.size());
-                const UIVec2 extent = NoxUI::UILabel::MeasureText(count, nullptr, 10.0f * z);
-                d.AddText(count, nullptr, middle - extent * 0.5f, 10.0f * z, color);
+                const UIVec2 extent = NoxUI::UILabel::MeasureText(count, nullptr, 13.0f * z);
+                d.AddText(count, nullptr, middle - extent * 0.5f, 13.0f * z, color);
             }
         }
 
@@ -564,7 +564,7 @@ namespace Nox
                 const UIVec2 extent = NoxUI::UILabel::MeasureText(name, nullptr, size);
                 d.AddText(name, nullptr, { min.x + 10.0f * m_View.Zoom, min.y + (kHeader * m_View.Zoom - extent.y) * 0.5f }, size, NoxUI::ThemeColor("NodeTitle", { 1.0f, 1.0f, 1.0f, 0.96f }));
                 const std::string info = std::to_string(state.Graph.Nodes.size()) + (state.Graph.Nodes.size() == 1 ? " node" : " nodes") + (isEntry ? "   entry" : "");
-                d.AddText(info, nullptr, { min.x + 10.0f * m_View.Zoom, min.y + (kHeader + 5.0f) * m_View.Zoom }, 11.5f * m_View.Zoom, muted);
+                d.AddText(info, nullptr, { min.x + 10.0f * m_View.Zoom, min.y + (kHeader + 5.0f) * m_View.Zoom }, 13.0f * m_View.Zoom, muted);
             }
             // The handle transitions are dragged out of.
             const UIVec2 handle = GraphToScreen({ box.Max.x, (box.Min.y + kHeader + box.Max.y) * 0.5f });

@@ -183,7 +183,7 @@ namespace Nox
             if (!current)
                 return std::string();
             const PackageProgress progress = current->GetProgress();
-            std::string text = current->IsCancelling() ? "Cancelling..." : progress.Step;
+            std::string text = current->IsCancelling() ? "Cancelling" : progress.Step;
             if (progress.Step == "Copying files")
                 text += std::format(": {} of {} files, {} of {}", FormatCount(progress.FilesDone), FormatCount(progress.FilesTotal),
                                     FormatBytes(progress.BytesDone), FormatBytes(progress.BytesTotal));
@@ -248,7 +248,7 @@ namespace Nox
         rows.ShowWhen(warnings, finished([](const PackageReport& report) { return !report.Warnings.empty(); }));
 
         NoxUI::UIModal::ShowCustom(*context, server ? "Package Server" : "Package Game", content,
-                                   { { "Project Settings...", [this, uiLayer]()
+                                   { { "Project Settings", [this, uiLayer]()
                                        {
                                            if (!m_ProjectSettings.GetRoot())
                                                m_ProjectSettings.BuildUI(&uiLayer->GetContext());
@@ -301,7 +301,7 @@ namespace Nox
                 Notify(NoxUI::UINotificationSeverity::Error, "Save Project as Template failed", error);
                 return;
             }
-            resultRef->Text = "Saved to " + folder.generic_string() + ". File > Project Manager... > New Project lists it.";
+            resultRef->Text = "Saved to " + folder.generic_string() + ". File > Project Manager > New Project lists it.";
             Notify(NoxUI::UINotificationSeverity::Success, "Template saved", folder.generic_string());
         }));
         save->StyleVariant = "primary";

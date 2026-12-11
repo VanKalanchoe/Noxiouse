@@ -96,7 +96,7 @@ namespace Nox
         void AddPreset(bool look, AssetHandle action);
 
         InputMappingContextData m_Data;
-        // "Press a Key...": the mapping waiting for a key (-1 none), and the frame it started (that frame's presses do not count).
+        // "Press a Key": the mapping waiting for a key (-1 none), and the frame it started (that frame's presses do not count).
         int m_Listening = -1;
         uint64_t m_ListenFrame = 0;
         uint64_t m_Frame = 0;

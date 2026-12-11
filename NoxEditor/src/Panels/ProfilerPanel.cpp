@@ -38,7 +38,7 @@ namespace Nox
         constexpr int64_t kGpuSpillNs = 200'000'000; // a frame's GPU work is looked for this far past its end
         constexpr float kLaneLabelWidth = 130.0f;
         constexpr float kRow = 18.0f;
-        constexpr float kText = 12.0f;
+        constexpr float kText = 13.0f;
 
         glm::vec4 Token(const NoxUI::UITheme& theme, const char* name, const NoxUI::UIColor& fallback)
         {
@@ -380,7 +380,7 @@ namespace Nox
             if (frameCount == 0 || selected < 0 || s.ViewDurationNs <= 0.0)
             {
                 d.AddText(s.Capture ? "The capture has no frames here." : s.Source == ProfilerPanel::FrameSource::Spikes ? "No frame above the spike threshold yet."
-                          : s.Paused ? "Paused with no frame kept." : "Waiting for frames...", nullptr, { b.Min.x + 8.0f, b.Min.y + 8.0f }, 13.0f, dim);
+                          : s.Paused ? "Paused with no frame kept." : "Waiting for frames", nullptr, { b.Min.x + 8.0f, b.Min.y + 8.0f }, 13.0f, dim);
                 return;
             }
             const TimelineFrame& selectedFrame = s.Frame(static_cast<uint32_t>(selected));

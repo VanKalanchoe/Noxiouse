@@ -139,8 +139,8 @@ namespace Nox
         Ref<Material> material = AssetManager::GetAsset<Material>(m_Handle);
         if (!material)
         {
-            // (Still loading: built again next frame -- it said "Loading material..." for good before.)
-            auto loading = NoxUI::Label("Loading material...");
+            // (Still loading: built again next frame -- it said "Loading material" for good before.)
+            auto loading = NoxUI::Label("Loading material");
             loading->FontSizeOverride = 14.5f;
             m_Body->AddChild(loading);
             return;

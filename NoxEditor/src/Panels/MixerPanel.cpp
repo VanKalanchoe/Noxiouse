@@ -478,7 +478,7 @@ namespace Nox
         voices->WidthMode = NoxUI::UISizeMode::Fixed;
         voices->FixedSize = { 64.0f, 24.0f };
         bar->AddChild(voices);
-        Ref<NoxUI::UIButton> acoustics(new NoxUI::UIButton("Acoustics..."));
+        Ref<NoxUI::UIButton> acoustics(new NoxUI::UIButton("Acoustics"));
         NoxUI::UIButton* acousticsRaw = acoustics.get();
         acoustics->OnClick = [this, acousticsRaw]() { ShowAcoustics(acousticsRaw->GetBounds()); };
         acoustics->Tooltip = "Steam Audio's real-time reflections: rays bounced off the level give the nearest sounds their echoes and reverb.";
@@ -593,7 +593,7 @@ namespace Nox
                 if (!m_Context)
                     return;
                 NoxUI::UIMenuPopup::ShowContextMenu(*m_Context, at, {
-                    { "Rename...", "", [this, i]()
+                    { "Rename", "", [this, i]()
                     {
                         AudioMixerData& d = AudioMixer::GetData();
                         if (i >= static_cast<int32_t>(d.Snapshots.size()) || !m_Context)
@@ -655,6 +655,7 @@ namespace Nox
             AudioMixer::SetEditedSnapshot(static_cast<int32_t>(d.Snapshots.size()) - 1);
             Changed(false);
         }));
+        add->IconReplacesText = true;
         add->Tooltip = "A new snapshot (it starts as the Default mix; change faders, sends and effect values to store them in it).";
         row->AddChild(add);
         into.AddChild(row);
@@ -865,15 +866,15 @@ namespace Nox
         into.AddChild(ValueRow("Volume", { id, AudioMixerValueKind::Volume, 0, 0 }, kFaderMinDb, kFaderMaxDb, "{:.1f} dB", 0.0f));
         if (!isMaster)
         {
-            rows.Button("Delete Bus...", [this, id]()
+            rows.Button("Delete Bus", [this, id]()
             {
                 const AudioMixerBus* b = AudioMixer::GetData().FindBus(id);
                 if (!b || !m_Context)
                     return;
-                auto text = NoxUI::Label("Delete '" + b->Name + "'? Its children go to its Output To; sounds on it play into Master. (Undo brings it back.)", 14.0f);
+                auto text = NoxUI::Label("Delete '" + b->Name + "'? Its children go to its Output To; sounds on it play into Master. (Undo brings it back.)", 16.0f);
                 text->WordWrap = true;
                 text->WidthMode = NoxUI::UISizeMode::Fill;
-                NoxUI::UIModal::ShowCustom(*m_Context, "Delete Bus", text, { { "Delete", [this, id]() { DeleteBus(id); }, true }, { "Cancel", {} } }, 420.0f);
+                NoxUI::UIModal::ShowCustom(*m_Context, "Delete Bus", text, { { "Delete", [this, id]() { DeleteBus(id); }, true, {}, true }, { "Cancel", {} } }, 420.0f);
             });
         }
 
@@ -990,7 +991,7 @@ namespace Nox
                 }
             }
         }
-        Ref<NoxUI::UIButton> addEffect(new NoxUI::UIButton("Add Effect..."));
+        Ref<NoxUI::UIButton> addEffect(new NoxUI::UIButton("Add Effect"));
         NoxUI::UIButton* addRaw = addEffect.get();
         addEffect->OnClick = [this, id, addRaw]()
         {
@@ -1053,7 +1054,7 @@ namespace Nox
             line->AddChild(remove);
             into.AddChild(line);
         }
-        Ref<NoxUI::UIButton> addSend(new NoxUI::UIButton("Add Send..."));
+        Ref<NoxUI::UIButton> addSend(new NoxUI::UIButton("Add Send"));
         NoxUI::UIButton* sendRaw = addSend.get();
         addSend->OnClick = [this, id, sendRaw]()
         {

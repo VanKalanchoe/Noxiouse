@@ -86,6 +86,7 @@ namespace Nox
     const Ref<NoxUI::UIElement>& SceneHierarchyPanel::BuildUI()
     {
         auto addBtn = NoxUI::Button("+").Tooltip("Create entity or folder");
+        addBtn->IconReplacesText = true;
         addBtn->FixedSize = { 30.0f, 28.0f };
         addBtn->WidthMode = NoxUI::UISizeMode::Fixed;
         addBtn->HeightMode = NoxUI::UISizeMode::Fixed;
@@ -97,7 +98,7 @@ namespace Nox
             ShowAddMenu({ bounds.Min.x, bounds.Max.y + 2.0f });
         };
 
-        m_SearchBar = NoxUI::MakeUI<NoxUI::UISearchBar>("Search entities & folders...");
+        m_SearchBar = NoxUI::MakeUI<NoxUI::UISearchBar>("Search entities & folders");
         m_SearchBar->OnSearchChanged = [this](const std::string& q)
         {
             m_SearchFilter = q;

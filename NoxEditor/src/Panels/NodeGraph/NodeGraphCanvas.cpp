@@ -33,7 +33,7 @@ namespace Nox
         constexpr float kPinRadius = 5.5f;
         constexpr float kMinWidth = 150.0f;
         constexpr float kTitleFont = 13.5f;
-        constexpr float kPinFont = 12.5f;
+        constexpr float kPinFont = 13.0f;
 
         // Pin colours by type (Unreal's convention: the type tells the socket), the same as NoxEditor's canvas.
         UIColor PinColor(const std::string& type)
@@ -1111,7 +1111,7 @@ namespace Nox
         heading->UseColorOverride = true;
         heading->ColorOverride = NoxUI::ThemeColor("Text", { 0.90f, 0.93f, 0.98f, 1.0f });
         content->AddChild(heading);
-        Ref<NoxUI::UITextInput> search(new NoxUI::UITextInput("", "Search nodes..."));
+        Ref<NoxUI::UITextInput> search(new NoxUI::UITextInput("", "Search nodes"));
         search->WidthMode = NoxUI::UISizeMode::Fill;
         search->HeightMode = NoxUI::UISizeMode::Fixed;
         search->FixedSize = { 0.0f, 30.0f };
@@ -1455,8 +1455,8 @@ namespace Nox
                 }
                 if (node->Id == m_Graph->OutputNode)
                 {
-                    const UIVec2 extent = NoxUI::UILabel::MeasureText("OUTPUT", nullptr, 10.0f * m_View.Zoom);
-                    d.AddText("OUTPUT", nullptr, { max.x - extent.x - 8.0f * m_View.Zoom, min.y - extent.y - 2.0f * m_View.Zoom }, 10.0f * m_View.Zoom, NoxUI::ThemeColor("NodeOutputTag", { 0.45f, 0.85f, 0.55f, 1.0f }));
+                    const UIVec2 extent = NoxUI::UILabel::MeasureText("OUTPUT", nullptr, 13.0f * m_View.Zoom);
+                    d.AddText("OUTPUT", nullptr, { max.x - extent.x - 8.0f * m_View.Zoom, min.y - extent.y - 2.0f * m_View.Zoom }, 13.0f * m_View.Zoom, NoxUI::ThemeColor("NodeOutputTag", { 0.45f, 0.85f, 0.55f, 1.0f }));
                 }
             }
         }
