@@ -598,6 +598,15 @@ Built items many of which the user has not tested yet (marked "untested"); the p
   Emission Scale, only meshes with Emit entries are lights. Open: the user's path tracer renders black (not caused by the import as far as
   the code shows; isolation asked).
 
+- 2026-12-11 (waiting for the user's test): **start-up time** (the user: "the start up screen comes late ... project load ... 3-5
+  seconds ... going from project editor back to project manager ... takes a long time"). Their log: device creation 3645 ms, of it the
+  first NGX query 1.7 s (NVIDIA's DLSS set-up), NGX checking each `nvngx_*.dll` next to the program (~160 ms each, frame generation's
+  and DeepDVC's included), five unrequested `sl.*` plugins, 1,050 verbose Streamline lines. **NoxRHI 54b4dc7 (main):**
+  `streamlineVerboseLog` (off: warnings and errors), `NOXRHI_STREAMLINE_UNUSED_DLLS`; NoxEditor's build deletes those DLLs. The log has
+  milliseconds; `Project open:` lines time the open by part and the editor's first frame (the log showed 188 ms for the open itself, so
+  the rest is measured first). File > Project Manager starts a new process (full start-up again). Open, to decide with the user: a
+  splash window before the device, the Project Manager in the same process, no Streamline for the Project Manager.
+
 - 2026-12-11 (waiting for the user's test): **Package Game on a worker thread, a cleaner Package Game window** (the user: "package
   game freezes program until its done ... the text which appears under the package game button looks really bad"; their log: 17.9 s on
   the main thread). `PackageJob` (`GamePackager.h/.cpp`): the scan (checks, dependencies, metadata, registry and `.nproj` as text via

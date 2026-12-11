@@ -36,7 +36,7 @@ namespace Nox
         logSinks.emplace_back(std::make_shared<spdlog::sinks::basic_file_sink_mt>(fileName, true));
 #endif
         for (const spdlog::sink_ptr& sink : logSinks)
-            sink->set_pattern("%^[%T] %n: %v%$");
+            sink->set_pattern("%^[%T.%e] %n: %v%$"); // (milliseconds: start-up and hitches are read from the log)
         // The recent lines in memory: the editor's Output Log (and tools) read them from there (LogBuffer).
         logSinks.push_back(LogBuffer::CreateSink());
         

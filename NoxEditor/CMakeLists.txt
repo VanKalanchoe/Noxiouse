@@ -190,6 +190,16 @@ if(WIN32)
         COMMAND ${CMAKE_COMMAND} -E rm -f
             "$<TARGET_FILE_DIR:${PROJECT_NAME}>/sl.nvperf.dll"
     )
+    # The Streamline binaries NoxRHI never loads (frame generation, Reflex, NIS, DeepDVC, DirectSR; NoxRHI's list): Streamline maps
+    # every sl.*.dll next to the editor and NGX validates every nvngx_*.dll there when the device is created (about 0.3 s of the
+    # start-up in the user's log), and Package Game would ship them.
+    set(NOX_STREAMLINE_UNUSED "")
+    foreach(unused ${NOXRHI_STREAMLINE_UNUSED_DLLS})
+        list(APPEND NOX_STREAMLINE_UNUSED "$<TARGET_FILE_DIR:${PROJECT_NAME}>/${unused}")
+    endforeach()
+    if(NOX_STREAMLINE_UNUSED)
+        add_custom_command(TARGET ${PROJECT_NAME} POST_BUILD COMMAND ${CMAKE_COMMAND} -E rm -f ${NOX_STREAMLINE_UNUSED})
+    endif()
     if(EXISTS "${CMAKE_SOURCE_DIR}/NoxCore/vendors/Streamline/3rd-party-licenses.md")
         add_custom_command(TARGET ${PROJECT_NAME} POST_BUILD
             COMMAND ${CMAKE_COMMAND} -E copy_if_different

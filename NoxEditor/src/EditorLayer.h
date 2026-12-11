@@ -324,6 +324,8 @@ namespace Nox
         PackageSettings m_PackageSettings;
         // The package running or last run (File > Package Game / Package Server, MCP package_game): on a worker, the editor keeps
         // running; OnUpdate announces its end once (PollPackageJob).
+        std::chrono::steady_clock::time_point m_OpenStarted; // the constructor's start (the Project Manager's click)
+        bool m_OpenTimingLogged = false;
         std::shared_ptr<PackageJob> m_PackageJob;
         bool m_PackageAnnounced = true;
         void PollPackageJob();

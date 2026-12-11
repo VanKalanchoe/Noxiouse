@@ -290,6 +290,12 @@ namespace Nox
         , m_EditorCamera(30.0f, 1.778f, 0.01f, 1000.0f)
         , m_CreateBasicScene(createBasicScene)
     {
+        // How long opening the project takes, by part (logged at the end and at the editor's first frame): the Project Manager's
+        // click runs this constructor between two frames.
+        using OpenClock = std::chrono::steady_clock;
+        const OpenClock::time_point openStart = OpenClock::now();
+        auto msSince = [](OpenClock::time_point from) { return std::chrono::duration<double, std::milli>(OpenClock::now() - from).count(); };
+        m_OpenStarted = openStart;
         Application& app = Application::Get();
         m_Renderer = app.GetRenderer();
         m_Renderer2D = m_Renderer ? m_Renderer->getRenderer2D() : nullptr;
@@ -375,6 +381,8 @@ namespace Nox
 
         if (!projectFile.empty())
             NOX_CORE_INFO("Loading project {}", projectFile.generic_string());
+        const double panelsMs = msSince(openStart);
+        const OpenClock::time_point projectStart = OpenClock::now();
         if ((projectFile.empty() || !OpenProject(projectFile)) && !OpenStartupProject(projectFile))
         {
             SDL_Event event{};
@@ -385,9 +393,13 @@ namespace Nox
         if (m_ApplyBasicSceneView)
             ApplyBasicSceneView();
 
+        const double projectMs = msSince(projectStart);
+        const OpenClock::time_point scriptsStart = OpenClock::now();
         if (!ScriptEngine::Initialize(SDL_GetBasePath(), true) && !ScriptEngine::IsInitialized())
             NOX_CORE_ERROR("Failed to initialize the .NET scripting backend");
         BuildScriptsIfNeverBuilt();
+        const double scriptsMs = msSince(scriptsStart);
+        const OpenClock::time_point uiStart = OpenClock::now();
 
         Net::RegisterConsoleVariables();
         if (const char* exec = app.GetSpecification().CommandLineArgs.Value("--exec"))
@@ -400,6 +412,9 @@ namespace Nox
 #endif
         LoadViewportPrefs(); // the project's (Saved/Layout)
         BuildUI(true);
+        NOX_CORE_INFO("Project open: {:.0f} ms (editor panels and icons {:.0f}, project, assets and scene {:.0f}, .NET scripting {:.0f}, "
+                      "commands, MCP and the editor's UI {:.0f} ms)",
+                      msSince(openStart), panelsMs, projectMs, scriptsMs, msSince(uiStart));
     }
 
     EditorLayer::~EditorLayer()
@@ -3855,6 +3870,14 @@ namespace Nox
         UpdateMcpServer(); // (the tool calls that came in run here, at the start of the frame)
 #endif
         PollPackageJob(); // (File > Package Game runs on a worker thread: its notification when it ends)
+        if (!m_OpenTimingLogged)
+        {
+            // The first frame of the editor: what the user waits for after clicking a project (the rest of the start-up -- textures,
+            // pipelines of the scene's materials -- streams in afterwards and has its own lines).
+            m_OpenTimingLogged = true;
+            NOX_CORE_INFO("Project open: the editor's first frame {:.0f} ms after the click",
+                          std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - m_OpenStarted).count());
+        }
         if (m_ResetLayoutRequested)
         {
             // Here, between frames: the menu that asked for it is gone and no UI event is being dispatched.
