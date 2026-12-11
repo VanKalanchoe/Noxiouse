@@ -321,9 +321,17 @@ namespace Nox
         // ---- Input ----
         {
             NoxUI::UIPropertyRows input = rows.Section("Input", true, m_Expanded.Get(),
-                "Unreal's Default Mapping Contexts: the Input Mapping Contexts that are on from the start of Play (NoxEditor) and of the "
-                "game (NoxRuntime). Scripts add and remove others (Input.AddMappingContext).");
-            input.Note("Higher priority wins: a key a higher context uses for an action that consumes input is not seen by lower ones.");
+                "Which key bindings work from the start of Play (NoxEditor) and of the game (NoxRuntime) -- Unreal's Default Mapping "
+                "Contexts. Scripts turn others on and off (Input.AddMappingContext / RemoveMappingContext).");
+            input.Note("How input works (Unreal's Enhanced Input), in three parts:\n"
+                       "1. An Input Action is something the player does: IA_Jump (a button), IA_Move (two axes).\n"
+                       "2. An Input Mapping Context binds keys, mouse buttons and gamepad sticks to actions: Space to IA_Jump, W A S D to IA_Move.\n"
+                       "3. The contexts listed below are on from the first frame. A script reads an action -- "
+                       "Input.Action(\"IA_Jump\").Triggered, Input.Action(\"IA_Move\").Vector2 -- so players can rebind its keys.\n"
+                       "Make both in the Content Browser: + Add > Input Action / Input Mapping Context; double-click one to edit it. A "
+                       "script can also read a key directly (Input.IsKeyDown(KeyCode.Space)) without any of this.");
+            input.Note("Priority: when two contexts bind the same key, the one with the higher Priority gets it first; if its action has "
+                       "Consume Input ticked, the lower contexts do not see that key.");
             for (size_t i = 0; i < config->InputContexts.size(); ++i)
             {
                 InspectorCardBuilder slot{ input.GetBody(), {}, context };
@@ -359,7 +367,7 @@ namespace Nox
                 }, "Take this context off the default list (the asset stays)");
             }
             if (config->InputContexts.empty())
-                input.Note("None yet: Content Browser > Add > Input Mapping Context, then Add Default Context here.");
+                input.Note("None yet: Content Browser > + Add > Input Mapping Context, then Add Default Context here and pick it.");
             input.Button("Add Default Context", [this]()
             {
                 if (ProjectConfig* c = Config())

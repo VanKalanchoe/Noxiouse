@@ -598,6 +598,11 @@ Built items many of which the user has not tested yet (marked "untested"); the p
   Emission Scale, only meshes with Emit entries are lights. Open: the user's path tracer renders black (not caused by the import as far as
   the code shows; isolation asked).
 
+- 2026-12-11 (waiting for the user's test): **Project Settings > Input explained** (the user: "i dont understand your input system and
+  the input section in project settings"). The Input card's notes now say in three steps what actions, mapping contexts and the
+  default list are, how a script reads an action, and what Priority / Consume Input do; the manual's input page has *What Project
+  Settings > Input is for*. Text only.
+
 - 2026-12-11 (waiting for the user's test): **sections remember whether they are open** (the user: "collapse tabs should always start
   collapsed or remember the last thing done in that panels ... is that a noxui problem or editor"). The editor's: NoxUI keeps the
   state in a map the panel owns, the editor never saved it. `EditorUIState` / `EditorSectionState` save Renderer Settings, Project
