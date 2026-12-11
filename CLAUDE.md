@@ -59,8 +59,8 @@ container) does not have them. The user has, under `Facerun/Assets`:
 When a feature needs an animated character (animation replication, IK, root motion, montages), use these and ask the user to test
 with them; reference them by handle or path, and say that the files live only on the user's machine.
 
-- **Editor UI rules** (the user's, `docs/Editor_UI_Overhaul_Plan_2026-12.md`): flat + rounded, no blue, every button the same look
-  with an icon, no black text, no "..." on any label ("Open", not "Open..."), text at least 13 px (body 16-17 px), no nested
+- **Editor UI rules** (the user's, `docs/Editor_UI_Overhaul_Plan_2026-12.md`): flat + rounded, no blue, every button the same neutral
+  look with an icon (red only on the confirm button of "Are you sure?"), no black text, no "..." on any label ("Open", not "Open..."), text at least 13 px (body 16-17 px), no nested
   collapsing sections or boxes inside boxes, help text in tooltips. Show concepts and ask before changing the look.
 
 ## Engine facts worth keeping
