@@ -68,7 +68,7 @@ namespace Nox
     //  - Click selects (Ctrl / Shift for more, Ctrl+A all); double-click opens (a folder, a scene, a material ...); drag tiles
     //    into the viewport to place them, onto a folder tile to move them; drag entities from the hierarchy onto the tiles to
     //    make a prefab. Right-click: Open, Rename (F2), Duplicate, Delete (Del), Find References, Reimport, Show in Explorer,
-    //    Copy Path; on empty space: New Folder and the asset types + Add makes.
+    //    Copy Path; on empty space: New Folder and the asset types Add makes.
     //  - Ctrl + mouse wheel resizes the tiles; Back / Forward walk the folders visited; Backspace goes up.
     class ContentBrowserPanel
     {

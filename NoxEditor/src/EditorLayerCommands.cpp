@@ -88,10 +88,10 @@ namespace Nox
         // File (anywhere: also while a Content Browser or graph window has the keyboard -- a graph window takes Ctrl+S itself).
         add("File.NewScene", "New Scene", "File", CommandScope::Global, Chord(SDL_SCANCODE_N, true),
             [this]() { ConfirmUnsavedChanges("making a new scene", [this]() { NewScene(); }, UnsavedScene); });
-        add("File.OpenProject", "Open Project...", "File", CommandScope::Global, Chord(SDL_SCANCODE_O, true),
+        add("File.OpenProject", "Open Project", "File", CommandScope::Global, Chord(SDL_SCANCODE_O, true),
             [this]() { ConfirmUnsavedChanges("opening another project", [this]() { OpenProjectAsync(); }); });
         add("File.SaveScene", "Save Scene", "File", CommandScope::Global, Chord(SDL_SCANCODE_S, true), [this]() { SaveScene(); });
-        add("File.SaveSceneAs", "Save Scene As...", "File", CommandScope::Global, Chord(SDL_SCANCODE_S, true, true), [this]() { SaveSceneAs(); });
+        add("File.SaveSceneAs", "Save Scene As", "File", CommandScope::Global, Chord(SDL_SCANCODE_S, true, true), [this]() { SaveSceneAs(); });
         add("File.SaveAll", "Save All", "File", CommandScope::Global, Chord(SDL_SCANCODE_S, true, false, true), [this]() { SaveAll(); }, {},
             "The scene, every asset editor's unsaved edits, the materials edited in the Inspector and the mixer.");
 
@@ -110,7 +110,7 @@ namespace Nox
             [this]() { m_SceneHierarchyPanel.FocusSearch(); }, [this]() { return m_ShowSceneHierarchy; });
         add("Edit.SnapToFloor", "Snap Selection to Floor", "Edit", CommandScope::Level, Chord(SDL_SCANCODE_END),
             [this]() { SnapSelectionToFloor(); }, [this, editing]() { return editing() && !m_Selection.IsEmpty(); });
-        add("Edit.KeyboardShortcuts", "Keyboard Shortcuts...", "Edit", CommandScope::Global, {}, [this]() { OpenKeyboardShortcuts(); },
+        add("Edit.KeyboardShortcuts", "Keyboard Shortcuts", "Edit", CommandScope::Global, {}, [this]() { OpenKeyboardShortcuts(); },
             {}, "Every command and its keys; click a key to change it.");
 
         // Viewport.
@@ -350,7 +350,7 @@ namespace Nox
                 const bool primary = slot == 0;
                 const bool capturing = m_CaptureCommand == id && m_CapturePrimary == primary;
                 const KeyChord& chord = primary ? command.Key : command.AltKey;
-                Ref<NoxUI::UIButton> keyButton(new NoxUI::UIButton(capturing ? "Press a key..." : chord.IsSet() ? chord.ToString() : "-",
+                Ref<NoxUI::UIButton> keyButton(new NoxUI::UIButton(capturing ? "Press a key" : chord.IsSet() ? chord.ToString() : "-",
                                                              [this, id, primary]()
                 {
                     m_CaptureCommand = id;

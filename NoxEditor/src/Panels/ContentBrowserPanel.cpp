@@ -933,7 +933,7 @@ namespace Nox
             PaintedTextures.clear();
             if (m_Panel.m_Entries.empty())
             {
-                const std::string message = m_Panel.m_Search.empty() ? "This folder is empty -- drag files here or use + Add" : "No assets match the search";
+                const std::string message = m_Panel.m_Search.empty() ? "This folder is empty -- drag files here or use Add" : "No assets match the search";
                 const UIVec2 size = NoxUI::UILabel::MeasureText(message, nullptr, 14.0f);
                 d.AddText(message, nullptr, { b.Min.x + std::max(8.0f, (b.Width() - size.x) * 0.5f), b.Min.y + 40.0f }, 14.0f, muted);
                 return;
@@ -976,7 +976,7 @@ namespace Nox
     private:
         static constexpr float kGap = 10.0f;
         static constexpr float kNameSize = 13.5f;
-        static constexpr float kTypeSize = 12.5f;
+        static constexpr float kTypeSize = 13.0f;
 
         float TileWidth() const { return ThumbSize; }
         float TileHeight() const { return ThumbSize + 3.0f + 6.0f + NoxUI::UILabel::MeasureText("Ag", nullptr, kNameSize).y * 2.0f + 2.0f + 16.0f; }
@@ -1200,7 +1200,7 @@ namespace Nox
         toolbar->Padding = NoxUI::UIThickness{ 6.0f, 5.0f, 6.0f, 4.0f };
         toolbar->VAlign = NoxUI::UIAlignment::Center;
 
-        Ref<NoxUI::UIButton> addButton = compactButton("+ Add", {}, "Make a new asset or folder here");
+        Ref<NoxUI::UIButton> addButton = compactButton("Add", {}, "Make a new asset or folder here");
         addButton->StyleVariant = "primary";
         NoxUI::UIButton* addRaw = addButton.get();
         addButton->OnClick = [this, addRaw]()
@@ -1213,6 +1213,8 @@ namespace Nox
 
         m_BackButton = compactButton("<", [this]() { GoBack(); }, "Back (the folder you came from)");
         m_ForwardButton = compactButton(">", [this]() { GoForward(); }, "Forward");
+        m_BackButton->IconReplacesText = true; // chevrons
+        m_ForwardButton->IconReplacesText = true;
         m_BackButton->Margin = NoxUI::UIThickness{ 6.0f, 0.0f, 0.0f, 0.0f };
         toolbar->AddChild(m_BackButton);
         toolbar->AddChild(m_ForwardButton);
@@ -1837,7 +1839,7 @@ namespace Nox
 
     std::string ContentBrowserPanel::GetBusyText() const
     {
-        return m_ReferenceCheck ? "Looking for what uses " + m_ReferenceCheck->Name + "..." : std::string();
+        return m_ReferenceCheck ? "Looking for what uses " + m_ReferenceCheck->Name : std::string();
     }
 
     void ContentBrowserPanel::FinishReferenceCheck()
@@ -1940,7 +1942,7 @@ namespace Nox
             Notify(deleted == handles.size() ? NoxUI::UINotificationSeverity::Success : NoxUI::UINotificationSeverity::Warning,
                    deleted == 1 ? "Asset deleted" : std::to_string(deleted) + " assets deleted",
                    deleted == handles.size() ? std::string() : "Some files could not be deleted (see the Output Log).");
-        }, {}, "Delete", "Cancel");
+        }, {}, "Delete", "Cancel", true); // (red: it cannot be undone)
     }
 
     void ContentBrowserPanel::CreateVariant(AssetHandle base)
@@ -2810,7 +2812,7 @@ namespace Nox
     {
         std::vector<NoxUI::UIMenuItem> items = BuildAddMenu();
         items.push_back({ "", "", {}, true });
-        items.push_back({ "Import...", "", [this]() { PickAndImport(); } });
+        items.push_back({ "Import", "", [this]() { PickAndImport(); } });
         items.push_back({ "Show in Explorer", "", [this]() { ShowInExplorer(m_CurrentDirectory); } });
         return items;
     }
@@ -2842,11 +2844,11 @@ namespace Nox
         const AssetMetadata metadata = assets ? assets->GetMetadata(handle) : AssetMetadata{};
         const bool hasSource = !metadata.SourceFilePath.empty() && metadata.SourceFilePath != metadata.FilePath;
 
-        items.push_back({ entry.Type == AssetType::MeshSource ? "Import..." : "Open", "Enter", [this, entry]() { Activate(entry); } });
+        items.push_back({ entry.Type == AssetType::MeshSource ? "Import" : "Open", "Enter", [this, entry]() { Activate(entry); } });
         items.push_back({ "", "", {}, true });
         items.push_back({ "Rename", "F2", [this, handle]() { BeginRename(handle); }, false, selected == 1 && canRename });
         items.push_back({ "Duplicate", "", [this, handle]() { Duplicate(handle); }, false, selected == 1 && entry.Type != AssetType::MeshSource });
-        items.push_back({ selected > 1 ? "Delete Selected..." : "Delete...", "Del", [this, handle]()
+        items.push_back({ selected > 1 ? "Delete Selected" : "Delete", "Del", [this, handle]()
         {
             std::vector<AssetHandle> handles;
             if (m_Tiles && m_Tiles->m_Selected.contains(handle))
@@ -2860,7 +2862,7 @@ namespace Nox
             items.push_back({ "Create Variant", "", [this, handle]() { CreateVariant(handle); }, false, static_cast<bool>(m_CreateVariant), false, false,
                               "A prefab of its own that is this one plus its changes: what the base gets later, the variant gets too." });
         items.push_back({ "Find References", "", [this, handle]() { ShowReferences(handle); } });
-        items.push_back({ "Replace References...", "", [this, handle]() { StartReferenceCheck(ReferenceCheckMode::Replace, { handle }); }, false,
+        items.push_back({ "Replace References", "", [this, handle]() { StartReferenceCheck(ReferenceCheckMode::Replace, { handle }); }, false,
                           selected == 1 && static_cast<bool>(m_ReplaceReferences) && entry.Type != AssetType::Scene, false, false,
                           "Everything that uses this asset uses another of its type instead (the asset itself stays)." });
         items.push_back({ "Reimport", "", [this, handle]()

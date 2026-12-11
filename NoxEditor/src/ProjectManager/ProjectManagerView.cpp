@@ -208,7 +208,7 @@ namespace Nox
             m_OpenLast = value;
             if (m_Callbacks.SetOpenLast)
                 m_Callbacks.SetOpenLast(value);
-        }).Tooltip("Open the last project when the editor starts, without this window\n(the editor's File > Project Manager... shows it again)")
+        }).Tooltip("Open the last project when the editor starts, without this window\n(the editor's File > Project Manager shows it again)")
           .VAlign(UIAlignment::Center);
         auto version = MutedText("Nox " + m_Version, 14.0f);
         version->WidthMode = UISizeMode::Auto;
@@ -223,7 +223,7 @@ namespace Nox
         // Header: the title and how many, then search, Open... and New Project.
         m_CountLabel = MutedText({}, 15.0f);
         auto title = NoxUI::VStack(2.0f, { NoxUI::Label("Projects", 28.0f), m_CountLabel }).FillWidth().VAlign(UIAlignment::Center);
-        auto search = NoxUI::MakeUI<NoxUI::UISearchBar>("Search projects...");
+        auto search = NoxUI::MakeUI<NoxUI::UISearchBar>("Search projects");
         m_SearchBar = search.get();
         search->WidthMode = UISizeMode::Fixed;
         search->FixedSize.x = 280.0f;
@@ -233,7 +233,7 @@ namespace Nox
             m_Search = query;
             RebuildProjects();
         };
-        auto openOther = NoxUI::Button("Open...", [this]()
+        auto openOther = NoxUI::Button("Open", [this]()
         {
             if (m_Callbacks.OpenOther)
                 m_Callbacks.OpenOther();
@@ -308,7 +308,7 @@ namespace Nox
             auto icon = LogoMark(72.0f);
             icon->HAlign = UIAlignment::Center;
             auto buttons = NoxUI::HStack(10.0f, {
-                NoxUI::Button("Open...", [this]() { if (m_Callbacks.OpenOther) m_Callbacks.OpenOther(); }).Padding(16.0f, 8.0f),
+                NoxUI::Button("Open", [this]() { if (m_Callbacks.OpenOther) m_Callbacks.OpenOther(); }).Padding(16.0f, 8.0f),
                 NoxUI::Button("New Project", [this]() { OpenNewProjectDialog(); }).Primary().Padding(20.0f, 8.0f)
             }).HAlign(UIAlignment::Center).Margin(NoxUI::UIThickness{ 0.0f, 10.0f, 0.0f, 0.0f });
             auto empty = NoxUI::VStack(10.0f, { icon, title, hint, buttons })
@@ -333,6 +333,7 @@ namespace Nox
             const bool canOpen = project.Exists && project.Problem.empty();
             auto name = NoxUI::Label(project.Name, 18.0f).FillWidth().VAlign(UIAlignment::Center);
             auto more = NoxUI::Button("...", {}).Tooltip("More: Show in Folder, Remove from List").Padding(8.0f, 1.0f).VAlign(UIAlignment::Center);
+            more->IconReplacesText = true;
             NoxUI::UIButton* moreRaw = more.Get().get();
             more->OnClick = [this, moreRaw, project]()
             {
@@ -465,7 +466,7 @@ namespace Nox
                            .Background(true)
                            .Padding(8.0f)
                            .FillWidth()
-                           .Tooltip(info.User ? "Your template (File > Save Project as Template...)" : "Made by the engine");
+                           .Tooltip(info.User ? "Your template (File > Save Project as Template)" : "Made by the engine");
             row->HeightMode = UISizeMode::Auto;
             NoxUI::UIElement* raw = row.Get().get();
             MakeClickable(raw, [this, i]()
@@ -603,7 +604,7 @@ namespace Nox
             m_DialogError.clear();
             UpdateDialog();
         };
-        auto browse = NoxUI::Button("Browse...", [this]()
+        auto browse = NoxUI::Button("Browse", [this]()
         {
             if (m_Callbacks.BrowseLocation)
                 m_Callbacks.BrowseLocation();

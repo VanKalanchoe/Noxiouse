@@ -324,7 +324,7 @@ namespace Nox
         auto actions = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Horizontal, 6.0f);
         actions->WidthMode = NoxUI::UISizeMode::Fill;
         actions->Margin = NoxUI::UIThickness{ 0.0f, 8.0f, 0.0f, 0.0f };
-        Ref<NoxUI::UIButton> addExisting(new NoxUI::UIButton("Add Existing Level..."));
+        Ref<NoxUI::UIButton> addExisting(new NoxUI::UIButton("Add Existing Level"));
         NoxUI::UIButton* addRaw = addExisting.get();
         addExisting->OnClick = [this, getScene, addRaw]()
         {
@@ -357,7 +357,7 @@ namespace Nox
         addExisting->Tooltip = "A scene made on its own, edited here together with this one (it keeps its own file)";
         actions->AddChild(addExisting);
 
-        Ref<NoxUI::UIButton> newLevel(new NoxUI::UIButton("New Level...", [this]() { ShowNewLevelDialog(); }));
+        Ref<NoxUI::UIButton> newLevel(new NoxUI::UIButton("New Level", [this]() { ShowNewLevelDialog(); }));
         newLevel->Tooltip = "Makes an empty scene file next to the open scene, adds it as a sub-level and makes it the current level";
         actions->AddChild(newLevel);
 

@@ -444,7 +444,7 @@ namespace Nox
         {
             auto anchor = std::make_shared<NoxUI::UIElement*>(nullptr);
             const bool look = preset == 1;
-            Ref<NoxUI::UIElement> button = top.Button(look ? "Add Mouse + Right Stick (Look)..." : "Add WASD + Left Stick (Move)...",
+            Ref<NoxUI::UIElement> button = top.Button(look ? "Add Mouse + Right Stick (Look)" : "Add WASD + Left Stick (Move)",
                 [this, anchor, look]()
                 {
                     NoxUI::UIContext* ctx = NoxUI::UIContext::GetCurrent();
@@ -484,7 +484,7 @@ namespace Nox
                 },
                 "The key, mouse button or axis, or gamepad button or axis. W is the key's place: the key left of E on any layout.");
             const bool listening = m_Listening == static_cast<int>(i);
-            card.Button(listening ? "Press a key, button or stick... (Esc cancels)" : "Press a Key...",
+            card.Button(listening ? "Press a key, button or stick (Esc cancels)" : "Press a Key",
                 [this, i]()
                 {
                     m_Listening = m_Listening == static_cast<int>(i) ? -1 : static_cast<int>(i);

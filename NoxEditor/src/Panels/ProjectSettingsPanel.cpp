@@ -101,7 +101,7 @@ namespace Nox
                 const ProjectConfig* c = Config();
                 return std::string("Icon: ") + (c && !c->Icon.empty() ? c->Icon.generic_string() : std::string("(none: the default icon)"));
             });
-            description.Button("Choose Icon...", [this]()
+            description.Button("Choose Icon", [this]()
             {
                 Utility::OpenFileAsync("PNG image\0png\0", [this](std::string chosen)
                 {
@@ -170,7 +170,7 @@ namespace Nox
                 },
                 "The scene the editor opens this project with, and the packaged game starts in (Unreal's Editor Startup Map / Game Default Map).");
             if (scenes.empty())
-                maps.Note("No scenes yet: save one (File > Save Scene As...).");
+                maps.Note("No scenes yet: save one (File > Save Scene As).");
         }
 
         // ---- Rendering ----
@@ -249,7 +249,7 @@ namespace Nox
 
             if (m_AuditRunning)
             {
-                rendering.Note("Non-physical materials: scanning project materials in background...");
+                rendering.Note("Non-physical materials: scanning project materials in background");
             }
             else if (m_AuditResult.NonPhysical.empty())
             {
@@ -264,7 +264,7 @@ namespace Nox
                 for (const std::string& entry : m_AuditResult.NonPhysical)
                     rendering.Note("  - " + entry);
             }
-            auto refreshBtn = NoxUI::Button(m_AuditRunning ? "Scanning..." : "Rescan Materials", [this]()
+            auto refreshBtn = NoxUI::Button(m_AuditRunning ? "Scanning" : "Rescan Materials", [this]()
             {
                 if (!m_AuditRunning)
                 {
@@ -328,7 +328,7 @@ namespace Nox
                        "2. An Input Mapping Context binds keys, mouse buttons and gamepad sticks to actions: Space to IA_Jump, W A S D to IA_Move.\n"
                        "3. The contexts listed below are on from the first frame. A script reads an action -- "
                        "Input.Action(\"IA_Jump\").Triggered, Input.Action(\"IA_Move\").Vector2 -- so players can rebind its keys.\n"
-                       "Make both in the Content Browser: + Add > Input Action / Input Mapping Context; double-click one to edit it (or Edit Keys... "
+                       "Make both in the Content Browser: Add > Input Action / Input Mapping Context; double-click one to edit it (or Edit Keys "
                        "below for a default context: keys are added in its Mappings card with Add Mapping, not here). A "
                        "script can also read a key directly (Input.IsKeyDown(KeyCode.Space)) without any of this.");
             input.Note("Priority: when two contexts bind the same key, the one with the higher Priority gets it first; if its action has "
@@ -359,7 +359,7 @@ namespace Nox
                     }, -1000, 1000, "Higher first. Ties: the one later in this list wins.", true);
                 // The keys are not set here: they are the context asset's own mappings (its editor window, as in Unreal).
                 if (config->InputContexts[i].Context != 0 && m_Hooks.OpenAsset)
-                    details.Button("Edit Keys...", [this, i]()
+                    details.Button("Edit Keys", [this, i]()
                     {
                         const ProjectConfig* c = Config();
                         if (c && i < c->InputContexts.size() && c->InputContexts[i].Context != 0 && m_Hooks.OpenAsset)
@@ -376,7 +376,7 @@ namespace Nox
                 }, "Take this context off the default list (the asset stays)");
             }
             if (config->InputContexts.empty())
-                input.Note("None yet: Content Browser > + Add > Input Mapping Context, then Add Default Context here and pick it.");
+                input.Note("None yet: Content Browser > Add > Input Mapping Context, then Add Default Context here and pick it.");
             input.Button("Add Default Context", [this]()
             {
                 if (ProjectConfig* c = Config())

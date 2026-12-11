@@ -12,7 +12,7 @@ namespace Nox
     namespace
     {
         constexpr float kRow = 19.0f;
-        constexpr float kText = 12.5f;
+        constexpr float kText = 13.0f;
     }
 
     TableView::TableView()

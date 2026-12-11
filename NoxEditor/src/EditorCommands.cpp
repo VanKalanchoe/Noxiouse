@@ -22,6 +22,6 @@ namespace Nox
 
     bool EditorCommandList::Save(const std::filesystem::path& path) const
     {
-        return NoxUI::UICommandList::Save(path, "# NoxEditor key bindings that differ from the defaults (Edit > Keyboard Shortcuts...). Id: key | second key");
+        return NoxUI::UICommandList::Save(path, "# NoxEditor key bindings that differ from the defaults (Edit > Keyboard Shortcuts). Id: key | second key");
     }
 }

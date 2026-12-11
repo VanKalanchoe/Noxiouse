@@ -679,8 +679,8 @@ namespace Nox
         while (true)
         {
             const SDL_MessageBoxButtonData buttons[] = {
-                { SDL_MESSAGEBOX_BUTTON_RETURNKEY_DEFAULT, 0, "Open Project..." },
-                { 0, 1, "New Project..." },
+                { SDL_MESSAGEBOX_BUTTON_RETURNKEY_DEFAULT, 0, "Open Project" },
+                { 0, 1, "New Project" },
                 { SDL_MESSAGEBOX_BUTTON_ESCAPEKEY_DEFAULT, 2, "Quit" },
             };
             SDL_MessageBoxData box{};
@@ -1922,7 +1922,7 @@ namespace Nox
         UILayer* uiLayer = Application::Get().GetUILayer();
         if (!uiLayer)
             return;
-        Ref<NoxUI::UILabel> label(new NoxUI::UILabel(text, 14.0f));
+        Ref<NoxUI::UILabel> label(new NoxUI::UILabel(text, 16.0f));
         label->WordWrap = true;
         label->WidthMode = NoxUI::UISizeMode::Fill;
         std::vector<NoxUI::UIModal::Button> buttons;
@@ -3716,6 +3716,7 @@ namespace Nox
             if (onClose)
             {
                 auto closeBtn = NoxUI::MakeUI<NoxUI::UIButton>("x", std::move(onClose));
+                closeBtn->IconReplacesText = true;
                 closeBtn->DrawBackground = false;
                 closeBtn->WidthMode = NoxUI::UISizeMode::Fixed;
                 closeBtn->HeightMode = NoxUI::UISizeMode::Fixed;
@@ -3847,11 +3848,11 @@ namespace Nox
         // Most important first: what the user started (an import, a script build, a scene opening), then background work.
         std::string text;
         if (import.Imports > 0)
-            text = import.Total == 0 ? std::string("Importing: reading the file...") : std::format("Importing meshes {} / {}", import.Done, import.Total);
+            text = import.Total == 0 ? std::string("Importing: reading the file") : std::format("Importing meshes {} / {}", import.Done, import.Total);
         else if (m_ScriptBuilder.IsBuilding())
-            text = "Building scripts...";
+            text = "Building scripts";
         else if (m_SceneLoad)
-            text = "Opening scene...";
+            text = "Opening scene";
         else if (m_TestWorldGeneration)
             text = std::format("Generating the streaming test world {:.0f} %: {}", m_TestWorldGeneration->GetProgress() * 100.0f, m_TestWorldGeneration->GetStage());
         else if (m_HLODBuild)
@@ -4536,7 +4537,7 @@ namespace Nox
         });
 
         // Floating scene load progress banner inside the bottom center of the viewport
-        m_SceneLoadTitleLabel = NoxUI::Label("Opening scene...").Get();
+        m_SceneLoadTitleLabel = NoxUI::Label("Opening scene").Get();
         m_SceneLoadStageLabel = NoxUI::Label("").Get();
         m_SceneLoadStageLabel->UseColorOverride = true;
         m_SceneLoadStageLabel->ColorOverride = NoxUI::ThemeColor("SceneLoadText", { 0.72f, 0.76f, 0.82f, 1.0f });
@@ -4876,23 +4877,23 @@ namespace Nox
         menuBar->AddDynamicMenu("File", [this, uiLayer]() -> std::vector<NoxUI::UIMenuItem>
         {
             return {
-                {"New Project...", "", [this]() { ConfirmUnsavedChanges("making a new project", [this]() { NewProjectAsync(); }); }},
-                {"Open Project...", m_Commands.ShortcutText("File.OpenProject"), [this]() { m_Commands.Execute("File.OpenProject"); }},
-                {"Project Manager...", "", [this]() { ConfirmUnsavedChanges("closing this project", [this]() { OpenProjectManager(); }); }, false, true, false, false,
+                {"New Project", "", [this]() { ConfirmUnsavedChanges("making a new project", [this]() { NewProjectAsync(); }); }},
+                {"Open Project", m_Commands.ShortcutText("File.OpenProject"), [this]() { m_Commands.Execute("File.OpenProject"); }},
+                {"Project Manager", "", [this]() { ConfirmUnsavedChanges("closing this project", [this]() { OpenProjectManager(); }); }, false, true, false, false,
                  "Close this project and show the Project Manager (unsaved changes are asked about first)."},
                 {"", "", {}, true},
                 {"New Scene", m_Commands.ShortcutText("File.NewScene"), [this]() { m_Commands.Execute("File.NewScene"); }},
                 {"Save Scene", m_Commands.ShortcutText("File.SaveScene"), [this]() { m_Commands.Execute("File.SaveScene"); }},
-                {"Save Scene As...", m_Commands.ShortcutText("File.SaveSceneAs"), [this]() { m_Commands.Execute("File.SaveSceneAs"); }},
+                {"Save Scene As", m_Commands.ShortcutText("File.SaveSceneAs"), [this]() { m_Commands.Execute("File.SaveSceneAs"); }},
                 {"Save All", m_Commands.ShortcutText("File.SaveAll"), [this]() { m_Commands.Execute("File.SaveAll"); }, false, true, false, false,
                  "The scene, every asset editor's unsaved edits, the materials edited in the Inspector and the mixer."},
                 {"", "", {}, true},
-                {"Save Project as Template...", "", [this]() { ShowSaveTemplateDialog(); }, false, true, false, false,
+                {"Save Project as Template", "", [this]() { ShowSaveTemplateDialog(); }, false, true, false, false,
                  "Copies this project (assets, scenes, scripts, settings) into your templates: the Project Manager's New Project page lists it."},
                 {"", "", {}, true},
-                {"Package Game...", "", [this]() { ShowPackageDialog(false); }, false, true, false, false,
+                {"Package Game", "", [this]() { ShowPackageDialog(false); }, false, true, false, false,
                  "A folder that runs the game on its own (the runtime, scripts, shaders and the cooked assets the scenes need)."},
-                {"Package Server...", "", [this]() { ShowPackageDialog(true); }, false, true, false, false,
+                {"Package Server", "", [this]() { ShowPackageDialog(true); }, false, true, false, false,
                  "A dedicated server build (no window, GPU or sound; clients join with --connect)."},
                 {"", "", {}, true},
                 {"Save Layout", "", [this]()
@@ -4921,7 +4922,7 @@ namespace Nox
                 {"Delete", m_Commands.ShortcutText("Edit.Delete"), [this]() { m_Commands.Execute("Edit.Delete"); }, false, m_Commands.CanExecute("Edit.Delete")},
                 {"Snap Selection to Floor", m_Commands.ShortcutText("Edit.SnapToFloor"), [this]() { m_Commands.Execute("Edit.SnapToFloor"); }, false, m_Commands.CanExecute("Edit.SnapToFloor")},
                 {"", "", {}, true},
-                {"Keyboard Shortcuts...", "", [this]() { m_Commands.Execute("Edit.KeyboardShortcuts"); }, false, true, false, false,
+                {"Keyboard Shortcuts", "", [this]() { m_Commands.Execute("Edit.KeyboardShortcuts"); }, false, true, false, false,
                  "Every command and its keys; click a key to change it."},
                 {"", "", {}, true},
                 {historyText, "", {}, false, false, false, true}
@@ -4950,7 +4951,7 @@ namespace Nox
                 }},
                 {"Shapes", "", {}, false, true, false, false, "", std::move(shapeItems)},
                 {"", "", {}, true},
-                {"Streaming Test World...", "", [this]() { ShowStreamingTestWorldDialog(); }, false, !m_TestWorldGeneration && m_SceneState == SceneState::Edit, false, false,
+                {"Streaming Test World", "", [this]() { ShowStreamingTestWorldDialog(); }, false, !m_TestWorldGeneration && m_SceneState == SceneState::Edit, false, false,
                  "A world partition larger than RAM and VRAM (every cell its own terrain mesh and texture), to fly through and see streaming keep up."},
                 {"Cancel Streaming Test World", "", [this]() { CancelStreamingTestWorld(); }, false, m_TestWorldGeneration != nullptr, false, false,
                  "Stops the generation (what was written stays on disk, unregistered)."}

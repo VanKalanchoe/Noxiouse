@@ -855,7 +855,7 @@ namespace Nox
             {
                 const Renderer::VoxelChunkMeshStats& m = r->GetVoxelChunkMeshStats();
                 if (m.Building)
-                    return std::string("Chunk meshes: building on worker threads...");
+                    return std::string("Chunk meshes: building on worker threads");
                 if (m.Parts == 0)
                     return std::string();
                 return Format("chunk meshes: %u of %u meshes on the GPU | %llu quads (%llu triangles) | %u chunks coarse (LOD) | built in %.0f ms",

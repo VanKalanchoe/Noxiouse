@@ -67,7 +67,7 @@ namespace Nox
         {
             auto row = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Horizontal, 8.0f);
             row->WidthMode = NoxUI::UISizeMode::Fill;
-            auto lbl = NoxUI::Label(label, 12.5f);
+            auto lbl = NoxUI::Label(label, 13.0f);
             lbl->WidthMode = NoxUI::UISizeMode::Fixed;
             lbl->FixedSize = { 132.0f, 22.0f };
             row->AddChild(lbl);
@@ -258,7 +258,7 @@ namespace Nox
         revertBtn->Padding = NoxUI::UIThickness::Symmetric(8.0f, 4.0f);
         toolbar->AddChild(revertBtn);
 
-        toolbar->AddChild(NoxUI::Label("| Presets:", 12.0f));
+        toolbar->AddChild(NoxUI::Label("| Presets:", 13.0f));
         for (const char* preset : { "Teleport", "Fireball", "Lightning" })
         {
             auto pBtn = NoxUI::Button(preset, [this, name = std::string(preset)]()
@@ -272,11 +272,12 @@ namespace Nox
                     RebuildDetailsPane();
                 }
             });
+            pBtn->AutoIcon = false; // a preset name, not an action
             pBtn->Padding = NoxUI::UIThickness::Symmetric(8.0f, 4.0f);
             toolbar->AddChild(pBtn);
         }
 
-        toolbar->AddChild(NoxUI::Label("|", 12.0f));
+        toolbar->AddChild(NoxUI::Label("|", 13.0f));
         auto playBtn = NoxUI::Button("Play / Pause", [this]()
         {
             m_Playing = !m_Playing;
@@ -294,7 +295,7 @@ namespace Nox
         restartBtn->Padding = NoxUI::UIThickness::Symmetric(8.0f, 4.0f);
         toolbar->AddChild(restartBtn);
 
-        m_StatusLabel = NoxUI::Label("Ready", 12.0f);
+        m_StatusLabel = NoxUI::Label("Ready", 13.0f);
         m_StatusLabel->WidthMode = NoxUI::UISizeMode::Fill;
         m_StatusLabel->FlexWeight = 1.0f;
         toolbar->AddChild(m_StatusLabel);
@@ -317,13 +318,13 @@ namespace Nox
         auto leftCol = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Vertical, 6.0f);
         leftCol->WidthMode = NoxUI::UISizeMode::Fill;
 
-        leftCol->AddChild(NoxUI::Label("EMITTER & LAYER STACK", 12.0f));
+        leftCol->AddChild(NoxUI::Label("EMITTER & LAYER STACK", 13.0f));
         auto addRow1 = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Horizontal, 3.0f);
         auto addRow2 = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Horizontal, 3.0f);
         for (int lt = 0; lt < 8; ++lt)
         {
             const auto type = static_cast<VfxLayerType>(lt);
-            auto addBtn = NoxUI::Button(std::string("+") + LayerTypeName(type), [this, type]()
+            auto addBtn = NoxUI::Button(std::string(LayerTypeName(type)), [this, type]()
             {
                 if (VfxAsset* a = GetAsset())
                 {
@@ -338,6 +339,7 @@ namespace Nox
                     RebuildDetailsPane();
                 }
             });
+            addBtn->Icon = "lucide:plus";
             addBtn->Padding = NoxUI::UIThickness::Symmetric(5.0f, 2.0f);
             (lt < 4 ? addRow1 : addRow2)->AddChild(addBtn);
         }
@@ -349,11 +351,11 @@ namespace Nox
         leftCol->AddChild(m_LayersBox);
 
         leftCol->AddChild(NoxUI::MakeUI<NoxUI::UISeparator>());
-        leftCol->AddChild(NoxUI::Label("PARAMETERS BLACKBOARD", 12.0f));
+        leftCol->AddChild(NoxUI::Label("PARAMETERS BLACKBOARD", 13.0f));
         auto paramAddRow = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Horizontal, 4.0f);
         for (int pt = 0; pt < 3; ++pt)
         {
-            static const char* pNames[] = { "+Float", "+Vec3", "+Color" };
+            static const char* pNames[] = { "Float", "Vec3", "Color" };
             auto pBtn = NoxUI::Button(pNames[pt], [this, pt]()
             {
                 if (VfxAsset* a = GetAsset())
@@ -366,6 +368,7 @@ namespace Nox
                     RebuildLeftPane();
                 }
             });
+            pBtn->Icon = "lucide:plus"; // adds a parameter of this type
             pBtn->Padding = NoxUI::UIThickness::Symmetric(6.0f, 2.0f);
             paramAddRow->AddChild(pBtn);
         }
@@ -397,7 +400,7 @@ namespace Nox
         auto timeBar = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Horizontal, 8.0f);
         timeBar->WidthMode = NoxUI::UISizeMode::Fill;
 
-        m_TimeLabel = NoxUI::Label("0.00s", 12.0f);
+        m_TimeLabel = NoxUI::Label("0.00s", 13.0f);
         m_TimeLabel->WidthMode = NoxUI::UISizeMode::Fixed;
         m_TimeLabel->FixedSize = { 54.0f, 24.0f };
         timeBar->AddChild(m_TimeLabel);
@@ -449,6 +452,7 @@ namespace Nox
                 RebuildLeftPane();
                 RebuildDetailsPane();
             });
+            selBtn->AutoIcon = false; // a layer name, not an action
             selBtn->WidthMode = NoxUI::UISizeMode::Fill;
             selBtn->FlexWeight = 1.0f;
             selBtn->Padding = NoxUI::UIThickness::Symmetric(6.0f, 3.0f);
@@ -464,6 +468,8 @@ namespace Nox
                 RebuildLeftPane();
                 RebuildDetailsPane();
             });
+            dupBtn->Icon = "lucide:copy"; // duplicates the layer
+            dupBtn->IconReplacesText = true;
             dupBtn->WidthMode = NoxUI::UISizeMode::Fixed;
             dupBtn->FixedSize = { 22.0f, 22.0f };
             dupBtn->Padding = NoxUI::UIThickness::All(0.0f);
@@ -478,6 +484,7 @@ namespace Nox
                 RebuildLeftPane();
                 RebuildDetailsPane();
             });
+            delBtn->IconReplacesText = true;
             delBtn->WidthMode = NoxUI::UISizeMode::Fixed;
             delBtn->FixedSize = { 22.0f, 22.0f };
             delBtn->Padding = NoxUI::UIThickness::All(0.0f);
@@ -535,6 +542,7 @@ namespace Nox
                 MarkDirty(false);
                 RebuildLeftPane();
             });
+            delBtn->IconReplacesText = true;
             delBtn->WidthMode = NoxUI::UISizeMode::Fixed;
             delBtn->FixedSize = { 22.0f, 22.0f };
             delBtn->Padding = NoxUI::UIThickness::All(0.0f);
@@ -552,7 +560,7 @@ namespace Nox
         m_DetailsBox->ClearChildren();
 
         // System-level controls
-        m_DetailsBox->AddChild(NoxUI::Label("SYSTEM SETTINGS", 12.5f));
+        m_DetailsBox->AddChild(NoxUI::Label("SYSTEM SETTINGS", 13.0f));
         auto dirty = [this]() { MarkDirty(false); };
         auto dirtyRestart = [this]() { MarkDirty(true); };
         AddFloatRow(m_DetailsBox, "Duration (s)", &asset->Duration, 0.1f, 0.1f, 120.0f, dirty);
@@ -583,7 +591,7 @@ namespace Nox
         case VfxLayerType::Particles:
         {
             auto& p = layer.Particle;
-            m_DetailsBox->AddChild(NoxUI::Label("SPAWN & LIFETIME", 12.0f));
+            m_DetailsBox->AddChild(NoxUI::Label("SPAWN & LIFETIME", 13.0f));
             AddBoolRow(m_DetailsBox, "GPU Simulated", &p.GpuSimulated, dirtyRestart);
             AddFloatRow(m_DetailsBox, "Spawn Rate (/s)", &p.SpawnRate, 5.0f, 0.0f, 100000.0f, dirty);
             AddFloatRow(m_DetailsBox, "Lifetime Min (s)", &p.LifetimeMin, 0.05f, 0.02f, 30.0f, dirty);
@@ -596,7 +604,7 @@ namespace Nox
             AddFloatRow(m_DetailsBox, "Drag", &p.Drag, 0.05f, 0.0f, 20.0f, dirty);
 
             m_DetailsBox->AddChild(NoxUI::MakeUI<NoxUI::UISeparator>());
-            m_DetailsBox->AddChild(NoxUI::Label("APPEARANCE", 12.0f));
+            m_DetailsBox->AddChild(NoxUI::Label("APPEARANCE", 13.0f));
             AddFloatRow(m_DetailsBox, "Size Start (m)", &p.SizeStart, 0.01f, 0.001f, 10.0f, dirty);
             AddFloatRow(m_DetailsBox, "Size End (m)", &p.SizeEnd, 0.01f, 0.0f, 10.0f, dirty);
             AddFloatRow(m_DetailsBox, "HDR Intensity", &p.Intensity, 0.1f, 0.0f, 50.0f, dirty);
@@ -604,7 +612,7 @@ namespace Nox
             AddColor4Row(m_DetailsBox, "Color End", &p.ColorEnd, dirty);
 
             // Interactive Size Over Life Curve Editor (NoxUI::UICurveEditor)
-            m_DetailsBox->AddChild(NoxUI::Label("SIZE OVER LIFE CURVE", 12.0f));
+            m_DetailsBox->AddChild(NoxUI::Label("SIZE OVER LIFE CURVE", 13.0f));
             std::vector<NoxUI::UIVec2> pts;
             if (p.SizeOverLife.size() >= 2)
             {
@@ -629,7 +637,7 @@ namespace Nox
             m_DetailsBox->AddChild(curve);
 
             m_DetailsBox->AddChild(NoxUI::MakeUI<NoxUI::UISeparator>());
-            m_DetailsBox->AddChild(NoxUI::Label("NIAGARA FORCE MODULES", 12.0f));
+            m_DetailsBox->AddChild(NoxUI::Label("NIAGARA FORCE MODULES", 13.0f));
             AddBoolRow(m_DetailsBox, "Curl Noise", &p.CurlNoiseEnabled, dirty);
             AddFloatRow(m_DetailsBox, "Curl Strength", &p.CurlNoiseStrength, 0.1f, 0.0f, 50.0f, dirty);
             AddFloatRow(m_DetailsBox, "Curl Frequency", &p.CurlNoiseFrequency, 0.05f, 0.01f, 20.0f, dirty);

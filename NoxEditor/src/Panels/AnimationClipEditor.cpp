@@ -254,7 +254,7 @@ namespace Nox
             const AnimationSequence* clip = Clip(m_Clip);
             info->Text = clip ? std::format("{}   |   {:.3f} s, {} channels, {:.0f} ticks per second{}", AssetManager::GetMetadata(m_Clip).FilePath.generic_string(),
                                             clip->Duration, clip->Channels.size(), clip->TicksPerSecond, m_Dirty ? "   |   unsaved" : "")
-                              : std::string("Loading...");
+                              : std::string("Loading");
         });
 
         // Preview and its controls.
@@ -319,7 +319,7 @@ namespace Nox
             Texture2D* frame = m_PreviewMesh != 0 ? AssetPreviewRenderer::Get().GetAnimationPreview(m_PreviewMesh, m_PreviewSkeleton, m_Clip, Cursor, 256) : nullptr;
             image->TextureId = frame ? frame->GetDescriptorIndexSlot() : ~0u;
             image->Tooltip = frame ? (m_LastNotifyAge < 0.6f && !m_LastNotify.empty() ? "Notify: " + m_LastNotify : std::string())
-                                   : (m_PreviewMesh != 0 ? "Loading..." : "No skeletal mesh to preview with");
+                                   : (m_PreviewMesh != 0 ? "Loading" : "No skeletal mesh to preview with");
             play->SetText(Playing ? "Pause" : "Play");
             loop->Checked = m_Loop;
             if (!speed->IsInteracting())
@@ -435,7 +435,7 @@ namespace Nox
             sync->WidthMode = NoxUI::UISizeMode::Fixed;
             sync->FixedSize = { 44.0f, 24.0f };
             row->AddChild(sync);
-            Ref<NoxUI::UIButton> sound(new NoxUI::UIButton("Add Sound..."));
+            Ref<NoxUI::UIButton> sound(new NoxUI::UIButton("Add Sound"));
             NoxUI::UIButton* soundRaw = sound.get();
             sound->OnClick = [this, i, soundRaw]() { ShowSoundSettings(i, soundRaw->GetBounds()); };
             sound->Tooltip = "Play Sound: a sound this notify plays where the character is (or at a bone), optionally picked by the physical surface under it.";
@@ -463,7 +463,7 @@ namespace Nox
                 if (!NoxUI::HasState(name->GetState(), NoxUI::UIState::Focused))
                     applyName();
                 sync->Checked = n->SyncMarker;
-                std::string label = "Add Sound...";
+                std::string label = "Add Sound";
                 if (n->Sound != 0)
                     label = AssetManager::GetMetadata(n->Sound).FilePath.stem().string();
                 else if (!n->SurfaceSounds.empty())

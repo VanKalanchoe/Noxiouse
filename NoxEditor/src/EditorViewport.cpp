@@ -1514,7 +1514,7 @@ namespace Nox
             else
                 DrawCircleFill(drawList, end, kLabelRadius - 1.5f, NoxUI::ThemeColor("AxisIndicatorLabelBackground", { 0.078f, 0.078f, 0.086f, 0.67f }));
 
-            constexpr float fontSize = 12.0f;
+            constexpr float fontSize = 13.0f;
             const NoxUI::UIVec2 tSize = NoxUI::UILabel::MeasureText(ax.Name, nullptr, fontSize);
             drawList.AddText(ax.Name, nullptr, { end.x - tSize.x * 0.5f, end.y - tSize.y * 0.5f }, fontSize,
                              isHovered ? glm::vec4(1.0f) : ax.Color);
@@ -1618,8 +1618,8 @@ namespace Nox
                 DrawLine(drawList, center + glm::vec2(1.0f), end + glm::vec2(1.0f), 2.0f, NoxUI::ThemeColor("AxisIndicatorShadow", { 0.0f, 0.0f, 0.0f, 0.43f }));
                 DrawLine(drawList, center, end, 2.0f, ax.Color);
                 DrawCircleFill(drawList, end, kLabelRadius - 1.5f, NoxUI::ThemeColor("AxisIndicatorLabelBackground", { 0.078f, 0.078f, 0.086f, 0.67f }));
-                const NoxUI::UIVec2 tSize = NoxUI::UILabel::MeasureText(ax.Name, nullptr, 11.5f);
-                drawList.AddText(ax.Name, nullptr, { end.x - tSize.x * 0.5f, end.y - tSize.y * 0.5f }, 11.5f, ax.Color);
+                const NoxUI::UIVec2 tSize = NoxUI::UILabel::MeasureText(ax.Name, nullptr, 13.0f);
+                drawList.AddText(ax.Name, nullptr, { end.x - tSize.x * 0.5f, end.y - tSize.y * 0.5f }, 13.0f, ax.Color);
             }
 
             if (m_Ctx.ShowCameraPosition && *m_Ctx.ShowCameraPosition)

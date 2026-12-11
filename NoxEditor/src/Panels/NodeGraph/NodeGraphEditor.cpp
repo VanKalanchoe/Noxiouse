@@ -720,7 +720,7 @@ namespace Nox
         title->WidthMode = NoxUI::UISizeMode::Fill;
         title->VAlign = NoxUI::UIAlignment::Center;
         header->AddChild(title);
-        Ref<NoxUI::UIButton> add(new NoxUI::UIButton("+ Add", {}));
+        Ref<NoxUI::UIButton> add(new NoxUI::UIButton("Add", {}));
         add->Padding = NoxUI::UIThickness::Symmetric(10.0f, 2.0f);
         add->HeightMode = NoxUI::UISizeMode::Fixed;
         add->FixedSize = { 0.0f, 26.0f };
@@ -906,7 +906,7 @@ namespace Nox
         {
             const uint32_t variable = VariableInputCount(*type, node->Properties);
             Ref<NoxUI::UIStackBox> row(new NoxUI::UIStackBox(NoxUI::UIOrientation::Horizontal, 6.0f));
-            Ref<NoxUI::UIButton> addPin(new NoxUI::UIButton("+ Pin", [this, nodeId, type, variable]()
+            Ref<NoxUI::UIButton> addPin(new NoxUI::UIButton("Add Pin", [this, nodeId, type, variable]()
             {
                 for (GraphNode& n : ShownGraph().Nodes)
                 {
@@ -988,7 +988,7 @@ namespace Nox
             }
             if (names.empty())
             {
-                builder.AddReadonly(label, "No parameter of this type (+ Add on the left)");
+                builder.AddReadonly(label, "No parameter of this type (Add on the left)");
                 return;
             }
             builder.AddEnum(label, names, selected, [this, nodeId, names](int index)
@@ -1108,7 +1108,7 @@ namespace Nox
                 });
             }
             Ref<NoxUI::UIStackBox> row(new NoxUI::UIStackBox(NoxUI::UIOrientation::Horizontal, 6.0f));
-            Ref<NoxUI::UIButton> addKey(new NoxUI::UIButton("+ Key", [this, curveOf, rebuild]()
+            Ref<NoxUI::UIButton> addKey(new NoxUI::UIButton("Add Key", [this, curveOf, rebuild]()
             {
                 if (NodeGraphCurve* c = curveOf())
                     c->Keys.push_back(c->Keys.empty() ? glm::vec2(0.0f) : c->Keys.back() + glm::vec2(1.0f, 0.0f));
@@ -1261,7 +1261,7 @@ namespace Nox
             for (const Node* root : skeleton->RootNodes)
                 walk(root, 0);
 
-            Ref<NoxUI::UITextInput> search(new NoxUI::UITextInput("", "Search bones..."));
+            Ref<NoxUI::UITextInput> search(new NoxUI::UITextInput("", "Search bones"));
             search->WidthMode = NoxUI::UISizeMode::Fill;
             box->AddChild(search);
             Ref<NoxUI::UIScrollView> scroll(new NoxUI::UIScrollView());
@@ -1400,8 +1400,8 @@ namespace Nox
         bool pulsing = false;
         if (gpu && gpu->Building)
         {
-            shortState = gpu->GraphsLive ? "Finishing RT & Previews..." : "Building Shaders...";
-            detailState = gpu->GraphsLive ? "Opaque surfaces are live; finishing previews and ray tracing variants." : "Compiling material graph shaders on GPU...";
+            shortState = gpu->GraphsLive ? "Finishing RT & Previews" : "Building Shaders";
+            detailState = gpu->GraphsLive ? "Opaque surfaces are live; finishing previews and ray tracing variants." : "Compiling material graph shaders on GPU";
             color = NoxUI::ThemeColor("StatusWarning", { 0.96f, 0.74f, 0.28f, 1.0f });
             pulsing = true;
         }
@@ -1634,7 +1634,7 @@ namespace Nox
                 builder.AddRow("", remove);
             }
             Ref<NoxUI::UIStackBox> row(new NoxUI::UIStackBox(NoxUI::UIOrientation::Horizontal, 6.0f));
-            Ref<NoxUI::UIButton> addRule(new NoxUI::UIButton("+ Add Rule", [this, &machine, machineIndex]()
+            Ref<NoxUI::UIButton> addRule(new NoxUI::UIButton("Add Rule", [this, &machine, machineIndex]()
             {
                 if (machineIndex < machine.Transitions.size())
                     machine.Transitions[machineIndex].Rules.push_back({ m_Asset->Graph.Parameters.empty() ? std::string() : m_Asset->Graph.Parameters.front().Name,
@@ -1654,7 +1654,7 @@ namespace Nox
             row->AddChild(remove);
             builder.AddRow("", row);
             if (m_Asset->Graph.Parameters.empty())
-                m_Details->AddChild(MutedLabel("No parameters yet: + Add on the left (a Float Speed, a Trigger Jump), then pick it in a rule."));
+                m_Details->AddChild(MutedLabel("No parameters yet: Add on the left (a Float Speed, a Trigger Jump), then pick it in a rule."));
             return;
         }
 
@@ -1768,12 +1768,12 @@ namespace Nox
                 playRaw->StyleVariant = m_AudioWanted ? "on" : "";
             });
             controls->AddChild(play);
-            Ref<NoxUI::UILabel> status = MutedLabel("", 12.5f);
+            Ref<NoxUI::UILabel> status = MutedLabel("", 13.0f);
             status->VAlign = NoxUI::UIAlignment::Center;
             NoxUI::UILabel* statusRaw = status.get();
             NoxUI::AppendSync(*statusRaw, [this, statusRaw]()
             {
-                statusRaw->Text = !m_AudioError.empty() ? "Cannot play: " + m_AudioError : !m_AudioProgram ? std::string("Loading...") : std::string();
+                statusRaw->Text = !m_AudioError.empty() ? "Cannot play: " + m_AudioError : !m_AudioProgram ? std::string("Loading") : std::string();
             });
             controls->AddChild(status);
             // The voice's output level, left and right: bars over -60 .. 0 dB, red at 0 dB and above, the dB written on them.
@@ -1822,7 +1822,7 @@ namespace Nox
             image->Tooltip = "The graph's pose on the preview mesh, every frame";
             m_PreviewImage = image;
             m_PreviewBox->AddChild(image);
-            Ref<NoxUI::UILabel> notify = MutedLabel("", 12.5f);
+            Ref<NoxUI::UILabel> notify = MutedLabel("", 13.0f);
             NoxUI::UILabel* notifyRaw = notify.get();
             NoxUI::AppendSync(*notifyRaw, [this, notifyRaw]()
             {

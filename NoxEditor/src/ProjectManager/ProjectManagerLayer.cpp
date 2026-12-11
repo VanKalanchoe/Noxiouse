@@ -141,7 +141,7 @@ namespace Nox
     ProjectManagerLayer::~ProjectManagerLayer()
     {
         *m_Alive = false;
-        // The program ending here (not a project opening): the .NET runtime an editor before it kept (File > Project Manager...) ends.
+        // The program ending here (not a project opening): the .NET runtime an editor before it kept (File > Project Manager) ends.
         if (!m_Opening)
             ScriptEngine::Shutdown();
         m_View.reset();
