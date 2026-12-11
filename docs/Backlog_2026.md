@@ -598,6 +598,17 @@ Built items many of which the user has not tested yet (marked "untested"); the p
   Emission Scale, only meshes with Emit entries are lights. Open: the user's path tracer renders black (not caused by the import as far as
   the code shows; isolation asked).
 
+- 2026-12-11 (waiting for the user's test): **Package Game on a worker thread, a cleaner Package Game window** (the user: "package
+  game freezes program until its done ... the text which appears under the package game button looks really bad"; their log: 17.9 s on
+  the main thread). `PackageJob` (`GamePackager.h/.cpp`): the scan (checks, dependencies, metadata, registry and `.nproj` as text via
+  `AssetRegistryText` / `SerializeToString`) on the main thread, then cooking, copying, the exe details, UI documents and the pack on a
+  `std::thread` with progress (step, files, bytes) and Cancel between files; the job is cancelled and joined when the editor closes.
+  The dialog: a *From Project Settings* line + **Project Settings...** button, **Package Game** / **Cancel**, a progress bar and step
+  line, then one coloured result line, **Executable**, size, **Show in Folder**, warnings; a notification when it ends. MCP
+  `package_game` answers when done or after `timeout` with the progress; `get_package_result` reads the running job. Resolution stays in
+  Project Settings (Unreal and Godot keep it there; Play uses it). A log line lists the largest folders copied from the editor's build
+  folder (to explain the 2.6 GB). Compiled (Linux + Windows-mode checks); not yet run in the editor.
+
 - 2026-12-11 (waiting for the user's test): **the packaged game crashed at start** (the user's `NoxPackaged.log`: 13 ReSTIR
   pipelines *No precompiled binary ... and slang.dll is not available*, then *Unhandled exception: nriCreatePipeline* on
   `ReSTIRDIFinalShadingGraphMask.slang`). Cause 1: a shader's cache key hashes the files it includes; the game did not find RTXDI's
@@ -609,8 +620,7 @@ Built items many of which the user has not tested yet (marked "untested"); the p
   presampling / PT run only with pipelines that built, a failed path tracer leaves the frame to the hybrid renderer, Custom Lit and the
   graph variants keep their fallbacks through `createBuiltPipeline`, the hot reload loop catches errors (ended the editor on D3D12).
   Offline: NoxRHI `PipelineFailureTest` 18 checks (Linux; Windows CI). Not run here: the engine on a GPU, a packaged game.
-  Still open from the same report: Package Game freezes the editor (17.9 s on the main thread) and copies the whole binary folder
-  (2.6 GB); the game logs *file not found* for `assets/models/Fox/Texture.png` (`Renderer::createTextureImage`, left as it is).
+  Still open from the same report: Package Game copies the whole binary folder (2.6 GB; the freeze is fixed, entry above); the game logs *file not found* for `assets/models/Fox/Texture.png` (`Renderer::createTextureImage`, left as it is).
 
 - 2026-12-11 (waiting for the user's test): **shipping settings, player settings, save games** (the user: "a clean base I can
   use to make a shippable game. settings and so on"). Project Settings > Description (Display Name, Company, Version, Copyright,

@@ -15,15 +15,74 @@
 #include <NoxUI/Widgets/UIButton.h>
 #include <NoxUI/Widgets/UILabel.h>
 #include <NoxUI/Widgets/UIModal.h>
+#include <NoxUI/Widgets/UIProgressBar.h>
+#include <SDL3/SDL_misc.h>
 
 namespace Nox
 {
+    namespace
+    {
+        std::string FormatBytes(uint64_t bytes)
+        {
+            const double mb = static_cast<double>(bytes) / (1024.0 * 1024.0);
+            return mb >= 1024.0 ? std::format("{:.2f} GB", mb / 1024.0) : std::format("{:.1f} MB", mb);
+        }
+
+        std::string FormatCount(size_t count)
+        {
+            std::string digits = std::to_string(count);
+            for (int i = static_cast<int>(digits.size()) - 3; i > 0; i -= 3)
+                digits.insert(static_cast<size_t>(i), ",");
+            return digits;
+        }
+
+        void ShowFolder(const std::filesystem::path& folder)
+        {
+            SDL_OpenURL(("file:///" + folder.generic_string()).c_str());
+        }
+    }
+
+    std::shared_ptr<PackageJob> EditorLayer::StartPackageJob(const PackageSettings& settings, std::string& error)
+    {
+        if (m_PackageJob && !m_PackageJob->IsDone())
+        {
+            error = "a package is still being written (File > Package Game shows its progress; Cancel stops it)";
+            return nullptr;
+        }
+        if (m_SceneState != SceneState::Edit)
+        {
+            error = "packaging is done in Edit mode: stop Play first";
+            return nullptr;
+        }
+        m_AssetEditors.EndPreviews(); // (the package cooks the scenes from disk; a preview's poses are not part of them)
+        SaveScene();                  // the scene as edited is what ships
+        m_PackageJob = PackageJob::Start(settings);
+        m_PackageAnnounced = false;
+        return m_PackageJob;
+    }
+
+    void EditorLayer::PollPackageJob()
+    {
+        if (!m_PackageJob || m_PackageAnnounced || !m_PackageJob->IsDone())
+            return;
+        m_PackageAnnounced = true;
+        const PackageReport& report = m_PackageJob->GetReport();
+        const char* what = m_PackageJob->GetSettings().Server ? "Package Server" : "Package Game";
+        if (report.Success)
+            Notify(report.Warnings.empty() ? NoxUI::UINotificationSeverity::Success : NoxUI::UINotificationSeverity::Warning,
+                   std::string(what) + (report.Warnings.empty() ? ": done" : std::format(": done, {} warnings", report.Warnings.size())),
+                   report.Executable.generic_string());
+        else if (report.Cancelled)
+            Notify(NoxUI::UINotificationSeverity::Warning, std::string(what) + ": cancelled", report.Error);
+        else
+            Notify(NoxUI::UINotificationSeverity::Error, std::string(what) + ": failed", report.Error);
+    }
+
     void EditorLayer::ShowPackageDialog(bool server)
     {
         UILayer* uiLayer = Application::Get().GetUILayer();
         if (!uiLayer || !Project::GetActive())
             return;
-        m_AssetEditors.EndPreviews(); // (the package cooks the scenes from disk; a preview's poses are not part of them)
         NoxUI::UIContext* context = &uiLayer->GetContext();
         // Each target its own folder by default (Build/<Project>, Build/<Project>Server); a folder typed for this target is kept.
         if (m_PackageOutputText.empty() || server != m_PackageSettings.Server)
@@ -32,6 +91,13 @@ namespace Nox
             m_PackageOutputText = (Project::GetProjectDirectory() / "Build" / name).generic_string();
         }
         m_PackageSettings.Server = server;
+
+        // What the dialog shows below its options: the job of this target, running or finished (one of the other target: nothing).
+        auto job = [this, server]() -> PackageJob*
+        {
+            return m_PackageJob && m_PackageJob->GetSettings().Server == server ? m_PackageJob.get() : nullptr;
+        };
+        auto running = [this]() { return m_PackageJob && !m_PackageJob->IsDone(); };
 
         auto content = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Vertical, 6.0f);
         content->WidthMode = NoxUI::UISizeMode::Fill;
@@ -55,41 +121,141 @@ namespace Nox
         rows.Check("Self-Contained .NET", [settings]() { return settings->SelfContainedDotNet; }, [settings](bool v) { settings->SelfContainedDotNet = v; },
                    "Copies the .NET 9 runtime into the game (about 70 MB): it runs where .NET is not installed.");
 
-        auto result = NoxUI::Label("", 13.5f);
-        Ref<NoxUI::UILabel> resultRef = result;
-        resultRef->WordWrap = true;
-        resultRef->WidthMode = NoxUI::UISizeMode::Fill;
-        Ref<NoxUI::UIButton> package(new NoxUI::UIButton(server ? "Package Server" : "Package Game", [this, resultRef]()
+        // What the game takes from Window > Project Settings (kept there, as Unreal and Godot do: the editor's Play uses them too).
+        rows.Header("From Project Settings", "Set in Window > Project Settings > Description and Packaged Game (the Project Settings... button below).");
+        rows.Text([]()
         {
-            SaveScene(); // the scene as edited is what ships
+            const Ref<Project> project = Project::GetActive();
+            if (!project)
+                return std::string();
+            const ProjectConfig& config = project->GetConfig();
+            std::string text = config.GetDisplayName() + "  " + (config.Version.empty() ? std::string("(no version)") : config.Version);
+            text += "   |   " + config.WindowMode;
+            if (config.WindowMode == "Windowed")
+                text += std::format(" {} x {}", config.ResolutionWidth, config.ResolutionHeight);
+            text += config.Icon.empty() ? "   |   default icon" : "   |   icon " + config.Icon.filename().generic_string();
+            return text;
+        });
+
+        // The button, and Cancel while it runs.
+        auto buttonRow = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Horizontal, 8.0f);
+        Ref<NoxUI::UIButton> package(new NoxUI::UIButton(server ? "Package Server" : "Package Game", [this]()
+        {
             PackageSettings run = m_PackageSettings;
             run.OutputDirectory = std::filesystem::path(m_PackageOutputText);
-            if (run.OutputDirectory.empty())
-            {
-                resultRef->Text = "Give it an output folder.";
-                return;
-            }
-            // (It runs on this thread: the editor waits until it is done -- the cook reads the asset manager.)
-            const PackageReport report = PackageGame(run);
-            if (!report.Success)
-            {
-                resultRef->Text = "Failed: " + report.Error;
-                Notify(NoxUI::UINotificationSeverity::Error, "Packaging failed", report.Error);
-                return;
-            }
-            std::string text = std::format("Done: {} assets, {} files, {:.1f} MB.\nRun {}", report.Assets, report.Files,
-                                           static_cast<double>(report.Bytes) / (1024.0 * 1024.0), report.Executable.generic_string());
-            for (const std::string& warning : report.Warnings)
-                text += "\n- " + warning;
-            resultRef->Text = text;
-            Notify(NoxUI::UINotificationSeverity::Success, "Packaged", report.Executable.generic_string());
+            std::string error;
+            if (!StartPackageJob(run, error))
+                Notify(NoxUI::UINotificationSeverity::Warning, "Package Game", error);
         }));
         package->StyleVariant = "primary";
-        package->HAlign = NoxUI::UIAlignment::Start;
-        package->Tooltip = "Saves the scene, then cooks and copies (the editor waits until it is done).";
-        content->AddChild(package);
-        content->AddChild(resultRef);
-        NoxUI::UIModal::ShowCustom(*context, server ? "Package Server" : "Package Game", content, { { "Close", {} } }, 640.0f);
+        package->Tooltip = "Saves the scene, then cooks, copies and packs on a worker thread: the editor keeps running, and closing this dialog "
+                           "does not stop it (a notification says when it is done).";
+        rows.EnableWhen(package, [running]() { return !running(); }, []() { return std::string("a package is being written"); });
+        buttonRow->AddChild(package);
+        Ref<NoxUI::UIButton> cancel(new NoxUI::UIButton("Cancel", [this]()
+        {
+            if (m_PackageJob)
+                m_PackageJob->Cancel();
+        }));
+        cancel->Tooltip = "Stops after the file being copied; the output folder keeps a partial package.";
+        rows.ShowWhen(cancel, [job]() { PackageJob* current = job(); return current && !current->IsDone(); });
+        buttonRow->AddChild(cancel);
+        content->AddChild(buttonRow);
+
+        // Progress while it runs.
+        Ref<NoxUI::UIProgressBar> bar(new NoxUI::UIProgressBar(0.0f));
+        bar->WidthMode = NoxUI::UISizeMode::Fill;
+        NoxUI::UIProgressBar* barRaw = bar.get();
+        NoxUI::AppendSync(*barRaw, [job, barRaw]()
+        {
+            if (PackageJob* current = job())
+            {
+                const PackageProgress progress = current->GetProgress();
+                barRaw->SetFraction(progress.BytesTotal > 0 ? static_cast<float>(static_cast<double>(progress.BytesDone) / static_cast<double>(progress.BytesTotal))
+                                    : progress.FilesTotal > 0 ? static_cast<float>(progress.FilesDone) / static_cast<float>(progress.FilesTotal) : 0.0f);
+            }
+        });
+        rows.ShowWhen(bar, [job]() { PackageJob* current = job(); return current && !current->IsDone(); });
+        content->AddChild(bar);
+        Ref<NoxUI::UIElement> step = rows.Text([job]()
+        {
+            PackageJob* current = job();
+            if (!current)
+                return std::string();
+            const PackageProgress progress = current->GetProgress();
+            std::string text = current->IsCancelling() ? "Cancelling..." : progress.Step;
+            if (progress.Step == "Copying files")
+                text += std::format(": {} of {} files, {} of {}", FormatCount(progress.FilesDone), FormatCount(progress.FilesTotal),
+                                    FormatBytes(progress.BytesDone), FormatBytes(progress.BytesTotal));
+            return text + std::format("   ({:.0f} s)", progress.Seconds);
+        });
+        rows.ShowWhen(step, [job]() { PackageJob* current = job(); return current && !current->IsDone(); });
+
+        // The result once it is done: one line saying how it ended, the executable with Show in Folder, the size, the warnings. (Their
+        // text is asked for every frame, also while hidden: `done()` is null until there is a finished job.)
+        auto done = [job]() -> const PackageReport* { PackageJob* current = job(); return current && current->IsDone() ? &current->GetReport() : nullptr; };
+        auto finished = [done](auto test) { return [done, test]() { const PackageReport* report = done(); return report && test(*report); }; };
+        Ref<NoxUI::UIElement> succeeded = rows.Text([done]()
+        {
+            const PackageReport* report = done();
+            return !report ? std::string()
+                           : std::format("Packaged in {:.1f} s{}", report->Seconds, report->Warnings.empty() ? "" : std::format(" with {} warnings", report->Warnings.size()));
+        }, { 0.42f, 0.82f, 0.50f, 1.0f });
+        rows.ShowWhen(succeeded, finished([](const PackageReport& report) { return report.Success; }));
+        Ref<NoxUI::UIElement> failed = rows.Text([done]() { const PackageReport* report = done(); return report ? "Failed: " + report->Error : std::string(); },
+                                                 { 0.95f, 0.45f, 0.42f, 1.0f });
+        rows.ShowWhen(failed, finished([](const PackageReport& report) { return !report.Success && !report.Cancelled; }));
+        Ref<NoxUI::UIElement> cancelled = rows.Text([done]() { const PackageReport* report = done(); return report ? report->Error : std::string(); },
+                                                    { 0.95f, 0.75f, 0.35f, 1.0f });
+        rows.ShowWhen(cancelled, finished([](const PackageReport& report) { return report.Cancelled; }));
+
+        Ref<NoxUI::UILabel> executablePath = NoxUI::Label("", 13.0f);
+        executablePath->WordWrap = true;
+        executablePath->WidthMode = NoxUI::UISizeMode::Fill;
+        NoxUI::UILabel* executablePathRaw = executablePath.get();
+        NoxUI::AppendSync(*executablePathRaw, [done, executablePathRaw]()
+        {
+            if (const PackageReport* report = done(); report && executablePathRaw->Text != report->Executable.generic_string())
+                executablePathRaw->Text = report->Executable.generic_string();
+        });
+        Ref<NoxUI::UIElement> executable = rows.Row("Executable", executablePath, "Start this file to run the game.");
+        rows.ShowWhen(executable, finished([](const PackageReport& report) { return report.Success; }));
+        Ref<NoxUI::UIElement> size = rows.Text([done]()
+        {
+            const PackageReport* report = done();
+            if (!report)
+                return std::string();
+            return std::format("{} assets, {} files, {}", FormatCount(report->Assets), FormatCount(report->Files), FormatBytes(report->Bytes)) +
+                   (report->Cooked > 0 ? std::format(" ({} cooked now)", report->Cooked) : std::string());
+        });
+        rows.ShowWhen(size, finished([](const PackageReport& report) { return report.Success; }));
+        Ref<NoxUI::UIElement> show = rows.Button("Show in Folder", [this, done]()
+        {
+            if (const PackageReport* report = done())
+                ShowFolder(report->Executable.empty() ? std::filesystem::path(m_PackageOutputText) : report->Executable.parent_path());
+        }, "Opens the output folder in the file manager.");
+        rows.ShowWhen(show, finished([](const PackageReport& report) { return report.Success || report.Cancelled; }));
+        Ref<NoxUI::UIElement> warnings = rows.Text([done]()
+        {
+            const PackageReport* report = done();
+            if (!report)
+                return std::string();
+            std::string text = std::format("Warnings ({}):", report->Warnings.size());
+            for (const std::string& warning : report->Warnings)
+                text += "\n- " + warning;
+            return text;
+        }, { 0.95f, 0.75f, 0.35f, 1.0f });
+        rows.ShowWhen(warnings, finished([](const PackageReport& report) { return !report.Warnings.empty(); }));
+
+        NoxUI::UIModal::ShowCustom(*context, server ? "Package Server" : "Package Game", content,
+                                   { { "Project Settings...", [this, uiLayer]()
+                                       {
+                                           if (!m_ProjectSettings.GetRoot())
+                                               m_ProjectSettings.BuildUI(&uiLayer->GetContext());
+                                           OpenToolWindow("Project Settings", m_ProjectSettings.GetRoot(), { 470.0f, 640.0f });
+                                       } },
+                                     { "Close", {} } },
+                                   640.0f);
     }
 
     void EditorLayer::ShowSaveTemplateDialog()

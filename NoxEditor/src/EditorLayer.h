@@ -322,6 +322,12 @@ namespace Nox
         std::unique_ptr<Mcp::McpEditor> m_Mcp;
 #endif
         PackageSettings m_PackageSettings;
+        // The package running or last run (File > Package Game / Package Server, MCP package_game): on a worker, the editor keeps
+        // running; OnUpdate announces its end once (PollPackageJob).
+        std::shared_ptr<PackageJob> m_PackageJob;
+        bool m_PackageAnnounced = true;
+        void PollPackageJob();
+        std::shared_ptr<PackageJob> StartPackageJob(const PackageSettings& settings, std::string& error);
         std::string m_PackageOutputText;
         StreamingTestWorldGenerator::Settings m_TestWorldSettings = [] { StreamingTestWorldGenerator::Settings s; s.TargetGigabytes = 2.0f; return s; }();
         std::optional<glm::dvec3> m_FocusOnOpen;

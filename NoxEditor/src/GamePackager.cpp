@@ -3,6 +3,9 @@
 #include <yaml-cpp/yaml.h>
 
 #include <algorithm>
+#include <chrono>
+#include <format>
+#include <map>
 #include <cstdlib>
 #include <fstream>
 #include <regex>
@@ -31,23 +34,26 @@ namespace Nox
 {
     namespace
     {
-        struct Copier
+        double Now()
         {
-            PackageReport& Report;
+            return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+        }
 
-            bool File(const std::filesystem::path& source, const std::filesystem::path& destination)
+        struct CopyItem
+        {
+            std::filesystem::path Source;
+            std::filesystem::path Destination;
+            uint64_t Bytes = 0;
+        };
+
+        // Collects what the worker copies (the copy step then knows its total and shows its progress).
+        struct Lister
+        {
+            std::vector<CopyItem>& Items;
+
+            void File(const std::filesystem::path& source, const std::filesystem::path& destination)
             {
-                std::error_code error;
-                std::filesystem::create_directories(destination.parent_path(), error);
-                std::filesystem::copy_file(source, destination, std::filesystem::copy_options::overwrite_existing, error);
-                if (error)
-                {
-                    Report.Warnings.push_back("Could not copy " + source.generic_string() + ": " + error.message());
-                    return false;
-                }
-                ++Report.Files;
-                Report.Bytes += std::filesystem::file_size(destination, error);
-                return true;
+                Items.push_back({ source, destination, 0 });
             }
 
             template <typename Skip>
@@ -68,6 +74,21 @@ namespace Nox
                 }
             }
         };
+
+        bool CopyOne(const std::filesystem::path& source, const std::filesystem::path& destination, PackageReport& report)
+        {
+            std::error_code error;
+            std::filesystem::create_directories(destination.parent_path(), error);
+            std::filesystem::copy_file(source, destination, std::filesystem::copy_options::overwrite_existing, error);
+            if (error)
+            {
+                report.Warnings.push_back("Could not copy " + source.generic_string() + ": " + error.message());
+                return false;
+            }
+            ++report.Files;
+            report.Bytes += std::filesystem::file_size(destination, error);
+            return true;
+        }
 
         std::string Lower(std::string text)
         {
@@ -100,7 +121,7 @@ namespace Nox
         // Project Settings > Description in the copied executable (Windows: its icon and Details tab) and the icon PNG next to the game
         // (NoxRuntime sets it as the window's icon on every platform).
         void WriteExecutableDetails(const ProjectConfig& config, const std::filesystem::path& projectDirectory, const std::filesystem::path& executable,
-                                    const std::filesystem::path& gameFolder, bool server, Copier& copier, PackageReport& report)
+                                    const std::filesystem::path& gameFolder, bool server, PackageReport& report)
         {
             std::array<uint16_t, 4> numbers{};
             if (!ParseVersionNumbers(config.Version, numbers))
@@ -133,7 +154,7 @@ namespace Nox
                     icon = Packaging::BuildIconResources(pixels, static_cast<uint32_t>(width), static_cast<uint32_t>(height));
                     stbi_image_free(pixels);
                     if (!server)
-                        copier.File(source, gameFolder / config.Icon); // (the window's icon)
+                        CopyOne(source, gameFolder / config.Icon, report); // (the window's icon)
                 }
                 else
                     report.Warnings.push_back("The project's Icon " + source.generic_string() + " could not be read (" + stbi_failure_reason() +
@@ -149,86 +170,74 @@ namespace Nox
         }
     }
 
-    PackageReport PackageGame(const PackageSettings& settings)
+    struct PackageJob::Plan
     {
-        PackageReport report;
+        ProjectConfig Config;
+        std::filesystem::path ProjectDirectory;
+        std::filesystem::path AssetDirectory;
+        std::filesystem::path BinaryDirectory;
+        std::filesystem::path EngineFolder;
+        std::filesystem::path Output;
+        std::filesystem::path Runtime;
+        std::string BaseName;
+        std::string ExecutableName;
+        std::string AssemblyName;
+        std::vector<std::filesystem::path> AssemblyFiles; // the project's script assembly (.dll, .deps.json, .runtimeconfig.json)
+        std::vector<AssetMetadata> Assets;                 // copies: the worker never reads the asset manager
+        std::vector<std::filesystem::path> CellFiles;
+        std::string RegistryText;
+        std::string ProjectText;
+    };
+
+    std::shared_ptr<PackageJob> PackageJob::Start(const PackageSettings& settings)
+    {
+        std::shared_ptr<PackageJob> job(new PackageJob());
+        job->m_Settings = settings;
+        job->m_StartTime = Now();
+        PackageReport& report = job->m_Report;
+        auto refuse = [&](std::string error)
+        {
+            report.Error = std::move(error);
+            job->m_Done.store(true, std::memory_order_release);
+            NOX_CORE_ERROR("Package Game: {}", report.Error);
+            return job;
+        };
+
         Ref<Project> project = Project::GetActive();
         if (!project)
-        {
-            report.Error = "No project is open.";
-            return report;
-        }
-        const ProjectConfig& config = project->GetConfig();
+            return refuse("No project is open.");
+        auto plan = std::make_unique<Plan>();
+        plan->Config = project->GetConfig();
+        const ProjectConfig& config = plan->Config;
         auto assetManager = project->GetEditorAssetManager();
-        const std::filesystem::path assetDirectory = Project::GetActiveAssetDirectory();
-        const std::filesystem::path binaryDirectory = SDL_GetBasePath() ? std::filesystem::path(SDL_GetBasePath()) : std::filesystem::current_path();
-        const std::filesystem::path engineAssets = std::filesystem::current_path() / "assets";
-        const std::filesystem::path output = settings.OutputDirectory;
-
-        const std::string baseName = settings.Server ? config.Name + "Server" : config.Name;
+        plan->ProjectDirectory = project->GetProjectDirectory();
+        plan->AssetDirectory = Project::GetActiveAssetDirectory();
+        plan->BinaryDirectory = SDL_GetBasePath() ? std::filesystem::path(SDL_GetBasePath()) : std::filesystem::current_path();
+        plan->EngineFolder = std::filesystem::current_path();
+        plan->Output = settings.OutputDirectory;
+        plan->BaseName = settings.Server ? config.Name + "Server" : config.Name;
 #ifdef _WIN32
-        const std::filesystem::path runtime = binaryDirectory / "NoxRuntime.exe";
-        const std::string executableName = baseName + ".exe";
+        plan->Runtime = plan->BinaryDirectory / "NoxRuntime.exe";
+        plan->ExecutableName = plan->BaseName + ".exe";
 #else
-        const std::filesystem::path runtime = binaryDirectory / "NoxRuntime";
-        const std::string executableName = baseName;
+        plan->Runtime = plan->BinaryDirectory / "NoxRuntime";
+        plan->ExecutableName = plan->BaseName;
 #endif
         if (!settings.Server && Lower(config.Name).ends_with("server"))
             report.Warnings.push_back("The project's name ends with \"Server\": its game executable would start as a dedicated server "
                                       "(an executable named <Name>Server always does) -- rename the project");
-        if (!std::filesystem::exists(runtime))
-        {
-            report.Error = "NoxRuntime is not built next to the editor (" + runtime.generic_string() +
-                           "). Configure CMake with -DNOX_BUILD_RUNTIME=ON and build it first.";
-            return report;
-        }
-        if (output.empty())
-        {
-            report.Error = "Choose an output folder.";
-            return report;
-        }
-        if (IsWithin(assetDirectory, output) || IsWithin(output, assetDirectory))
-        {
-            report.Error = "The output folder cannot be inside the project's assets (or contain them).";
-            return report;
-        }
+        if (!std::filesystem::exists(plan->Runtime))
+            return refuse("NoxRuntime is not built next to the editor (" + plan->Runtime.generic_string() +
+                          "). Configure CMake with -DNOX_BUILD_RUNTIME=ON and build it first.");
+        if (plan->Output.empty())
+            return refuse("Choose an output folder.");
+        if (IsWithin(plan->AssetDirectory, plan->Output) || IsWithin(plan->Output, plan->AssetDirectory))
+            return refuse("The output folder cannot be inside the project's assets (or contain them).");
         if (config.StartScene == 0)
-        {
-            report.Error = "The project has no start scene (set one by saving a scene as the start scene).";
-            return report;
-        }
+            return refuse("The project has no start scene (set one by saving a scene as the start scene).");
 
         std::error_code error;
-        std::filesystem::create_directories(output, error);
-        std::filesystem::remove_all(output / "Game", error);
-        Copier copier{ report };
-
-        const std::string assemblyName = ScriptEngine::GetProjectAssemblyName();
-        copier.Tree(binaryDirectory, output, [&](const std::filesystem::path& relative, bool directory)
-        {
-            if (directory && relative.parent_path() == "Scripts" && relative.filename() != "Core" && relative.filename() != assemblyName)
-                return true;
-            if (directory)
-                return IsWithin(binaryDirectory / relative, output) || (relative.parent_path().empty() && Lower(relative.filename().string()) == "assets") ||
-                       (settings.Server && relative.parent_path().empty() &&
-                        (Lower(relative.filename().string()) == "shaders" || Lower(relative.filename().string()) == "agilitysdk"));
-            const std::string name = Lower(relative.filename().string());
-            const std::string extension = Lower(relative.extension().string());
-            if (settings.PrecompiledShadersOnly &&
-                ((name.rfind("slang", 0) == 0 || name == "dxcompiler.dll" || name == "dxil.dll") &&
-                 (extension == ".dll" || extension == ".so" || extension == ".dylib")))
-                return true;
-            // Never ship the D3D12 debug validation layer or NVIDIA Nsight Perf SDK binary in packaged games;
-            // AgilitySDK/D3D12Core.dll and third-party license notices are copied automatically.
-            if (name == "d3d12sdklayers.dll" || name == "sl.nvperf.dll")
-                return true;
-            return name.rfind("noxeditor", 0) == 0 || name.rfind("noxruntime", 0) == 0 || extension == ".pdb" || extension == ".ilk" ||
-                   extension == ".exp" || extension == ".lib" || extension == ".log" || name == "imgui.ini";
-        });
-        report.Executable = output / executableName;
-        copier.File(runtime, report.Executable);
-        WriteExecutableDetails(config, project->GetProjectDirectory(), report.Executable, output / "Game", settings.Server, copier, report);
-
+        plan->AssemblyName = ScriptEngine::GetProjectAssemblyName();
         {
             std::filesystem::path core, game;
             if (ScriptEngine::FindAssemblies(core, game))
@@ -238,61 +247,21 @@ namespace Nox
                     std::filesystem::path source = game;
                     source.replace_extension(extension);
                     if (std::filesystem::exists(source, error))
-                        copier.File(source, output / "Scripts" / assemblyName / source.filename());
+                        plan->AssemblyFiles.push_back(source);
                 }
             }
             else
                 report.Warnings.push_back("The project's script assembly was not found (build its scripts first): scripts will not run");
         }
 
-        if (settings.SelfContainedDotNet)
-        {
-            std::vector<std::filesystem::path> roots;
-            if (const char* dotnetRoot = std::getenv("DOTNET_ROOT"))
-                roots.emplace_back(dotnetRoot);
-#ifdef _WIN32
-            if (const char* programFiles = std::getenv("ProgramFiles"))
-                roots.push_back(std::filesystem::path(programFiles) / "dotnet");
-#else
-            roots.insert(roots.end(), { "/usr/share/dotnet", "/usr/lib/dotnet", "/usr/local/share/dotnet" });
-#endif
-            bool copied = false;
-            for (const std::filesystem::path& root : roots)
-            {
-                auto newest10 = [&](const std::filesystem::path& folder)
-                {
-                    std::filesystem::path best;
-                    for (const auto& entry : std::filesystem::directory_iterator(folder, error))
-                    {
-                        const std::string name = entry.path().filename().string();
-                        if (entry.is_directory(error) && name.rfind("10.", 0) == 0 && (best.empty() || name > best.filename().string()))
-                            best = entry.path();
-                    }
-                    return best;
-                };
-                const std::filesystem::path fxr = newest10(root / "host/fxr");
-                const std::filesystem::path framework = newest10(root / "shared/Microsoft.NETCore.App");
-                if (fxr.empty() || framework.empty())
-                    continue;
-                auto all = [](const std::filesystem::path&, bool) { return false; };
-                copier.Tree(fxr, output / "dotnet/host/fxr" / fxr.filename(), all);
-                copier.Tree(framework, output / "dotnet/shared/Microsoft.NETCore.App" / framework.filename(), all);
-                copied = true;
-                break;
-            }
-            if (!copied)
-                report.Warnings.push_back("Self-contained .NET: no .NET 10 runtime found (DOTNET_ROOT, Program Files/dotnet): the game needs one installed");
-        }
-
         if (!settings.Server)
         {
-            if (const Renderer* renderer = Application::Get().GetRenderer();
-                renderer && renderer->GetCustomLitStatus().ShaderCount > 0 && !renderer->GetCustomLitStatus().Ready)
-                report.Warnings.push_back("The project's Material Shaders do not compile (" + renderer->GetCustomLitStatus().Message +
-                                          "): Custom Lit materials are lit as Default Lit in the game until they do and it is packaged again");
             if (const Renderer* renderer = Application::Get().GetRenderer(); renderer)
             {
                 const Renderer::CustomLitStatus& status = renderer->GetCustomLitStatus();
+                if (status.ShaderCount > 0 && !status.Ready)
+                    report.Warnings.push_back("The project's Material Shaders do not compile (" + status.Message +
+                                              "): Custom Lit materials are lit as Default Lit in the game until they do and it is packaged again");
                 if (status.Building)
                     report.Warnings.push_back("The project's Material Shaders / material graphs are still compiling: package again once the "
                                               "editor says Built, or the game may lack them");
@@ -304,39 +273,7 @@ namespace Nox
             }
         }
 
-        for (const char* folder : { "shaders", "fonts", "textures" })
-        {
-            if (settings.Server)
-                break;
-            if (std::filesystem::exists(engineAssets / folder))
-                copier.Tree(engineAssets / folder, output / "assets" / folder, [](const std::filesystem::path&, bool) { return false; });
-            else
-                report.Warnings.push_back(std::string("The engine's assets/") + folder + " folder was not found in the engine folder " + std::filesystem::current_path().generic_string() +
-                                          " (see the \"Engine folder\" line at the top of the Output Log; --engine-folder=<path> picks one)");
-        }
-
-        // RTXDI's headers (ReSTIR DI / GI / PT and their material graph variants include them). A shader's cache key hashes the files it
-        // includes, so a game that cannot find them computes other keys than the editor and finds no binary -- the packaged game's
-        // "No precompiled binary for 'assets/shaders/RTXDI/...'" on 2026-12-11. The editor reads them from the source tree; an installed
-        // editor already has them in assets/shaders/ThirdParty (copied above). The game finds them there (Renderer::createCompiler).
-        if (!settings.Server && !std::filesystem::exists(output / "assets/shaders/ThirdParty/RTXDI/Include"))
-        {
-            bool found = false;
-            for (const char* candidate : { "../NoxCore/vendors/RTXDI/Include", "../../NoxCore/vendors/RTXDI/Include", "../../../NoxCore/vendors/RTXDI/Include" })
-            {
-                const std::filesystem::path include = std::filesystem::current_path() / candidate;
-                if (!std::filesystem::exists(include / "Rtxdi"))
-                    continue;
-                copier.Tree(include, output / "assets/shaders/ThirdParty/RTXDI/Include", [](const std::filesystem::path&, bool) { return false; });
-                found = true;
-                break;
-            }
-            if (!found)
-                report.Warnings.push_back("RTXDI's shader headers (NoxCore/vendors/RTXDI/Include) were not found next to the engine folder " +
-                                          std::filesystem::current_path().generic_string() +
-                                          ": the game cannot find the ReSTIR shaders' binaries and runs without ReSTIR (its fallbacks)");
-        }
-
+        // The assets the game needs (the asset manager belongs to the main thread).
         std::vector<AssetHandle> roots{ config.StartScene };
         if (const AssetHandle mixer = assetManager->FindHandleByPath(config.AudioMixer, AssetType::AudioMixer))
             roots.push_back(mixer);
@@ -354,6 +291,7 @@ namespace Nox
                     roots.push_back(handle);
             }
         }
+        const std::filesystem::path& assetDirectory = plan->AssetDirectory;
         std::vector<std::filesystem::path> scripts;
         for (auto it = std::filesystem::recursive_directory_iterator(assetDirectory, error); !error && it != std::filesystem::recursive_directory_iterator(); it.increment(error))
         {
@@ -361,10 +299,9 @@ namespace Nox
                 scripts.push_back(it->path());
         }
         std::unordered_set<AssetHandle> assets = assetManager->CollectDependencies(roots, scripts);
-        std::vector<std::filesystem::path> cellFiles;
         for (size_t found = 0;;)
         {
-            cellFiles.clear();
+            plan->CellFiles.clear();
             for (AssetHandle handle : assets)
             {
                 const AssetMetadata& metadata = assetManager->GetMetadata(handle);
@@ -386,14 +323,14 @@ namespace Nox
                 for (const auto& entry : std::filesystem::directory_iterator(assetDirectory / cellDirectory, error))
                 {
                     if (entry.is_regular_file(error) && entry.path().extension() == ".noxcell")
-                        cellFiles.push_back(entry.path());
+                        plan->CellFiles.push_back(entry.path());
                 }
             }
-            if (cellFiles.size() == found)
+            if (plan->CellFiles.size() == found)
                 break;
-            found = cellFiles.size();
+            found = plan->CellFiles.size();
             std::vector<std::filesystem::path> tokenFiles = scripts;
-            tokenFiles.insert(tokenFiles.end(), cellFiles.begin(), cellFiles.end());
+            tokenFiles.insert(tokenFiles.end(), plan->CellFiles.begin(), plan->CellFiles.end());
             assets = assetManager->CollectDependencies(roots, tokenFiles);
         }
         if (settings.Server)
@@ -406,138 +343,422 @@ namespace Nox
             });
         }
         report.Assets = assets.size();
-
-        const std::filesystem::path gameAssets = output / "Game" / config.AssetDirectory;
-        auto copyAsset = [&](const std::filesystem::path& relative)
-        {
-            const std::filesystem::path source = assetDirectory / relative;
-            if (std::filesystem::exists(source, error))
-                copier.File(source, gameAssets / relative);
-        };
-        auto copyWithCompanions = [&](const std::filesystem::path& relative)
-        {
-            copyAsset(relative);
-            const std::filesystem::path folder = (assetDirectory / relative).parent_path();
-            const std::string prefix = relative.filename().string() + ".";
-            for (const auto& entry : std::filesystem::directory_iterator(folder, error))
-            {
-                const std::string name = entry.path().filename().string();
-                if (entry.is_regular_file(error) && name.size() > prefix.size() && name.rfind(prefix, 0) == 0)
-                    copyAsset(relative.parent_path() / name);
-            }
-        };
-
+        plan->Assets.reserve(assets.size());
         for (AssetHandle handle : assets)
+            plan->Assets.push_back(assetManager->GetMetadata(handle));
+        plan->RegistryText = assetManager->AssetRegistryText(assets);
+        plan->ProjectText = ProjectSerializer(project).SerializeToString();
+
+        job->m_Plan = std::move(plan);
+        job->SetStep("Starting");
+        NOX_CORE_INFO("Package Game: {} assets found in {:.0f} ms; copying, cooking and packing on a worker thread (the editor keeps running)",
+                      report.Assets, (Now() - job->m_StartTime) * 1000.0);
+        PackageJob* raw = job.get(); // (the worker ends before the job: ~PackageJob waits for it)
+        job->m_Worker = std::thread([raw]() { raw->Run(); });
+        return job;
+    }
+
+    PackageJob::~PackageJob()
+    {
+        if (m_Worker.joinable())
         {
-            const AssetMetadata& metadata = assetManager->GetMetadata(handle);
-            switch (metadata.Type)
+            if (!IsDone())
+                NOX_CORE_WARN("Package Game: cancelled (the editor or the project closed while it ran); the output folder holds a partial package");
+            Cancel();
+            m_Worker.join();
+        }
+    }
+
+    void PackageJob::Wait()
+    {
+        if (m_Worker.joinable())
+            m_Worker.join();
+    }
+
+    void PackageJob::SetStep(std::string step)
+    {
+        std::lock_guard lock(m_StepMutex);
+        m_Step = std::move(step);
+    }
+
+    PackageProgress PackageJob::GetProgress() const
+    {
+        PackageProgress progress;
+        {
+            std::lock_guard lock(m_StepMutex);
+            progress.Step = m_Step;
+        }
+        progress.BytesDone = m_BytesDone.load(std::memory_order_relaxed);
+        progress.BytesTotal = m_BytesTotal.load(std::memory_order_relaxed);
+        progress.FilesDone = m_FilesDone.load(std::memory_order_relaxed);
+        progress.FilesTotal = m_FilesTotal.load(std::memory_order_relaxed);
+        progress.Seconds = IsDone() ? m_Report.Seconds : Now() - m_StartTime;
+        return progress;
+    }
+
+    void PackageJob::Run()
+    {
+        const Plan& plan = *m_Plan;
+        const PackageSettings& settings = m_Settings;
+        const ProjectConfig& config = plan.Config;
+        PackageReport& report = m_Report;
+        const std::filesystem::path& output = plan.Output;
+        const std::filesystem::path& assetDirectory = plan.AssetDirectory;
+        const std::filesystem::path& binaryDirectory = plan.BinaryDirectory;
+        const std::filesystem::path engineAssets = plan.EngineFolder / "assets";
+        const std::filesystem::path gameAssets = output / "Game" / config.AssetDirectory;
+        std::error_code error;
+        auto stopped = [&]()
+        {
+            if (!Cancelled())
+                return false;
+            report.Cancelled = true;
+            report.Error = "Cancelled: the output folder holds a partial package (package again to finish it).";
+            return true;
+        };
+
+        try
+        {
+            SetStep("Preparing the output folder");
+            std::filesystem::create_directories(output, error);
+            std::filesystem::remove_all(output / "Game", error);
+
+            // 1. Textures not cooked yet (the game reads only cooked textures).
+            std::vector<const AssetMetadata*> toCook;
+            for (const AssetMetadata& metadata : plan.Assets)
             {
-            case AssetType::Texture2D:
-            {
+                if (metadata.Type != AssetType::Texture2D)
+                    continue;
                 std::filesystem::path cooked = metadata.FilePath;
                 if (cooked.extension() != ".ntex")
                     cooked.replace_extension(".ntex");
-                if (!std::filesystem::exists(assetDirectory / cooked, error) && TextureImporter::CookTexture(assetDirectory, metadata))
+                if (!std::filesystem::exists(assetDirectory / cooked, error))
+                    toCook.push_back(&metadata);
+            }
+            m_FilesTotal.store(toCook.size());
+            for (size_t i = 0; i < toCook.size() && !stopped(); ++i)
+            {
+                SetStep(std::format("Cooking textures ({} of {})", i + 1, toCook.size()));
+                if (TextureImporter::CookTexture(assetDirectory, *toCook[i]))
                     ++report.Cooked;
-                if (std::filesystem::exists(assetDirectory / cooked, error))
-                    copyWithCompanions(cooked);
-                else
+                m_FilesDone.store(i + 1);
+            }
+            if (stopped())
+                return Finish();
+
+            // 2. Everything to copy.
+            SetStep("Listing files");
+            std::vector<CopyItem> items;
+            Lister list{ items };
+            list.Tree(binaryDirectory, output, [&](const std::filesystem::path& relative, bool directory)
+            {
+                if (directory && relative.parent_path() == "Scripts" && relative.filename() != "Core" && relative.filename() != plan.AssemblyName)
+                    return true;
+                if (directory)
+                    return IsWithin(binaryDirectory / relative, output) || (relative.parent_path().empty() && Lower(relative.filename().string()) == "assets") ||
+                           (settings.Server && relative.parent_path().empty() &&
+                            (Lower(relative.filename().string()) == "shaders" || Lower(relative.filename().string()) == "agilitysdk"));
+                const std::string name = Lower(relative.filename().string());
+                const std::string extension = Lower(relative.extension().string());
+                if (settings.PrecompiledShadersOnly &&
+                    ((name.rfind("slang", 0) == 0 || name == "dxcompiler.dll" || name == "dxil.dll") &&
+                     (extension == ".dll" || extension == ".so" || extension == ".dylib")))
+                    return true;
+                // Never ship the D3D12 debug validation layer or NVIDIA Nsight Perf SDK binary in packaged games;
+                // AgilitySDK/D3D12Core.dll and third-party license notices are copied automatically.
+                if (name == "d3d12sdklayers.dll" || name == "sl.nvperf.dll")
+                    return true;
+                return name.rfind("noxeditor", 0) == 0 || name.rfind("noxruntime", 0) == 0 || extension == ".pdb" || extension == ".ilk" ||
+                       extension == ".exp" || extension == ".lib" || extension == ".log" || name == "imgui.ini";
+            });
+            const size_t binaryItems = items.size();
+            report.Executable = output / plan.ExecutableName;
+            list.File(plan.Runtime, report.Executable);
+            for (const std::filesystem::path& source : plan.AssemblyFiles)
+                list.File(source, output / "Scripts" / plan.AssemblyName / source.filename());
+
+            if (settings.SelfContainedDotNet)
+            {
+                std::vector<std::filesystem::path> roots;
+                if (const char* dotnetRoot = std::getenv("DOTNET_ROOT"))
+                    roots.emplace_back(dotnetRoot);
+#ifdef _WIN32
+                if (const char* programFiles = std::getenv("ProgramFiles"))
+                    roots.push_back(std::filesystem::path(programFiles) / "dotnet");
+#else
+                roots.insert(roots.end(), { "/usr/share/dotnet", "/usr/lib/dotnet", "/usr/local/share/dotnet" });
+#endif
+                bool copied = false;
+                for (const std::filesystem::path& root : roots)
                 {
-                    copyAsset(metadata.SourceFilePath.empty() ? metadata.FilePath : metadata.SourceFilePath);
-                    report.Warnings.push_back("Not cooked yet, shipped as source: " + metadata.FilePath.generic_string());
+                    auto newest10 = [&](const std::filesystem::path& folder)
+                    {
+                        std::filesystem::path best;
+                        for (const auto& entry : std::filesystem::directory_iterator(folder, error))
+                        {
+                            const std::string name = entry.path().filename().string();
+                            if (entry.is_directory(error) && name.rfind("10.", 0) == 0 && (best.empty() || name > best.filename().string()))
+                                best = entry.path();
+                        }
+                        return best;
+                    };
+                    const std::filesystem::path fxr = newest10(root / "host/fxr");
+                    const std::filesystem::path framework = newest10(root / "shared/Microsoft.NETCore.App");
+                    if (fxr.empty() || framework.empty())
+                        continue;
+                    auto all = [](const std::filesystem::path&, bool) { return false; };
+                    list.Tree(fxr, output / "dotnet/host/fxr" / fxr.filename(), all);
+                    list.Tree(framework, output / "dotnet/shared/Microsoft.NETCore.App" / framework.filename(), all);
+                    copied = true;
+                    break;
                 }
-                break;
+                if (!copied)
+                    report.Warnings.push_back("Self-contained .NET: no .NET 10 runtime found (DOTNET_ROOT, Program Files/dotnet): the game needs one installed");
             }
-            case AssetType::MeshSource:
+
+            for (const char* folder : { "shaders", "fonts", "textures" })
             {
-                copyWithCompanions(metadata.FilePath);
-                const std::filesystem::path folder = metadata.FilePath.parent_path();
-                for (const std::string& uri : GltfUris(assetDirectory / metadata.FilePath))
-                    copyAsset(folder / uri);
-                break;
+                if (settings.Server)
+                    break;
+                if (std::filesystem::exists(engineAssets / folder))
+                    list.Tree(engineAssets / folder, output / "assets" / folder, [](const std::filesystem::path&, bool) { return false; });
+                else
+                    report.Warnings.push_back(std::string("The engine's assets/") + folder + " folder was not found in the engine folder " + plan.EngineFolder.generic_string() +
+                                              " (see the \"Engine folder\" line at the top of the Output Log; --engine-folder=<path> picks one)");
             }
-            case AssetType::UIDocument:
+
+            // RTXDI's headers (ReSTIR DI / GI / PT and their material graph variants include them). A shader's cache key hashes the files
+            // it includes, so a game that cannot find them computes other keys than the editor and finds no binary -- the packaged game's
+            // "No precompiled binary for 'assets/shaders/RTXDI/...'" on 2026-12-11. The editor reads them from the source tree; an
+            // installed editor has them in assets/shaders/ThirdParty (listed above). The game finds them there (Renderer::createCompiler).
+            if (!settings.Server && !std::filesystem::exists(engineAssets / "shaders/ThirdParty/RTXDI/Include"))
             {
-                const std::filesystem::path srcNui = assetDirectory / metadata.FilePath;
+                bool found = false;
+                for (const char* candidate : { "../NoxCore/vendors/RTXDI/Include", "../../NoxCore/vendors/RTXDI/Include", "../../../NoxCore/vendors/RTXDI/Include" })
+                {
+                    const std::filesystem::path include = plan.EngineFolder / candidate;
+                    if (!std::filesystem::exists(include / "Rtxdi"))
+                        continue;
+                    list.Tree(include, output / "assets/shaders/ThirdParty/RTXDI/Include", [](const std::filesystem::path&, bool) { return false; });
+                    found = true;
+                    break;
+                }
+                if (!found)
+                    report.Warnings.push_back("RTXDI's shader headers (NoxCore/vendors/RTXDI/Include) were not found next to the engine folder " +
+                                              plan.EngineFolder.generic_string() +
+                                              ": the game cannot find the ReSTIR shaders' binaries and runs without ReSTIR (its fallbacks)");
+            }
+
+            auto listAsset = [&](const std::filesystem::path& relative)
+            {
+                const std::filesystem::path source = assetDirectory / relative;
+                if (std::filesystem::exists(source, error))
+                    list.File(source, gameAssets / relative);
+            };
+            auto listWithCompanions = [&](const std::filesystem::path& relative)
+            {
+                listAsset(relative);
+                const std::filesystem::path folder = (assetDirectory / relative).parent_path();
+                const std::string prefix = relative.filename().string() + ".";
+                for (const auto& entry : std::filesystem::directory_iterator(folder, error))
+                {
+                    const std::string name = entry.path().filename().string();
+                    if (entry.is_regular_file(error) && name.size() > prefix.size() && name.rfind(prefix, 0) == 0)
+                        listAsset(relative.parent_path() / name);
+                }
+            };
+            std::vector<const AssetMetadata*> uiDocuments;
+            for (const AssetMetadata& metadata : plan.Assets)
+            {
+                switch (metadata.Type)
+                {
+                case AssetType::Texture2D:
+                {
+                    std::filesystem::path cooked = metadata.FilePath;
+                    if (cooked.extension() != ".ntex")
+                        cooked.replace_extension(".ntex");
+                    if (std::filesystem::exists(assetDirectory / cooked, error))
+                        listWithCompanions(cooked);
+                    else
+                    {
+                        listAsset(metadata.SourceFilePath.empty() ? metadata.FilePath : metadata.SourceFilePath);
+                        report.Warnings.push_back("Not cooked yet, shipped as source: " + metadata.FilePath.generic_string());
+                    }
+                    break;
+                }
+                case AssetType::MeshSource:
+                {
+                    listWithCompanions(metadata.FilePath);
+                    const std::filesystem::path folder = metadata.FilePath.parent_path();
+                    for (const std::string& uri : GltfUris(assetDirectory / metadata.FilePath))
+                        listAsset(folder / uri);
+                    break;
+                }
+                case AssetType::UIDocument:
+                {
+                    if (metadata.FilePath.extension() == ".nuib")
+                        listAsset(metadata.FilePath);
+                    else
+                        uiDocuments.push_back(&metadata); // (cooked straight into the game after the copy)
+                    // Any referenced UI media (images, SVGs, Lottie JSONs, videos) too.
+                    UIDocumentAsset probe;
+                    if (probe.Load(assetDirectory / metadata.FilePath))
+                    {
+                        for (const std::string& media : probe.CollectReferencedMediaPaths())
+                        {
+                            const std::filesystem::path relMedia(media);
+                            if (std::filesystem::exists(assetDirectory / relMedia, error))
+                                listAsset(relMedia);
+                        }
+                    }
+                    break;
+                }
+                default:
+                    listWithCompanions(metadata.FilePath);
+                    break;
+                }
+            }
+            for (const std::filesystem::path& cell : plan.CellFiles)
+                listWithCompanions(cell.lexically_relative(assetDirectory));
+
+            // Sizes, and where the editor's folder's bytes come from (the user's package was 2.6 GB: the log says what makes it up).
+            uint64_t total = 0;
+            std::map<std::string, uint64_t> binaryShare;
+            for (size_t i = 0; i < items.size(); ++i)
+            {
+                items[i].Bytes = std::filesystem::file_size(items[i].Source, error);
+                if (error)
+                    items[i].Bytes = 0;
+                total += items[i].Bytes;
+                if (i < binaryItems)
+                {
+                    const std::filesystem::path relative = items[i].Source.lexically_relative(binaryDirectory);
+                    const std::string top = std::distance(relative.begin(), relative.end()) > 1 ? relative.begin()->string() + "/" : std::string("(files next to the editor)");
+                    binaryShare[top] += items[i].Bytes;
+                }
+            }
+            {
+                std::vector<std::pair<std::string, uint64_t>> shares(binaryShare.begin(), binaryShare.end());
+                std::sort(shares.begin(), shares.end(), [](const auto& a, const auto& b) { return a.second > b.second; });
+                std::string text;
+                for (size_t i = 0; i < shares.size() && i < 8; ++i)
+                    text += std::format("{}{} {:.1f} MB", i ? ", " : "", shares[i].first, static_cast<double>(shares[i].second) / (1024.0 * 1024.0));
+                NOX_CORE_INFO("Package Game: {} files, {:.1f} MB to copy; the editor's folder {} ({} files): {}", items.size(),
+                              static_cast<double>(total) / (1024.0 * 1024.0), binaryDirectory.generic_string(), binaryItems, text);
+            }
+
+            // 3. Copy.
+            SetStep("Copying files");
+            m_FilesDone.store(0);
+            m_BytesDone.store(0);
+            m_FilesTotal.store(items.size());
+            m_BytesTotal.store(total);
+            for (const CopyItem& item : items)
+            {
+                if (stopped())
+                    return Finish();
+                CopyOne(item.Source, item.Destination, report);
+                m_FilesDone.fetch_add(1, std::memory_order_relaxed);
+                m_BytesDone.fetch_add(item.Bytes, std::memory_order_relaxed);
+            }
+
+            // 4. The executable's icon and details (Project Settings > Description).
+            SetStep("Writing the executable's icon and details");
+            WriteExecutableDetails(config, plan.ProjectDirectory, report.Executable, output / "Game", settings.Server, report);
+
+            // 5. UI documents, cooked into the game.
+            for (size_t i = 0; i < uiDocuments.size() && !stopped(); ++i)
+            {
+                const AssetMetadata& metadata = *uiDocuments[i];
+                SetStep(std::format("Cooking UI documents ({} of {})", i + 1, uiDocuments.size()));
                 std::filesystem::path cookedRel = metadata.FilePath;
                 cookedRel.replace_extension(".nuib");
                 const std::filesystem::path dstNuib = gameAssets / cookedRel;
-
-                if (metadata.FilePath.extension() == ".nuib")
+                std::string cookErr;
+                if (NoxUI::UIDocument::CookFile(assetDirectory / metadata.FilePath, dstNuib, &cookErr, true))
                 {
-                    copyAsset(metadata.FilePath);
+                    ++report.Cooked;
+                    ++report.Files;
+                    report.Bytes += std::filesystem::file_size(dstNuib, error);
                 }
                 else
                 {
-                    std::string cookErr;
-                    if (NoxUI::UIDocument::CookFile(srcNui, dstNuib, &cookErr, true))
-                    {
-                        ++report.Cooked;
-                        ++report.Files;
-                        report.Bytes += std::filesystem::file_size(dstNuib, error);
-                    }
-                    else
-                    {
-                        copyWithCompanions(metadata.FilePath);
-                        report.Warnings.push_back("Could not cook UI document " + metadata.FilePath.generic_string() +
-                                                  " (" + cookErr + "); shipped as XML");
-                    }
+                    CopyOne(assetDirectory / metadata.FilePath, gameAssets / metadata.FilePath, report);
+                    report.Warnings.push_back("Could not cook UI document " + metadata.FilePath.generic_string() + " (" + cookErr + "); shipped as XML");
                 }
+            }
+            if (stopped())
+                return Finish();
 
-                // Package any referenced UI media (images, SVGs, Lottie JSONs, videos) into Content.npak too.
-                UIDocumentAsset probe;
-                if (probe.Load(srcNui))
+            // 6. The game's asset registry (only its assets) and project file, as Start read them.
+            SetStep("Writing the asset registry and project file");
+            {
+                const std::filesystem::path registry = gameAssets / config.AssetRegistryPath;
+                std::filesystem::create_directories(registry.parent_path(), error);
+                std::ofstream(registry, std::ios::binary | std::ios::trunc) << plan.RegistryText;
+                const std::filesystem::path projectFile = output / "Game" / (config.Name + ".nproj");
+                std::filesystem::create_directories(projectFile.parent_path(), error);
+                std::ofstream file(projectFile, std::ios::binary | std::ios::trunc);
+                file << plan.ProjectText;
+                if (!file)
+                    report.Warnings.push_back("Could not write the project file");
+            }
+
+            // 7. The pack.
+            if (settings.PackFiles)
+            {
+                SetStep("Writing Content.npak");
+                std::vector<std::filesystem::path> files;
+                for (auto it = std::filesystem::recursive_directory_iterator(gameAssets, error); !error && it != std::filesystem::recursive_directory_iterator(); it.increment(error))
                 {
-                    for (const std::string& media : probe.CollectReferencedMediaPaths())
-                    {
-                        const std::filesystem::path relMedia(media);
-                        if (std::filesystem::exists(assetDirectory / relMedia, error))
-                            copyAsset(relMedia);
-                    }
+                    if (it->is_regular_file(error))
+                        files.push_back(it->path().lexically_relative(gameAssets));
                 }
-                break;
+                std::sort(files.begin(), files.end());
+                std::string packError;
+                uint64_t packBytes = 0;
+                if (VFS::WritePack(output / "Game" / "Content.npak", gameAssets, files, packError, &packBytes))
+                {
+                    std::filesystem::remove_all(gameAssets, error);
+                    report.Files = report.Files - std::min(report.Files, files.size()) + 1;
+                    NOX_CORE_INFO("Packed {} files into Content.npak ({:.1f} MB)", files.size(), static_cast<double>(packBytes) / (1024.0 * 1024.0));
+                }
+                else
+                    report.Warnings.push_back("Could not write the pack (" + packError + "): the assets stay loose");
             }
-            default:
-                copyWithCompanions(metadata.FilePath);
-                break;
-            }
+
+            report.Success = true;
         }
-
-        for (const std::filesystem::path& cell : cellFiles)
-            copyWithCompanions(cell.lexically_relative(assetDirectory));
-
-        assetManager->SerializeAssetRegistry(gameAssets / config.AssetRegistryPath, assets);
-
-        if (settings.PackFiles)
+        catch (const std::exception& exception)
         {
-            std::vector<std::filesystem::path> files;
-            for (auto it = std::filesystem::recursive_directory_iterator(gameAssets, error); !error && it != std::filesystem::recursive_directory_iterator(); it.increment(error))
-            {
-                if (it->is_regular_file(error))
-                    files.push_back(it->path().lexically_relative(gameAssets));
-            }
-            std::sort(files.begin(), files.end());
-            std::string packError;
-            uint64_t packBytes = 0;
-            if (VFS::WritePack(output / "Game" / "Content.npak", gameAssets, files, packError, &packBytes))
-            {
-                std::filesystem::remove_all(gameAssets, error);
-                report.Files = report.Files - std::min(report.Files, files.size()) + 1;
-                NOX_CORE_INFO("Packed {} files into Content.npak ({:.1f} MB)", files.size(), static_cast<double>(packBytes) / (1024.0 * 1024.0));
-            }
-            else
-                report.Warnings.push_back("Could not write the pack (" + packError + "): the assets stay loose");
+            report.Error = std::string("Packaging stopped: ") + exception.what();
         }
+        Finish();
+    }
 
-        ProjectSerializer serializer(project);
-        if (!serializer.Serialize(output / "Game" / (config.Name + ".nproj")))
-            report.Warnings.push_back("Could not write the project file");
+    void PackageJob::Finish()
+    {
+        PackageReport& report = m_Report;
+        report.Seconds = Now() - m_StartTime;
+        SetStep(report.Success ? "Done" : report.Cancelled ? "Cancelled" : "Failed");
+        if (report.Success)
+        {
+            if (report.Cooked > 0)
+                NOX_CORE_INFO("Package Game: cooked {} textures / UI documents that were not cooked yet", report.Cooked);
+            NOX_CORE_INFO("Packaged {}: {} assets, {} files, {:.1f} MB in {:.1f} s -> {}", m_Plan->BaseName, report.Assets, report.Files,
+                          static_cast<double>(report.Bytes) / (1024.0 * 1024.0), report.Seconds, m_Plan->Output.generic_string());
+        }
+        else if (report.Cancelled)
+            NOX_CORE_WARN("Package Game: {}", report.Error);
+        else
+            NOX_CORE_ERROR("Package Game: {}", report.Error);
+        m_Done.store(true, std::memory_order_release);
+    }
 
-        report.Success = true;
-        if (report.Cooked > 0)
-            NOX_CORE_INFO("Package Game: cooked {} textures that were not cooked yet", report.Cooked);
-        NOX_CORE_INFO("Packaged {}: {} assets, {} files, {:.1f} MB -> {}", baseName, report.Assets, report.Files,
-                      static_cast<double>(report.Bytes) / (1024.0 * 1024.0), output.generic_string());
-        return report;
+    PackageReport PackageGame(const PackageSettings& settings)
+    {
+        std::shared_ptr<PackageJob> job = PackageJob::Start(settings);
+        job->Wait();
+        return job->GetReport();
     }
 }

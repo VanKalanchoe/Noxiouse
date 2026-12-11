@@ -105,9 +105,12 @@ namespace Nox::Mcp
         // MCP4 part 2: graphs and packaging.
         // A graph replaced through its editor window (opened when it is not): one undo step there, compiled, saved. "" or why not.
         std::function<std::string(AssetHandle graph, NodeGraph replacement)> ApplyGraph;
-        // File > Package Game / Package Server: the scene saved first (what ships is the scene as edited), then packaged -- on this
-        // thread, the editor waits (as the dialog does).
-        std::function<PackageReport(const PackageSettings& settings)> Package;
+        // File > Package Game / Package Server: the scene saved first (what ships is the scene as edited), then packaged on a worker
+        // thread (the editor keeps running; the dialog shows the same job). Null with `error` set when it cannot start (one still running,
+        // not in Edit mode).
+        std::function<std::shared_ptr<PackageJob>(const PackageSettings& settings, std::string& error)> Package;
+        // The last package job (the dialog's or package_game's), running or finished; null when there was none this session.
+        std::function<std::shared_ptr<PackageJob>()> CurrentPackage;
 
         // MCP5: the games this Play started with MCP servers (empty: none -- Standalone, or the Play setting is off).
         std::function<std::vector<RuntimeEndpoint>()> Runtimes;

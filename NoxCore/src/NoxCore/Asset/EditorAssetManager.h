@@ -114,6 +114,8 @@ namespace Nox
         std::unordered_set<AssetHandle> CollectDependencies(const std::vector<AssetHandle>& roots, const std::vector<std::filesystem::path>& extraTokenFiles) const;
         // The registry with only these assets, written to `path` (a packaged game's registry).
         void SerializeAssetRegistry(const std::filesystem::path& path, const std::unordered_set<AssetHandle>& handles) const;
+        // Its text (Package Game reads it on the main thread and writes it from its worker).
+        std::string AssetRegistryText(const std::unordered_set<AssetHandle>& handles) const;
         // The registered asset of this type at a path under the asset directory (or as its source), 0 when there is none.
         AssetHandle FindHandleByPath(const std::filesystem::path& path, AssetType type) const override;
         AssetHandle ResolvePath(const std::filesystem::path& path, AssetType type) override;

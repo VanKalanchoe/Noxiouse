@@ -14,6 +14,13 @@ namespace Nox
 
     bool ProjectSerializer::Serialize(const std::filesystem::path& filePath)
     {
+        std::ofstream fout(filePath);
+        fout << SerializeToString();
+        return true;
+    }
+
+    std::string ProjectSerializer::SerializeToString() const
+    {
         const auto& config = m_Project->GetConfig();
         
         YAML::Emitter out;
@@ -82,11 +89,7 @@ namespace Nox
             }
             out << YAML::EndMap; // Root
         }
-        
-        std::ofstream fout(filePath);
-        fout << out.c_str();
-
-        return true;
+        return out.c_str();
     }
 
     bool ProjectSerializer::Deserialize(const std::filesystem::path& filePath)
