@@ -598,6 +598,18 @@ Built items many of which the user has not tested yet (marked "untested"); the p
   Emission Scale, only meshes with Emit entries are lights. Open: the user's path tracer renders black (not caused by the import as far as
   the code shows; isolation asked).
 
+- 2026-12-11 (waiting for the user's test): **splash window, Project Manager in the same process, mixer packed, no Fox texture in
+  packaged games** (the user: "yes splash window, switch in same process, skip fox in packaged ... packaged game shows a warning the
+  projects audio mixer (Audio/Mixer.nmixer) is not in the asset registry"). `Core/SplashWindow` (CPU-drawn borderless SDL window,
+  the start-up screen's layout and colours) from `Application`'s start until `Renderer::initRenderer` shows the hidden main window
+  before the swapchain (`onWindowShown`); `--nosplash` (multiplayer Play's players). `EditorLayer::OpenProjectManager`: wait for the GPU,
+  pop the editor (its destructor unloads the project's assembly only -- `ScriptEngine::UnloadProjectAssembly` / `IScriptBackend::
+  UnloadModule`, the .NET runtime stays -- and `Project::CloseActive`), `UILayer::ResetDockSpace` (panels, torn-out panel windows),
+  push the Project Manager. The mixer file NoxAudio makes is registered in `OpenProject` and by `PackageJob`. `IsPackagedGameFolder`
+  skips `createTextureImage` in a packaged game (the user allowed this one change). Tested here: `IsPackagedGameFolder` (3 checks), the
+  splash drawn under Xvfb. Not run here: the hand-over on Windows, going back and opening a project again with scripts, packaging.
+  Still open: no Streamline for the Project Manager.
+
 - 2026-12-11 (waiting for the user's test): **Project Settings > Input explained** (the user: "i dont understand your input system and
   the input section in project settings"). The Input card's notes now say in three steps what actions, mapping contexts and the
   default list are, how a script reads an action, and what Priority / Consume Input do; the manual's input page has *What Project
@@ -615,8 +627,8 @@ Built items many of which the user has not tested yet (marked "untested"); the p
   and DeepDVC's included), five unrequested `sl.*` plugins, 1,050 verbose Streamline lines. **NoxRHI 54b4dc7 (main):**
   `streamlineVerboseLog` (off: warnings and errors), `NOXRHI_STREAMLINE_UNUSED_DLLS`; NoxEditor's build deletes those DLLs. The log has
   milliseconds; `Project open:` lines time the open by part and the editor's first frame (the log showed 188 ms for the open itself, so
-  the rest is measured first). File > Project Manager starts a new process (full start-up again). Open, to decide with the user: a
-  splash window before the device, the Project Manager in the same process, no Streamline for the Project Manager.
+  the rest is measured first). File > Project Manager started a new process (full start-up again); the splash and the same-process
+  switch followed the same day (entry above).
 
 - 2026-12-11 (waiting for the user's test): **Package Game on a worker thread, a cleaner Package Game window** (the user: "package
   game freezes program until its done ... the text which appears under the package game button looks really bad"; their log: 17.9 s on

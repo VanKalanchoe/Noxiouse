@@ -286,9 +286,7 @@ namespace Nox
         Ref<Project> project = Project::GetActive();
         if (!project)
             return;
-        std::filesystem::path relative = project->GetConfig().AudioMixer;
-        if (relative.empty())
-            relative = "Audio/DefaultMixer.nmixer";
+        const std::filesystem::path relative = ProjectMixerPath(project->GetConfig().AudioMixer);
         NoxAudio::AudioMixer::LoadMixer(Project::GetActiveAssetDirectory() / relative, create);
     }
 

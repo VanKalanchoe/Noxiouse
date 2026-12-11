@@ -1,4 +1,6 @@
 #pragma once
+#include <array>
+#include <cstddef>
 #include <cstdint>
 #include <string>
 #include <string_view>
@@ -17,6 +19,15 @@ namespace Nox
     };
 
     enum class StartupScreenColor : uint8_t { Background, Title, Text, Muted, BarBack, BarFill, Count };
+    // The palette in sRGB, one a StartupScreenColor (the start-up screen and the splash window draw the same colours).
+    inline constexpr std::array<std::array<uint8_t, 3>, static_cast<size_t>(StartupScreenColor::Count)> kStartupScreenColors = { {
+        { 24, 24, 28 },    // Background (the old shader window's)
+        { 236, 236, 240 }, // Title
+        { 210, 210, 214 }, // Text
+        { 140, 140, 150 }, // Muted
+        { 50, 50, 58 },    // BarBack
+        { 70, 140, 255 },  // BarFill
+    } };
 
     struct StartupScreenRect
     {

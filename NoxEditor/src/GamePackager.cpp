@@ -19,6 +19,7 @@
 #include "NoxCore/Asset/EditorAssetManager.h"
 #include "NoxCore/Asset/TextureImporter.h"
 #include "NoxCore/Asset/UIDocumentAsset.h"
+#include "NoxCore/Audio/AudioMixer.h"
 #include <NoxUI/Core/UIDocument.h>
 #include "NoxCore/Core/Application.h"
 #include "NoxCore/Core/Log.h"
@@ -275,10 +276,17 @@ namespace Nox
 
         // The assets the game needs (the asset manager belongs to the main thread).
         std::vector<AssetHandle> roots{ config.StartScene };
-        if (const AssetHandle mixer = assetManager->FindHandleByPath(config.AudioMixer, AssetType::AudioMixer))
+        // The mixer the game loads (AudioMixer::LoadProjectMixer). A file on disk the registry does not list yet (a project opened by
+        // an older editor, which made the file without registering it) is registered here, as EditorLayer::OpenProject does now.
+        const std::filesystem::path mixerPath = AudioMixer::ProjectMixerPath(config.AudioMixer);
+        AssetHandle mixer = assetManager->FindHandleByPath(mixerPath, AssetType::AudioMixer);
+        std::error_code mixerError;
+        if (!mixer && std::filesystem::exists(Project::GetActiveAssetDirectory() / mixerPath, mixerError))
+            mixer = assetManager->RegisterExistingFile(mixerPath, AssetType::AudioMixer);
+        if (mixer)
             roots.push_back(mixer);
         else
-            report.Warnings.push_back("The project's audio mixer (" + config.AudioMixer.generic_string() + ") is not in the asset registry: the game uses the default buses");
+            report.Warnings.push_back("The project has no audio mixer file (" + mixerPath.generic_string() + "): the game uses the default buses");
         // The default input mapping contexts (Project Settings > Input) and, through them, their actions.
         for (const ProjectInputContext& input : config.InputContexts)
             if (input.Context && assetManager->IsAssetHandleValid(input.Context))

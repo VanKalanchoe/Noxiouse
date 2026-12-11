@@ -15,6 +15,7 @@
 #include <cfloat>
 #include <chrono>
 #include "NoxCore/Core/WorldUnits.h"
+#include "NoxCore/Core/EngineFolder.h"
 #include <cmath>
 #include <fstream>
 #include <cctype>
@@ -610,7 +611,8 @@ namespace Nox
         return packed;
     }
 
-    Renderer::Renderer(std::shared_ptr<Window> window, bool isEditor) : m_window(std::move(window)), m_isEditor(isEditor)
+    Renderer::Renderer(std::shared_ptr<Window> window, bool isEditor, std::function<void()> onWindowShown)
+        : m_window(std::move(window)), m_onWindowShown(std::move(onWindowShown)), m_isEditor(isEditor)
     {
         NOX_CORE_INFO("Renderer Start");
 
@@ -1034,6 +1036,15 @@ namespace Nox
 
     void Renderer::initRenderer()
     {
+        // A main window made hidden while the splash covered the device's creation (Application, SplashWindow) shows now: the
+        // swapchain is made for a shown window, and the start-up screen below draws in it at once.
+        if (SDL_Window* handle = m_window ? m_window->getHandle() : nullptr; handle && (SDL_GetWindowFlags(handle) & SDL_WINDOW_HIDDEN))
+        {
+            SDL_ShowWindow(handle);
+            SDL_RaiseWindow(handle);
+        }
+        if (m_onWindowShown)
+            std::exchange(m_onWindowShown, {})();
         createSwapChain();
         {
             // The start-up screen in the main window from its first moment (the window was white until the first frame), drawn while
@@ -3030,6 +3041,14 @@ namespace Nox
 
     void Renderer::createTextureImage()
     {
+        // A packaged game ships assets/shaders, fonts and textures only (GamePackager), not the editor's sample model folder: the
+        // load could only fail there and log an error.
+        if (!m_isEditor)
+        {
+            const char* basePath = SDL_GetBasePath();
+            if (IsPackagedGameFolder(basePath ? basePath : ""))
+                return;
+        }
         m_textureResource = TextureImporter::LoadTexture2D(TEXTURE_PATH_FOX, {}, this);
     }
 

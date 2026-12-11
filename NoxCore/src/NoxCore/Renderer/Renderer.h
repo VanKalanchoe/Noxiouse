@@ -294,7 +294,9 @@ namespace Nox
     class Renderer
     {
     public:
-        Renderer(std::shared_ptr<Nox::Window> window, bool isEditor);
+        // `onWindowShown`: called once the main window is shown, right before the swapchain (a window made hidden while a splash
+        // covered the start is shown then; the application closes its splash in it).
+        Renderer(std::shared_ptr<Nox::Window> window, bool isEditor, std::function<void()> onWindowShown = {});
         ~Renderer();
 
         NoxUI::UIDrawList* GetUIDrawList() { return &m_uiDrawList; }
@@ -1910,6 +1912,7 @@ namespace Nox
         inline static Renderer* s_Instance = nullptr;
         std::unique_ptr<Renderer2D> m_renderer2D;
         std::shared_ptr<Nox::Window> m_window;
+        std::function<void()> m_onWindowShown;
         nri::Device m_device{};
         // Profiling (NOX_PROFILING_ENABLED): timestamp queries for the frame command buffer.
         nri::GpuProfiler m_gpuProfiler{};

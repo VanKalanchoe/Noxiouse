@@ -47,4 +47,16 @@ namespace Nox
         }
         return search;
     }
+
+    bool IsPackagedGameFolder(const std::filesystem::path& executableDirectory)
+    {
+        std::error_code error;
+        const std::filesystem::path game = executableDirectory / "Game";
+        if (executableDirectory.empty() || !std::filesystem::is_directory(game, error))
+            return false;
+        for (std::filesystem::directory_iterator it(game, error), end; !error && it != end; it.increment(error))
+            if (it->path().extension() == ".nproj")
+                return true;
+        return false;
+    }
 }

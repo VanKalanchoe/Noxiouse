@@ -15,6 +15,7 @@
 #include "NoxCore/Console/Console.h"
 #include "NoxCore/Core/EngineFolder.h"
 #include "NoxCore/Core/Input.h"
+#include "NoxCore/Core/SplashWindow.h"
 #include "NoxCore/Input/InputSystem.h"
 #include "NoxCore/Events/InputEvents.h"
 #include "NoxCore/Events/WindowEvents.h"
@@ -54,6 +55,15 @@ namespace Nox
         NOX_CORE_INFO("Application Start");
 
         s_Application = this;
+
+        // The splash first (SplashWindow): the window the start shows until the main window can draw its start-up screen.
+        if (!m_Specification.Headless && !m_Specification.CommandLineArgs.HasSwitch("--nosplash"))
+        {
+            m_Splash = std::make_unique<SplashWindow>("Starting " + (m_Specification.Name.empty() ? std::string("Nox") : m_Specification.Name),
+                                                      "Tasks and audio");
+            if (!m_Splash->IsShown())
+                m_Splash.reset();
+        }
 
         NoxTasks::SetLogCallback([](NoxTasks::LogLevel level, std::string_view message)
         {
@@ -134,12 +144,26 @@ namespace Nox
         if (m_Specification.CommandLineArgs.WantsD3D12())
             m_Specification.WindowSpec.IsVulkan = false;
 #endif
+        if (m_Splash)
+        {
+            m_Specification.WindowSpec.StartHidden = true;
+#ifdef __APPLE__
+            const char* graphics = "Metal";
+#else
+            const char* graphics = m_Specification.WindowSpec.IsVulkan ? "Vulkan" : "D3D12";
+#endif
+            m_Splash->SetDetail(std::string("The graphics device (") + graphics + ")");
+        }
         m_Window = std::make_shared<Window>(m_Specification.WindowSpec);
         // Gamepads (Input N4): SDL reports each pad as it is plugged in, and the ones already there, as SDL_EVENT_GAMEPAD_ADDED.
         if (!SDL_InitSubSystem(SDL_INIT_GAMEPAD))
             NOX_CORE_WARN("Input: SDL's gamepad support did not start ({}): no gamepads", SDL_GetError());
 
-        renderer = std::make_unique<Renderer>(m_Window, m_Specification.isEditor);
+        // The renderer shows the main window right before its swapchain and the start-up screen; the splash goes then.
+        renderer = std::make_unique<Renderer>(m_Window, m_Specification.isEditor, [this]() { m_Splash.reset(); });
+        m_Splash.reset(); // (when the renderer never got that far)
+        if (m_Window && m_Window->getHandle() && (SDL_GetWindowFlags(m_Window->getHandle()) & SDL_WINDOW_HIDDEN))
+            SDL_ShowWindow(m_Window->getHandle());
 
         if (m_Specification.isEditor && m_Window && m_Window->getHandle())
             m_UILayer = PushLayer<UILayer>(*m_Window, *renderer);
@@ -483,6 +507,13 @@ namespace
     }
 }
 
+// A window event of the main window (not the splash's or another SDL window's: their sizes are not the swapchain's).
+static bool IsMainWindowEvent(Nox::AppState& state, const SDL_Event& event)
+{
+    SDL_Window* mainWindow = state.app->getWindow() ? state.app->getWindow()->getHandle() : nullptr;
+    return mainWindow && event.window.windowID == SDL_GetWindowID(mainWindow);
+}
+
 /* This function runs when a new event (mouse input, keypresses, etc) occurs. */
 SDL_AppResult SDL_AppEvent(void* appstate, SDL_Event* currentEvent)
 {
@@ -525,6 +556,8 @@ SDL_AppResult SDL_AppEvent(void* appstate, SDL_Event* currentEvent)
         {
             if (!applicationState->app->GetRenderer())
                 return SDL_APP_CONTINUE;
+            if (!IsMainWindowEvent(*applicationState, *currentEvent))
+                return SDL_APP_CONTINUE;
             applicationState->app->GetRenderer()->resizeWindow();
 
             int width, height;
@@ -539,6 +572,8 @@ SDL_AppResult SDL_AppEvent(void* appstate, SDL_Event* currentEvent)
         {
             if (!applicationState->app->GetRenderer())
                 return SDL_APP_CONTINUE;
+            if (!IsMainWindowEvent(*applicationState, *currentEvent))
+                return SDL_APP_CONTINUE;
             applicationState->app->GetRenderer()->resizeWindow();
 
             int width, height;
@@ -551,12 +586,14 @@ SDL_AppResult SDL_AppEvent(void* appstate, SDL_Event* currentEvent)
         }
     case SDL_EVENT_WINDOW_MINIMIZED:
         {
-            minimized = true;
+            if (IsMainWindowEvent(*applicationState, *currentEvent))
+                minimized = true;
             return SDL_APP_CONTINUE;
         }
     case SDL_EVENT_WINDOW_RESTORED:
         {
-            minimized = false;
+            if (IsMainWindowEvent(*applicationState, *currentEvent))
+                minimized = false;
             return SDL_APP_CONTINUE;
         }
     case SDL_EVENT_MOUSE_MOTION:

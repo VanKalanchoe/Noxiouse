@@ -55,6 +55,10 @@ namespace Nox
         NoxUI::UIViewportManager* GetViewportManager() { return m_ViewportManager.get(); }
 
         void SetRoot(const Ref<NoxUI::UIElement>& root);
+        // The UI a layer built goes with it (the editor going back to the Project Manager): no root, the dock space's panels and
+        // floating panels gone, and the OS windows of panels torn out of the main window closed. The dock space itself stays (empty,
+        // in no parent) for the next layer; the UI renderer is kept as it is.
+        void ResetDockSpace();
         void AttachDockSpace(NoxUI::UIDockSpace* dockSpace);
         Ref<NoxUI::UIDockNode> AddPanel(
             const std::string& title,

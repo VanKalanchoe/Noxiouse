@@ -213,6 +213,13 @@ namespace Nox
         return s_Backend->LoadModule(core, game);
     }
 
+    void ScriptEngine::UnloadProjectAssembly()
+    {
+        OnRuntimeStop();
+        if (s_Backend)
+            s_Backend->UnloadModule();
+    }
+
     void ScriptEngine::Shutdown()
     {
         OnRuntimeStop();

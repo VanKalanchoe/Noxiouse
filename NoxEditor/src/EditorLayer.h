@@ -326,6 +326,8 @@ namespace Nox
         // running; OnUpdate announces its end once (PollPackageJob).
         std::chrono::steady_clock::time_point m_OpenStarted; // the constructor's start (the Project Manager's click)
         bool m_OpenTimingLogged = false;
+        // File > Project Manager... (OpenProjectManager): the destructor closes the project but keeps the .NET runtime for the next one.
+        bool m_ReturningToProjectManager = false;
         std::shared_ptr<PackageJob> m_PackageJob;
         bool m_PackageAnnounced = true;
         void PollPackageJob();

@@ -19,6 +19,8 @@ namespace Nox
             flags |= SDL_WINDOW_RESIZABLE;
         if (m_Specification.Borderless)
             flags |= SDL_WINDOW_BORDERLESS;
+        if (m_Specification.StartHidden)
+            flags |= SDL_WINDOW_HIDDEN;
 #ifdef __APPLE__
         flags |= SDL_WINDOW_METAL;
 #else

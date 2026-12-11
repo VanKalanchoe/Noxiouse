@@ -41,6 +41,11 @@ namespace Nox
         static void Init() { NoxAudio::AudioMixer::Init(); }
         static void Shutdown() { NoxAudio::AudioMixer::Shutdown(); }
         static void LoadProjectMixer(bool create = false);
+        // The project's mixer file, relative to its asset directory: Project Settings' Audio Mixer, else Audio/DefaultMixer.nmixer.
+        static std::filesystem::path ProjectMixerPath(const std::filesystem::path& configured)
+        {
+            return configured.empty() ? std::filesystem::path("Audio/DefaultMixer.nmixer") : configured;
+        }
         static const std::filesystem::path& GetPath() { return NoxAudio::AudioMixer::GetPath(); }
         static bool Save() { return NoxAudio::AudioMixer::Save(); }
         static bool IsDirty() { return NoxAudio::AudioMixer::IsDirty(); }
