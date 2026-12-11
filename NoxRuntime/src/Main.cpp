@@ -1,4 +1,7 @@
 #include "NoxCore/Core/Application.h"
+#include "NoxCore/Project/PlayerSettings.h"
+#include "NoxCore/Project/Project.h"
+#include "NoxCore/Project/ProjectSerializer.h"
 
 #include "RuntimeLayer.h"
 
@@ -37,6 +40,29 @@ namespace Nox
         specification.WindowSpec.Height = 1080;
         specification.CommandLineArgs = args;
         specification.isEditor = false;
+        // The game's window before it exists: its title (the project's Display Name) and, when it opens Windowed, its size -- the
+        // player's (Settings.yaml in the player's folder), else the project's Default Resolution -- in pixels, fitted to the screen.
+        // (A window resized once the renderer runs rebuilds the swapchain and render targets mid-load.)
+        if (!args.IsDedicatedServer())
+        {
+            if (const std::filesystem::path projectFile = FindRuntimeProjectFile(args); !projectFile.empty())
+            {
+                Ref<Project> project = CreateRef<Project>(); // (only read here: Project::Load in RuntimeLayer makes it the active one)
+                if (ProjectSerializer(project).Deserialize(projectFile))
+                {
+                    const ProjectConfig& config = project->GetConfig();
+                    PlayerSettingsData player;
+                    PlayerSettings::LoadFrom(Project::GetPlayerDataDirectory(config, projectFile.parent_path(), true) / "Settings.yaml", player);
+                    const ResolvedPlayerSettings resolved = ResolvePlayerSettings(player, config.WindowMode, config.ResolutionWidth,
+                                                                                  config.ResolutionHeight, config.RenderQuality);
+                    specification.Name = config.GetDisplayName();
+                    specification.WindowSpec.Width = resolved.Width;
+                    specification.WindowSpec.Height = resolved.Height;
+                    specification.WindowSpec.ScaleByDisplay = false; // (pixels, as the player picked them)
+                    specification.WindowSpec.FitToDisplay = true;
+                }
+            }
+        }
         // --window-size=w,h / --window-pos=x,y with --windowed (screen coordinates; the editor's multiplayer Play tiles its players'
         // windows this way): the window is created there at that size. (Resizing it after the renderer started rebuilt the swapchain,
         // the render targets and DLSS in the frames the scene and its voxel world were loading -- the window showed garbage until

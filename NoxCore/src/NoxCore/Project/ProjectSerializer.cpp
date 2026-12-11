@@ -37,6 +37,14 @@ namespace Nox
                 out << YAML::Key << "PhysicalSurfaces" << YAML::Value << YAML::Flow << config.PhysicalSurfaces;
                 if (!config.Company.empty())
                     out << YAML::Key << "Company" << YAML::Value << config.Company;
+                if (!config.DisplayName.empty())
+                    out << YAML::Key << "DisplayName" << YAML::Value << config.DisplayName;
+                out << YAML::Key << "Version" << YAML::Value << config.Version;
+                if (!config.Copyright.empty())
+                    out << YAML::Key << "Copyright" << YAML::Value << config.Copyright;
+                if (!config.Icon.empty())
+                    out << YAML::Key << "Icon" << YAML::Value << config.Icon.generic_string();
+                out << YAML::Key << "Resolution" << YAML::Value << YAML::Flow << YAML::BeginSeq << config.ResolutionWidth << config.ResolutionHeight << YAML::EndSeq;
                 if (!config.InputContexts.empty())
                 {
                     out << YAML::Key << "InputContexts" << YAML::Value << YAML::BeginSeq;
@@ -134,6 +142,19 @@ namespace Nox
         }
         if (projectNode["Company"])
             config.Company = projectNode["Company"].as<std::string>();
+        config.DisplayName = projectNode["DisplayName"] ? projectNode["DisplayName"].as<std::string>() : std::string();
+        config.Version = projectNode["Version"] ? projectNode["Version"].as<std::string>() : std::string("1.0.0");
+        config.Copyright = projectNode["Copyright"] ? projectNode["Copyright"].as<std::string>() : std::string();
+        config.Icon = projectNode["Icon"] ? std::filesystem::path(projectNode["Icon"].as<std::string>()) : std::filesystem::path();
+        if (const YAML::Node resolution = projectNode["Resolution"]; resolution && resolution.IsSequence() && resolution.size() == 2)
+        {
+            const uint32_t width = resolution[0].as<uint32_t>(0), height = resolution[1].as<uint32_t>(0);
+            if (width >= 320 && height >= 240 && width <= 16384 && height <= 16384)
+            {
+                config.ResolutionWidth = width;
+                config.ResolutionHeight = height;
+            }
+        }
         config.InputContexts.clear();
         if (const YAML::Node contexts = projectNode["InputContexts"]; contexts && contexts.IsSequence())
         {

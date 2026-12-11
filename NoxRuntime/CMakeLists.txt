@@ -20,6 +20,9 @@ else()
 endif()
 
 target_sources(${PROJECT_NAME} PRIVATE ${NOXRUNTIME_FILES})
+# Windows: the engine version in the executable's Details tab (a packaged game's copy gets the game's own at packaging).
+include("${CMAKE_SOURCE_DIR}/cmake/NoxVersionInfo.cmake")
+nox_add_version_info(${PROJECT_NAME} "Nox Runtime")
 target_link_libraries(${PROJECT_NAME} PRIVATE NoxCore)
 # NoxCore's precompiled header (NoxCore/src/NoxPCH.h), built for this target's own compile flags.
 target_precompile_headers(${PROJECT_NAME} PRIVATE "${CMAKE_SOURCE_DIR}/NoxCore/src/NoxPCH.h")

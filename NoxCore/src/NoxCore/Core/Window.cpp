@@ -25,8 +25,14 @@ namespace Nox
         if (m_Specification.IsVulkan)
             flags |= SDL_WINDOW_VULKAN;
 #endif
-        const int initialW = std::max(1, static_cast<int>(m_Specification.Width * main_scale));
-        const int initialH = std::max(1, static_cast<int>(m_Specification.Height * main_scale));
+        int initialW = std::max(1, static_cast<int>(m_Specification.Width * main_scale));
+        int initialH = std::max(1, static_cast<int>(m_Specification.Height * main_scale));
+        SDL_Rect usable{};
+        if (m_Specification.FitToDisplay && SDL_GetDisplayUsableBounds(SDL_GetPrimaryDisplay(), &usable) && usable.w > 0 && usable.h > 0)
+        {
+            initialW = std::min(initialW, usable.w);
+            initialH = std::min(initialH, usable.h);
+        }
         m_window = SDL_CreateWindow(m_Specification.Ttile.empty() ? "Nox" : m_Specification.Ttile.c_str(), initialW, initialH, flags);
         if (!m_window)
         {

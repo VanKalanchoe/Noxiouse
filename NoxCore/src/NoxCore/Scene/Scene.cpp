@@ -42,6 +42,7 @@
 #include "NoxCore/Renderer/DynamicMesh.h"
 #include "NoxCore/Scripting/ScriptEngine.h"
 #include "NoxCore/Input/InputSystem.h"
+#include "NoxCore/Project/PlayerSettings.h"
 #include "NoxCore/Voxel/VoxelCollision.h"
 #include "NoxCore/Voxel/VoxelEdits.h"
 #include "NoxCore/Core/Hash.h"
@@ -1203,6 +1204,8 @@ namespace Nox
         StartTimelines();
         StartParticles();
         StartAudio();
+        // The player's settings (Settings.yaml in the player's folder): read once per Play; the master volume set on the new mix.
+        PlayerSettings::BeginPlay();
         // The player's input actions: the project's default contexts and saved key bindings, before scripts start (they add
         // contexts in OnCreate). Started once per Play: a scene change keeps the contexts (EditorLayer / RuntimeLayer end it).
         InputSystem::BeginPlay();

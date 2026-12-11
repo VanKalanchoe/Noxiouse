@@ -44,6 +44,21 @@ internal static unsafe class InternalCalls
     private static delegate*<NativeString, uint, int> Input_GetBoundKey;
     private static delegate*<NativeString, int, byte*, int, int> Input_FindBindingConflict;
     private static delegate*<byte*, int, int> Input_GetMappableKeys;
+    private static delegate*<int, byte*, int, int> Game_GetInfo;
+    private static delegate*<uint, ScriptPlayerSettings*, void> Settings_Get;
+    private static delegate*<ScriptPlayerSettings*, void> Settings_Set;
+    private static delegate*<uint, byte*, int, int> Settings_GetQuality;
+    private static delegate*<NativeString, void> Settings_SetQuality;
+    private static delegate*<NativeString, byte*, int, int> Settings_GetValue;
+    private static delegate*<NativeString, NativeString, void> Settings_SetValue;
+    private static delegate*<NativeString, uint> Settings_DeleteValue;
+    private static delegate*<byte*, int, int> Settings_GetKeys;
+    private static delegate*<uint, void> Settings_Apply;
+    private static delegate*<uint> Settings_Save;
+    private static delegate*<void> Settings_Reload;
+    private static delegate*<uint, void> Settings_Reset;
+    private static delegate*<byte*, int, int> Settings_GetQualityLevels;
+    private static delegate*<byte*, int, int> Display_GetResolutions;
     private static delegate*<Vector2*, void> Camera_GetViewSize;
     private static delegate*<float, float, Vector3d*, Vector3*, uint> Camera_ScreenPointToRay;
     private static delegate*<NativeString, double, double, double, ulong> Scene_Instantiate;
@@ -301,6 +316,97 @@ internal static unsafe class InternalCalls
         }
         return keys.ToArray();
     }
+
+    // Game / GameSettings (script API 29): the project's description and the player's settings (PlayerSettings.h).
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct ScriptPlayerSettings
+    {
+        public int WindowMode;     // 0 Windowed, 1 Borderless, 2 Fullscreen; -1 the project's (unresolved only)
+        public uint Width;         // 0: the project's (unresolved only)
+        public uint Height;
+        public int VSync;          // 1 / 0; -1 the default (unresolved only)
+        public float MasterVolume;
+    }
+
+    internal static string GetGameInfo(int what) => ReadText((buffer, capacity) => Game_GetInfo(what, (byte*)buffer, capacity));
+
+    internal static ScriptPlayerSettings GetPlayerSettings(bool resolved)
+    {
+        ScriptPlayerSettings settings;
+        Settings_Get(resolved ? 1u : 0u, &settings);
+        return settings;
+    }
+
+    internal static void SetPlayerSettings(ScriptPlayerSettings settings) => Settings_Set(&settings);
+
+    internal static string GetSettingsQuality(bool resolved) =>
+        ReadText((buffer, capacity) => Settings_GetQuality(resolved ? 1u : 0u, (byte*)buffer, capacity));
+
+    internal static void SetSettingsQuality(string quality)
+    {
+        using NativeString nativeQuality = new(quality);
+        Settings_SetQuality(nativeQuality);
+    }
+
+    // null when the key is not set (the engine answers -1).
+    internal static string? GetSettingsValue(string key)
+    {
+        NativeString nativeKey = new(key);
+        try
+        {
+            int length = Settings_GetValue(nativeKey, null, 0);
+            if (length < 0)
+                return null;
+            if (length == 0)
+                return string.Empty;
+            byte[] bytes = new byte[length];
+            fixed (byte* buffer = bytes)
+                length = Settings_GetValue(nativeKey, buffer, bytes.Length);
+            return length < 0 ? null : Encoding.UTF8.GetString(bytes, 0, Math.Min(length, bytes.Length));
+        }
+        finally
+        {
+            nativeKey.Dispose();
+        }
+    }
+
+    internal static void SetSettingsValue(string key, string value)
+    {
+        using NativeString nativeKey = new(key);
+        using NativeString nativeValue = new(value);
+        Settings_SetValue(nativeKey, nativeValue);
+    }
+
+    internal static bool DeleteSettingsValue(string key)
+    {
+        using NativeString nativeKey = new(key);
+        return Settings_DeleteValue(nativeKey) != 0;
+    }
+
+    internal static string[] GetSettingsKeys() =>
+        ReadText((buffer, capacity) => Settings_GetKeys((byte*)buffer, capacity)).Split('\n', System.StringSplitOptions.RemoveEmptyEntries);
+
+    internal static void ApplySettings(bool audioOnly) => Settings_Apply(audioOnly ? 1u : 0u);
+    internal static bool SaveSettings() => Settings_Save() != 0;
+    internal static void ReloadSettings() => Settings_Reload();
+    internal static void ResetSettings(bool values) => Settings_Reset(values ? 1u : 0u);
+
+    internal static string[] GetQualityLevels() =>
+        ReadText((buffer, capacity) => Settings_GetQualityLevels((byte*)buffer, capacity)).Split('\n', System.StringSplitOptions.RemoveEmptyEntries);
+
+    // "1920x1080\n..." from the engine.
+    internal static Resolution[] GetDisplayResolutions()
+    {
+        var resolutions = new System.Collections.Generic.List<Resolution>();
+        foreach (string line in ReadText((buffer, capacity) => Display_GetResolutions((byte*)buffer, capacity)).Split('\n', System.StringSplitOptions.RemoveEmptyEntries))
+        {
+            string[] parts = line.Split('x');
+            if (parts.Length == 2 && int.TryParse(parts[0], out int width) && int.TryParse(parts[1], out int height))
+                resolutions.Add(new Resolution(width, height));
+        }
+        return resolutions.ToArray();
+    }
+
     internal static void SetCursorLocked(bool locked) => Input_SetCursorLocked(locked ? 1u : 0u);
     internal static bool IsCursorLocked() => Input_IsCursorLocked() != 0;
 

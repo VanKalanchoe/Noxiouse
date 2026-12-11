@@ -10,6 +10,7 @@
 #include <unordered_set>
 
 #include <SDL3/SDL_filesystem.h>
+#include <stb_image.h>
 
 #include "NoxCore/Asset/AssetManager.h"
 #include "NoxCore/Asset/EditorAssetManager.h"
@@ -18,11 +19,13 @@
 #include <NoxUI/Core/UIDocument.h>
 #include "NoxCore/Core/Application.h"
 #include "NoxCore/Core/Log.h"
+#include "NoxCore/Core/Version.h"
 #include "NoxCore/Core/VirtualFileSystem.h"
 #include "NoxCore/Project/Project.h"
 #include "NoxCore/Project/ProjectSerializer.h"
 #include "NoxCore/Renderer/Renderer.h"
 #include "NoxCore/Scripting/ScriptEngine.h"
+#include "Packaging/ExecutableResources.h"
 
 namespace Nox
 {
@@ -92,6 +95,57 @@ namespace Nox
                     uris.push_back(uri);
             }
             return uris;
+        }
+
+        // Project Settings > Description in the copied executable (Windows: its icon and Details tab) and the icon PNG next to the game
+        // (NoxRuntime sets it as the window's icon on every platform).
+        void WriteExecutableDetails(const ProjectConfig& config, const std::filesystem::path& projectDirectory, const std::filesystem::path& executable,
+                                    const std::filesystem::path& gameFolder, bool server, Copier& copier, PackageReport& report)
+        {
+            std::array<uint16_t, 4> numbers{};
+            if (!ParseVersionNumbers(config.Version, numbers))
+                report.Warnings.push_back("The project's Version \"" + config.Version + "\" is not major.minor[.patch[.build]] numbers (Project Settings > "
+                                          "Description): the executable's version numbers are 0.0.0.0");
+            Packaging::VersionInfoStrings strings;
+            strings.CompanyName = config.Company;
+            strings.FileDescription = config.GetDisplayName();
+            strings.FileVersion = config.Version;
+            strings.InternalName = config.Name;
+            strings.LegalCopyright = config.Copyright;
+            strings.OriginalFilename = executable.filename().string();
+            strings.ProductName = config.GetDisplayName();
+            strings.ProductVersion = config.Version;
+            const std::vector<uint8_t> versionInfo = Packaging::BuildVersionInfo(strings, numbers);
+
+            Packaging::IconResources icon;
+            if (!config.Icon.empty())
+            {
+                const std::filesystem::path source = projectDirectory / config.Icon;
+                int width = 0, height = 0, channels = 0;
+                if (config.Icon.is_absolute() || config.Icon.lexically_normal().string().starts_with(".."))
+                    report.Warnings.push_back("The project's Icon (" + config.Icon.generic_string() + ") is outside the project folder: pick it again in Project "
+                                              "Settings > Description (it is copied into the project)");
+                else if (stbi_uc* pixels = stbi_load(source.string().c_str(), &width, &height, &channels, 4))
+                {
+                    if (width < 256 || height < 256)
+                        report.Warnings.push_back("The project's Icon is " + std::to_string(width) + " x " + std::to_string(height) +
+                                                  " pixels: the large sizes (up to 256 x 256) look blurry -- use a square PNG of 256 x 256 or more");
+                    icon = Packaging::BuildIconResources(pixels, static_cast<uint32_t>(width), static_cast<uint32_t>(height));
+                    stbi_image_free(pixels);
+                    if (!server)
+                        copier.File(source, gameFolder / config.Icon); // (the window's icon)
+                }
+                else
+                    report.Warnings.push_back("The project's Icon " + source.generic_string() + " could not be read (" + stbi_failure_reason() +
+                                              "): the game has the default icon");
+            }
+#ifdef _WIN32
+            std::string error;
+            if (!Packaging::WriteExecutableResources(executable, icon.Images.empty() ? nullptr : &icon, &versionInfo, error))
+                report.Warnings.push_back("The executable's icon and details could not be written (" + error + ")");
+#else
+            (void)versionInfo;
+#endif
         }
     }
 
@@ -173,6 +227,7 @@ namespace Nox
         });
         report.Executable = output / executableName;
         copier.File(runtime, report.Executable);
+        WriteExecutableDetails(config, project->GetProjectDirectory(), report.Executable, output / "Game", settings.Server, copier, report);
 
         {
             std::filesystem::path core, game;

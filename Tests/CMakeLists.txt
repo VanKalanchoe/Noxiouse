@@ -16,6 +16,8 @@ set_target_properties(NoxToolsTest PROPERTIES RUNTIME_OUTPUT_DIRECTORY "$<TARGET
 add_dependencies(NoxToolsTest NoxEditor)
 # The Project Manager's file side (ProjectLibrary: New Project, templates, the scripts project's engine reference) -- files only.
 target_sources(NoxToolsTest PRIVATE "${CMAKE_SOURCE_DIR}/NoxEditor/src/ProjectManager/ProjectLibrary.cpp")
+# The packaged executable's Windows resources (icon, version info): built as plain data, compared with the resource compiler's bytes.
+target_sources(NoxToolsTest PRIVATE "${CMAKE_SOURCE_DIR}/NoxEditor/src/Packaging/ExecutableResources.cpp")
 target_include_directories(NoxToolsTest PRIVATE "${CMAKE_SOURCE_DIR}/NoxEditor/src" "${CMAKE_SOURCE_DIR}/Tests")
 # (with the editor's MCP protocol layer when it is built: NOX_WITH_MCP)
 if(APPLE)

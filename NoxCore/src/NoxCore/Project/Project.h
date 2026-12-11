@@ -60,6 +60,19 @@ namespace Nox
         std::vector<ProjectInputContext> InputContexts;
         // Who makes the game: with the name, where a player's settings and saves go (GetPlayerDataDirectory). Empty: "Nox".
         std::string Company;
+
+        // Project Settings > Description (Unreal's Project > Description): what players see of the packaged game.
+        std::string DisplayName;      // the game's name in its window title and executable details; empty: Name
+        std::string Version = "1.0.0"; // major.minor[.patch[.build]] (ParseVersionNumbers): the executable's version, C# Game.Version
+        std::string Copyright;        // the executable's copyright line ("(c) 2026 My Studio")
+        // A PNG relative to the project folder (Icon.png at the project's root when picked from elsewhere): the game window's icon and, on Windows, the
+        // packaged executable's (written into it at packaging, sizes 16 to 256). Empty: none.
+        std::filesystem::path Icon;
+        // The game window's size in pixels when it is Windowed, until the player picks another (PlayerSettings); fitted to the screen.
+        uint32_t ResolutionWidth = 1920;
+        uint32_t ResolutionHeight = 1080;
+
+        const std::string& GetDisplayName() const { return DisplayName.empty() ? Name : DisplayName; }
     };
     
     class Project : public RefCounted
@@ -140,6 +153,8 @@ namespace Nox
         // on Linux); in the editor, <Project>/Saved/Player/ (Play does not touch a player's real files; Unreal's Saved/ too). Made
         // when missing; empty without a project or when the folder cannot be made.
         static std::filesystem::path GetPlayerDataDirectory();
+        // The same for a project that is not loaded (NoxRuntime reads its player's settings before the window exists).
+        static std::filesystem::path GetPlayerDataDirectory(const ProjectConfig& config, const std::filesystem::path& projectDirectory, bool runtime);
 
         static Ref<Project> New();
         // `runtime`: the player's read-only RuntimeAssetManager instead of the editor's.

@@ -18,6 +18,12 @@ namespace Nox
 {
     class Renderer;
     class Scene;
+    struct ApplicationCommandLineArgs;
+
+    // The project to play: the .nproj on the command line (relative to the folder the game was started in), else the first .nproj in
+    // that folder, the working directory, next to the executable, in Game/ next to it (a packaged game), or in ../Facerun (the sample
+    // project, from the editor's working directory). Empty when there is none. Main.cpp reads it before the window exists.
+    std::filesystem::path FindRuntimeProjectFile(const ApplicationCommandLineArgs& args);
     namespace Mcp
     {
         class McpRuntime;
@@ -48,10 +54,9 @@ namespace Nox
     private:
         enum class NetRole : uint8_t { Standalone, DedicatedServer, ListenServer, Client };
 
-        // The project to play: the first command line argument, else the first .nproj in the working directory, next to the
-        // executable, in Game/ next to it (a packaged game), or in ../Facerun (the sample project, from the editor's working
-        // directory).
-        std::filesystem::path FindProjectFile() const;
+        std::filesystem::path FindProjectFile() const; // FindRuntimeProjectFile for this run's command line
+        // The project's icon (ProjectConfig::Icon, a PNG) as the window's icon.
+        void SetWindowIcon();
         void StartScene(AssetHandle sceneHandle);
         void UnloadUnusedAssets();
         // Headless: the console's lines (a thread reads stdin) and the periodic status line.
