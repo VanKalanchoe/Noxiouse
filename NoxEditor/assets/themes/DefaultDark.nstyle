@@ -32,24 +32,39 @@ tokens:
   ClipRange: "#EDEEF233"
   ClipRangeEdge: "#EDEEF2"
   TimelineMuteBox: "#9A9FAD"
-  # Controls are a see-through light grey, so a button or field is lighter than whatever it sits on (a panel, a dialog, a card)
-  # instead of the same grey as a dialog's background (plan step U7).
-  Control: "#E6EAF217"
-  ControlHover: "#E6EAF224"
-  ControlPressed: "#E6EAF230"
-  ControlDisabled: "#E6EAF20A"
-  FieldFill: "#E6EAF20F"
-  FieldEdge: "#E6EAF21A"
-  FieldEdgeHover: "#E6EAF233"
-  # A selected row (Scene Hierarchy, Content Drawer, folder tree): a solid neutral grey without an edge.
-  RowSelected: "#343945"
+  # Every colour below is solid and taken from concept F (docs/ui-concepts/style-F.png, scratchpad CSS skinD + skinF). The editor
+  # draws into an sRGB swapchain and the GPU blends see-through colours in linear light, so a see-through grey comes out much
+  # lighter than in the concept picture (Chromium blends in sRGB): the theme uses no see-through fills (plan step U8).
+  # Buttons (.btn in skinF): #1E2129, hover the concept's fillH, pressed one step up.
+  Control: "#1E2129"
+  ControlHover: "#242833"
+  ControlPressed: "#2C313D"
+  ControlDisabled: "#181A20"
+  # Fields, a segmented control's well, a closed section's row (--fill): #1C1F27 without an edge at rest.
+  FieldFill: "#1C1F27"
+  FieldEdge: "#1C1F27"
+  FieldEdgeHover: "#2C313D"
+  # A field or well inside a filled block (an open Input row): darker than the block (.det .field.num / .det .seg).
+  FieldInset: "#15171D"
+  FieldInsetHover: "#1A1D24"
+  # A row under the mouse (.r.hover) and a picked sidebar item (.item.sel).
+  RowHover: "#171A21"
+  SidebarSelected: "#1C1F27"
+  # A selected row in a tree or list (Scene Hierarchy, Content Drawer, folder tree) and a selected tile's edge.
+  RowSelected: "#242833"
   RowSelectedEdge: "#00000000"
   TileSelectedEdge: "#9A9FAD"
-  # The filled part of a number field that is also a slider (UIDragScalar with a range), its edge stays white.
-  SliderFill: "#E6EAF22E"
-  SliderFillHover: "#E6EAF242"
-  # An open row on Project Settings > Input (the action's settings under it).
-  RowOpen: "#E6EAF20D"
+  # The filled part of a number field that is also a slider (UIDragScalar with a range).
+  SliderFill: "#2C313D"
+  SliderFillHover: "#343945"
+  # A slider's or an off switch's track (--track).
+  Track: "#2A2E39"
+  # An open row on Project Settings > Input (.r.open / .det: --fill).
+  RowOpen: "#1C1F27"
+  # Key chips (.key) and in an open row (.r.open .key); the chip listening for a key (.listen in skinF).
+  KeyChip: "#23262F"
+  KeyChipOpen: "#2C313D"
+  KeyListen: "#2A2E38"
 
 # Switches the editor reads (UITheme::GetSetting).
 settings:
@@ -57,6 +72,8 @@ settings:
   category_icons: mono
   # Tabs: "underline" draws a line under the open tab (UITabPanel); without it only the tab's style shows it.
   tab_indicator: underline
+  # A switched-off group of settings (a row's details while its switch is off) is drawn at this opacity.
+  disabled_opacity: 0.45
 
 styles:
   # Shapes (plan section 1): rounded corners, no edges at rest (an edge marks the field being typed in or a selection), body text
@@ -90,6 +107,8 @@ styles:
     text_color: "$Text"
     font_size: 16
 
+  # A card (an Inspector component, a settings section) is a filled block: the controls in it take the "inset" look (concept F's
+  # open row: fields a step darker, buttons and key chips a step lighter), so they never vanish into the card's grey.
   Card:
     fill: "$Surface1"
     border_thickness: 0
@@ -97,6 +116,7 @@ styles:
     padding: 12
     text_color: "$Text"
     font_size: 16
+    child_variant: inset
 
   TopBar:
     fill: "$Surface0"
@@ -105,7 +125,7 @@ styles:
     corner_radius: 0
     padding: [12, 6]
 
-  # Buttons: SemiBold text as in the concept, on the see-through Control grey (lighter than any panel or dialog under it).
+  # Buttons: SemiBold text on #1E2129 as in concept F (every button the same; dialogs sit on the darker page colour, so it reads).
   Button:
     fill: "$Control"
     border_color: "$Control"
@@ -150,17 +170,61 @@ styles:
     border_color: "$ControlDisabled"
     text_color: "$TextFaint"
 
-  # A drop-down (UIDropdown): the picked value in regular text, like a field's.
-  "Button.dropdown":
+  # A drop-down (UIDropdown): a button's shape with the picked value in regular text, like a field's.
+  Dropdown:
+    fill: "$Control"
+    border_color: "$Control"
+    border_thickness: 0
+    corner_radius: 10
+    padding: [18, 10]
+    text_color: "$Text"
+    font_size: 16
     font: Regular
+    transition_ms: 80
 
-  "Button.dropdown:hover":
+  "Dropdown:hover":
     fill: "$ControlHover"
     border_color: "$ControlHover"
 
-  "Button.dropdown:pressed":
+  "Dropdown:pressed":
     fill: "$ControlPressed"
     border_color: "$ControlPressed"
+
+  "Dropdown:disabled":
+    fill: "$ControlDisabled"
+    border_color: "$ControlDisabled"
+    text_color: "$TextFaint"
+
+  # Inside a filled block a drop-down is a field: the darker inset grey.
+  "Dropdown.inset":
+    fill: "$FieldInset"
+    border_color: "$FieldInset"
+
+  "Dropdown.inset:hover":
+    fill: "$FieldInsetHover"
+    border_color: "$FieldInsetHover"
+
+  "Dropdown.inset:pressed":
+    fill: "$ControlHover"
+    border_color: "$ControlHover"
+
+  # A button inside a filled block (a card, an open Input row): a step lighter than the block, like concept F's key chips there.
+  "Button.inset":
+    fill: "$Surface3"
+    border_color: "$Surface3"
+
+  "Button.inset:hover":
+    fill: "$SurfaceOn"
+    border_color: "$SurfaceOn"
+
+  "Button.inset:pressed":
+    fill: "#3B414E"
+    border_color: "#3B414E"
+
+  "Button.inset:disabled":
+    fill: "$Surface2"
+    border_color: "$Surface2"
+    text_color: "$TextFaint"
 
   # A segmented control's segments that are not picked: no fill of their own on the control's field (the picked one is "on").
   "Button.segment":
@@ -169,8 +233,8 @@ styles:
     text_color: "$TextMuted"
 
   "Button.segment:hover":
-    fill: "$ControlDisabled"
-    border_color: "$ControlDisabled"
+    fill: "$ControlHover"
+    border_color: "$ControlHover"
     text_color: "$Text"
 
   # A button that is on / selected (a mode that is picked, Mute while muting, Save while there is something to save).
@@ -204,14 +268,22 @@ styles:
   "CheckBox:hover":
     border_color: "$BorderHover"
 
+  "CheckBox.inset":
+    fill: "$FieldInset"
+    border_color: "$FieldEdgeHover"
+
+  "CheckBox.inset:hover":
+    fill: "$FieldInset"
+    border_color: "$BorderHover"
+
   Slider:
-    fill: "$Control"
+    fill: "$Track"
     border_thickness: 0
     corner_radius: 3
     text_color: "$TextMuted"
     font_size: 16
 
-  # Fields: the see-through FieldFill with a faint edge at rest (a field reads as something to type in on any panel).
+  # Fields: #1C1F27 without an edge at rest (concept F's .field); a faint edge under the mouse, a light edge while typing.
   DragScalar:
     fill: "$FieldFill"
     border_color: "$FieldEdge"
@@ -222,7 +294,7 @@ styles:
     font_size: 16
 
   "DragScalar:hover":
-    fill: "$Control"
+    fill: "$FieldFill"
     border_color: "$FieldEdgeHover"
 
   # The field being typed in: a light-grey edge.
@@ -240,11 +312,36 @@ styles:
     font_size: 16
 
   "TextInput:hover":
-    fill: "$Control"
+    fill: "$FieldFill"
     border_color: "$FieldEdgeHover"
 
   "TextInput:focus":
     fill: "$Field"
+    border_color: "$FocusEdge"
+
+  # A field or a segmented control's well inside a filled block (an open row on Project Settings > Input): darker than the block.
+  "TextInput.inset":
+    fill: "$FieldInset"
+    border_color: "$FieldInset"
+
+  "TextInput.inset:hover":
+    fill: "$FieldInset"
+    border_color: "$FieldEdgeHover"
+
+  "TextInput.inset:focus":
+    fill: "$FieldInset"
+    border_color: "$FocusEdge"
+
+  "DragScalar.inset":
+    fill: "$FieldInset"
+    border_color: "$FieldInset"
+
+  "DragScalar.inset:hover":
+    fill: "$FieldInset"
+    border_color: "$FieldEdgeHover"
+
+  "DragScalar.inset:focus":
+    fill: "$FieldInset"
     border_color: "$FocusEdge"
 
   TreeView:
@@ -256,8 +353,8 @@ styles:
 
   # A row that opens and closes what is under it: one rounded row, no edge.
   SectionHeader:
-    fill: "$ControlDisabled"
-    border_color: "$ControlDisabled"
+    fill: "$FieldFill"
+    border_color: "$FieldFill"
     border_thickness: 0
     corner_radius: 8
     padding: [12, 8]
@@ -266,8 +363,8 @@ styles:
     font: SemiBold
 
   "SectionHeader:hover":
-    fill: "$Control"
-    border_color: "$Control"
+    fill: "$ControlHover"
+    border_color: "$ControlHover"
 
   # Underline tabs: no boxes; the open tab has white text and a white line under it (UITabPanel draws the line).
   TabBar:
@@ -322,6 +419,19 @@ styles:
     shadow_blur: 18
     corner_radius: 10
     padding: [6, 6]
+    child_variant: inset
+
+  # A dialog (UIModal, the New Project dialog): concept F's page colour, so its #1E2129 buttons and #1C1F27 fields read as on the
+  # Input page; a faint edge and a shadow lift it off the dimmed window behind it.
+  Dialog:
+    fill: "$Background"
+    border_color: "$Border"
+    border_thickness: 1.0
+    shadow_color: "#0000008C"
+    shadow_offset: [0, 10]
+    shadow_blur: 24
+    corner_radius: 14
+    padding: 18
 
   MenuItem:
     fill: "#00000000"
@@ -361,20 +471,20 @@ styles:
     font: Medium
 
   "SidebarItem:hover":
-    fill: "$Surface1"
+    fill: "$RowHover"
     text_color: "$Text"
 
   "SidebarItem.on":
-    fill: "$SurfaceOn"
+    fill: "$SidebarSelected"
     text_color: "$Text"
 
   "SidebarItem.on:hover":
-    fill: "$SurfaceOn"
+    fill: "$SidebarSelected"
     text_color: "$Text"
 
   # A bound key, mouse button or gamepad input (UIKeyChip): 32 px high.
   KeyChip:
-    fill: "$Control"
+    fill: "$KeyChip"
     border_thickness: 0
     corner_radius: 8
     padding: [10, 6]
@@ -383,10 +493,25 @@ styles:
     font: SemiBold
 
   "KeyChip:hover":
-    fill: "$ControlPressed"
+    fill: "$KeyChipOpen"
 
-  "KeyChip.on":
+  # A chip in an open row or a card (.r.open .key).
+  "KeyChip.inset":
+    fill: "$KeyChipOpen"
+
+  "KeyChip.inset:hover":
     fill: "$SurfaceOn"
+
+  # The chip listening for a key, button or stick (.listen in skinF): a light edge.
+  "KeyChip.on":
+    fill: "$KeyListen"
+    border_color: "$FocusEdge"
+    border_thickness: 1.0
+
+  "KeyChip.on:hover":
+    fill: "$KeyListen"
+    border_color: "$FocusEdge"
+    border_thickness: 1.0
 
   TreeRow:
     fill: "#00000000"
@@ -395,7 +520,7 @@ styles:
     font: Regular
 
   "TreeRow:hover":
-    fill: "$Surface2"
+    fill: "$Surface1"
 
   Tooltip:
     fill: "$Surface2"
@@ -409,8 +534,8 @@ styles:
     font_size: 15
 
   TemplateCard:
-    fill: "$ControlDisabled"
-    border_color: "$ControlDisabled"
+    fill: "$Surface1"
+    border_color: "$Surface1"
     border_thickness: 2.0
     corner_radius: 10
     padding: 10
@@ -419,8 +544,8 @@ styles:
     transition_ms: 80
 
   "TemplateCard:hover":
-    fill: "$Control"
-    border_color: "$Control"
+    fill: "$Surface2"
+    border_color: "$Surface2"
 
   "TemplateCard.selected":
     fill: "$Surface2"

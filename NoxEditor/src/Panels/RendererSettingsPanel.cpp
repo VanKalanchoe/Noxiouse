@@ -178,6 +178,7 @@ namespace Nox
             m_View->RowStyle.Switches = true;
             m_View->RowStyle.SliderWithField = true;
             m_View->RowStyle.GroupIndent = 24.0f;
+            m_View->RowStyle.MaxLabelWidth = 230.0f; // (concept F: groups two deep still show names like "Distribution Exponent")
             m_View->TooltipFooter = kNotSavedNote;
             m_View->SetSelected("view");
         }

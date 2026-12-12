@@ -1,6 +1,7 @@
 #include "InputSettingsPage.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <format>
 
@@ -196,11 +197,87 @@ namespace Nox
             }
         };
 
-        // The table's columns (concept F): the chevron, ACTION, TYPE, then BINDINGS to the right edge, then the row's menu.
+        // The table's columns (concept F): the chevron, ACTION, TYPE, then BINDINGS to the right edge, then the row's menu. The name
+        // column narrows with the page (110 to 190 px); a page too narrow for the type column leaves it out (the open row shows it).
         constexpr float kChevronWidth = 30.0f;
+        constexpr float kColumnGap = 8.0f;
+        constexpr float kMinNameWidth = 110.0f;
         constexpr float kNameWidth = 190.0f;
         constexpr float kTypeWidth = 110.0f;
+        constexpr float kTypeColumnFrom = 600.0f; // the row's width from which TYPE shows
+        constexpr float kMenuWidth = 30.0f;
 
+        // One line of the table: up to five cells (chevron, name, type, bindings, menu; any may be null) at the table's column widths,
+        // each centred on the line's height. The headings and every action row use it, so their columns always line up.
+        class TableLine : public NoxUI::UIElement
+        {
+        public:
+            TableLine(Ref<NoxUI::UIElement> lead, Ref<NoxUI::UIElement> name, Ref<NoxUI::UIElement> type, Ref<NoxUI::UIElement> bindings,
+                      Ref<NoxUI::UIElement> menu)
+                : m_Cells{ lead, name, type, bindings, menu }
+            {
+                WidthMode = NoxUI::UISizeMode::Fill;
+                HeightMode = NoxUI::UISizeMode::Auto;
+                DrawBackground = false;
+                for (const auto& cell : m_Cells)
+                    if (cell)
+                        AddChild(cell);
+            }
+
+            float ComputeHeightForWidth(float width) override
+            {
+                const auto widths = Widths(std::max(0.0f, width - Padding.Horizontal()));
+                float height = 0.0f;
+                for (size_t i = 0; i < m_Cells.size(); ++i)
+                    if (m_Cells[i] && widths[i] > 0.0f)
+                        height = std::max(height, m_Cells[i]->HeightForWidth(widths[i]));
+                return height + Padding.Vertical();
+            }
+
+        protected:
+            NoxUI::UIVec2 ComputeDesiredSize() override
+            {
+                float height = 0.0f;
+                for (const auto& cell : m_Cells)
+                    if (cell)
+                        height = std::max(height, cell->Measure().y);
+                return { kChevronWidth + kNameWidth + kTypeWidth + kMenuWidth + 4.0f * kColumnGap + Padding.Horizontal(), height + Padding.Vertical() };
+            }
+
+            void ArrangeChildren(const NoxUI::UIRect& rect) override
+            {
+                const auto widths = Widths(rect.Width());
+                float x = rect.Min.x;
+                for (size_t i = 0; i < m_Cells.size(); ++i)
+                {
+                    const Ref<NoxUI::UIElement>& cell = m_Cells[i];
+                    if (cell)
+                    {
+                        cell->Visibility = widths[i] > 0.0f ? NoxUI::UIVisibility::Visible : NoxUI::UIVisibility::Collapsed;
+                        const float h = std::min(rect.Height(), cell->HeightForWidth(widths[i]));
+                        const float y = rect.Min.y + (rect.Height() - h) * 0.5f;
+                        // (the menu sits at the right edge)
+                        const float cellX = i == 4 ? rect.Max.x - widths[i] : x;
+                        cell->Arrange({ { cellX, y }, { cellX + widths[i], y + h } });
+                    }
+                    if (widths[i] > 0.0f)
+                        x += widths[i] + kColumnGap;
+                }
+            }
+
+        private:
+            std::array<float, 5> Widths(float width) const
+            {
+                const bool type = width >= kTypeColumnFrom;
+                const float name = std::clamp(width * 0.24f, kMinNameWidth, kNameWidth);
+                const float fixed = kChevronWidth + name + (type ? kTypeWidth : 0.0f) + kMenuWidth + (type ? 4.0f : 3.0f) * kColumnGap;
+                return { kChevronWidth, name, type ? kTypeWidth : 0.0f, std::max(0.0f, width - fixed), kMenuWidth };
+            }
+
+            std::array<Ref<NoxUI::UIElement>, 5> m_Cells;
+        };
+
+        // An open row's setting: the label column of concept F (150 to 170 px), so labels are not cut short in the two columns.
         const char* TypeLabel(InputValueType type)
         {
             switch (type)
@@ -313,12 +390,9 @@ namespace Nox
         }
         else
         {
-            auto headings = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Horizontal, 0.0f);
-            headings->WidthMode = NoxUI::UISizeMode::Fill;
-            headings->Padding = NoxUI::UIThickness{ 8.0f + kChevronWidth + 8.0f, 4.0f, 8.0f, 0.0f };
-            headings->AddChild(ColumnHeading("ACTION", kNameWidth));
-            headings->AddChild(ColumnHeading("TYPE", kTypeWidth));
-            headings->AddChild(ColumnHeading("BINDINGS", 0.0f));
+            Ref<TableLine> headings(new TableLine(nullptr, ColumnHeading("ACTION", 0.0f), ColumnHeading("TYPE", 0.0f),
+                                                  ColumnHeading("BINDINGS", 0.0f), nullptr));
+            headings->Padding = NoxUI::UIThickness{ 8.0f, 4.0f, 8.0f, 0.0f };
             m_Root->AddChild(headings);
         }
         auto list = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Vertical, 4.0f);
@@ -528,8 +602,8 @@ namespace Nox
             std::vector<std::string>{ "Button", "Axis 1D", "Axis 2D", "Axis 3D" }, m_NewType, [this](int index) { m_NewType = index; }));
         kind->Tooltip = "The new action's value. Button: pressed or not (Jump). Axis 1D: one number (Zoom). Axis 2D: X and Y (Move, Look). "
                         "Axis 3D: X, Y and Z (flying).";
-        kind->WidthMode = NoxUI::UISizeMode::Fixed;
-        kind->FixedSize = { 340.0f, 0.0f };
+        kind->WidthMode = NoxUI::UISizeMode::Fill;
+        kind->MaxSize.x = 340.0f;
         kind->VAlign = NoxUI::UIAlignment::Center;
 
         NoxUI::UITextInput* fieldPtr = field.get();
@@ -538,8 +612,13 @@ namespace Nox
         add->Tooltip = "Make the action named in the field, of the type picked at its right";
         add->VAlign = NoxUI::UIAlignment::Center;
 
-        auto row = NoxUI::HStack(10.0f, { field, kind, add }).Get();
+        // The type and Add Action stay together; a narrow page puts them under the name field instead of squeezing the field away.
+        auto typeAndAdd = NoxUI::HStack(10.0f, { kind, add }).Get();
+        typeAndAdd->VAlign = NoxUI::UIAlignment::Center;
+        auto row = NoxUI::HStack(10.0f, { field, typeAndAdd }).Get();
         row->WidthMode = NoxUI::UISizeMode::Fill;
+        row->StackBelowWidth = 720.0f;
+        row->StackedSpacing = 8.0f;
         row->Margin = NoxUI::UIThickness{ 0.0f, 4.0f, 0.0f, 6.0f };
         parent.AddChild(row);
     }
@@ -563,9 +642,10 @@ namespace Nox
         block->DrawBackground = open;
         block->InlineStyle.FillToken = "RowOpen";
         block->InlineStyle.CornerRadius = NoxUI::UICornerRadius::All(12.0f);
+        // An open row is a filled block: its controls take the theme's "inset" look (concept F: fields and the type's well a step
+        // darker, key chips and "+" a step lighter).
+        block->ChildStyleVariant = open ? "inset" : "";
 
-        auto header = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Horizontal, 0.0f);
-        header->WidthMode = NoxUI::UISizeMode::Fill;
         auto chevron = FlatIconButton(open ? "Close" : "Open", open ? "lucide:chevron-down" : "lucide:chevron-right",
                                       open ? "Hide its settings" : "Show its settings", [this, action]()
         {
@@ -573,19 +653,12 @@ namespace Nox
                 m_Open.insert(action);
             m_Rebuild = true;
         });
-        chevron->Margin = NoxUI::UIThickness{ 0.0f, 0.0f, 8.0f, 0.0f };
-        header->AddChild(chevron);
         auto title = NoxUI::Label(name, 17.0f).Font("SemiBold").VAlign(NoxUI::UIAlignment::Center).Get();
-        title->WidthMode = NoxUI::UISizeMode::Fixed;
-        title->FixedSize = { kNameWidth, 0.0f };
         title->Elide = NoxUI::UITextElide::End;
         title->Tooltip = Stem(action) + " (" + AssetManager::GetMetadata(action).FilePath.generic_string() + ")";
-        header->AddChild(title);
         auto typeLabel = NoxUI::Label(TypeLabel(type), 15.0f).TextColor("TextMuted").VAlign(NoxUI::UIAlignment::Center).Get();
-        typeLabel->WidthMode = NoxUI::UISizeMode::Fixed;
-        typeLabel->FixedSize = { kTypeWidth, 0.0f };
+        typeLabel->Elide = NoxUI::UITextElide::End;
         typeLabel->Tooltip = std::format("In a script: Input.Action(\"{}\"){} (change the type in the row's settings).", name, ScriptMember(type));
-        header->AddChild(typeLabel);
 
         // The keys this context binds to the action.
         auto chips = NoxUI::MakeUI<NoxUI::UIWrapBox>(6.0f, 6.0f);
@@ -698,7 +771,6 @@ namespace Nox
             plus->SetEnabled(context != 0);
             chips->AddChild(plus);
         }
-        header->AddChild(chips);
 
         auto more = FlatIconButton("Action Options", "lucide:ellipsis", "Open " + Stem(action) + " or the context", nullptr);
         NoxUI::UIButton* morePtr = more.get();
@@ -716,19 +788,26 @@ namespace Nox
             if (m_Context)
                 NoxUI::UIMenuPopup::ShowPopupMenu(*m_Context, morePtr->GetBounds(), std::move(items));
         });
-        header->AddChild(more);
-        block->AddChild(header);
+        block->AddChild(Ref<TableLine>(new TableLine(chevron, title, typeLabel, chips, more)));
 
         if (open)
         {
             auto details = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Vertical, 10.0f);
             details->WidthMode = NoxUI::UISizeMode::Fill;
-            details->Margin = NoxUI::UIThickness{ kChevronWidth + 8.0f, 6.0f, 8.0f, 0.0f };
+            details->Margin = NoxUI::UIThickness{ kChevronWidth + kColumnGap, 6.0f, 8.0f, 0.0f };
             NoxUI::UIPropertyRows rows(details, m_Context);
-            rows.SetStyle({ true, true, 24.0f }); // switches, as on the other settings pages
+            NoxUI::UIPropertyRows::Style detailStyle;
+            detailStyle.Switches = true; // switches, as on the other settings pages
+            detailStyle.SliderWithField = true;
+            detailStyle.GroupIndent = 24.0f;
+            detailStyle.StackBelowWidth = 380.0f; // (a very narrow page: the label above its control)
+            detailStyle.MinLabelWidth = 150.0f;   // (concept F: each column's labels 170 px, never squeezed below 150)
+            rows.SetStyle(detailStyle);
             // Under the type: two columns (concept F) -- Fires, Dead Zone and Players Can Rebind at the left, Consume Input at the right.
             auto columns = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Horizontal, 40.0f);
             columns->WidthMode = NoxUI::UISizeMode::Fill;
+            columns->StackBelowWidth = 820.0f; // (narrower: one column)
+            columns->StackedSpacing = 8.0f;
             auto leftBox = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Vertical, 8.0f);
             leftBox->WidthMode = NoxUI::UISizeMode::Fill;
             auto rightBox = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Vertical, 8.0f);
@@ -736,9 +815,9 @@ namespace Nox
             columns->AddChild(leftBox);
             columns->AddChild(rightBox);
             NoxUI::UIPropertyRows left(leftBox, m_Context);
-            left.SetStyle({ true, true, 24.0f });
+            left.SetStyle(detailStyle);
             NoxUI::UIPropertyRows right(rightBox, m_Context);
-            right.SetStyle({ true, true, 24.0f });
+            right.SetStyle(detailStyle);
 
             Ref<NoxUI::UISegmentedControl> kind(new NoxUI::UISegmentedControl(
                 std::vector<std::string>{ "Button", "Axis 1D", "Axis 2D", "Axis 3D" }, static_cast<int>(type),
@@ -746,8 +825,8 @@ namespace Nox
                 {
                     EditAction(action, [index](InputActionData& data) { data.ValueType = static_cast<InputValueType>(index); });
                 }));
-            kind->WidthMode = NoxUI::UISizeMode::Fixed; // (not the row's whole width)
-            kind->FixedSize = { 340.0f, 0.0f };
+            kind->WidthMode = NoxUI::UISizeMode::Fill; // (not the row's whole width)
+            kind->MaxSize.x = 340.0f;
             rows.Row("Value", kind, "Button: pressed or not (Jump). Axis 1D: one number (Zoom, Throttle). Axis 2D: X and Y (Move, Look). "
                                     "Axis 3D: X, Y and Z (flying). Scripts: .Triggered, .Value (Axis 1D), .Vector2, .Vector3.");
 

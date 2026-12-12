@@ -869,7 +869,13 @@ namespace Nox
             node.IsVisibleInHierarchy = node.IsVisible;
             node.IsDimmed = contents.empty();
             node.Draggable = true;
-            node.TagColor = NoxUI::ThemeColor("HierarchyTag", { 0.90f, 0.72f, 0.30f, 1.0f });
+            // A folder's icon is one colour like every entity icon (TextMuted), not a coloured folder shape.
+            node.TagColor = { 0.0f, 0.0f, 0.0f, 0.0f };
+            node.OnPaintIcon = [](NoxUI::UIDrawList& d, NoxUI::UIVec2 center, float size, NoxUI::UIColor color)
+            {
+                const float half = size * 0.5f;
+                NoxUI::UISvgIcons::Get().Draw(d, "lucide:folder", { center.x - half, center.y - half }, { center.x + half, center.y + half }, color);
+            };
 
             const bool selfMatches = !filtering || (ToLower(node.Label).find(needle) != std::string::npos);
             bool anyChildMatches = false;
