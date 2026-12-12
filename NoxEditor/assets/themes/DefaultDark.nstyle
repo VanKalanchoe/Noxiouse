@@ -27,11 +27,29 @@ tokens:
   # axes, pin types, asset and entity kinds) keep their colours.
   StatusInfo: "#C3C7D1"
   InspectorSelectionBadge: "#EDEEF2"
-  TableRowSelected: "#EDEEF22E"
+  TableRowSelected: "#343945"
   TransitionHovered: "#FFFFFF"
   ClipRange: "#EDEEF233"
   ClipRangeEdge: "#EDEEF2"
   TimelineMuteBox: "#9A9FAD"
+  # Controls are a see-through light grey, so a button or field is lighter than whatever it sits on (a panel, a dialog, a card)
+  # instead of the same grey as a dialog's background (plan step U7).
+  Control: "#E6EAF217"
+  ControlHover: "#E6EAF224"
+  ControlPressed: "#E6EAF230"
+  ControlDisabled: "#E6EAF20A"
+  FieldFill: "#E6EAF20F"
+  FieldEdge: "#E6EAF21A"
+  FieldEdgeHover: "#E6EAF233"
+  # A selected row (Scene Hierarchy, Content Drawer, folder tree): a solid neutral grey without an edge.
+  RowSelected: "#343945"
+  RowSelectedEdge: "#00000000"
+  TileSelectedEdge: "#9A9FAD"
+  # The filled part of a number field that is also a slider (UIDragScalar with a range), its edge stays white.
+  SliderFill: "#E6EAF22E"
+  SliderFillHover: "#E6EAF242"
+  # An open row on Project Settings > Input (the action's settings under it).
+  RowOpen: "#E6EAF20D"
 
 # Switches the editor reads (UITheme::GetSetting).
 settings:
@@ -87,48 +105,73 @@ styles:
     corner_radius: 0
     padding: [12, 6]
 
+  # Buttons: SemiBold text as in the concept, on the see-through Control grey (lighter than any panel or dialog under it).
   Button:
-    fill: "$Surface1"
-    border_color: "$Surface1"
+    fill: "$Control"
+    border_color: "$Control"
     border_thickness: 0
     corner_radius: 10
     padding: [18, 10]
     text_color: "$Text"
     font_size: 16
+    font: SemiBold
     transition_ms: 80
 
   "Button:hover":
-    fill: "$Surface2"
-    border_color: "$Surface2"
+    fill: "$ControlHover"
+    border_color: "$ControlHover"
     text_color: "$Text"
 
   "Button:pressed":
-    fill: "$Surface3"
-    border_color: "$Surface3"
+    fill: "$ControlPressed"
+    border_color: "$ControlPressed"
 
   "Button:disabled":
-    fill: "$Field"
-    border_color: "$Field"
+    fill: "$ControlDisabled"
+    border_color: "$ControlDisabled"
     text_color: "$TextFaint"
 
   # Every button looks the same (no coloured "primary" button).
   "Button.primary":
-    fill: "$Surface1"
-    border_color: "$Surface1"
+    fill: "$Control"
+    border_color: "$Control"
     text_color: "$Text"
 
   "Button.primary:hover":
-    fill: "$Surface2"
-    border_color: "$Surface2"
+    fill: "$ControlHover"
+    border_color: "$ControlHover"
 
   "Button.primary:pressed":
-    fill: "$Surface3"
-    border_color: "$Surface3"
+    fill: "$ControlPressed"
+    border_color: "$ControlPressed"
 
   "Button.primary:disabled":
-    fill: "$Field"
-    border_color: "$Field"
+    fill: "$ControlDisabled"
+    border_color: "$ControlDisabled"
     text_color: "$TextFaint"
+
+  # A drop-down (UIDropdown): the picked value in regular text, like a field's.
+  "Button.dropdown":
+    font: Regular
+
+  "Button.dropdown:hover":
+    fill: "$ControlHover"
+    border_color: "$ControlHover"
+
+  "Button.dropdown:pressed":
+    fill: "$ControlPressed"
+    border_color: "$ControlPressed"
+
+  # A segmented control's segments that are not picked: no fill of their own on the control's field (the picked one is "on").
+  "Button.segment":
+    fill: "#00000000"
+    border_color: "#00000000"
+    text_color: "$TextMuted"
+
+  "Button.segment:hover":
+    fill: "$ControlDisabled"
+    border_color: "$ControlDisabled"
+    text_color: "$Text"
 
   # A button that is on / selected (a mode that is picked, Mute while muting, Save while there is something to save).
   "Button.on":
@@ -151,8 +194,8 @@ styles:
     corner_radius: 4
 
   CheckBox:
-    fill: "$Surface2"
-    border_color: "$Surface2"
+    fill: "$FieldFill"
+    border_color: "$FieldEdgeHover"
     border_thickness: 1.0
     corner_radius: 6
     text_color: "$Text"
@@ -162,15 +205,16 @@ styles:
     border_color: "$BorderHover"
 
   Slider:
-    fill: "$Surface2"
+    fill: "$Control"
     border_thickness: 0
     corner_radius: 3
     text_color: "$TextMuted"
     font_size: 16
 
+  # Fields: the see-through FieldFill with a faint edge at rest (a field reads as something to type in on any panel).
   DragScalar:
-    fill: "$Surface1"
-    border_color: "$Surface1"
+    fill: "$FieldFill"
+    border_color: "$FieldEdge"
     border_thickness: 1.0
     corner_radius: 8
     padding: [10, 7]
@@ -178,8 +222,8 @@ styles:
     font_size: 16
 
   "DragScalar:hover":
-    fill: "$Surface2"
-    border_color: "$Surface2"
+    fill: "$Control"
+    border_color: "$FieldEdgeHover"
 
   # The field being typed in: a light-grey edge.
   "DragScalar:focus":
@@ -187,8 +231,8 @@ styles:
     border_color: "$FocusEdge"
 
   TextInput:
-    fill: "$Surface1"
-    border_color: "$Surface1"
+    fill: "$FieldFill"
+    border_color: "$FieldEdge"
     border_thickness: 1.0
     corner_radius: 10
     padding: [12, 10]
@@ -196,8 +240,8 @@ styles:
     font_size: 16
 
   "TextInput:hover":
-    fill: "$Surface2"
-    border_color: "$Surface2"
+    fill: "$Control"
+    border_color: "$FieldEdgeHover"
 
   "TextInput:focus":
     fill: "$Field"
@@ -212,17 +256,18 @@ styles:
 
   # A row that opens and closes what is under it: one rounded row, no edge.
   SectionHeader:
-    fill: "$Surface1"
-    border_color: "$Surface1"
+    fill: "$ControlDisabled"
+    border_color: "$ControlDisabled"
     border_thickness: 0
     corner_radius: 8
     padding: [12, 8]
     text_color: "$Text"
     font_size: 16
+    font: SemiBold
 
   "SectionHeader:hover":
-    fill: "$Surface2"
-    border_color: "$Surface2"
+    fill: "$Control"
+    border_color: "$Control"
 
   # Underline tabs: no boxes; the open tab has white text and a white line under it (UITabPanel draws the line).
   TabBar:
@@ -238,6 +283,7 @@ styles:
     padding: [14, 9]
     text_color: "$TextMuted"
     font_size: 16
+    font: Medium
 
   "Tab:hover":
     fill: "#00000000"
@@ -260,6 +306,7 @@ styles:
     padding: [12, 6]
     text_color: "$Text"
     font_size: 16
+    font: Medium
 
   "MenuTrigger:hover":
     fill: "$Surface2"
@@ -283,6 +330,7 @@ styles:
     padding: [12, 7]
     text_color: "$Text"
     font_size: 16
+    font: Regular
 
   "MenuItem:hover":
     fill: "$Surface2"
@@ -310,6 +358,7 @@ styles:
     padding: [12, 9]
     text_color: "$TextMuted"
     font_size: 16
+    font: Medium
 
   "SidebarItem:hover":
     fill: "$Surface1"
@@ -325,15 +374,16 @@ styles:
 
   # A bound key, mouse button or gamepad input (UIKeyChip): 32 px high.
   KeyChip:
-    fill: "$Surface2"
+    fill: "$Control"
     border_thickness: 0
     corner_radius: 8
     padding: [10, 6]
     text_color: "$Text"
     font_size: 15
+    font: SemiBold
 
   "KeyChip:hover":
-    fill: "$Surface3"
+    fill: "$ControlPressed"
 
   "KeyChip.on":
     fill: "$SurfaceOn"
@@ -342,6 +392,7 @@ styles:
     fill: "#00000000"
     corner_radius: 6
     text_color: "$Text"
+    font: Regular
 
   "TreeRow:hover":
     fill: "$Surface2"
@@ -358,8 +409,8 @@ styles:
     font_size: 15
 
   TemplateCard:
-    fill: "$Surface1"
-    border_color: "$Surface1"
+    fill: "$ControlDisabled"
+    border_color: "$ControlDisabled"
     border_thickness: 2.0
     corner_radius: 10
     padding: 10
@@ -368,8 +419,8 @@ styles:
     transition_ms: 80
 
   "TemplateCard:hover":
-    fill: "$Surface2"
-    border_color: "$Surface2"
+    fill: "$Control"
+    border_color: "$Control"
 
   "TemplateCard.selected":
     fill: "$Surface2"
@@ -390,8 +441,8 @@ styles:
     font_size: 16
 
   ProjectCard:
-    fill: "$Surface0"
-    border_color: "$Surface0"
+    fill: "$Surface1"
+    border_color: "$Surface1"
     border_thickness: 0
     corner_radius: 12
     shadow_blur: 0
@@ -400,8 +451,8 @@ styles:
     transition_ms: 80
 
   "ProjectCard:hover":
-    fill: "$Surface1"
-    border_color: "$Surface1"
+    fill: "$Surface2"
+    border_color: "$Surface2"
 
   ProjectThumb:
     fill: "$Surface2"

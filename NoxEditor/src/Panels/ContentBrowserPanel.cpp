@@ -1028,8 +1028,12 @@ namespace Nox
         {
             if (hovered || selected || dropTarget)
             {
-                const UIColor fill = dropTarget ? UIColor{ accent.r, accent.g, accent.b, 0.28f } : selected ? UIColor{ accent.r, accent.g, accent.b, 0.22f } : NoxUI::ThemeColor("ContentTileFill", { 1.0f, 1.0f, 1.0f, 0.05f });
-                d.AddRoundedRect(r.Min, r.Max, fill, glm::vec4(6.0f), (selected || dropTarget) ? 1.5f : 0.0f, accent);
+                // Selected: the theme's "RowSelected" fill (the Scene Hierarchy's selected row); a drop target keeps the accent edge.
+                const UIColor fill = dropTarget ? UIColor{ accent.r, accent.g, accent.b, 0.28f }
+                                   : selected   ? NoxUI::ThemeColor("RowSelected", { accent.r, accent.g, accent.b, 0.22f })
+                                                : NoxUI::ThemeColor("ContentTileFill", { 1.0f, 1.0f, 1.0f, 0.05f });
+                const UIColor edge = dropTarget ? accent : NoxUI::ThemeColor("RowSelectedEdge", accent);
+                d.AddRoundedRect(r.Min, r.Max, fill, glm::vec4(6.0f), (dropTarget || (selected && edge.a > 0.0f)) ? 1.5f : 0.0f, edge);
             }
             DrawFolderIcon(d, { r.Center().x, r.Min.y + ThumbSize * 0.52f }, ThumbSize * 0.62f, hovered ? NoxUI::ThemeColor("ContentFolderHovered", { 0.95f, 0.80f, 0.48f, 1.0f }) : kFolderColor);
             const float nameTop = r.Min.y + ThumbSize + 6.0f;
@@ -1043,13 +1047,15 @@ namespace Nox
                         const UIColor& text, const UIColor& muted) const
         {
             const AssetTypeVisual visual = entry.IsScript ? AssetTypeVisual{ "C# Script", kScriptColor } : GetAssetTypeVisual(entry.Type);
-            const UIColor cardFill = hovered ? UIColor{ surface.r + 0.035f, surface.g + 0.035f, surface.b + 0.04f, 1.0f } : surface;
+            const UIColor hoverFill{ surface.r + 0.035f, surface.g + 0.035f, surface.b + 0.04f, 1.0f };
+            // Selected: the theme's "RowSelected" fill (as the Scene Hierarchy's selected row) and its "TileSelectedEdge" outline.
+            const UIColor cardFill = selected ? NoxUI::ThemeColor("RowSelected", hoverFill) : (hovered ? hoverFill : surface);
+            const UIColor cardEdge = selected ? NoxUI::ThemeColor("TileSelectedEdge", accent)
+                                              : (hovered ? UIColor{ border.r + 0.08f, border.g + 0.08f, border.b + 0.1f, 1.0f } : border);
 
-            // The card with its shadow; the selected one outlined in the accent colour.
-            d.AddRoundedRect(r.Min, r.Max, cardFill, glm::vec4(5.0f), selected ? 2.0f : 1.0f, selected ? accent : (hovered ? UIColor{ border.r + 0.08f, border.g + 0.08f, border.b + 0.1f, 1.0f } : border),
+            // The card with its shadow.
+            d.AddRoundedRect(r.Min, r.Max, cardFill, glm::vec4(5.0f), selected ? 1.5f : 1.0f, cardEdge,
                              { 0.0f, 0.0f, 0.0f, hovered ? 0.55f : 0.40f }, { 0.0f, 3.0f }, hovered ? 10.0f : 7.0f);
-            if (selected)
-                d.AddRoundedRect(r.Min, r.Max, { accent.r, accent.g, accent.b, 0.12f }, glm::vec4(5.0f));
 
             // The picture: the asset itself where there is one, else the type's icon on a dark well.
             const NoxUI::UIRect pic{ { r.Min.x + 1.0f, r.Min.y + 1.0f }, { r.Max.x - 1.0f, r.Min.y + ThumbSize } };

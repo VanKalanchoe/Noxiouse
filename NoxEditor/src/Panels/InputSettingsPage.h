@@ -51,7 +51,7 @@ namespace Nox
     private:
         void Rebuild();
         void BuildTabs(NoxUI::UIStackBox& parent);
-        void BuildContextRow(NoxUI::UIStackBox& parent);
+        void BuildContextControls(NoxUI::UIStackBox& row);
         void BuildAddAction(NoxUI::UIStackBox& parent);
         void BuildAction(NoxUI::UIStackBox& parent, uint64_t action);
 
@@ -62,7 +62,7 @@ namespace Nox
         void StartListening(uint64_t action, int replaceIndex);
         void StopListening();
 
-        uint64_t CreateAction(const std::string& typed);
+        uint64_t CreateAction(const std::string& typed, InputValueType type);
         uint64_t CreateContext(const std::string& typed);
 
         Hooks m_Hooks;
@@ -74,6 +74,7 @@ namespace Nox
         int m_ListenReplace = -1;            // the mapping whose key is changed (-1: a new mapping)
         uint64_t m_ListenFrame = 0;
         uint64_t m_Frame = 0;
+        int m_NewType = 0;                   // the add bar's type (InputValueType: Button, Axis 1D / 2D / 3D)
         bool m_NamingContext = false;        // the "+" tab shows a name field
         std::string m_Message;               // the last problem (a name taken, an asset open with edits)
         bool m_Rebuild = true;

@@ -9,6 +9,7 @@
 #include "NoxCore/Scene/Components.h"
 #include <NoxUI/Core/UIBuilder.h>
 #include <NoxUI/Core/UIContext.h>
+#include <NoxUI/Rendering/UISvgIcons.h>
 #include <NoxUI/Widgets/UIMenu.h>
 #include <NoxUI/Widgets/UISearchBar.h>
 #include <NoxUI/Widgets/UITreeView.h>
@@ -56,21 +57,70 @@ namespace Nox
             return h;
         }
 
-        NoxUI::UIColor EntityLabelColor(Entity entity)
+        // The Lucide icon in front of an entity's name: what it is, by the component that says most about it.
+        const char* EntityIcon(Entity entity)
         {
-            if (entity.HasComponent<PrefabInstanceComponent>() || entity.HasComponent<PrefabNodeComponent>())
-                return NoxUI::ThemeColor("EntityPrefab", { 0.48f, 0.74f, 1.00f, 1.0f });
+            if (entity.HasComponent<PrefabInstanceComponent>())
+                return "lucide:package";
             if (entity.HasComponent<CameraComponent>())
-                return NoxUI::ThemeColor("EntityCamera", { 0.42f, 0.85f, 0.98f, 1.0f });
-            if (entity.HasComponent<DirectionalLightComponent>() || entity.HasComponent<PointLightComponent>() ||
-                entity.HasComponent<SpotLightComponent>() || entity.HasComponent<RectLightComponent>() ||
-                entity.HasComponent<DiscLightComponent>() || entity.HasComponent<EnvironmentLightComponent>())
-                return NoxUI::ThemeColor("EntityLight", { 0.96f, 0.82f, 0.36f, 1.0f });
-            if (entity.HasComponent<AudioSourceComponent>() || entity.HasComponent<AudioListenerComponent>())
-                return NoxUI::ThemeColor("EntityAudio", { 0.46f, 0.88f, 0.65f, 1.0f });
-            if (entity.HasComponent<MeshComponent>() || entity.HasComponent<ModelInstanceComponent>())
-                return NoxUI::ThemeColor("EntityMesh", { 0.74f, 0.84f, 0.98f, 1.0f });
-            return NoxUI::ThemeColor("EntityDefault", { 0.84f, 0.87f, 0.93f, 1.0f });
+                return "lucide:camera";
+            if (entity.HasComponent<DirectionalLightComponent>())
+                return "lucide:sun";
+            if (entity.HasComponent<SpotLightComponent>())
+                return "lucide:flashlight";
+            if (entity.HasComponent<RectLightComponent>())
+                return "lucide:rectangle-horizontal";
+            if (entity.HasComponent<DiscLightComponent>())
+                return "lucide:circle-dot";
+            if (entity.HasComponent<EnvironmentLightComponent>())
+                return "lucide:cloud-sun";
+            if (entity.HasComponent<PointLightComponent>())
+                return "lucide:lightbulb";
+            if (entity.HasComponent<AudioListenerComponent>())
+                return "lucide:ear";
+            if (entity.HasComponent<AudioSourceComponent>())
+                return "lucide:volume-2";
+            if (entity.HasComponent<VoxelWorldComponent>())
+                return "lucide:blocks";
+            if (entity.HasComponent<VoxelPieceComponent>())
+                return "lucide:cuboid";
+            if (entity.HasComponent<ParticleEmitterComponent>() || entity.HasComponent<VfxComponent>())
+                return "lucide:sparkles";
+            if (entity.HasComponent<AnimatorComponent>())
+                return "lucide:person-standing";
+            if (entity.HasComponent<ModelInstanceComponent>())
+                return "lucide:boxes";
+            if (entity.HasComponent<MeshComponent>())
+                return "lucide:box";
+            if (entity.HasComponent<TextComponent>())
+                return "lucide:type";
+            if (entity.HasComponent<SpriteRendererComponent>() || entity.HasComponent<CircleRendererComponent>())
+                return "lucide:image";
+            if (entity.HasComponent<UIDocumentComponent>())
+                return "lucide:app-window";
+            if (entity.HasComponent<DecalComponent>())
+                return "lucide:sticker";
+            if (entity.HasComponent<PostProcessVolumeComponent>())
+                return "lucide:aperture";
+            if (entity.HasComponent<LocalFogVolumeComponent>())
+                return "lucide:cloud-fog";
+            if (entity.HasComponent<ReflectionProbeComponent>())
+                return "lucide:globe";
+            if (entity.HasComponent<IrradianceVolumeComponent>())
+                return "lucide:grid-3x3";
+            if (entity.HasComponent<AudioVolumeComponent>() || entity.HasComponent<AcousticProbeVolumeComponent>())
+                return "lucide:audio-lines";
+            if (entity.HasComponent<LevelStreamingVolumeComponent>())
+                return "lucide:map";
+            if (entity.HasComponent<WorldStreamingSourceComponent>())
+                return "lucide:map-pin";
+            if (entity.HasComponent<TrailRendererComponent>() || entity.HasComponent<BeamRendererComponent>())
+                return "lucide:spline";
+            if (entity.HasComponent<TimelinePlayerComponent>())
+                return "lucide:clapperboard";
+            if (entity.HasComponent<ScriptComponent>())
+                return "lucide:file-code";
+            return "lucide:square-dashed"; // (an entity with only a transform)
         }
     }
 
@@ -111,7 +161,7 @@ namespace Nox
         m_TreeView = NoxUI::MakeUI<NoxUI::UITreeView>();
         m_TreeView->WidthMode = NoxUI::UISizeMode::Fill;
         m_TreeView->HeightMode = NoxUI::UISizeMode::Fill;
-        m_TreeView->RowHeight = 25.0f;
+        m_TreeView->RowHeight = 30.0f;
         m_TreeView->IndentWidth = 16.0f;
         m_TreeView->ShowTagDots = false;
         m_TreeView->EmptyText = "No matching entities or folders.";
@@ -735,11 +785,26 @@ namespace Nox
             node.IsVisibleInHierarchy = activeInHierarchy;
             node.IsDimmed = locked || !activeInHierarchy;
             node.Draggable = !prefabNode && !locked;
-            NoxUI::UIColor labelCol = EntityLabelColor(entity);
-            if (prefabNode && !prefabRoot)
-                labelCol.a = 0.72f;
-            node.TagColor = labelCol;
-            node.LabelColor = labelCol;
+            // Names in the text colour with a grey icon of what the entity is; only prefabs (and what is inside one) keep their colour
+            // ("EntityPrefab"), on the name and the icon.
+            if (prefabRoot || prefabNode)
+            {
+                NoxUI::UIColor prefabCol = NoxUI::ThemeColor("EntityPrefab", { 0.48f, 0.74f, 1.00f, 1.0f });
+                if (prefabNode && !prefabRoot)
+                    prefabCol.a = 0.72f;
+                node.TagColor = prefabCol;
+                node.LabelColor = prefabCol;
+            }
+            else
+            {
+                node.TagColor = { 0.0f, 0.0f, 0.0f, 0.0f }; // (no colour: the tree draws the icon in TextMuted and the name in the text colour)
+                node.LabelColor = { 0.0f, 0.0f, 0.0f, 0.0f };
+            }
+            node.OnPaintIcon = [icon = EntityIcon(entity)](NoxUI::UIDrawList& d, NoxUI::UIVec2 center, float size, NoxUI::UIColor color)
+            {
+                const float half = size * 0.5f;
+                NoxUI::UISvgIcons::Get().Draw(d, icon, { center.x - half, center.y - half }, { center.x + half, center.y + half }, color);
+            };
 
             if (hasSubLevels && !entity.GetParent())
             {
