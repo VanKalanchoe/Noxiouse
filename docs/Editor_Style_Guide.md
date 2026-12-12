@@ -121,6 +121,10 @@ JetBrains Mono 15 on FieldFill.
 
 - 2026-12-12: background, sidebar, text: concept F (kept). Inspector: **every component in a card** (B2) with a component icon in the
   card title. Settings windows: one size for every page (D).
-- Open (sheets `docs/ui-concepts/u9b-*.png`): the control set S1 or S2; the Inspector, Project Manager and settings pages as drawn
-  there; which NEW parts of the settings pages to build (taskbar preview, scenes as a list, window modes as pictures, resolution quick
-  picks).
+- 2026-12-12 (second answer): the style is **flat**; S2's hairlines do not fit it. Layout rule: every page and panel is a grid. A
+  settings page is one column (max 960 px) centred in the window; a card is a label column and a value column, and every control
+  fills the value column, so all left and right edges line up (no control hugs the left with empty space after it). A slider's dot
+  stays inside its track (at 0 its left edge is the value column's edge). Labels that do not fit wrap to a second line, never "...".
+  New parts accepted: taskbar preview, scenes as a list, window modes as pictures, resolution presets.
+- Open (sheets `docs/ui-concepts/u9c-*.png`): the flat control tones as drawn; slider A (track + number box) or B (one field that
+  fills with the value).
