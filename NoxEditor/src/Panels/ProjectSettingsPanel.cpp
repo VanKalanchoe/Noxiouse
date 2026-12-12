@@ -86,6 +86,7 @@ namespace Nox
             m_View->RowStyle.Switches = true;
             m_View->RowStyle.SliderWithField = true;
             m_View->RowStyle.GroupIndent = 24.0f;
+            m_View->RowStyle.MaxLabelWidth = 230.0f; // (concept F: groups two deep still show names like "Distribution Exponent")
             m_View->TooltipFooter = kSavedNote;
             m_View->SetSelected("description");
         }
@@ -364,6 +365,7 @@ namespace Nox
                 "Players' rebound keys: InputBindings.yaml in the player's folder (Play: <Project>/Saved/Player).");
             // The one-screen input map (InputSettingsPage): context tabs, actions with key chips, settings inline.
             input.GetBody()->AddChild(m_InputPage.GetRoot(context));
+            m_View->SetPageMaxWidth("input", 1100.0f); // (a table: concept F's page width, wider than the other pages)
         }
 
         // ---- Packaged game ----

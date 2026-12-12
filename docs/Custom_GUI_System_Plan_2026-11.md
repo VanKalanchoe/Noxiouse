@@ -418,7 +418,7 @@ reason after them (`EnableWhen`); the panels use it from now on. `AddPostProcess
 Post Process Volume's Inspector card -- which in V2 had only Enabled / Unbound / Half Extents / Priority, not its effects.
 
 NoxCore with it: a disabled element blocks input to everything inside it (only the clicked widget's own state counted: a greyed
-row's checkbox still toggled); `VeilWhenDisabled` draws a disabled container under a veil (theme token `DisabledVeil`);
+row's checkbox still toggled); `VeilWhenDisabled` draws a disabled container faded as a whole (theme setting `disabled_opacity`, default 0.45; until U8 a veil, theme token `DisabledVeil`, drawn over it);
 `UIDragScalar::OnCommitted` reports a finished change (a drag let go, a value typed) for settings that are expensive to apply.
 
 Flaws of the old window not carried over: project settings (saved) and session switches (not saved) mixed in one window; settings
