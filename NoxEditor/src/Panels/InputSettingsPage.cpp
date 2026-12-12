@@ -1,6 +1,7 @@
 #include "InputSettingsPage.h"
 
 #include <algorithm>
+#include <cmath>
 #include <format>
 
 #include "NoxCore/Asset/AssetManager.h"
@@ -16,6 +17,7 @@
 #include <NoxUI/Layout/UILayout.h>
 #include <NoxUI/Rendering/UIDrawList.h>
 #include <NoxUI/Widgets/UIButton.h>
+#include <NoxUI/Widgets/UIDragScalar.h>
 #include <NoxUI/Widgets/UIKeyChip.h>
 #include <NoxUI/Widgets/UILabel.h>
 #include <NoxUI/Widgets/UIMenu.h>
@@ -194,6 +196,28 @@ namespace Nox
             }
         };
 
+        // The table's columns (concept F): the chevron, ACTION, TYPE, then BINDINGS to the right edge, then the row's menu.
+        constexpr float kChevronWidth = 30.0f;
+        constexpr float kNameWidth = 190.0f;
+        constexpr float kTypeWidth = 110.0f;
+
+        const char* TypeLabel(InputValueType type)
+        {
+            switch (type)
+            {
+            case InputValueType::Axis1D: return "Axis 1D";
+            case InputValueType::Axis2D: return "Axis 2D";
+            case InputValueType::Axis3D: return "Axis 3D";
+            default: return "Button";
+            }
+        }
+
+        const char* ScriptMember(InputValueType type)
+        {
+            return type == InputValueType::Bool ? ".Triggered" : type == InputValueType::Axis1D ? ".Value"
+                 : type == InputValueType::Axis2D ? ".Vector2" : ".Vector3";
+        }
+
         Ref<NoxUI::UIButton> IconButton(const std::string& text, const char* icon, const std::string& tooltip, std::function<void()> onClick)
         {
             Ref<NoxUI::UIButton> button(new NoxUI::UIButton(text, std::move(onClick)));
@@ -206,6 +230,27 @@ namespace Nox
             button->Padding = NoxUI::UIThickness::All(0.0f);
             button->VAlign = NoxUI::UIAlignment::Center;
             return button;
+        }
+
+        // An icon button without a fill of its own (a row's chevron and menu, the tabs' +): it shows on mouse over.
+        Ref<NoxUI::UIButton> FlatIconButton(const std::string& text, const char* icon, const std::string& tooltip, std::function<void()> onClick)
+        {
+            Ref<NoxUI::UIButton> button = IconButton(text, icon, tooltip, std::move(onClick));
+            button->StyleClass = "MenuTrigger";
+            button->FixedSize = { 30.0f, 30.0f };
+            return button;
+        }
+
+        // The table's column headings: small capitals in the faint text colour.
+        Ref<NoxUI::UILabel> ColumnHeading(const std::string& text, float width)
+        {
+            auto label = NoxUI::Label(text, 13.0f).TextColor("TextFaint").Font("SemiBold").VAlign(NoxUI::UIAlignment::Center).Get();
+            if (width > 0.0f)
+            {
+                label->WidthMode = NoxUI::UISizeMode::Fixed;
+                label->FixedSize = { width, 0.0f };
+            }
+            return label;
         }
     }
 
@@ -250,7 +295,6 @@ namespace Nox
             return;
         SelectedContext();
         BuildTabs(*m_Root);
-        BuildContextRow(*m_Root);
         BuildAddAction(*m_Root);
         if (!m_Message.empty())
         {
@@ -267,8 +311,21 @@ namespace Nox
             none->WidthMode = NoxUI::UISizeMode::Fill;
             m_Root->AddChild(none);
         }
+        else
+        {
+            auto headings = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Horizontal, 0.0f);
+            headings->WidthMode = NoxUI::UISizeMode::Fill;
+            headings->Padding = NoxUI::UIThickness{ 8.0f + kChevronWidth + 8.0f, 4.0f, 8.0f, 0.0f };
+            headings->AddChild(ColumnHeading("ACTION", kNameWidth));
+            headings->AddChild(ColumnHeading("TYPE", kTypeWidth));
+            headings->AddChild(ColumnHeading("BINDINGS", 0.0f));
+            m_Root->AddChild(headings);
+        }
+        auto list = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Vertical, 4.0f);
+        list->WidthMode = NoxUI::UISizeMode::Fill;
         for (uint64_t action : actions)
-            BuildAction(*m_Root, action);
+            BuildAction(*list, action);
+        m_Root->AddChild(list);
     }
 
     void InputSettingsPage::BuildTabs(NoxUI::UIStackBox& parent)
@@ -312,7 +369,7 @@ namespace Nox
         }
         else
         {
-            auto plus = IconButton("Add Context", "lucide:plus", "A new mapping context (on from the start), or one of the project's", nullptr);
+            auto plus = FlatIconButton("Add Context", "lucide:plus", "A new mapping context (on from the start), or one of the project's", nullptr);
             NoxUI::UIButton* plusPtr = plus.get();
             plus->OnClick = ([this, plusPtr]()
             {
@@ -347,7 +404,17 @@ namespace Nox
             });
             row->AddChild(plus);
         }
+        BuildContextControls(*row);
         parent.AddChild(row);
+        // The line the open tab's underline sits on.
+        auto line = NoxUI::MakeUI<NoxUI::UIElement>();
+        line->StyleClass = "Separator";
+        line->DrawBackground = true;
+        line->WidthMode = NoxUI::UISizeMode::Fill;
+        line->HeightMode = NoxUI::UISizeMode::Fixed;
+        line->FixedSize = { 0.0f, 1.0f };
+        line->Margin = NoxUI::UIThickness{ 0.0f, -10.0f, 0.0f, 4.0f };
+        parent.AddChild(line);
 
         // Default entries whose asset is gone (deleted, renamed outside the editor).
         const size_t missing = static_cast<size_t>(std::count_if(config->InputContexts.begin(), config->InputContexts.end(),
@@ -369,83 +436,111 @@ namespace Nox
         }
     }
 
-    void InputSettingsPage::BuildContextRow(NoxUI::UIStackBox& parent)
+    void InputSettingsPage::BuildContextControls(NoxUI::UIStackBox& row)
     {
         const uint64_t context = m_Selected;
+        auto spacer = NoxUI::MakeUI<NoxUI::UIElement>();
+        spacer->DrawBackground = false;
+        spacer->WidthMode = NoxUI::UISizeMode::Fill;
+        spacer->HitTestMode = NoxUI::UIHitTestMode::None;
+        row.AddChild(spacer);
         if (!context)
             return;
-        auto rowBox = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Vertical, 6.0f);
-        rowBox->WidthMode = NoxUI::UISizeMode::Fill;
-        NoxUI::UIPropertyRows rows(rowBox, m_Context);
-        rows.Int("Priority",
-            [context]()
-            {
-                const ProjectConfig* c = Config();
-                if (c)
-                    for (const auto& entry : c->InputContexts)
-                        if (entry.Context == context)
-                            return entry.Priority;
-                return 0;
-            },
-            [context](int value)
-            {
-                if (ProjectConfig* c = Config())
-                    for (auto& entry : c->InputContexts)
-                        if (entry.Context == context)
-                        {
-                            entry.Priority = value;
-                            Project::SaveActive();
-                        }
-            }, -1000, 1000,
-            "When two contexts bind the same key, the one with the higher Priority gets it first; if its action has Consume Input on, "
-            "the lower contexts do not see that key. Ties: the one later in the tabs wins.", true);
-        Ref<NoxUI::UIButton> open(new NoxUI::UIButton("Open Context", [this, context]() { if (m_Hooks.OpenAsset) m_Hooks.OpenAsset(context); }));
-        open->Tooltip = "The " + Stem(context) + " window: every mapping with its modifiers and triggers (what this page sets, and more).";
-        Ref<NoxUI::UIButton> remove(new NoxUI::UIButton("Not From the Start", [this, context]()
+
+        const std::string priorityHelp = "When two contexts bind the same key, the one with the higher Priority gets it first; if its action has "
+                                         "Consume Input on, the lower contexts do not see that key. Ties: the one later in the tabs wins.";
+        auto label = NoxUI::Label("Priority", 16.0f).TextColor("TextMuted").VAlign(NoxUI::UIAlignment::Center).Get();
+        label->Tooltip = priorityHelp;
+        label->Margin = NoxUI::UIThickness{ 0.0f, 0.0f, 6.0f, 0.0f };
+        row.AddChild(label);
+        int priority = 0;
+        if (const ProjectConfig* c = Config())
+            for (const auto& entry : c->InputContexts)
+                if (entry.Context == context)
+                    priority = entry.Priority;
+        Ref<NoxUI::UIDragScalar> field(new NoxUI::UIDragScalar(static_cast<float>(priority), 0.1f));
+        field->Min = -1000.0f;
+        field->Max = 1000.0f;
+        field->Step = 1.0f;
+        field->Format = "{:.0f}";
+        field->Tooltip = priorityHelp + " Drag or type a whole number.";
+        field->WidthMode = NoxUI::UISizeMode::Fixed;
+        field->HeightMode = NoxUI::UISizeMode::Fixed;
+        field->FixedSize = { 64.0f, 34.0f };
+        field->VAlign = NoxUI::UIAlignment::Center;
+        field->OnCommitted = [context](float value)
         {
             if (ProjectConfig* c = Config())
+                for (auto& entry : c->InputContexts)
+                    if (entry.Context == context)
+                    {
+                        entry.Priority = static_cast<int>(std::lround(value));
+                        Project::SaveActive();
+                    }
+        };
+        row.AddChild(field);
+
+        auto more = FlatIconButton("Context Options", "lucide:ellipsis", "Open " + Stem(context) + ", or take it off the start list", nullptr);
+        more->Margin = NoxUI::UIThickness{ 6.0f, 0.0f, 0.0f, 0.0f };
+        NoxUI::UIButton* morePtr = more.get();
+        more->OnClick = ([this, context, morePtr]()
+        {
+            std::vector<NoxUI::UIMenuItem> items;
+            items.push_back({ "Open Context", "", [this, context]() { if (m_Hooks.OpenAsset) m_Hooks.OpenAsset(context); } });
+            items.push_back({ "Not From the Start", "", [this, context]()
             {
-                std::erase_if(c->InputContexts, [context](const ProjectInputContext& entry) { return entry.Context == context; });
-                Project::SaveActive();
-                m_Rebuild = true;
-            }
-        }));
-        remove->Tooltip = "Take " + Stem(context) + " off the start list (the asset stays; a script can still turn it on with "
-                          "Input.AddMappingContext(\"" + DisplayName(context) + "\", priority)).";
-        auto buttons = NoxUI::HStack(8.0f, { open, remove }).Get();
-        rowBox->AddChild(buttons);
-        parent.AddChild(rowBox);
+                if (ProjectConfig* c = Config())
+                {
+                    std::erase_if(c->InputContexts, [context](const ProjectInputContext& entry) { return entry.Context == context; });
+                    Project::SaveActive();
+                    m_Rebuild = true;
+                }
+            } });
+            items[0].Tooltip = "The " + Stem(context) + " window: every mapping with its modifiers and triggers (what this page sets, and more).";
+            items[1].Tooltip = "Take " + Stem(context) + " off the start list (the asset stays; a script can still turn it on with "
+                               "Input.AddMappingContext(\"" + DisplayName(context) + "\", priority)).";
+            if (m_Context)
+                NoxUI::UIMenuPopup::ShowPopupMenu(*m_Context, morePtr->GetBounds(), std::move(items));
+        });
+        row.AddChild(more);
     }
 
     void InputSettingsPage::BuildAddAction(NoxUI::UIStackBox& parent)
     {
-        auto field = NoxUI::MakeUI<NoxUI::UITextInput>("", "New action name, then Enter");
+        auto field = NoxUI::MakeUI<NoxUI::UITextInput>("", "New action name");
         field->WidthMode = NoxUI::UISizeMode::Fill;
-        field->Tooltip = "Makes Input/IA_<Name>.ninputaction (a button; pick Axis 1D / 2D / 3D in its row). Scripts read it by its name: "
-                         "Input.Action(\"Jump\").Triggered. The first action also makes Input/IMC_Default and turns it on from the start.";
-        field->OnSubmit = [this](const std::string& text)
+        field->VAlign = NoxUI::UIAlignment::Center;
+        field->Tooltip = "Type a name and press Enter (or Add Action): makes Input/IA_<Name>.ninputaction of the type picked at the right. "
+                         "Scripts read it by its name: Input.Action(\"Jump\").Triggered. The first action also makes Input/IMC_Default and "
+                         "turns it on from the start.";
+        auto create = [this](const std::string& text)
         {
-            if (const uint64_t made = CreateAction(text))
+            if (const uint64_t made = CreateAction(text, static_cast<InputValueType>(m_NewType)))
             {
                 m_Open.insert(made);
                 m_Message.clear();
             }
             m_Rebuild = true;
         };
-        auto add = IconButton("Add Action", "lucide:plus", "Make the action typed at the left", nullptr);
+        field->OnSubmit = create;
+
+        Ref<NoxUI::UISegmentedControl> kind(new NoxUI::UISegmentedControl(
+            std::vector<std::string>{ "Button", "Axis 1D", "Axis 2D", "Axis 3D" }, m_NewType, [this](int index) { m_NewType = index; }));
+        kind->Tooltip = "The new action's value. Button: pressed or not (Jump). Axis 1D: one number (Zoom). Axis 2D: X and Y (Move, Look). "
+                        "Axis 3D: X, Y and Z (flying).";
+        kind->WidthMode = NoxUI::UISizeMode::Fixed;
+        kind->FixedSize = { 340.0f, 0.0f };
+        kind->VAlign = NoxUI::UIAlignment::Center;
+
         NoxUI::UITextInput* fieldPtr = field.get();
-        add->OnClick = ([this, fieldPtr]()
-        {
-            if (const uint64_t made = CreateAction(fieldPtr->Text))
-            {
-                m_Open.insert(made);
-                m_Message.clear();
-            }
-            m_Rebuild = true;
-        });
-        auto row = NoxUI::HStack(8.0f, { field, add }).Get();
+        Ref<NoxUI::UIButton> add(new NoxUI::UIButton("Add Action", [fieldPtr, create]() { create(fieldPtr->Text); }));
+        add->Icon = "lucide:plus";
+        add->Tooltip = "Make the action named in the field, of the type picked at its right";
+        add->VAlign = NoxUI::UIAlignment::Center;
+
+        auto row = NoxUI::HStack(10.0f, { field, kind, add }).Get();
         row->WidthMode = NoxUI::UISizeMode::Fill;
-        row->Margin = NoxUI::UIThickness{ 0.0f, 6.0f, 0.0f, 2.0f };
+        row->Margin = NoxUI::UIThickness{ 0.0f, 4.0f, 0.0f, 6.0f };
         parent.AddChild(row);
     }
 
@@ -460,30 +555,37 @@ namespace Nox
         const Ref<InputMappingContextAsset> contextAsset = LoadContext(context);
         const bool open = m_Open.contains(action);
 
-        // One rounded block: the header line, and when open the settings inside it.
+        // One row of the table (concept F): the chevron, the name, the type, the keys, the row's menu. An open row is a rounded
+        // block (the "RowOpen" grey) with the action's settings in two columns under it.
         auto block = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Vertical, 6.0f);
         block->WidthMode = NoxUI::UISizeMode::Fill;
-        block->Padding = NoxUI::UIThickness{ 6.0f, 6.0f, 8.0f, open ? 12.0f : 6.0f };
-        block->DrawBackground = true;
-        block->InlineStyle.FillToken = "Surface1";
-        block->InlineStyle.CornerRadius = NoxUI::UICornerRadius::All(10.0f);
+        block->Padding = NoxUI::UIThickness{ 8.0f, 8.0f, 8.0f, open ? 14.0f : 8.0f };
+        block->DrawBackground = open;
+        block->InlineStyle.FillToken = "RowOpen";
+        block->InlineStyle.CornerRadius = NoxUI::UICornerRadius::All(12.0f);
 
-        auto header = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Horizontal, 8.0f);
+        auto header = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Horizontal, 0.0f);
         header->WidthMode = NoxUI::UISizeMode::Fill;
-        auto chevron = IconButton(open ? "Close" : "Open", open ? "lucide:chevron-down" : "lucide:chevron-right",
-                                  open ? "Hide its settings" : "Show its settings", [this, action]()
+        auto chevron = FlatIconButton(open ? "Close" : "Open", open ? "lucide:chevron-down" : "lucide:chevron-right",
+                                      open ? "Hide its settings" : "Show its settings", [this, action]()
         {
             if (!m_Open.erase(action))
                 m_Open.insert(action);
             m_Rebuild = true;
         });
-        chevron->DrawBackground = false;
+        chevron->Margin = NoxUI::UIThickness{ 0.0f, 0.0f, 8.0f, 0.0f };
         header->AddChild(chevron);
-        auto title = NoxUI::Label(name, 16.0f).VAlign(NoxUI::UIAlignment::Center).Get();
+        auto title = NoxUI::Label(name, 17.0f).Font("SemiBold").VAlign(NoxUI::UIAlignment::Center).Get();
         title->WidthMode = NoxUI::UISizeMode::Fixed;
-        title->FixedSize = { 150.0f, 0.0f };
+        title->FixedSize = { kNameWidth, 0.0f };
+        title->Elide = NoxUI::UITextElide::End;
         title->Tooltip = Stem(action) + " (" + AssetManager::GetMetadata(action).FilePath.generic_string() + ")";
         header->AddChild(title);
+        auto typeLabel = NoxUI::Label(TypeLabel(type), 15.0f).TextColor("TextMuted").VAlign(NoxUI::UIAlignment::Center).Get();
+        typeLabel->WidthMode = NoxUI::UISizeMode::Fixed;
+        typeLabel->FixedSize = { kTypeWidth, 0.0f };
+        typeLabel->Tooltip = std::format("In a script: Input.Action(\"{}\"){} (change the type in the row's settings).", name, ScriptMember(type));
+        header->AddChild(typeLabel);
 
         // The keys this context binds to the action.
         auto chips = NoxUI::MakeUI<NoxUI::UIWrapBox>(6.0f, 6.0f);
@@ -585,24 +687,58 @@ namespace Nox
                 chips->AddChild(pick("Mouse Wheel", Key::MouseWheel));
             chips->AddChild(IconButton("Cancel", "lucide:x", "Stop listening (Esc)", [this]() { StopListening(); }));
         }
-        header->AddChild(chips);
         if (!(m_ListenAction == action && m_ListenReplace < 0))
         {
+            // "+" after the keys, the size of a key chip.
             auto plus = IconButton("Add Key", "lucide:plus", context ? "Bind a key: press it next (or a gamepad button or stick)"
                                                                      : "Make a context first (the + at the tabs)",
                                    [this, action]() { StartListening(action, -1); });
+            plus->StyleClass = "KeyChip";
+            plus->FixedSize = { 32.0f, 32.0f };
             plus->SetEnabled(context != 0);
-            header->AddChild(plus);
+            chips->AddChild(plus);
         }
+        header->AddChild(chips);
+
+        auto more = FlatIconButton("Action Options", "lucide:ellipsis", "Open " + Stem(action) + " or the context", nullptr);
+        NoxUI::UIButton* morePtr = more.get();
+        more->OnClick = ([this, action, context, morePtr]()
+        {
+            std::vector<NoxUI::UIMenuItem> items;
+            items.push_back({ "Open Action", "", [this, action]() { if (m_Hooks.OpenAsset) m_Hooks.OpenAsset(action); } });
+            items.back().Tooltip = "The " + Stem(action) + " window: its triggers and modifiers in full. To delete the action, delete it in "
+                                   "the Content Browser (folder " + AssetManager::GetMetadata(action).FilePath.parent_path().generic_string() + ").";
+            if (context)
+            {
+                items.push_back({ "Open Context", "", [this, context]() { if (m_Hooks.OpenAsset) m_Hooks.OpenAsset(context); } });
+                items.back().Tooltip = "The " + Stem(context) + " window: every mapping with its modifiers and triggers.";
+            }
+            if (m_Context)
+                NoxUI::UIMenuPopup::ShowPopupMenu(*m_Context, morePtr->GetBounds(), std::move(items));
+        });
+        header->AddChild(more);
         block->AddChild(header);
 
         if (open)
         {
-            auto details = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Vertical, 8.0f);
+            auto details = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Vertical, 10.0f);
             details->WidthMode = NoxUI::UISizeMode::Fill;
-            details->Margin = NoxUI::UIThickness{ 42.0f, 4.0f, 4.0f, 0.0f };
+            details->Margin = NoxUI::UIThickness{ kChevronWidth + 8.0f, 6.0f, 8.0f, 0.0f };
             NoxUI::UIPropertyRows rows(details, m_Context);
             rows.SetStyle({ true, true, 24.0f }); // switches, as on the other settings pages
+            // Under the type: two columns (concept F) -- Fires, Dead Zone and Players Can Rebind at the left, Consume Input at the right.
+            auto columns = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Horizontal, 40.0f);
+            columns->WidthMode = NoxUI::UISizeMode::Fill;
+            auto leftBox = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Vertical, 8.0f);
+            leftBox->WidthMode = NoxUI::UISizeMode::Fill;
+            auto rightBox = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Vertical, 8.0f);
+            rightBox->WidthMode = NoxUI::UISizeMode::Fill;
+            columns->AddChild(leftBox);
+            columns->AddChild(rightBox);
+            NoxUI::UIPropertyRows left(leftBox, m_Context);
+            left.SetStyle({ true, true, 24.0f });
+            NoxUI::UIPropertyRows right(rightBox, m_Context);
+            right.SetStyle({ true, true, 24.0f });
 
             Ref<NoxUI::UISegmentedControl> kind(new NoxUI::UISegmentedControl(
                 std::vector<std::string>{ "Button", "Axis 1D", "Axis 2D", "Axis 3D" }, static_cast<int>(type),
@@ -610,10 +746,14 @@ namespace Nox
                 {
                     EditAction(action, [index](InputActionData& data) { data.ValueType = static_cast<InputValueType>(index); });
                 }));
+            kind->WidthMode = NoxUI::UISizeMode::Fixed; // (not the row's whole width)
+            kind->FixedSize = { 340.0f, 0.0f };
             rows.Row("Value", kind, "Button: pressed or not (Jump). Axis 1D: one number (Zoom, Throttle). Axis 2D: X and Y (Move, Look). "
                                     "Axis 3D: X, Y and Z (flying). Scripts: .Triggered, .Value (Axis 1D), .Vector2, .Vector3.");
 
-            rows.Choice("Fires", FiresLabels(),
+            details->AddChild(columns);
+
+            left.Choice("Fires", FiresLabels(),
                 [action]() { const Ref<InputActionAsset> a = LoadAction(action); return a ? FiresIndex(a->Data.Triggers) : 0; },
                 [this, action](int index)
                 {
@@ -642,7 +782,7 @@ namespace Nox
                                                             GetKeyDevice(m.BoundKey) == KeyDevice::Gamepad; });
             if (hasAnalog)
             {
-                rows.Slider("Dead Zone",
+                left.Slider("Dead Zone",
                     [context, action]()
                     {
                         if (const Ref<InputMappingContextAsset> c = LoadContext(context))
@@ -684,12 +824,12 @@ namespace Nox
                     0.0f, 0.9f, "{:.2f}", "How far a stick must move before it counts (its drift at rest reads 0). 0: none.");
             }
 
-            rows.Check("Consume Input",
+            right.Check("Consume Input",
                 [action]() { const Ref<InputActionAsset> a = LoadAction(action); return a && a->Data.ConsumeInput; },
                 [this, action](bool value) { EditAction(action, [value](InputActionData& data) { data.ConsumeInput = value; }); },
                 "On: while this action uses a key, contexts with a lower Priority do not see that key.");
 
-            rows.Check("Players Can Rebind",
+            left.Check("Players Can Rebind",
                 [context, action]()
                 {
                     if (const Ref<InputMappingContextAsset> c = LoadContext(context))
@@ -715,14 +855,8 @@ namespace Nox
                 "On: a game's controls menu can change these keys (Input.Rebind), by the names \"" + name + "\" or, for a key that "
                 "pushes an axis, \"" + name + " Up\" / \"Down\" / \"Left\" / \"Right\". Players' choices are saved per player.");
 
-            const char* member = type == InputValueType::Bool ? ".Triggered" : type == InputValueType::Axis1D ? ".Value"
-                               : type == InputValueType::Axis2D ? ".Vector2" : ".Vector3";
-            rows.Note(std::format("In a script: Input.Action(\"{}\"){}", name, member));
-            Ref<NoxUI::UIButton> openAction(new NoxUI::UIButton("Open Action", [this, action]() { if (m_Hooks.OpenAsset) m_Hooks.OpenAsset(action); }));
-            openAction->Tooltip = "The " + Stem(action) + " window: its triggers and modifiers in full. To delete the action, delete it in the "
-                                  "Content Browser (folder " + AssetManager::GetMetadata(action).FilePath.parent_path().generic_string() + ").";
-            openAction->HAlign = NoxUI::UIAlignment::Start;
-            details->AddChild(openAction);
+            NoxUI::UIPropertyRows notes(details, m_Context);
+            notes.Note(std::format("In a script: Input.Action(\"{}\"){}", name, ScriptMember(type)));
             block->AddChild(details);
         }
         parent.AddChild(block);
@@ -835,7 +969,7 @@ namespace Nox
         });
     }
 
-    uint64_t InputSettingsPage::CreateAction(const std::string& typed)
+    uint64_t InputSettingsPage::CreateAction(const std::string& typed, InputValueType type)
     {
         EditorAssetManager* assets = Assets();
         ProjectConfig* config = Config();
@@ -860,7 +994,9 @@ namespace Nox
         const std::filesystem::path absolute = Project::GetActiveAssetDirectory() / relative;
         std::error_code error;
         std::filesystem::create_directories(absolute.parent_path(), error);
-        if (std::filesystem::exists(absolute) || !InputAssetIO::SaveAction(absolute, InputActionData{}))
+        InputActionData data;
+        data.ValueType = type;
+        if (std::filesystem::exists(absolute) || !InputAssetIO::SaveAction(absolute, data))
         {
             m_Message = "Could not make " + relative.generic_string() + ".";
             return 0;
