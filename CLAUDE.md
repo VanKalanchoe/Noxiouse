@@ -62,6 +62,15 @@ with them; reference them by handle or path, and say that the files live only on
 - **Editor UI rules** (the user's, `docs/Editor_UI_Overhaul_Plan_2026-12.md`): flat + rounded, no blue, every button the same neutral
   look with an icon (red only on the confirm button of "Are you sure?"), no black text, no "..." on any label ("Open", not "Open..."), text at least 13 px (body 16-17 px), no nested
   collapsing sections or boxes inside boxes, help text in tooltips. Show concepts and ask before changing the look.
+- **Editor style guide `docs/Editor_Style_Guide.md` is binding for every panel** (the user, 2026-12-12, after U8 still looked unlike
+  concept F: "write that down ... so you keep staying on that path"). Its colours, sizes (control heights 40 page / 34 panel, chips
+  32, labels, gaps, radii), text and layout rules come from concept F's CSS; never type a size or colour into a panel's code that is
+  not in it. **Anything the guide does not cover: draw concept pictures first (HTML with the guide's values, rendered in Chromium,
+  like `docs/ui-concepts/u9-*.png`), let the user pick, write the pick into the guide, then build.** Controls in one row have the
+  same height; button and chip text is centred; tooltips wrap at 320 px; no tutorial or debug text in panels (one sub line per page,
+  script names as code chips where they are used). Every panel must respond to its size (wrap, stack, drop a column, min widths)
+  and look the same at 1080p, 1440p and 4K (the editor scales by the monitor's Windows scaling). Before committing a look change,
+  draw it with the CPU preview and measure heights and colours; say what was measured.
 
 ## Engine facts worth keeping
 - World unit: centimetres in Facerun (WorldUnits); positions are double precision.
