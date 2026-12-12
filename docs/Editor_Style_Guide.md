@@ -43,14 +43,18 @@ see-through is used only for shadows.
 | Badge | text #9A9FAD on #1E2129 | small pills ("At start", "Sample"); inside a card text #C4C8D2 on #2A2E38 |
 
 No blue anywhere. Colours that say what something is (gizmo axes, graph pin types, asset kinds) keep their colours.
-**Pending decision A (2026-12-12): the user finds this grey hard on the eyes; sheet `docs/ui-concepts/u9-A-grey-levels.png` offers
-A1 (this table), A2 darker, A3 neutral grey, A4 near black. The table changes to the pick.**
+**The user, 2026-12-12: the background, sidebar and text colours are right and stay. What is wrong is that the controls (buttons,
+fields, chips, the segmented box) and their hover and focus are too bright on it: they must be quieter.** The control rows of this
+table (Control, FieldFill, FieldInset, KeyChip, SegmentOn, RowOpen, the focus edge) change to the set the user picks on
+`docs/ui-concepts/u9b-1-controls.png`: S1 quiet fill (controls a few steps above the page, no edges) or S2 hairline (fields a touch
+darker than the panel with a thin edge, buttons and chips just above it with a thin edge, hover brightens the edge, focus a light
+edge and a soft ring). Badges and pills: white text (Text) on the chip grey, never their own grey.
 
 ## 2. Size, scaling and windows
 
-- Every value here is in **design pixels at 100 % Windows scaling**. The editor multiplies them by the monitor's content scale
-  (Windows display scaling), so the same window looks the same on the user's monitors: 1080p 24" (100 %), 1440p 27" (100-125 %),
-  4K 27" (150 %). A user "UI scale" setting multiplies on top.
+- Every value here is in **design pixels at 100 % Windows scaling**. The editor follows the monitor's high-DPI scale (Windows display
+  scaling) and changes with it when a window moves to another monitor or the user changes the scaling, so the editor looks the same
+  on 1080p, 1440p and 4K monitors at any scaling. (Decided; nothing to ask.)
 - Settings windows (Project Settings, Renderer Settings) open at **1400 x 900** and cannot get smaller than **1100 x 700**. Every
   page in one window uses the same sidebar (264 px) and the same page column (padding 28 top / 36 sides, at most 1100 wide), so
   switching pages never changes the scale.
@@ -113,9 +117,10 @@ JetBrains Mono 15 on FieldFill.
   code chip where it is used (the Input page's sub line: `Input.Action("Jump")`).
 - Help is in tooltips: at most 320 px wide, wrapped, one or two short sentences.
 
-## 8. Open decisions (2026-12-12, sheets in `docs/ui-concepts/u9-*.png`)
+## 8. Decisions
 
-- A: which darkness (A1 F as built, A2 darker, A3 neutral grey, A4 near black).
-- B: Inspector as flat sections (B1) or cards (B2).
-- C: Project Manager as drawn (search and buttons 40, badge, no tutorial line).
-- D: every settings page at the same window size, Description as drawn.
+- 2026-12-12: background, sidebar, text: concept F (kept). Inspector: **every component in a card** (B2) with a component icon in the
+  card title. Settings windows: one size for every page (D).
+- Open (sheets `docs/ui-concepts/u9b-*.png`): the control set S1 or S2; the Inspector, Project Manager and settings pages as drawn
+  there; which NEW parts of the settings pages to build (taskbar preview, scenes as a list, window modes as pictures, resolution quick
+  picks).
