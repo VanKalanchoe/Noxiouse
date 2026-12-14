@@ -1,5 +1,6 @@
 // EditorLayer: its commands (what the menus and the keys run), the key dispatch and the Keyboard Shortcuts window (E4).
 #include "VoxelBrushTool.h"
+#include "SplineEditTool.h"
 #include "EditorLayer.h"
 
 #include <SDL3/SDL_keyboard.h>
@@ -104,8 +105,41 @@ namespace Nox
             [this]() { m_SceneHierarchyPanel.DuplicateSelection(); }, [this, editing]() { return editing() && !m_Selection.IsEmpty(); },
             "Copies of the selected entities, selected.");
         add("Edit.Delete", "Delete", "Edit", CommandScope::Level, Chord(SDL_SCANCODE_DELETE),
-            [this]() { m_SceneHierarchyPanel.DeleteSelection(); }, [this, editing]() { return editing() && !m_Selection.IsEmpty(); },
-            "Deletes the selected entities.");
+            [this]()
+            {
+                auto& tool = SplineEditTool::Get();
+                if (tool.Enabled && m_ActiveScene)
+                {
+                    Entity sel = m_Selection.GetPrimary();
+                    if (sel && sel.HasComponent<SplineComponent>())
+                    {
+                        auto& sc = sel.GetComponent<SplineComponent>();
+                        if (tool.SelectedKnot >= 0 && static_cast<size_t>(tool.SelectedKnot) < sc.Curve.GetKnotCount())
+                        {
+                            if (sc.Curve.GetKnotCount() > 2)
+                            {
+                                sc.Curve.RemoveKnot(static_cast<size_t>(tool.SelectedKnot));
+                                tool.SelectedKnot = std::min(tool.SelectedKnot, static_cast<int32_t>(sc.Curve.GetKnotCount()) - 1);
+                                m_HistoryCheckRequested = true;
+                            }
+                            return; // Never delete the whole spline entity while deleting a knot in Spline Edit Mode
+                        }
+                    }
+                    else if (sel && sel.HasComponent<SplineGraphComponent>())
+                    {
+                        auto& sg = sel.GetComponent<SplineGraphComponent>();
+                        if (sg.Graph && tool.SelectedGraphNode.IsValid() && sg.Graph->IsValidNode(tool.SelectedGraphNode))
+                        {
+                            sg.Graph->RemoveNode(tool.SelectedGraphNode, true);
+                            tool.SelectedGraphNode = {};
+                            m_HistoryCheckRequested = true;
+                            return; // Never delete the whole graph entity while deleting a node in Spline Graph Edit Mode
+                        }
+                    }
+                }
+                m_SceneHierarchyPanel.DeleteSelection();
+            }, [this, editing]() { return editing() && !m_Selection.IsEmpty(); },
+            "Deletes the selected spline knot/node (when editing) or selected entities.");
         add("Edit.FindInHierarchy", "Search the Hierarchy", "Edit", CommandScope::Level, Chord(SDL_SCANCODE_F, true),
             [this]() { m_SceneHierarchyPanel.FocusSearch(); }, [this]() { return m_ShowSceneHierarchy; });
         add("Edit.SnapToFloor", "Snap Selection to Floor", "Edit", CommandScope::Level, Chord(SDL_SCANCODE_END),

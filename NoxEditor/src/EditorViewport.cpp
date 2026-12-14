@@ -20,9 +20,11 @@
 #include "NoxCore/Scene/EntityBounds.h"
 #include "NoxCore/Scene/Scene.h"
 #include "VoxelBrushTool.h"
+#include "SplineEditTool.h"
 #include <NoxUI/Core/UIBuilder.h>
 #include <NoxUI/Core/UIContext.h>
 #include <NoxUI/Rendering/UIDrawList.h>
+#include <NoxUI/Rendering/UISvgIcons.h>
 #include <NoxUI/Widgets/UIButton.h>
 #include <NoxUI/Widgets/UILabel.h>
 #include <NoxUI/Widgets/UIMenu.h>
@@ -332,10 +334,50 @@ namespace Nox
         return true;
     }
 
+    bool ViewportCanvas::IsSplineKnotGizmoActive(Entity selected, glm::dvec3& outWorldPos) const
+    {
+        const bool isPlay = m_Ctx.IsPlayModeFn && m_Ctx.IsPlayModeFn();
+        const auto& tool = SplineEditTool::Get();
+        if (isPlay || !tool.Enabled || !selected)
+            return false;
+
+        if (selected.HasComponent<SplineComponent>() && selected.HasComponent<WorldTransformComponent>())
+        {
+            const auto& sc = selected.GetComponent<SplineComponent>();
+            const auto& knots = sc.Curve.GetKnots();
+            if (tool.SelectedKnot >= 0 && static_cast<size_t>(tool.SelectedKnot) < knots.size())
+            {
+                const glm::dmat4 worldMat = selected.GetComponent<WorldTransformComponent>().WorldMatrix;
+                outWorldPos = glm::dvec3(worldMat * glm::dvec4(knots[static_cast<size_t>(tool.SelectedKnot)].Position, 1.0));
+                return true;
+            }
+        }
+        else if (selected.HasComponent<SplineGraphComponent>())
+        {
+            const auto& sg = selected.GetComponent<SplineGraphComponent>();
+            if (sg.Graph && tool.SelectedGraphNode.IsValid())
+            {
+                if (const SplineGraphNode* node = sg.Graph->GetNode(tool.SelectedGraphNode))
+                {
+                    outWorldPos = node->Position;
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
     bool ViewportCanvas::ComputeGizmoTransform(Entity selected, glm::mat4& outWorldRender) const
     {
         if (!selected || !selected.HasComponent<WorldTransformComponent>() || !m_Ctx.Render)
             return false;
+
+        glm::dvec3 knotWorldPos{};
+        if (IsSplineKnotGizmoActive(selected, knotWorldPos))
+        {
+            outWorldRender = glm::translate(glm::mat4(1.0f), m_Ctx.Render->ToRenderSpace(knotWorldPos));
+            return true;
+        }
 
         outWorldRender = m_Ctx.Render->ToRenderSpace(selected.GetComponent<WorldTransformComponent>().WorldMatrix);
         if (!m_Ctx.Tools || m_Ctx.Tools->PivotMode != GizmoPivotMode::Center || !m_Ctx.ActiveScene || !*m_Ctx.ActiveScene)
@@ -459,8 +501,11 @@ namespace Nox
 
     ViewportCanvas::GizmoPart ViewportCanvas::HitTestGizmo(const NoxUI::UIVec2& mousePos, const glm::mat4& worldTransform) const
     {
-        if (!m_Ctx.Tools || m_Ctx.Tools->GizmoMode == ViewportGizmoMode::Select || !m_Ctx.Camera || !m_Ctx.Render)
+        glm::dvec3 knotPos{};
+        const bool knotGizmo = m_Ctx.Selection && IsSplineKnotGizmoActive(m_Ctx.Selection->GetPrimary(), knotPos);
+        if (!m_Ctx.Tools || (!knotGizmo && m_Ctx.Tools->GizmoMode == ViewportGizmoMode::Select) || !m_Ctx.Camera || !m_Ctx.Render)
             return GizmoPart::None;
+        const ViewportGizmoMode mode = knotGizmo ? ViewportGizmoMode::Translate : m_Ctx.Tools->GizmoMode;
 
         const glm::mat4 viewProj = m_Ctx.Camera->GetGizmoProjection() * m_Ctx.Camera->GetGizmoView(m_Ctx.Render->GetRenderOrigin());
         const glm::vec3 origin(worldTransform[3]);
@@ -479,7 +524,7 @@ namespace Nox
 
         const GizmoPart axisParts[3] = { GizmoPart::AxisX, GizmoPart::AxisY, GizmoPart::AxisZ };
 
-        if (m_Ctx.Tools->GizmoMode == ViewportGizmoMode::Rotate)
+        if (mode == ViewportGizmoMode::Rotate)
         {
             const float radius = scale * kRotateRingRadiusFactor;
             float bestDistSq = 121.0f;
@@ -499,7 +544,7 @@ namespace Nox
         if (glm::dot(mousePos - originScreen, mousePos - originScreen) <= 11.0f * 11.0f)
             return GizmoPart::FreeCenter;
 
-        if (m_Ctx.Tools->GizmoMode == ViewportGizmoMode::Translate)
+        if (mode == ViewportGizmoMode::Translate)
         {
             struct PlaneSpec { int A; int B; GizmoPart Part; };
             const PlaneSpec planes[3] = {
@@ -769,7 +814,8 @@ namespace Nox
             return -1;
         };
 
-        if (m_Ctx.Tools->GizmoMode == ViewportGizmoMode::Translate)
+        const ViewportGizmoMode effectiveMode = m_DraggingSplineGizmo ? ViewportGizmoMode::Translate : m_Ctx.Tools->GizmoMode;
+        if (effectiveMode == ViewportGizmoMode::Translate)
         {
             if (const int idx = axisIndex(m_ActiveGizmo); idx >= 0)
             {
@@ -815,7 +861,7 @@ namespace Nox
                 }
             }
         }
-        else if (m_Ctx.Tools->GizmoMode == ViewportGizmoMode::Rotate)
+        else if (effectiveMode == ViewportGizmoMode::Rotate)
         {
             if (const int idx = axisIndex(m_ActiveGizmo); idx >= 0)
             {
@@ -866,7 +912,7 @@ namespace Nox
                 newWorld = rot * m_DragInitialEntityWorldRender;
             }
         }
-        else if (m_Ctx.Tools->GizmoMode == ViewportGizmoMode::Scale)
+        else if (effectiveMode == ViewportGizmoMode::Scale)
         {
             const float step = ViewportToolState::kScaleSnaps[std::clamp(m_Ctx.Tools->ScaleSnapIndex, 0, static_cast<int>(std::size(ViewportToolState::kScaleSnaps)) - 1)];
             const glm::vec3 offsetFromPivot = glm::vec3(m_DragInitialEntityWorldRender[3]) - m_DragOriginRender;
@@ -897,6 +943,34 @@ namespace Nox
 
         const glm::mat4 deltaMatrix = newWorld * glm::inverse(m_DragPrevWorldRender);
         m_DragPrevWorldRender = newWorld;
+
+        if (m_DraggingSplineGizmo)
+        {
+            const auto& tool = SplineEditTool::Get();
+            const glm::dvec3 newWorldPos = m_Ctx.Render->FromRenderSpace(glm::vec3(newWorld[3]));
+            if (selected.HasComponent<SplineComponent>() && selected.HasComponent<WorldTransformComponent>())
+            {
+                auto& sc = selected.GetComponent<SplineComponent>();
+                if (tool.SelectedKnot >= 0 && static_cast<size_t>(tool.SelectedKnot) < sc.Curve.GetKnotCount())
+                {
+                    const glm::dmat4 invWorld = glm::inverse(selected.GetComponent<WorldTransformComponent>().WorldMatrix);
+                    glm::dvec3 localPos = glm::dvec3(invWorld * glm::dvec4(newWorldPos, 1.0));
+                    if (sc.Dimension == SplineDimension::PlaneXY) localPos.z = 0.0;
+                    else if (sc.Dimension == SplineDimension::PlaneXZ) localPos.y = 0.0;
+                    SplineKnot knot = sc.Curve.GetKnots()[static_cast<size_t>(tool.SelectedKnot)];
+                    knot.Position = localPos;
+                    sc.Curve.SetKnot(static_cast<size_t>(tool.SelectedKnot), knot);
+                }
+            }
+            else if (selected.HasComponent<SplineGraphComponent>())
+            {
+                auto& sg = selected.GetComponent<SplineGraphComponent>();
+                if (sg.Graph && tool.SelectedGraphNode.IsValid())
+                    sg.Graph->MoveNode(tool.SelectedGraphNode, newWorldPos);
+            }
+            return;
+        }
+
         ApplyEntityDelta(deltaMatrix, newWorld);
     }
 
@@ -930,6 +1004,9 @@ namespace Nox
             return true;
         }
 
+        if (HandleSplineEditPointerMove(e))
+            return true;
+
         if (m_LeftTracking)
         {
             if (!m_Ctx.Tools->IsBoxSelecting)
@@ -962,6 +1039,11 @@ namespace Nox
         }
         m_Ctx.Tools->GizmoHovered = (m_HoveredGizmo != GizmoPart::None);
 
+        m_HoveredSceneIcon = {};
+        m_HoveredSceneIconLabel.clear();
+        if (!m_Ctx.Tools->AxisIndicatorHovered && !m_Ctx.Tools->GizmoHovered && !isPlay && m_Ctx.Tools->ShowLightGizmos)
+            m_HoveredSceneIcon = HitTestSceneIcon(e.Position, &m_HoveredSceneIconLabel);
+
         if (m_HoveredAxisIdx >= 0 && m_Ctx.Camera)
         {
             static const glm::vec3 kWorldAxes[3] = { { 1, 0, 0 }, { 0, 1, 0 }, { 0, 0, 1 } };
@@ -971,6 +1053,10 @@ namespace Nox
             const bool fromOpposite = glm::dot(forward, -kWorldAxes[m_HoveredAxisIdx]) > 0.999f;
             Tooltip = std::string("View from ") + (fromOpposite ? "-" : "+") + kNames[m_HoveredAxisIdx] +
                       " (click again: from " + (fromOpposite ? "+" : "-") + kNames[m_HoveredAxisIdx] + ")";
+        }
+        else if (m_HoveredSceneIcon && !m_HoveredSceneIconLabel.empty())
+        {
+            Tooltip = m_HoveredSceneIconLabel;
         }
         else
         {
@@ -982,6 +1068,8 @@ namespace Nox
     bool ViewportCanvas::OnPointerLeave(const NoxUI::UIPointerEvent&)
     {
         m_HoveredAxisIdx = -1;
+        m_HoveredSceneIcon = {};
+        m_HoveredSceneIconLabel.clear();
         m_HoveredGizmo = GizmoPart::None;
         Tooltip.clear();
         if (m_Ctx.Tools)
@@ -1032,6 +1120,63 @@ namespace Nox
         {
             VoxelBrushClick();
             return true;
+        }
+        if (SplineEditTool::Get().Enabled && m_Ctx.IsEditModeFn && m_Ctx.IsEditModeFn())
+        {
+            // When a spline knot / graph node is selected, let its 3D XYZ Translate Gizmo take priority!
+            Entity sel = m_Ctx.Selection ? m_Ctx.Selection->GetPrimary() : Entity{};
+            glm::dvec3 knotWorldPos{};
+            if (sel && m_Ctx.Render && IsSplineKnotGizmoActive(sel, knotWorldPos))
+            {
+                glm::mat4 world{};
+                if (ComputeGizmoTransform(sel, world))
+                {
+                    const GizmoPart hit = HitTestGizmo(e.Position, world);
+                    if (hit != GizmoPart::None)
+                    {
+                        glm::vec3 rayOrig{}, rayDir{};
+                        if (RayFromScreen(e.Position, rayOrig, rayDir))
+                        {
+                            m_ActiveGizmo = hit;
+                            m_DraggingSplineGizmo = true;
+                            m_DragInitialWorldRender = world;
+                            m_DragInitialEntityWorldRender = world;
+                            m_DragPrevWorldRender = world;
+                            m_DragOriginRender = glm::vec3(world[3]);
+                            m_DragPrevMousePos = e.Position;
+                            for (int i = 0; i < 3; ++i)
+                                m_DragAxisDirs[i] = glm::vec3(i == 0 ? 1.f : 0.f, i == 1 ? 1.f : 0.f, i == 2 ? 1.f : 0.f);
+                            m_DragStartMouseX = e.Position.x;
+
+                            const int aIdx = hit == GizmoPart::AxisX ? 0 : hit == GizmoPart::AxisY ? 1 : hit == GizmoPart::AxisZ ? 2 : -1;
+                            if (aIdx >= 0)
+                            {
+                                m_DragStartScalar = ClosestRayAxisParameter(rayOrig, rayDir, m_DragOriginRender, m_DragAxisDirs[aIdx]);
+                                IntersectRayPlane(rayOrig, rayDir, m_DragOriginRender, m_DragAxisDirs[aIdx], m_DragStartHit);
+                            }
+                            else if (hit == GizmoPart::FreeCenter)
+                            {
+                                m_DragPlaneNormal = m_Ctx.Camera ? -m_Ctx.Camera->GetForwardDirection() : glm::vec3(0, 0, 1);
+                                IntersectRayPlane(rayOrig, rayDir, m_DragOriginRender, m_DragPlaneNormal, m_DragStartHit);
+                            }
+                            else
+                            {
+                                const int nIdx = hit == GizmoPart::PlaneYZ ? 0 : hit == GizmoPart::PlaneXZ ? 1 : 2;
+                                m_DragPlaneNormal = m_DragAxisDirs[nIdx];
+                                IntersectRayPlane(rayOrig, rayDir, m_DragOriginRender, m_DragPlaneNormal, m_DragStartHit);
+                            }
+
+                            m_Ctx.Tools->GizmoUsing = true;
+                            m_Ctx.Tools->GizmoWasUsing = true;
+                            m_Ctx.Tools->GizmoDragStart = world;
+                            return true;
+                        }
+                    }
+                }
+            }
+
+            if (HandleSplineEditPointerDown(e))
+                return true;
         }
         if (m_Ctx.Tools->MeasureTool)
         {
@@ -1145,6 +1290,22 @@ namespace Nox
 
         const bool shift = Input::IsKeyDown(Key::LeftShift) || Input::IsKeyDown(Key::RightShift);
         const bool ctrl = Input::IsKeyDown(Key::LeftControl) || Input::IsKeyDown(Key::RightControl);
+
+        // Click-to-select on flat viewport light / environment / probe / camera icons.
+        if (!isPlay && m_Ctx.Tools->ShowLightGizmos && m_Ctx.Selection)
+        {
+            if (Entity hitIcon = HitTestSceneIcon(e.Position))
+            {
+                if (shift)
+                    m_Ctx.Selection->Add(hitIcon);
+                else if (ctrl)
+                    m_Ctx.Selection->Toggle(hitIcon);
+                else
+                    m_Ctx.Selection->Select(hitIcon);
+                return true;
+            }
+        }
+
         CommitClickSelection(shift, ctrl);
 
         m_LeftTracking = true;
@@ -1162,9 +1323,13 @@ namespace Nox
         if (!m_Ctx.Tools)
             return false;
 
+        if (e.Button == 1 && HandleSplineEditPointerUp(e))
+            return true;
+
         if (e.Button == 1 && m_Ctx.Tools->GizmoUsing)
         {
             m_Ctx.Tools->GizmoUsing = false;
+            m_DraggingSplineGizmo = false;
             m_ActiveGizmo = GizmoPart::None;
             if (m_Ctx.OnSceneMutated)
                 m_Ctx.OnSceneMutated();
@@ -1267,11 +1432,16 @@ namespace Nox
     void ViewportCanvas::DrawTransformGizmo(NoxUI::UIDrawList& drawList) const
     {
         const bool isPlay = m_Ctx.IsPlayModeFn && m_Ctx.IsPlayModeFn();
-        if (!m_Ctx.Tools || m_Ctx.Tools->GizmoMode == ViewportGizmoMode::Select || !m_Ctx.Camera || !m_Ctx.Render || !m_Ctx.Selection || isPlay)
+        if (!m_Ctx.Tools || !m_Ctx.Camera || !m_Ctx.Render || !m_Ctx.Selection || isPlay)
             return;
         Entity selected = m_Ctx.Selection->GetPrimary();
         if (!selected || !selected.HasComponent<WorldTransformComponent>())
             return;
+        glm::dvec3 knotWorldPos{};
+        const bool knotGizmo = IsSplineKnotGizmoActive(selected, knotWorldPos);
+        if (!knotGizmo && m_Ctx.Tools->GizmoMode == ViewportGizmoMode::Select)
+            return;
+        const ViewportGizmoMode drawMode = knotGizmo ? ViewportGizmoMode::Translate : m_Ctx.Tools->GizmoMode;
 
         const glm::mat4 view = m_Ctx.Camera->GetGizmoView(m_Ctx.Render->GetRenderOrigin());
         const glm::mat4 proj = m_Ctx.Camera->GetGizmoProjection();
@@ -1280,7 +1450,7 @@ namespace Nox
         if (m_Ctx.Tools->GizmoUsing)
         {
             world = m_DragPrevWorldRender;
-            const glm::vec3 translateOffset = (m_Ctx.Tools->GizmoMode == ViewportGizmoMode::Translate)
+            const glm::vec3 translateOffset = (drawMode == ViewportGizmoMode::Translate)
                 ? glm::vec3(m_DragPrevWorldRender[3] - m_DragInitialEntityWorldRender[3])
                 : glm::vec3(0.0f);
             world[3] = glm::vec4(m_DragOriginRender + translateOffset, 1.0f);
@@ -1313,7 +1483,7 @@ namespace Nox
         const glm::vec4 highlightCol = NoxUI::ThemeColor("GizmoHighlight", { 1.0f, 0.86f, 0.25f, 1.0f });
         const GizmoPart axisParts[3] = { GizmoPart::AxisX, GizmoPart::AxisY, GizmoPart::AxisZ };
 
-        if (m_Ctx.Tools->GizmoMode == ViewportGizmoMode::Rotate)
+        if (drawMode == ViewportGizmoMode::Rotate)
         {
             constexpr int kSegs = 64;
             const float radius = scale * kRotateRingRadiusFactor;
@@ -1399,7 +1569,7 @@ namespace Nox
             return;
         }
 
-        if (m_Ctx.Tools->GizmoMode == ViewportGizmoMode::Translate)
+        if (drawMode == ViewportGizmoMode::Translate)
         {
             struct PlaneDraw { int A; int B; int ColorIdx; GizmoPart Part; };
             const PlaneDraw planes[3] = {
@@ -1440,7 +1610,7 @@ namespace Nox
             DrawLine(drawList, oScr + glm::vec2(1.0f), endScr + glm::vec2(1.0f), thick + 0.8f, NoxUI::ThemeColor("GizmoShadow", { 0.0f, 0.0f, 0.0f, 0.4f }));
             DrawLine(drawList, oScr, endScr, thick, col);
 
-            if (m_Ctx.Tools->GizmoMode == ViewportGizmoMode::Translate)
+            if (drawMode == ViewportGizmoMode::Translate)
             {
                 const glm::vec2 dir = glm::length(endScr - oScr) > 1.0f ? glm::normalize(endScr - oScr) : glm::vec2(1, 0);
                 const glm::vec2 perp(-dir.y, dir.x);
@@ -1458,18 +1628,431 @@ namespace Nox
 
         const bool centerLit = (activeHighlight == GizmoPart::FreeCenter);
         const glm::vec4 centerCol = centerLit ? highlightCol : NoxUI::ThemeColor("GizmoCenter", { 0.95f, 0.95f, 0.95f, 0.92f });
-        if (m_Ctx.Tools->GizmoMode == ViewportGizmoMode::Translate)
+        if (drawMode == ViewportGizmoMode::Translate)
             DrawCircleFill(drawList, oScr, centerLit ? 5.5f : 4.2f, centerCol);
         else
             drawList.AddRoundedRect(oScr - glm::vec2(4.5f), oScr + glm::vec2(4.5f), centerCol, glm::vec4(1.5f));
 
-        if (m_Ctx.Tools->GizmoUsing && m_Ctx.Tools->GizmoMode == ViewportGizmoMode::Translate)
+        if (m_Ctx.Tools->GizmoUsing && drawMode == ViewportGizmoMode::Translate)
         {
             const bool snap = m_Ctx.Tools->SnapEnabled != Input::IsKeyDown(Key::LeftControl);
             if (snap)
             {
                 DrawMeasureLine(drawList, view, proj, glm::vec3(m_Ctx.Tools->GizmoDragStart[3]),
                                 origin, m_Ctx.Tools->LocationSnapWorldUnits() * 0.05f);
+            }
+        }
+    }
+
+    bool ViewportCanvas::HandleSplineEditPointerDown(const NoxUI::UIPointerEvent& e)
+    {
+        auto& tool = SplineEditTool::Get();
+        if (!tool.Enabled || !m_Ctx.Selection || !m_Ctx.Camera || !m_Ctx.Render || !m_Ctx.ActiveScene || !*m_Ctx.ActiveScene)
+            return false;
+
+        Entity sel = m_Ctx.Selection->GetPrimary();
+        if (!sel || (!sel.HasComponent<SplineComponent>() && !sel.HasComponent<SplineGraphComponent>()))
+            return false;
+
+        const glm::mat4 view = m_Ctx.Camera->GetGizmoView(m_Ctx.Render->GetRenderOrigin());
+        const glm::mat4 proj = m_Ctx.Camera->GetGizmoProjection();
+        const glm::mat4 vp = proj * view;
+        const bool ctrl = Input::IsKeyDown(Key::LeftControl) || Input::IsKeyDown(Key::RightControl);
+        const bool shift = Input::IsKeyDown(Key::LeftShift) || Input::IsKeyDown(Key::RightShift);
+
+        auto intersectPlaneWorld = [&](const glm::dvec3& planePoint, const glm::dvec3& planeNormal, glm::dvec3& outWorld) -> bool
+        {
+            glm::vec3 rayOrigRender{}, rayDir{};
+            if (!RayFromScreen(e.Position, rayOrigRender, rayDir))
+                return false;
+            const glm::dvec3 ro = m_Ctx.Render->FromRenderSpace(rayOrigRender);
+            const glm::dvec3 rd = glm::normalize(glm::dvec3(rayDir));
+            const double denom = glm::dot(rd, planeNormal);
+            if (std::abs(denom) < 1e-6)
+                return false;
+            const double t = glm::dot(planePoint - ro, planeNormal) / denom;
+            if (t < 0.0)
+                return false;
+            outWorld = ro + rd * t;
+            return true;
+        };
+
+        // 1. SplineComponent interactive editing
+        if (sel.HasComponent<SplineComponent>() && sel.HasComponent<WorldTransformComponent>())
+        {
+            auto& sc = sel.GetComponent<SplineComponent>();
+            sc.SyncCurveSettings();
+            const glm::dmat4 worldMat = sel.GetComponent<WorldTransformComponent>().WorldMatrix;
+            const glm::dmat4 invWorld = glm::inverse(worldMat);
+
+            // Hit-test existing knots in screen space (14 px radius)
+            int32_t hitKnot = -1;
+            float bestDistSq = 14.0f * 14.0f;
+            const auto& knots = sc.Curve.GetKnots();
+            for (size_t i = 0; i < knots.size(); ++i)
+            {
+                const glm::vec3 renderPt = m_Ctx.Render->ToRenderSpace(glm::dvec3(worldMat * glm::dvec4(knots[i].Position, 1.0)));
+                NoxUI::UIVec2 scr{};
+                if (ProjectPoint(renderPt, vp, scr))
+                {
+                    const glm::vec2 d = scr - e.Position;
+                    const float d2 = glm::dot(d, d);
+                    if (d2 < bestDistSq)
+                    {
+                        bestDistSq = d2;
+                        hitKnot = static_cast<int32_t>(i);
+                    }
+                }
+            }
+
+            if (hitKnot >= 0)
+            {
+                tool.SelectedKnot = hitKnot;
+                tool.DraggingKnot = false;
+                return true;
+            }
+
+            // Pick target world position on the appropriate plane
+            glm::dvec3 refWorld = glm::dvec3(worldMat[3]);
+            if (!knots.empty())
+                refWorld = glm::dvec3(worldMat * glm::dvec4(knots.back().Position, 1.0));
+
+            glm::dvec3 worldHit{ 0.0 };
+            bool hasHit = false;
+            if (sc.Dimension == SplineDimension::PlaneXY)
+                hasHit = intersectPlaneWorld(glm::dvec3(worldMat[3]), glm::normalize(glm::dvec3(worldMat[2])), worldHit);
+            else if (sc.Dimension == SplineDimension::PlaneXZ)
+                hasHit = intersectPlaneWorld(glm::dvec3(worldMat[3]), glm::normalize(glm::dvec3(worldMat[1])), worldHit);
+            else
+                hasHit = PickWorldPoint(worldHit) || intersectPlaneWorld(refWorld, { 0.0, 1.0, 0.0 }, worldHit);
+
+            if (!hasHit)
+                return false;
+
+            if (m_Ctx.Tools && m_Ctx.Tools->SnapEnabled)
+                worldHit = m_Ctx.Tools->SnapLocation(worldHit);
+
+            glm::dvec3 localHit = glm::dvec3(invWorld * glm::dvec4(worldHit, 1.0));
+            if (sc.Dimension == SplineDimension::PlaneXY) localHit.z = 0.0;
+            else if (sc.Dimension == SplineDimension::PlaneXZ) localHit.y = 0.0;
+
+            if (ctrl && sc.Curve.GetKnotCount() >= 2)
+            {
+                // Insert knot at closest point on existing curve
+                const SplineClosestHit closest = sc.Curve.FindClosestPoint(localHit);
+                const size_t insertIdx = std::min<size_t>(static_cast<size_t>(closest.Param.Segment) + 1, sc.Curve.GetKnotCount());
+                SplineKnot nk;
+                nk.Position = closest.Position;
+                nk.Mode = SplineKnotMode::AutoSmooth;
+                sc.Curve.InsertKnot(insertIdx, nk);
+                tool.SelectedKnot = static_cast<int32_t>(insertIdx);
+            }
+            else
+            {
+                SplineKnot nk;
+                nk.Position = localHit;
+                nk.Mode = SplineKnotMode::AutoSmooth;
+                sc.Curve.AddKnot(nk);
+                tool.SelectedKnot = static_cast<int32_t>(sc.Curve.GetKnotCount() - 1);
+            }
+            if (m_Ctx.OnSceneMutated)
+                m_Ctx.OnSceneMutated();
+            return true;
+        }
+
+        // 2. SplineGraphComponent interactive node/edge authoring
+        if (sel.HasComponent<SplineGraphComponent>())
+        {
+            auto& sg = sel.GetComponent<SplineGraphComponent>();
+            sg.SyncGraphSettings();
+            if (!sg.Graph)
+                return false;
+
+            // Hit-test existing graph nodes in screen space
+            SplineGraphNodeId hitNode{};
+            float bestDistSq = 15.0f * 15.0f;
+            sg.Graph->ForEachNode([&](const SplineGraphNode& node)
+            {
+                NoxUI::UIVec2 scr{};
+                if (ProjectPoint(m_Ctx.Render->ToRenderSpace(node.Position), vp, scr))
+                {
+                    const glm::vec2 d = scr - e.Position;
+                    const float d2 = glm::dot(d, d);
+                    if (d2 < bestDistSq)
+                    {
+                        bestDistSq = d2;
+                        hitNode = node.Id;
+                    }
+                }
+            });
+
+            if (hitNode.IsValid())
+            {
+                if (tool.AutoConnectNewNodes && tool.SelectedGraphNode.IsValid() &&
+                    tool.SelectedGraphNode != hitNode && sg.Graph->IsValidNode(tool.SelectedGraphNode))
+                {
+                    const SplineGraphNode* a = sg.Graph->GetNode(tool.SelectedGraphNode);
+                    const SplineGraphNode* b = sg.Graph->GetNode(hitNode);
+                    if (a && b)
+                    {
+                        const glm::dvec3 diff = b->Position - a->Position;
+                        const glm::vec3 dir = (glm::length(diff) > 1e-4) ? glm::normalize(glm::vec3(diff)) : glm::vec3(0.0f, 0.0f, 1.0f);
+                        const SplineCurve curve = SplineCurve::BuildSmoothConnect(a->Position, dir, b->Position, dir, sg.Dimension);
+                        sg.Graph->ConnectNodes(tool.SelectedGraphNode, hitNode, curve);
+                        if (m_Ctx.OnSceneMutated)
+                            m_Ctx.OnSceneMutated();
+                    }
+                }
+                tool.SelectedGraphNode = hitNode;
+                return true;
+            }
+
+            // Pick target world position
+            glm::dvec3 refPos{ 0.0 };
+            if (tool.SelectedGraphNode.IsValid())
+                if (const SplineGraphNode* n = sg.Graph->GetNode(tool.SelectedGraphNode))
+                    refPos = n->Position;
+
+            glm::dvec3 worldHit{ 0.0 };
+            bool hasHit = false;
+            if (sg.Dimension == SplineDimension::PlaneXY)
+                hasHit = intersectPlaneWorld({ 0.0, 0.0, refPos.z }, { 0.0, 0.0, 1.0 }, worldHit);
+            else if (sg.Dimension == SplineDimension::PlaneXZ)
+                hasHit = intersectPlaneWorld({ 0.0, refPos.y, 0.0 }, { 0.0, 1.0, 0.0 }, worldHit);
+            else
+                hasHit = PickWorldPoint(worldHit) || intersectPlaneWorld(refPos, { 0.0, 1.0, 0.0 }, worldHit);
+
+            if (!hasHit)
+                return false;
+            if (m_Ctx.Tools && m_Ctx.Tools->SnapEnabled)
+                worldHit = m_Ctx.Tools->SnapLocation(worldHit);
+
+            if (ctrl)
+            {
+                // Split nearest edge via exact de Casteljau subdivision
+                if (const auto snap = sg.Graph->FindNearestPoint(worldHit, WorldUnits::FromMeters(2.0f)))
+                {
+                    const auto split = sg.Graph->SplitEdge(snap->Edge, snap->DistanceAlongEdge);
+                    if (split.Success)
+                    {
+                        tool.SelectedGraphNode = split.NewNode;
+                        if (m_Ctx.OnSceneMutated)
+                            m_Ctx.OnSceneMutated();
+                        return true;
+                    }
+                }
+            }
+
+            const SplineGraphNodeId newNode = sg.Graph->AddNode(worldHit);
+            if (tool.AutoConnectNewNodes && tool.SelectedGraphNode.IsValid() && sg.Graph->IsValidNode(tool.SelectedGraphNode))
+            {
+                const SplineGraphNode* a = sg.Graph->GetNode(tool.SelectedGraphNode);
+                const SplineGraphNode* b = sg.Graph->GetNode(newNode);
+                if (a && b)
+                {
+                    const glm::dvec3 diff = b->Position - a->Position;
+                    const glm::vec3 dir = (glm::length(diff) > 1e-4) ? glm::normalize(glm::vec3(diff)) : glm::vec3(0.0f, 0.0f, 1.0f);
+                    const SplineCurve curve = SplineCurve::BuildSmoothConnect(a->Position, dir, b->Position, dir, sg.Dimension);
+                    sg.Graph->ConnectNodes(tool.SelectedGraphNode, newNode, curve);
+                }
+            }
+            tool.SelectedGraphNode = newNode;
+            if (m_Ctx.OnSceneMutated)
+                m_Ctx.OnSceneMutated();
+            return true;
+        }
+        return false;
+    }
+
+    bool ViewportCanvas::HandleSplineEditPointerMove(const NoxUI::UIPointerEvent& e)
+    {
+        auto& tool = SplineEditTool::Get();
+        if (!tool.Enabled || !m_Ctx.Selection || !m_Ctx.Camera || !m_Ctx.Render || !m_Ctx.ActiveScene || !*m_Ctx.ActiveScene)
+            return false;
+
+        Entity sel = m_Ctx.Selection->GetPrimary();
+        if (!sel)
+            return false;
+
+        const glm::mat4 view = m_Ctx.Camera->GetGizmoView(m_Ctx.Render->GetRenderOrigin());
+        const glm::mat4 proj = m_Ctx.Camera->GetGizmoProjection();
+        const glm::mat4 vp = proj * view;
+
+        if (tool.DraggingKnot && sel.HasComponent<SplineComponent>() && sel.HasComponent<WorldTransformComponent>())
+        {
+            auto& sc = sel.GetComponent<SplineComponent>();
+            if (tool.SelectedKnot < 0 || static_cast<size_t>(tool.SelectedKnot) >= sc.Curve.GetKnotCount())
+            {
+                tool.DraggingKnot = false;
+                return false;
+            }
+            const glm::dmat4 worldMat = sel.GetComponent<WorldTransformComponent>().WorldMatrix;
+            const glm::dmat4 invWorld = glm::inverse(worldMat);
+            SplineKnot knot = sc.Curve.GetKnots()[static_cast<size_t>(tool.SelectedKnot)];
+            const glm::dvec3 knotWorld = glm::dvec3(worldMat * glm::dvec4(knot.Position, 1.0));
+
+            glm::dvec3 planeNormal{ 0.0, 1.0, 0.0 };
+            if (sc.Dimension == SplineDimension::PlaneXY)
+                planeNormal = glm::normalize(glm::dvec3(worldMat[2]));
+            else if (sc.Dimension == SplineDimension::PlaneXZ)
+                planeNormal = glm::normalize(glm::dvec3(worldMat[1]));
+            else if (Input::IsKeyDown(Key::LeftShift) || Input::IsKeyDown(Key::RightShift))
+                planeNormal = glm::normalize(glm::dvec3(-glm::inverse(view)[2])); // Shift+Drag lifts vertically in 3D!
+
+            glm::vec3 rayOrigRender{}, rayDir{};
+            if (RayFromScreen(e.Position, rayOrigRender, rayDir))
+            {
+                const glm::dvec3 ro = m_Ctx.Render->FromRenderSpace(rayOrigRender);
+                const glm::dvec3 rd = glm::normalize(glm::dvec3(rayDir));
+                const double denom = glm::dot(rd, planeNormal);
+                if (std::abs(denom) > 1e-6)
+                {
+                    const double t = glm::dot(knotWorld - ro, planeNormal) / denom;
+                    if (t >= 0.0)
+                    {
+                        glm::dvec3 hitWorld = ro + rd * t;
+                        if (m_Ctx.Tools && m_Ctx.Tools->SnapEnabled)
+                            hitWorld = m_Ctx.Tools->SnapLocation(hitWorld);
+                        glm::dvec3 localPos = glm::dvec3(invWorld * glm::dvec4(hitWorld, 1.0));
+                        if (sc.Dimension == SplineDimension::PlaneXY) localPos.z = 0.0;
+                        else if (sc.Dimension == SplineDimension::PlaneXZ) localPos.y = 0.0;
+                        knot.Position = localPos;
+                        sc.Curve.SetKnot(static_cast<size_t>(tool.SelectedKnot), knot);
+                    }
+                }
+            }
+            return true;
+        }
+
+        // Update hover feedback for knots / graph nodes
+        tool.HoveredKnot = -1;
+        tool.HoveredGraphNode = {};
+        if (sel.HasComponent<SplineComponent>() && sel.HasComponent<WorldTransformComponent>())
+        {
+            const auto& sc = sel.GetComponent<SplineComponent>();
+            const glm::dmat4 worldMat = sel.GetComponent<WorldTransformComponent>().WorldMatrix;
+            float bestD2 = 14.0f * 14.0f;
+            const auto& knots = sc.Curve.GetKnots();
+            for (size_t i = 0; i < knots.size(); ++i)
+            {
+                NoxUI::UIVec2 scr{};
+                if (ProjectPoint(m_Ctx.Render->ToRenderSpace(glm::dvec3(worldMat * glm::dvec4(knots[i].Position, 1.0))), vp, scr))
+                {
+                    const float d2 = glm::dot(scr - e.Position, scr - e.Position);
+                    if (d2 < bestD2)
+                    {
+                        bestD2 = d2;
+                        tool.HoveredKnot = static_cast<int32_t>(i);
+                    }
+                }
+            }
+        }
+        else if (sel.HasComponent<SplineGraphComponent>())
+        {
+            const auto& sg = sel.GetComponent<SplineGraphComponent>();
+            if (sg.Graph)
+            {
+                float bestD2 = 15.0f * 15.0f;
+                sg.Graph->ForEachNode([&](const SplineGraphNode& node)
+                {
+                    NoxUI::UIVec2 scr{};
+                    if (ProjectPoint(m_Ctx.Render->ToRenderSpace(node.Position), vp, scr))
+                    {
+                        const float d2 = glm::dot(scr - e.Position, scr - e.Position);
+                        if (d2 < bestD2)
+                        {
+                            bestD2 = d2;
+                            tool.HoveredGraphNode = node.Id;
+                        }
+                    }
+                });
+            }
+        }
+        return false;
+    }
+
+    bool ViewportCanvas::HandleSplineEditPointerUp(const NoxUI::UIPointerEvent&)
+    {
+        auto& tool = SplineEditTool::Get();
+        if (tool.DraggingKnot)
+        {
+            tool.DraggingKnot = false;
+            if (m_Ctx.OnSceneMutated)
+                m_Ctx.OnSceneMutated();
+            return true;
+        }
+        return false;
+    }
+
+    void ViewportCanvas::DrawSplineEditOverlay(NoxUI::UIDrawList& drawList) const
+    {
+        const bool isPlay = m_Ctx.IsPlayModeFn && m_Ctx.IsPlayModeFn();
+        if (isPlay || !m_Ctx.Selection || !m_Ctx.Camera || !m_Ctx.Render)
+            return;
+
+        Entity sel = m_Ctx.Selection->GetPrimary();
+        if (!sel || (!sel.HasComponent<SplineComponent>() && !sel.HasComponent<SplineGraphComponent>()))
+            return;
+
+        const auto& tool = SplineEditTool::Get();
+        const glm::mat4 view = m_Ctx.Camera->GetGizmoView(m_Ctx.Render->GetRenderOrigin());
+        const glm::mat4 proj = m_Ctx.Camera->GetGizmoProjection();
+        const glm::mat4 vp = proj * view;
+
+        // Top-left mode banner when Spline Edit Mode is active
+        if (tool.Enabled)
+        {
+            const NoxUI::UIRect& b = GetBounds();
+            const std::string banner = sel.HasComponent<SplineGraphComponent>()
+                ? "SPLINE GRAPH EDIT  |  Click: Add & Connect Node  |  Drag XYZ Gizmo: Move Node  |  Ctrl+Click Edge: Split  |  Del: Delete Node"
+                : "SPLINE EDIT  |  Click: Append Knot  |  Click Knot + Drag XYZ Gizmo: Move 3D  |  Ctrl+Click Curve: Insert  |  Del: Delete Knot";
+            const NoxUI::UIVec2 sz = NoxUI::UILabel::MeasureText(banner, nullptr, 12.5f);
+            const glm::vec2 boxMin(b.Min.x + 12.0f, b.Min.y + 44.0f);
+            const glm::vec2 boxMax(boxMin.x + sz.x + 14.0f, boxMin.y + sz.y + 8.0f);
+            drawList.AddRoundedRect(boxMin, boxMax, { 0.08f, 0.14f, 0.22f, 0.86f }, glm::vec4(4.0f), 1.2f, { 0.25f, 0.85f, 1.0f, 0.9f });
+            drawList.AddText(banner, nullptr, boxMin + glm::vec2(7.0f, 4.0f), 12.5f, { 0.92f, 0.97f, 1.0f, 1.0f });
+        }
+
+        // Draw crisp screen-space knot handles & indices for selected SplineComponent
+        if (sel.HasComponent<SplineComponent>() && sel.HasComponent<WorldTransformComponent>())
+        {
+            const auto& sc = sel.GetComponent<SplineComponent>();
+            const glm::dmat4 worldMat = sel.GetComponent<WorldTransformComponent>().WorldMatrix;
+            const auto& knots = sc.Curve.GetKnots();
+            for (size_t i = 0; i < knots.size(); ++i)
+            {
+                NoxUI::UIVec2 scr{};
+                if (!ProjectPoint(m_Ctx.Render->ToRenderSpace(glm::dvec3(worldMat * glm::dvec4(knots[i].Position, 1.0))), vp, scr))
+                    continue;
+                const bool isSel = (tool.SelectedKnot == static_cast<int32_t>(i));
+                const bool isHov = (tool.HoveredKnot == static_cast<int32_t>(i));
+                const float r = isSel ? 7.0f : (isHov ? 6.5f : 5.0f);
+                const glm::vec4 fill = isSel ? glm::vec4(1.0f, 0.72f, 0.12f, 1.0f)
+                                             : (isHov ? glm::vec4(1.0f, 1.0f, 1.0f, 1.0f) : glm::vec4(0.25f, 0.88f, 1.0f, 0.92f));
+                drawList.AddRoundedRect(scr - glm::vec2(r), scr + glm::vec2(r), fill, glm::vec4(r * 0.4f), 1.4f, { 0.05f, 0.05f, 0.08f, 0.95f });
+                if (tool.Enabled || isSel)
+                    drawList.AddText(std::to_string(i), nullptr, scr + glm::vec2(r + 3.0f, -6.0f), 11.5f, { 1.0f, 0.96f, 0.85f, 0.95f });
+            }
+        }
+
+        // Draw crisp screen-space junction circles for selected SplineGraphComponent
+        if (sel.HasComponent<SplineGraphComponent>())
+        {
+            const auto& sg = sel.GetComponent<SplineGraphComponent>();
+            if (sg.Graph)
+            {
+                sg.Graph->ForEachNode([&](const SplineGraphNode& node)
+                {
+                    NoxUI::UIVec2 scr{};
+                    if (!ProjectPoint(m_Ctx.Render->ToRenderSpace(node.Position), vp, scr))
+                        return;
+                    const bool isSel = (tool.SelectedGraphNode == node.Id);
+                    const bool isHov = (tool.HoveredGraphNode == node.Id);
+                    const float r = isSel ? 7.5f : (isHov ? 6.5f : 5.0f);
+                    const glm::vec4 fill = isSel ? glm::vec4(1.0f, 0.78f, 0.15f, 1.0f)
+                                                 : (isHov ? glm::vec4(1.0f, 1.0f, 1.0f, 1.0f) : glm::vec4(0.95f, 0.65f, 0.22f, 0.92f));
+                    drawList.AddRoundedRect(scr - glm::vec2(r), scr + glm::vec2(r), fill, glm::vec4(r), 1.4f, { 0.05f, 0.05f, 0.08f, 0.95f });
+                });
             }
         }
     }
@@ -1536,6 +2119,303 @@ namespace Nox
         }
     }
 
+    namespace
+    {
+        struct ProjectedSceneIcon
+        {
+            Entity EntityHandle{};
+            const char* IconName = nullptr;
+            std::string Label;
+            NoxUI::UIVec2 Screen{};
+            float ClipW = 0.0f;
+            float DistanceMeters = 0.0f;
+            glm::vec4 Color{ 0.90f, 0.93f, 0.98f, 1.0f };
+        };
+
+        void CollectProjectedSceneIcons(const ViewportCanvas::Context& ctx, const NoxUI::UIRect& bounds,
+                                        std::vector<ProjectedSceneIcon>& out)
+        {
+            if (!ctx.ActiveScene || !*ctx.ActiveScene || !ctx.Camera || !ctx.Render)
+                return;
+            Scene& scene = **ctx.ActiveScene;
+            const glm::mat4 vp = ctx.Camera->GetGizmoProjection() * ctx.Camera->GetGizmoView(ctx.Render->GetRenderOrigin());
+            const glm::vec3 eyeRender = ctx.Render->ToRenderSpace(ctx.Camera->GetPosition());
+
+            auto project = [&](const glm::vec3& renderPt, NoxUI::UIVec2& outScr, float& outClipW) -> bool
+            {
+                const glm::vec4 clip = vp * glm::vec4(renderPt, 1.0f);
+                if (clip.w <= 1e-4f)
+                    return false;
+                const glm::vec3 ndc = glm::vec3(clip) / clip.w;
+                if (ndc.x < -1.1f || ndc.x > 1.1f || ndc.y < -1.1f || ndc.y > 1.1f)
+                    return false;
+                outScr = {
+                    bounds.Min.x + (ndc.x * 0.5f + 0.5f) * bounds.Width(),
+                    bounds.Min.y + (0.5f - ndc.y * 0.5f) * bounds.Height()
+                };
+                outClipW = clip.w;
+                return true;
+            };
+
+            auto softLightColor = [](const glm::vec3& rgb, float intensity) -> glm::vec4
+            {
+                if (intensity <= 1e-4f)
+                    return { 0.55f, 0.60f, 0.68f, 0.72f };
+                const glm::vec3 c = glm::clamp(rgb, glm::vec3(0.0f), glm::vec3(1.0f));
+                return glm::vec4(glm::mix(c, glm::vec3(0.95f, 0.97f, 1.0f), 0.30f), 0.96f);
+            };
+
+            // Determine whether the active directional sun is below the horizon (for Sky day vs night icon).
+            bool sunBelowHorizon = false;
+            {
+                auto dirs = scene.GetAllEntitiesWith<WorldTransformComponent, DirectionalLightComponent>();
+                for (auto e : dirs)
+                {
+                    if (!scene.IsActiveInHierarchy(e))
+                        continue;
+                    const auto& wtc = dirs.get<WorldTransformComponent>(e);
+                    const glm::vec3 lightFwd = glm::normalize(-glm::vec3(wtc.WorldMatrix[2]));
+                    // Light travels along -Z; if lightFwd.y > 0.04, the sun is below the horizon shining upward.
+                    sunBelowHorizon = (lightFwd.y > 0.04f);
+                    break;
+                }
+            }
+
+            auto tagOf = [&](Entity e, const char* typeLabel) -> std::string
+            {
+                if (e.HasComponent<TagComponent>() && !e.GetComponent<TagComponent>().Tag.empty())
+                    return e.GetComponent<TagComponent>().Tag + " (" + typeLabel + ")";
+                return typeLabel;
+            };
+
+            auto tryAdd = [&](entt::entity raw, const glm::dmat4& worldMat, const char* icon, const char* typeLabel,
+                              const glm::vec4& color, float minDistMeters = 0.0f)
+            {
+                const glm::vec3 pos = ctx.Render->ToRenderSpace(glm::dvec3(worldMat[3]));
+                const float distM = WorldUnits::ToMeters(glm::length(pos - eyeRender));
+                if (distM < minDistMeters)
+                    return;
+                NoxUI::UIVec2 scr{};
+                float clipW = 0.0f;
+                if (!project(pos, scr, clipW))
+                    return;
+                Entity ent(raw, &scene);
+                out.push_back(ProjectedSceneIcon{ ent, icon, tagOf(ent, typeLabel), scr, clipW, distM, color });
+            };
+
+            auto dirView = scene.GetAllEntitiesWith<WorldTransformComponent, DirectionalLightComponent>();
+            for (auto e : dirView)
+            {
+                if (!scene.IsActiveInHierarchy(e)) continue;
+                const auto& [wtc, l] = dirView.get<WorldTransformComponent, DirectionalLightComponent>(e);
+                tryAdd(e, wtc.WorldMatrix, l.Intensity > 1e-4f ? "lucide:sun" : "lucide:sun-dim", "Directional Light",
+                       softLightColor(l.Color, l.Intensity));
+            }
+
+            auto ptView = scene.GetAllEntitiesWith<WorldTransformComponent, PointLightComponent>();
+            for (auto e : ptView)
+            {
+                if (!scene.IsActiveInHierarchy(e)) continue;
+                const auto& [wtc, l] = ptView.get<WorldTransformComponent, PointLightComponent>(e);
+                tryAdd(e, wtc.WorldMatrix, l.Intensity > 1e-4f ? "lucide:lightbulb" : "lucide:lightbulb-off", "Point Light",
+                       softLightColor(l.Color, l.Intensity));
+            }
+
+            auto spView = scene.GetAllEntitiesWith<WorldTransformComponent, SpotLightComponent>();
+            for (auto e : spView)
+            {
+                if (!scene.IsActiveInHierarchy(e)) continue;
+                const auto& [wtc, l] = spView.get<WorldTransformComponent, SpotLightComponent>(e);
+                tryAdd(e, wtc.WorldMatrix, l.Intensity > 1e-4f ? "lucide:flashlight" : "lucide:flashlight-off", "Spot Light",
+                       softLightColor(l.Color, l.Intensity));
+            }
+
+            auto rcView = scene.GetAllEntitiesWith<WorldTransformComponent, RectLightComponent>();
+            for (auto e : rcView)
+            {
+                if (!scene.IsActiveInHierarchy(e)) continue;
+                const auto& [wtc, l] = rcView.get<WorldTransformComponent, RectLightComponent>(e);
+                tryAdd(e, wtc.WorldMatrix, "lucide:rectangle-horizontal", "Rect Light",
+                       softLightColor(l.Color, l.Intensity));
+            }
+
+            auto dcView = scene.GetAllEntitiesWith<WorldTransformComponent, DiscLightComponent>();
+            for (auto e : dcView)
+            {
+                if (!scene.IsActiveInHierarchy(e)) continue;
+                const auto& [wtc, l] = dcView.get<WorldTransformComponent, DiscLightComponent>(e);
+                tryAdd(e, wtc.WorldMatrix, l.Intensity > 1e-4f ? "lucide:circle-dot" : "lucide:circle-off", "Disc Light",
+                       softLightColor(l.Color, l.Intensity));
+            }
+
+            auto envView = scene.GetAllEntitiesWith<WorldTransformComponent, EnvironmentLightComponent>();
+            for (auto e : envView)
+            {
+                if (!scene.IsActiveInHierarchy(e)) continue;
+                const auto& [wtc, env] = envView.get<WorldTransformComponent, EnvironmentLightComponent>(e);
+                const char* icon = !env.Enabled ? "lucide:cloud-off"
+                                 : (env.Source == EnvironmentSource::Texture ? "lucide:globe"
+                                 : (sunBelowHorizon ? "lucide:moon-star" : "lucide:cloud-sun"));
+                const glm::vec4 col = !env.Enabled ? glm::vec4(0.55f, 0.60f, 0.68f, 0.70f)
+                                                   : (sunBelowHorizon ? glm::vec4(0.74f, 0.85f, 1.0f, 0.95f) : glm::vec4(0.86f, 0.93f, 1.0f, 0.95f));
+                tryAdd(e, wtc.WorldMatrix, icon, "Environment Light", col);
+            }
+
+            auto probeView = scene.GetAllEntitiesWith<WorldTransformComponent, ReflectionProbeComponent>();
+            for (auto e : probeView)
+            {
+                if (!scene.IsActiveInHierarchy(e)) continue;
+                const auto& wtc = probeView.get<WorldTransformComponent>(e);
+                tryAdd(e, wtc.WorldMatrix, "lucide:globe", "Reflection Probe", { 0.56f, 0.86f, 1.0f, 0.92f });
+            }
+
+            auto irrView = scene.GetAllEntitiesWith<WorldTransformComponent, IrradianceVolumeComponent>();
+            for (auto e : irrView)
+            {
+                if (!scene.IsActiveInHierarchy(e)) continue;
+                const auto& wtc = irrView.get<WorldTransformComponent>(e);
+                tryAdd(e, wtc.WorldMatrix, "lucide:grid-3x3", "Irradiance Volume", { 1.0f, 0.80f, 0.44f, 0.92f });
+            }
+
+            // Show a flat camera icon only from farther away (up close the UE5 3D cinema camera mesh itself is clean & clickable).
+            auto camView = scene.GetAllEntitiesWith<WorldTransformComponent, CameraComponent>();
+            for (auto e : camView)
+            {
+                if (!scene.IsActiveInHierarchy(e)) continue;
+                const auto& wtc = camView.get<WorldTransformComponent>(e);
+                tryAdd(e, wtc.WorldMatrix, "lucide:video", "Camera", { 0.84f, 0.89f, 0.98f, 0.92f }, 6.0f);
+            }
+
+            // Sort back-to-front so closer icons draw on top.
+            std::sort(out.begin(), out.end(), [](const ProjectedSceneIcon& a, const ProjectedSceneIcon& b)
+            {
+                return a.ClipW > b.ClipW;
+            });
+        }
+    }
+
+    Entity ViewportCanvas::HitTestSceneIcon(const NoxUI::UIVec2& mousePos, std::string* outLabel) const
+    {
+        std::vector<ProjectedSceneIcon> icons;
+        CollectProjectedSceneIcons(m_Ctx, GetBounds(), icons);
+        // Iterate front-to-back (reverse of back-to-front draw order)
+        constexpr float kHitRadiusSq = 15.0f * 15.0f;
+        for (auto it = icons.rbegin(); it != icons.rend(); ++it)
+        {
+            const NoxUI::UIVec2 d = mousePos - it->Screen;
+            if (d.x * d.x + d.y * d.y <= kHitRadiusSq)
+            {
+                if (outLabel)
+                    *outLabel = it->Label;
+                return it->EntityHandle;
+            }
+        }
+        return {};
+    }
+
+    void ViewportCanvas::DrawSceneIconsOverlay(NoxUI::UIDrawList& drawList) const
+    {
+        const bool isPlay = m_Ctx.IsPlayModeFn && m_Ctx.IsPlayModeFn();
+        if (isPlay || !m_Ctx.Tools || !m_Ctx.Tools->ShowLightGizmos)
+            return;
+
+        std::vector<ProjectedSceneIcon> icons;
+        CollectProjectedSceneIcons(m_Ctx, GetBounds(), icons);
+        if (icons.empty())
+            return;
+
+        const glm::vec4 accent = NoxUI::ThemeColor("Accent", { 0.259f, 0.529f, 0.961f, 1.0f });
+        auto& svg = NoxUI::UISvgIcons::Get();
+
+        for (const ProjectedSceneIcon& ic : icons)
+        {
+            if (!ic.IconName)
+                continue;
+            const bool isSel = m_Ctx.Selection && m_Ctx.Selection->Contains(ic.EntityHandle);
+            const bool isHov = (m_HoveredSceneIcon && m_HoveredSceneIcon == ic.EntityHandle);
+
+            // Fade smoothly if the editor camera flies right up to the icon so it never obscures work.
+            const float nearFade = std::clamp((ic.DistanceMeters - 0.35f) / 0.65f, 0.0f, 1.0f);
+            if (nearFade <= 0.02f)
+                continue;
+
+            const float sz = (isSel || isHov) ? 24.0f : 20.0f;
+            const glm::vec2 half(sz * 0.5f);
+            const glm::vec2 pMin = ic.Screen - half;
+            const glm::vec2 pMax = ic.Screen + half;
+
+            glm::vec4 col = isSel ? accent : ic.Color;
+            if (isHov && !isSel)
+                col = glm::mix(col, glm::vec4(1.0f, 1.0f, 1.0f, 1.0f), 0.45f);
+            col.a *= nearFade;
+
+            // Pure flat floating Lucide icon (no background circle): subtle 1px dark drop shadow keeps strokes crisp on bright skies.
+            // Keep identical strokeWidth on both draws so UISvgIcons caches the rasterized texture once instead of re-uploading per frame.
+            svg.Draw(drawList, ic.IconName, pMin + glm::vec2(1.0f, 1.0f), pMax + glm::vec2(1.0f, 1.0f),
+                     { 0.0f, 0.0f, 0.0f, 0.60f * col.a }, 2.0f);
+            svg.Draw(drawList, ic.IconName, pMin, pMax, col, 2.0f);
+        }
+    }
+
+    void ViewportCanvas::DrawCameraPreviewPiP(NoxUI::UIDrawList& drawList) const
+    {
+        const bool isPlay = m_Ctx.IsPlayModeFn && m_Ctx.IsPlayModeFn();
+        if (isPlay || !m_Ctx.Render || !m_Ctx.Selection)
+            return;
+
+        Entity sel = m_Ctx.Selection->GetPrimary();
+        if (!sel || !sel.HasComponent<CameraComponent>())
+            return;
+
+        Texture2D* tex = m_Ctx.Render->GetExtraViewTexture(Renderer::CameraPreviewView);
+        if (!tex)
+            return;
+
+        const NoxUI::UIRect& b = GetBounds();
+        if (b.Width() < 340.0f || b.Height() < 240.0f)
+            return;
+
+        const float imgW = std::clamp(b.Width() * 0.24f, 224.0f, 352.0f);
+        const float imgH = std::round(imgW * (9.0f / 16.0f));
+        constexpr float kHeaderH = 24.0f;
+        constexpr float kMargin = 14.0f;
+
+        const glm::vec2 cardMax(b.Max.x - kMargin, b.Max.y - kMargin);
+        const glm::vec2 cardMin(cardMax.x - imgW, cardMax.y - imgH - kHeaderH);
+        const glm::vec2 imgMin(cardMin.x + 1.0f, cardMin.y + kHeaderH);
+        const glm::vec2 imgMax(cardMax.x - 1.0f, cardMax.y - 1.0f);
+
+        const glm::vec4 surface = NoxUI::ThemeColor("Surface", { 0.11f, 0.13f, 0.18f, 0.96f });
+        const glm::vec4 accent = NoxUI::ThemeColor("Accent", { 0.259f, 0.529f, 0.961f, 1.0f });
+        const glm::vec4 textCol = NoxUI::ThemeColor("Text", { 0.90f, 0.93f, 0.98f, 1.0f });
+        const glm::vec4 mutedCol = NoxUI::ThemeColor("TextMuted", { 0.62f, 0.67f, 0.76f, 1.0f });
+
+        // Flat NoxEditor card frame + crisp 1px cobalt accent border (no glow).
+        drawList.AddRoundedRect(cardMin, cardMax, surface, glm::vec4(4.0f), 1.0f, accent,
+                                { 0.0f, 0.0f, 0.0f, 0.35f }, { 0.0f, 2.0f }, 8.0f);
+
+        // Header bar: video icon + Camera name + FOV / Ortho info
+        const glm::vec2 iconMin(cardMin.x + 7.0f, cardMin.y + 5.0f);
+        NoxUI::UISvgIcons::Get().Draw(drawList, "lucide:video", iconMin, iconMin + glm::vec2(14.0f), accent, 2.0f);
+
+        std::string title = sel.HasComponent<TagComponent>() ? sel.GetComponent<TagComponent>().Tag : "Camera";
+        const auto& cam = sel.GetComponent<CameraComponent>().Camera;
+        char meta[32];
+        if (cam.GetProjectionType() == SceneCamera::ProjectionType::Orthographic)
+            std::snprintf(meta, sizeof(meta), "Ortho %.1f", cam.GetOrthographicSize());
+        else
+            std::snprintf(meta, sizeof(meta), "%.0f deg", glm::degrees(cam.GetPerspectiveVerticalFOV()));
+
+        drawList.AddText(title, nullptr, { cardMin.x + 26.0f, cardMin.y + 5.5f }, 12.0f, textCol);
+        const NoxUI::UIVec2 metaSz = NoxUI::UILabel::MeasureText(meta, nullptr, 11.5f);
+        drawList.AddText(meta, nullptr, { cardMax.x - metaSz.x - 8.0f, cardMin.y + 6.0f }, 11.5f, mutedCol);
+
+        // Live rendered camera texture
+        drawList.AddTexturedQuad(imgMin, imgMax, tex->GetDescriptorIndexSlot(),
+                                 { 0.0f, 0.0f }, { 1.0f, 1.0f }, glm::vec4(1.0f),
+                                 { 0.0f, 0.0f, 3.0f, 3.0f });
+    }
+
     void ViewportCanvas::OnPaint(NoxUI::UIDrawList& drawList, const NoxUI::UITheme&)
     {
         const NoxUI::UIRect& b = GetBounds();
@@ -1543,6 +2423,8 @@ namespace Nox
             return;
 
         drawList.PushClipRect(b.Min, b.Max);
+        DrawSceneIconsOverlay(drawList);
+        DrawSplineEditOverlay(drawList);
         DrawTransformGizmo(drawList);
         if (m_Ctx.Tools && m_Ctx.Tools->IsBoxSelecting)
         {
@@ -1559,6 +2441,7 @@ namespace Nox
         }
         DrawMeasureOverlay(drawList);
         DrawAxisIndicator(drawList);
+        DrawCameraPreviewPiP(drawList);
 
         if (m_Ctx.ShowActiveFrameFn && m_Ctx.ShowActiveFrameFn())
         {
@@ -1880,6 +2763,9 @@ namespace Nox
                 {"Display Units", "", {}, false, true, false, false, "", std::move(unitItems)},
                 {"", "", {}, true},
                 {"Show Physics Colliders", "", [this]() { m_Tools->ShowPhysicsColliders = !m_Tools->ShowPhysicsColliders; }, false, true, m_Tools->ShowPhysicsColliders},
+                {"Show Light & Camera Gizmos", "", [this]() { m_Tools->ShowLightGizmos = !m_Tools->ShowLightGizmos; }, false, true, m_Tools->ShowLightGizmos},
+                {"Show Splines", "", [this]() { m_Tools->ShowSplines = !m_Tools->ShowSplines; }, false, true, m_Tools->ShowSplines},
+                {"Show NavMesh", "", [this]() { m_Tools->ShowNavMesh = !m_Tools->ShowNavMesh; }, false, true, m_Tools->ShowNavMesh},
                 {"Show Camera Position", "", [this, showCamPos]()
                 {
                     if (m_Callbacks.SetShowCameraPosition)

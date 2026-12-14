@@ -210,6 +210,68 @@ namespace Nox
         }
     }
 
+    void Renderer::addEditorProxyPass()
+    {
+        if (!m_isEditor || !m_editorProxyPipeline || m_editorProxyInstanceBuffers.empty())
+            return;
+
+        const auto& proxies = m_gpuScene.GetEditorProxyInstances();
+        if (proxies.empty())
+            return;
+
+        constexpr size_t kMaxProxies = 1024;
+        auto* slots = static_cast<uint32_t*>(m_editorProxyInstanceBuffersMapped[frameIndex]);
+        m_editorProxyTaskGroups.clear();
+        for (uint32_t instanceSlot : proxies)
+        {
+            if (m_editorProxyTaskGroups.size() >= kMaxProxies)
+                break;
+            const uint32_t meshSlot = m_gpuScene.GetInstances().Get(instanceSlot).meshIndex;
+            const uint32_t meshletCount = m_gpuScene.GetMeshes().Get(meshSlot).meshletCount;
+            if (meshletCount == 0)
+                continue;
+            slots[m_editorProxyTaskGroups.size()] = instanceSlot;
+            m_editorProxyTaskGroups.push_back((meshletCount + shaderio::TASK_SHADER_DISPATCH_X - 1) / shaderio::TASK_SHADER_DISPATCH_X);
+        }
+        if (m_editorProxyTaskGroups.empty())
+            return;
+
+        const FrameGraphResources& resources = m_renderGraph.GetBlackboard().Get<FrameGraphResources>();
+        m_renderGraph.AddPass("Editor Proxy Meshes", RGPassFlags::Raster,
+            [&](RGBuilder& builder)
+            {
+                builder.ColorTarget(resources.Scene, NRI_LOAD_OP_LOAD, NRI_STORE_OP_STORE);
+                builder.ColorTarget(resources.EntityHi, NRI_LOAD_OP_LOAD, NRI_STORE_OP_STORE);
+                builder.DepthTarget(resources.DepthHi, NRI_LOAD_OP_LOAD, NRI_STORE_OP_STORE);
+                builder.SetRenderArea(m_frame.outputExtent);
+                ReadGpuScene(builder, resources);
+            },
+            [this](RGPassContext& context)
+            {
+                nri::CommandBuffer& cmd = context.Cmd();
+                cmd.setCullMode(NRI_CULL_MODE_BACK);
+                cmd.setDepthTestEnable(true);
+                cmd.setDepthWriteEnable(true);
+                cmd.setDepthCompareOp(NRI_COMPARE_GREATER_OR_EQUAL);
+                cmd.setColorBlendEnable(0, false);
+                cmd.setColorWriteMask(0, nri::ColorComponent::All);
+                cmd.setColorBlendEnable(1, false);
+                cmd.setColorWriteMask(1, nri::ColorComponent::All);
+                cmd.bindPipeline(NRI_PIPELINE_BIND_POINT_GRAPHICS, m_editorProxyPipeline);
+
+                shaderio::PushConstantMeshlets references = m_frame.meshletReferences;
+                references.matrixReference = bufferReadRef(m_uniformBuffers[frameIndex]);
+                references.drawInstancesReference = bufferReadRef(m_editorProxyInstanceBuffers[frameIndex]);
+                references.meshletCulling = m_meshletCulling & ~shaderio::MESHLET_COUNT_TRIANGLES;
+                for (uint32_t index = 0; index < static_cast<uint32_t>(m_editorProxyTaskGroups.size()); ++index)
+                {
+                    references.instanceBaseIndex = index;
+                    cmd.pushData(&references, sizeof(shaderio::PushConstantMeshlets));
+                    nri::drawMeshTasks(cmd, m_editorProxyTaskGroups[index], 1, 1);
+                }
+            });
+    }
+
     void Renderer::addOverlay2DPass()
     {
         const FrameGraphResources& resources = m_renderGraph.GetBlackboard().Get<FrameGraphResources>();
@@ -306,19 +368,24 @@ namespace Nox
         std::sort(selected.begin(), selected.end());
         auto* slots = static_cast<uint32_t*>(m_selectionInstanceBuffersMapped[frameIndex]);
         m_selectionTaskGroups.clear();
-        for (uint32_t instanceSlot : m_drawList)
+        auto appendSelectedFrom = [&](const std::vector<uint32_t>& list)
         {
-            if (m_selectionTaskGroups.size() == MaxSelectedInstances)
-                break;
-            if (!std::binary_search(selected.begin(), selected.end(), m_gpuScene.GetInstanceEntity(instanceSlot)))
-                continue;
-            const uint32_t meshSlot = m_gpuScene.GetInstances().Get(instanceSlot).meshIndex;
-            const uint32_t meshletCount = m_gpuScene.GetMeshes().Get(meshSlot).meshletCount;
-            if (meshletCount == 0)
-                continue;
-            slots[m_selectionTaskGroups.size()] = instanceSlot;
-            m_selectionTaskGroups.push_back((meshletCount + shaderio::TASK_SHADER_DISPATCH_X - 1) / shaderio::TASK_SHADER_DISPATCH_X);
-        }
+            for (uint32_t instanceSlot : list)
+            {
+                if (m_selectionTaskGroups.size() == MaxSelectedInstances)
+                    break;
+                if (!std::binary_search(selected.begin(), selected.end(), m_gpuScene.GetInstanceEntity(instanceSlot)))
+                    continue;
+                const uint32_t meshSlot = m_gpuScene.GetInstances().Get(instanceSlot).meshIndex;
+                const uint32_t meshletCount = m_gpuScene.GetMeshes().Get(meshSlot).meshletCount;
+                if (meshletCount == 0)
+                    continue;
+                slots[m_selectionTaskGroups.size()] = instanceSlot;
+                m_selectionTaskGroups.push_back((meshletCount + shaderio::TASK_SHADER_DISPATCH_X - 1) / shaderio::TASK_SHADER_DISPATCH_X);
+            }
+        };
+        appendSelectedFrom(m_drawList);
+        appendSelectedFrom(m_gpuScene.GetEditorProxyInstances());
         // The voxel world while its entity is selected (VX3: Brick Boxes / Compute Rays draw it outside the draw list; Chunk Meshes are
         // instances above).
         const bool voxelSelected = m_voxelsDrawn && m_voxelMaskPipeline && std::binary_search(selected.begin(), selected.end(), m_voxelHeader.entityID);
@@ -356,6 +423,7 @@ namespace Nox
 
                 // One direct draw per instance: SV_DrawIndex is 0, so instanceBaseIndex picks the slot in the selection list.
                 shaderio::PushConstantMeshlets references = m_frame.meshletReferences;
+                references.matrixReference = bufferReadRef(m_uniformBuffers[frameIndex]);
                 references.drawInstancesReference = bufferReadRef(m_selectionInstanceBuffers[frameIndex]);
                 references.meshletCulling = m_meshletCulling & ~shaderio::MESHLET_COUNT_TRIANGLES; // not counted in the stats
                 for (uint32_t index = 0; index < static_cast<uint32_t>(m_selectionTaskGroups.size()); ++index)

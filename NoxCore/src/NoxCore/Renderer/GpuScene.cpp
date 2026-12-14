@@ -438,7 +438,7 @@ namespace Nox
     }
 
     uint32_t GpuScene::AddInstance(uint32_t meshSlot, uint32_t materialSlot, const glm::dmat4& worldTransform, int32_t entityID, bool hidden,
-                                   bool rayTracedOnly)
+                                   bool rayTracedOnly, bool editorProxy)
     {
         const uint32_t slot = m_Instances.Allocate();
         m_Transforms.Grow(slot + 1);
@@ -463,7 +463,8 @@ namespace Nox
         transform.normal = glm::transpose(glm::inverse(world));
         transform.previousWorld = world;
 
-        m_InstanceStates[slot] = InstanceState{ .Mesh = meshSlot, .Material = materialSlot, .Hidden = hidden, .RayTracedOnly = rayTracedOnly,
+        m_InstanceStates[slot] = InstanceState{ .Mesh = meshSlot, .Material = materialSlot, .Hidden = hidden,
+                                                .RayTracedOnly = rayTracedOnly, .NoRayTracing = editorProxy, .EditorProxy = editorProxy,
                                                 .WorldSphere = WorldBoundingSphere(m_Meshes.Get(meshSlot), world) };
         ++m_MaterialReferences[materialSlot];
         ++m_InstanceCount;
@@ -809,6 +810,16 @@ namespace Nox
     void GpuScene::InsertIntoBucket(uint32_t instanceSlot)
     {
         InstanceState& state = m_InstanceStates[instanceSlot];
+        if (state.EditorProxy)
+        {
+            if (!state.InEditorProxyList)
+            {
+                state.InEditorProxyList = true;
+                state.EditorProxyIndex = static_cast<uint32_t>(m_EditorProxyInstances.size());
+                m_EditorProxyInstances.push_back(instanceSlot);
+            }
+            return;
+        }
         if (state.RayTracedOnly)
         {
             if (!state.InRayList)
@@ -830,6 +841,15 @@ namespace Nox
     void GpuScene::RemoveFromBucket(uint32_t instanceSlot)
     {
         InstanceState& state = m_InstanceStates[instanceSlot];
+        if (state.InEditorProxyList)
+        {
+            const uint32_t moved = m_EditorProxyInstances.back();
+            m_EditorProxyInstances[state.EditorProxyIndex] = moved;
+            m_InstanceStates[moved].EditorProxyIndex = state.EditorProxyIndex;
+            m_EditorProxyInstances.pop_back();
+            state.InEditorProxyList = false;
+            return;
+        }
         if (state.InRayList)
         {
             const uint32_t moved = m_RayTracedOnly.back();
@@ -861,7 +881,7 @@ namespace Nox
         const uint64_t blasAddress = state.Mesh != InvalidSlot
                                          ? (state.BlasAddressOverride != 0 ? state.BlasAddressOverride : m_MeshBlasAddresses[state.Mesh])
                                          : 0;
-        if (blasAddress != 0 && (IsRayTracedBucket(state.Bucket) || state.InRayList))
+        if (blasAddress != 0 && !state.NoRayTracing && (IsRayTracedBucket(state.Bucket) || state.InRayList))
         {
             // Column-major world matrix -> row-major 3x4.
             const glm::mat4& world = m_Transforms.Get(instanceSlot).world;
@@ -960,7 +980,7 @@ namespace Nox
         for (uint32_t slot = 0; slot < static_cast<uint32_t>(m_InstanceStates.size()) && slot < m_TlasCulled.size(); ++slot)
         {
             const InstanceState& state = m_InstanceStates[slot];
-            const bool traced = state.Mesh != InvalidSlot && state.Material != InvalidSlot && (IsRayTracedBucket(state.Bucket) || state.InRayList);
+            const bool traced = state.Mesh != InvalidSlot && state.Material != InvalidSlot && !state.NoRayTracing && (IsRayTracedBucket(state.Bucket) || state.InRayList);
             bool culled = false;
             if (traced && culling.Enabled)
             {

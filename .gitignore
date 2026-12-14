@@ -285,6 +285,8 @@ NoxCore/vendors/*
 !NoxCore/vendors/FastSIMD/
 !NoxCore/vendors/zstd/
 !NoxCore/vendors/unordered_dense/
+!NoxCore/vendors/recastnavigation/
+!NoxCore/vendors/Clipper2/
 *.ntex
 *.nmesh
 *.hash

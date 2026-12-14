@@ -16,6 +16,7 @@
 #include "NoxCore/Core/WorldUnits.h"
 #include "NoxCore/Physics/PhysicsEngine.h"
 #include "NoxCore/Project/Project.h"
+#include "NoxCore/Renderer/DynamicMesh.h"
 #include "NoxCore/Scene/Components.h"
 
 namespace Nox
@@ -27,6 +28,14 @@ namespace Nox
         indices.clear();
         if (triangleSubmeshes)
             triangleSubmeshes->clear();
+        if (const DynamicMeshes::Triangles* dyn = DynamicMeshes::GetTriangles(collider.Mesh))
+        {
+            vertices = dyn->Positions;
+            indices = dyn->Indices;
+            if (triangleSubmeshes)
+                triangleSubmeshes->assign(indices.size() / 3, 0u);
+            return !indices.empty();
+        }
         const AssetType type = AssetManager::GetAssetType(collider.Mesh);
         if (type != AssetType::StaticMesh && type != AssetType::Mesh)
             return false;

@@ -183,6 +183,95 @@ internal static unsafe class InternalCalls
     private static delegate*<ulong, NativeString, uint, uint> UI_PlayStoryboard;
     private static delegate*<ulong, NativeString, uint> UI_StopStoryboard;
     private static delegate*<ulong> UI_FindPrimaryScreen;
+    // SplineComponent
+    private static delegate*<ulong, double> Spline_GetLength;
+    private static delegate*<ulong, int> Spline_GetKnotCount;
+    private static delegate*<ulong, uint> Spline_GetClosed;
+    private static delegate*<ulong, uint, void> Spline_SetClosed;
+    private static delegate*<ulong, double, uint, SplineFrame*, void> Spline_EvaluateFrame;
+    private static delegate*<ulong, double, float> Spline_EvaluateCurvature;
+    private static delegate*<ulong, double, float> Spline_EvaluateSlope;
+    private static delegate*<ulong, double, double, double, double> Spline_FindClosestDistance;
+    private static delegate*<ulong, double, double, double, int, int> Spline_AddKnot;
+    private static delegate*<ulong, int, double, double, double, void> Spline_SetKnotPosition;
+    private static delegate*<ulong, int, void> Spline_RemoveKnot;
+    private static delegate*<ulong, void> Spline_Clear;
+    // SplineGraphComponent
+    private static delegate*<ulong, int> SplineGraph_GetNodeCount;
+    private static delegate*<ulong, int> SplineGraph_GetEdgeCount;
+    private static delegate*<ulong, void> SplineGraph_Clear;
+    private static delegate*<ulong, double, double, double, float, float, float, ulong, ulong, ulong> SplineGraph_AddNode;
+    private static delegate*<ulong, ulong, uint, uint> SplineGraph_RemoveNode;
+    private static delegate*<ulong, ulong, ulong, int, ulong, float, ulong, ulong> SplineGraph_ConnectLine;
+    private static delegate*<ulong, ulong, float, float, float, ulong, float, float, float, int, ulong, float, ulong, ulong> SplineGraph_ConnectSmooth;
+    private static delegate*<ulong, ulong, double, SplineGraphSplitResult*, void> SplineGraph_SplitEdge;
+    private static delegate*<ulong, ulong, ulong> SplineGraph_MergePassThroughNode;
+    private static delegate*<ulong, ulong, uint, uint> SplineGraph_RemoveEdge;
+    private static delegate*<ulong, ulong, double> SplineGraph_GetEdgeLength;
+    private static delegate*<ulong, ulong, uint, uint> SplineGraph_SetEdgeBlocked;
+    private static delegate*<ulong, ulong, float, uint> SplineGraph_SetEdgeCost;
+    private static delegate*<ulong, ulong, ulong, ulong, uint, uint> SplineGraph_SetTransitionAllowed;
+    private static delegate*<ulong, ulong, ulong, ulong, uint> SplineGraph_IsTransitionAllowed;
+    private static delegate*<ulong, double, double, double, double, ulong, ulong> SplineGraph_FindNearestNode;
+    private static delegate*<ulong, double, double, double, double, ulong, SplineGraphNearestPoint*, void> SplineGraph_FindNearestPoint;
+    private static delegate*<ulong, ulong, uint, ulong, uint, ulong, ulong, SplineGraphRouteStep*, int, int> SplineGraph_FindPath;
+    private static delegate*<ulong, SplineGraphCursor*, double, double> SplineGraph_AdvanceCursor;
+    private static delegate*<ulong, SplineGraphCursor*, SplineFrame*, void> SplineGraph_EvaluateCursorFrame;
+    private static delegate*<ulong, ulong, double, double, ulong, void> SplineGraph_AddOccupancy;
+    private static delegate*<ulong, ulong, void> SplineGraph_RemoveOccupancyOwner;
+    private static delegate*<ulong, SplineGraphCursor*, double, ulong, double*, ulong*, uint> SplineGraph_DistanceToNextOccupant;
+    private static delegate*<ulong, ulong, ulong, uint> SplineGraph_TryReserveNode;
+    private static delegate*<ulong, ulong, ulong, void> SplineGraph_ReleaseNode;
+    // SplineFollowerComponent
+    private static delegate*<ulong, ulong> SplineFollower_GetSplineEntity;
+    private static delegate*<ulong, ulong, void> SplineFollower_SetSplineEntity;
+    private static delegate*<ulong, double> SplineFollower_GetDistance;
+    private static delegate*<ulong, double, void> SplineFollower_SetDistance;
+    private static delegate*<ulong, float> SplineFollower_GetSpeed;
+    private static delegate*<ulong, float, void> SplineFollower_SetSpeed;
+    private static delegate*<ulong, uint> SplineFollower_GetPlaying;
+    private static delegate*<ulong, uint, void> SplineFollower_SetPlaying;
+    private static delegate*<ulong, int> SplineFollower_GetMode;
+    private static delegate*<ulong, int, void> SplineFollower_SetMode;
+    private static delegate*<ulong, int> SplineMesh_GetProfile;
+    private static delegate*<ulong, int, void> SplineMesh_SetProfile;
+    private static delegate*<ulong, float> SplineMesh_GetWidth;
+    private static delegate*<ulong, float, void> SplineMesh_SetWidth;
+    private static delegate*<ulong, float> SplineMesh_GetHeight;
+    private static delegate*<ulong, float, void> SplineMesh_SetHeight;
+    private static delegate*<ulong, uint> SplineMesh_GetGenerateCollision;
+    private static delegate*<ulong, uint, void> SplineMesh_SetGenerateCollision;
+    private static delegate*<ulong, void> SplineMesh_Rebuild;
+    private static delegate*<ulong, float> SplineInstancer_GetSpacing;
+    private static delegate*<ulong, float, void> SplineInstancer_SetSpacing;
+    private static delegate*<ulong, int> SplineInstancer_GetCount;
+    private static delegate*<ulong, int, void> SplineInstancer_SetCount;
+    private static delegate*<ulong, int> SplineInstancer_GetActiveCount;
+    private static delegate*<ulong, void> SplineInstancer_Rebuild;
+    private static delegate*<uint, uint> NavMesh_IsBaked;
+    private static delegate*<uint, int> NavMesh_GetTileCount;
+    private static delegate*<uint, uint> NavMesh_Bake;
+    private static delegate*<void> NavMesh_Clear;
+    private static delegate*<uint, Vector3*, float, Vector3*, uint> NavMesh_SamplePosition;
+    private static delegate*<uint, Vector3*, Vector3*, Vector3*, int, int> NavMesh_FindPath;
+    private static delegate*<uint, Vector3*, Vector3*, Vector3*, Vector3*, float*, uint> NavMesh_Raycast;
+    private static delegate*<uint, Vector3*, Vector3*, float, uint> NavMesh_AddBoxObstacle;
+    private static delegate*<uint, Vector3*, float, float, uint> NavMesh_AddCylinderObstacle;
+    private static delegate*<uint, uint, void> NavMesh_RemoveObstacle;
+    private static delegate*<uint, uint> NavMesh_UpdateObstacles;
+    private static delegate*<ulong, float> NavAgent_GetSpeed;
+    private static delegate*<ulong, float, void> NavAgent_SetSpeed;
+    private static delegate*<ulong, float> NavAgent_GetStoppingDistance;
+    private static delegate*<ulong, float, void> NavAgent_SetStoppingDistance;
+    private static delegate*<ulong, uint> NavAgent_GetEnabled;
+    private static delegate*<ulong, uint, void> NavAgent_SetEnabled;
+    private static delegate*<ulong, Vector3*, void> NavAgent_GetDesiredVelocity;
+    private static delegate*<ulong, float> NavAgent_GetRemainingDistance;
+    private static delegate*<ulong, uint> NavAgent_GetArrived;
+    private static delegate*<ulong, uint> NavAgent_GetHasDestination;
+    private static delegate*<ulong, Vector3*, void> NavAgent_SetDestination;
+    private static delegate*<ulong, void> NavAgent_Stop;
+    private static delegate*<ulong, Vector3*, void> NavAgent_Warp;
 #pragma warning restore CS0649
 
     internal static float GetUnitsPerMeter() => WorldUnits_PerMeter();
@@ -1068,6 +1157,195 @@ internal static unsafe class InternalCalls
     }
 
     internal static ulong FindPrimaryUIScreen() => UI_FindPrimaryScreen();
+
+    // SplineComponent
+    internal static double SplineGetLength(ulong entityID) => Spline_GetLength(entityID);
+    internal static int SplineGetKnotCount(ulong entityID) => Spline_GetKnotCount(entityID);
+    internal static bool SplineGetClosed(ulong entityID) => Spline_GetClosed(entityID) != 0;
+    internal static void SplineSetClosed(ulong entityID, bool closed) => Spline_SetClosed(entityID, closed ? 1u : 0u);
+    internal static SplineFrame SplineEvaluateFrame(ulong entityID, double distance, bool worldSpace)
+    {
+        SplineFrame frame;
+        Spline_EvaluateFrame(entityID, distance, worldSpace ? 1u : 0u, &frame);
+        return frame;
+    }
+    internal static float SplineEvaluateCurvature(ulong entityID, double distance) => Spline_EvaluateCurvature(entityID, distance);
+    internal static float SplineEvaluateSlope(ulong entityID, double distance) => Spline_EvaluateSlope(entityID, distance);
+    internal static double SplineFindClosestDistance(ulong entityID, Vector3d worldPos) =>
+        Spline_FindClosestDistance(entityID, worldPos.X, worldPos.Y, worldPos.Z);
+    internal static int SplineAddKnot(ulong entityID, Vector3d localPos, int mode) =>
+        Spline_AddKnot(entityID, localPos.X, localPos.Y, localPos.Z, mode);
+    internal static void SplineSetKnotPosition(ulong entityID, int index, Vector3d localPos) =>
+        Spline_SetKnotPosition(entityID, index, localPos.X, localPos.Y, localPos.Z);
+    internal static void SplineRemoveKnot(ulong entityID, int index) => Spline_RemoveKnot(entityID, index);
+    internal static void SplineClear(ulong entityID) => Spline_Clear(entityID);
+
+    // SplineGraphComponent
+    internal static int SplineGraphGetNodeCount(ulong entityID) => SplineGraph_GetNodeCount(entityID);
+    internal static int SplineGraphGetEdgeCount(ulong entityID) => SplineGraph_GetEdgeCount(entityID);
+    internal static void SplineGraphClear(ulong entityID) => SplineGraph_Clear(entityID);
+    internal static ulong SplineGraphAddNode(ulong entityID, Vector3d pos, Vector3 axis, ulong tags, ulong ownerEntity) =>
+        SplineGraph_AddNode(entityID, pos.X, pos.Y, pos.Z, axis.X, axis.Y, axis.Z, tags, ownerEntity);
+    internal static bool SplineGraphRemoveNode(ulong entityID, ulong nodeHandle, bool removeIncident) =>
+        SplineGraph_RemoveNode(entityID, nodeHandle, removeIncident ? 1u : 0u) != 0;
+    internal static ulong SplineGraphConnectLine(ulong entityID, ulong nodeA, ulong nodeB, int dir, ulong tags, float costMult, ulong ownerEntity) =>
+        SplineGraph_ConnectLine(entityID, nodeA, nodeB, dir, tags, costMult, ownerEntity);
+    internal static ulong SplineGraphConnectSmooth(ulong entityID, ulong nodeA, Vector3 dirA, ulong nodeB, Vector3 dirB, int dir, ulong tags, float costMult, ulong ownerEntity) =>
+        SplineGraph_ConnectSmooth(entityID, nodeA, dirA.X, dirA.Y, dirA.Z, nodeB, dirB.X, dirB.Y, dirB.Z, dir, tags, costMult, ownerEntity);
+    internal static SplineGraphSplitResult SplineGraphSplitEdge(ulong entityID, ulong edgeHandle, double distance)
+    {
+        SplineGraphSplitResult res;
+        SplineGraph_SplitEdge(entityID, edgeHandle, distance, &res);
+        return res;
+    }
+    internal static ulong SplineGraphMergePassThroughNode(ulong entityID, ulong nodeHandle) =>
+        SplineGraph_MergePassThroughNode(entityID, nodeHandle);
+    internal static bool SplineGraphRemoveEdge(ulong entityID, ulong edgeHandle, bool pruneOrphans) =>
+        SplineGraph_RemoveEdge(entityID, edgeHandle, pruneOrphans ? 1u : 0u) != 0;
+    internal static double SplineGraphGetEdgeLength(ulong entityID, ulong edgeHandle) =>
+        SplineGraph_GetEdgeLength(entityID, edgeHandle);
+    internal static bool SplineGraphSetEdgeBlocked(ulong entityID, ulong edgeHandle, bool blocked) =>
+        SplineGraph_SetEdgeBlocked(entityID, edgeHandle, blocked ? 1u : 0u) != 0;
+    internal static bool SplineGraphSetEdgeCost(ulong entityID, ulong edgeHandle, float cost) =>
+        SplineGraph_SetEdgeCost(entityID, edgeHandle, cost) != 0;
+    internal static bool SplineGraphSetTransitionAllowed(ulong entityID, ulong nodeHandle, ulong fromEdge, ulong toEdge, bool allowed) =>
+        SplineGraph_SetTransitionAllowed(entityID, nodeHandle, fromEdge, toEdge, allowed ? 1u : 0u) != 0;
+    internal static bool SplineGraphIsTransitionAllowed(ulong entityID, ulong nodeHandle, ulong fromEdge, ulong toEdge) =>
+        SplineGraph_IsTransitionAllowed(entityID, nodeHandle, fromEdge, toEdge) != 0;
+    internal static ulong SplineGraphFindNearestNode(ulong entityID, Vector3d pos, double maxRadius, ulong requiredTags) =>
+        SplineGraph_FindNearestNode(entityID, pos.X, pos.Y, pos.Z, maxRadius, requiredTags);
+    internal static SplineGraphNearestPoint SplineGraphFindNearestPoint(ulong entityID, Vector3d pos, double maxRadius, ulong requiredTags)
+    {
+        SplineGraphNearestPoint hit;
+        SplineGraph_FindNearestPoint(entityID, pos.X, pos.Y, pos.Z, maxRadius, requiredTags, &hit);
+        return hit;
+    }
+    internal static SplineGraphRouteStep[] SplineGraphFindPath(ulong entityID, ulong startEdge, bool startFwd, ulong goalEdge, bool goalFwd, ulong reqTags, ulong forbTags)
+    {
+        int count = SplineGraph_FindPath(entityID, startEdge, startFwd ? 1u : 0u, goalEdge, goalFwd ? 1u : 0u, reqTags, forbTags, null, 0);
+        if (count <= 0)
+            return Array.Empty<SplineGraphRouteStep>();
+        var steps = new SplineGraphRouteStep[count];
+        fixed (SplineGraphRouteStep* ptr = steps)
+            SplineGraph_FindPath(entityID, startEdge, startFwd ? 1u : 0u, goalEdge, goalFwd ? 1u : 0u, reqTags, forbTags, ptr, count);
+        return steps;
+    }
+    internal static double SplineGraphAdvanceCursor(ulong entityID, ref SplineGraphCursor cursor, double deltaDistance)
+    {
+        fixed (SplineGraphCursor* ptr = &cursor)
+            return SplineGraph_AdvanceCursor(entityID, ptr, deltaDistance);
+    }
+    internal static SplineFrame SplineGraphEvaluateCursorFrame(ulong entityID, SplineGraphCursor cursor)
+    {
+        SplineFrame frame;
+        SplineGraph_EvaluateCursorFrame(entityID, &cursor, &frame);
+        return frame;
+    }
+    internal static void SplineGraphAddOccupancy(ulong entityID, ulong edgeHandle, double startDist, double endDist, ulong ownerId) =>
+        SplineGraph_AddOccupancy(entityID, edgeHandle, startDist, endDist, ownerId);
+    internal static void SplineGraphRemoveOccupancyOwner(ulong entityID, ulong ownerId) =>
+        SplineGraph_RemoveOccupancyOwner(entityID, ownerId);
+    internal static bool SplineGraphDistanceToNextOccupant(ulong entityID, SplineGraphCursor cursor, double maxLookahead, ulong ignoreOwnerId, out double gap, out ulong ownerId)
+    {
+        double g = 0.0;
+        ulong o = 0;
+        bool hit = SplineGraph_DistanceToNextOccupant(entityID, &cursor, maxLookahead, ignoreOwnerId, &g, &o) != 0;
+        gap = g;
+        ownerId = o;
+        return hit;
+    }
+    internal static bool SplineGraphTryReserveNode(ulong entityID, ulong nodeHandle, ulong ownerId) =>
+        SplineGraph_TryReserveNode(entityID, nodeHandle, ownerId) != 0;
+    internal static void SplineGraphReleaseNode(ulong entityID, ulong nodeHandle, ulong ownerId) =>
+        SplineGraph_ReleaseNode(entityID, nodeHandle, ownerId);
+
+    // SplineFollowerComponent
+    internal static ulong SplineFollowerGetSplineEntity(ulong entityID) => SplineFollower_GetSplineEntity(entityID);
+    internal static void SplineFollowerSetSplineEntity(ulong entityID, ulong splineEntity) => SplineFollower_SetSplineEntity(entityID, splineEntity);
+    internal static double SplineFollowerGetDistance(ulong entityID) => SplineFollower_GetDistance(entityID);
+    internal static void SplineFollowerSetDistance(ulong entityID, double distance) => SplineFollower_SetDistance(entityID, distance);
+    internal static float SplineFollowerGetSpeed(ulong entityID) => SplineFollower_GetSpeed(entityID);
+    internal static void SplineFollowerSetSpeed(ulong entityID, float speed) => SplineFollower_SetSpeed(entityID, speed);
+    internal static bool SplineFollowerGetPlaying(ulong entityID) => SplineFollower_GetPlaying(entityID) != 0;
+    internal static void SplineFollowerSetPlaying(ulong entityID, bool playing) => SplineFollower_SetPlaying(entityID, playing ? 1u : 0u);
+    internal static int SplineFollowerGetMode(ulong entityID) => SplineFollower_GetMode(entityID);
+    internal static void SplineFollowerSetMode(ulong entityID, int mode) => SplineFollower_SetMode(entityID, mode);
+
+    // SplineMeshComponent & SplineInstancerComponent
+    internal static int SplineMeshGetProfile(ulong entityID) => SplineMesh_GetProfile(entityID);
+    internal static void SplineMeshSetProfile(ulong entityID, int profile) => SplineMesh_SetProfile(entityID, profile);
+    internal static float SplineMeshGetWidth(ulong entityID) => SplineMesh_GetWidth(entityID);
+    internal static void SplineMeshSetWidth(ulong entityID, float width) => SplineMesh_SetWidth(entityID, width);
+    internal static float SplineMeshGetHeight(ulong entityID) => SplineMesh_GetHeight(entityID);
+    internal static void SplineMeshSetHeight(ulong entityID, float height) => SplineMesh_SetHeight(entityID, height);
+    internal static bool SplineMeshGetGenerateCollision(ulong entityID) => SplineMesh_GetGenerateCollision(entityID) != 0;
+    internal static void SplineMeshSetGenerateCollision(ulong entityID, bool value) => SplineMesh_SetGenerateCollision(entityID, value ? 1u : 0u);
+    internal static void SplineMeshRebuild(ulong entityID) => SplineMesh_Rebuild(entityID);
+
+    internal static float SplineInstancerGetSpacing(ulong entityID) => SplineInstancer_GetSpacing(entityID);
+    internal static void SplineInstancerSetSpacing(ulong entityID, float spacing) => SplineInstancer_SetSpacing(entityID, spacing);
+    internal static int SplineInstancerGetCount(ulong entityID) => SplineInstancer_GetCount(entityID);
+    internal static void SplineInstancerSetCount(ulong entityID, int count) => SplineInstancer_SetCount(entityID, count);
+    internal static int SplineInstancerGetActiveCount(ulong entityID) => SplineInstancer_GetActiveCount(entityID);
+    internal static void SplineInstancerRebuild(ulong entityID) => SplineInstancer_Rebuild(entityID);
+
+    // Navigation Mesh (NavMesh + NavAgentComponent)
+    internal static bool NavMeshIsBaked(uint profile) => NavMesh_IsBaked(profile) != 0;
+    internal static int NavMeshGetTileCount(uint profile) => NavMesh_GetTileCount(profile);
+    internal static bool NavMeshBake(bool async) => NavMesh_Bake(async ? 1u : 0u) != 0;
+    internal static void NavMeshClear() => NavMesh_Clear();
+    internal static bool NavMeshSamplePosition(uint profile, Vector3 pos, float radius, out Vector3 nearest)
+    {
+        Vector3 n = default;
+        bool ok = NavMesh_SamplePosition(profile, &pos, radius, &n) != 0;
+        nearest = n;
+        return ok;
+    }
+    internal static Vector3[] NavMeshFindPath(uint profile, Vector3 start, Vector3 end)
+    {
+        int count = NavMesh_FindPath(profile, &start, &end, null, 0);
+        if (count <= 0)
+            return Array.Empty<Vector3>();
+        var pts = new Vector3[count];
+        fixed (Vector3* ptr = pts)
+            NavMesh_FindPath(profile, &start, &end, ptr, count);
+        return pts;
+    }
+    internal static bool NavMeshRaycast(uint profile, Vector3 start, Vector3 end, out Vector3 hitPos, out Vector3 hitNorm, out float hitFraction)
+    {
+        Vector3 hp = default, hn = default;
+        float hf = 1.0f;
+        bool hit = NavMesh_Raycast(profile, &start, &end, &hp, &hn, &hf) != 0;
+        hitPos = hp;
+        hitNorm = hn;
+        hitFraction = hf;
+        return hit;
+    }
+    internal static uint NavMeshAddBoxObstacle(uint profile, Vector3 center, Vector3 halfExtents, float yawRad) =>
+        NavMesh_AddBoxObstacle(profile, &center, &halfExtents, yawRad);
+    internal static uint NavMeshAddCylinderObstacle(uint profile, Vector3 pos, float radius, float height) =>
+        NavMesh_AddCylinderObstacle(profile, &pos, radius, height);
+    internal static void NavMeshRemoveObstacle(uint profile, uint id) => NavMesh_RemoveObstacle(profile, id);
+    internal static bool NavMeshUpdateObstacles(uint profile) => NavMesh_UpdateObstacles(profile) != 0;
+
+    internal static float NavAgentGetSpeed(ulong entityID) => NavAgent_GetSpeed(entityID);
+    internal static void NavAgentSetSpeed(ulong entityID, float speed) => NavAgent_SetSpeed(entityID, speed);
+    internal static float NavAgentGetStoppingDistance(ulong entityID) => NavAgent_GetStoppingDistance(entityID);
+    internal static void NavAgentSetStoppingDistance(ulong entityID, float dist) => NavAgent_SetStoppingDistance(entityID, dist);
+    internal static bool NavAgentGetEnabled(ulong entityID) => NavAgent_GetEnabled(entityID) != 0;
+    internal static void NavAgentSetEnabled(ulong entityID, bool enabled) => NavAgent_SetEnabled(entityID, enabled ? 1u : 0u);
+    internal static Vector3 NavAgentGetDesiredVelocity(ulong entityID)
+    {
+        Vector3 v = default;
+        NavAgent_GetDesiredVelocity(entityID, &v);
+        return v;
+    }
+    internal static float NavAgentGetRemainingDistance(ulong entityID) => NavAgent_GetRemainingDistance(entityID);
+    internal static bool NavAgentGetArrived(ulong entityID) => NavAgent_GetArrived(entityID) != 0;
+    internal static bool NavAgentGetHasDestination(ulong entityID) => NavAgent_GetHasDestination(entityID) != 0;
+    internal static void NavAgentSetDestination(ulong entityID, Vector3 dest) => NavAgent_SetDestination(entityID, &dest);
+    internal static void NavAgentStop(ulong entityID) => NavAgent_Stop(entityID);
+    internal static void NavAgentWarp(ulong entityID, Vector3 pos) => NavAgent_Warp(entityID, &pos);
 
     // Matches Coral::String without making the public Nox API depend on
     // Coral.Managed. The allocation lives only for the duration of the call.

@@ -437,7 +437,7 @@ namespace Nox
         // Boxes or Compute Rays draw it).
         bool AddMeshInstances(const glm::dmat4& world, const MeshComponent& mesh, const MaterialComponent* material, int32_t entityID,
                               std::vector<uint32_t>& outInstances, std::vector<AssetHandle>& outMissingAssets, bool hidden = false,
-                              bool rayTracedOnly = false);
+                              bool rayTracedOnly = false, bool editorProxy = false);
         void RemoveMeshInstances(std::span<const uint32_t> instances);
         void SetMeshInstancesHidden(std::span<const uint32_t> instances, bool hidden);
         void SetMeshInstancesRayTracedOnly(std::span<const uint32_t> instances, bool rayTracedOnly);
@@ -626,9 +626,10 @@ namespace Nox
         static constexpr uint32_t ThumbnailView = 4;
         static constexpr uint32_t LivePreviewView = 5;
         static constexpr uint32_t AnimationPreviewView = LivePreviewView + LivePreviewCount;
-        static constexpr uint32_t MaxExtraViews = AnimationPreviewView + 1;
+        static constexpr uint32_t CameraPreviewView = AnimationPreviewView + 1;
+        static constexpr uint32_t MaxExtraViews = CameraPreviewView + 1;
         // Show flags of an editor viewport drawn as an extra view (its View menu): base colors without lighting, the triangles' edges
-        // over the image, no sky, no particles, the selection's outline.
+        // over the image, no sky, no particles, the selection's outline, or no 2D editor overlays (Camera PiP preview).
         enum ExtraViewFlags : uint32_t
         {
             ExtraViewUnlit = 1u << 0,
@@ -636,9 +637,12 @@ namespace Nox
             ExtraViewNoSky = 1u << 2,
             ExtraViewNoParticles = 1u << 3,
             ExtraViewOutline = 1u << 4,
+            ExtraViewNoOverlay = 1u << 5,
         };
         void SubmitExtraView(uint32_t index, const EditorCamera& camera, nri::Extent2D size, const shaderio::PushConstantGrid* grid, bool preview = false,
                              uint32_t flags = 0);
+        void SubmitExtraView(uint32_t index, const Camera& camera, const glm::dmat4& cameraWorldMatrix, nri::Extent2D size,
+                             float nearClip, bool orthographic, uint32_t flags = ExtraViewNoOverlay);
         // A ray against the scene's geometry (ray query on the TLAS: the real surface, not bounding boxes), answered a frame or two
         // later on the main thread: the distance to the first opaque surface, or a miss (also without ray tracing / a TLAS).
         // Up to shaderio::EDITOR_RAYCAST_MAX a frame; more wait for the next one.
@@ -1455,7 +1459,8 @@ namespace Nox
     private:
         template <typename MeshAsset>
         bool addSubmeshInstances(const glm::dmat4& world, const MeshAsset& mesh, const MeshComponent& component, const MaterialComponent* material,
-                                 int32_t entityID, std::vector<uint32_t>& outInstances, std::vector<AssetHandle>& outMissingAssets, bool hidden, bool rayTracedOnly);
+                                 int32_t entityID, std::vector<uint32_t>& outInstances, std::vector<AssetHandle>& outMissingAssets, bool hidden,
+                                 bool rayTracedOnly, bool editorProxy = false);
         // Shared material record of a submesh: its material asset when loaded, else the mesh's embedded material.
         MaterialData entityMaterialData(const MaterialData& meshMaterial, AssetHandle materialAsset, const MaterialComponent& component,
                                         uint32_t submesh, bool& outComplete, std::vector<AssetHandle>& outMissingAssets);
@@ -1833,6 +1838,7 @@ namespace Nox
         void addStableEntityDepthPass();
         void addPostProcessPass();
         void addWorldUIPasses();
+        void addEditorProxyPass();
         void addOverlay2DPass();
         void addGameUIPass();
         // Editor: the selected instances drawn again without camera jitter into a display-resolution mask the outline reads.
@@ -3434,13 +3440,18 @@ namespace Nox
         // Selection mask (SelectionMask.slang): the selected instances' GPU scene slots for this frame slot (the task stage
         // reads them as its draw list) and one direct draw per slot.
         nri::Pipeline m_selectionMaskPipeline{};
+        nri::Pipeline m_editorProxyPipeline{}; // EditorProxy.slang (post-tonemap constant studio-lit editor meshes)
         nri::Pipeline m_stableEntityDepthPipeline{}; // EditorStableDepth.slang
         std::vector<nri::Buffer> m_selectionInstanceBuffers;
         std::vector<void*> m_selectionInstanceBuffersMapped;
         std::vector<uint32_t> m_selectionTaskGroups; // per selected instance: task workgroups to cover its meshlets
+        std::vector<nri::Buffer> m_editorProxyInstanceBuffers;
+        std::vector<void*> m_editorProxyInstanceBuffersMapped;
+        std::vector<uint32_t> m_editorProxyTaskGroups;
 
         void createOutlinePipeline(bool forceCompile = false);
         void createSelectionMaskPipeline(bool forceCompile = false);
+        void createEditorProxyPipeline(bool forceCompile = false);
         void createStableEntityDepthPipeline(bool forceCompile = false);
 
         // PBR stuff

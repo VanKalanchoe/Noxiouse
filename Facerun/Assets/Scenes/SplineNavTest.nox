@@ -1,0 +1,283 @@
+Scene: Untitled
+Entities:
+  - Entity: 10830270969838807616
+    TagComponent:
+      Tag: TrackGraph
+    TransformComponent:
+      Translation: [0, 0, 0]
+      Rotation: [0, 0, 0]
+      Scale: [1, 1, 1]
+    SplineGraphComponent:
+      Dimension: Space3D
+      SpatialCellSize: 1000
+      DefaultMaxTurnAngleDegrees: 95
+      ShowDebug: true
+      DebugColor: [1, 0.72, 0.2, 1]
+    SplineGraphBinary: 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
+  - Entity: 9200000000000106
+    TagComponent:
+      Tag: Jump Ledge Platform
+    TransformComponent:
+      Translation: [1050, 100, -1100]
+      Rotation: [0, 0, 0]
+      Scale: [6, 2, 2.5]
+    MeshComponent:
+      MeshHandle: 11025342519802008604
+      SubmeshIndex: 0
+      SubmeshCount: 1
+    MaterialComponent:
+      MaterialAssets:
+        - 9065232913309162434
+    RigidBody3DComponent:
+      BodyType: Static
+      MotionQuality: Discrete
+      Mass: 0
+      LinearDamping: 0.05
+      AngularDamping: 0.05
+      GravityFactor: 1
+      AllowSleeping: true
+      IsSensor: false
+      Layer: 1
+    BoxCollider3DComponent:
+      HalfExtents: [50, 50, 50]
+      Offset: [0, 0, 0]
+      Friction: 0.5
+      Restitution: 0
+  - Entity: 9200000000000105
+    TagComponent:
+      Tag: Walkable Ramp
+    TransformComponent:
+      Translation: [1050, 82, 160]
+      Rotation: [0.271, 0, 0]
+      Scale: [3.5, 0.4, 7.6]
+    MeshComponent:
+      MeshHandle: 11025342519802008604
+      SubmeshIndex: 0
+      SubmeshCount: 1
+    MaterialComponent:
+      MaterialAssets:
+        - 9065232913309162434
+    RigidBody3DComponent:
+      BodyType: Static
+      MotionQuality: Discrete
+      Mass: 0
+      LinearDamping: 0.05
+      AngularDamping: 0.05
+      GravityFactor: 1
+      AllowSleeping: true
+      IsSensor: false
+      Layer: 1
+    BoxCollider3DComponent:
+      HalfExtents: [50, 50, 50]
+      Offset: [0, 0, 0]
+      Friction: 0.5
+      Restitution: 0
+  - Entity: 9200000000000104
+    TagComponent:
+      Tag: Elevated Platform
+    TransformComponent:
+      Translation: [1050, 100, -550]
+      Rotation: [0, 0, 0]
+      Scale: [8, 2, 7]
+    MeshComponent:
+      MeshHandle: 11025342519802008604
+      SubmeshIndex: 0
+      SubmeshCount: 1
+    MaterialComponent:
+      MaterialAssets:
+        - 9065232913309162434
+    RigidBody3DComponent:
+      BodyType: Static
+      MotionQuality: Discrete
+      Mass: 0
+      LinearDamping: 0.05
+      AngularDamping: 0.05
+      GravityFactor: 1
+      AllowSleeping: true
+      IsSensor: false
+      Layer: 1
+    BoxCollider3DComponent:
+      HalfExtents: [50, 50, 50]
+      Offset: [0, 0, 0]
+      Friction: 0.5
+      Restitution: 0
+  - Entity: 9200000000000103
+    TagComponent:
+      Tag: Pillar Obstacle
+    TransformComponent:
+      Translation: [-650, 150, 150]
+      Rotation: [0, 0, 0]
+      Scale: [2.5, 3, 2.5]
+    MeshComponent:
+      MeshHandle: 11025342519802008604
+      SubmeshIndex: 0
+      SubmeshCount: 1
+    MaterialComponent:
+      MaterialAssets:
+        - 9065232913309162434
+    RigidBody3DComponent:
+      BodyType: Static
+      MotionQuality: Discrete
+      Mass: 0
+      LinearDamping: 0.05
+      AngularDamping: 0.05
+      GravityFactor: 1
+      AllowSleeping: true
+      IsSensor: false
+      Layer: 1
+    BoxCollider3DComponent:
+      HalfExtents: [50, 50, 50]
+      Offset: [0, 0, 0]
+      Friction: 0.5
+      Restitution: 0
+  - Entity: 9200000000000102
+    TagComponent:
+      Tag: Dividing Wall
+    TransformComponent:
+      Translation: [0, 150, -350]
+      Rotation: [0, 0, 0]
+      Scale: [1.2, 3, 13]
+    MeshComponent:
+      MeshHandle: 11025342519802008604
+      SubmeshIndex: 0
+      SubmeshCount: 1
+    MaterialComponent:
+      MaterialAssets:
+        - 9065232913309162434
+    RigidBody3DComponent:
+      BodyType: Static
+      MotionQuality: Discrete
+      Mass: 0
+      LinearDamping: 0.05
+      AngularDamping: 0.05
+      GravityFactor: 1
+      AllowSleeping: true
+      IsSensor: false
+      Layer: 1
+    BoxCollider3DComponent:
+      HalfExtents: [50, 50, 50]
+      Offset: [0, 0, 0]
+      Friction: 0.5
+      Restitution: 0
+  - Entity: 9200000000000101
+    TagComponent:
+      Tag: Floor
+    TransformComponent:
+      Translation: [0, -25, 0]
+      Rotation: [0, 0, 0]
+      Scale: [30, 0.5, 24]
+    MeshComponent:
+      MeshHandle: 11025342519802008604
+      SubmeshIndex: 0
+      SubmeshCount: 1
+    MaterialComponent:
+      MaterialAssets:
+        - 9065232913309162434
+    RigidBody3DComponent:
+      BodyType: Static
+      MotionQuality: Discrete
+      Mass: 0
+      LinearDamping: 0.05
+      AngularDamping: 0.05
+      GravityFactor: 1
+      AllowSleeping: true
+      IsSensor: false
+      Layer: 1
+    BoxCollider3DComponent:
+      HalfExtents: [50, 50, 50]
+      Offset: [0, 0, 0]
+      Friction: 0.5
+      Restitution: 0
+  - Entity: 9200000000000003
+    TagComponent:
+      Tag: Sky
+    TransformComponent:
+      Translation: [0, 0, 0]
+      Rotation: [0, 0, 0]
+      Scale: [1, 1, 1]
+    EnvironmentLightComponent:
+      Enabled: true
+      RadianceScale: [1, 1, 1]
+      Source: ProceduralSky
+      TexturePath: ""
+      Rotation: 0
+      RayleighScale: 1
+      MieScale: 1
+      OzoneScale: 1
+      MieAnisotropy: 0.8
+      GroundAlbedo: [0.3, 0.3, 0.3]
+      AltitudeKm: 0
+      AerialPerspectiveScale: 1
+      Clouds: true
+      CloudCoverage: 0.35
+      CloudDensity: 1
+      CloudBottomKm: 1.5
+      CloudThicknessKm: 2
+      CloudScaleKm: 8
+      CloudOffsetKm: [0, 0]
+      CloudWind: [0, 0]
+      SunThroughAtmosphere: true
+      Moon: true
+      MoonIntensity: 0.004
+      MoonColor: [0.75, 0.85, 1]
+      MoonAngularDiameter: 0.53
+      MoonOppositeSun: true
+      MoonElevation: 40
+      MoonAzimuth: 200
+      Stars: true
+      StarIntensity: 1
+      HeightFog: false
+      FogDensity: 0.5
+      FogHeightFalloff: 5
+      FogHeight: 0
+      FogStartDistance: 0
+      FogMaxOpacity: 1
+      FogFromEnvironment: true
+      FogColor: [1, 1, 1]
+      FogSunScattering: 0.05
+      FogSunExponent: 8
+  - Entity: 9200000000000002
+    TagComponent:
+      Tag: Sun
+    TransformComponent:
+      Translation: [0, 800, 0]
+      Rotation: [-0.85, 0.55, 0]
+      Scale: [1, 1, 1]
+    DirectionalLightComponent:
+      Color: [1, 1, 1]
+      Intensity: 10
+      AngularDiameter: 0.5357
+      ShadowSamples: 1
+  - Entity: 9200000000000001
+    TagComponent:
+      Tag: Camera
+    TransformComponent:
+      Translation: [0, 1400, 2200]
+      Rotation: [-0.52, 0, 0]
+      Scale: [1, 1, 1]
+    CameraComponent:
+      Camera:
+        ProjectionType: 0
+        PerspectiveFOV: 0.785398
+        PerspectiveNear: 10
+        PerspectiveFar: 100000
+        OrthographicSize: 10
+        OrthographicNear: -1
+        OrthographicFar: 1
+      Primary: true
+      FixedAspectRatio: false
+      AutoExposure: false
+      ManualEV100: 2
+      ExposureCompensation: 0
+      AutoExposureMinEV: -16
+      AutoExposureMaxEV: 16
+    ScriptComponent:
+      Classes:
+        - Facerun.FlyCamera
+      EntityReferences:
+        []
+      FieldOverrides:
+        - Class: Facerun.FlyCamera
+          Field: SpeedMetersPerSecond
+          Type: Float
+          Value: 12

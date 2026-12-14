@@ -68536,6 +68536,10 @@ AssetRegistry:
       SkeletalCombine: 0
       SourceMeshIndex: -1
       ImportScale: 1
+  - Handle: 7795772987737822220
+    FilePath: Scenes/SplineNavShowcase.nox
+    SourceFilePath: Scenes/SplineNavShowcase.nox
+    Type: AssetType::Scene
   - Handle: 7798399709901518952
     FilePath: StreamingTest/Materials/Tile_11_40_Tile_11_40.nmat
     SourceFilePath: StreamingTest/Materials/Tile_11_40_Tile_11_40.nmat
@@ -94465,6 +94469,10 @@ AssetRegistry:
       Format: SRGBA8
       GenerateMips: true
       Flip: false
+  - Handle: 10755837774911741214
+    FilePath: Scenes/LightingShowcase.nox
+    SourceFilePath: Scenes/LightingShowcase.nox
+    Type: AssetType::Scene
   - Handle: 10758094213520317806
     FilePath: StreamingTest/Meshes/Tile_35_73.nsmesh
     Type: AssetType::StaticMesh
@@ -107732,6 +107740,10 @@ AssetRegistry:
       GenerateMips: true
       Flip: false
       Compression: Normalmap
+  - Handle: 12278370389157313319
+    FilePath: Scenes/SplineNavTest.nox
+    SourceFilePath: Scenes/SplineNavTest.nox
+    Type: AssetType::Scene
   - Handle: 12278953551897290218
     FilePath: StreamingTest/Meshes/Tile_78_8.nsmesh
     Type: AssetType::StaticMesh

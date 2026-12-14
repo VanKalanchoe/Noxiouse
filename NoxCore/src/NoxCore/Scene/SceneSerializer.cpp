@@ -4,6 +4,7 @@
 
 
 #include <algorithm>
+#include <cctype>
 #include <cstring>
 #include <fstream>
 #include <functional>
@@ -31,6 +32,60 @@
 #include "NoxCore/Reflection/ComponentReflection.h"
 #include "NoxCore/Reflection/ReflectionYaml.h"
 #include "NoxCore/Renderer/Mesh.h"
+
+namespace
+{
+    std::string EncodeBase64Bytes(const std::vector<uint8_t>& bytes)
+    {
+        static constexpr char kTable[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+        std::string out;
+        out.reserve(((bytes.size() + 2) / 3) * 4);
+        for (size_t i = 0; i < bytes.size(); i += 3)
+        {
+            const uint32_t b0 = bytes[i];
+            const uint32_t b1 = (i + 1 < bytes.size()) ? bytes[i + 1] : 0u;
+            const uint32_t b2 = (i + 2 < bytes.size()) ? bytes[i + 2] : 0u;
+            const uint32_t triple = (b0 << 16) | (b1 << 8) | b2;
+            out.push_back(kTable[(triple >> 18) & 0x3F]);
+            out.push_back(kTable[(triple >> 12) & 0x3F]);
+            out.push_back((i + 1 < bytes.size()) ? kTable[(triple >> 6) & 0x3F] : '=');
+            out.push_back((i + 2 < bytes.size()) ? kTable[triple & 0x3F] : '=');
+        }
+        return out;
+    }
+
+    bool DecodeBase64Bytes(const std::string& text, std::vector<uint8_t>& out)
+    {
+        out.clear();
+        auto valOf = [](unsigned char c) -> int
+        {
+            if (c >= 'A' && c <= 'Z') return c - 'A';
+            if (c >= 'a' && c <= 'z') return c - 'a' + 26;
+            if (c >= '0' && c <= '9') return c - '0' + 52;
+            if (c == '+') return 62;
+            if (c == '/') return 63;
+            return -1;
+        };
+        int val = 0;
+        int bits = -8;
+        for (unsigned char c : text)
+        {
+            if (c == '=' || std::isspace(c))
+                continue;
+            const int d = valOf(c);
+            if (d < 0)
+                return false;
+            val = (val << 6) + d;
+            bits += 6;
+            if (bits >= 0)
+            {
+                out.push_back(static_cast<uint8_t>((val >> bits) & 0xFF));
+                bits -= 8;
+            }
+        }
+        return true;
+    }
+}
 
 namespace YAML
 {
@@ -739,6 +794,47 @@ namespace Nox
                 out << YAML::EndSeq;
             }
 
+        SerializeReflectedComponent<SplineComponent>(out, entity);
+        if (entity.HasComponent<SplineComponent>())
+        {
+            const auto& knots = entity.GetComponent<SplineComponent>().Curve.GetKnots();
+            if (!knots.empty())
+            {
+                out << YAML::Key << "SplineKnots" << YAML::Value << YAML::BeginSeq;
+                for (const SplineKnot& k : knots)
+                {
+                    out << YAML::BeginMap;
+                    out << YAML::Key << "Pos" << YAML::Value << k.Position;
+                    out << YAML::Key << "In" << YAML::Value << k.TangentIn;
+                    out << YAML::Key << "Out" << YAML::Value << k.TangentOut;
+                    out << YAML::Key << "Scale" << YAML::Value << k.Scale;
+                    out << YAML::Key << "Roll" << YAML::Value << k.Roll;
+                    out << YAML::Key << "Mode" << YAML::Value << static_cast<int>(k.Mode);
+                    if (k.UserFlags != 0)
+                        out << YAML::Key << "Flags" << YAML::Value << k.UserFlags;
+                    out << YAML::EndMap;
+                }
+                out << YAML::EndSeq;
+            }
+        }
+        SerializeReflectedComponent<SplineGraphComponent>(out, entity);
+        if (entity.HasComponent<SplineGraphComponent>())
+        {
+            const auto& sg = entity.GetComponent<SplineGraphComponent>();
+            if (sg.Graph && (sg.Graph->GetLiveNodeCount() > 0 || sg.Graph->GetLiveEdgeCount() > 0))
+                out << YAML::Key << "SplineGraphBinary" << YAML::Value << EncodeBase64Bytes(sg.Graph->SerializeBinary());
+        }
+        SerializeReflectedComponent<SplineEdgeRefComponent>(out, entity);
+        SerializeReflectedComponent<SplineFollowerComponent>(out, entity);
+        SerializeReflectedComponent<SplineMeshComponent>(out, entity);
+        SerializeReflectedComponent<SplineInstancerComponent>(out, entity);
+        SerializeReflectedComponent<SplineCollider2DComponent>(out, entity);
+        SerializeReflectedComponent<NavBoundsComponent>(out, entity);
+        SerializeReflectedComponent<NavModifierComponent>(out, entity);
+        SerializeReflectedComponent<NavLinkComponent>(out, entity);
+        SerializeReflectedComponent<NavObstacleComponent>(out, entity);
+        SerializeReflectedComponent<NavAgentComponent>(out, entity);
+
         if (entity.HasComponent<VfxComponent>())
         {
             const auto& vfx = entity.GetComponent<VfxComponent>();
@@ -1004,6 +1100,8 @@ namespace Nox
                 return; // in a world cell's file
             if (entity.HasComponent<HLODComponent>())
                 return; // generated (Build HLODs), kept in the HLOD grid's cells
+            if (entity.HasComponent<TransientSplineInstanceComponent>())
+                return; // generated deterministically by SplineInstancerComponent
             if (forFile && m_Scene->GetEntityLevel(entity) != 0)
                 return; // in a sub-level's file
 
@@ -1023,7 +1121,8 @@ namespace Nox
                 for (UUID id : stash.Order)
                 {
                     Entity entity = stash.Entities->GetEntityByUUID(id);
-                    if (entity && !IsSpawnedModelNode(*stash.Entities, id) && !IsSpawnedPrefabNode(*stash.Entities, id))
+                    if (entity && !IsSpawnedModelNode(*stash.Entities, id) && !IsSpawnedPrefabNode(*stash.Entities, id) &&
+                        !entity.HasComponent<TransientSplineInstanceComponent>())
                         SerializeEntity(out, *stash.Entities, entity);
                 }
             }
@@ -1425,7 +1524,8 @@ namespace Nox
         std::unordered_set<UUID> chosen;
         for (Entity entity : entities)
         {
-            if (entity && !IsSpawnedModelNode(scene, entity.GetUUID()) && !IsSpawnedPrefabNode(scene, entity.GetUUID()))
+            if (entity && !IsSpawnedModelNode(scene, entity.GetUUID()) && !IsSpawnedPrefabNode(scene, entity.GetUUID()) &&
+                !entity.HasComponent<TransientSplineInstanceComponent>())
                 chosen.insert(entity.GetUUID());
         }
 
@@ -2001,6 +2101,55 @@ namespace Nox
             }
         }
         DeserializeReflectedComponent<LocalFogVolumeComponent>(entity, deserializedEntity);
+
+        DeserializeReflectedComponent<SplineComponent>(entity, deserializedEntity);
+        if (deserializedEntity.HasComponent<SplineComponent>())
+        {
+            auto& sc = deserializedEntity.GetComponent<SplineComponent>();
+            sc.SyncCurveSettings();
+            if (const YAML::Node knotsNode = entity["SplineKnots"]; knotsNode && knotsNode.IsSequence())
+            {
+                sc.Curve.Clear();
+                sc.Curve.Reserve(knotsNode.size());
+                for (const YAML::Node& kn : knotsNode)
+                {
+                    SplineKnot k;
+                    if (kn["Pos"])   k.Position = kn["Pos"].as<glm::dvec3>();
+                    if (kn["In"])    k.TangentIn = kn["In"].as<glm::vec3>();
+                    if (kn["Out"])   k.TangentOut = kn["Out"].as<glm::vec3>();
+                    if (kn["Scale"]) k.Scale = kn["Scale"].as<glm::vec2>();
+                    if (kn["Roll"])  k.Roll = kn["Roll"].as<float>();
+                    if (kn["Mode"])  k.Mode = static_cast<SplineKnotMode>(kn["Mode"].as<int>());
+                    if (kn["Flags"]) k.UserFlags = kn["Flags"].as<uint32_t>();
+                    sc.Curve.AddKnot(k);
+                }
+            }
+        }
+        DeserializeReflectedComponent<SplineGraphComponent>(entity, deserializedEntity);
+        if (deserializedEntity.HasComponent<SplineGraphComponent>())
+        {
+            auto& sg = deserializedEntity.GetComponent<SplineGraphComponent>();
+            sg.SyncGraphSettings();
+            if (const YAML::Node binNode = entity["SplineGraphBinary"]; binNode)
+            {
+                std::vector<uint8_t> decoded;
+                if (DecodeBase64Bytes(binNode.as<std::string>(), decoded) && !decoded.empty())
+                {
+                    if (!sg.Graph->DeserializeBinary(decoded.data(), decoded.size()))
+                        NOX_CORE_ERROR("SplineGraphComponent: failed to deserialize SplineGraphBinary");
+                }
+            }
+        }
+        DeserializeReflectedComponent<SplineEdgeRefComponent>(entity, deserializedEntity);
+        DeserializeReflectedComponent<SplineFollowerComponent>(entity, deserializedEntity);
+        DeserializeReflectedComponent<SplineMeshComponent>(entity, deserializedEntity);
+        DeserializeReflectedComponent<SplineInstancerComponent>(entity, deserializedEntity);
+        DeserializeReflectedComponent<SplineCollider2DComponent>(entity, deserializedEntity);
+        DeserializeReflectedComponent<NavBoundsComponent>(entity, deserializedEntity);
+        DeserializeReflectedComponent<NavModifierComponent>(entity, deserializedEntity);
+        DeserializeReflectedComponent<NavLinkComponent>(entity, deserializedEntity);
+        DeserializeReflectedComponent<NavObstacleComponent>(entity, deserializedEntity);
+        DeserializeReflectedComponent<NavAgentComponent>(entity, deserializedEntity);
 
         if (auto vfxNode = entity["VfxComponent"])
         {

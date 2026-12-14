@@ -67,3 +67,9 @@
 [submodule "NoxCore/vendors/FastSIMD"]
 	path = NoxCore/vendors/FastSIMD
 	url = https://github.com/Auburn/FastSIMD.git
+[submodule "NoxCore/vendors/recastnavigation"]
+	path = NoxCore/vendors/recastnavigation
+	url = https://github.com/recastnavigation/recastnavigation.git
+[submodule "NoxCore/vendors/Clipper2"]
+	path = NoxCore/vendors/Clipper2
+	url = https://github.com/PolyClipping/Clipper2.git

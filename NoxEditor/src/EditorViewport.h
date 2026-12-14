@@ -80,6 +80,9 @@ namespace Nox
 
         bool ShowGrid = true;
         bool ShowPhysicsColliders = false;
+        bool ShowSplines = true;
+        bool ShowNavMesh = true;
+        bool ShowLightGizmos = true;
         bool ShowReferenceFigure = false;
         bool ReferenceFigureAtCursor = false;
         glm::dvec3 ReferenceFigurePosition{ 0.0 };
@@ -162,6 +165,7 @@ namespace Nox
         };
 
         bool ComputeGizmoTransform(Entity selected, glm::mat4& outWorldRender) const;
+        bool IsSplineKnotGizmoActive(Entity selected, glm::dvec3& outWorldPos) const;
         bool ClosestPointOnRotateRing(const NoxUI::UIVec2& mousePos, const glm::vec3& origin,
                                       const glm::vec3& u, const glm::vec3& v, float radius,
                                       const glm::mat4& viewProj, glm::vec3& outWorldPoint, float& inOutBestDistSq) const;
@@ -173,6 +177,13 @@ namespace Nox
         void UpdateGizmoDrag(const NoxUI::UIVec2& mousePos);
         void ApplyEntityDelta(const glm::mat4& deltaRender, const glm::mat4& primaryWorldRender);
         void DrawTransformGizmo(NoxUI::UIDrawList& drawList) const;
+        void DrawSceneIconsOverlay(NoxUI::UIDrawList& drawList) const;
+        void DrawCameraPreviewPiP(NoxUI::UIDrawList& drawList) const;
+        Entity HitTestSceneIcon(const NoxUI::UIVec2& mousePos, std::string* outLabel = nullptr) const;
+        void DrawSplineEditOverlay(NoxUI::UIDrawList& drawList) const;
+        bool HandleSplineEditPointerDown(const NoxUI::UIPointerEvent& e);
+        bool HandleSplineEditPointerMove(const NoxUI::UIPointerEvent& e);
+        bool HandleSplineEditPointerUp(const NoxUI::UIPointerEvent& e);
         void DrawAxisIndicator(NoxUI::UIDrawList& drawList) const;
         void DrawMeasureOverlay(NoxUI::UIDrawList& drawList) const;
         void DrawMeasureLine(NoxUI::UIDrawList& drawList, const glm::mat4& view, const glm::mat4& projection,
@@ -182,6 +193,8 @@ namespace Nox
 
         Context m_Ctx{};
         int m_HoveredAxisIdx = -1;
+        Entity m_HoveredSceneIcon{};
+        std::string m_HoveredSceneIconLabel;
         GizmoPart m_HoveredGizmo = GizmoPart::None;
         GizmoPart m_ActiveGizmo = GizmoPart::None;
 
@@ -205,6 +218,7 @@ namespace Nox
         float m_DragRotateAppliedDeg = 0.0f;
         float m_DragStartScalar = 0.0f;
         float m_DragStartMouseX = 0.0f;
+        bool m_DraggingSplineGizmo = false;
     };
 
     // Overlay for non-active extra viewports (axis indicator, mini gizmo axes, status badge, click-to-activate).

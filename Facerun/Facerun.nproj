@@ -7,12 +7,10 @@ Project:
   AssetRegistryPath: AssetRegistry.nxr
   ScriptModulePath: Scripts/Binaries/Facerun.dll
   WorldUnitsPerMeter: 100
-  RenderQuality: Raster High
+  RenderQuality: Ray Traced Ultra
   RenderingStyle: Physical
   WindowMode: Borderless
   AudioMixer: Audio/Mixer.nmixer
   PhysicalSurfaces: [Default, Concrete, Stone, Grass, Dirt, Sand, Gravel, Wood, Metal, Water, Snow, Carpet, Tile, Glass]
   Version: 1.0.0
   Resolution: [1920, 1080]
-  InputContexts:
-    - {Context: 0, Priority: 0}

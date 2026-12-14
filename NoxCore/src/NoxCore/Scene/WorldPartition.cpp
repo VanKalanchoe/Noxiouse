@@ -15,6 +15,7 @@
 #include "EntityBounds.h"
 #include "PrefabInstance.h"
 #include "Scene.h"
+#include "NoxCore/Navigation/NavWorld.h"
 #include "SceneLoader.h"
 #include "SceneSerializer.h"
 #include "NoxCore/Asset/AssetManager.h"
@@ -537,6 +538,12 @@ namespace Nox
 
     void Scene::RemoveWorldCellFromWorld(StreamedLevel& streamed)
     {
+        // Unload this cell's streamed NavMesh tiles (NAV4).
+        if (m_NavWorld && m_NavWorld->IsBaked(0))
+        {
+            if (auto it = m_World.Cells.find(streamed.Cell); it != m_World.Cells.end())
+                m_NavWorld->RemoveTilesInBounds(0, it->second.BoundsMin, it->second.BoundsMax);
+        }
         // Its roots once activated (Origins), and the entities copied in so far while it is activating (no origins yet).
         DestroyWorldCellEntities(streamed.Cell);
         for (UUID id : streamed.ActivatedEntities)

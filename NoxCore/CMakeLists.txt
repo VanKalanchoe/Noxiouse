@@ -96,6 +96,35 @@ target_include_directories(${PROJECT_NAME} PRIVATE ${CLUSTERLOD_DIR})
 target_link_libraries(${PROJECT_NAME} PRIVATE FastNoise2 libzstd_static)
 target_link_libraries(${PROJECT_NAME} PUBLIC unordered_dense::unordered_dense)
 
+# Navigation Mesh backends (NAV0 -- docs/Splines_And_Navigation_Plan_2026-12.md):
+# Recast/Detour (3D baker + unified runtime + TileCache + Crowd) and Clipper2 (exact 2D polygon baker).
+# Built as static libraries and linked PRIVATE to NoxCore so zero third-party headers leak outside Navigation/Backends/.
+set(RECAST_DIR "${CMAKE_CURRENT_SOURCE_DIR}/vendors/recastnavigation")
+file(GLOB NOX_RECAST_SOURCES
+    "${RECAST_DIR}/Recast/Source/*.cpp"
+    "${RECAST_DIR}/Detour/Source/*.cpp"
+    "${RECAST_DIR}/DetourTileCache/Source/*.cpp"
+    "${RECAST_DIR}/DetourCrowd/Source/*.cpp"
+)
+add_library(NoxRecastNav STATIC ${NOX_RECAST_SOURCES})
+target_include_directories(NoxRecastNav SYSTEM PUBLIC
+    "${RECAST_DIR}/Recast/Include"
+    "${RECAST_DIR}/Detour/Include"
+    "${RECAST_DIR}/DetourTileCache/Include"
+    "${RECAST_DIR}/DetourCrowd/Include"
+)
+target_compile_definitions(NoxRecastNav PUBLIC DT_POLYREF64)
+set_target_properties(NoxRecastNav PROPERTIES CXX_STANDARD 17)
+
+set(CLIPPER2_DIR "${CMAKE_CURRENT_SOURCE_DIR}/vendors/Clipper2/CPP/Clipper2Lib")
+file(GLOB NOX_CLIPPER2_SOURCES "${CLIPPER2_DIR}/src/*.cpp")
+add_library(NoxClipper2 STATIC ${NOX_CLIPPER2_SOURCES})
+target_include_directories(NoxClipper2 SYSTEM PUBLIC "${CLIPPER2_DIR}/include")
+target_compile_definitions(NoxClipper2 PUBLIC CLIPPER2_MAX_DECIMAL_PRECISION=8)
+set_target_properties(NoxClipper2 PROPERTIES CXX_STANDARD 17)
+
+target_link_libraries(${PROJECT_NAME} PRIVATE NoxRecastNav NoxClipper2)
+
 # -----------------------------------------------------------------------------
 # Profiling (docs/Engine_Architecture_Plan_2026.md 5.1)
 # -----------------------------------------------------------------------------

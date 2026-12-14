@@ -164,7 +164,7 @@ namespace Nox
         // A ray traced only instance (VX7: a voxel world drawn by Brick Boxes or Compute Rays, in the ray tracing scene as its chunk meshes)
         // is in the TLAS but in no draw bucket: rays see it, the raster passes do not draw it.
         uint32_t AddInstance(uint32_t meshSlot, uint32_t materialSlot, const glm::dmat4& world, int32_t entityID, bool hidden = false,
-                             bool rayTracedOnly = false);
+                             bool rayTracedOnly = false, bool editorProxy = false);
         void SetInstanceHidden(uint32_t instanceSlot, bool hidden);
         void RemoveInstance(uint32_t instanceSlot);
         void RemoveAllInstances();
@@ -228,6 +228,8 @@ namespace Nox
         uint64_t GetDeviceBytes() const;
         const GpuSceneTable<shaderio::GpuRayTracingInstance>& GetRayTracingInstances() const { return m_RayTracingInstances; }
 
+        const std::vector<uint32_t>& GetEditorProxyInstances() const { return m_EditorProxyInstances; }
+
         // Ray traced instances (all render buckets with a BLAS; instanceCustomIndex = instance slot). Opaque geometry
         // skips any-hit, while mask/blend geometry uses the alpha-aware hit group. The TLAS is compacted in bucket order.
         uint32_t GetTlasInstanceCount() const { return m_TlasInstanceCount; }
@@ -264,6 +266,10 @@ namespace Nox
             uint32_t MorphWeightOffset = shaderio::NoMorphWeights;
             bool Hidden = false; // SetInstanceHidden: in no bucket, not in the TLAS
             bool RayTracedOnly = false; // AddInstance: in m_RayTracedOnly instead of a bucket (when not hidden)
+            bool NoRayTracing = false;  // AddInstance: rasterized only, omitted from TLAS/shadows (editor proxy meshes)
+            bool EditorProxy = false;   // AddInstance: drawn post-tonemap in m_EditorProxyInstances, omitted from scene/PiP/TLAS
+            bool InEditorProxyList = false;
+            uint32_t EditorProxyIndex = 0;
             bool InRayList = false;
             uint32_t RayListIndex = 0;
             // The world bounding sphere of its mesh's box (center, radius), kept with its transform: the ray tracing culling reads
@@ -301,6 +307,7 @@ namespace Nox
         uint32_t m_InstanceCount = 0;
         std::array<std::vector<uint32_t>, RenderBucketCount> m_Buckets;
         std::vector<uint32_t> m_RayTracedOnly; // ray traced only instances shown (in the TLAS, in no bucket)
+        std::vector<uint32_t> m_EditorProxyInstances; // post-tonemap studio-lit editor proxies (in no scene bucket, not in TLAS)
         bool m_BucketsChanged = true;
         std::vector<std::pair<float, uint32_t>> m_TransparentSort;
 
