@@ -182,6 +182,7 @@ namespace Nox
         int HoveredViewport() const;
         int OpenViewportCount() const;
         void SubmitExtraViewports(Timestep ts);
+        void SyncCameraProxyMeshes();
         std::vector<NoxUI::UIMenuItem> BuildViewportOptionsItems(int index);
         void LoadViewportPrefs();
         void SaveViewportPrefs() const;
@@ -364,6 +365,9 @@ namespace Nox
         ViewportToolState m_ViewportTools;
         ViewportOverlayToolbar m_ViewportToolbar;
         Entity m_HoveredEntity;
+        AssetHandle m_CameraProxyMesh = 0;
+        const Scene* m_CameraProxyScene = nullptr;
+        std::unordered_map<uint32_t, std::vector<uint32_t>> m_CameraProxyInstances;
 
         // The document tabs (the scene + open asset editors) sit in the viewports' top row while the scene is shown
         // (m_ViewportTabsSlot) and in a row above the asset editor while one is shown (m_AssetTabRow); RefreshDocumentTabs moves

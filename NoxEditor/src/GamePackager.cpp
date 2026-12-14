@@ -788,6 +788,18 @@ namespace Nox
             for (const std::filesystem::path& cell : plan.CellFiles)
                 listWithCompanions(cell.lexically_relative(assetDirectory));
 
+            // Baked Navigation Mesh (.nnav) files ship in both client and dedicated server packages.
+            if (std::filesystem::exists(assetDirectory, error))
+            {
+                for (auto it = std::filesystem::recursive_directory_iterator(assetDirectory, error);
+                     !error && it != std::filesystem::recursive_directory_iterator();
+                     it.increment(error))
+                {
+                    if (it->is_regular_file(error) && Lower(it->path().extension().string()) == ".nnav")
+                        listAsset(it->path().lexically_relative(assetDirectory));
+                }
+            }
+
             // Sizes, and where the editor's folder's bytes come from (the user's package was 2.6 GB: the log says what makes it up).
             uint64_t total = 0;
             std::map<std::string, uint64_t> binaryShare;

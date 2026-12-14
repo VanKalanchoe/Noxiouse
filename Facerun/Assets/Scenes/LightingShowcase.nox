@@ -1,0 +1,819 @@
+Scene: LightingShowcase
+Entities:
+  - Entity: 9400000000000001
+    TagComponent:
+      Tag: Hero Camera
+    TransformComponent:
+      Translation: [0, 310, 920]
+      Rotation: [-0.24, 0, 0]
+      Scale: [1, 1, 1]
+    FolderComponent:
+      Path: 2 - Cameras
+    CameraComponent:
+      Camera:
+        ProjectionType: 0
+        PerspectiveFOV: 0.959931
+        PerspectiveNear: 10
+        PerspectiveFar: 100000
+        OrthographicSize: 10
+        OrthographicNear: -1
+        OrthographicFar: 1
+      Primary: true
+      FixedAspectRatio: false
+      AutoExposure: true
+      ManualEV100: 2
+      ExposureCompensation: 0
+      AutoExposureMinEV: -8
+      AutoExposureMaxEV: 16
+    ScriptComponent:
+      Classes:
+        - Facerun.FlyCamera
+        - Facerun.LightingShowcaseController
+      EntityReferences:
+        - Class: Facerun.LightingShowcaseController
+          Field: NoonSun
+          Entity: 9400000000000301
+        - Class: Facerun.LightingShowcaseController
+          Field: NoonSky
+          Entity: 9400000000000302
+        - Class: Facerun.LightingShowcaseController
+          Field: SunsetSun
+          Entity: 9400000000000311
+        - Class: Facerun.LightingShowcaseController
+          Field: SunsetSky
+          Entity: 9400000000000312
+        - Class: Facerun.LightingShowcaseController
+          Field: TwilightSun
+          Entity: 9400000000000321
+        - Class: Facerun.LightingShowcaseController
+          Field: TwilightSky
+          Entity: 9400000000000322
+        - Class: Facerun.LightingShowcaseController
+          Field: NightSun
+          Entity: 9400000000000331
+        - Class: Facerun.LightingShowcaseController
+          Field: NightSky
+          Entity: 9400000000000332
+        - Class: Facerun.LightingShowcaseController
+          Field: FogSun
+          Entity: 9400000000000341
+        - Class: Facerun.LightingShowcaseController
+          Field: FogSky
+          Entity: 9400000000000342
+        - Class: Facerun.LightingShowcaseController
+          Field: HdriSun
+          Entity: 9400000000000351
+        - Class: Facerun.LightingShowcaseController
+          Field: HdriSky
+          Entity: 9400000000000352
+        - Class: Facerun.LightingShowcaseController
+          Field: PointLight
+          Entity: 9400000000000201
+        - Class: Facerun.LightingShowcaseController
+          Field: SpotLight
+          Entity: 9400000000000202
+        - Class: Facerun.LightingShowcaseController
+          Field: RectLight
+          Entity: 9400000000000203
+        - Class: Facerun.LightingShowcaseController
+          Field: DiscLight
+          Entity: 9400000000000204
+      FieldOverrides:
+        - Class: Facerun.FlyCamera
+          Field: SpeedMetersPerSecond
+          Type: Float
+          Value: 8
+  - Entity: 9400000000000002
+    TagComponent:
+      Tag: Close-Up Camera
+    TransformComponent:
+      Translation: [-360, 175, 420]
+      Rotation: [-0.14, -0.58, 0]
+      Scale: [1, 1, 1]
+    FolderComponent:
+      Path: 2 - Cameras
+    CameraComponent:
+      Camera:
+        ProjectionType: 0
+        PerspectiveFOV: 0.785398
+        PerspectiveNear: 10
+        PerspectiveFar: 100000
+        OrthographicSize: 10
+        OrthographicNear: -1
+        OrthographicFar: 1
+      Primary: false
+      FixedAspectRatio: false
+      AutoExposure: true
+      ManualEV100: 2
+      ExposureCompensation: 0
+      AutoExposureMinEV: -8
+      AutoExposureMaxEV: 16
+  - Entity: 9400000000000101
+    TagComponent:
+      Tag: Gallery Floor
+    TransformComponent:
+      Translation: [0, -20, 0]
+      Rotation: [0, 0, 0]
+      Scale: [24, 0.4, 18]
+    FolderComponent:
+      Path: 0 - Architecture & PBR Props
+    MeshComponent:
+      MeshHandle: 11025342519802008604
+      SubmeshIndex: 0
+      SubmeshCount: 1
+    MaterialComponent:
+      MaterialAssets:
+        - 12407922997516175907
+  - Entity: 9400000000000102
+    TagComponent:
+      Tag: Back Gallery Wall
+    TransformComponent:
+      Translation: [0, 260, -680]
+      Rotation: [0, 0, 0]
+      Scale: [18, 5.2, 0.5]
+    FolderComponent:
+      Path: 0 - Architecture & PBR Props
+    MeshComponent:
+      MeshHandle: 11025342519802008604
+      SubmeshIndex: 0
+      SubmeshCount: 1
+    MaterialComponent:
+      MaterialAssets:
+        - 12407922997516175907
+  - Entity: 9400000000000103
+    TagComponent:
+      Tag: Alcove Right Wall
+    TransformComponent:
+      Translation: [880, 260, -180]
+      Rotation: [0, 0, 0]
+      Scale: [0.5, 5.2, 10]
+    FolderComponent:
+      Path: 0 - Architecture & PBR Props
+    MeshComponent:
+      MeshHandle: 11025342519802008604
+      SubmeshIndex: 0
+      SubmeshCount: 1
+    MaterialComponent:
+      MaterialAssets:
+        - 12407922997516175907
+  - Entity: 9400000000000104
+    TagComponent:
+      Tag: Alcove Canopy Roof
+    TransformComponent:
+      Translation: [480, 505, -240]
+      Rotation: [0, 0, 0]
+      Scale: [8.5, 0.35, 9]
+    FolderComponent:
+      Path: 0 - Architecture & PBR Props
+    MeshComponent:
+      MeshHandle: 11025342519802008604
+      SubmeshIndex: 0
+      SubmeshCount: 1
+    MaterialComponent:
+      MaterialAssets:
+        - 12407922997516175907
+  - Entity: 9400000000000105
+    TagComponent:
+      Tag: Colonnade Pillar 1
+    TransformComponent:
+      Translation: [-720, 240, -340]
+      Rotation: [0, 0, 0]
+      Scale: [0.9, 4.8, 0.9]
+    FolderComponent:
+      Path: 0 - Architecture & PBR Props
+    MeshComponent:
+      MeshHandle: 11025342519802008604
+      SubmeshIndex: 0
+      SubmeshCount: 1
+    MaterialComponent:
+      MaterialAssets:
+        - 12407922997516175907
+  - Entity: 9400000000000106
+    TagComponent:
+      Tag: Colonnade Pillar 2
+    TransformComponent:
+      Translation: [-720, 240, 20]
+      Rotation: [0, 0, 0]
+      Scale: [0.9, 4.8, 0.9]
+    FolderComponent:
+      Path: 0 - Architecture & PBR Props
+    MeshComponent:
+      MeshHandle: 11025342519802008604
+      SubmeshIndex: 0
+      SubmeshCount: 1
+    MaterialComponent:
+      MaterialAssets:
+        - 12407922997516175907
+  - Entity: 9400000000000107
+    TagComponent:
+      Tag: Colonnade Pillar 3
+    TransformComponent:
+      Translation: [-720, 240, 380]
+      Rotation: [0, 0, 0]
+      Scale: [0.9, 4.8, 0.9]
+    FolderComponent:
+      Path: 0 - Architecture & PBR Props
+    MeshComponent:
+      MeshHandle: 11025342519802008604
+      SubmeshIndex: 0
+      SubmeshCount: 1
+    MaterialComponent:
+      MaterialAssets:
+        - 12407922997516175907
+  - Entity: 9400000000000108
+    TagComponent:
+      Tag: Colonnade Beam
+    TransformComponent:
+      Translation: [-720, 495, 20]
+      Rotation: [0, 0, 0]
+      Scale: [1.1, 0.45, 9]
+    FolderComponent:
+      Path: 0 - Architecture & PBR Props
+    MeshComponent:
+      MeshHandle: 11025342519802008604
+      SubmeshIndex: 0
+      SubmeshCount: 1
+    MaterialComponent:
+      MaterialAssets:
+        - 12407922997516175907
+  - Entity: 9400000000000109
+    TagComponent:
+      Tag: Center Wood Plinth
+    TransformComponent:
+      Translation: [0, 40, -60]
+      Rotation: [0, 0, 0]
+      Scale: [6.4, 0.8, 2.2]
+    FolderComponent:
+      Path: 0 - Architecture & PBR Props
+    MeshComponent:
+      MeshHandle: 11025342519802008604
+      SubmeshIndex: 0
+      SubmeshCount: 1
+    MaterialComponent:
+      MaterialAssets:
+        - 16816248073133147197
+  - Entity: 9400000000000110
+    TagComponent:
+      Tag: Ceramic Reference Sphere
+    TransformComponent:
+      Translation: [-185, 145, -60]
+      Rotation: [0, 0, 0]
+      Scale: [1.3, 1.3, 1.3]
+    FolderComponent:
+      Path: 0 - Architecture & PBR Props
+    MeshComponent:
+      MeshHandle: 6911129549795693436
+      SubmeshIndex: 0
+      SubmeshCount: 1
+    MaterialComponent:
+      MaterialAssets:
+        - 5881801986632955500
+  - Entity: 9400000000000111
+    TagComponent:
+      Tag: Glossy Red Specular Sphere
+    TransformComponent:
+      Translation: [0, 145, -60]
+      Rotation: [0, 0, 0]
+      Scale: [1.3, 1.3, 1.3]
+    FolderComponent:
+      Path: 0 - Architecture & PBR Props
+    MeshComponent:
+      MeshHandle: 6911129549795693436
+      SubmeshIndex: 0
+      SubmeshCount: 1
+    MaterialComponent:
+      MaterialAssets:
+        - 15793823495927804249
+  - Entity: 9400000000000112
+    TagComponent:
+      Tag: Subsurface Wax Sphere
+    TransformComponent:
+      Translation: [185, 145, -60]
+      Rotation: [0, 0, 0]
+      Scale: [1.3, 1.3, 1.3]
+    FolderComponent:
+      Path: 0 - Architecture & PBR Props
+    MeshComponent:
+      MeshHandle: 6911129549795693436
+      SubmeshIndex: 0
+      SubmeshCount: 1
+    MaterialComponent:
+      MaterialAssets:
+        - 3711635161358079385
+  - Entity: 9400000000000113
+    TagComponent:
+      Tag: Alcove Pedestal Cube
+    TransformComponent:
+      Translation: [540, 55, -240]
+      Rotation: [0, 0.35, 0]
+      Scale: [1.6, 1.1, 1.6]
+    FolderComponent:
+      Path: 0 - Architecture & PBR Props
+    MeshComponent:
+      MeshHandle: 11025342519802008604
+      SubmeshIndex: 0
+      SubmeshCount: 1
+    MaterialComponent:
+      MaterialAssets:
+        - 16816248073133147197
+  - Entity: 9400000000000114
+    TagComponent:
+      Tag: Alcove Glossy Cone
+    TransformComponent:
+      Translation: [540, 170, -240]
+      Rotation: [0, 0, 0]
+      Scale: [1.2, 1.2, 1.2]
+    FolderComponent:
+      Path: 0 - Architecture & PBR Props
+    MeshComponent:
+      MeshHandle: 17674066163854617595
+      SubmeshIndex: 0
+      SubmeshCount: 1
+    MaterialComponent:
+      MaterialAssets:
+        - 15793823495927804249
+  - Entity: 9400000000000115
+    TagComponent:
+      Tag: Courtyard Pyramid Sculpture
+    TransformComponent:
+      Translation: [-440, 80, -340]
+      Rotation: [0, 0.4, 0]
+      Scale: [1.6, 1.6, 1.6]
+    FolderComponent:
+      Path: 0 - Architecture & PBR Props
+    MeshComponent:
+      MeshHandle: 11246735619916862008
+      SubmeshIndex: 0
+      SubmeshCount: 1
+    MaterialComponent:
+      MaterialAssets:
+        - 3711635161358079385
+  - Entity: 9400000000000201
+    TagComponent:
+      Tag: Alcove Point Light (Cyan)
+    TransformComponent:
+      Translation: [680, 210, -450]
+      Rotation: [0, 0, 0]
+      Scale: [1, 1, 1]
+    FolderComponent:
+      Path: 1 - Local Lights & Probes
+    PointLightComponent:
+      Color: [0.35, 0.84, 1]
+      Intensity: 18
+      Range: 800
+      Radius: 12
+      ShadowSamples: 1
+  - Entity: 9400000000000202
+    TagComponent:
+      Tag: Hero Spot Light (Warm Amber)
+    TransformComponent:
+      Translation: [-240, 420, 260]
+      Rotation: [-0.72, -0.58, 0]
+      Scale: [1, 1, 1]
+    FolderComponent:
+      Path: 1 - Local Lights & Probes
+    SpotLightComponent:
+      Color: [1, 0.78, 0.46]
+      Intensity: 38
+      Range: 1200
+      InnerAngle: 16
+      OuterAngle: 32
+      Radius: 8
+      ShadowSamples: 1
+  - Entity: 9400000000000203
+    TagComponent:
+      Tag: Studio Softbox (Rect Light)
+    TransformComponent:
+      Translation: [340, 320, 260]
+      Rotation: [-0.36, 0.78, 0]
+      Scale: [1, 1, 1]
+    FolderComponent:
+      Path: 1 - Local Lights & Probes
+    RectLightComponent:
+      Color: [0.85, 0.93, 1]
+      Intensity: 14
+      Width: 240
+      Height: 120
+      Range: 1300
+  - Entity: 9400000000000204
+    TagComponent:
+      Tag: Ceiling Downlight (Disc Light)
+    TransformComponent:
+      Translation: [540, 470, -240]
+      Rotation: [-1.570796, 0, 0]
+      Scale: [1, 1, 1]
+    FolderComponent:
+      Path: 1 - Local Lights & Probes
+    DiscLightComponent:
+      Color: [1, 0.9, 0.72]
+      Intensity: 24
+      Radius: 48
+      Range: 900
+  - Entity: 9400000000000205
+    TagComponent:
+      Tag: Gallery Reflection Probe
+    TransformComponent:
+      Translation: [0, 220, -100]
+      Rotation: [0, 0, 0]
+      Scale: [1, 1, 1]
+    FolderComponent:
+      Path: 1 - Local Lights & Probes
+    ReflectionProbeComponent:
+      Extents: [950, 420, 750]
+      BlendDistance: 120
+      Intensity: 1
+      Resolution: 128
+  - Entity: 9400000000000301
+    TagComponent:
+      Tag: Sun - Noon Daylight
+    TransformComponent:
+      Translation: [-520, 620, 220]
+      Rotation: [-1.05, 0.55, 0]
+      Scale: [1, 1, 1]
+    FolderComponent:
+      Path: Env 1 - Noon Daylight
+    DirectionalLightComponent:
+      Color: [1, 1, 1]
+      Intensity: 10
+      AngularDiameter: 0.5357
+      ShadowSamples: 1
+  - Entity: 9400000000000302
+    TagComponent:
+      Tag: Sky - Noon Daylight
+    TransformComponent:
+      Translation: [0, 680, -320]
+      Rotation: [0, 0, 0]
+      Scale: [1, 1, 1]
+    FolderComponent:
+      Path: Env 1 - Noon Daylight
+    EnvironmentLightComponent:
+      Source: ProceduralSky
+      TexturePath: ""
+      RadianceScale: [1, 1, 1]
+      Rotation: 0
+      Enabled: true
+      RayleighScale: 1
+      MieScale: 1
+      OzoneScale: 1
+      MieAnisotropy: 0.8
+      GroundAlbedo: [0.3, 0.3, 0.3]
+      AltitudeKm: 0
+      AerialPerspectiveScale: 1
+      Clouds: true
+      CloudCoverage: 0.35
+      CloudDensity: 1
+      CloudBottomKm: 1.5
+      CloudThicknessKm: 2
+      CloudScaleKm: 8
+      CloudOffsetKm: [0, 0]
+      CloudWind: [8, 3]
+      SunThroughAtmosphere: true
+      Moon: true
+      MoonIntensity: 0.004
+      MoonColor: [0.75, 0.85, 1]
+      MoonAngularDiameter: 0.53
+      MoonOppositeSun: true
+      MoonElevation: 40
+      MoonAzimuth: 200
+      Stars: true
+      StarIntensity: 1
+      HeightFog: false
+      FogDensity: 0.5
+      FogHeightFalloff: 5
+      FogHeight: 0
+      FogStartDistance: 0
+      FogMaxOpacity: 1
+      FogColor: [1, 1, 1]
+      FogFromEnvironment: true
+      FogSunScattering: 0.05
+      FogSunExponent: 8
+  - Entity: 9400000000000311
+    TagComponent:
+      Tag: Sun - Golden Hour Sunset
+    Active: false
+    TransformComponent:
+      Translation: [-520, 620, 220]
+      Rotation: [-0.14, 0.95, 0]
+      Scale: [1, 1, 1]
+    FolderComponent:
+      Path: Env 2 - Golden Hour Sunset
+    DirectionalLightComponent:
+      Color: [1, 0.96, 0.9]
+      Intensity: 11
+      AngularDiameter: 0.75
+      ShadowSamples: 1
+  - Entity: 9400000000000312
+    TagComponent:
+      Tag: Sky - Golden Hour Sunset
+    Active: false
+    TransformComponent:
+      Translation: [0, 680, -320]
+      Rotation: [0, 0, 0]
+      Scale: [1, 1, 1]
+    FolderComponent:
+      Path: Env 2 - Golden Hour Sunset
+    EnvironmentLightComponent:
+      Source: ProceduralSky
+      TexturePath: ""
+      RadianceScale: [1, 1, 1]
+      Rotation: 0
+      Enabled: true
+      RayleighScale: 1.15
+      MieScale: 1.8
+      OzoneScale: 1.3
+      MieAnisotropy: 0.86
+      GroundAlbedo: [0.28, 0.24, 0.2]
+      AltitudeKm: 0
+      AerialPerspectiveScale: 1.4
+      Clouds: true
+      CloudCoverage: 0.45
+      CloudDensity: 1.1
+      CloudBottomKm: 1.6
+      CloudThicknessKm: 2.2
+      CloudScaleKm: 9
+      CloudOffsetKm: [2.5, 1.0]
+      CloudWind: [6, 2]
+      SunThroughAtmosphere: true
+      Moon: true
+      MoonIntensity: 0.004
+      MoonColor: [0.75, 0.85, 1]
+      MoonAngularDiameter: 0.53
+      MoonOppositeSun: true
+      MoonElevation: 40
+      MoonAzimuth: 200
+      Stars: true
+      StarIntensity: 1
+      HeightFog: true
+      FogDensity: 0.35
+      FogHeightFalloff: 6
+      FogHeight: 0
+      FogStartDistance: 200
+      FogMaxOpacity: 0.65
+      FogColor: [1, 0.88, 0.74]
+      FogFromEnvironment: true
+      FogSunScattering: 0.14
+      FogSunExponent: 10
+  - Entity: 9400000000000321
+    TagComponent:
+      Tag: Sun - Blue Hour Twilight
+    Active: false
+    TransformComponent:
+      Translation: [-520, 620, 220]
+      Rotation: [0.06, 1.12, 0]
+      Scale: [1, 1, 1]
+    FolderComponent:
+      Path: Env 3 - Blue Hour Twilight
+    DirectionalLightComponent:
+      Color: [1, 1, 1]
+      Intensity: 8
+      AngularDiameter: 0.5357
+      ShadowSamples: 1
+  - Entity: 9400000000000322
+    TagComponent:
+      Tag: Sky - Blue Hour Twilight
+    Active: false
+    TransformComponent:
+      Translation: [0, 680, -320]
+      Rotation: [0, 0, 0]
+      Scale: [1, 1, 1]
+    FolderComponent:
+      Path: Env 3 - Blue Hour Twilight
+    EnvironmentLightComponent:
+      Source: ProceduralSky
+      TexturePath: ""
+      RadianceScale: [1, 1, 1]
+      Rotation: 0
+      Enabled: true
+      RayleighScale: 1.25
+      MieScale: 1.3
+      OzoneScale: 1.8
+      MieAnisotropy: 0.82
+      GroundAlbedo: [0.15, 0.18, 0.25]
+      AltitudeKm: 0
+      AerialPerspectiveScale: 1.2
+      Clouds: true
+      CloudCoverage: 0.3
+      CloudDensity: 0.9
+      CloudBottomKm: 1.5
+      CloudThicknessKm: 2
+      CloudScaleKm: 8
+      CloudOffsetKm: [4, -2]
+      CloudWind: [5, 1]
+      SunThroughAtmosphere: true
+      Moon: true
+      MoonIntensity: 0.008
+      MoonColor: [0.72, 0.84, 1]
+      MoonAngularDiameter: 0.6
+      MoonOppositeSun: false
+      MoonElevation: 28
+      MoonAzimuth: 215
+      Stars: true
+      StarIntensity: 1.2
+      HeightFog: false
+      FogDensity: 0.5
+      FogHeightFalloff: 5
+      FogHeight: 0
+      FogStartDistance: 0
+      FogMaxOpacity: 1
+      FogColor: [1, 1, 1]
+      FogFromEnvironment: true
+      FogSunScattering: 0.05
+      FogSunExponent: 8
+  - Entity: 9400000000000331
+    TagComponent:
+      Tag: Sun - Starry Moonlit Night
+    Active: false
+    TransformComponent:
+      Translation: [-520, 620, 220]
+      Rotation: [0.68, 0.4, 0]
+      Scale: [1, 1, 1]
+    FolderComponent:
+      Path: Env 4 - Starry Moonlit Night
+    DirectionalLightComponent:
+      Color: [1, 1, 1]
+      Intensity: 10
+      AngularDiameter: 0.5357
+      ShadowSamples: 1
+  - Entity: 9400000000000332
+    TagComponent:
+      Tag: Sky - Starry Moonlit Night
+    Active: false
+    TransformComponent:
+      Translation: [0, 680, -320]
+      Rotation: [0, 0, 0]
+      Scale: [1, 1, 1]
+    FolderComponent:
+      Path: Env 4 - Starry Moonlit Night
+    EnvironmentLightComponent:
+      Source: ProceduralSky
+      TexturePath: ""
+      RadianceScale: [1, 1, 1]
+      Rotation: 0
+      Enabled: true
+      RayleighScale: 1
+      MieScale: 0.8
+      OzoneScale: 1
+      MieAnisotropy: 0.78
+      GroundAlbedo: [0.1, 0.12, 0.16]
+      AltitudeKm: 0
+      AerialPerspectiveScale: 1
+      Clouds: true
+      CloudCoverage: 0.16
+      CloudDensity: 0.75
+      CloudBottomKm: 1.8
+      CloudThicknessKm: 1.8
+      CloudScaleKm: 10
+      CloudOffsetKm: [0, 0]
+      CloudWind: [3, 1]
+      SunThroughAtmosphere: true
+      Moon: true
+      MoonIntensity: 0.009
+      MoonColor: [0.74, 0.86, 1]
+      MoonAngularDiameter: 0.65
+      MoonOppositeSun: true
+      MoonElevation: 42
+      MoonAzimuth: 200
+      Stars: true
+      StarIntensity: 1.75
+      HeightFog: false
+      FogDensity: 0.5
+      FogHeightFalloff: 5
+      FogHeight: 0
+      FogStartDistance: 0
+      FogMaxOpacity: 1
+      FogColor: [1, 1, 1]
+      FogFromEnvironment: true
+      FogSunScattering: 0.05
+      FogSunExponent: 8
+  - Entity: 9400000000000341
+    TagComponent:
+      Tag: Sun - Overcast Misty Morning
+    Active: false
+    TransformComponent:
+      Translation: [-520, 620, 220]
+      Rotation: [-0.42, -0.7, 0]
+      Scale: [1, 1, 1]
+    FolderComponent:
+      Path: Env 5 - Overcast Misty Morning
+    DirectionalLightComponent:
+      Color: [0.92, 0.96, 1]
+      Intensity: 6
+      AngularDiameter: 2.5
+      ShadowSamples: 2
+  - Entity: 9400000000000342
+    TagComponent:
+      Tag: Sky - Overcast Misty Morning
+    Active: false
+    TransformComponent:
+      Translation: [0, 680, -320]
+      Rotation: [0, 0, 0]
+      Scale: [1, 1, 1]
+    FolderComponent:
+      Path: Env 5 - Overcast Misty Morning
+    EnvironmentLightComponent:
+      Source: ProceduralSky
+      TexturePath: ""
+      RadianceScale: [1, 1, 1]
+      Rotation: 0
+      Enabled: true
+      RayleighScale: 0.9
+      MieScale: 2.2
+      OzoneScale: 1
+      MieAnisotropy: 0.72
+      GroundAlbedo: [0.35, 0.37, 0.4]
+      AltitudeKm: 0
+      AerialPerspectiveScale: 1.6
+      Clouds: true
+      CloudCoverage: 0.86
+      CloudDensity: 1.35
+      CloudBottomKm: 1.2
+      CloudThicknessKm: 2.6
+      CloudScaleKm: 6.5
+      CloudOffsetKm: [1, 3]
+      CloudWind: [10, 4]
+      SunThroughAtmosphere: true
+      Moon: false
+      MoonIntensity: 0.004
+      MoonColor: [0.75, 0.85, 1]
+      MoonAngularDiameter: 0.53
+      MoonOppositeSun: true
+      MoonElevation: 40
+      MoonAzimuth: 200
+      Stars: false
+      StarIntensity: 1
+      HeightFog: true
+      FogDensity: 1.8
+      FogHeightFalloff: 7
+      FogHeight: 40
+      FogStartDistance: 80
+      FogMaxOpacity: 0.85
+      FogColor: [0.92, 0.95, 1]
+      FogFromEnvironment: true
+      FogSunScattering: 0.12
+      FogSunExponent: 6
+  - Entity: 9400000000000351
+    TagComponent:
+      Tag: Sun - HDRI Studio Fill
+    Active: false
+    TransformComponent:
+      Translation: [-520, 620, 220]
+      Rotation: [-0.85, 0.65, 0]
+      Scale: [1, 1, 1]
+    FolderComponent:
+      Path: Env 6 - HDRI Studio (Papermill)
+    DirectionalLightComponent:
+      Color: [1, 0.98, 0.94]
+      Intensity: 2.5
+      AngularDiameter: 1.5
+      ShadowSamples: 1
+  - Entity: 9400000000000352
+    TagComponent:
+      Tag: Sky - HDRI Studio (Papermill)
+    Active: false
+    TransformComponent:
+      Translation: [0, 680, -320]
+      Rotation: [0, 0, 0]
+      Scale: [1, 1, 1]
+    FolderComponent:
+      Path: Env 6 - HDRI Studio (Papermill)
+    EnvironmentLightComponent:
+      Source: Texture
+      TexturePath: EnvironmentMaps/khronos_papermill.hdr
+      RadianceScale: [1, 1, 1]
+      Rotation: 0
+      Enabled: true
+      RayleighScale: 1
+      MieScale: 1
+      OzoneScale: 1
+      MieAnisotropy: 0.8
+      GroundAlbedo: [0.3, 0.3, 0.3]
+      AltitudeKm: 0
+      AerialPerspectiveScale: 1
+      Clouds: false
+      CloudCoverage: 0.35
+      CloudDensity: 1
+      CloudBottomKm: 1.5
+      CloudThicknessKm: 2
+      CloudScaleKm: 8
+      CloudOffsetKm: [0, 0]
+      CloudWind: [0, 0]
+      SunThroughAtmosphere: true
+      Moon: false
+      MoonIntensity: 0.004
+      MoonColor: [0.75, 0.85, 1]
+      MoonAngularDiameter: 0.53
+      MoonOppositeSun: true
+      MoonElevation: 40
+      MoonAzimuth: 200
+      Stars: false
+      StarIntensity: 1
+      HeightFog: false
+      FogDensity: 0.5
+      FogHeightFalloff: 5
+      FogHeight: 0
+      FogStartDistance: 0
+      FogMaxOpacity: 1
+      FogColor: [1, 1, 1]
+      FogFromEnvironment: true
+      FogSunScattering: 0.05
+      FogSunExponent: 8

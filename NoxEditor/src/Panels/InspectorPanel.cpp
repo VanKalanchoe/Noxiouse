@@ -23,6 +23,8 @@
 #include "NoxCore/Asset/Material.h"
 #include "NoxCore/Asset/MaterialSerializer.h"
 #include "NoxCore/Asset/VfxAsset.h"
+#include "NoxCore/Navigation/NavWorld.h"
+#include "NoxCore/Renderer/DynamicMesh.h"
 #include "NoxCore/Core/Log.h"
 #include "NoxCore/Project/Project.h"
 #include "NoxCore/Reflection/ComponentReflection.h"
@@ -40,6 +42,7 @@
 #include "NoxCore/Voxel/VoxelEdits.h"
 #include "NoxCore/Voxel/VoxelSceneWorld.h"
 #include "VoxelBrushTool.h"
+#include "SplineEditTool.h"
 #include <NoxUI/Core/UIBuilder.h>
 #include <NoxUI/Core/UIContext.h>
 #include <NoxUI/Widgets/UIButton.h>
@@ -821,6 +824,22 @@ namespace Nox
         }
         if (primary.HasComponent<MetadataComponent>())
             h = MixHash(h, 500ull + primary.GetComponent<MetadataComponent>().Values.size());
+        if (primary.HasComponent<NavBoundsComponent>())
+        {
+            const auto nav = m_Context->GetNavWorld();
+            h = MixHash(h, m_Context->IsNavMeshBakeInFlight() ? 601ull : 600ull);
+            h = MixHash(h, (nav && nav->IsBaked(0)) ? 611ull : 610ull);
+            h = MixHash(h, nav ? static_cast<uint64_t>(nav->GetTileCount(0)) : 0ull);
+        }
+        if (primary.HasComponent<SplineComponent>())
+            h = MixHash(h, 620ull + primary.GetComponent<SplineComponent>().Curve.GetKnotCount());
+        if (primary.HasComponent<SplineGraphComponent>())
+        {
+            const auto& sg = primary.GetComponent<SplineGraphComponent>();
+            h = MixHash(h, 630ull + (sg.Graph ? (sg.Graph->GetLiveNodeCount() * 31ull + sg.Graph->GetLiveEdgeCount()) : 0ull));
+        }
+        if (primary.HasComponent<SplineInstancerComponent>())
+            h = MixHash(h, 640ull + primary.GetComponent<SplineInstancerComponent>().SpawnedEntities.size());
         return h;
     }
 
@@ -2760,6 +2779,221 @@ namespace Nox
         makeReflectedCard(TypeRegistry::Get().Find<DistortionComponent>());
         makeReflectedCard(TypeRegistry::Get().Find<VolumeComponent>());
         makeReflectedCard(TypeRegistry::Get().Find<LocalFogVolumeComponent>());
+        makeReflectedCard(TypeRegistry::Get().Find<SplineComponent>(), [this, entity](CardBuilder& c) mutable
+        {
+            auto& comp = entity.GetComponent<SplineComponent>();
+            comp.SyncCurveSettings();
+            const double lenUnits = comp.Curve.GetTotalLength();
+            c.AddReadonly("Length", std::format("{:.2f} m ({} knots)", WorldUnits::ToMeters(static_cast<float>(lenUnits)), comp.Curve.GetKnotCount()));
+
+            auto btnRow = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Horizontal, 6.0f);
+            auto addBtn = NoxUI::Button("+ Add Knot", [this, entity]() mutable
+            {
+                if (!entity.HasComponent<SplineComponent>())
+                    return;
+                auto& sc = entity.GetComponent<SplineComponent>();
+                SplineKnot next;
+                next.Mode = SplineKnotMode::AutoSmooth;
+                if (sc.Curve.GetKnotCount() >= 2)
+                {
+                    const auto& knots = sc.Curve.GetKnots();
+                    const glm::dvec3 dir = knots.back().Position - knots[knots.size() - 2].Position;
+                    const double d = glm::length(dir);
+                    next.Position = knots.back().Position + (d > 1e-3 ? (dir / d) * 200.0 : glm::dvec3(200.0, 0.0, 0.0));
+                }
+                else if (sc.Curve.GetKnotCount() == 1)
+                {
+                    next.Position = sc.Curve.GetKnots().back().Position + glm::dvec3(200.0, 0.0, 0.0);
+                }
+                sc.Curve.AddKnot(next);
+                NotifyMutated(true);
+            });
+            addBtn->Padding = NoxUI::UIThickness::Symmetric(8.0f, 4.0f);
+            btnRow->AddChild(addBtn);
+
+            if (comp.Curve.GetKnotCount() > 2)
+            {
+                auto remBtn = NoxUI::Button("- Remove Last", [this, entity]() mutable
+                {
+                    if (!entity.HasComponent<SplineComponent>())
+                        return;
+                    auto& sc = entity.GetComponent<SplineComponent>();
+                    if (sc.Curve.GetKnotCount() > 2)
+                    {
+                        sc.Curve.RemoveKnot(sc.Curve.GetKnotCount() - 1);
+                        NotifyMutated(true);
+                    }
+                });
+                remBtn->Padding = NoxUI::UIThickness::Symmetric(8.0f, 4.0f);
+                btnRow->AddChild(remBtn);
+            }
+            auto& splineTool = SplineEditTool::Get();
+            c.AddBool("Edit in Viewport", &splineTool.Enabled, [this, entity]() mutable
+            {
+                auto& st = SplineEditTool::Get();
+                if (st.Enabled)
+                {
+                    VoxelBrushTool::Get().Enabled = false;
+                    if (entity && entity.HasComponent<SplineComponent>())
+                    {
+                        const uint32_t count = entity.GetComponent<SplineComponent>().Curve.GetKnotCount();
+                        if (count > 0 && (st.SelectedKnot < 0 || static_cast<uint32_t>(st.SelectedKnot) >= count))
+                            st.SelectedKnot = static_cast<int32_t>(count - 1);
+                    }
+                }
+                NotifyMutated(false);
+            }, "Click ground to append knots, click a knot to snap the 3D XYZ gizmo onto it, Ctrl+Click curve to insert, Delete to remove knot.");
+
+            if (splineTool.SelectedKnot >= 0 && static_cast<size_t>(splineTool.SelectedKnot) < comp.Curve.GetKnotCount() && comp.Curve.GetKnotCount() > 2)
+            {
+                auto delSelBtn = NoxUI::Button(std::format("Delete Knot {}", splineTool.SelectedKnot), [this, entity]() mutable
+                {
+                    auto& st = SplineEditTool::Get();
+                    if (!entity.HasComponent<SplineComponent>())
+                        return;
+                    auto& sc = entity.GetComponent<SplineComponent>();
+                    if (st.SelectedKnot >= 0 && static_cast<size_t>(st.SelectedKnot) < sc.Curve.GetKnotCount() && sc.Curve.GetKnotCount() > 2)
+                    {
+                        sc.Curve.RemoveKnot(static_cast<size_t>(st.SelectedKnot));
+                        st.SelectedKnot = -1;
+                        NotifyMutated(true);
+                    }
+                });
+                delSelBtn->Padding = NoxUI::UIThickness::Symmetric(8.0f, 4.0f);
+                btnRow->AddChild(delSelBtn);
+            }
+            c.Body->AddChild(btnRow);
+
+            const uint32_t knotCount = comp.Curve.GetKnotCount();
+            const uint32_t shown = std::min(knotCount, 16u);
+            for (uint32_t i = 0; i < shown; ++i)
+            {
+                const SplineKnot k = comp.Curve.GetKnots()[i];
+                auto pos = std::make_shared<glm::vec3>(k.Position);
+                c.AddVec3(std::format("Knot {}", i), pos.get(), 1.0f, [this, entity, i, pos]() mutable
+                {
+                    if (!entity.HasComponent<SplineComponent>())
+                        return;
+                    auto& sc = entity.GetComponent<SplineComponent>();
+                    if (i >= sc.Curve.GetKnotCount())
+                        return;
+                    SplineKnot updated = sc.Curve.GetKnots()[i];
+                    updated.Position = glm::dvec3(*pos);
+                    sc.Curve.SetKnot(i, updated);
+                    NotifyMutated(false);
+                });
+            }
+            if (knotCount > shown)
+                c.AddStatusNote(std::format("Showing first {} of {} knots (edit full list via script or scene).", shown, knotCount));
+        });
+        makeReflectedCard(TypeRegistry::Get().Find<SplineGraphComponent>(), [this, entity](CardBuilder& c) mutable
+        {
+            auto& comp = entity.GetComponent<SplineGraphComponent>();
+            comp.SyncGraphSettings();
+            c.AddReadonly("Topology", std::format("{} nodes, {} edges",
+                                                  comp.Graph ? comp.Graph->GetLiveNodeCount() : 0u,
+                                                  comp.Graph ? comp.Graph->GetLiveEdgeCount() : 0u));
+            auto& graphTool = SplineEditTool::Get();
+            c.AddBool("Edit Graph in Viewport", &graphTool.Enabled, [this]()
+            {
+                if (SplineEditTool::Get().Enabled)
+                    VoxelBrushTool::Get().Enabled = false;
+                NotifyMutated(false);
+            }, "Click ground to add & connect nodes, click existing node to connect/select, Ctrl+Click edge to split.");
+            c.AddBool("Auto-Connect New Nodes", &graphTool.AutoConnectNewNodes, {});
+            if (comp.Graph && (comp.Graph->GetLiveNodeCount() > 0 || comp.Graph->GetLiveEdgeCount() > 0))
+            {
+                auto clearBtn = NoxUI::Button("Clear Graph", [this, entity]() mutable
+                {
+                    if (!entity.HasComponent<SplineGraphComponent>())
+                        return;
+                    auto& sg = entity.GetComponent<SplineGraphComponent>();
+                    if (sg.Graph) sg.Graph->Clear();
+                    if (sg.Occupancy) sg.Occupancy->Clear();
+                    NotifyMutated(true);
+                });
+                clearBtn->Padding = NoxUI::UIThickness::Symmetric(8.0f, 4.0f);
+                c.Body->AddChild(clearBtn);
+            }
+        });
+        makeReflectedCard(TypeRegistry::Get().Find<SplineFollowerComponent>());
+        makeReflectedCard(TypeRegistry::Get().Find<SplineEdgeRefComponent>());
+        makeReflectedCard(TypeRegistry::Get().Find<SplineMeshComponent>(), [this, entity](CardBuilder& c) mutable
+        {
+            const auto& sm = entity.GetComponent<SplineMeshComponent>();
+            if (sm.RuntimeMesh != 0)
+            {
+                if (const auto* tris = DynamicMeshes::GetTriangles(sm.RuntimeMesh))
+                {
+                    c.AddReadonly("Generated Mesh", std::format("{} verts, {} tris",
+                                                                tris->Positions.size(),
+                                                                tris->Indices.size() / 3));
+                }
+            }
+            auto rebuildBtn = NoxUI::Button("Rebuild Mesh Now", [this, entity]() mutable
+            {
+                if (!entity.HasComponent<SplineMeshComponent>())
+                    return;
+                entity.GetComponent<SplineMeshComponent>().Dirty = true;
+                NotifyMutated(false);
+            });
+            rebuildBtn->Padding = NoxUI::UIThickness::Symmetric(8.0f, 4.0f);
+            c.Body->AddChild(rebuildBtn);
+        });
+        makeReflectedCard(TypeRegistry::Get().Find<SplineInstancerComponent>(), [this, entity](CardBuilder& c) mutable
+        {
+            const auto& si = entity.GetComponent<SplineInstancerComponent>();
+            c.AddReadonly("Active Instances", std::to_string(si.SpawnedEntities.size()));
+            auto rebuildBtn = NoxUI::Button("Rebuild Instances", [this, entity]() mutable
+            {
+                if (!entity.HasComponent<SplineInstancerComponent>())
+                    return;
+                entity.GetComponent<SplineInstancerComponent>().Dirty = true;
+                NotifyMutated(false);
+            });
+            rebuildBtn->Padding = NoxUI::UIThickness::Symmetric(8.0f, 4.0f);
+            c.Body->AddChild(rebuildBtn);
+        });
+        makeReflectedCard(TypeRegistry::Get().Find<SplineCollider2DComponent>());
+        makeReflectedCard(TypeRegistry::Get().Find<NavBoundsComponent>(), [this](CardBuilder& c) mutable
+        {
+            const auto nav = m_Context ? m_Context->GetNavWorld() : nullptr;
+            const bool baking = m_Context && m_Context->IsNavMeshBakeInFlight();
+            if (baking)
+                c.AddReadonly("Status", "Baking on worker thread...");
+            else if (nav && nav->IsBaked(0))
+                c.AddReadonly("Status", std::format("Baked ({} tiles)", nav->GetTileCount(0)));
+            else
+                c.AddReadonly("Status", "Not baked");
+
+            auto row = NoxUI::HStack(6.0f);
+            auto bakeBtn = NoxUI::Button("Bake NavMesh", [this]()
+            {
+                if (m_Context)
+                {
+                    m_Context->BakeNavMesh(true, true);
+                    NotifyMutated(true);
+                }
+            });
+            bakeBtn->Padding = NoxUI::UIThickness::Symmetric(8.0f, 4.0f);
+            row->AddChild(bakeBtn);
+
+            auto clearBtn = NoxUI::Button("Clear", [this]()
+            {
+                if (m_Context)
+                {
+                    m_Context->ClearNavMesh();
+                    NotifyMutated(true);
+                }
+            });
+            clearBtn->Padding = NoxUI::UIThickness::Symmetric(8.0f, 4.0f);
+            row->AddChild(clearBtn);
+            c.Body->AddChild(row);
+        });
+        makeReflectedCard(TypeRegistry::Get().Find<NavModifierComponent>());
+        makeReflectedCard(TypeRegistry::Get().Find<NavLinkComponent>());
+        makeReflectedCard(TypeRegistry::Get().Find<NavObstacleComponent>());
+        makeReflectedCard(TypeRegistry::Get().Find<NavAgentComponent>());
         makeReflectedCard(TypeRegistry::Get().Find<VoxelWorldComponent>(), [this, entity](CardBuilder& c) mutable
         {
             c.AddStatusNote("Changing a field builds the world again on a worker thread (the Output Log says when it is ready).");
@@ -3244,6 +3478,16 @@ namespace Nox
             if (!desc->HasFlag(TypeFlags::CustomInspector))
                 uiComponents.push_back(addReflectedEntry(desc));
 
+        std::vector<NoxUI::UIMenuItem> splines;
+        for (const TypeDesc* desc : reg.ComponentsInCategory("Splines"))
+            if (!desc->HasFlag(TypeFlags::CustomInspector))
+                splines.push_back(addReflectedEntry(desc));
+
+        std::vector<NoxUI::UIMenuItem> navigation;
+        for (const TypeDesc* desc : reg.ComponentsInCategory("Navigation"))
+            if (!desc->HasFlag(TypeFlags::CustomInspector))
+                navigation.push_back(addReflectedEntry(desc));
+
         std::vector<NoxUI::UIMenuItem> worldAndNet;
         for (const TypeDesc* desc : reg.ComponentsInCategory("World"))
             if (!desc->HasFlag(TypeFlags::CustomInspector))
@@ -3261,6 +3505,8 @@ namespace Nox
             { "Physics 2D", "", {}, false, true, false, false, "", std::move(physics2D) },
             { "Audio", "", {}, false, true, false, false, "", std::move(audio) },
             { "Animation", "", {}, false, true, false, false, "", std::move(animation) },
+            { "Splines", "", {}, false, true, false, false, "", std::move(splines) },
+            { "Navigation", "", {}, false, true, false, false, "", std::move(navigation) },
             { "World & Networking", "", {}, false, true, false, false, "", std::move(worldAndNet) },
             addEntry.template operator()<MetadataComponent>("Metadata")
         };

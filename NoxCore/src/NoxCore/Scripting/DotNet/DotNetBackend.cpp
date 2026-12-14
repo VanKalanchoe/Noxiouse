@@ -29,6 +29,7 @@
 #include "NoxCore/Utils/PlatformUtils.h"
 #include "NoxCore/Audio/AudioMixer.h"
 #include "NoxCore/Scene/Entity.h"
+#include "NoxCore/Navigation/NavWorld.h"
 #include "NoxCore/Network/NetReplication.h"
 #include "NoxCore/Scene/MaterialVariants.h"
 #include "NoxCore/Scene/ParticleSystem.h"
@@ -1316,7 +1317,771 @@ namespace Nox
                 case 8: return entity.HasComponent<AudioSourceComponent>();
                 case 9: return entity.HasComponent<VfxComponent>();
                 case 10: return entity.HasComponent<UIDocumentComponent>();
+                case 11: return entity.HasComponent<SplineComponent>();
+                case 12: return entity.HasComponent<SplineGraphComponent>();
+                case 13: return entity.HasComponent<SplineFollowerComponent>();
+                case 14: return entity.HasComponent<SplineMeshComponent>();
+                case 15: return entity.HasComponent<SplineInstancerComponent>();
+                case 16: return entity.HasComponent<SplineCollider2DComponent>();
+                case 17: return entity.HasComponent<NavAgentComponent>();
+                case 18: return entity.HasComponent<NavObstacleComponent>();
                 default: return false;
+            }
+        }
+
+        // ---------------------------------------------------------------------
+        // Splines & Spatial Route Graphs Internal Calls (SP1 / SP3)
+        // ---------------------------------------------------------------------
+        struct NativeSplineFrame
+        {
+            double PosX, PosY, PosZ;
+            float  FwdX, FwdY, FwdZ;
+            float  RightX, RightY, RightZ;
+            float  UpX, UpY, UpZ;
+            float  ScaleX, ScaleY;
+        };
+
+        struct NativeSplineGraphCursor
+        {
+            uint64_t EdgeHandle;
+            double   Distance;
+            uint32_t ForwardFlag;
+            uint32_t Pad;
+        };
+
+        struct NativeSplineGraphRouteStep
+        {
+            uint64_t EdgeHandle;
+            double   Length;
+            uint32_t ForwardFlag;
+            uint32_t Pad;
+        };
+
+        struct NativeSplineGraphSplitResult
+        {
+            uint32_t SuccessFlag;
+            uint32_t Pad;
+            uint64_t NewNodeHandle;
+            uint64_t FirstEdgeHandle;
+            uint64_t SecondEdgeHandle;
+        };
+
+        struct NativeSplineGraphNearestPoint
+        {
+            uint32_t HitFlag;
+            uint32_t Pad;
+            uint64_t EdgeHandle;
+            double   DistanceAlongEdge;
+            double   PosX, PosY, PosZ;
+            double   DistanceToQuery;
+        };
+
+        uint64_t PackNodeId(SplineGraphNodeId id)
+        {
+            return id.IsValid() ? ((static_cast<uint64_t>(id.Generation) << 32) | id.Index) : 0ull;
+        }
+        SplineGraphNodeId UnpackNodeId(uint64_t h)
+        {
+            const uint32_t gen = static_cast<uint32_t>(h >> 32);
+            return gen != 0 ? SplineGraphNodeId{ static_cast<uint32_t>(h & 0xFFFFFFFFull), gen } : SplineGraphNodeId{};
+        }
+        uint64_t PackEdgeId(SplineGraphEdgeId id)
+        {
+            return id.IsValid() ? ((static_cast<uint64_t>(id.Generation) << 32) | id.Index) : 0ull;
+        }
+        SplineGraphEdgeId UnpackEdgeId(uint64_t h)
+        {
+            const uint32_t gen = static_cast<uint32_t>(h >> 32);
+            return gen != 0 ? SplineGraphEdgeId{ static_cast<uint32_t>(h & 0xFFFFFFFFull), gen } : SplineGraphEdgeId{};
+        }
+
+        NativeSplineFrame ToNativeFrame(const SplineFrame& f)
+        {
+            return { f.Position.x, f.Position.y, f.Position.z,
+                     f.Forward.x, f.Forward.y, f.Forward.z,
+                     f.Right.x, f.Right.y, f.Right.z,
+                     f.Up.x, f.Up.y, f.Up.z,
+                     f.Scale.x, f.Scale.y };
+        }
+
+        SplineComponent* FindSpline(uint64_t entityID, Entity* outEntity = nullptr)
+        {
+            if (!s_Scene) return nullptr;
+            Entity entity = s_Scene->GetEntityByUUID(UUID(entityID));
+            if (!entity || !entity.HasComponent<SplineComponent>()) return nullptr;
+            if (outEntity) *outEntity = entity;
+            auto& sc = entity.GetComponent<SplineComponent>();
+            sc.SyncCurveSettings();
+            return &sc;
+        }
+
+        SplineGraphComponent* FindSplineGraph(uint64_t entityID)
+        {
+            if (!s_Scene) return nullptr;
+            Entity entity = s_Scene->GetEntityByUUID(UUID(entityID));
+            if (!entity || !entity.HasComponent<SplineGraphComponent>()) return nullptr;
+            auto& sg = entity.GetComponent<SplineGraphComponent>();
+            sg.SyncGraphSettings();
+            return &sg;
+        }
+
+        SplineFollowerComponent* FindSplineFollower(uint64_t entityID)
+        {
+            if (!s_Scene) return nullptr;
+            Entity entity = s_Scene->GetEntityByUUID(UUID(entityID));
+            if (!entity || !entity.HasComponent<SplineFollowerComponent>()) return nullptr;
+            return &entity.GetComponent<SplineFollowerComponent>();
+        }
+
+        double SplineGetLength(uint64_t entityID)
+        {
+            const SplineComponent* sc = FindSpline(entityID);
+            return sc ? sc->Curve.GetTotalLength() : 0.0;
+        }
+        int32_t SplineGetKnotCount(uint64_t entityID)
+        {
+            const SplineComponent* sc = FindSpline(entityID);
+            return sc ? static_cast<int32_t>(sc->Curve.GetKnotCount()) : 0;
+        }
+        Coral::Bool32 SplineGetClosed(uint64_t entityID)
+        {
+            const SplineComponent* sc = FindSpline(entityID);
+            return sc ? sc->ClosedLoop : false;
+        }
+        void SplineSetClosed(uint64_t entityID, Coral::Bool32 closed)
+        {
+            if (SplineComponent* sc = FindSpline(entityID))
+            {
+                sc->ClosedLoop = static_cast<bool>(closed);
+                sc->SyncCurveSettings();
+            }
+        }
+        void SplineEvaluateFrame(uint64_t entityID, double distance, Coral::Bool32 worldSpace, NativeSplineFrame* outFrame)
+        {
+            if (!outFrame) return;
+            *outFrame = {};
+            Entity entity;
+            const SplineComponent* sc = FindSpline(entityID, &entity);
+            if (!sc) return;
+            SplineFrame f = sc->Curve.EvaluateFrame(distance);
+            if (worldSpace)
+            {
+                const glm::dmat4 world = entity.HasComponent<WorldTransformComponent>()
+                    ? entity.GetComponent<WorldTransformComponent>().WorldMatrix
+                    : entity.GetComponent<TransformComponent>().GetTransform();
+                f.Position = glm::dvec3(world * glm::dvec4(f.Position, 1.0));
+                const glm::mat3 basis = Math::Basis(world);
+                const glm::vec3 wf = basis * f.Forward;
+                const glm::vec3 wr = basis * f.Right;
+                const glm::vec3 wu = basis * f.Up;
+                if (glm::length(wf) > 1e-6f) f.Forward = glm::normalize(wf);
+                if (glm::length(wr) > 1e-6f) f.Right = glm::normalize(wr);
+                if (glm::length(wu) > 1e-6f) f.Up = glm::normalize(wu);
+            }
+            *outFrame = ToNativeFrame(f);
+        }
+        float SplineEvaluateCurvature(uint64_t entityID, double distance)
+        {
+            const SplineComponent* sc = FindSpline(entityID);
+            return sc ? sc->Curve.EvaluateCurvature(distance) : 0.0f;
+        }
+        float SplineEvaluateSlope(uint64_t entityID, double distance)
+        {
+            const SplineComponent* sc = FindSpline(entityID);
+            return sc ? sc->Curve.EvaluateSlopeRadians(distance) : 0.0f;
+        }
+        double SplineFindClosestDistance(uint64_t entityID, double wx, double wy, double wz)
+        {
+            Entity entity;
+            const SplineComponent* sc = FindSpline(entityID, &entity);
+            if (!sc) return 0.0;
+            const glm::dmat4 world = entity.HasComponent<WorldTransformComponent>()
+                ? entity.GetComponent<WorldTransformComponent>().WorldMatrix
+                : entity.GetComponent<TransformComponent>().GetTransform();
+            const glm::dvec3 localQ = glm::dvec3(glm::inverse(world) * glm::dvec4(wx, wy, wz, 1.0));
+            return sc->Curve.FindClosestPoint(localQ).Distance;
+        }
+        int32_t SplineAddKnot(uint64_t entityID, double x, double y, double z, int32_t mode)
+        {
+            SplineComponent* sc = FindSpline(entityID);
+            if (!sc) return -1;
+            SplineKnot k;
+            k.Position = { x, y, z };
+            k.Mode = static_cast<SplineKnotMode>(std::clamp(mode, 0, 3));
+            return static_cast<int32_t>(sc->Curve.AddKnot(k));
+        }
+        void SplineSetKnotPosition(uint64_t entityID, int32_t index, double x, double y, double z)
+        {
+            SplineComponent* sc = FindSpline(entityID);
+            if (!sc || index < 0 || static_cast<uint32_t>(index) >= sc->Curve.GetKnotCount()) return;
+            SplineKnot k = sc->Curve.GetKnots()[static_cast<uint32_t>(index)];
+            k.Position = { x, y, z };
+            sc->Curve.SetKnot(static_cast<uint32_t>(index), k);
+        }
+        void SplineRemoveKnot(uint64_t entityID, int32_t index)
+        {
+            SplineComponent* sc = FindSpline(entityID);
+            if (!sc || index < 0) return;
+            sc->Curve.RemoveKnot(static_cast<uint32_t>(index));
+        }
+        void SplineClear(uint64_t entityID)
+        {
+            if (SplineComponent* sc = FindSpline(entityID))
+                sc->Curve.Clear();
+        }
+
+        int32_t SplineGraphGetNodeCount(uint64_t entityID)
+        {
+            const SplineGraphComponent* sg = FindSplineGraph(entityID);
+            return (sg && sg->Graph) ? static_cast<int32_t>(sg->Graph->GetLiveNodeCount()) : 0;
+        }
+        int32_t SplineGraphGetEdgeCount(uint64_t entityID)
+        {
+            const SplineGraphComponent* sg = FindSplineGraph(entityID);
+            return (sg && sg->Graph) ? static_cast<int32_t>(sg->Graph->GetLiveEdgeCount()) : 0;
+        }
+        void SplineGraphClear(uint64_t entityID)
+        {
+            if (SplineGraphComponent* sg = FindSplineGraph(entityID))
+            {
+                if (sg->Graph) sg->Graph->Clear();
+                if (sg->Occupancy) sg->Occupancy->Clear();
+            }
+        }
+        uint64_t SplineGraphAddNode(uint64_t entityID, double x, double y, double z, float ax, float ay, float az, uint64_t tags, uint64_t ownerEntity)
+        {
+            SplineGraphComponent* sg = FindSplineGraph(entityID);
+            if (!sg || !sg->Graph) return 0;
+            return PackNodeId(sg->Graph->AddNode({ x, y, z }, { ax, ay, az }, tags, UUID(ownerEntity)));
+        }
+        Coral::Bool32 SplineGraphRemoveNode(uint64_t entityID, uint64_t nodeHandle, Coral::Bool32 removeIncident)
+        {
+            SplineGraphComponent* sg = FindSplineGraph(entityID);
+            return (sg && sg->Graph) ? sg->Graph->RemoveNode(UnpackNodeId(nodeHandle), static_cast<bool>(removeIncident)) : false;
+        }
+        uint64_t SplineGraphConnectLine(uint64_t entityID, uint64_t nodeA, uint64_t nodeB, int32_t dir, uint64_t tags, float costMult, uint64_t ownerEntity)
+        {
+            SplineGraphComponent* sg = FindSplineGraph(entityID);
+            if (!sg || !sg->Graph) return 0;
+            const SplineGraphNodeId idA = UnpackNodeId(nodeA);
+            const SplineGraphNodeId idB = UnpackNodeId(nodeB);
+            const SplineGraphNode* nA = sg->Graph->GetNode(idA);
+            const SplineGraphNode* nB = sg->Graph->GetNode(idB);
+            if (!nA || !nB) return 0;
+            SplineCurve curve = SplineCurve::BuildLine(nA->Position, nB->Position, sg->Dimension);
+            return PackEdgeId(sg->Graph->ConnectNodes(idA, idB, std::move(curve),
+                                                      static_cast<SplineEdgeDirection>(std::clamp(dir, 0, 2)), tags, costMult, UUID(ownerEntity)));
+        }
+        uint64_t SplineGraphConnectSmooth(uint64_t entityID, uint64_t nodeA, float dax, float day, float daz,
+                                          uint64_t nodeB, float dbx, float dby, float dbz,
+                                          int32_t dir, uint64_t tags, float costMult, uint64_t ownerEntity)
+        {
+            SplineGraphComponent* sg = FindSplineGraph(entityID);
+            if (!sg || !sg->Graph) return 0;
+            const SplineGraphNodeId idA = UnpackNodeId(nodeA);
+            const SplineGraphNodeId idB = UnpackNodeId(nodeB);
+            const SplineGraphNode* nA = sg->Graph->GetNode(idA);
+            const SplineGraphNode* nB = sg->Graph->GetNode(idB);
+            if (!nA || !nB) return 0;
+            SplineCurve curve = SplineCurve::BuildSmoothConnect(nA->Position, { dax, day, daz }, nB->Position, { dbx, dby, dbz }, sg->Dimension);
+            return PackEdgeId(sg->Graph->ConnectNodes(idA, idB, std::move(curve),
+                                                      static_cast<SplineEdgeDirection>(std::clamp(dir, 0, 2)), tags, costMult, UUID(ownerEntity)));
+        }
+        void SplineGraphSplitEdge(uint64_t entityID, uint64_t edgeHandle, double distance, NativeSplineGraphSplitResult* outRes)
+        {
+            if (!outRes) return;
+            *outRes = {};
+            SplineGraphComponent* sg = FindSplineGraph(entityID);
+            if (!sg || !sg->Graph) return;
+            const SplineGraphSplitResult r = sg->Graph->SplitEdge(UnpackEdgeId(edgeHandle), distance);
+            outRes->SuccessFlag = r.Success ? 1u : 0u;
+            outRes->NewNodeHandle = PackNodeId(r.NewNode);
+            outRes->FirstEdgeHandle = PackEdgeId(r.FirstEdge);
+            outRes->SecondEdgeHandle = PackEdgeId(r.SecondEdge);
+        }
+        uint64_t SplineGraphMergePassThroughNode(uint64_t entityID, uint64_t nodeHandle)
+        {
+            SplineGraphComponent* sg = FindSplineGraph(entityID);
+            return (sg && sg->Graph) ? PackEdgeId(sg->Graph->MergePassThroughNode(UnpackNodeId(nodeHandle))) : 0ull;
+        }
+        Coral::Bool32 SplineGraphRemoveEdge(uint64_t entityID, uint64_t edgeHandle, Coral::Bool32 pruneOrphans)
+        {
+            SplineGraphComponent* sg = FindSplineGraph(entityID);
+            return (sg && sg->Graph) ? sg->Graph->RemoveEdge(UnpackEdgeId(edgeHandle), static_cast<bool>(pruneOrphans)) : false;
+        }
+        double SplineGraphGetEdgeLength(uint64_t entityID, uint64_t edgeHandle)
+        {
+            const SplineGraphComponent* sg = FindSplineGraph(entityID);
+            const SplineGraphEdge* e = (sg && sg->Graph) ? sg->Graph->GetEdge(UnpackEdgeId(edgeHandle)) : nullptr;
+            return e ? e->Length : 0.0;
+        }
+        Coral::Bool32 SplineGraphSetEdgeBlocked(uint64_t entityID, uint64_t edgeHandle, Coral::Bool32 blocked)
+        {
+            SplineGraphComponent* sg = FindSplineGraph(entityID);
+            return (sg && sg->Graph) ? sg->Graph->SetEdgeBlocked(UnpackEdgeId(edgeHandle), static_cast<bool>(blocked)) : false;
+        }
+        Coral::Bool32 SplineGraphSetEdgeCost(uint64_t entityID, uint64_t edgeHandle, float cost)
+        {
+            SplineGraphComponent* sg = FindSplineGraph(entityID);
+            return (sg && sg->Graph) ? sg->Graph->SetEdgeCostMultiplier(UnpackEdgeId(edgeHandle), cost) : false;
+        }
+        Coral::Bool32 SplineGraphSetTransitionAllowed(uint64_t entityID, uint64_t nodeHandle, uint64_t fromEdge, uint64_t toEdge, Coral::Bool32 allowed)
+        {
+            SplineGraphComponent* sg = FindSplineGraph(entityID);
+            return (sg && sg->Graph) ? sg->Graph->SetTransitionAllowed(UnpackNodeId(nodeHandle), UnpackEdgeId(fromEdge), UnpackEdgeId(toEdge), static_cast<bool>(allowed)) : false;
+        }
+        Coral::Bool32 SplineGraphIsTransitionAllowed(uint64_t entityID, uint64_t nodeHandle, uint64_t fromEdge, uint64_t toEdge)
+        {
+            const SplineGraphComponent* sg = FindSplineGraph(entityID);
+            return (sg && sg->Graph) ? sg->Graph->IsTransitionAllowed(UnpackNodeId(nodeHandle), UnpackEdgeId(fromEdge), UnpackEdgeId(toEdge)) : false;
+        }
+        uint64_t SplineGraphFindNearestNode(uint64_t entityID, double x, double y, double z, double maxRadius, uint64_t requiredTags)
+        {
+            const SplineGraphComponent* sg = FindSplineGraph(entityID);
+            if (!sg || !sg->Graph) return 0;
+            const auto hit = sg->Graph->FindNearestNode({ x, y, z }, maxRadius, requiredTags);
+            return hit ? PackNodeId(hit->Node) : 0ull;
+        }
+        void SplineGraphFindNearestPoint(uint64_t entityID, double x, double y, double z, double maxRadius, uint64_t requiredTags, NativeSplineGraphNearestPoint* outHit)
+        {
+            if (!outHit) return;
+            *outHit = {};
+            const SplineGraphComponent* sg = FindSplineGraph(entityID);
+            if (!sg || !sg->Graph) return;
+            const auto hit = sg->Graph->FindNearestPoint({ x, y, z }, maxRadius, requiredTags);
+            if (!hit) return;
+            outHit->HitFlag = 1u;
+            outHit->EdgeHandle = PackEdgeId(hit->Edge);
+            outHit->DistanceAlongEdge = hit->DistanceAlongEdge;
+            outHit->PosX = hit->Position.x;
+            outHit->PosY = hit->Position.y;
+            outHit->PosZ = hit->Position.z;
+            outHit->DistanceToQuery = hit->DistanceToQuery;
+        }
+        int32_t SplineGraphFindPath(uint64_t entityID, uint64_t startEdge, Coral::Bool32 startFwd,
+                                    uint64_t goalEdge, Coral::Bool32 goalFwd,
+                                    uint64_t reqTags, uint64_t forbTags,
+                                    NativeSplineGraphRouteStep* outBuffer, int32_t capacity)
+        {
+            const SplineGraphComponent* sg = FindSplineGraph(entityID);
+            if (!sg || !sg->Graph) return 0;
+            SplineGraphQueryFilter filter;
+            filter.RequiredEdgeTags = reqTags;
+            filter.ForbiddenEdgeTags = forbTags;
+            const SplineGraphRoute route = sg->Graph->FindPath(UnpackEdgeId(startEdge), static_cast<bool>(startFwd),
+                                                               UnpackEdgeId(goalEdge), static_cast<bool>(goalFwd), filter);
+            if (!route.Valid) return 0;
+            const int32_t count = static_cast<int32_t>(route.Steps.size());
+            if (outBuffer && capacity > 0)
+            {
+                const int32_t toWrite = std::min(count, capacity);
+                for (int32_t i = 0; i < toWrite; ++i)
+                {
+                    outBuffer[i].EdgeHandle = PackEdgeId(route.Steps[i].Edge);
+                    outBuffer[i].Length = route.Steps[i].Length;
+                    outBuffer[i].ForwardFlag = route.Steps[i].Forward ? 1u : 0u;
+                    outBuffer[i].Pad = 0;
+                }
+            }
+            return count;
+        }
+        double SplineGraphAdvanceCursor(uint64_t entityID, NativeSplineGraphCursor* cursor, double deltaDistance)
+        {
+            const SplineGraphComponent* sg = FindSplineGraph(entityID);
+            if (!sg || !sg->Graph || !cursor) return 0.0;
+            SplineGraphCursor c{ UnpackEdgeId(cursor->EdgeHandle), cursor->Distance, cursor->ForwardFlag != 0 };
+            const double moved = sg->Graph->AdvanceCursor(c, deltaDistance);
+            cursor->EdgeHandle = PackEdgeId(c.Edge);
+            cursor->Distance = c.Distance;
+            cursor->ForwardFlag = c.Forward ? 1u : 0u;
+            return moved;
+        }
+        void SplineGraphEvaluateCursorFrame(uint64_t entityID, const NativeSplineGraphCursor* cursor, NativeSplineFrame* outFrame)
+        {
+            if (!outFrame) return;
+            *outFrame = {};
+            const SplineGraphComponent* sg = FindSplineGraph(entityID);
+            if (!sg || !sg->Graph || !cursor) return;
+            const SplineGraphCursor c{ UnpackEdgeId(cursor->EdgeHandle), cursor->Distance, cursor->ForwardFlag != 0 };
+            *outFrame = ToNativeFrame(sg->Graph->EvaluateCursorFrame(c));
+        }
+        void SplineGraphAddOccupancy(uint64_t entityID, uint64_t edgeHandle, double startDist, double endDist, uint64_t ownerId)
+        {
+            if (SplineGraphComponent* sg = FindSplineGraph(entityID); sg && sg->Occupancy)
+                sg->Occupancy->AddInterval(UnpackEdgeId(edgeHandle), startDist, endDist, ownerId);
+        }
+        void SplineGraphRemoveOccupancyOwner(uint64_t entityID, uint64_t ownerId)
+        {
+            if (SplineGraphComponent* sg = FindSplineGraph(entityID); sg && sg->Occupancy)
+                sg->Occupancy->RemoveOwner(ownerId);
+        }
+        Coral::Bool32 SplineGraphDistanceToNextOccupant(uint64_t entityID, const NativeSplineGraphCursor* cursor,
+                                                        double maxLookahead, uint64_t ignoreOwnerId,
+                                                        double* outGap, uint64_t* outOwner)
+        {
+            const SplineGraphComponent* sg = FindSplineGraph(entityID);
+            if (!sg || !sg->Graph || !sg->Occupancy || !cursor) return false;
+            const SplineGraphCursor c{ UnpackEdgeId(cursor->EdgeHandle), cursor->Distance, cursor->ForwardFlag != 0 };
+            const auto hit = sg->Occupancy->DistanceToNextOccupant(*sg->Graph, c, maxLookahead, ignoreOwnerId, true);
+            if (!hit) return false;
+            if (outGap) *outGap = hit->GapDistance;
+            if (outOwner) *outOwner = hit->OwnerId;
+            return true;
+        }
+        Coral::Bool32 SplineGraphTryReserveNode(uint64_t entityID, uint64_t nodeHandle, uint64_t ownerId)
+        {
+            SplineGraphComponent* sg = FindSplineGraph(entityID);
+            return (sg && sg->Occupancy) ? sg->Occupancy->TryReserveNode(UnpackNodeId(nodeHandle), ownerId) : false;
+        }
+        void SplineGraphReleaseNode(uint64_t entityID, uint64_t nodeHandle, uint64_t ownerId)
+        {
+            if (SplineGraphComponent* sg = FindSplineGraph(entityID); sg && sg->Occupancy)
+                sg->Occupancy->ReleaseNode(UnpackNodeId(nodeHandle), ownerId);
+        }
+
+        uint64_t SplineFollowerGetSplineEntity(uint64_t entityID)
+        {
+            const SplineFollowerComponent* sf = FindSplineFollower(entityID);
+            return sf ? static_cast<uint64_t>(sf->SplineEntity) : 0ull;
+        }
+        void SplineFollowerSetSplineEntity(uint64_t entityID, uint64_t splineEntity)
+        {
+            if (SplineFollowerComponent* sf = FindSplineFollower(entityID))
+                sf->SplineEntity = UUID(splineEntity);
+        }
+        double SplineFollowerGetDistance(uint64_t entityID)
+        {
+            const SplineFollowerComponent* sf = FindSplineFollower(entityID);
+            return sf ? sf->Distance : 0.0;
+        }
+        void SplineFollowerSetDistance(uint64_t entityID, double distance)
+        {
+            if (SplineFollowerComponent* sf = FindSplineFollower(entityID))
+                sf->Distance = distance;
+        }
+        float SplineFollowerGetSpeed(uint64_t entityID)
+        {
+            const SplineFollowerComponent* sf = FindSplineFollower(entityID);
+            return sf ? sf->Speed : 0.0f;
+        }
+        void SplineFollowerSetSpeed(uint64_t entityID, float speed)
+        {
+            if (SplineFollowerComponent* sf = FindSplineFollower(entityID))
+                sf->Speed = speed;
+        }
+        Coral::Bool32 SplineFollowerGetPlaying(uint64_t entityID)
+        {
+            const SplineFollowerComponent* sf = FindSplineFollower(entityID);
+            return sf ? sf->Playing : false;
+        }
+        void SplineFollowerSetPlaying(uint64_t entityID, Coral::Bool32 playing)
+        {
+            if (SplineFollowerComponent* sf = FindSplineFollower(entityID))
+                sf->Playing = static_cast<bool>(playing);
+        }
+        int32_t SplineFollowerGetMode(uint64_t entityID)
+        {
+            const SplineFollowerComponent* sf = FindSplineFollower(entityID);
+            return sf ? static_cast<int32_t>(sf->Mode) : 0;
+        }
+        void SplineFollowerSetMode(uint64_t entityID, int32_t mode)
+        {
+            if (SplineFollowerComponent* sf = FindSplineFollower(entityID))
+                sf->Mode = static_cast<SplineFollowerComponent::LoopMode>(std::clamp(mode, 0, 2));
+        }
+
+        SplineMeshComponent* FindSplineMesh(uint64_t entityID)
+        {
+            if (!s_Scene)
+                return nullptr;
+            Entity entity = s_Scene->GetEntityByUUID(UUID(entityID));
+            return (entity && entity.HasComponent<SplineMeshComponent>()) ? &entity.GetComponent<SplineMeshComponent>() : nullptr;
+        }
+        int32_t SplineMeshGetProfile(uint64_t entityID)
+        {
+            const SplineMeshComponent* sm = FindSplineMesh(entityID);
+            return sm ? static_cast<int32_t>(sm->Profile) : 0;
+        }
+        void SplineMeshSetProfile(uint64_t entityID, int32_t profile)
+        {
+            if (SplineMeshComponent* sm = FindSplineMesh(entityID))
+            {
+                sm->Profile = static_cast<SplineProfileKind>(std::clamp(profile, 0, 3));
+                sm->Dirty = true;
+            }
+        }
+        float SplineMeshGetWidth(uint64_t entityID)
+        {
+            const SplineMeshComponent* sm = FindSplineMesh(entityID);
+            return sm ? sm->ProfileWidth : 0.0f;
+        }
+        void SplineMeshSetWidth(uint64_t entityID, float width)
+        {
+            if (SplineMeshComponent* sm = FindSplineMesh(entityID))
+            {
+                sm->ProfileWidth = std::max(width, 1.0f);
+                sm->Dirty = true;
+            }
+        }
+        float SplineMeshGetHeight(uint64_t entityID)
+        {
+            const SplineMeshComponent* sm = FindSplineMesh(entityID);
+            return sm ? sm->ProfileHeight : 0.0f;
+        }
+        void SplineMeshSetHeight(uint64_t entityID, float height)
+        {
+            if (SplineMeshComponent* sm = FindSplineMesh(entityID))
+            {
+                sm->ProfileHeight = std::max(height, 1.0f);
+                sm->Dirty = true;
+            }
+        }
+        uint32_t SplineMeshGetGenerateCollision(uint64_t entityID)
+        {
+            const SplineMeshComponent* sm = FindSplineMesh(entityID);
+            return (sm && sm->GenerateCollision) ? 1u : 0u;
+        }
+        void SplineMeshSetGenerateCollision(uint64_t entityID, uint32_t value)
+        {
+            if (SplineMeshComponent* sm = FindSplineMesh(entityID))
+            {
+                sm->GenerateCollision = value != 0;
+                sm->Dirty = true;
+            }
+        }
+        void SplineMeshRebuild(uint64_t entityID)
+        {
+            if (SplineMeshComponent* sm = FindSplineMesh(entityID))
+                sm->Dirty = true;
+        }
+
+        SplineInstancerComponent* FindSplineInstancer(uint64_t entityID)
+        {
+            if (!s_Scene)
+                return nullptr;
+            Entity entity = s_Scene->GetEntityByUUID(UUID(entityID));
+            return (entity && entity.HasComponent<SplineInstancerComponent>()) ? &entity.GetComponent<SplineInstancerComponent>() : nullptr;
+        }
+        float SplineInstancerGetSpacing(uint64_t entityID)
+        {
+            const SplineInstancerComponent* si = FindSplineInstancer(entityID);
+            return si ? si->Spacing : 0.0f;
+        }
+        void SplineInstancerSetSpacing(uint64_t entityID, float spacing)
+        {
+            if (SplineInstancerComponent* si = FindSplineInstancer(entityID))
+            {
+                si->Spacing = std::max(spacing, 1.0f);
+                si->Dirty = true;
+            }
+        }
+        int32_t SplineInstancerGetCount(uint64_t entityID)
+        {
+            const SplineInstancerComponent* si = FindSplineInstancer(entityID);
+            return si ? static_cast<int32_t>(si->Count) : 0;
+        }
+        void SplineInstancerSetCount(uint64_t entityID, int32_t count)
+        {
+            if (SplineInstancerComponent* si = FindSplineInstancer(entityID))
+            {
+                si->Count = static_cast<uint32_t>(std::max(count, 0));
+                si->Dirty = true;
+            }
+        }
+        int32_t SplineInstancerGetActiveCount(uint64_t entityID)
+        {
+            const SplineInstancerComponent* si = FindSplineInstancer(entityID);
+            return si ? static_cast<int32_t>(si->SpawnedEntities.size()) : 0;
+        }
+        void SplineInstancerRebuild(uint64_t entityID)
+        {
+            if (SplineInstancerComponent* si = FindSplineInstancer(entityID))
+                si->Dirty = true;
+        }
+
+        // ---------------------------------------------------------------------
+        // Navigation Mesh Internal Calls (NavMesh + NavAgentComponent)
+        // ---------------------------------------------------------------------
+        uint32_t NavMeshIsBaked(uint32_t profile)
+        {
+            const auto nav = s_Scene ? s_Scene->GetNavWorld() : nullptr;
+            return (nav && nav->IsBaked(profile)) ? 1u : 0u;
+        }
+        int32_t NavMeshGetTileCount(uint32_t profile)
+        {
+            const auto nav = s_Scene ? s_Scene->GetNavWorld() : nullptr;
+            return nav ? static_cast<int32_t>(nav->GetTileCount(profile)) : 0;
+        }
+        uint32_t NavMeshBake(uint32_t async)
+        {
+            return (s_Scene && s_Scene->BakeNavMesh(async != 0, false)) ? 1u : 0u;
+        }
+        void NavMeshClear()
+        {
+            if (s_Scene)
+                s_Scene->ClearNavMesh();
+        }
+        uint32_t NavMeshSamplePosition(uint32_t profile, const glm::vec3* pos, float radius, glm::vec3* outNearest)
+        {
+            const auto nav = s_Scene ? s_Scene->GetNavWorld() : nullptr;
+            if (!nav || !pos)
+                return 0u;
+            const NavSampleResult res = nav->FindNearestPoint(profile, glm::dvec3(*pos), glm::dvec3(std::max(radius, 1.0f)));
+            if (!res.Valid)
+                return 0u;
+            if (outNearest)
+                *outNearest = glm::vec3(res.Position);
+            return 1u;
+        }
+        int32_t NavMeshFindPath(uint32_t profile, const glm::vec3* start, const glm::vec3* end, glm::vec3* outPoints, int32_t capacity)
+        {
+            const auto nav = s_Scene ? s_Scene->GetNavWorld() : nullptr;
+            if (!nav || !start || !end)
+                return 0;
+            const NavPathResult res = nav->FindPath(profile, glm::dvec3(*start), glm::dvec3(*end));
+            if (!res.Valid)
+                return 0;
+            const int32_t total = static_cast<int32_t>(res.Points.size());
+            if (outPoints && capacity > 0)
+            {
+                const int32_t n = std::min(total, capacity);
+                for (int32_t i = 0; i < n; ++i)
+                    outPoints[i] = glm::vec3(res.Points[static_cast<size_t>(i)]);
+            }
+            return total;
+        }
+        uint32_t NavMeshRaycast(uint32_t profile, const glm::vec3* start, const glm::vec3* end, glm::vec3* outHitPos, glm::vec3* outHitNormal, float* outHitFraction)
+        {
+            const auto nav = s_Scene ? s_Scene->GetNavWorld() : nullptr;
+            if (!nav || !start || !end)
+                return 0u;
+            const NavRaycastResult res = nav->Raycast(profile, glm::dvec3(*start), glm::dvec3(*end));
+            if (!res.Valid)
+                return 0u;
+            if (outHitPos) *outHitPos = glm::vec3(res.HitPosition);
+            if (outHitNormal) *outHitNormal = res.HitNormal;
+            if (outHitFraction) *outHitFraction = res.HitFraction;
+            return res.Hit ? 1u : 0u;
+        }
+        uint32_t NavMeshAddBoxObstacle(uint32_t profile, const glm::vec3* center, const glm::vec3* halfExtents, float yawRad)
+        {
+            const auto nav = s_Scene ? s_Scene->GetNavWorld() : nullptr;
+            if (!nav || !center || !halfExtents)
+                return 0u;
+            return nav->AddBoxObstacle(profile, glm::dvec3(*center), glm::dvec3(*halfExtents), yawRad);
+        }
+        uint32_t NavMeshAddCylinderObstacle(uint32_t profile, const glm::vec3* pos, float radius, float height)
+        {
+            const auto nav = s_Scene ? s_Scene->GetNavWorld() : nullptr;
+            if (!nav || !pos)
+                return 0u;
+            return nav->AddCylinderObstacle(profile, glm::dvec3(*pos), radius, height);
+        }
+        void NavMeshRemoveObstacle(uint32_t profile, uint32_t id)
+        {
+            if (const auto nav = s_Scene ? s_Scene->GetNavWorld() : nullptr)
+                nav->RemoveObstacle(profile, id);
+        }
+        uint32_t NavMeshUpdateObstacles(uint32_t profile)
+        {
+            const auto nav = s_Scene ? s_Scene->GetNavWorld() : nullptr;
+            return (nav && nav->UpdateObstacles(profile, 64)) ? 1u : 0u;
+        }
+
+        NavAgentComponent* FindNavAgent(uint64_t entityID)
+        {
+            if (!s_Scene)
+                return nullptr;
+            Entity entity = s_Scene->GetEntityByUUID(UUID(entityID));
+            return (entity && entity.HasComponent<NavAgentComponent>()) ? &entity.GetComponent<NavAgentComponent>() : nullptr;
+        }
+        float NavAgentGetSpeed(uint64_t entityID)
+        {
+            const NavAgentComponent* ag = FindNavAgent(entityID);
+            return ag ? ag->Speed : 0.0f;
+        }
+        void NavAgentSetSpeed(uint64_t entityID, float speed)
+        {
+            if (NavAgentComponent* ag = FindNavAgent(entityID))
+                ag->Speed = std::max(speed, 1.0f);
+        }
+        float NavAgentGetStoppingDistance(uint64_t entityID)
+        {
+            const NavAgentComponent* ag = FindNavAgent(entityID);
+            return ag ? ag->StoppingDistance : 0.0f;
+        }
+        void NavAgentSetStoppingDistance(uint64_t entityID, float dist)
+        {
+            if (NavAgentComponent* ag = FindNavAgent(entityID))
+                ag->StoppingDistance = std::max(dist, 0.0f);
+        }
+        uint32_t NavAgentGetEnabled(uint64_t entityID)
+        {
+            const NavAgentComponent* ag = FindNavAgent(entityID);
+            return (ag && ag->Enabled) ? 1u : 0u;
+        }
+        void NavAgentSetEnabled(uint64_t entityID, uint32_t enabled)
+        {
+            if (NavAgentComponent* ag = FindNavAgent(entityID))
+                ag->Enabled = enabled != 0;
+        }
+        void NavAgentGetDesiredVelocity(uint64_t entityID, glm::vec3* outVel)
+        {
+            const NavAgentComponent* ag = FindNavAgent(entityID);
+            if (outVel)
+                *outVel = ag ? ag->DesiredVelocity : glm::vec3(0.0f);
+        }
+        float NavAgentGetRemainingDistance(uint64_t entityID)
+        {
+            const NavAgentComponent* ag = FindNavAgent(entityID);
+            return ag ? ag->RemainingDistance : 0.0f;
+        }
+        uint32_t NavAgentGetArrived(uint64_t entityID)
+        {
+            const NavAgentComponent* ag = FindNavAgent(entityID);
+            return (ag && ag->Arrived) ? 1u : 0u;
+        }
+        uint32_t NavAgentGetHasDestination(uint64_t entityID)
+        {
+            const NavAgentComponent* ag = FindNavAgent(entityID);
+            return (ag && ag->HasDestination) ? 1u : 0u;
+        }
+        void NavAgentSetDestination(uint64_t entityID, const glm::vec3* dest)
+        {
+            if (NavAgentComponent* ag = FindNavAgent(entityID); ag && dest)
+            {
+                ag->Destination = glm::dvec3(*dest);
+                ag->HasDestination = true;
+                ag->DestinationDirty = true;
+                ag->Arrived = false;
+            }
+        }
+        void NavAgentStop(uint64_t entityID)
+        {
+            if (NavAgentComponent* ag = FindNavAgent(entityID))
+            {
+                ag->HasDestination = false;
+                ag->DestinationDirty = true;
+                ag->DesiredVelocity = glm::vec3(0.0f);
+                ag->RemainingDistance = 0.0f;
+            }
+        }
+        void NavAgentWarp(uint64_t entityID, const glm::vec3* pos)
+        {
+            if (!s_Scene || !pos)
+                return;
+            Entity entity = s_Scene->GetEntityByUUID(UUID(entityID));
+            if (!entity || !entity.HasComponent<NavAgentComponent>())
+                return;
+            auto& ag = entity.GetComponent<NavAgentComponent>();
+            auto& tc = entity.GetComponent<TransformComponent>();
+            tc.Translation = glm::dvec3(*pos);
+            if (entity.HasComponent<DirtyTransformComponent>())
+                entity.GetComponent<DirtyTransformComponent>().isDirty = true;
+            if (const auto nav = s_Scene->GetNavWorld(); nav && ag.RuntimeCrowdAgent != kInvalidNavCrowdAgent)
+            {
+                nav->RemoveCrowdAgent(ag.ProfileIndex, ag.RuntimeCrowdAgent);
+                ag.RuntimeCrowdAgent = kInvalidNavCrowdAgent;
             }
         }
 
@@ -2793,6 +3558,92 @@ namespace Nox
         assembly.AddInternalCall("Nox.InternalCalls", "UI_SetOpacity", reinterpret_cast<void*>(&UISetOpacity));
         assembly.AddInternalCall("Nox.InternalCalls", "UI_SetProgress", reinterpret_cast<void*>(&UISetProgress));
         assembly.AddInternalCall("Nox.InternalCalls", "UI_PlayStoryboard", reinterpret_cast<void*>(&UIPlayStoryboard));
+        assembly.AddInternalCall("Nox.InternalCalls", "Spline_GetLength", reinterpret_cast<void*>(&SplineGetLength));
+        assembly.AddInternalCall("Nox.InternalCalls", "Spline_GetKnotCount", reinterpret_cast<void*>(&SplineGetKnotCount));
+        assembly.AddInternalCall("Nox.InternalCalls", "Spline_GetClosed", reinterpret_cast<void*>(&SplineGetClosed));
+        assembly.AddInternalCall("Nox.InternalCalls", "Spline_SetClosed", reinterpret_cast<void*>(&SplineSetClosed));
+        assembly.AddInternalCall("Nox.InternalCalls", "Spline_EvaluateFrame", reinterpret_cast<void*>(&SplineEvaluateFrame));
+        assembly.AddInternalCall("Nox.InternalCalls", "Spline_EvaluateCurvature", reinterpret_cast<void*>(&SplineEvaluateCurvature));
+        assembly.AddInternalCall("Nox.InternalCalls", "Spline_EvaluateSlope", reinterpret_cast<void*>(&SplineEvaluateSlope));
+        assembly.AddInternalCall("Nox.InternalCalls", "Spline_FindClosestDistance", reinterpret_cast<void*>(&SplineFindClosestDistance));
+        assembly.AddInternalCall("Nox.InternalCalls", "Spline_AddKnot", reinterpret_cast<void*>(&SplineAddKnot));
+        assembly.AddInternalCall("Nox.InternalCalls", "Spline_SetKnotPosition", reinterpret_cast<void*>(&SplineSetKnotPosition));
+        assembly.AddInternalCall("Nox.InternalCalls", "Spline_RemoveKnot", reinterpret_cast<void*>(&SplineRemoveKnot));
+        assembly.AddInternalCall("Nox.InternalCalls", "Spline_Clear", reinterpret_cast<void*>(&SplineClear));
+        assembly.AddInternalCall("Nox.InternalCalls", "SplineGraph_GetNodeCount", reinterpret_cast<void*>(&SplineGraphGetNodeCount));
+        assembly.AddInternalCall("Nox.InternalCalls", "SplineGraph_GetEdgeCount", reinterpret_cast<void*>(&SplineGraphGetEdgeCount));
+        assembly.AddInternalCall("Nox.InternalCalls", "SplineGraph_Clear", reinterpret_cast<void*>(&SplineGraphClear));
+        assembly.AddInternalCall("Nox.InternalCalls", "SplineGraph_AddNode", reinterpret_cast<void*>(&SplineGraphAddNode));
+        assembly.AddInternalCall("Nox.InternalCalls", "SplineGraph_RemoveNode", reinterpret_cast<void*>(&SplineGraphRemoveNode));
+        assembly.AddInternalCall("Nox.InternalCalls", "SplineGraph_ConnectLine", reinterpret_cast<void*>(&SplineGraphConnectLine));
+        assembly.AddInternalCall("Nox.InternalCalls", "SplineGraph_ConnectSmooth", reinterpret_cast<void*>(&SplineGraphConnectSmooth));
+        assembly.AddInternalCall("Nox.InternalCalls", "SplineGraph_SplitEdge", reinterpret_cast<void*>(&SplineGraphSplitEdge));
+        assembly.AddInternalCall("Nox.InternalCalls", "SplineGraph_MergePassThroughNode", reinterpret_cast<void*>(&SplineGraphMergePassThroughNode));
+        assembly.AddInternalCall("Nox.InternalCalls", "SplineGraph_RemoveEdge", reinterpret_cast<void*>(&SplineGraphRemoveEdge));
+        assembly.AddInternalCall("Nox.InternalCalls", "SplineGraph_GetEdgeLength", reinterpret_cast<void*>(&SplineGraphGetEdgeLength));
+        assembly.AddInternalCall("Nox.InternalCalls", "SplineGraph_SetEdgeBlocked", reinterpret_cast<void*>(&SplineGraphSetEdgeBlocked));
+        assembly.AddInternalCall("Nox.InternalCalls", "SplineGraph_SetEdgeCost", reinterpret_cast<void*>(&SplineGraphSetEdgeCost));
+        assembly.AddInternalCall("Nox.InternalCalls", "SplineGraph_SetTransitionAllowed", reinterpret_cast<void*>(&SplineGraphSetTransitionAllowed));
+        assembly.AddInternalCall("Nox.InternalCalls", "SplineGraph_IsTransitionAllowed", reinterpret_cast<void*>(&SplineGraphIsTransitionAllowed));
+        assembly.AddInternalCall("Nox.InternalCalls", "SplineGraph_FindNearestNode", reinterpret_cast<void*>(&SplineGraphFindNearestNode));
+        assembly.AddInternalCall("Nox.InternalCalls", "SplineGraph_FindNearestPoint", reinterpret_cast<void*>(&SplineGraphFindNearestPoint));
+        assembly.AddInternalCall("Nox.InternalCalls", "SplineGraph_FindPath", reinterpret_cast<void*>(&SplineGraphFindPath));
+        assembly.AddInternalCall("Nox.InternalCalls", "SplineGraph_AdvanceCursor", reinterpret_cast<void*>(&SplineGraphAdvanceCursor));
+        assembly.AddInternalCall("Nox.InternalCalls", "SplineGraph_EvaluateCursorFrame", reinterpret_cast<void*>(&SplineGraphEvaluateCursorFrame));
+        assembly.AddInternalCall("Nox.InternalCalls", "SplineGraph_AddOccupancy", reinterpret_cast<void*>(&SplineGraphAddOccupancy));
+        assembly.AddInternalCall("Nox.InternalCalls", "SplineGraph_RemoveOccupancyOwner", reinterpret_cast<void*>(&SplineGraphRemoveOccupancyOwner));
+        assembly.AddInternalCall("Nox.InternalCalls", "SplineGraph_DistanceToNextOccupant", reinterpret_cast<void*>(&SplineGraphDistanceToNextOccupant));
+        assembly.AddInternalCall("Nox.InternalCalls", "SplineGraph_TryReserveNode", reinterpret_cast<void*>(&SplineGraphTryReserveNode));
+        assembly.AddInternalCall("Nox.InternalCalls", "SplineGraph_ReleaseNode", reinterpret_cast<void*>(&SplineGraphReleaseNode));
+        assembly.AddInternalCall("Nox.InternalCalls", "SplineFollower_GetSplineEntity", reinterpret_cast<void*>(&SplineFollowerGetSplineEntity));
+        assembly.AddInternalCall("Nox.InternalCalls", "SplineFollower_SetSplineEntity", reinterpret_cast<void*>(&SplineFollowerSetSplineEntity));
+        assembly.AddInternalCall("Nox.InternalCalls", "SplineFollower_GetDistance", reinterpret_cast<void*>(&SplineFollowerGetDistance));
+        assembly.AddInternalCall("Nox.InternalCalls", "SplineFollower_SetDistance", reinterpret_cast<void*>(&SplineFollowerSetDistance));
+        assembly.AddInternalCall("Nox.InternalCalls", "SplineFollower_GetSpeed", reinterpret_cast<void*>(&SplineFollowerGetSpeed));
+        assembly.AddInternalCall("Nox.InternalCalls", "SplineFollower_SetSpeed", reinterpret_cast<void*>(&SplineFollowerSetSpeed));
+        assembly.AddInternalCall("Nox.InternalCalls", "SplineFollower_GetPlaying", reinterpret_cast<void*>(&SplineFollowerGetPlaying));
+        assembly.AddInternalCall("Nox.InternalCalls", "SplineFollower_SetPlaying", reinterpret_cast<void*>(&SplineFollowerSetPlaying));
+        assembly.AddInternalCall("Nox.InternalCalls", "SplineFollower_GetMode", reinterpret_cast<void*>(&SplineFollowerGetMode));
+        assembly.AddInternalCall("Nox.InternalCalls", "SplineFollower_SetMode", reinterpret_cast<void*>(&SplineFollowerSetMode));
+        assembly.AddInternalCall("Nox.InternalCalls", "SplineMesh_GetProfile", reinterpret_cast<void*>(&SplineMeshGetProfile));
+        assembly.AddInternalCall("Nox.InternalCalls", "SplineMesh_SetProfile", reinterpret_cast<void*>(&SplineMeshSetProfile));
+        assembly.AddInternalCall("Nox.InternalCalls", "SplineMesh_GetWidth", reinterpret_cast<void*>(&SplineMeshGetWidth));
+        assembly.AddInternalCall("Nox.InternalCalls", "SplineMesh_SetWidth", reinterpret_cast<void*>(&SplineMeshSetWidth));
+        assembly.AddInternalCall("Nox.InternalCalls", "SplineMesh_GetHeight", reinterpret_cast<void*>(&SplineMeshGetHeight));
+        assembly.AddInternalCall("Nox.InternalCalls", "SplineMesh_SetHeight", reinterpret_cast<void*>(&SplineMeshSetHeight));
+        assembly.AddInternalCall("Nox.InternalCalls", "SplineMesh_GetGenerateCollision", reinterpret_cast<void*>(&SplineMeshGetGenerateCollision));
+        assembly.AddInternalCall("Nox.InternalCalls", "SplineMesh_SetGenerateCollision", reinterpret_cast<void*>(&SplineMeshSetGenerateCollision));
+        assembly.AddInternalCall("Nox.InternalCalls", "SplineMesh_Rebuild", reinterpret_cast<void*>(&SplineMeshRebuild));
+        assembly.AddInternalCall("Nox.InternalCalls", "SplineInstancer_GetSpacing", reinterpret_cast<void*>(&SplineInstancerGetSpacing));
+        assembly.AddInternalCall("Nox.InternalCalls", "SplineInstancer_SetSpacing", reinterpret_cast<void*>(&SplineInstancerSetSpacing));
+        assembly.AddInternalCall("Nox.InternalCalls", "SplineInstancer_GetCount", reinterpret_cast<void*>(&SplineInstancerGetCount));
+        assembly.AddInternalCall("Nox.InternalCalls", "SplineInstancer_SetCount", reinterpret_cast<void*>(&SplineInstancerSetCount));
+        assembly.AddInternalCall("Nox.InternalCalls", "SplineInstancer_GetActiveCount", reinterpret_cast<void*>(&SplineInstancerGetActiveCount));
+        assembly.AddInternalCall("Nox.InternalCalls", "SplineInstancer_Rebuild", reinterpret_cast<void*>(&SplineInstancerRebuild));
+        assembly.AddInternalCall("Nox.InternalCalls", "NavMesh_IsBaked", reinterpret_cast<void*>(&NavMeshIsBaked));
+        assembly.AddInternalCall("Nox.InternalCalls", "NavMesh_GetTileCount", reinterpret_cast<void*>(&NavMeshGetTileCount));
+        assembly.AddInternalCall("Nox.InternalCalls", "NavMesh_Bake", reinterpret_cast<void*>(&NavMeshBake));
+        assembly.AddInternalCall("Nox.InternalCalls", "NavMesh_Clear", reinterpret_cast<void*>(&NavMeshClear));
+        assembly.AddInternalCall("Nox.InternalCalls", "NavMesh_SamplePosition", reinterpret_cast<void*>(&NavMeshSamplePosition));
+        assembly.AddInternalCall("Nox.InternalCalls", "NavMesh_FindPath", reinterpret_cast<void*>(&NavMeshFindPath));
+        assembly.AddInternalCall("Nox.InternalCalls", "NavMesh_Raycast", reinterpret_cast<void*>(&NavMeshRaycast));
+        assembly.AddInternalCall("Nox.InternalCalls", "NavMesh_AddBoxObstacle", reinterpret_cast<void*>(&NavMeshAddBoxObstacle));
+        assembly.AddInternalCall("Nox.InternalCalls", "NavMesh_AddCylinderObstacle", reinterpret_cast<void*>(&NavMeshAddCylinderObstacle));
+        assembly.AddInternalCall("Nox.InternalCalls", "NavMesh_RemoveObstacle", reinterpret_cast<void*>(&NavMeshRemoveObstacle));
+        assembly.AddInternalCall("Nox.InternalCalls", "NavMesh_UpdateObstacles", reinterpret_cast<void*>(&NavMeshUpdateObstacles));
+        assembly.AddInternalCall("Nox.InternalCalls", "NavAgent_GetSpeed", reinterpret_cast<void*>(&NavAgentGetSpeed));
+        assembly.AddInternalCall("Nox.InternalCalls", "NavAgent_SetSpeed", reinterpret_cast<void*>(&NavAgentSetSpeed));
+        assembly.AddInternalCall("Nox.InternalCalls", "NavAgent_GetStoppingDistance", reinterpret_cast<void*>(&NavAgentGetStoppingDistance));
+        assembly.AddInternalCall("Nox.InternalCalls", "NavAgent_SetStoppingDistance", reinterpret_cast<void*>(&NavAgentSetStoppingDistance));
+        assembly.AddInternalCall("Nox.InternalCalls", "NavAgent_GetEnabled", reinterpret_cast<void*>(&NavAgentGetEnabled));
+        assembly.AddInternalCall("Nox.InternalCalls", "NavAgent_SetEnabled", reinterpret_cast<void*>(&NavAgentSetEnabled));
+        assembly.AddInternalCall("Nox.InternalCalls", "NavAgent_GetDesiredVelocity", reinterpret_cast<void*>(&NavAgentGetDesiredVelocity));
+        assembly.AddInternalCall("Nox.InternalCalls", "NavAgent_GetRemainingDistance", reinterpret_cast<void*>(&NavAgentGetRemainingDistance));
+        assembly.AddInternalCall("Nox.InternalCalls", "NavAgent_GetArrived", reinterpret_cast<void*>(&NavAgentGetArrived));
+        assembly.AddInternalCall("Nox.InternalCalls", "NavAgent_GetHasDestination", reinterpret_cast<void*>(&NavAgentGetHasDestination));
+        assembly.AddInternalCall("Nox.InternalCalls", "NavAgent_SetDestination", reinterpret_cast<void*>(&NavAgentSetDestination));
+        assembly.AddInternalCall("Nox.InternalCalls", "NavAgent_Stop", reinterpret_cast<void*>(&NavAgentStop));
+        assembly.AddInternalCall("Nox.InternalCalls", "NavAgent_Warp", reinterpret_cast<void*>(&NavAgentWarp));
         assembly.AddInternalCall("Nox.InternalCalls", "UI_StopStoryboard", reinterpret_cast<void*>(&UIStopStoryboard));
         assembly.AddInternalCall("Nox.InternalCalls", "UI_FindPrimaryScreen", reinterpret_cast<void*>(&UIFindPrimaryScreen));
         assembly.UploadInternalCalls();

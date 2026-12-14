@@ -1,0 +1,1050 @@
+Scene: Untitled
+Entities:
+  - Entity: 9300000000000106
+    TagComponent:
+      Tag: Unwalkable Pit (NavModifier)
+    TransformComponent:
+      Translation: [-650, 50, 150]
+      Rotation: [0, 0, 0]
+      Scale: [1, 1, 1]
+    FolderComponent:
+      Path: 1 - 3D NavMesh Arena
+    NavModifierComponent:
+      HalfExtents: [220, 120, 220]
+      AreaId: 0
+      IncludeIn2D: true
+  - Entity: 9300000000000105
+    TagComponent:
+      Tag: NavMesh Bounds (3D Recast)
+    TransformComponent:
+      Translation: [0, 150, 0]
+      Rotation: [0, 0, 0]
+      Scale: [1, 1, 1]
+    FolderComponent:
+      Path: 1 - 3D NavMesh Arena
+    NavBoundsComponent:
+      SpaceMode: Mode3D
+      HalfExtents: [1750, 500, 1250]
+      AgentRadiusMeters: 0.45
+      AgentHeightMeters: 1.8
+      MaxClimbMeters: 0.25
+      MaxSlopeDegrees: 45
+      TileSizeMeters: 16
+      CellSizeMeters: 0.2
+      IncludeStaticMeshes: true
+      IncludeVoxelWorld: false
+      Include2DColliders: false
+      AutoBakeOnPlay: true
+      ShowDebug: true
+      BakedAssetPath: NavMesh/SplineNavShowcase.nnav
+  - Entity: 9300000000000113
+    TagComponent:
+      Tag: Ramp Curb Right
+    TransformComponent:
+      Translation: [1235, 130, 160]
+      Rotation: [0.271, 0, 0]
+      Scale: [0.25, 0.9, 7.6]
+    MeshComponent:
+      MeshHandle: 11025342519802008604
+      SubmeshIndex: 0
+      SubmeshCount: 1
+    FolderComponent:
+      Path: 1 - 3D NavMesh Arena
+    MaterialComponent:
+      MaterialAssets:
+        - 9065232913309162434
+    RigidBody3DComponent:
+      BodyType: Static
+      MotionQuality: Discrete
+      Mass: 0
+      LinearDamping: 0.05
+      AngularDamping: 0.05
+      GravityFactor: 1
+      AllowSleeping: true
+      IsSensor: false
+      Layer: 1
+    BoxCollider3DComponent:
+      HalfExtents: [50, 50, 50]
+      Offset: [0, 0, 0]
+      Friction: 0.5
+      Restitution: 0
+  - Entity: 9300000000000112
+    TagComponent:
+      Tag: Ramp Curb Left
+    TransformComponent:
+      Translation: [865, 130, 160]
+      Rotation: [0.271, 0, 0]
+      Scale: [0.25, 0.9, 7.6]
+    MeshComponent:
+      MeshHandle: 11025342519802008604
+      SubmeshIndex: 0
+      SubmeshCount: 1
+    FolderComponent:
+      Path: 1 - 3D NavMesh Arena
+    MaterialComponent:
+      MaterialAssets:
+        - 9065232913309162434
+    RigidBody3DComponent:
+      BodyType: Static
+      MotionQuality: Discrete
+      Mass: 0
+      LinearDamping: 0.05
+      AngularDamping: 0.05
+      GravityFactor: 1
+      AllowSleeping: true
+      IsSensor: false
+      Layer: 1
+    BoxCollider3DComponent:
+      HalfExtents: [50, 50, 50]
+      Offset: [0, 0, 0]
+      Friction: 0.5
+      Restitution: 0
+  - Entity: 9300000000000104
+    TagComponent:
+      Tag: Walkable Ramp
+    TransformComponent:
+      Translation: [1050, 82, 160]
+      Rotation: [0.271, 0, 0]
+      Scale: [3.5, 0.4, 7.6]
+    MeshComponent:
+      MeshHandle: 11025342519802008604
+      SubmeshIndex: 0
+      SubmeshCount: 1
+    FolderComponent:
+      Path: 1 - 3D NavMesh Arena
+    MaterialComponent:
+      MaterialAssets:
+        - 9065232913309162434
+    RigidBody3DComponent:
+      BodyType: Static
+      MotionQuality: Discrete
+      Mass: 0
+      LinearDamping: 0.05
+      AngularDamping: 0.05
+      GravityFactor: 1
+      AllowSleeping: true
+      IsSensor: false
+      Layer: 1
+    BoxCollider3DComponent:
+      HalfExtents: [50, 50, 50]
+      Offset: [0, 0, 0]
+      Friction: 0.5
+      Restitution: 0
+  - Entity: 9300000000000103
+    TagComponent:
+      Tag: Elevated Platform
+    TransformComponent:
+      Translation: [1050, 100, -550]
+      Rotation: [0, 0, 0]
+      Scale: [8, 2, 7]
+    MeshComponent:
+      MeshHandle: 11025342519802008604
+      SubmeshIndex: 0
+      SubmeshCount: 1
+    FolderComponent:
+      Path: 1 - 3D NavMesh Arena
+    MaterialComponent:
+      MaterialAssets:
+        - 9065232913309162434
+    RigidBody3DComponent:
+      BodyType: Static
+      MotionQuality: Discrete
+      Mass: 0
+      LinearDamping: 0.05
+      AngularDamping: 0.05
+      GravityFactor: 1
+      AllowSleeping: true
+      IsSensor: false
+      Layer: 1
+    BoxCollider3DComponent:
+      HalfExtents: [50, 50, 50]
+      Offset: [0, 0, 0]
+      Friction: 0.5
+      Restitution: 0
+  - Entity: 9300000000000102
+    TagComponent:
+      Tag: Dividing Wall
+    TransformComponent:
+      Translation: [0, 150, -350]
+      Rotation: [0, 0, 0]
+      Scale: [1.2, 3, 13]
+    MeshComponent:
+      MeshHandle: 11025342519802008604
+      SubmeshIndex: 0
+      SubmeshCount: 1
+    FolderComponent:
+      Path: 1 - 3D NavMesh Arena
+    MaterialComponent:
+      MaterialAssets:
+        - 9065232913309162434
+    RigidBody3DComponent:
+      BodyType: Static
+      MotionQuality: Discrete
+      Mass: 0
+      LinearDamping: 0.05
+      AngularDamping: 0.05
+      GravityFactor: 1
+      AllowSleeping: true
+      IsSensor: false
+      Layer: 1
+    BoxCollider3DComponent:
+      HalfExtents: [50, 50, 50]
+      Offset: [0, 0, 0]
+      Friction: 0.5
+      Restitution: 0
+  - Entity: 9300000000000101
+    TagComponent:
+      Tag: Arena Floor
+    TransformComponent:
+      Translation: [0, -25, 0]
+      Rotation: [0, 0, 0]
+      Scale: [30, 0.5, 20]
+    MeshComponent:
+      MeshHandle: 11025342519802008604
+      SubmeshIndex: 0
+      SubmeshCount: 1
+    FolderComponent:
+      Path: 1 - 3D NavMesh Arena
+    MaterialComponent:
+      MaterialAssets:
+        - 9065232913309162434
+    RigidBody3DComponent:
+      BodyType: Static
+      MotionQuality: Discrete
+      Mass: 0
+      LinearDamping: 0.05
+      AngularDamping: 0.05
+      GravityFactor: 1
+      AllowSleeping: true
+      IsSensor: false
+      Layer: 1
+    BoxCollider3DComponent:
+      HalfExtents: [50, 50, 50]
+      Offset: [0, 0, 0]
+      Friction: 0.5
+      Restitution: 0
+  - Entity: 9300000000000003
+    TagComponent:
+      Tag: Sky
+    TransformComponent:
+      Translation: [0, 0, 0]
+      Rotation: [0, 0, 0]
+      Scale: [1, 1, 1]
+    EnvironmentLightComponent:
+      Enabled: true
+      RadianceScale: [1, 1, 1]
+      Source: ProceduralSky
+      TexturePath: ""
+      Rotation: 0
+      RayleighScale: 1
+      MieScale: 1
+      OzoneScale: 1
+      MieAnisotropy: 0.8
+      GroundAlbedo: [0.3, 0.3, 0.3]
+      AltitudeKm: 0
+      AerialPerspectiveScale: 1
+      Clouds: true
+      CloudCoverage: 0.35
+      CloudDensity: 1
+      CloudBottomKm: 1.5
+      CloudThicknessKm: 2
+      CloudScaleKm: 8
+      CloudOffsetKm: [0, 0]
+      CloudWind: [0, 0]
+      SunThroughAtmosphere: true
+      Moon: true
+      MoonIntensity: 0.004
+      MoonColor: [0.75, 0.85, 1]
+      MoonAngularDiameter: 0.53
+      MoonOppositeSun: true
+      MoonElevation: 40
+      MoonAzimuth: 200
+      Stars: true
+      StarIntensity: 1
+      HeightFog: false
+      FogDensity: 0.5
+      FogHeightFalloff: 5
+      FogHeight: 0
+      FogStartDistance: 0
+      FogMaxOpacity: 1
+      FogFromEnvironment: true
+      FogColor: [1, 1, 1]
+      FogSunScattering: 0.05
+      FogSunExponent: 8
+  - Entity: 9300000000000002
+    TagComponent:
+      Tag: Sun
+    TransformComponent:
+      Translation: [0, 800, 0]
+      Rotation: [-0.85, 0.55, 0]
+      Scale: [1, 1, 1]
+    DirectionalLightComponent:
+      Color: [1, 1, 1]
+      Intensity: 10
+      AngularDiameter: 0.5357
+      ShadowSamples: 1
+  - Entity: 9300000000000001
+    TagComponent:
+      Tag: Camera
+    TransformComponent:
+      Translation: [1937.5435118675232, 1750, 1027.449413344264]
+      Rotation: [-0.6351997, 0.95520085, 0]
+      Scale: [0.99999684, 0.9999977, 0.99999666]
+    CameraComponent:
+      Camera:
+        ProjectionType: 0
+        PerspectiveFOV: 0.785398
+        PerspectiveNear: 10
+        PerspectiveFar: 100000
+        OrthographicSize: 10
+        OrthographicNear: -1
+        OrthographicFar: 1
+      Primary: true
+      FixedAspectRatio: false
+      AutoExposure: false
+      ManualEV100: 2
+      ExposureCompensation: 0
+      AutoExposureMinEV: -16
+      AutoExposureMaxEV: 16
+    ScriptComponent:
+      Classes:
+        - Facerun.FlyCamera
+      EntityReferences:
+        []
+      FieldOverrides:
+        - Class: Facerun.FlyCamera
+          Field: SpeedMetersPerSecond
+          Type: Float
+          Value: 12
+  - Entity: 9300000000000404
+    TagComponent:
+      Tag: 2D Obstacle Box
+    Active: false
+    TransformComponent:
+      Translation: [0, 120, 0]
+      Rotation: [0, 0, 0]
+      Scale: [3, 2, 0.5]
+    MeshComponent:
+      MeshHandle: 11025342519802008604
+      SubmeshIndex: 0
+      SubmeshCount: 1
+    FolderComponent:
+      Path: "4 - 2D Spline & Clipper2 NavMesh (Toggle Active)"
+    MaterialComponent:
+      MaterialAssets:
+        - 9065232913309162434
+    RigidBody2DComponent:
+      BodyType: Static
+      FixedRotation: true
+    BoxCollider2DComponent:
+      Offset: [0, 0]
+      Size: [50, 50]
+      Density: 1
+      Friction: 0.5
+      Restitution: 0
+      RestitutionThreshold: 0.5
+      RollingResistance: 0
+      TangentSpeed: 0
+  - Entity: 9300000000000403
+    TagComponent:
+      Tag: 2D NavMesh Bounds (Clipper2 PlaneXY)
+    Active: false
+    TransformComponent:
+      Translation: [0, 0, 0]
+      Rotation: [0, 0, 0]
+      Scale: [1, 1, 1]
+    FolderComponent:
+      Path: "4 - 2D Spline & Clipper2 NavMesh (Toggle Active)"
+    NavBoundsComponent:
+      SpaceMode: PlaneXY
+      HalfExtents: [1200, 800, 100]
+      AgentRadiusMeters: 0.4
+      AgentHeightMeters: 1.8
+      MaxClimbMeters: 0.5
+      MaxSlopeDegrees: 45
+      TileSizeMeters: 16
+      CellSizeMeters: 0.2
+      IncludeStaticMeshes: false
+      IncludeVoxelWorld: false
+      Include2DColliders: true
+      AutoBakeOnPlay: true
+      ShowDebug: true
+      BakedAssetPath: NavMesh/SplineNavShowcase2D.nnav
+  - Entity: 9300000000000402
+    TagComponent:
+      Tag: 2D Rolling Ball
+    Active: false
+    TransformComponent:
+      Translation: [-550, 320, 0]
+      Rotation: [0, 0, 0]
+      Scale: [0.9, 0.9, 0.9]
+    MeshComponent:
+      MeshHandle: 6911129549795693436
+      SubmeshIndex: 0
+      SubmeshCount: 1
+    FolderComponent:
+      Path: "4 - 2D Spline & Clipper2 NavMesh (Toggle Active)"
+    MaterialComponent:
+      MaterialAssets:
+        - 9065232913309162434
+    RigidBody2DComponent:
+      BodyType: Dynamic
+      FixedRotation: false
+    CircleCollider2DComponent:
+      Offset: [0, 0]
+      Radius: 50
+      Density: 1
+      Friction: 0.5
+      Restitution: 0.3
+      RestitutionThreshold: 0.5
+      RollingResistance: 0
+      TangentSpeed: 0
+  - Entity: 9300000000000401
+    TagComponent:
+      Tag: 2D Ground Spline (Box2D Chain)
+    Active: false
+    TransformComponent:
+      Translation: [0, 0, 0]
+      Rotation: [0, 0, 0]
+      Scale: [1, 1, 1]
+    FolderComponent:
+      Path: "4 - 2D Spline & Clipper2 NavMesh (Toggle Active)"
+    SplineComponent:
+      Dimension: PlaneXY
+      UpMode: PlaneNormal
+      ClosedLoop: false
+      ShowDebug: true
+      DebugColor: [0.9, 0.3, 1, 1]
+    SplineKnots:
+      - Pos: [-900, 120, 0]
+        In: [0, 0, 0]
+        Out: [0, 0, 0]
+        Scale: [1, 1]
+        Roll: 0
+        Mode: 1
+      - Pos: [-350, -140, 0]
+        In: [0, 0, 0]
+        Out: [0, 0, 0]
+        Scale: [1, 1]
+        Roll: 0
+        Mode: 1
+      - Pos: [250, -60, 0]
+        In: [0, 0, 0]
+        Out: [0, 0, 0]
+        Scale: [1, 1]
+        Roll: 0
+        Mode: 1
+      - Pos: [900, 160, 0]
+        In: [0, 0, 0]
+        Out: [0, 0, 0]
+        Scale: [1, 1]
+        Roll: 0
+        Mode: 1
+    SplineCollider2DComponent:
+      SplineEntity: 0
+      MaxError: 2
+      MaxSegmentLength: 80
+      Friction: 0.4
+      Restitution: 0.3
+      RollingResistance: 0
+      TangentSpeed: 2
+      IsLoop: false
+  - Entity: 9300000000000302
+    TagComponent:
+      Tag: Graph Train Mover
+    TransformComponent:
+      Translation: [-476.931834886985, 20, -2240.373749834437]
+      Rotation: [3.1415927, 1.0477383, 3.1415927]
+      Scale: [0.9999996, 0.7, 1.8000011]
+    MeshComponent:
+      MeshHandle: 11025342519802008604
+      SubmeshIndex: 0
+      SubmeshCount: 1
+    FolderComponent:
+      Path: "3 - Spatial SplineGraph (Y-Switch & Routing)"
+    MaterialComponent:
+      MaterialAssets:
+        - 9065232913309162434
+  - Entity: 9300000000000301
+    TagComponent:
+      Tag: TrackGraph (Y-Switch + Loop)
+    TransformComponent:
+      Translation: [0, 20, -1850]
+      Rotation: [0, 0, 0]
+      Scale: [1, 1, 1]
+    FolderComponent:
+      Path: "3 - Spatial SplineGraph (Y-Switch & Routing)"
+    SplineGraphComponent:
+      Dimension: PlaneXZ
+      SpatialCellSize: 400
+      DefaultMaxTurnAngleDegrees: 75
+      ShowDebug: true
+      DebugColor: [0.2, 0.9, 1, 1]
+    SplineGraphBinary: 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
+    ScriptComponent:
+      Classes:
+        - Facerun.SplineGraphDemo
+      EntityReferences:
+        - Class: Facerun.SplineGraphDemo
+          Field: Mover
+          Entity: 9300000000000302
+      FieldOverrides:
+        - Class: Facerun.SplineGraphDemo
+          Field: Speed
+          Type: Float
+          Value: 420
+  - Entity: 9300000000000206
+    TagComponent:
+      Tag: Spline Posts (Instancer)
+    TransformComponent:
+      Translation: [0, 0, 2320]
+      Rotation: [0, 0, 0]
+      Scale: [1, 1, 1]
+    RelationshipComponent:
+      Parent: 0
+      Children:
+        - 2824467485744497963
+        - 6732304567805322105
+        - 9977802741734498009
+        - 13581534693979289983
+        - 9768523384508906656
+        - 16886167866672719569
+        - 1823864170867779481
+        - 6059314293859630758
+        - 16228233486677342673
+        - 16964987692383525331
+        - 6539799464490994013
+        - 8640892199658569054
+        - 18055069422736957088
+        - 10119109380507822270
+        - 1519444820304797094
+        - 4360183560424394523
+        - 10239071333493843438
+        - 12261024207154314693
+        - 14383431957181276867
+        - 16589085354556838741
+        - 12499308787579240247
+        - 16695542823198750218
+    FolderComponent:
+      Path: 2 - 3D Splines (Mesh, Instancer, Follower)
+    SplineComponent:
+      Dimension: Space3D
+      UpMode: WorldUp
+      ClosedLoop: false
+      ShowDebug: true
+      DebugColor: [0.35, 1, 0.45, 1]
+    SplineKnots:
+      - Pos: [-1100, 0, 0]
+        In: [0, 0, 0]
+        Out: [0, 0, 0]
+        Scale: [1, 1]
+        Roll: 0
+        Mode: 1
+      - Pos: [-350, 0, 160]
+        In: [0, 0, 0]
+        Out: [0, 0, 0]
+        Scale: [1, 1]
+        Roll: 0
+        Mode: 1
+      - Pos: [350, 0, -140]
+        In: [0, 0, 0]
+        Out: [0, 0, 0]
+        Scale: [1, 1]
+        Roll: 0
+        Mode: 1
+      - Pos: [1100, 0, 0]
+        In: [0, 0, 0]
+        Out: [0, 0, 0]
+        Scale: [1, 1]
+        Roll: 0
+        Mode: 1
+    SplineInstancerComponent:
+      SplineEntity: 0
+      Mesh: 11025342519802008604
+      Material: 9065232913309162434
+      Spacing: 220
+      Count: 0
+      StartOffset: 0
+      EndOffset: 0
+      LocalOffset: [0, 60, 0]
+      LocalRotationDegrees: [0, 0, 0]
+      InstanceScale: [0.3, 1.2, 0.3]
+      AlignToSpline: true
+      AutoRebuild: true
+  - Entity: 9300000000000205
+    TagComponent:
+      Tag: Spline Deformed SourceMesh (Repeat Cones)
+    TransformComponent:
+      Translation: [0, 50, 1920]
+      Rotation: [0, 0, 0]
+      Scale: [1, 1, 1]
+    MeshComponent:
+      MeshHandle: 16153092757702982050
+      SubmeshIndex: 0
+      SubmeshCount: 1
+    FolderComponent:
+      Path: 2 - 3D Splines (Mesh, Instancer, Follower)
+    SplineComponent:
+      Dimension: Space3D
+      UpMode: WorldUp
+      ClosedLoop: false
+      ShowDebug: true
+      DebugColor: [0.95, 0.35, 0.85, 1]
+    SplineKnots:
+      - Pos: [-900, 0, 0]
+        In: [0, 0, 0]
+        Out: [0, 0, 0]
+        Scale: [1, 1]
+        Roll: 0
+        Mode: 1
+      - Pos: [-250, 0, 220]
+        In: [0, 0, 0]
+        Out: [0, 0, 0]
+        Scale: [1, 1]
+        Roll: 0
+        Mode: 1
+      - Pos: [350, 0, -180]
+        In: [0, 0, 0]
+        Out: [0, 0, 0]
+        Scale: [1, 1]
+        Roll: 0
+        Mode: 1
+      - Pos: [900, 0, 0]
+        In: [0, 0, 0]
+        Out: [0, 0, 0]
+        Scale: [1, 1]
+        Roll: 0
+        Mode: 1
+    SplineMeshComponent:
+      SplineEntity: 0
+      Profile: SourceMesh
+      SourceMesh: 17674066163854617595
+      Material: 9065232913309162434
+      ForwardAxis: PosZ
+      TileMode: Repeat
+      CrossSectionScale: [1, 1]
+      ProfileWidth: 100
+      ProfileHeight: 40
+      RadialSegments: 12
+      MaxError: 2
+      MaxSegmentLength: 80
+      CapEnds: true
+      StartDistance: 0
+      EndDistance: 0
+      RollStartDegrees: 0
+      RollEndDegrees: 0
+      UvScale: [1, 1]
+      GenerateCollision: false
+      AutoRebuild: true
+  - Entity: 9300000000000204
+    TagComponent:
+      Tag: Spline Pipe (3D Arch Tube)
+    TransformComponent:
+      Translation: [0, 40, 1200]
+      Rotation: [0, 0, 0]
+      Scale: [1, 1, 1]
+    MeshComponent:
+      MeshHandle: 10494685774882824550
+      SubmeshIndex: 0
+      SubmeshCount: 1
+    FolderComponent:
+      Path: 2 - 3D Splines (Mesh, Instancer, Follower)
+    SplineComponent:
+      Dimension: Space3D
+      UpMode: ParallelTransport
+      ClosedLoop: false
+      ShowDebug: true
+      DebugColor: [1, 0.55, 0.15, 1]
+    SplineKnots:
+      - Pos: [-900, 0, 0]
+        In: [0, 0, 0]
+        Out: [0, 0, 0]
+        Scale: [1, 1]
+        Roll: 0
+        Mode: 1
+      - Pos: [-350, 380, -60]
+        In: [0, 0, 0]
+        Out: [0, 0, 0]
+        Scale: [1, 1]
+        Roll: 0
+        Mode: 1
+      - Pos: [350, 380, 60]
+        In: [0, 0, 0]
+        Out: [0, 0, 0]
+        Scale: [1, 1]
+        Roll: 0
+        Mode: 1
+      - Pos: [900, 0, 0]
+        In: [0, 0, 0]
+        Out: [0, 0, 0]
+        Scale: [1, 1]
+        Roll: 0
+        Mode: 1
+    SplineMeshComponent:
+      SplineEntity: 0
+      Profile: Tube
+      SourceMesh: 0
+      Material: 9065232913309162434
+      ForwardAxis: PosZ
+      TileMode: Stretch
+      CrossSectionScale: [1, 1]
+      ProfileWidth: 70
+      ProfileHeight: 70
+      RadialSegments: 14
+      MaxError: 2
+      MaxSegmentLength: 80
+      CapEnds: true
+      StartDistance: 0
+      EndDistance: 0
+      RollStartDegrees: 0
+      RollEndDegrees: 0
+      UvScale: [1, 1]
+      GenerateCollision: false
+      AutoRebuild: true
+  - Entity: 9300000000000203
+    TagComponent:
+      Tag: Falling Physics Box (Spline Collision Test)
+    TransformComponent:
+      Translation: [-1197.0945836826133, -2440558.4064701437, -2200.1841043497598]
+      Rotation: [-2.9300442, 0.32325122, -0.029965017]
+      Scale: [1.1, 1.1, 1.1]
+    MeshComponent:
+      MeshHandle: 11025342519802008604
+      SubmeshIndex: 0
+      SubmeshCount: 1
+    FolderComponent:
+      Path: 2 - 3D Splines (Mesh, Instancer, Follower)
+    MaterialComponent:
+      MaterialAssets:
+        - 9065232913309162434
+    RigidBody3DComponent:
+      BodyType: Dynamic
+      MotionQuality: Discrete
+      Mass: 25
+      LinearDamping: 0.05
+      AngularDamping: 0.05
+      GravityFactor: 1
+      AllowSleeping: true
+      IsSensor: false
+      Layer: 1
+    BoxCollider3DComponent:
+      HalfExtents: [50, 50, 50]
+      Offset: [0, 0, 0]
+      Friction: 0.4
+      Restitution: 0.2
+  - Entity: 9300000000000202
+    TagComponent:
+      Tag: Spline Follower Shuttle
+    TransformComponent:
+      Translation: [-1058.0598938461173, 61.29101577339149, 1492.9090641856606]
+      Rotation: [-0.103873186, 1.0006207, 0.025678301]
+      Scale: [1, 0.7, 1.6]
+    MeshComponent:
+      MeshHandle: 11025342519802008604
+      SubmeshIndex: 0
+      SubmeshCount: 1
+    FolderComponent:
+      Path: 2 - 3D Splines (Mesh, Instancer, Follower)
+    MaterialComponent:
+      MaterialAssets:
+        - 9065232913309162434
+    SplineFollowerComponent:
+      SplineEntity: 9300000000000201
+      Distance: 165.83454966572936
+      Speed: 380
+      Mode: PingPong
+      AlignRotation: true
+      Playing: true
+      Reverse: false
+  - Entity: 9300000000000201
+    TagComponent:
+      Tag: Spline Road (Ribbon + 3D Collision)
+    TransformComponent:
+      Translation: [0, 40, 1550]
+      Rotation: [0, 0, 0]
+      Scale: [1, 1, 1]
+    MeshComponent:
+      MeshHandle: 7831733554695048890
+      SubmeshIndex: 0
+      SubmeshCount: 1
+    FolderComponent:
+      Path: 2 - 3D Splines (Mesh, Instancer, Follower)
+    SplineComponent:
+      Dimension: Space3D
+      UpMode: ParallelTransport
+      ClosedLoop: false
+      ShowDebug: true
+      DebugColor: [0.15, 0.85, 1, 1]
+    SplineKnots:
+      - Pos: [-1200, 0, -140]
+        In: [0, 0, 0]
+        Out: [0, 0, 0]
+        Scale: [1, 1]
+        Roll: 0
+        Mode: 1
+      - Pos: [-600, 90, 160]
+        In: [0, 0, 0]
+        Out: [0, 0, 0]
+        Scale: [1, 1]
+        Roll: 0
+        Mode: 1
+      - Pos: [0, 180, 0]
+        In: [0, 0, 0]
+        Out: [0, 0, 0]
+        Scale: [1, 1]
+        Roll: 0
+        Mode: 1
+      - Pos: [600, 90, -160]
+        In: [0, 0, 0]
+        Out: [0, 0, 0]
+        Scale: [1, 1]
+        Roll: 0
+        Mode: 1
+      - Pos: [1200, 0, 140]
+        In: [0, 0, 0]
+        Out: [0, 0, 0]
+        Scale: [1, 1]
+        Roll: 0
+        Mode: 1
+    SplineMeshComponent:
+      SplineEntity: 0
+      Profile: Ribbon
+      SourceMesh: 0
+      Material: 9065232913309162434
+      ForwardAxis: PosZ
+      TileMode: Stretch
+      CrossSectionScale: [1, 1]
+      ProfileWidth: 220
+      ProfileHeight: 20
+      RadialSegments: 12
+      MaxError: 2
+      MaxSegmentLength: 80
+      CapEnds: true
+      StartDistance: 0
+      EndDistance: 0
+      RollStartDegrees: 0
+      RollEndDegrees: 0
+      UvScale: [1, 1]
+      GenerateCollision: true
+      AutoRebuild: true
+    RigidBody3DComponent:
+      BodyType: Static
+      MotionQuality: Discrete
+      Mass: 1
+      LinearDamping: 0.05
+      AngularDamping: 0.05
+      GravityFactor: 1
+      AllowSleeping: true
+      IsSensor: false
+      Layer: 1
+    MeshCollider3DComponent:
+      Mesh: 7831733554695048890
+      Convex: false
+      SubmeshIndex: 0
+      SubmeshCount: 4294967295
+      Friction: 0.5
+      Restitution: 0
+  - Entity: 9300000000000111
+    TagComponent:
+      Tag: NavAgent 3 (Pyramid - Diagonal)
+    TransformComponent:
+      Translation: [764.982795715332, 9.999990463256836, 601.7048835754395]
+      Rotation: [0, -1.5394058, 0]
+      Scale: [0.9, 1.6, 0.9]
+    MeshComponent:
+      MeshHandle: 11246735619916862008
+      SubmeshIndex: 0
+      SubmeshCount: 1
+    FolderComponent:
+      Path: 1 - 3D NavMesh Arena
+    MaterialComponent:
+      MaterialAssets:
+        - 9065232913309162434
+    NavAgentComponent:
+      ProfileIndex: 0
+      RadiusMeters: 0.45
+      HeightMeters: 1.8
+      Speed: 410
+      Acceleration: 900
+      StoppingDistance: 60
+      SeparationWeight: 2.5
+      AutoRotate: true
+      ObstacleAvoidance: true
+      Enabled: true
+    ScriptComponent:
+      Classes:
+        - Facerun.NavPatrolAgent
+      EntityReferences:
+        []
+      FieldOverrides:
+        - Class: Facerun.NavPatrolAgent
+          Field: PointA
+          Type: Vector3
+          Value: [-900, 0, 650]
+        - Class: Facerun.NavPatrolAgent
+          Field: PointB
+          Type: Vector3
+          Value: [1050, 0, 150]
+        - Class: Facerun.NavPatrolAgent
+          Field: WaitSeconds
+          Type: Float
+          Value: 0.3
+  - Entity: 9300000000000110
+    TagComponent:
+      Tag: NavAgent 2 (Sphere - East to West)
+    TransformComponent:
+      Translation: [-1002.5212287902832, 9.999990463256836, 412.3904228210449]
+      Rotation: [0, 1.4414917, 0]
+      Scale: [0.9, 1.4, 0.9]
+    MeshComponent:
+      MeshHandle: 6911129549795693436
+      SubmeshIndex: 0
+      SubmeshCount: 1
+    FolderComponent:
+      Path: 1 - 3D NavMesh Arena
+    MaterialComponent:
+      MaterialAssets:
+        - 9065232913309162434
+    NavAgentComponent:
+      ProfileIndex: 0
+      RadiusMeters: 0.45
+      HeightMeters: 1.8
+      Speed: 340
+      Acceleration: 900
+      StoppingDistance: 60
+      SeparationWeight: 2.5
+      AutoRotate: true
+      ObstacleAvoidance: true
+      Enabled: true
+    ScriptComponent:
+      Classes:
+        - Facerun.NavPatrolAgent
+      EntityReferences:
+        []
+      FieldOverrides:
+        - Class: Facerun.NavPatrolAgent
+          Field: PointA
+          Type: Vector3
+          Value: [1100, 0, 500]
+        - Class: Facerun.NavPatrolAgent
+          Field: PointB
+          Type: Vector3
+          Value: [-1100, 0, 400]
+        - Class: Facerun.NavPatrolAgent
+          Field: WaitSeconds
+          Type: Float
+          Value: 0.4
+  - Entity: 9300000000000109
+    TagComponent:
+      Tag: NavAgent 1 (Cone - West to Platform)
+    TransformComponent:
+      Translation: [239.0486240386963, 9.999990463256836, 506.2530994415283]
+      Rotation: [0, -1.7295297, 0]
+      Scale: [0.8, 1.8, 0.8]
+    MeshComponent:
+      MeshHandle: 17674066163854617595
+      SubmeshIndex: 0
+      SubmeshCount: 1
+    FolderComponent:
+      Path: 1 - 3D NavMesh Arena
+    MaterialComponent:
+      MaterialAssets:
+        - 9065232913309162434
+    NavAgentComponent:
+      ProfileIndex: 0
+      RadiusMeters: 0.45
+      HeightMeters: 1.8
+      Speed: 380
+      Acceleration: 900
+      StoppingDistance: 60
+      SeparationWeight: 2.5
+      AutoRotate: true
+      ObstacleAvoidance: true
+      Enabled: true
+    ScriptComponent:
+      Classes:
+        - Facerun.NavPatrolAgent
+      EntityReferences:
+        []
+      FieldOverrides:
+        - Class: Facerun.NavPatrolAgent
+          Field: PointA
+          Type: Vector3
+          Value: [-1100, 0, -500]
+        - Class: Facerun.NavPatrolAgent
+          Field: PointB
+          Type: Vector3
+          Value: [1050, 200, -550]
+        - Class: Facerun.NavPatrolAgent
+          Field: WaitSeconds
+          Type: Float
+          Value: 0.5
+  - Entity: 9300000000000108
+    TagComponent:
+      Tag: Doorway Gate (NavObstacle)
+    TransformComponent:
+      Translation: [0, 100, 650]
+      Rotation: [0, 0, 0]
+      Scale: [1.4, 2, 2.2]
+    MeshComponent:
+      MeshHandle: 11025342519802008604
+      SubmeshIndex: 0
+      SubmeshCount: 1
+    FolderComponent:
+      Path: 1 - 3D NavMesh Arena
+    MaterialComponent:
+      MaterialAssets:
+        - 9065232913309162434
+    NavObstacleComponent:
+      Shape: Box
+      HalfExtents: [50, 50, 50]
+      Radius: 50
+      Height: 100
+      Carve: true
+      CarveOnlyStationary: true
+      TimeToStationary: 0.4
+      MoveThresholdMeters: 0.15
+      RecarveIntervalSeconds: 0.25
+      AvoidanceEnabled: true
+      Enabled: true
+    ScriptComponent:
+      Classes:
+        - Facerun.OscillatingNavObstacle
+      EntityReferences:
+        []
+      FieldOverrides:
+        - Class: Facerun.OscillatingNavObstacle
+          Field: SlideAxis
+          Type: Vector3
+          Value: [0, 0, 1]
+        - Class: Facerun.OscillatingNavObstacle
+          Field: SlideDistance
+          Type: Float
+          Value: 235
+        - Class: Facerun.OscillatingNavObstacle
+          Field: EndPauseSeconds
+          Type: Float
+          Value: 1.5
+        - Class: Facerun.OscillatingNavObstacle
+          Field: Frequency
+          Type: Float
+          Value: 0.55
+        - Class: Facerun.OscillatingNavObstacle
+          Field: Moving
+          Type: Bool
+          Value: true
+  - Entity: 9300000000000107
+    TagComponent:
+      Tag: Jump Link (NavLink)
+    TransformComponent:
+      Translation: [650, 0, -550]
+      Rotation: [0, 0, 0]
+      Scale: [1, 1, 1]
+    FolderComponent:
+      Path: 1 - 3D NavMesh Arena
+    NavLinkComponent:
+      StartOffset: [-220, 5, 0]
+      EndOffset: [160, 205, 0]
+      RadiusMeters: 0.7
+      Bidirectional: true
+      AreaId: 63

@@ -65,6 +65,56 @@ namespace Nox
                 { "AlwaysLoaded", "Always Loaded", static_cast<int64_t>(WorldPartitionComponent::LoadingMode::AlwaysLoaded) }
             });
 
+            reg.RegisterEnum("SplineDimension", {
+                { "Space3D", "3D Space",    static_cast<int64_t>(SplineDimension::Space3D) },
+                { "PlaneXY", "2D Plane XY", static_cast<int64_t>(SplineDimension::PlaneXY) },
+                { "PlaneXZ", "2.5D Plane XZ", static_cast<int64_t>(SplineDimension::PlaneXZ) }
+            });
+
+            reg.RegisterEnum("SplineUpMode", {
+                { "WorldUp",           "World Up",           static_cast<int64_t>(SplineUpMode::WorldUp) },
+                { "ParallelTransport", "Parallel Transport", static_cast<int64_t>(SplineUpMode::ParallelTransport) },
+                { "PlaneNormal",       "Plane Normal",       static_cast<int64_t>(SplineUpMode::PlaneNormal) }
+            });
+
+            reg.RegisterEnum("SplineFollowerLoopMode", {
+                { "Once",     "Once",      static_cast<int64_t>(SplineFollowerComponent::LoopMode::Once) },
+                { "Loop",     "Loop",      static_cast<int64_t>(SplineFollowerComponent::LoopMode::Loop) },
+                { "PingPong", "Ping-Pong", static_cast<int64_t>(SplineFollowerComponent::LoopMode::PingPong) }
+            });
+
+            reg.RegisterEnum("SplineProfileKind", {
+                { "SourceMesh", "Source Mesh", static_cast<int64_t>(SplineProfileKind::SourceMesh) },
+                { "Ribbon",     "Ribbon",      static_cast<int64_t>(SplineProfileKind::Ribbon) },
+                { "Tube",       "Tube",        static_cast<int64_t>(SplineProfileKind::Tube) },
+                { "Box",        "Box",         static_cast<int64_t>(SplineProfileKind::Box) }
+            });
+
+            reg.RegisterEnum("SplineForwardAxis", {
+                { "PosZ", "+Z", static_cast<int64_t>(SplineForwardAxis::PosZ) },
+                { "NegZ", "-Z", static_cast<int64_t>(SplineForwardAxis::NegZ) },
+                { "PosX", "+X", static_cast<int64_t>(SplineForwardAxis::PosX) },
+                { "NegX", "-X", static_cast<int64_t>(SplineForwardAxis::NegX) },
+                { "PosY", "+Y", static_cast<int64_t>(SplineForwardAxis::PosY) },
+                { "NegY", "-Y", static_cast<int64_t>(SplineForwardAxis::NegY) }
+            });
+
+            reg.RegisterEnum("SplineMeshTileMode", {
+                { "Stretch", "Stretch", static_cast<int64_t>(SplineMeshTileMode::Stretch) },
+                { "Repeat",  "Repeat",  static_cast<int64_t>(SplineMeshTileMode::Repeat) }
+            });
+
+            reg.RegisterEnum("NavSpaceMode", {
+                { "Mode3D",  "3D (Recast)",         static_cast<int64_t>(NavSpaceMode::Mode3D) },
+                { "PlaneXY", "2D Plane XY (Clipper2)", static_cast<int64_t>(NavSpaceMode::PlaneXY) },
+                { "PlaneXZ", "2.5D Plane XZ (Clipper2)", static_cast<int64_t>(NavSpaceMode::PlaneXZ) }
+            });
+
+            reg.RegisterEnum("NavObstacleShape", {
+                { "Box",      "Box",      static_cast<int64_t>(NavObstacleComponent::ShapeKind::Box) },
+                { "Cylinder", "Cylinder", static_cast<int64_t>(NavObstacleComponent::ShapeKind::Cylinder) }
+            });
+
             reg.RegisterEnum("WorldStreamingTargetState", {
                 { "Activated", "Activated", static_cast<int64_t>(WorldStreamingSourceComponent::TargetState::Activated) },
                 { "Loaded",    "Loaded",    static_cast<int64_t>(WorldStreamingSourceComponent::TargetState::Loaded) }
@@ -785,6 +835,180 @@ namespace Nox
 
             ReflectComponent<MetadataComponent>("MetadataComponent", "Metadata", "Core")
                 .Flags(kHybridRemovable);
+
+            const EnumDesc* splineDimEnum  = TypeRegistry::Get().FindEnum("SplineDimension");
+            const EnumDesc* splineUpEnum   = TypeRegistry::Get().FindEnum("SplineUpMode");
+            const EnumDesc* splineLoopEnum = TypeRegistry::Get().FindEnum("SplineFollowerLoopMode");
+
+            ReflectComponent<SplineComponent>("SplineComponent", "Spline", "Splines")
+                .Flags(TypeFlags::Removable | TypeFlags::McpEditable)
+                .OnAdded([](Entity e)
+                {
+                    if (e && e.HasComponent<SplineComponent>())
+                        e.GetComponent<SplineComponent>().EnsureDefaultKnots();
+                })
+                .Field("Dimension",  &SplineComponent::Dimension).Enum(splineDimEnum)
+                .Field("UpMode",     &SplineComponent::UpMode).DisplayName("Up Mode").Enum(splineUpEnum)
+                .Field("ClosedLoop", &SplineComponent::ClosedLoop).DisplayName("Closed Loop")
+                .Field("ShowDebug",  &SplineComponent::ShowDebug).DisplayName("Show Debug")
+                .Field("DebugColor", &SplineComponent::DebugColor, FieldKind::Color4).DisplayName("Debug Color");
+
+            ReflectComponent<SplineGraphComponent>("SplineGraphComponent", "Spline Graph", "Splines")
+                .Flags(TypeFlags::Removable | TypeFlags::McpEditable)
+                .Field("Dimension",                  &SplineGraphComponent::Dimension).Enum(splineDimEnum)
+                .Field("SpatialCellSize",            &SplineGraphComponent::SpatialCellSize).DisplayName("Spatial Cell Size").Speed(10.0f).Range(10.0, 100000.0)
+                .Field("DefaultMaxTurnAngleDegrees", &SplineGraphComponent::DefaultMaxTurnAngleDegrees).DisplayName("Max Turn Angle (deg)").Speed(1.0f).Range(5.0, 180.0)
+                .Field("ShowDebug",                  &SplineGraphComponent::ShowDebug).DisplayName("Show Debug")
+                .Field("DebugColor",                 &SplineGraphComponent::DebugColor, FieldKind::Color4).DisplayName("Debug Color");
+
+            ReflectComponent<SplineEdgeRefComponent>("SplineEdgeRefComponent", "Spline Edge Ref", "Splines")
+                .Flags(TypeFlags::Removable | TypeFlags::McpEditable)
+                .Field("GraphEntity",    &SplineEdgeRefComponent::GraphEntity).DisplayName("Graph Entity")
+                .Field("EdgeIndex",      &SplineEdgeRefComponent::EdgeIndex).DisplayName("Edge Index")
+                .Field("EdgeGeneration", &SplineEdgeRefComponent::EdgeGeneration).DisplayName("Edge Generation");
+
+            ReflectComponent<SplineFollowerComponent>("SplineFollowerComponent", "Spline Follower", "Splines")
+                .Flags(TypeFlags::Removable | TypeFlags::McpEditable)
+                .Field("SplineEntity",  &SplineFollowerComponent::SplineEntity).DisplayName("Spline Entity")
+                .Field("Distance",      &SplineFollowerComponent::Distance).Speed(5.0f).Range(0.0, 1e9)
+                .Field("Speed",         &SplineFollowerComponent::Speed).Speed(5.0f)
+                .Field("Mode",          &SplineFollowerComponent::Mode).DisplayName("Loop Mode").Enum(splineLoopEnum)
+                .Field("AlignRotation", &SplineFollowerComponent::AlignRotation).DisplayName("Align Rotation")
+                .Field("Playing",       &SplineFollowerComponent::Playing)
+                .Field("Reverse",       &SplineFollowerComponent::Reverse);
+
+            const EnumDesc* splineProfileEnum = TypeRegistry::Get().FindEnum("SplineProfileKind");
+            const EnumDesc* splineAxisEnum    = TypeRegistry::Get().FindEnum("SplineForwardAxis");
+            const EnumDesc* splineTileEnum    = TypeRegistry::Get().FindEnum("SplineMeshTileMode");
+
+            auto isSourceMeshProfile = [](const SplineMeshComponent& c) { return c.Profile == SplineProfileKind::SourceMesh; };
+            auto isProceduralProfile = [](const SplineMeshComponent& c) { return c.Profile != SplineProfileKind::SourceMesh; };
+            auto isTubeProfile       = [](const SplineMeshComponent& c) { return c.Profile == SplineProfileKind::Tube; };
+
+            ReflectComponent<SplineMeshComponent>("SplineMeshComponent", "Spline Mesh", "Splines")
+                .Flags(TypeFlags::Removable | TypeFlags::McpEditable)
+                .OnAdded([](Entity e)
+                {
+                    if (e && e.HasComponent<SplineMeshComponent>())
+                        e.GetComponent<SplineMeshComponent>().Dirty = true;
+                })
+                .Field("SplineEntity",      &SplineMeshComponent::SplineEntity).DisplayName("Spline Entity")
+                .Field("Profile",           &SplineMeshComponent::Profile).Enum(splineProfileEnum).RebuildsInspector()
+                .Field("SourceMesh",        &SplineMeshComponent::SourceMesh).DisplayName("Source Mesh").AssetTypes({ AssetType::StaticMesh, AssetType::Mesh }).VisibleIf(isSourceMeshProfile)
+                .Field("Material",          &SplineMeshComponent::Material).AssetTypes({ AssetType::Material })
+                .Field("ForwardAxis",       &SplineMeshComponent::ForwardAxis).DisplayName("Forward Axis").Enum(splineAxisEnum).VisibleIf(isSourceMeshProfile)
+                .Field("TileMode",          &SplineMeshComponent::TileMode).DisplayName("Tile Mode").Enum(splineTileEnum).VisibleIf(isSourceMeshProfile)
+                .Field("CrossSectionScale", &SplineMeshComponent::CrossSectionScale).DisplayName("Cross-Section Scale").Speed(0.05f).VisibleIf(isSourceMeshProfile)
+                .Field("ProfileWidth",      &SplineMeshComponent::ProfileWidth).DisplayName("Width").Unit(FieldUnit::Length).Speed(2.0f).Range(1.0, 100000.0).VisibleIf(isProceduralProfile)
+                .Field("ProfileHeight",     &SplineMeshComponent::ProfileHeight).DisplayName("Height").Unit(FieldUnit::Length).Speed(2.0f).Range(1.0, 100000.0).VisibleIf(isProceduralProfile)
+                .Field("RadialSegments",    &SplineMeshComponent::RadialSegments).DisplayName("Radial Segments").Range(3.0, 64.0).VisibleIf(isTubeProfile)
+                .Field("MaxError",          &SplineMeshComponent::MaxError).DisplayName("Max Chord Error").Unit(FieldUnit::Length).Speed(0.25f).Range(0.1, 1000.0).VisibleIf(isProceduralProfile)
+                .Field("MaxSegmentLength",  &SplineMeshComponent::MaxSegmentLength).DisplayName("Max Segment Length").Unit(FieldUnit::Length).Speed(5.0f).Range(5.0, 100000.0).VisibleIf(isProceduralProfile)
+                .Field("CapEnds",           &SplineMeshComponent::CapEnds).DisplayName("Cap Ends").VisibleIf(isProceduralProfile)
+                .Field("StartDistance",     &SplineMeshComponent::StartDistance).DisplayName("Start Distance").Unit(FieldUnit::Length).Speed(5.0f).Range(0.0, 1e9)
+                .Field("EndDistance",       &SplineMeshComponent::EndDistance).DisplayName("End Distance (0=Full)").Unit(FieldUnit::Length).Speed(5.0f).Range(0.0, 1e9)
+                .Field("RollStartDegrees",  &SplineMeshComponent::RollStartDegrees).DisplayName("Start Roll (deg)").Speed(1.0f)
+                .Field("RollEndDegrees",    &SplineMeshComponent::RollEndDegrees).DisplayName("End Roll (deg)").Speed(1.0f)
+                .Field("UvScale",           &SplineMeshComponent::UvScale).DisplayName("UV Scale").Speed(0.05f)
+                .Field("GenerateCollision", &SplineMeshComponent::GenerateCollision).DisplayName("Generate 3D Collision")
+                .Field("AutoRebuild",       &SplineMeshComponent::AutoRebuild).DisplayName("Auto Rebuild");
+
+            ReflectComponent<SplineInstancerComponent>("SplineInstancerComponent", "Spline Instancer", "Splines")
+                .Flags(TypeFlags::Removable | TypeFlags::McpEditable)
+                .OnAdded([](Entity e)
+                {
+                    if (e && e.HasComponent<SplineInstancerComponent>())
+                        e.GetComponent<SplineInstancerComponent>().Dirty = true;
+                })
+                .Field("SplineEntity",         &SplineInstancerComponent::SplineEntity).DisplayName("Spline Entity")
+                .Field("Mesh",                 &SplineInstancerComponent::Mesh).AssetTypes({ AssetType::StaticMesh, AssetType::Mesh })
+                .Field("Material",             &SplineInstancerComponent::Material).AssetTypes({ AssetType::Material })
+                .Field("Spacing",              &SplineInstancerComponent::Spacing).Unit(FieldUnit::Length).Speed(5.0f).Range(1.0, 100000.0)
+                .Field("Count",                &SplineInstancerComponent::Count).DisplayName("Fixed Count (0=Spacing)").Range(0.0, 2048.0)
+                .Field("StartOffset",          &SplineInstancerComponent::StartOffset).DisplayName("Start Offset").Unit(FieldUnit::Length).Speed(5.0f).Range(0.0, 1e9)
+                .Field("EndOffset",            &SplineInstancerComponent::EndOffset).DisplayName("End Offset").Unit(FieldUnit::Length).Speed(5.0f).Range(0.0, 1e9)
+                .Field("LocalOffset",          &SplineInstancerComponent::LocalOffset).DisplayName("Local Offset (R/U/F)").Unit(FieldUnit::Length).Speed(2.0f)
+                .Field("LocalRotationDegrees", &SplineInstancerComponent::LocalRotationDegrees).DisplayName("Local Rotation (deg)").Speed(1.0f)
+                .Field("InstanceScale",        &SplineInstancerComponent::InstanceScale).DisplayName("Instance Scale").Speed(0.05f)
+                .Field("AlignToSpline",        &SplineInstancerComponent::AlignToSpline).DisplayName("Align To Spline")
+                .Field("AutoRebuild",          &SplineInstancerComponent::AutoRebuild).DisplayName("Auto Rebuild");
+
+            ReflectComponent<SplineCollider2DComponent>("SplineCollider2DComponent", "Spline Collider 2D", "Splines")
+                .Flags(TypeFlags::Removable | TypeFlags::McpEditable)
+                .Field("SplineEntity",      &SplineCollider2DComponent::SplineEntity).DisplayName("Spline Entity")
+                .Field("MaxError",          &SplineCollider2DComponent::MaxError).DisplayName("Max Chord Error").Unit(FieldUnit::Length).Speed(0.25f).Range(0.1, 1000.0)
+                .Field("MaxSegmentLength",  &SplineCollider2DComponent::MaxSegmentLength).DisplayName("Max Segment Length").Unit(FieldUnit::Length).Speed(5.0f).Range(5.0, 100000.0)
+                .Field("Friction",          &SplineCollider2DComponent::Friction).Speed(0.02f).Range(0.0, 10.0)
+                .Field("Restitution",       &SplineCollider2DComponent::Restitution).Speed(0.02f).Range(0.0, 2.0)
+                .Field("RollingResistance", &SplineCollider2DComponent::RollingResistance).DisplayName("Rolling Resistance").Speed(0.01f).Range(0.0, 10.0)
+                .Field("TangentSpeed",      &SplineCollider2DComponent::TangentSpeed).DisplayName("Tangent Speed (m/s)").Speed(0.1f)
+                .Field("IsLoop",            &SplineCollider2DComponent::IsLoop).DisplayName("Closed Loop");
+
+            const EnumDesc* navSpaceEnum = TypeRegistry::Get().FindEnum("NavSpaceMode");
+            const EnumDesc* navObstacleEnum = TypeRegistry::Get().FindEnum("NavObstacleShape");
+            auto isBoxObstacle = [](const NavObstacleComponent& c) { return c.Shape == NavObstacleComponent::ShapeKind::Box; };
+            auto isCylObstacle = [](const NavObstacleComponent& c) { return c.Shape == NavObstacleComponent::ShapeKind::Cylinder; };
+            auto isCarveEnabled = [](const NavObstacleComponent& c) { return c.Carve; };
+            auto isCarveStationary = [](const NavObstacleComponent& c) { return c.Carve && c.CarveOnlyStationary; };
+            auto isCarveContinuous = [](const NavObstacleComponent& c) { return c.Carve && !c.CarveOnlyStationary; };
+
+            ReflectComponent<NavBoundsComponent>("NavBoundsComponent", "NavMesh Bounds", "Navigation")
+                .Flags(TypeFlags::Removable | TypeFlags::McpEditable)
+                .Field("SpaceMode",           &NavBoundsComponent::SpaceMode).DisplayName("Space Mode").Enum(navSpaceEnum)
+                .Field("HalfExtents",         &NavBoundsComponent::HalfExtents).DisplayName("Half Extents").Unit(FieldUnit::Length).Speed(10.0f)
+                .Field("AgentRadiusMeters",   &NavBoundsComponent::AgentRadiusMeters).DisplayName("Agent Radius (m)").Speed(0.05f).Range(0.05, 20.0)
+                .Field("AgentHeightMeters",   &NavBoundsComponent::AgentHeightMeters).DisplayName("Agent Height (m)").Speed(0.05f).Range(0.2, 20.0)
+                .Field("MaxClimbMeters",      &NavBoundsComponent::MaxClimbMeters).DisplayName("Max Climb (m)").Speed(0.02f).Range(0.0, 5.0)
+                .Field("MaxSlopeDegrees",     &NavBoundsComponent::MaxSlopeDegrees).DisplayName("Max Slope (deg)").Speed(1.0f).Range(5.0, 85.0)
+                .Field("TileSizeMeters",      &NavBoundsComponent::TileSizeMeters).DisplayName("Tile Size (m)").Speed(1.0f).Range(4.0, 128.0)
+                .Field("CellSizeMeters",      &NavBoundsComponent::CellSizeMeters).DisplayName("Cell Size (m)").Speed(0.01f).Range(0.05, 2.0)
+                .Field("IncludeStaticMeshes", &NavBoundsComponent::IncludeStaticMeshes).DisplayName("Include Static Meshes")
+                .Field("IncludeVoxelWorld",   &NavBoundsComponent::IncludeVoxelWorld).DisplayName("Include Voxel World")
+                .Field("Include2DColliders",  &NavBoundsComponent::Include2DColliders).DisplayName("Include 2D Colliders")
+                .Field("AutoBakeOnPlay",      &NavBoundsComponent::AutoBakeOnPlay).DisplayName("Auto Bake On Play")
+                .Field("ShowDebug",           &NavBoundsComponent::ShowDebug).DisplayName("Show Debug Overlay")
+                .Field("BakedAssetPath",      &NavBoundsComponent::BakedAssetPath).DisplayName("Baked .nnav Path").Placeholder("NavMesh/Main.nnav");
+
+            ReflectComponent<NavModifierComponent>("NavModifierComponent", "NavMesh Modifier", "Navigation")
+                .Flags(TypeFlags::Removable | TypeFlags::McpEditable)
+                .Field("HalfExtents", &NavModifierComponent::HalfExtents).DisplayName("Half Extents").Unit(FieldUnit::Length).Speed(5.0f)
+                .Field("AreaId",      &NavModifierComponent::AreaId).DisplayName("Area ID (0=Block, 63=Walk)").Range(0.0, 63.0)
+                .Field("IncludeIn2D", &NavModifierComponent::IncludeIn2D).DisplayName("Include In 2D");
+
+            ReflectComponent<NavLinkComponent>("NavLinkComponent", "NavMesh Link", "Navigation")
+                .Flags(TypeFlags::Removable | TypeFlags::McpEditable)
+                .Field("StartOffset",   &NavLinkComponent::StartOffset).DisplayName("Start Offset").Unit(FieldUnit::Length).Speed(5.0f)
+                .Field("EndOffset",     &NavLinkComponent::EndOffset).DisplayName("End Offset").Unit(FieldUnit::Length).Speed(5.0f)
+                .Field("RadiusMeters",  &NavLinkComponent::RadiusMeters).DisplayName("Radius (m)").Speed(0.05f).Range(0.1, 10.0)
+                .Field("Bidirectional", &NavLinkComponent::Bidirectional)
+                .Field("AreaId",        &NavLinkComponent::AreaId).DisplayName("Area ID").Range(1.0, 63.0);
+
+            ReflectComponent<NavObstacleComponent>("NavObstacleComponent", "NavMesh Obstacle", "Navigation")
+                .Flags(TypeFlags::Removable | TypeFlags::McpEditable)
+                .Field("Shape",                  &NavObstacleComponent::Shape).Enum(navObstacleEnum).RebuildsInspector()
+                .Field("HalfExtents",            &NavObstacleComponent::HalfExtents).DisplayName("Half Extents").Unit(FieldUnit::Length).Speed(5.0f).VisibleIf(isBoxObstacle)
+                .Field("Radius",                 &NavObstacleComponent::Radius).Unit(FieldUnit::Length).Speed(2.0f).Range(1.0, 10000.0).VisibleIf(isCylObstacle)
+                .Field("Height",                 &NavObstacleComponent::Height).Unit(FieldUnit::Length).Speed(5.0f).Range(1.0, 10000.0).VisibleIf(isCylObstacle)
+                .Field("Carve",                  &NavObstacleComponent::Carve).RebuildsInspector()
+                .Field("CarveOnlyStationary",    &NavObstacleComponent::CarveOnlyStationary).DisplayName("Carve Only Stationary").VisibleIf(isCarveEnabled).RebuildsInspector()
+                .Field("TimeToStationary",       &NavObstacleComponent::TimeToStationary).DisplayName("Time To Stationary (s)").Speed(0.05f).Range(0.0, 10.0).VisibleIf(isCarveStationary)
+                .Field("MoveThresholdMeters",    &NavObstacleComponent::MoveThresholdMeters).DisplayName("Move Threshold (m)").Speed(0.05f).Range(0.05, 10.0).VisibleIf(isCarveEnabled)
+                .Field("RecarveIntervalSeconds", &NavObstacleComponent::RecarveIntervalSeconds).DisplayName("Recarve Interval (s)").Speed(0.02f).Range(0.0, 5.0).VisibleIf(isCarveContinuous)
+                .Field("AvoidanceEnabled",       &NavObstacleComponent::AvoidanceEnabled).DisplayName("Local Avoidance (RVO)")
+                .Field("Enabled",                &NavObstacleComponent::Enabled);
+
+            ReflectComponent<NavAgentComponent>("NavAgentComponent", "NavMesh Agent", "Navigation")
+                .Flags(TypeFlags::Removable | TypeFlags::McpEditable)
+                .Field("ProfileIndex",      &NavAgentComponent::ProfileIndex).DisplayName("Profile Index").Range(0.0, 16.0)
+                .Field("RadiusMeters",      &NavAgentComponent::RadiusMeters).DisplayName("Radius (m)").Speed(0.05f).Range(0.05, 10.0)
+                .Field("HeightMeters",      &NavAgentComponent::HeightMeters).DisplayName("Height (m)").Speed(0.05f).Range(0.2, 10.0)
+                .Field("Speed",             &NavAgentComponent::Speed).Unit(FieldUnit::Length).Speed(10.0f).Range(1.0, 100000.0)
+                .Field("Acceleration",      &NavAgentComponent::Acceleration).Unit(FieldUnit::Length).Speed(10.0f).Range(1.0, 100000.0)
+                .Field("StoppingDistance",  &NavAgentComponent::StoppingDistance).DisplayName("Stopping Distance").Unit(FieldUnit::Length).Speed(2.0f).Range(0.0, 10000.0)
+                .Field("SeparationWeight",  &NavAgentComponent::SeparationWeight).DisplayName("Separation Weight").Speed(0.1f).Range(0.0, 20.0)
+                .Field("AutoRotate",        &NavAgentComponent::AutoRotate).DisplayName("Auto Rotate")
+                .Field("ObstacleAvoidance", &NavAgentComponent::ObstacleAvoidance).DisplayName("Obstacle Avoidance")
+                .Field("Enabled",           &NavAgentComponent::Enabled);
         }
     }
 

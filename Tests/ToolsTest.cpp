@@ -113,6 +113,8 @@ static void TestGltfReferencedFiles()
 
 #include "VoxTests.inl"
 #include "VoxelWorldTests.inl"
+#include "SplineTests.inl"
+#include "NavTests.inl"
 #include "VoxelPhysicsTests.inl"
 #include "ReflectionTests.inl"
 #include "ProjectTests.inl"
@@ -872,6 +874,13 @@ int main()
     TestVoxelDiggablePieces();
     TestVoxelPieceReplication();
     TestVoxelPhysics();
+    TestSplineCurve();
+    TestSplineGraph();
+    TestSplineReflection();
+    TestSplineMeshBuilder();
+    TestNavMesh3D();
+    TestNavMesh2D();
+    TestNavCrowdBridgeAndReflection();
     TestProjectLibrary();
     TestStartupScreen();
     TestEngineFolder();

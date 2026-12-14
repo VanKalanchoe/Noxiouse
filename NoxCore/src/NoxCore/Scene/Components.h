@@ -34,6 +34,10 @@
 #include "NoxCore/Scripting/ScriptTypes.h"
 #include "NoxCore/Renderer/DataTypes.h"
 #include "NoxCore/Voxel/VoxelTypes.h"
+#include "NoxCore/Spline/SplineCurve.h"
+#include "NoxCore/Spline/SplineGraph.h"
+#include "NoxCore/Spline/SplineMeshBuilder.h"
+#include "NoxCore/Navigation/NavTypes.h"
 
 namespace Nox::Voxel { struct VoxelEdits; class VoxelWorld; }
 
@@ -1624,6 +1628,285 @@ namespace Nox
         bool Inactive = true;
     };
 
+    // -------------------------------------------------------------------------
+    // Splines & Spatial Route Graphs (docs/Splines_And_Navigation_Plan_2026-12.md)
+    // -------------------------------------------------------------------------
+
+    // A 2D or 3D continuous parametric spline owned by an entity (knots in local space, transformed by WorldTransformComponent).
+    struct SplineComponent
+    {
+        SplineCurve     Curve;
+        SplineDimension Dimension = SplineDimension::Space3D;
+        SplineUpMode    UpMode = SplineUpMode::WorldUp;
+        bool            ClosedLoop = false;
+        bool            ShowDebug = true;
+        glm::vec4       DebugColor{ 0.25f, 0.85f, 1.0f, 1.0f };
+
+        void SyncCurveSettings()
+        {
+            Curve.SetDimension(Dimension);
+            Curve.SetUpMode(UpMode);
+            Curve.SetClosed(ClosedLoop);
+        }
+
+        void EnsureDefaultKnots()
+        {
+            SyncCurveSettings();
+            if (Curve.GetKnotCount() == 0)
+            {
+                const double y = (Dimension == SplineDimension::PlaneXY) ? 0.0 : 50.0;
+                const double zMid = (Dimension == SplineDimension::PlaneXY) ? 0.0 : 120.0;
+                const double yMid = (Dimension == SplineDimension::PlaneXY) ? 120.0 : y;
+                Curve.AddKnot({ .Position = {   0.0, y,    0.0 }, .Mode = SplineKnotMode::AutoSmooth });
+                Curve.AddKnot({ .Position = { 300.0, yMid, zMid }, .Mode = SplineKnotMode::AutoSmooth });
+                Curve.AddKnot({ .Position = { 600.0, y,    0.0 }, .Mode = SplineKnotMode::AutoSmooth });
+            }
+        }
+    };
+
+    // Scene-owned runtime-mutable spatial route network (Hybrid SoA SplineGraph + optional ECS entity links).
+    struct SplineGraphComponent
+    {
+        std::shared_ptr<SplineGraph>          Graph = std::make_shared<SplineGraph>(1000.0);
+        std::shared_ptr<SplineGraphOccupancy> Occupancy = std::make_shared<SplineGraphOccupancy>();
+        SplineDimension Dimension = SplineDimension::Space3D;
+        float           SpatialCellSize = 1000.0f;
+        float           DefaultMaxTurnAngleDegrees = 95.0f;
+        bool            ShowDebug = true;
+        glm::vec4       DebugColor{ 1.0f, 0.72f, 0.2f, 1.0f };
+
+        void SyncGraphSettings()
+        {
+            if (!Graph)
+                Graph = std::make_shared<SplineGraph>(std::max(static_cast<double>(SpatialCellSize), 1.0));
+            if (!Occupancy)
+                Occupancy = std::make_shared<SplineGraphOccupancy>();
+            Graph->SetDimension(Dimension);
+            Graph->SetDefaultMaxTurnAngleDegrees(DefaultMaxTurnAngleDegrees);
+        }
+    };
+
+    // Optional ECS back-reference on a placed visual/collider entity representing an edge inside a SplineGraphComponent.
+    struct SplineEdgeRefComponent
+    {
+        UUID     GraphEntity = 0;
+        uint32_t EdgeIndex = ~0u;
+        uint32_t EdgeGeneration = 0;
+
+        SplineGraphEdgeId GetEdgeId() const { return { EdgeIndex, EdgeGeneration }; }
+        void SetEdgeId(SplineGraphEdgeId id) { EdgeIndex = id.Index; EdgeGeneration = id.Generation; }
+    };
+
+    // Moves an entity continuously along a SplineComponent (updated in parallel in Scene's SystemGraph).
+    struct SplineFollowerComponent
+    {
+        enum class LoopMode : uint8_t
+        {
+            Once = 0,
+            Loop = 1,
+            PingPong = 2
+        };
+
+        UUID     SplineEntity = 0;
+        double   Distance = 0.0;
+        float    Speed = 200.0f; // world units / second (2 m/s at 100 units/m)
+        LoopMode Mode = LoopMode::Loop;
+        bool     AlignRotation = true;
+        bool     Playing = true;
+        bool     Reverse = false; // runtime direction flag for PingPong or backward travel
+    };
+
+    // Marker on runtime-generated child entities owned by SplineInstancerComponent (excluded from scene/prefab saving).
+    struct TransientSplineInstanceComponent
+    {
+        UUID OwnerInstancer = 0;
+        uint32_t InstanceIndex = 0;
+    };
+
+    // Deforms a StaticMesh (or procedural Ribbon/Tube/Box profile) along a SplineComponent into a GPU meshlet DynamicMesh
+    // + optional Jolt MeshCollider3DComponent. Rebuilt asynchronously on JobSystem when spline or settings change.
+    struct SplineMeshComponent
+    {
+        UUID               SplineEntity = 0; // 0 = same entity or parent
+        AssetHandle        SourceMesh = 0;   // StaticMesh asset (when Profile == SourceMesh)
+        AssetHandle        Material = 0;     // Optional .nmat override for procedural profiles or single-material meshes
+        SplineProfileKind  Profile = SplineProfileKind::Ribbon;
+        SplineForwardAxis  ForwardAxis = SplineForwardAxis::PosZ;
+        SplineMeshTileMode TileMode = SplineMeshTileMode::Repeat;
+        float              StartDistance = 0.0f;
+        float              EndDistance = 0.0f; // <= 0 means full curve length
+        glm::vec2          CrossSectionScale{ 1.0f, 1.0f };
+        float              ProfileWidth = WorldUnits::FromMeters(1.0f);
+        float              ProfileHeight = WorldUnits::FromMeters(0.25f);
+        uint32_t           RadialSegments = 12;
+        float              MaxError = WorldUnits::FromMeters(0.02f);
+        float              MaxSegmentLength = WorldUnits::FromMeters(1.0f);
+        float              RollStartDegrees = 0.0f;
+        float              RollEndDegrees = 0.0f;
+        glm::vec2          UvScale{ 1.0f, 1.0f };
+        bool               CapEnds = true;
+        bool               GenerateCollision = false;
+        bool               AutoRebuild = true;
+
+        // Runtime-only (not serialized)
+        AssetHandle RuntimeMesh = 0;
+        uint64_t    LastBuildSignature = 0;
+        bool        Dirty = true;
+        bool        BuildInFlight = false;
+    };
+
+    // Places repeated StaticMesh instances along a SplineComponent (managed transient child entities).
+    struct SplineInstancerComponent
+    {
+        UUID      SplineEntity = 0; // 0 = same entity or parent
+        AssetHandle Mesh = 0;
+        AssetHandle Material = 0;
+        float     Spacing = WorldUnits::FromMeters(2.0f);
+        uint32_t  Count = 0; // 0 = use Spacing, > 0 = fixed count
+        float     StartOffset = 0.0f;
+        float     EndOffset = 0.0f;
+        glm::vec3 LocalOffset{ 0.0f };
+        glm::vec3 LocalRotationDegrees{ 0.0f };
+        glm::vec3 InstanceScale{ 1.0f };
+        bool      AlignToSpline = true;
+        bool      AutoRebuild = true;
+
+        // Runtime-only (not serialized)
+        std::vector<UUID> SpawnedEntities;
+        uint64_t          LastBuildSignature = 0;
+        bool              Dirty = true;
+    };
+
+    // Generates a Box2D v3 chain collider (b2ChainId) along a 2D SplineComponent (PlaneXY / PlaneXZ).
+    struct SplineCollider2DComponent
+    {
+        UUID  SplineEntity = 0; // 0 = same entity or parent
+        float MaxError = WorldUnits::FromMeters(0.02f);
+        float MaxSegmentLength = WorldUnits::FromMeters(1.0f);
+        float Friction = 0.5f;
+        float Restitution = 0.0f;
+        float RollingResistance = 0.0f;
+        float TangentSpeed = 0.0f; // m/s (e.g. conveyor surface speed)
+        bool  IsLoop = false;
+
+        // Runtime-only (not serialized)
+        b2ChainId RuntimeChain = b2_nullChainId;
+        b2BodyId  RuntimeStandaloneBody = b2_nullBodyId;
+    };
+
+    // Defines a navigable region, agent baking settings, and optional baked .nnav file path (3D Recast or 2D Clipper2).
+    struct NavBoundsComponent
+    {
+        NavSpaceMode SpaceMode = NavSpaceMode::Mode3D;
+        glm::vec3    HalfExtents{ WorldUnits::FromMeters(25.0f), WorldUnits::FromMeters(10.0f), WorldUnits::FromMeters(25.0f) };
+        float        AgentRadiusMeters = 0.4f;
+        float        AgentHeightMeters = 1.8f;
+        float        MaxClimbMeters = 0.4f;
+        float        MaxSlopeDegrees = 45.0f;
+        float        TileSizeMeters = 16.0f;
+        float        CellSizeMeters = 0.15f;
+        bool         IncludeStaticMeshes = true;
+        bool         IncludeVoxelWorld = true;
+        bool         Include2DColliders = true;
+        bool         AutoBakeOnPlay = false;
+        bool         ShowDebug = true;
+        std::string  BakedAssetPath; // Optional path relative to project assets, e.g. "NavMesh/Main.nnav"
+    };
+
+    // Overrides navigation area cost or carves an unwalkable zone (AreaId == 0) inside its oriented/axis-aligned box.
+    struct NavModifierComponent
+    {
+        glm::vec3 HalfExtents{ WorldUnits::FromMeters(2.0f), WorldUnits::FromMeters(2.0f), WorldUnits::FromMeters(2.0f) };
+        uint32_t  AreaId = kNavAreaNull; // 0 = Unwalkable cutout, 1..62 = custom cost area, 63 = Default walkable
+        bool      IncludeIn2D = true;
+    };
+
+    // Off-mesh navigation jump / ladder / portal / drop link between StartOffset and EndOffset (in local entity space).
+    struct NavLinkComponent
+    {
+        glm::vec3 StartOffset{ -WorldUnits::FromMeters(1.0f), 0.0f, 0.0f };
+        glm::vec3 EndOffset{ WorldUnits::FromMeters(1.0f), 0.0f, 0.0f };
+        float     RadiusMeters = 0.5f;
+        bool      Bidirectional = true;
+        uint32_t  AreaId = kNavAreaWalkable;
+    };
+
+    // Fast runtime dynamic obstacle carved via DetourTileCache (1-3 ms) without full tile re-voxelization.
+    struct NavObstacleComponent
+    {
+        enum class ShapeKind : uint8_t
+        {
+            Box = 0,
+            Cylinder = 1
+        };
+
+        ShapeKind Shape = ShapeKind::Box;
+        glm::vec3 HalfExtents{ WorldUnits::FromMeters(0.5f), WorldUnits::FromMeters(0.5f), WorldUnits::FromMeters(0.5f) };
+        float     Radius = WorldUnits::FromMeters(0.75f);
+        float     Height = WorldUnits::FromMeters(2.0f);
+        bool      Carve = true;
+        bool      CarveOnlyStationary = true;
+        float     TimeToStationary = 0.4f;
+        float     MoveThresholdMeters = 0.2f;
+        float     RecarveIntervalSeconds = 0.25f;
+        bool      AvoidanceEnabled = true;
+        bool      Enabled = true;
+
+        // Runtime-only (not serialized)
+        NavObstacleId RuntimeId = 0;
+        glm::dvec3    LastCarvedPosition{ 0.0 };
+        float         LastCarvedYaw = 0.0f;
+        glm::dvec3    LastFramePosition{ 0.0 };
+        float         LastFrameYaw = 0.0f;
+        glm::dvec3    AnchorPosition{ 0.0 };
+        float         AnchorYaw = 0.0f;
+        glm::vec3     RuntimeVelocity{ 0.0f };
+        float         StationaryTimer = 0.0f;
+        float         TimeSinceLastCarve = 0.0f;
+        bool          HasLastFrame = false;
+        bool          WasCarved = false;
+
+        void ResetRuntimeState()
+        {
+            RuntimeId = 0;
+            LastCarvedPosition = glm::dvec3(0.0);
+            LastCarvedYaw = 0.0f;
+            LastFramePosition = glm::dvec3(0.0);
+            LastFrameYaw = 0.0f;
+            AnchorPosition = glm::dvec3(0.0);
+            AnchorYaw = 0.0f;
+            RuntimeVelocity = glm::vec3(0.0f);
+            StationaryTimer = 0.0f;
+            TimeSinceLastCarve = 0.0f;
+            HasLastFrame = false;
+            WasCarved = false;
+        }
+    };
+
+    // Crowd-steered navigation agent (DetourCrowd) that drives CharacterController3D, RigidBody2D, or TransformComponent.
+    struct NavAgentComponent
+    {
+        uint32_t ProfileIndex = 0;
+        float    RadiusMeters = 0.4f;
+        float    HeightMeters = 1.8f;
+        float    Speed = WorldUnits::FromMeters(4.0f);         // World units / sec
+        float    Acceleration = WorldUnits::FromMeters(8.0f);  // World units / sec^2
+        float    StoppingDistance = WorldUnits::FromMeters(0.25f);
+        float    SeparationWeight = 2.0f;
+        bool     AutoRotate = true;
+        bool     ObstacleAvoidance = true;
+        bool     Enabled = true;
+
+        // Runtime-only (not serialized)
+        NavCrowdAgentId RuntimeCrowdAgent = kInvalidNavCrowdAgent;
+        glm::dvec3      Destination{ 0.0 };
+        bool            HasDestination = false;
+        bool            DestinationDirty = false;
+        glm::vec3       DesiredVelocity{ 0.0f };
+        float           RemainingDistance = 0.0f;
+        bool            Arrived = false;
+    };
+
     using AllComponents = 
         ComponentGroup<TransformComponent, WorldTransformComponent, RelationshipComponent, DirtyTransformComponent, FolderComponent,
         MeshComponent, MaterialComponent, MetadataComponent, ModelInstanceComponent, ModelNodeComponent, PrefabInstanceComponent, PrefabNodeComponent, DirectionalLightComponent, PointLightComponent, SpotLightComponent, RectLightComponent, DiscLightComponent, ReflectionProbeComponent, IrradianceVolumeComponent, EnvironmentLightComponent, AnimatorComponent,
@@ -1633,5 +1916,8 @@ namespace Nox
             CircleCollider2DComponent, RigidBody3DComponent, BoxCollider3DComponent,
             SphereCollider3DComponent, CapsuleCollider3DComponent, CylinderCollider3DComponent, PlaneCollider3DComponent, MeshCollider3DComponent,
             PhysicsJoint3DComponent, CollisionFilter3DComponent, CharacterController3DComponent, TextComponent, BoneSocketComponent, LevelStreamingVolumeComponent,
-            WorldPartitionComponent, WorldStreamingSourceComponent, HLODComponent, NetworkIdentityComponent, InactiveComponent>;
+            WorldPartitionComponent, WorldStreamingSourceComponent, HLODComponent, NetworkIdentityComponent,
+            SplineComponent, SplineGraphComponent, SplineEdgeRefComponent, SplineFollowerComponent,
+            SplineMeshComponent, SplineInstancerComponent, SplineCollider2DComponent, TransientSplineInstanceComponent,
+            NavBoundsComponent, NavModifierComponent, NavLinkComponent, NavObstacleComponent, NavAgentComponent, InactiveComponent>;
 }

@@ -772,6 +772,7 @@ namespace Nox
         // Outline
         watchShader("assets/shaders/Outline.slang", "Outline", [this]() { createOutlinePipeline(true); });
         watchShader("assets/shaders/SelectionMask.slang", "SelectionMask", [this]() { createSelectionMaskPipeline(true); });
+        watchShader("assets/shaders/EditorProxy.slang", "EditorProxy", [this]() { createEditorProxyPipeline(true); });
         watchShader("assets/shaders/EditorStableDepth.slang", "EditorStableDepth", [this]() { createStableEntityDepthPipeline(true); });
         // Skybox
         watchShader("assets/shaders/Skybox.slang", "Skybox", [this]() { createSkyboxPipeline(true); });
@@ -1142,7 +1143,10 @@ namespace Nox
         createLightShapesPipeline(false);
         createOutlinePipeline(false);
         if (m_isEditor)
+        {
             createSelectionMaskPipeline(false);
+            createEditorProxyPipeline(false);
+        }
         // The editor's jitter-free display depth, and everyone's for transparent surfaces drawn after DLSS-RR.
         createStableEntityDepthPipeline(false);
 
@@ -2732,6 +2736,17 @@ namespace Nox
         desc.shaders.push_back({ .stage = NRI_SHADER_STAGE_MESH, .entryPoint = "meshMain", .sourcePath = "assets/shaders/SelectionMask.slang" });
         desc.shaders.push_back({ .stage = NRI_SHADER_STAGE_FRAGMENT, .entryPoint = "fragMain", .sourcePath = "assets/shaders/SelectionMask.slang" });
         m_selectionMaskPipeline = m_device.createPipeline(desc, m_shaderCompiler.handle());
+    }
+
+    void Renderer::createEditorProxyPipeline(bool forceCompile)
+    {
+        nri::PipelineDesc desc{};
+        desc.forceCompile = forceCompile;
+        desc.colorFormats = { NRI_FORMAT_SURFACE, NRI_FORMAT_R32_SINT };
+        desc.shaders.push_back({ .stage = NRI_SHADER_STAGE_TASK, .entryPoint = "taskMain", .sourcePath = "assets/shaders/Material_PBR_MeshTask.slang" });
+        desc.shaders.push_back({ .stage = NRI_SHADER_STAGE_MESH, .entryPoint = "meshMain", .sourcePath = "assets/shaders/EditorProxy.slang" });
+        desc.shaders.push_back({ .stage = NRI_SHADER_STAGE_FRAGMENT, .entryPoint = "fragMain", .sourcePath = "assets/shaders/EditorProxy.slang" });
+        m_editorProxyPipeline = m_device.createPipeline(desc, m_shaderCompiler.handle());
     }
 
     void Renderer::createStableEntityDepthPipeline(bool forceCompile)
@@ -5561,6 +5576,11 @@ namespace Nox
             auto instances = m_device.createBuffer(nri::BufferDesc{ .size = maxSelectedEntities * sizeof(uint32_t), .usage = NRI_BUFFER_USAGE_UNIFORM });
             m_selectionInstanceBuffersMapped.emplace_back(instances.map(0, maxSelectedEntities * sizeof(uint32_t)));
             m_selectionInstanceBuffers.emplace_back(std::move(instances));
+
+            constexpr size_t maxEditorProxyInstances = 1024;
+            auto proxyInstances = m_device.createBuffer(nri::BufferDesc{ .size = maxEditorProxyInstances * sizeof(uint32_t), .usage = NRI_BUFFER_USAGE_UNIFORM });
+            m_editorProxyInstanceBuffersMapped.emplace_back(proxyInstances.map(0, maxEditorProxyInstances * sizeof(uint32_t)));
+            m_editorProxyInstanceBuffers.emplace_back(std::move(proxyInstances));
         }
     }
 
@@ -5903,6 +5923,7 @@ namespace Nox
             addEntityDepthBlitPass();
             addPostProcessPass();
             addWorldUIPasses();
+            addEditorProxyPass();
             addOverlay2DPass();
             addGameUIPass();
             addSelectionMaskPass();
@@ -6027,8 +6048,8 @@ namespace Nox
 
         graph.Reset({ m_sceneFrameCounter, frame.renderExtent, frame.outputExtent });
 
-        // Shared indirect meshlet drawing state (visibility and forward passes).
-        if (!m_drawList.empty())
+        // Shared indirect meshlet drawing state (visibility, forward, selection mask, and editor proxy passes).
+        if (!m_drawList.empty() || !m_gpuScene.GetEditorProxyInstances().empty())
         {
             // drawInstancesReference: the view's visible instances, a graph buffer (beginMeshletDraws).
             shaderio::PushConstantMeshlets& references = frame.meshletReferences;
@@ -8516,6 +8537,71 @@ namespace Nox
         view.Submitted = true;
     }
 
+    void Renderer::SubmitExtraView(uint32_t index, const Camera& camera, const glm::dmat4& cameraWorldMatrix, nri::Extent2D size,
+                                   float nearClip, bool orthographic, uint32_t flags)
+    {
+        if (!m_isEditor || index >= MaxExtraViews || size.width == 0 || size.height == 0)
+            return;
+
+        ExtraView& view = m_extraViews[index];
+        if (view.UniformBuffers.empty())
+        {
+            for (uint32_t i = 0; i < MAX_FRAMES_IN_FLIGHT; ++i)
+            {
+                nri::Buffer uniforms = m_device.createBuffer(nri::BufferDesc{
+                    .size = sizeof(shaderio::UniformBufferObject),
+                    .usage = NRI_BUFFER_USAGE_UNIFORM
+                });
+                view.UniformBuffersMapped.push_back(uniforms.map(0, sizeof(shaderio::UniformBufferObject)));
+                view.UniformBuffers.push_back(std::move(uniforms));
+                view.CullViewBuffers.push_back(m_device.createBuffer(nri::BufferDesc{
+                    .size = sizeof(shaderio::CullView),
+                    .usage = NRI_BUFFER_USAGE_UNIFORM
+                }));
+            }
+        }
+
+        if (!view.Output || view.Size.width != size.width || view.Size.height != size.height)
+        {
+            if (view.Output && view.Output != view.Shown)
+                deferTextureRelease(view.Output);
+            view.Output = CreateRef<Texture2D>(m_device.createTexture(nri::TextureDesc{
+                .width = size.width,
+                .height = size.height,
+                .mipLevels = 1,
+                .sampleCount = 1,
+                .usage = NRI_TEXTURE_USAGE_COLOR_ATTACHMENT,
+                .format = NRI_FORMAT_SURFACE,
+                .directFormat = UINT32_MAX
+            }));
+            if (view.Output && m_resourceHeap)
+                m_resourceHeap.registerTexture(*view.Output);
+            view.Size = size;
+        }
+
+        glm::mat4 transform(1.0f);
+        auto safeNorm = [](const glm::vec3& v, const glm::vec3& fallback) -> glm::vec3
+        {
+            const float l = glm::length(v);
+            return l > 1e-6f ? (v / l) : fallback;
+        };
+        transform[0] = glm::vec4(safeNorm(glm::vec3(cameraWorldMatrix[0]), glm::vec3(1, 0, 0)), 0.0f);
+        transform[1] = glm::vec4(safeNorm(glm::vec3(cameraWorldMatrix[1]), glm::vec3(0, 1, 0)), 0.0f);
+        transform[2] = glm::vec4(safeNorm(glm::vec3(cameraWorldMatrix[2]), glm::vec3(0, 0, 1)), 0.0f);
+        transform[3] = glm::vec4(ToRenderSpace(glm::dvec3(cameraWorldMatrix[3])), 1.0f);
+
+        // Reverse-Z infinite projection expects +Z forward in view space while scene cameras look along -Z (matches BeginScene).
+        view.View = glm::scale(glm::mat4(1.0f), glm::vec3(1.0f, 1.0f, -1.0f)) * glm::inverse(transform);
+        view.Projection = camera.GetProjection();
+        view.Position = glm::vec3(transform[3]);
+        view.NearClip = nearClip;
+        view.Orthographic = orthographic;
+        view.HasGrid = false;
+        view.Preview = false;
+        view.Flags = flags;
+        view.Submitted = true;
+    }
+
     Ref<Texture2D> Renderer::TakeExtraViewTexture(uint32_t index)
     {
         if (index >= MaxExtraViews)
@@ -8626,7 +8712,7 @@ namespace Nox
     }
 
     bool Renderer::AddMeshInstances(const glm::dmat4& world, const MeshComponent& component, const MaterialComponent* material, int32_t entityID,
-                                    std::vector<uint32_t>& outInstances, std::vector<AssetHandle>& outMissingAssets, bool hidden, bool rayTracedOnly)
+                                    std::vector<uint32_t>& outInstances, std::vector<AssetHandle>& outMissingAssets, bool hidden, bool rayTracedOnly, bool editorProxy)
     {
         if (component.Mesh == 0)
             return true;
@@ -8635,12 +8721,12 @@ namespace Nox
         if (type == AssetType::Mesh)
         {
             if (const Mesh* mesh = AssetManager::FindLoadedAsset<Mesh>(component.Mesh))
-                return addSubmeshInstances(world, *mesh, component, material, entityID, outInstances, outMissingAssets, hidden, rayTracedOnly);
+                return addSubmeshInstances(world, *mesh, component, material, entityID, outInstances, outMissingAssets, hidden, rayTracedOnly, editorProxy);
         }
         else if (type == AssetType::StaticMesh)
         {
             if (const StaticMesh* mesh = AssetManager::FindLoadedAsset<StaticMesh>(component.Mesh))
-                return addSubmeshInstances(world, *mesh, component, material, entityID, outInstances, outMissingAssets, hidden, rayTracedOnly);
+                return addSubmeshInstances(world, *mesh, component, material, entityID, outInstances, outMissingAssets, hidden, rayTracedOnly, editorProxy);
         }
         else
         {
@@ -8720,7 +8806,8 @@ namespace Nox
 
     template <typename MeshAsset>
     bool Renderer::addSubmeshInstances(const glm::dmat4& world, const MeshAsset& mesh, const MeshComponent& component, const MaterialComponent* material,
-                                       int32_t entityID, std::vector<uint32_t>& outInstances, std::vector<AssetHandle>& outMissingAssets, bool hidden, bool rayTracedOnly)
+                                       int32_t entityID, std::vector<uint32_t>& outInstances, std::vector<AssetHandle>& outMissingAssets, bool hidden,
+                                       bool rayTracedOnly, bool editorProxy)
     {
         // Per slot: the entity's override when it has one, the mesh's imported .nmat otherwise.
         const std::vector<AssetHandle>& meshMaterials = mesh.GetMaterialAssets();
@@ -8747,7 +8834,7 @@ namespace Nox
                                                                                                    static_cast<uint32_t>(submesh), complete, outMissingAssets))
                 : acquireGpuMaterial(static_cast<uint64_t>(component.Mesh), static_cast<uint32_t>(submesh), mesh.GetMaterial(submesh),
                                      materialAsset, complete, outMissingAssets);
-            outInstances.push_back(m_gpuScene.AddInstance(handle.gpuSceneMesh, materialSlot, world, entityID, hidden, rayTracedOnly));
+            outInstances.push_back(m_gpuScene.AddInstance(handle.gpuSceneMesh, materialSlot, world, entityID, hidden, rayTracedOnly, editorProxy));
             if (handle.morphs)
                 m_gpuScene.SetInstanceMorphs(outInstances.back(), handle.morphs);
         }

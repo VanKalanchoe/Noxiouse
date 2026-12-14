@@ -1,6 +1,8 @@
+#include "CameraProxyMesh.h"
 #include "EditorLayer.h"
 #include "EditorUIState.h"
 #include "VoxelBrushTool.h"
+#include "SplineEditTool.h"
 #include "NoxCore/Input/InputSystem.h"
 #include "NoxCore/Project/PlayerSettings.h"
 #include "NoxCore/Input/InputAssets.h"
@@ -67,6 +69,7 @@
 #include "NoxCore/Project/Project.h"
 #include "NoxCore/Renderer/CustomLitShaders.h"
 #include "NoxCore/Renderer/MaterialGraph.h"
+#include "NoxCore/Renderer/DynamicMesh.h"
 #include "NoxCore/Renderer/Renderer.h"
 #include "NoxCore/Scene/Components.h"
 #include "NoxCore/Scene/HLODBuilder.h"
@@ -75,6 +78,7 @@
 #include "NoxCore/Scene/ModelInstance.h"
 #include "NoxCore/Scene/Scene.h"
 #include "NoxCore/Scene/SceneSerializer.h"
+#include "NoxCore/Navigation/NavWorld.h"
 #include "NoxCore/Scripting/ScriptEngine.h"
 #include <NoxUI/Layout/UIDrawerHost.h>
 #include <NoxUI/Core/UIBuilder.h>
@@ -3001,6 +3005,130 @@ namespace Nox
             m_Renderer->SubmitExtraView(static_cast<uint32_t>(index), slot.Camera, nri::Extent2D{ drawSize.x, drawSize.y }, showGrid ? &grid : nullptr, false, flags);
             slot.Submitted = true;
         }
+
+        // Selected Camera live Picture-in-Picture preview (UE5 / Unity style; zero cost when no Camera is selected).
+        Entity selected = m_Selection.GetPrimary();
+        if (m_SceneState != SceneState::Play && m_ActiveScene && selected &&
+            selected.HasComponent<CameraComponent>() && selected.HasComponent<WorldTransformComponent>() &&
+            m_ActiveScene->IsActiveInHierarchy(selected))
+        {
+            const auto& cc = selected.GetComponent<CameraComponent>();
+            const auto& wtc = selected.GetComponent<WorldTransformComponent>();
+            SceneCamera previewCam = cc.Camera;
+            constexpr uint32_t kPiPWidth = 480;
+            constexpr uint32_t kPiPHeight = 270;
+            previewCam.SetViewportSize(kPiPWidth, kPiPHeight);
+            const bool isOrtho = (previewCam.GetProjectionType() == SceneCamera::ProjectionType::Orthographic);
+            const float nearClip = isOrtho ? previewCam.GetOrthographicNearClip() : previewCam.GetPerspectiveNearClip();
+            m_Renderer->SubmitExtraView(Renderer::CameraPreviewView, previewCam, wtc.WorldMatrix,
+                                        nri::Extent2D{ kPiPWidth, kPiPHeight }, nearClip, isOrtho, Renderer::ExtraViewNoOverlay);
+        }
+        else if (m_Renderer->GetExtraViewTexture(Renderer::CameraPreviewView))
+        {
+            m_Renderer->ReleaseExtraView(Renderer::CameraPreviewView);
+        }
+    }
+
+    void EditorLayer::SyncCameraProxyMeshes()
+    {
+        if (!m_Renderer || !m_ActiveScene)
+        {
+            m_CameraProxyInstances.clear();
+            m_CameraProxyScene = nullptr;
+            return;
+        }
+
+        // Scene::SyncGpuScene calls BindGpuScene(sceneID) whenever the active scene swaps, clearing prior GPU instances.
+        if (m_CameraProxyScene != m_ActiveScene.get())
+        {
+            m_CameraProxyInstances.clear();
+            m_CameraProxyScene = m_ActiveScene.get();
+        }
+
+        auto removeAllProxies = [&]()
+        {
+            for (auto& [key, slots] : m_CameraProxyInstances)
+            {
+                if (!slots.empty())
+                    m_Renderer->RemoveMeshInstances(slots);
+            }
+            m_CameraProxyInstances.clear();
+        };
+
+        if (m_SceneState == SceneState::Play || !m_ViewportTools.ShowLightGizmos)
+        {
+            removeAllProxies();
+            return;
+        }
+
+        if (m_CameraProxyMesh == 0 || !DynamicMeshes::Exists(m_CameraProxyMesh))
+        {
+            removeAllProxies();
+            m_CameraProxyMesh = CreateStudioCameraProxyMesh();
+            if (m_CameraProxyMesh == 0)
+                return;
+        }
+
+        std::unordered_set<uint32_t> alive;
+        const glm::dvec3 eyePos = m_EditorCamera.GetPosition();
+        const double hideDist = static_cast<double>(WorldUnits::FromMeters(0.55f));
+
+        auto cameras = m_ActiveScene->GetAllEntitiesWith<WorldTransformComponent, CameraComponent>();
+        for (auto entity : cameras)
+        {
+            if (!m_ActiveScene->IsActiveInHierarchy(entity))
+                continue;
+
+            const uint32_t key = static_cast<uint32_t>(entity);
+            alive.insert(key);
+
+            const auto& wtc = cameras.get<WorldTransformComponent>(entity);
+            // Strip scale so the studio camera model keeps realistic physical proportions.
+            glm::dmat4 rigidWorld(1.0);
+            for (int c = 0; c < 3; ++c)
+            {
+                const glm::dvec3 col(wtc.WorldMatrix[c]);
+                const double len = glm::length(col);
+                rigidWorld[c] = glm::dvec4(len > 1e-6 ? (col / len) : glm::dvec3(c == 0 ? 1.0 : 0.0, c == 1 ? 1.0 : 0.0, c == 2 ? 1.0 : 0.0), 0.0);
+            }
+            rigidWorld[3] = wtc.WorldMatrix[3];
+
+            const bool hide = glm::length(glm::dvec3(wtc.WorldMatrix[3]) - eyePos) < hideDist;
+
+            auto it = m_CameraProxyInstances.find(key);
+            if (it != m_CameraProxyInstances.end() && !it->second.empty())
+            {
+                m_Renderer->SetMeshInstancesTransform(it->second, rigidWorld);
+                m_Renderer->SetMeshInstancesHidden(it->second, hide);
+            }
+            else
+            {
+                MeshComponent mc;
+                mc.Mesh = m_CameraProxyMesh;
+                mc.SubmeshIndex = 0;
+                mc.SubmeshCount = UINT32_MAX;
+                std::vector<uint32_t> slots;
+                std::vector<AssetHandle> missing;
+                m_Renderer->AddMeshInstances(rigidWorld, mc, nullptr, static_cast<int32_t>(key),
+                                             slots, missing, hide, /*rayTracedOnly=*/false, /*editorProxy=*/true);
+                if (!slots.empty())
+                    m_CameraProxyInstances[key] = std::move(slots);
+            }
+        }
+
+        for (auto it = m_CameraProxyInstances.begin(); it != m_CameraProxyInstances.end(); )
+        {
+            if (alive.find(it->first) == alive.end())
+            {
+                if (!it->second.empty())
+                    m_Renderer->RemoveMeshInstances(it->second);
+                it = m_CameraProxyInstances.erase(it);
+            }
+            else
+            {
+                ++it;
+            }
+        }
     }
 
     std::vector<NoxUI::UIMenuItem> EditorLayer::BuildViewportOptionsItems(int index)
@@ -3443,33 +3571,244 @@ namespace Nox
 
         if (m_SceneState != SceneState::Play)
         {
-            auto rectLights = m_ActiveScene->GetAllEntitiesWith<WorldTransformComponent, RectLightComponent>();
-            for (auto entity : rectLights)
+            Entity selected = m_Selection.GetPrimary();
+
+            if (m_ViewportTools.ShowLightGizmos)
             {
-                auto [wtc, light] = rectLights.get<WorldTransformComponent, RectLightComponent>(entity);
-                const glm::mat4 world = m_Renderer->ToRenderSpace(wtc.WorldMatrix);
-                const glm::vec3 centre = glm::vec3(world[3]);
-                const glm::vec3 halfX = glm::vec3(world[0]) * (0.5f * light.Width);
-                const glm::vec3 halfY = glm::vec3(world[1]) * (0.5f * light.Height);
-                const glm::vec3 corners[4] = { centre - halfX - halfY, centre + halfX - halfY, centre + halfX + halfY, centre - halfX + halfY };
-                const glm::vec4 colour(glm::mix(light.Color, glm::vec3(1.0f, 0.9f, 0.4f), 0.5f), 1.0f);
-                for (int i = 0; i < 4; ++i)
-                    m_Renderer2D->DrawXRayLine(corners[i], corners[(i + 1) % 4], colour);
-                const glm::vec3 forward = -glm::vec3(world[2]);
-                if (glm::length(forward) > 1e-6f)
-                    m_Renderer2D->DrawXRayLine(centre, centre + glm::normalize(forward) * 0.5f * (glm::length(halfX) + glm::length(halfY)), colour);
-            }
+                auto safeDir = [](const glm::vec3& v, const glm::vec3& fallback) -> glm::vec3
+                {
+                    const float l = glm::length(v);
+                    return l > 1e-6f ? (v / l) : fallback;
+                };
+
+                auto lightTint = [](const glm::vec3& rgb, float intensity, float alpha) -> glm::vec4
+                {
+                    if (intensity <= 1e-4f)
+                        return glm::vec4(0.55f, 0.60f, 0.68f, alpha * 0.55f);
+                    const glm::vec3 clamped = glm::clamp(rgb, glm::vec3(0.0f), glm::vec3(1.0f));
+                    return glm::vec4(glm::mix(clamped, glm::vec3(0.95f, 0.96f, 1.0f), 0.28f), alpha);
+                };
+
+                auto drawArrow = [&](const glm::vec3& from, const glm::vec3& to, const glm::vec3& sideHint, const glm::vec4& col, float headRatio = 0.16f)
+                {
+                    m_Renderer2D->DrawXRayLine(from, to, col);
+                    const glm::vec3 d = to - from;
+                    const float len = glm::length(d);
+                    if (len < 1e-4f)
+                        return;
+                    const glm::vec3 fwd = d / len;
+                    glm::vec3 side = glm::cross(fwd, sideHint);
+                    if (glm::length(side) < 1e-4f)
+                        side = glm::cross(fwd, glm::vec3(1.0f, 0.0f, 0.0f));
+                    side = glm::normalize(side);
+                    const glm::vec3 up = glm::normalize(glm::cross(side, fwd));
+                    const float headLen = std::clamp(len * headRatio, WorldUnits::FromCentimeters(4.0f), WorldUnits::FromCentimeters(22.0f));
+                    const float headW = headLen * 0.45f;
+                    const glm::vec3 base = to - fwd * headLen;
+                    m_Renderer2D->DrawXRayLine(to, base + side * headW, col);
+                    m_Renderer2D->DrawXRayLine(to, base - side * headW, col);
+                    m_Renderer2D->DrawXRayLine(to, base + up * headW, col);
+                    m_Renderer2D->DrawXRayLine(to, base - up * headW, col);
+                };
+
+                auto drawRing = [&](const glm::vec3& centre, const glm::vec3& u, const glm::vec3& v, float radius, int segments, const glm::vec4& col)
+                {
+                    if (radius <= 1e-4f)
+                        return;
+                    glm::vec3 prev = centre + u * radius;
+                    for (int i = 1; i <= segments; ++i)
+                    {
+                        const float a = glm::two_pi<float>() * static_cast<float>(i) / static_cast<float>(segments);
+                        const glm::vec3 cur = centre + (u * std::cos(a) + v * std::sin(a)) * radius;
+                        m_Renderer2D->DrawXRayLine(prev, cur, col);
+                        prev = cur;
+                    }
+                };
+
+                // 1. Directional Lights: 3 clean parallel sunbeam arrows along -Z (longer when selected).
+                auto dirLights = m_ActiveScene->GetAllEntitiesWith<WorldTransformComponent, DirectionalLightComponent>();
+                for (auto entity : dirLights)
+                {
+                    if (!m_ActiveScene->IsActiveInHierarchy(entity))
+                        continue;
+                    auto [wtc, light] = dirLights.get<WorldTransformComponent, DirectionalLightComponent>(entity);
+                    const bool isSel = selected && static_cast<entt::entity>(selected) == entity;
+                    const glm::mat4 world = m_Renderer->ToRenderSpace(wtc.WorldMatrix);
+                    const glm::vec3 centre = glm::vec3(world[3]);
+                    const glm::vec3 right = safeDir(glm::vec3(world[0]), glm::vec3(1, 0, 0));
+                    const glm::vec3 up = safeDir(glm::vec3(world[1]), glm::vec3(0, 1, 0));
+                    const glm::vec3 fwd = -safeDir(glm::vec3(world[2]), glm::vec3(0, 0, 1));
+                    const float rayLen = WorldUnits::FromMeters(isSel ? 2.2f : 1.0f);
+                    const float spread = WorldUnits::FromMeters(isSel ? 0.32f : 0.20f);
+                    const glm::vec4 col = lightTint(light.Color, light.Intensity, isSel ? 0.95f : 0.65f);
+                    const glm::vec3 startBase = centre + fwd * WorldUnits::FromMeters(0.22f);
+                    const glm::vec3 offsets[3] = {
+                        glm::vec3(0.0f),
+                        right * spread - up * (spread * 0.55f),
+                        -right * spread - up * (spread * 0.55f)
+                    };
+                    for (int r = 0; r < 3; ++r)
+                        drawArrow(startBase + offsets[r], startBase + offsets[r] + fwd * rayLen, up, col, 0.14f);
+                    if (isSel)
+                        drawRing(centre, right, up, spread * 1.15f, 24, { col.r, col.g, col.b, 0.5f });
+                }
+
+                // 2. Point Lights: compact source bulb ring always; 3 orthogonal Range rings when selected (Smart Context).
+                auto pointLights = m_ActiveScene->GetAllEntitiesWith<WorldTransformComponent, PointLightComponent>();
+                for (auto entity : pointLights)
+                {
+                    if (!m_ActiveScene->IsActiveInHierarchy(entity))
+                        continue;
+                    auto [wtc, light] = pointLights.get<WorldTransformComponent, PointLightComponent>(entity);
+                    const bool isSel = selected && static_cast<entt::entity>(selected) == entity;
+                    const glm::mat4 world = m_Renderer->ToRenderSpace(wtc.WorldMatrix);
+                    const glm::vec3 centre = glm::vec3(world[3]);
+                    const glm::vec3 rx(1, 0, 0), ry(0, 1, 0), rz(0, 0, 1);
+                    const glm::vec4 col = lightTint(light.Color, light.Intensity, isSel ? 0.90f : 0.45f);
+                    const float bulbR = std::max(light.Radius, WorldUnits::FromCentimeters(8.0f));
+                    if (isSel)
+                    {
+                        drawRing(centre, rx, ry, bulbR, 20, col);
+                        drawRing(centre, rx, rz, bulbR, 20, col);
+                        const glm::vec4 rangeCol(col.r, col.g, col.b, 0.65f);
+                        drawRing(centre, rx, ry, light.Range, 48, rangeCol);
+                        drawRing(centre, rx, rz, light.Range, 48, rangeCol);
+                        drawRing(centre, ry, rz, light.Range, 48, rangeCol);
+                    }
+                    else if (light.Radius > WorldUnits::FromCentimeters(8.0f))
+                    {
+                        drawRing(centre, rx, rz, light.Radius, 24, col);
+                    }
+                }
+
+                // 3. Spot Lights: compact directional cone stub always; full inner hotspot + outer falloff cones when selected.
+                auto spotLights = m_ActiveScene->GetAllEntitiesWith<WorldTransformComponent, SpotLightComponent>();
+                for (auto entity : spotLights)
+                {
+                    if (!m_ActiveScene->IsActiveInHierarchy(entity))
+                        continue;
+                    auto [wtc, light] = spotLights.get<WorldTransformComponent, SpotLightComponent>(entity);
+                    const bool isSel = selected && static_cast<entt::entity>(selected) == entity;
+                    const glm::mat4 world = m_Renderer->ToRenderSpace(wtc.WorldMatrix);
+                    const glm::vec3 centre = glm::vec3(world[3]);
+                    const glm::vec3 right = safeDir(glm::vec3(world[0]), glm::vec3(1, 0, 0));
+                    const glm::vec3 up = safeDir(glm::vec3(world[1]), glm::vec3(0, 1, 0));
+                    const glm::vec3 fwd = -safeDir(glm::vec3(world[2]), glm::vec3(0, 0, 1));
+                    const float outerRad = glm::radians(std::clamp(light.OuterAngle, 1.0f, 89.0f));
+                    const float innerRad = glm::radians(std::clamp(light.InnerAngle, 0.5f, std::min(light.OuterAngle, 88.5f)));
+                    const float coneLen = isSel ? std::max(light.Range, WorldUnits::FromMeters(0.5f))
+                                                : std::min(std::max(light.Range, WorldUnits::FromMeters(0.5f)), WorldUnits::FromMeters(1.25f));
+                    const glm::vec4 outerCol = lightTint(light.Color, light.Intensity, isSel ? 0.78f : 0.48f);
+                    const glm::vec4 innerCol = lightTint(light.Color, light.Intensity, 0.96f);
+
+                    const float outerDist = coneLen * std::cos(outerRad);
+                    const float outerR = coneLen * std::sin(outerRad);
+                    const glm::vec3 outerCap = centre + fwd * outerDist;
+                    drawRing(outerCap, right, up, outerR, isSel ? 40 : 24, outerCol);
+                    const glm::vec3 ribDirs[4] = { right, -right, up, -up };
+                    for (int r = 0; r < 4; ++r)
+                        m_Renderer2D->DrawXRayLine(centre, outerCap + ribDirs[r] * outerR, outerCol);
+
+                    if (isSel)
+                    {
+                        // Inner hotspot cone
+                        const float innerDist = coneLen * std::cos(innerRad);
+                        const float innerR = coneLen * std::sin(innerRad);
+                        const glm::vec3 innerCap = centre + fwd * innerDist;
+                        drawRing(innerCap, right, up, innerR, 32, innerCol);
+                        for (int r = 0; r < 4; ++r)
+                            m_Renderer2D->DrawXRayLine(centre, innerCap + ribDirs[r] * innerR, { innerCol.r, innerCol.g, innerCol.b, 0.55f });
+
+                        // Clean spherical range cap arcs across outer cone (UE5/Godot style, no stray sphere)
+                        constexpr int kArcSteps = 16;
+                        for (int p = 0; p < 2; ++p)
+                        {
+                            const glm::vec3 axis = (p == 0) ? right : up;
+                            glm::vec3 prev = centre + (fwd * std::cos(-outerRad) + axis * std::sin(-outerRad)) * coneLen;
+                            for (int s = 1; s <= kArcSteps; ++s)
+                            {
+                                const float a = glm::mix(-outerRad, outerRad, static_cast<float>(s) / kArcSteps);
+                                const glm::vec3 cur = centre + (fwd * std::cos(a) + axis * std::sin(a)) * coneLen;
+                                m_Renderer2D->DrawXRayLine(prev, cur, { outerCol.r, outerCol.g, outerCol.b, 0.55f });
+                                prev = cur;
+                            }
+                        }
+                    }
+                }
+
+                // 4. Rect Area Lights: exact Width x Height emitting panel + front normal arrow.
+                auto rectLights = m_ActiveScene->GetAllEntitiesWith<WorldTransformComponent, RectLightComponent>();
+                for (auto entity : rectLights)
+                {
+                    if (!m_ActiveScene->IsActiveInHierarchy(entity))
+                        continue;
+                    auto [wtc, light] = rectLights.get<WorldTransformComponent, RectLightComponent>(entity);
+                    const bool isSel = selected && static_cast<entt::entity>(selected) == entity;
+                    const glm::mat4 world = m_Renderer->ToRenderSpace(wtc.WorldMatrix);
+                    const glm::vec3 centre = glm::vec3(world[3]);
+                    const glm::vec3 halfX = glm::vec3(world[0]) * (0.5f * light.Width);
+                    const glm::vec3 halfY = glm::vec3(world[1]) * (0.5f * light.Height);
+                    const glm::vec3 corners[4] = { centre - halfX - halfY, centre + halfX - halfY, centre + halfX + halfY, centre - halfX + halfY };
+                    const glm::vec4 colour = lightTint(light.Color, light.Intensity, isSel ? 0.96f : 0.72f);
+                    for (int i = 0; i < 4; ++i)
+                        m_Renderer2D->DrawXRayLine(corners[i], corners[(i + 1) % 4], colour);
+                    const glm::vec3 fwd = -safeDir(glm::vec3(world[2]), glm::vec3(0, 0, 1));
+                    const glm::vec3 up = safeDir(glm::vec3(world[1]), glm::vec3(0, 1, 0));
+                    const float arrowLen = std::max(0.55f * (glm::length(halfX) + glm::length(halfY)), WorldUnits::FromMeters(0.35f));
+                    drawArrow(centre, centre + fwd * arrowLen, up, colour, 0.22f);
+                    if (isSel && light.Range > 1e-3f)
+                    {
+                        const glm::vec3 rEnd = centre + fwd * light.Range;
+                        m_Renderer2D->DrawXRayLine(centre + fwd * arrowLen, rEnd, { colour.r, colour.g, colour.b, 0.35f });
+                        drawRing(rEnd, safeDir(glm::vec3(world[0]), glm::vec3(1, 0, 0)), up, WorldUnits::FromMeters(0.15f), 16, { colour.r, colour.g, colour.b, 0.5f });
+                    }
+                }
+
+                // 5. Disc Area Lights: exact circular Radius emitting disc + front normal arrow.
+                auto discLights = m_ActiveScene->GetAllEntitiesWith<WorldTransformComponent, DiscLightComponent>();
+                for (auto entity : discLights)
+                {
+                    if (!m_ActiveScene->IsActiveInHierarchy(entity))
+                        continue;
+                    auto [wtc, light] = discLights.get<WorldTransformComponent, DiscLightComponent>(entity);
+                    const bool isSel = selected && static_cast<entt::entity>(selected) == entity;
+                    const glm::mat4 world = m_Renderer->ToRenderSpace(wtc.WorldMatrix);
+                    const glm::vec3 centre = glm::vec3(world[3]);
+                    const float scale = glm::max(glm::length(glm::vec3(world[0])), glm::length(glm::vec3(world[1])));
+                    const glm::vec3 right = safeDir(glm::vec3(world[0]), glm::vec3(1, 0, 0));
+                    const glm::vec3 up = safeDir(glm::vec3(world[1]), glm::vec3(0, 1, 0));
+                    const glm::vec3 fwd = -safeDir(glm::vec3(world[2]), glm::vec3(0, 0, 1));
+                    const float rad = std::max(light.Radius * scale, WorldUnits::FromCentimeters(5.0f));
+                    const glm::vec4 colour = lightTint(light.Color, light.Intensity, isSel ? 0.96f : 0.72f);
+                    drawRing(centre, right, up, rad, isSel ? 40 : 32, colour);
+                    const float arrowLen = std::max(rad * 1.15f, WorldUnits::FromMeters(0.35f));
+                    drawArrow(centre, centre + fwd * arrowLen, up, colour, 0.22f);
+                    if (isSel && light.Range > 1e-3f)
+                    {
+                        const glm::vec3 rEnd = centre + fwd * light.Range;
+                        m_Renderer2D->DrawXRayLine(centre + fwd * arrowLen, rEnd, { colour.r, colour.g, colour.b, 0.35f });
+                        drawRing(rEnd, right, up, WorldUnits::FromMeters(0.15f), 16, { colour.r, colour.g, colour.b, 0.5f });
+                    }
+                }
+
+                // (Camera entities use real smooth PBR Studio Cinema Camera proxy meshes synced in SyncCameraProxyMeshes.)
+            } // ShowLightGizmos
 
             auto probes = m_ActiveScene->GetAllEntitiesWith<WorldTransformComponent, ReflectionProbeComponent>();
             for (auto entity : probes)
             {
+                if (!m_ActiveScene->IsActiveInHierarchy(entity))
+                    continue;
                 auto [wtc, probe] = probes.get<WorldTransformComponent, ReflectionProbeComponent>(entity);
+                const bool isSel = selected && static_cast<entt::entity>(selected) == entity;
+                if (!isSel)
+                    continue;
                 const glm::mat4 world = m_Renderer->ToRenderSpace(wtc.WorldMatrix);
                 glm::vec3 corners[8];
                 for (int i = 0; i < 8; ++i)
                     corners[i] = glm::vec3(world * glm::vec4((i & 1) ? probe.Extents.x : -probe.Extents.x, (i & 2) ? probe.Extents.y : -probe.Extents.y,
                                                              (i & 4) ? probe.Extents.z : -probe.Extents.z, 1.0f));
-                const glm::vec4 colour(0.4f, 0.8f, 1.0f, 1.0f);
+                const glm::vec4 colour(0.4f, 0.8f, 1.0f, 0.85f);
                 for (int i = 0; i < 8; ++i)
                     for (int axis = 1; axis < 8; axis <<= 1)
                         if (!(i & axis))
@@ -3479,42 +3818,399 @@ namespace Nox
             auto volumes = m_ActiveScene->GetAllEntitiesWith<WorldTransformComponent, IrradianceVolumeComponent>();
             for (auto entity : volumes)
             {
+                if (!m_ActiveScene->IsActiveInHierarchy(entity))
+                    continue;
                 auto [wtc, volume] = volumes.get<WorldTransformComponent, IrradianceVolumeComponent>(entity);
+                const bool isSel = selected && static_cast<entt::entity>(selected) == entity;
+                if (!isSel)
+                    continue;
                 const glm::mat4 world = m_Renderer->ToRenderSpace(wtc.WorldMatrix);
                 glm::vec3 corners[8];
                 for (int i = 0; i < 8; ++i)
                     corners[i] = glm::vec3(world * glm::vec4((i & 1) ? volume.Extents.x : -volume.Extents.x, (i & 2) ? volume.Extents.y : -volume.Extents.y,
                                                              (i & 4) ? volume.Extents.z : -volume.Extents.z, 1.0f));
-                const glm::vec4 colour(1.0f, 0.75f, 0.3f, 1.0f);
+                const glm::vec4 colour(1.0f, 0.75f, 0.3f, 0.85f);
                 for (int i = 0; i < 8; ++i)
                     for (int axis = 1; axis < 8; axis <<= 1)
                         if (!(i & axis))
                             m_Renderer2D->DrawXRayLine(corners[i], corners[i | axis], colour);
             }
 
-            auto discLights = m_ActiveScene->GetAllEntitiesWith<WorldTransformComponent, DiscLightComponent>();
-            for (auto entity : discLights)
+            // SplineComponent viewport debug visualization (2D & 3D, LWC-safe via ToRenderSpace).
+            if (m_ViewportTools.ShowSplines)
             {
-                auto [wtc, light] = discLights.get<WorldTransformComponent, DiscLightComponent>(entity);
-                const glm::mat4 world = m_Renderer->ToRenderSpace(wtc.WorldMatrix);
-                const glm::vec3 centre = glm::vec3(world[3]);
-                const float scale = glm::max(glm::length(glm::vec3(world[0])), glm::length(glm::vec3(world[1])));
-                const glm::vec3 axisX = glm::length(glm::vec3(world[0])) > 1e-6f ? glm::normalize(glm::vec3(world[0])) * light.Radius * scale : glm::vec3(0.0f);
-                const glm::vec3 axisY = glm::length(glm::vec3(world[1])) > 1e-6f ? glm::normalize(glm::vec3(world[1])) * light.Radius * scale : glm::vec3(0.0f);
-                const glm::vec4 colour(glm::mix(light.Color, glm::vec3(1.0f, 0.9f, 0.4f), 0.5f), 1.0f);
-                constexpr int Segments = 32;
-                for (int i = 0; i < Segments; ++i)
+            auto splines = m_ActiveScene->GetAllEntitiesWith<WorldTransformComponent, SplineComponent>();
+            for (auto entity : splines)
+            {
+                if (Entity(entity, m_ActiveScene.get()).HasComponent<InactiveInHierarchyComponent>())
+                    continue;
+                auto [wtc, spline] = splines.get<WorldTransformComponent, SplineComponent>(entity);
+                if (!spline.ShowDebug)
+                    continue;
+                spline.SyncCurveSettings();
+                const bool isSelected = selected && static_cast<entt::entity>(selected) == entity;
+                const glm::dmat4 worldMat = wtc.WorldMatrix;
+                auto toRender = [&](const glm::dvec3& localPos) -> glm::vec3
                 {
-                    const float a0 = glm::two_pi<float>() * static_cast<float>(i) / Segments;
-                    const float a1 = glm::two_pi<float>() * static_cast<float>(i + 1) / Segments;
-                    m_Renderer2D->DrawXRayLine(centre + axisX * std::cos(a0) + axisY * std::sin(a0), centre + axisX * std::cos(a1) + axisY * std::sin(a1), colour);
+                    return m_Renderer->ToRenderSpace(glm::dvec3(worldMat * glm::dvec4(localPos, 1.0)));
+                };
+
+                const glm::vec4 curveColor = isSelected ? glm::vec4(1.0f, 0.92f, 0.35f, 1.0f) : spline.DebugColor;
+                const auto samples = spline.Curve.SamplePolyline(WorldUnits::FromMeters(0.02f), WorldUnits::FromMeters(1.0f));
+                for (size_t i = 1; i < samples.size(); ++i)
+                    m_Renderer2D->DrawXRayLine(toRender(samples[i - 1].Frame.Position), toRender(samples[i].Frame.Position), curveColor);
+
+                // Directional chevrons & (when selected) up-vector ticks along curve (UE5 Spline style).
+                const double totalLen = spline.Curve.GetTotalLength();
+                const double stepDist = WorldUnits::FromMeters(2.0f);
+                const float chevronSz = WorldUnits::FromMeters(0.18f);
+                const float upTickSz = WorldUnits::FromMeters(0.28f);
+                const glm::vec4 upTickCol(0.35f, 0.95f, 0.55f, 0.85f);
+                if (totalLen > stepDist * 0.5)
+                {
+                    for (double d = stepDist * 0.5; d < totalLen; d += stepDist)
+                    {
+                        const SplineFrame f = spline.Curve.EvaluateFrame(d);
+                        const glm::vec3 tip = toRender(f.Position);
+                        const glm::vec3 wFwd = glm::normalize(glm::vec3(worldMat * glm::dvec4(f.Forward, 0.0)));
+                        const glm::vec3 wRight = glm::normalize(glm::vec3(worldMat * glm::dvec4(f.Right, 0.0)));
+                        const glm::vec3 wUp = glm::normalize(glm::vec3(worldMat * glm::dvec4(f.Up, 0.0)));
+                        m_Renderer2D->DrawXRayLine(tip, tip - wFwd * chevronSz + wRight * (chevronSz * 0.55f), curveColor);
+                        m_Renderer2D->DrawXRayLine(tip, tip - wFwd * chevronSz - wRight * (chevronSz * 0.55f), curveColor);
+                        if (isSelected)
+                            m_Renderer2D->DrawXRayLine(tip, tip + wUp * upTickSz, upTickCol);
+                    }
                 }
-                const glm::vec3 forward = -glm::vec3(world[2]);
-                if (glm::length(forward) > 1e-6f)
-                    m_Renderer2D->DrawXRayLine(centre, centre + glm::normalize(forward) * light.Radius * scale, colour);
+
+                // Draw knot cross markers (and Bezier tangent handles when selected).
+                const float markerSize = WorldUnits::FromMeters(isSelected ? 0.12f : 0.07f);
+                const glm::vec4 knotColor = isSelected ? glm::vec4(1.0f, 1.0f, 1.0f, 1.0f) : glm::vec4(curveColor.r, curveColor.g, curveColor.b, 0.85f);
+                const glm::vec4 handleColor(0.95f, 0.45f, 0.95f, 0.9f);
+                for (const SplineKnot& knot : spline.Curve.GetKnots())
+                {
+                    const glm::vec3 p = toRender(knot.Position);
+                    m_Renderer2D->DrawXRayLine(p - glm::vec3(markerSize, 0.0f, 0.0f), p + glm::vec3(markerSize, 0.0f, 0.0f), knotColor);
+                    m_Renderer2D->DrawXRayLine(p - glm::vec3(0.0f, markerSize, 0.0f), p + glm::vec3(0.0f, markerSize, 0.0f), knotColor);
+                    m_Renderer2D->DrawXRayLine(p - glm::vec3(0.0f, 0.0f, markerSize), p + glm::vec3(0.0f, 0.0f, markerSize), knotColor);
+                    if (isSelected && (knot.Mode == SplineKnotMode::BezierAligned || knot.Mode == SplineKnotMode::BezierBroken))
+                    {
+                        if (glm::length(knot.TangentIn) > 1e-4f)
+                            m_Renderer2D->DrawXRayLine(p, toRender(knot.Position + glm::dvec3(knot.TangentIn)), handleColor);
+                        if (glm::length(knot.TangentOut) > 1e-4f)
+                            m_Renderer2D->DrawXRayLine(p, toRender(knot.Position + glm::dvec3(knot.TangentOut)), handleColor);
+                    }
+                }
             }
 
-            Entity selected = m_Selection.GetPrimary();
+            // SplineGraphComponent viewport debug visualization (edges, arrows, blocked, transitions, occupancy).
+            auto graphs = m_ActiveScene->GetAllEntitiesWith<SplineGraphComponent>();
+            for (auto entity : graphs)
+            {
+                if (Entity(entity, m_ActiveScene.get()).HasComponent<InactiveInHierarchyComponent>())
+                    continue;
+                auto& sg = graphs.get<SplineGraphComponent>(entity);
+                if (!sg.ShowDebug || !sg.Graph)
+                    continue;
+                const bool isSelected = selected && static_cast<entt::entity>(selected) == entity;
+                const float nodeSize = WorldUnits::FromMeters(isSelected ? 0.14f : 0.09f);
+                const float arrowSize = WorldUnits::FromMeters(0.25f);
+                const float occOffset = WorldUnits::FromMeters(0.08f);
+
+                sg.Graph->ForEachEdge([&](const SplineGraphEdge& edge)
+                {
+                    const glm::vec4 col = edge.Blocked ? glm::vec4(0.95f, 0.2f, 0.2f, 1.0f)
+                                                       : (isSelected ? glm::vec4(1.0f, 0.85f, 0.3f, 1.0f) : sg.DebugColor);
+                    const auto samples = edge.Curve.SamplePolyline(WorldUnits::FromMeters(0.03f), WorldUnits::FromMeters(1.5f));
+                    for (size_t i = 1; i < samples.size(); ++i)
+                        m_Renderer2D->DrawXRayLine(m_Renderer->ToRenderSpace(samples[i - 1].Frame.Position),
+                                                   m_Renderer->ToRenderSpace(samples[i].Frame.Position), col);
+
+                    if (edge.Direction != SplineEdgeDirection::Bidirectional && edge.Length > 1e-3)
+                    {
+                        const SplineFrame mid = edge.Curve.EvaluateFrame(edge.Length * 0.5);
+                        const glm::vec3 tip = m_Renderer->ToRenderSpace(mid.Position);
+                        const glm::vec3 dir = (edge.Direction == SplineEdgeDirection::ForwardOnly) ? mid.Forward : -mid.Forward;
+                        const glm::vec3 wingL = tip - dir * arrowSize + mid.Right * (arrowSize * 0.5f);
+                        const glm::vec3 wingR = tip - dir * arrowSize - mid.Right * (arrowSize * 0.5f);
+                        m_Renderer2D->DrawXRayLine(tip, wingL, col);
+                        m_Renderer2D->DrawXRayLine(tip, wingR, col);
+                    }
+
+                    // Visualize active occupancy intervals as glowing orange-gold parallel rails
+                    if (sg.Occupancy)
+                    {
+                        if (const auto* intervals = sg.Occupancy->GetEdgeIntervals(edge.Id))
+                        {
+                            const glm::vec4 occCol(1.0f, 0.45f, 0.1f, 0.95f);
+                            for (const auto& iv : *intervals)
+                            {
+                                const int steps = std::clamp(static_cast<int>(std::ceil((iv.End - iv.Start) / WorldUnits::FromMeters(0.5f))), 2, 16);
+                                for (int s = 0; s < steps; ++s)
+                                {
+                                    const double d0 = glm::mix(iv.Start, iv.End, static_cast<double>(s) / steps);
+                                    const double d1 = glm::mix(iv.Start, iv.End, static_cast<double>(s + 1) / steps);
+                                    const SplineFrame f0 = edge.Curve.EvaluateFrame(d0);
+                                    const SplineFrame f1 = edge.Curve.EvaluateFrame(d1);
+                                    const glm::vec3 a = m_Renderer->ToRenderSpace(f0.Position) + f0.Up * occOffset;
+                                    const glm::vec3 b = m_Renderer->ToRenderSpace(f1.Position) + f1.Up * occOffset;
+                                    m_Renderer2D->DrawXRayLine(a + f0.Right * occOffset, b + f1.Right * occOffset, occCol);
+                                    m_Renderer2D->DrawXRayLine(a - f0.Right * occOffset, b - f1.Right * occOffset, occCol);
+                                }
+                            }
+                        }
+                    }
+                });
+
+                // Visualize allowed transitions at the selected junction node as green arcs
+                const auto selNodeId = SplineEditTool::Get().SelectedGraphNode;
+                if (isSelected && selNodeId.IsValid())
+                {
+                    if (const SplineGraphNode* node = sg.Graph->GetNode(selNodeId))
+                    {
+                        const double arcDist = WorldUnits::FromMeters(0.6f);
+                        const glm::vec4 allowCol(0.2f, 0.95f, 0.45f, 0.9f);
+                        const glm::vec4 banCol(0.95f, 0.25f, 0.25f, 0.5f);
+                        for (const SplineGraphTransition& tr : node->Transitions)
+                        {
+                            const SplineGraphEdge* eFrom = sg.Graph->GetEdge(tr.FromEdge);
+                            const SplineGraphEdge* eTo = sg.Graph->GetEdge(tr.ToEdge);
+                            if (!eFrom || !eTo)
+                                continue;
+                            const double dFrom = (eFrom->NodeB == selNodeId) ? std::max(0.0, eFrom->Length - arcDist) : std::min(eFrom->Length, arcDist);
+                            const double dTo   = (eTo->NodeA == selNodeId)   ? std::min(eTo->Length, arcDist)         : std::max(0.0, eTo->Length - arcDist);
+                            const glm::vec3 pFrom = m_Renderer->ToRenderSpace(eFrom->Curve.EvaluatePosition(dFrom));
+                            const glm::vec3 pMid  = m_Renderer->ToRenderSpace(node->Position) + glm::vec3(0.0f, WorldUnits::FromMeters(0.15f), 0.0f);
+                            const glm::vec3 pTo   = m_Renderer->ToRenderSpace(eTo->Curve.EvaluatePosition(dTo));
+                            const glm::vec4 tc = tr.Allowed ? allowCol : banCol;
+                            m_Renderer2D->DrawXRayLine(pFrom, pMid, tc);
+                            m_Renderer2D->DrawXRayLine(pMid, pTo, tc);
+                        }
+                    }
+                }
+
+                const glm::vec4 juncColor(0.95f, 0.95f, 1.0f, 0.95f);
+                sg.Graph->ForEachNode([&](const SplineGraphNode& node)
+                {
+                    const glm::vec3 p = m_Renderer->ToRenderSpace(node.Position);
+                    m_Renderer2D->DrawXRayLine(p - glm::vec3(nodeSize, 0.0f, 0.0f), p + glm::vec3(nodeSize, 0.0f, 0.0f), juncColor);
+                    m_Renderer2D->DrawXRayLine(p - glm::vec3(0.0f, nodeSize, 0.0f), p + glm::vec3(0.0f, nodeSize, 0.0f), juncColor);
+                    m_Renderer2D->DrawXRayLine(p - glm::vec3(0.0f, 0.0f, nodeSize), p + glm::vec3(0.0f, 0.0f, nodeSize), juncColor);
+                });
+            }
+            } // ShowSplines
+
+            // SplineCollider2DComponent chain wireframe when selected.
+            if (selected && selected.HasComponent<SplineCollider2DComponent>() && selected.HasComponent<WorldTransformComponent>() &&
+                !selected.HasComponent<InactiveInHierarchyComponent>())
+            {
+                const auto& sc2d = selected.GetComponent<SplineCollider2DComponent>();
+                Entity splineEnt;
+                if (sc2d.SplineEntity != 0)
+                    splineEnt = m_ActiveScene->GetEntityByUUID(sc2d.SplineEntity);
+                else if (selected.HasComponent<SplineComponent>())
+                    splineEnt = selected;
+                else if (selected.HasComponent<RelationshipComponent>())
+                    splineEnt = m_ActiveScene->GetEntityByUUID(selected.GetComponent<RelationshipComponent>().Parent);
+
+                if (splineEnt && splineEnt.HasComponent<SplineComponent>())
+                {
+                    auto& splineComp = splineEnt.GetComponent<SplineComponent>();
+                    splineComp.SyncCurveSettings();
+                    const bool isLoop = sc2d.IsLoop || splineComp.Curve.IsClosed();
+                    const auto& tc = selected.GetComponent<TransformComponent>();
+                    const std::vector<glm::vec2> pts = SplineMeshBuilder::BuildCollider2DPoints(
+                        splineComp.Curve, sc2d.MaxError, sc2d.MaxSegmentLength, glm::vec2(tc.Scale.x, tc.Scale.y), isLoop);
+                    const bool useXZ = (splineComp.Curve.GetDimension() == SplineDimension::PlaneXZ);
+                    const glm::dmat4 worldMat = selected.GetComponent<WorldTransformComponent>().WorldMatrix;
+                    const glm::vec4 colColor(0.25f, 0.95f, 0.45f, 1.0f);
+                    auto toRenderPt = [&](const glm::vec2& p) -> glm::vec3
+                    {
+                        const glm::dvec3 local = useXZ
+                            ? glm::dvec3(p.x / std::max(std::abs(tc.Scale.x), 1e-4f), 0.0, p.y / std::max(std::abs(tc.Scale.y), 1e-4f))
+                            : glm::dvec3(p.x / std::max(std::abs(tc.Scale.x), 1e-4f), p.y / std::max(std::abs(tc.Scale.y), 1e-4f), 0.0);
+                        return m_Renderer->ToRenderSpace(glm::dvec3(worldMat * glm::dvec4(local, 1.0)));
+                    };
+                    for (size_t i = 1; i < pts.size(); ++i)
+                        m_Renderer2D->DrawXRayLine(toRenderPt(pts[i - 1]), toRenderPt(pts[i]), colColor);
+                    if (isLoop && pts.size() >= 3)
+                        m_Renderer2D->DrawXRayLine(toRenderPt(pts.back()), toRenderPt(pts.front()), colColor);
+                }
+            }
+
+            // Navigation Mesh viewport debug overlay (UE5/Unity style: per-area colored depth-tested mesh + bright contours,
+            // smooth parabolic NavLink arcs, dynamic obstacle wireframes, and live NavAgent footprint + velocity + target).
+            if (m_ViewportTools.ShowNavMesh)
+            {
+                bool showNavDebug = false;
+                auto drawWireBox = [&](const glm::dmat4& worldMat, const glm::dvec3& halfExt, const glm::vec4& color)
+                {
+                    glm::vec3 c[8];
+                    int k = 0;
+                    for (int sx = -1; sx <= 1; sx += 2)
+                        for (int sy = -1; sy <= 1; sy += 2)
+                            for (int sz = -1; sz <= 1; sz += 2)
+                                c[k++] = m_Renderer->ToRenderSpace(glm::dvec3(worldMat * glm::dvec4(sx * halfExt.x, sy * halfExt.y, sz * halfExt.z, 1.0)));
+                    for (int i = 0; i < 8; ++i)
+                        for (int bit = 1; bit < 8; bit <<= 1)
+                            if (!(i & bit))
+                                m_Renderer2D->DrawXRayLine(c[i], c[i | bit], color);
+                };
+
+                auto areaColor = [](NavAreaId area) -> glm::vec4
+                {
+                    if (area == kNavAreaWalkable)
+                        return { 0.12f, 0.88f, 0.38f, 0.72f }; // UE5 emerald green
+                    if (area == kNavAreaNull)
+                        return { 0.95f, 0.22f, 0.22f, 0.85f };
+                    const float h = std::fmod(static_cast<float>(area) * 0.6180339f, 1.0f);
+                    return { 0.25f + 0.65f * std::abs(std::sin(h * 6.2831f)),
+                             0.35f + 0.55f * std::abs(std::sin((h + 0.33f) * 6.2831f)),
+                             0.35f + 0.55f * std::abs(std::sin((h + 0.66f) * 6.2831f)), 0.78f };
+                };
+
+                auto navBoundsView = m_ActiveScene->GetAllEntitiesWith<WorldTransformComponent, NavBoundsComponent>();
+                for (auto e : navBoundsView)
+                {
+                    if (Entity(e, m_ActiveScene.get()).HasComponent<InactiveInHierarchyComponent>())
+                        continue;
+                    const auto& nb = navBoundsView.get<NavBoundsComponent>(e);
+                    if (nb.ShowDebug)
+                        showNavDebug = true;
+                    if (selected && static_cast<entt::entity>(selected) == e)
+                    {
+                        const auto& wtc = navBoundsView.get<WorldTransformComponent>(e);
+                        drawWireBox(wtc.WorldMatrix, glm::dvec3(nb.HalfExtents), { 0.2f, 0.85f, 1.0f, 0.9f });
+                    }
+                }
+
+                if (showNavDebug)
+                {
+                    if (const auto navWorld = m_ActiveScene->GetNavWorld(); navWorld && navWorld->IsBaked(0))
+                    {
+                        static const NavWorld* s_CachedNavPtr = nullptr;
+                        static uint64_t s_CachedNavRev = 0;
+                        static NavDebugMesh s_CachedNavDebug;
+                        const uint64_t rev = navWorld->GetRevision();
+                        if (s_CachedNavPtr != navWorld.get() || s_CachedNavRev != rev)
+                        {
+                            s_CachedNavPtr = navWorld.get();
+                            s_CachedNavRev = rev;
+                            s_CachedNavDebug = navWorld->BuildDebugMesh(0);
+                        }
+
+                        const glm::vec4 borderCol(0.32f, 1.0f, 0.68f, 0.95f);
+                        const glm::dvec3 lift = (navWorld->GetSpaceMode() == NavSpaceMode::PlaneXY)
+                            ? glm::dvec3(0.0, 0.0, WorldUnits::FromMeters(0.02f))
+                            : glm::dvec3(0.0, WorldUnits::FromMeters(0.04f), 0.0);
+
+                        for (size_t i = 0; i + 2 < s_CachedNavDebug.Indices.size(); i += 3)
+                        {
+                            const size_t triIdx = i / 3;
+                            const NavAreaId area = (triIdx < s_CachedNavDebug.TriangleAreas.size()) ? s_CachedNavDebug.TriangleAreas[triIdx] : kNavAreaWalkable;
+                            const glm::vec4 col = areaColor(area);
+                            const glm::vec3 a = m_Renderer->ToRenderSpace(s_CachedNavDebug.Vertices[s_CachedNavDebug.Indices[i + 0]] + lift);
+                            const glm::vec3 b = m_Renderer->ToRenderSpace(s_CachedNavDebug.Vertices[s_CachedNavDebug.Indices[i + 1]] + lift);
+                            const glm::vec3 c = m_Renderer->ToRenderSpace(s_CachedNavDebug.Vertices[s_CachedNavDebug.Indices[i + 2]] + lift);
+                            m_Renderer2D->DrawThinLine(a, b, col);
+                            m_Renderer2D->DrawThinLine(b, c, col);
+                            m_Renderer2D->DrawThinLine(c, a, col);
+                        }
+                        for (size_t i = 0; i + 1 < s_CachedNavDebug.BoundaryEdges.size(); i += 2)
+                        {
+                            m_Renderer2D->DrawXRayLine(
+                                m_Renderer->ToRenderSpace(s_CachedNavDebug.BoundaryEdges[i] + lift),
+                                m_Renderer->ToRenderSpace(s_CachedNavDebug.BoundaryEdges[i + 1] + lift),
+                                borderCol);
+                        }
+                    }
+                }
+
+                // NavLinkComponent smooth 12-segment parabolic arcs + arrowheads
+                auto navLinks = m_ActiveScene->GetAllEntitiesWith<WorldTransformComponent, NavLinkComponent>();
+                for (auto e : navLinks)
+                {
+                    if (Entity(e, m_ActiveScene.get()).HasComponent<InactiveInHierarchyComponent>())
+                        continue;
+                    const auto& wtc = navLinks.get<WorldTransformComponent>(e);
+                    const auto& link = navLinks.get<NavLinkComponent>(e);
+                    const glm::dvec3 p0 = glm::dvec3(wtc.WorldMatrix * glm::dvec4(link.StartOffset, 1.0));
+                    const glm::dvec3 p1 = glm::dvec3(wtc.WorldMatrix * glm::dvec4(link.EndOffset, 1.0));
+                    const double archHeight = std::max<double>(WorldUnits::FromMeters(0.5f), glm::length(p1 - p0) * 0.22);
+                    const glm::vec4 linkCol(1.0f, 0.85f, 0.18f, 0.95f);
+                    constexpr int kArcSteps = 12;
+                    for (int s = 0; s < kArcSteps; ++s)
+                    {
+                        const double t0 = static_cast<double>(s) / kArcSteps;
+                        const double t1 = static_cast<double>(s + 1) / kArcSteps;
+                        const glm::dvec3 a = glm::mix(p0, p1, t0) + glm::dvec3(0.0, 4.0 * archHeight * t0 * (1.0 - t0), 0.0);
+                        const glm::dvec3 b = glm::mix(p0, p1, t1) + glm::dvec3(0.0, 4.0 * archHeight * t1 * (1.0 - t1), 0.0);
+                        m_Renderer2D->DrawXRayLine(m_Renderer->ToRenderSpace(a), m_Renderer->ToRenderSpace(b), linkCol);
+                    }
+                }
+
+                // Live NavAgentComponent footprint ring, height, velocity vector & target beacon
+                auto navAgents = m_ActiveScene->GetAllEntitiesWith<WorldTransformComponent, NavAgentComponent>();
+                for (auto e : navAgents)
+                {
+                    if (Entity(e, m_ActiveScene.get()).HasComponent<InactiveInHierarchyComponent>())
+                        continue;
+                    const auto& wtc = navAgents.get<WorldTransformComponent>(e);
+                    const auto& ag = navAgents.get<NavAgentComponent>(e);
+                    const bool isSel = selected && static_cast<entt::entity>(selected) == e;
+                    if (!showNavDebug && !isSel)
+                        continue;
+
+                    const glm::vec3 base = m_Renderer->ToRenderSpace(glm::dvec3(wtc.WorldMatrix[3]));
+                    const float rad = WorldUnits::FromMeters(ag.RadiusMeters);
+                    const float h = WorldUnits::FromMeters(ag.HeightMeters);
+                    const glm::vec4 ringCol = isSel ? glm::vec4(0.35f, 0.95f, 1.0f, 0.95f) : glm::vec4(0.25f, 0.8f, 0.95f, 0.7f);
+                    constexpr int kRingSegs = 20;
+                    for (int s = 0; s < kRingSegs; ++s)
+                    {
+                        const float a0 = glm::two_pi<float>() * s / kRingSegs;
+                        const float a1 = glm::two_pi<float>() * (s + 1) / kRingSegs;
+                        const glm::vec3 p0 = base + glm::vec3(std::cos(a0) * rad, 0.0f, std::sin(a0) * rad);
+                        const glm::vec3 p1 = base + glm::vec3(std::cos(a1) * rad, 0.0f, std::sin(a1) * rad);
+                        m_Renderer2D->DrawXRayLine(p0, p1, ringCol);
+                    }
+                    m_Renderer2D->DrawXRayLine(base, base + glm::vec3(0.0f, h, 0.0f), ringCol);
+                    if (glm::length(ag.DesiredVelocity) > 1.0f)
+                        m_Renderer2D->DrawXRayLine(base + glm::vec3(0.0f, h * 0.5f, 0.0f),
+                                                   base + glm::vec3(0.0f, h * 0.5f, 0.0f) + ag.DesiredVelocity * 0.35f,
+                                                   { 0.2f, 1.0f, 0.35f, 1.0f });
+                    if (ag.HasDestination)
+                    {
+                        const glm::vec3 dst = m_Renderer->ToRenderSpace(ag.Destination);
+                        const float pin = WorldUnits::FromMeters(0.25f);
+                        const glm::vec4 dstCol(0.2f, 0.95f, 1.0f, 0.95f);
+                        m_Renderer2D->DrawXRayLine(base, dst, { 0.2f, 0.95f, 1.0f, 0.45f });
+                        m_Renderer2D->DrawXRayLine(dst, dst + glm::vec3(0.0f, pin * 3.0f, 0.0f), dstCol);
+                        m_Renderer2D->DrawXRayLine(dst - glm::vec3(pin, 0, 0), dst + glm::vec3(pin, 0, 0), dstCol);
+                        m_Renderer2D->DrawXRayLine(dst - glm::vec3(0, 0, pin), dst + glm::vec3(0, 0, pin), dstCol);
+                    }
+                }
+
+                // Selected NavModifierComponent / NavObstacleComponent bounds
+                if (selected && selected.HasComponent<WorldTransformComponent>() && !selected.HasComponent<InactiveInHierarchyComponent>())
+                {
+                    const auto& wtc = selected.GetComponent<WorldTransformComponent>();
+                    if (selected.HasComponent<NavModifierComponent>())
+                    {
+                        const auto& mod = selected.GetComponent<NavModifierComponent>();
+                        const glm::vec4 col = (mod.AreaId == kNavAreaNull) ? glm::vec4(0.95f, 0.25f, 0.25f, 0.9f) : glm::vec4(0.35f, 0.9f, 0.45f, 0.9f);
+                        drawWireBox(wtc.WorldMatrix, glm::dvec3(mod.HalfExtents), col);
+                    }
+                    if (selected.HasComponent<NavObstacleComponent>())
+                    {
+                        const auto& ob = selected.GetComponent<NavObstacleComponent>();
+                        const glm::dvec3 ext = (ob.Shape == NavObstacleComponent::ShapeKind::Cylinder)
+                            ? glm::dvec3(ob.Radius, ob.Height * 0.5f, ob.Radius)
+                            : glm::dvec3(ob.HalfExtents);
+                        drawWireBox(wtc.WorldMatrix, ext, { 1.0f, 0.55f, 0.15f, 0.95f });
+                    }
+                }
+            } // ShowNavMesh
+
             if (selected && selected.HasComponent<AudioSourceComponent>() && selected.HasComponent<WorldTransformComponent>() &&
                 selected.GetComponent<AudioSourceComponent>().Spatial && !selected.HasComponent<InactiveInHierarchyComponent>())
             {
@@ -4235,6 +4931,7 @@ namespace Nox
         }
         m_Renderer->SetSelectedEntityID(selectedIDs);
 
+        SyncCameraProxyMeshes();
         OnOverlayRender();
         SubmitExtraViewports(ts);
         AssetPreviewRenderer::Get().Update(); // the Content Browser thumbnail in progress

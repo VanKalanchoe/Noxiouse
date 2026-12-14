@@ -39,6 +39,10 @@
 #include "NoxCore/Core/Log.h"
 #include "NoxCore/Core/WorldUnits.h"
 #include "NoxCore/Project/Project.h"
+#include "NoxCore/Asset/MeshImporter.h"
+#include "NoxCore/Core/VirtualFileSystem.h"
+#include "NoxCore/Navigation/NavWorld.h"
+#include "NoxCore/Navigation/SceneNavigation.h"
 #include "NoxCore/Renderer/DynamicMesh.h"
 #include "NoxCore/Scripting/ScriptEngine.h"
 #include "NoxCore/Input/InputSystem.h"
@@ -313,7 +317,243 @@ namespace Nox
         ((void)registry.storage<Component>(), ...);
     }
 
-    Scene::~Scene() = default;
+    struct Scene::SplineGeometryState
+    {
+        struct CompletedMesh
+        {
+            UUID EntityId = 0;
+            uint64_t Signature = 0;
+            AssetHandle MaterialOverride = 0;
+            std::vector<DynamicMeshes::Section> Sections;
+        };
+
+        std::vector<NoxTasks::TaskFuture<CompletedMesh>> PendingMeshJobs;
+        struct CompletedNavBake
+        {
+            std::shared_ptr<NavWorld> World;
+            bool Success = false;
+            bool SaveAsset = false;
+            std::filesystem::path SavePath;
+        };
+        NoxTasks::TaskFuture<CompletedNavBake> PendingNavBake;
+    };
+
+    namespace
+    {
+        uint64_t HashMix(uint64_t h, uint64_t v)
+        {
+            h ^= v + 0x9e3779b97f4a7c15ULL + (h << 6) + (h >> 2);
+            return h;
+        }
+
+        template <typename T>
+        uint64_t HashValue(uint64_t h, const T& val)
+        {
+            uint64_t bits = 0;
+            static_assert(sizeof(T) <= sizeof(uint64_t));
+            std::memcpy(&bits, &val, sizeof(T));
+            return HashMix(h, bits);
+        }
+
+        uint64_t HashSplineCurve(uint64_t h, const SplineCurve& curve)
+        {
+            h = HashValue(h, static_cast<uint8_t>(curve.GetDimension()));
+            h = HashValue(h, static_cast<uint8_t>(curve.GetUpMode()));
+            h = HashValue(h, static_cast<uint8_t>(curve.IsClosed() ? 1 : 0));
+            const auto& knots = curve.GetKnots();
+            h = HashMix(h, static_cast<uint64_t>(knots.size()));
+            for (const SplineKnot& k : knots)
+            {
+                h = HashValue(h, k.Position.x);
+                h = HashValue(h, k.Position.y);
+                h = HashValue(h, k.Position.z);
+                h = HashValue(h, k.TangentIn.x);
+                h = HashValue(h, k.TangentIn.y);
+                h = HashValue(h, k.TangentIn.z);
+                h = HashValue(h, k.TangentOut.x);
+                h = HashValue(h, k.TangentOut.y);
+                h = HashValue(h, k.TangentOut.z);
+                h = HashValue(h, k.Roll);
+                h = HashValue(h, k.Scale.x);
+                h = HashValue(h, k.Scale.y);
+                h = HashValue(h, static_cast<uint8_t>(k.Mode));
+            }
+            return h;
+        }
+
+        uint64_t HashSplineMeshSignature(const SplineCurve& curve, const SplineMeshComponent& comp)
+        {
+            uint64_t h = 0xcbf29ce484222325ULL;
+            h = HashSplineCurve(h, curve);
+            h = HashValue(h, static_cast<uint64_t>(comp.SourceMesh));
+            h = HashValue(h, static_cast<uint64_t>(comp.Material));
+            h = HashValue(h, static_cast<uint8_t>(comp.Profile));
+            h = HashValue(h, static_cast<uint8_t>(comp.ForwardAxis));
+            h = HashValue(h, static_cast<uint8_t>(comp.TileMode));
+            h = HashValue(h, comp.StartDistance);
+            h = HashValue(h, comp.EndDistance);
+            h = HashValue(h, comp.CrossSectionScale.x);
+            h = HashValue(h, comp.CrossSectionScale.y);
+            h = HashValue(h, comp.ProfileWidth);
+            h = HashValue(h, comp.ProfileHeight);
+            h = HashValue(h, comp.RadialSegments);
+            h = HashValue(h, comp.MaxError);
+            h = HashValue(h, comp.MaxSegmentLength);
+            h = HashValue(h, comp.RollStartDegrees);
+            h = HashValue(h, comp.RollEndDegrees);
+            h = HashValue(h, comp.UvScale.x);
+            h = HashValue(h, comp.UvScale.y);
+            h = HashValue(h, static_cast<uint8_t>(comp.CapEnds ? 1 : 0));
+            return h;
+        }
+
+        uint64_t HashSplineInstancerSignature(const SplineCurve& curve, const SplineInstancerComponent& comp)
+        {
+            uint64_t h = 0x84222325cbf29ce4ULL;
+            h = HashSplineCurve(h, curve);
+            h = HashValue(h, static_cast<uint64_t>(comp.Mesh));
+            h = HashValue(h, static_cast<uint64_t>(comp.Material));
+            h = HashValue(h, comp.Spacing);
+            h = HashValue(h, comp.Count);
+            h = HashValue(h, comp.StartOffset);
+            h = HashValue(h, comp.EndOffset);
+            h = HashValue(h, comp.LocalOffset.x);
+            h = HashValue(h, comp.LocalOffset.y);
+            h = HashValue(h, comp.LocalOffset.z);
+            h = HashValue(h, comp.LocalRotationDegrees.x);
+            h = HashValue(h, comp.LocalRotationDegrees.y);
+            h = HashValue(h, comp.LocalRotationDegrees.z);
+            h = HashValue(h, comp.InstanceScale.x);
+            h = HashValue(h, comp.InstanceScale.y);
+            h = HashValue(h, comp.InstanceScale.z);
+            h = HashValue(h, static_cast<uint8_t>(comp.AlignToSpline ? 1 : 0));
+            return h;
+        }
+
+        std::vector<DynamicMeshes::Section> BuildSplineMeshSectionsWorker(
+            const SplineCurve& curve,
+            const SplineMeshComponent& compSnapshot,
+            const std::filesystem::path& assetDir,
+            const AssetMetadata& sourceMeta,
+            bool hasSourceMeta)
+        {
+            std::vector<DynamicMeshes::Section> sections;
+            if (!curve.IsValid())
+                return sections;
+
+            if (compSnapshot.Profile == SplineProfileKind::SourceMesh && compSnapshot.SourceMesh != 0 && hasSourceMeta)
+            {
+                const std::optional<CookedMesh> cooked = MeshImporter::ReadCookedMesh(assetDir, sourceMeta);
+                if (cooked)
+                {
+                    SplineMeshDeformParams deform;
+                    deform.ForwardAxis = compSnapshot.ForwardAxis;
+                    deform.TileMode = compSnapshot.TileMode;
+                    deform.StartDistance = compSnapshot.StartDistance;
+                    deform.EndDistance = compSnapshot.EndDistance;
+                    deform.CrossSectionScale = compSnapshot.CrossSectionScale;
+                    deform.RollStartDegrees = compSnapshot.RollStartDegrees;
+                    deform.RollEndDegrees = compSnapshot.RollEndDegrees;
+                    deform.UvScale = compSnapshot.UvScale;
+
+                    for (size_t subIdx = 0; subIdx < cooked->Submeshes.size(); ++subIdx)
+                    {
+                        const MeshData& meshData = cooked->Submeshes[subIdx];
+                        SplineSourceSubmesh src;
+                        src.MaterialIndex = static_cast<uint32_t>(subIdx);
+
+                        // Extract LOD0 meshlet triangles into flat source vertex/index buffers.
+                        for (size_t d = 0; d < meshData.Draws.size() && d < meshData.Bounds.size(); ++d)
+                        {
+                            if (meshData.Bounds[d].lodLevel != 0)
+                                continue;
+                            const shaderio::MeshletDraw& draw = meshData.Draws[d];
+                            for (uint32_t t = 0; t < draw.triangleCount; ++t)
+                            {
+                                for (uint32_t c = 0; c < 3; ++c)
+                                {
+                                    const uint32_t vIdx = draw.globalVertexOffset +
+                                        meshData.MeshletVertices[draw.vertexOffset + meshData.MeshletTriangles[draw.triangleOffset + t * 3 + c]];
+                                    const shaderio::Vertex& v = meshData.Vertices[vIdx];
+                                    src.Indices.push_back(static_cast<uint32_t>(src.Positions.size()));
+                                    src.Positions.push_back(v.pos);
+                                    src.Normals.push_back(v.normal);
+                                    src.UVs.push_back(v.uv0);
+                                    if (meshData.VertexColors)
+                                        src.Colors.push_back(v.color);
+                                }
+                            }
+                        }
+
+                        if (src.Positions.empty() || src.Indices.empty())
+                            continue;
+
+                        SplineMeshBuildResult built = SplineMeshBuilder::DeformSubmeshAlongSpline(curve, src, deform);
+                        if (built.Empty())
+                            continue;
+
+                        DynamicMeshes::Section sec;
+                        sec.Positions = std::move(built.Positions);
+                        sec.Normals = std::move(built.Normals);
+                        sec.UVs = std::move(built.UVs);
+                        sec.Colors = std::move(built.Colors);
+                        sec.Indices = std::move(built.Indices);
+                        if (subIdx < cooked->Materials.size())
+                            sec.Material = cooked->Materials[subIdx];
+                        else
+                            sec.Material.Name = "Spline Mesh";
+                        sections.push_back(std::move(sec));
+                    }
+                }
+            }
+            else
+            {
+                SplineProfileParams prof;
+                prof.Kind = (compSnapshot.Profile == SplineProfileKind::SourceMesh) ? SplineProfileKind::Ribbon : compSnapshot.Profile;
+                prof.StartDistance = compSnapshot.StartDistance;
+                prof.EndDistance = compSnapshot.EndDistance;
+                prof.Width = compSnapshot.ProfileWidth;
+                prof.Height = compSnapshot.ProfileHeight;
+                prof.RadialSegments = compSnapshot.RadialSegments;
+                prof.MaxError = compSnapshot.MaxError;
+                prof.MaxSegmentLength = compSnapshot.MaxSegmentLength;
+                prof.RollStartDegrees = compSnapshot.RollStartDegrees;
+                prof.RollEndDegrees = compSnapshot.RollEndDegrees;
+                prof.UvScale = compSnapshot.UvScale;
+                prof.CapEnds = compSnapshot.CapEnds;
+
+                SplineMeshBuildResult built = SplineMeshBuilder::BuildProceduralProfile(curve, prof);
+                if (!built.Empty())
+                {
+                    DynamicMeshes::Section sec;
+                    sec.Positions = std::move(built.Positions);
+                    sec.Normals = std::move(built.Normals);
+                    sec.UVs = std::move(built.UVs);
+                    sec.Indices = std::move(built.Indices);
+                    sec.Material.Name = "Spline Profile";
+                    sections.push_back(std::move(sec));
+                }
+            }
+
+            return sections;
+        }
+    }
+
+    Scene::~Scene()
+    {
+        if (m_SplineGeometry)
+        {
+            for (auto& job : m_SplineGeometry->PendingMeshJobs)
+                job.Cancel();
+            for (auto& job : m_SplineGeometry->PendingMeshJobs)
+                job.Wait();
+            if (m_SplineGeometry->PendingNavBake.IsValid())
+            {
+                m_SplineGeometry->PendingNavBake.Cancel();
+                m_SplineGeometry->PendingNavBake.Wait();
+            }
+        }
+    }
 
     Scene::Scene()
     {
@@ -360,6 +600,11 @@ namespace Nox
         m_Registry.on_construct<CharacterController3DComponent>().connect<&Scene::OnPhysics3DComponentChanged>(*this);
         m_Registry.on_destroy<CharacterController3DComponent>().connect<&Scene::OnPhysics3DComponentChanged>(*this);
         m_Registry.on_destroy<AudioSourceComponent>().connect<&Scene::OnAudioSourceDestroyed>(*this);
+        m_Registry.on_destroy<SplineMeshComponent>().connect<&Scene::OnSplineMeshDestroyed>(*this);
+        m_Registry.on_destroy<SplineInstancerComponent>().connect<&Scene::OnSplineInstancerDestroyed>(*this);
+        m_Registry.on_destroy<NavObstacleComponent>().connect<&Scene::OnNavObstacleDestroyed>(*this);
+        m_Registry.on_destroy<NavAgentComponent>().connect<&Scene::OnNavAgentDestroyed>(*this);
+        m_SplineGeometry = std::make_unique<SplineGeometryState>();
 
         RegisterSystems();
     }
@@ -387,6 +632,78 @@ namespace Nox
 
         // Copy components (except IDComponent and TagComponent)
         CopyComponent(AllComponents{}, dstSceneRegistry, srcSceneRegistry, enttMap);
+        // Deep-copy SplineGraphComponent data so Play-mode mutations (SplitEdge, ConnectNodes, etc.) never corrupt the editor scene.
+        for (auto e : dstSceneRegistry.view<SplineGraphComponent>())
+        {
+            auto& sg = dstSceneRegistry.get<SplineGraphComponent>(e);
+            auto copyGraph = std::make_shared<SplineGraph>(std::max(static_cast<double>(sg.SpatialCellSize), 1.0));
+            if (sg.Graph)
+            {
+                const std::vector<uint8_t> bytes = sg.Graph->SerializeBinary();
+                copyGraph->DeserializeBinary(bytes.data(), bytes.size());
+            }
+            sg.Graph = std::move(copyGraph);
+            sg.Occupancy = std::make_shared<SplineGraphOccupancy>();
+            sg.SyncGraphSettings();
+        }
+        // Strip transient instancer children and reset runtime-only spline handles so copies rebuild cleanly without aliasing.
+        {
+            std::vector<Entity> transientChildren;
+            for (auto e : dstSceneRegistry.view<TransientSplineInstanceComponent>())
+                transientChildren.emplace_back(e, newScene.get());
+            for (Entity child : transientChildren)
+                newScene->DestroyEntity(child);
+            for (auto e : dstSceneRegistry.view<SplineMeshComponent>())
+            {
+                auto& sm = dstSceneRegistry.get<SplineMeshComponent>(e);
+                const AssetHandle oldRuntime = sm.RuntimeMesh;
+                sm.RuntimeMesh = 0;
+                sm.LastBuildSignature = 0;
+                sm.Dirty = true;
+                sm.BuildInFlight = false;
+                if (oldRuntime != 0)
+                {
+                    if (auto* mc = dstSceneRegistry.try_get<MeshComponent>(e); mc && mc->Mesh == oldRuntime)
+                        mc->Mesh = 0;
+                    if (auto* col = dstSceneRegistry.try_get<MeshCollider3DComponent>(e); col && col->Mesh == oldRuntime)
+                        col->Mesh = 0;
+                }
+            }
+            for (auto e : dstSceneRegistry.view<RigidBody2DComponent>())
+                dstSceneRegistry.get<RigidBody2DComponent>(e).RuntimeBody = b2_nullBodyId;
+            for (auto e : dstSceneRegistry.view<SplineInstancerComponent>())
+            {
+                auto& si = dstSceneRegistry.get<SplineInstancerComponent>(e);
+                si.SpawnedEntities.clear();
+                si.LastBuildSignature = 0;
+                si.Dirty = true;
+            }
+            for (auto e : dstSceneRegistry.view<SplineCollider2DComponent>())
+            {
+                auto& sc = dstSceneRegistry.get<SplineCollider2DComponent>(e);
+                sc.RuntimeChain = b2_nullChainId;
+                sc.RuntimeStandaloneBody = b2_nullBodyId;
+            }
+            for (auto e : dstSceneRegistry.view<NavObstacleComponent>())
+                dstSceneRegistry.get<NavObstacleComponent>(e).ResetRuntimeState();
+            for (auto e : dstSceneRegistry.view<NavAgentComponent>())
+            {
+                auto& ag = dstSceneRegistry.get<NavAgentComponent>(e);
+                ag.RuntimeCrowdAgent = kInvalidNavCrowdAgent;
+                ag.DestinationDirty = ag.HasDestination;
+            }
+            // Deep-copy baked NavWorld via NOXNAV01 binary so Play-mode dynamic obstacles never mutate the Editor NavMesh.
+            if (other->m_NavWorld && other->m_NavWorld->IsBaked(0))
+            {
+                const std::vector<uint8_t> navBytes = other->m_NavWorld->SerializeBinary();
+                if (!navBytes.empty())
+                {
+                    auto navCopy = std::make_shared<NavWorld>();
+                    if (navCopy->DeserializeBinary(navBytes.data(), navBytes.size()))
+                        newScene->m_NavWorld = std::move(navCopy);
+                }
+            }
+        }
         // The voxel world is built from the components alone: Play keeps drawing the editor's instead of building it again.
         newScene->m_VoxelWorld = other->m_VoxelWorld;
         newScene->m_VoxelChunkMeshes = other->m_VoxelChunkMeshes;
@@ -923,7 +1240,24 @@ namespace Nox
             }
         }
         if (streamed.IsCell)
+        {
+            // Stream sibling per-cell .nnav tiles (~0.1 ms via dtNavMesh::addTile, NAV4).
+            if (Project::GetActive() && !m_World.CellDirectory.empty())
+            {
+                std::filesystem::path navCellPath = Project::GetActiveAssetDirectory() / m_World.CellFile(streamed.Cell);
+                navCellPath.replace_extension(".nnav");
+                std::vector<char> navBytes;
+                if (VFS::ReadBytes(navCellPath, navBytes) && !navBytes.empty())
+                {
+                    if (!m_NavWorld)
+                        m_NavWorld = std::make_shared<NavWorld>(NavSpaceMode::Mode3D, WorldUnits::PerMeter());
+                    const uint32_t added = m_NavWorld->AddTilesFromBinary(0, reinterpret_cast<const uint8_t*>(navBytes.data()), navBytes.size());
+                    if (added > 0)
+                        NOX_CORE_TRACE("World cell `{}` streamed {} NavMesh tiles", streamed.Name, added);
+                }
+            }
             NOX_CORE_TRACE("World cell `{}` loaded ({} entities)", streamed.Name, created.size());
+        }
         else
             NOX_CORE_INFO("Level `{}` loaded ({} entities)", streamed.Name, created.size());
     }
@@ -1204,6 +1538,20 @@ namespace Nox
         StartTimelines();
         StartParticles();
         StartAudio();
+        if (!m_NavWorld || !m_NavWorld->IsBaked(0))
+        {
+            if (!LoadSavedNavMesh())
+            {
+                for (auto e : m_Registry.view<NavBoundsComponent>(entt::exclude<InactiveInHierarchyComponent>))
+                {
+                    if (m_Registry.get<NavBoundsComponent>(e).AutoBakeOnPlay)
+                    {
+                        BakeNavMesh(false, false);
+                        break;
+                    }
+                }
+            }
+        }
         // The player's settings (Settings.yaml in the player's folder): read once per Play; the master volume set on the new mix.
         PlayerSettings::BeginPlay();
         // The player's input actions: the project's default contexts and saved key bindings, before scripts start (they add
@@ -1252,6 +1600,20 @@ namespace Nox
         StartTimelines();
         StartParticles();
         StartAudio();
+        if (!m_NavWorld || !m_NavWorld->IsBaked(0))
+        {
+            if (!LoadSavedNavMesh())
+            {
+                for (auto e : m_Registry.view<NavBoundsComponent>(entt::exclude<InactiveInHierarchyComponent>))
+                {
+                    if (m_Registry.get<NavBoundsComponent>(e).AutoBakeOnPlay)
+                    {
+                        BakeNavMesh(false, false);
+                        break;
+                    }
+                }
+            }
+        }
     }
 
     void Scene::OnSimulationStop()
@@ -1431,6 +1793,14 @@ namespace Nox
             ComponentAccess().Read<RelationshipComponent, TagComponent>()
                 .Write<TimelinePlayerComponent, TransformComponent, DirtyTransformComponent, DirectionalLightComponent, PointLightComponent, SpotLightComponent, CameraComponent>(),
             [this]() { UpdateTimelines(); });
+        m_UpdateSystems.AddSystem("Splines",
+            ComponentAccess().Read<WorldTransformComponent, RelationshipComponent>()
+                .Write<SplineComponent, SplineGraphComponent, SplineFollowerComponent, TransformComponent, DirtyTransformComponent>(),
+            [this]() { UpdateSplines(); });
+        m_UpdateSystems.AddSystem("Navigation",
+            ComponentAccess().Read<RelationshipComponent, WorldTransformComponent, NavBoundsComponent>()
+                .Write<NavObstacleComponent, NavAgentComponent, CharacterController3DComponent, RigidBody2DComponent, TransformComponent, DirtyTransformComponent>(),
+            [this]() { UpdateNavigation(); });
         m_UpdateSystems.AddSystem("Transform Propagation",
             ComponentAccess().Read<TransformComponent, RelationshipComponent, MeshComponent>().Write<WorldTransformComponent, DirtyTransformComponent, MovedEntities>(),
             [this]() { SceneGraph::UpdateWorldTransforms(m_Registry, m_EntityMap, m_CommandBuffers, m_MovedEntities); });
@@ -1571,6 +1941,8 @@ namespace Nox
     void Scene::SyncGpuScene()
     {
         NOX_PROFILE_SCOPE("Sync GPU Scene");
+        PollAsyncNavMeshBake();
+        SyncSplineGeometry(false);
         ApplyActiveChanges();
         std::vector<AssetHandle>& missingAssets = m_MissingAssets.Local();
 
@@ -1853,12 +2225,14 @@ namespace Nox
         b2World_Step(m_PhysicsWorldID, m_FrameInput.Timestep, subStepCount);
 
         // Retrieve Transform from Box2D
-        auto view = m_Registry.view<RigidBody2DComponent, TransformComponent, DirtyTransformComponent>();
+        auto view = m_Registry.view<RigidBody2DComponent, TransformComponent, DirtyTransformComponent>(entt::exclude<InactiveInHierarchyComponent>);
         for (auto entity : view)
         {
             auto [rigidBody, transform, dirty] = view.get<RigidBody2DComponent, TransformComponent, DirtyTransformComponent>(entity);
 
             b2BodyId body = rigidBody.RuntimeBody;
+            if (!b2Body_IsValid(body))
+                continue;
             const b2Vec2 position = b2Body_GetPosition(body);
             transform.Translation.x = position.x;
             transform.Translation.y = position.y;
@@ -1966,6 +2340,949 @@ namespace Nox
                     sim.Nodes.back().Age = 0.0f;
                 }
             }
+        }
+    }
+
+    void Scene::OnSplineMeshDestroyed(entt::registry& registry, entt::entity entity)
+    {
+        auto& sm = registry.get<SplineMeshComponent>(entity);
+        if (sm.RuntimeMesh != 0 && DynamicMeshes::Exists(sm.RuntimeMesh))
+            DynamicMeshes::Destroy(sm.RuntimeMesh);
+        sm.RuntimeMesh = 0;
+    }
+
+    void Scene::OnSplineInstancerDestroyed(entt::registry& registry, entt::entity entity)
+    {
+        auto& si = registry.get<SplineInstancerComponent>(entity);
+        std::vector<UUID> toDestroy = std::move(si.SpawnedEntities);
+        si.SpawnedEntities.clear();
+        for (UUID id : toDestroy)
+        {
+            if (Entity child = GetEntityByUUID(id))
+                DestroyEntity(child);
+        }
+    }
+
+    void Scene::OnNavObstacleDestroyed(entt::registry& registry, entt::entity entity)
+    {
+        auto& ob = registry.get<NavObstacleComponent>(entity);
+        if (m_NavWorld && ob.RuntimeId != 0)
+            m_NavWorld->RemoveObstacle(0, ob.RuntimeId);
+        ob.ResetRuntimeState();
+    }
+
+    void Scene::OnNavAgentDestroyed(entt::registry& registry, entt::entity entity)
+    {
+        auto& ag = registry.get<NavAgentComponent>(entity);
+        if (m_NavWorld && ag.RuntimeCrowdAgent != kInvalidNavCrowdAgent)
+            m_NavWorld->RemoveCrowdAgent(ag.ProfileIndex, ag.RuntimeCrowdAgent);
+        ag.RuntimeCrowdAgent = kInvalidNavCrowdAgent;
+    }
+
+    bool Scene::IsNavMeshBakeInFlight() const
+    {
+        return m_SplineGeometry && m_SplineGeometry->PendingNavBake.IsValid() && !m_SplineGeometry->PendingNavBake.IsReady();
+    }
+
+    void Scene::ClearNavMesh()
+    {
+        if (m_NavWorld)
+            m_NavWorld->ClearAll();
+        for (auto e : m_Registry.view<NavObstacleComponent>())
+            m_Registry.get<NavObstacleComponent>(e).ResetRuntimeState();
+        for (auto e : m_Registry.view<NavAgentComponent>())
+            m_Registry.get<NavAgentComponent>(e).RuntimeCrowdAgent = kInvalidNavCrowdAgent;
+    }
+
+    bool Scene::LoadSavedNavMesh()
+    {
+        if (!Project::GetActive())
+            return false;
+        const std::filesystem::path assetDir = Project::GetActiveAssetDirectory();
+        for (auto e : m_Registry.view<NavBoundsComponent>(entt::exclude<InactiveInHierarchyComponent>))
+        {
+            const auto& bounds = m_Registry.get<NavBoundsComponent>(e);
+            if (bounds.BakedAssetPath.empty())
+                continue;
+            const std::filesystem::path path = assetDir / bounds.BakedAssetPath;
+            auto loaded = std::make_shared<NavWorld>(bounds.SpaceMode, WorldUnits::PerMeter());
+            if (SceneNavigation::LoadFromFile(*loaded, path) && loaded->IsBaked(0))
+            {
+                m_NavWorld = std::move(loaded);
+                NOX_CORE_INFO("NavMesh: loaded '{}' ({} tiles)", bounds.BakedAssetPath, m_NavWorld->GetTileCount(0));
+                return true;
+            }
+        }
+        return false;
+    }
+
+    void Scene::SaveWorldCellNavMeshes() const
+    {
+        if (!m_NavWorld || !m_NavWorld->IsBaked(0) || !m_World.Settings.Enabled || m_World.CellDirectory.empty() || !Project::GetActive())
+            return;
+
+        const std::filesystem::path assetDir = Project::GetActiveAssetDirectory();
+        uint32_t savedCells = 0;
+        for (const auto& [cell, info] : m_World.Cells)
+        {
+            const std::vector<uint8_t> bytes = m_NavWorld->ExportTilesInBounds(0, info.BoundsMin, info.BoundsMax);
+            if (bytes.empty())
+                continue;
+            std::filesystem::path navPath = assetDir / m_World.CellFile(cell);
+            navPath.replace_extension(".nnav");
+            std::error_code ec;
+            if (navPath.has_parent_path())
+                std::filesystem::create_directories(navPath.parent_path(), ec);
+            std::ofstream out(navPath, std::ios::binary | std::ios::trunc);
+            if (out)
+            {
+                out.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+                ++savedCells;
+            }
+        }
+        if (savedCells > 0)
+            NOX_CORE_INFO("NavMesh: exported per-cell .nnav tiles for {} World Partition cells", savedCells);
+    }
+
+    bool Scene::BakeNavMesh(bool async, bool saveAsset)
+    {
+        if (!m_SplineGeometry || IsNavMeshBakeInFlight())
+            return false;
+
+        UpdateWorldTransformsNow();
+
+        NavBoundsComponent bounds{};
+        glm::dmat4 boundsWorld(1.0);
+        bool foundBounds = false;
+        for (auto e : m_Registry.view<NavBoundsComponent, WorldTransformComponent>(entt::exclude<InactiveInHierarchyComponent>))
+        {
+            bounds = m_Registry.get<NavBoundsComponent>(e);
+            boundsWorld = m_Registry.get<WorldTransformComponent>(e).WorldMatrix;
+            foundBounds = true;
+            break;
+        }
+        if (!foundBounds)
+        {
+            NOX_CORE_WARN("NavMesh: no active NavBoundsComponent in scene; using default 50m x 50m 3D bounds around origin");
+        }
+
+        const NavAgentProfile profile = SceneNavigation::ProfileFromBounds(bounds);
+        const float upm = WorldUnits::PerMeter();
+        const glm::dvec3 origin = glm::dvec3(boundsWorld[3]);
+        std::filesystem::path savePath;
+        if (saveAsset && !bounds.BakedAssetPath.empty() && Project::GetActive())
+            savePath = Project::GetActiveAssetDirectory() / bounds.BakedAssetPath;
+
+        if (bounds.SpaceMode == NavSpaceMode::Mode3D)
+        {
+            NavInputGeometry3D geo;
+            SceneNavigation::CollectGeometry3D(*this, bounds, boundsWorld, geo);
+
+            auto runBake3D = [profile, upm, origin, geo = std::move(geo), saveAsset, savePath]() -> Scene::SplineGeometryState::CompletedNavBake
+            {
+                Scene::SplineGeometryState::CompletedNavBake res;
+                res.World = std::make_shared<NavWorld>(NavSpaceMode::Mode3D, upm);
+                res.World->SetOrigin(origin);
+                res.World->SetProfile(0, profile);
+                res.Success = res.World->Bake3D(0, geo);
+                res.SaveAsset = saveAsset;
+                res.SavePath = savePath;
+                return res;
+            };
+
+            if (async && NoxTasks::JobSystem::IsInitialized())
+            {
+                m_SplineGeometry->PendingNavBake = NoxTasks::JobSystem::Get().Async(
+                    "NavMesh Bake 3D",
+                    NoxTasks::JobPriority::Normal,
+                    [fn = std::move(runBake3D)](const NoxTasks::CancellationToken&) { return fn(); });
+                return true;
+            }
+            auto completed = runBake3D();
+            if (completed.Success)
+            {
+                m_NavWorld = std::move(completed.World);
+                for (auto e : m_Registry.view<NavObstacleComponent>())
+                    m_Registry.get<NavObstacleComponent>(e).ResetRuntimeState();
+                for (auto e : m_Registry.view<NavAgentComponent>())
+                    m_Registry.get<NavAgentComponent>(e).RuntimeCrowdAgent = kInvalidNavCrowdAgent;
+                if (completed.SaveAsset && !completed.SavePath.empty())
+                    SceneNavigation::SaveToFile(*m_NavWorld, completed.SavePath);
+                NOX_CORE_INFO("NavMesh: baked 3D navmesh ({} tiles)", m_NavWorld->GetTileCount(0));
+            }
+            return completed.Success;
+        }
+        else
+        {
+            NavInputGeometry2D geo;
+            SceneNavigation::CollectGeometry2D(*this, bounds, boundsWorld, geo);
+            const NavSpaceMode mode = bounds.SpaceMode;
+
+            auto runBake2D = [mode, profile, upm, origin, geo = std::move(geo), saveAsset, savePath]() -> Scene::SplineGeometryState::CompletedNavBake
+            {
+                Scene::SplineGeometryState::CompletedNavBake res;
+                res.World = std::make_shared<NavWorld>(mode, upm);
+                res.World->SetOrigin(origin);
+                res.World->SetProfile(0, profile);
+                res.Success = res.World->Bake2D(0, geo);
+                res.SaveAsset = saveAsset;
+                res.SavePath = savePath;
+                return res;
+            };
+
+            if (async && NoxTasks::JobSystem::IsInitialized())
+            {
+                m_SplineGeometry->PendingNavBake = NoxTasks::JobSystem::Get().Async(
+                    "NavMesh Bake 2D",
+                    NoxTasks::JobPriority::Normal,
+                    [fn = std::move(runBake2D)](const NoxTasks::CancellationToken&) { return fn(); });
+                return true;
+            }
+            auto completed = runBake2D();
+            if (completed.Success)
+            {
+                m_NavWorld = std::move(completed.World);
+                for (auto e : m_Registry.view<NavAgentComponent>())
+                    m_Registry.get<NavAgentComponent>(e).RuntimeCrowdAgent = kInvalidNavCrowdAgent;
+                if (completed.SaveAsset && !completed.SavePath.empty())
+                    SceneNavigation::SaveToFile(*m_NavWorld, completed.SavePath);
+                NOX_CORE_INFO("NavMesh: baked 2D navmesh ({} tiles)", m_NavWorld->GetTileCount(0));
+            }
+            return completed.Success;
+        }
+    }
+
+    void Scene::PollAsyncNavMeshBake()
+    {
+        if (!m_SplineGeometry)
+            return;
+
+        if (m_SplineGeometry->PendingNavBake.IsValid() && m_SplineGeometry->PendingNavBake.IsReady())
+        {
+            auto completed = m_SplineGeometry->PendingNavBake.Get();
+            m_SplineGeometry->PendingNavBake = {};
+            if (completed.Success && completed.World)
+            {
+                m_NavWorld = std::move(completed.World);
+                for (auto e : m_Registry.view<NavObstacleComponent>())
+                    m_Registry.get<NavObstacleComponent>(e).ResetRuntimeState();
+                for (auto e : m_Registry.view<NavAgentComponent>())
+                    m_Registry.get<NavAgentComponent>(e).RuntimeCrowdAgent = kInvalidNavCrowdAgent;
+                if (completed.SaveAsset && !completed.SavePath.empty())
+                    SceneNavigation::SaveToFile(*m_NavWorld, completed.SavePath);
+                if (completed.SaveAsset)
+                    SaveWorldCellNavMeshes();
+                NOX_CORE_INFO("NavMesh: async bake finished ({} tiles)", m_NavWorld->GetTileCount(0));
+            }
+        }
+
+        if (m_NavDirtyFromVoxelEdit && !IsNavMeshBakeInFlight())
+        {
+            m_NavDirtyFromVoxelEdit = false;
+            BakeNavMesh(true, false);
+        }
+    }
+
+    void Scene::UpdateNavigation()
+    {
+        if (!m_NavWorld || !m_NavWorld->IsBaked(0) || !m_FrameInput.StepAnimation)
+            return;
+
+        const float dt = m_FrameInput.Timestep;
+        if (dt <= 0.0f)
+            return;
+
+        const NavSpaceMode spaceMode = m_NavWorld->GetSpaceMode();
+
+        // 1. Sync Tier-1 dynamic obstacles (Unity/UE/Godot two-layer model:
+        //    stationary obstacles carve DetourTileCache; moving/uncarved obstacles drive local RVO avoidance).
+        bool obstaclesChanged = false;
+        std::vector<NavDynamicObstacle> dynamicAvoidanceObstacles;
+        auto obsView = m_Registry.view<NavObstacleComponent, TransformComponent>(entt::exclude<InactiveInHierarchyComponent>);
+        for (auto entityHandle : obsView)
+        {
+            auto [ob, tc] = obsView.get<NavObstacleComponent, TransformComponent>(entityHandle);
+            glm::dvec3 pos = tc.Translation;
+            const float yaw = (spaceMode == NavSpaceMode::PlaneXY) ? tc.Rotation.z : tc.Rotation.y;
+            if (const auto* wtc = m_Registry.try_get<WorldTransformComponent>(entityHandle))
+                pos = glm::dvec3(wtc->WorldMatrix[3]);
+
+            auto uncarveObstacle = [&]()
+            {
+                if (ob.WasCarved && ob.RuntimeId != 0)
+                {
+                    m_NavWorld->RemoveObstacle(0, ob.RuntimeId);
+                    ob.RuntimeId = 0;
+                    ob.WasCarved = false;
+                    obstaclesChanged = true;
+                }
+            };
+
+            auto carveObstacle = [&]()
+            {
+                if (ob.WasCarved && ob.RuntimeId != 0)
+                    m_NavWorld->RemoveObstacle(0, ob.RuntimeId);
+
+                if (ob.Shape == NavObstacleComponent::ShapeKind::Cylinder)
+                    ob.RuntimeId = m_NavWorld->AddCylinderObstacle(0, pos, ob.Radius * std::max(tc.Scale.x, tc.Scale.z), ob.Height * tc.Scale.y);
+                else
+                    ob.RuntimeId = m_NavWorld->AddBoxObstacle(0, pos, glm::dvec3(ob.HalfExtents) * glm::dvec3(tc.Scale), yaw);
+
+                ob.LastCarvedPosition = pos;
+                ob.LastCarvedYaw = yaw;
+                ob.TimeSinceLastCarve = 0.0f;
+                ob.WasCarved = (ob.RuntimeId != 0);
+                obstaclesChanged = true;
+            };
+
+            if (!ob.Enabled)
+            {
+                uncarveObstacle();
+                ob.HasLastFrame = false;
+                ob.RuntimeVelocity = glm::vec3(0.0f);
+                continue;
+            }
+
+            const float moveThreshold = WorldUnits::FromMeters(std::max(ob.MoveThresholdMeters, 0.05f));
+            if (!ob.HasLastFrame)
+            {
+                ob.LastFramePosition = pos;
+                ob.LastFrameYaw = yaw;
+                ob.AnchorPosition = pos;
+                ob.AnchorYaw = yaw;
+                ob.RuntimeVelocity = glm::vec3(0.0f);
+                // Initially placed obstacles start stationary so static doors/crates carve on frame 0.
+                ob.StationaryTimer = std::max(ob.TimeToStationary, 0.0f);
+                ob.TimeSinceLastCarve = std::max(ob.RecarveIntervalSeconds, 0.0f);
+                ob.HasLastFrame = true;
+            }
+            else
+            {
+                const glm::vec3 instVel = glm::vec3((pos - ob.LastFramePosition) / static_cast<double>(dt));
+                ob.RuntimeVelocity = glm::mix(ob.RuntimeVelocity, instVel, std::min(1.0f, dt * 15.0f));
+                ob.LastFramePosition = pos;
+                ob.LastFrameYaw = yaw;
+
+                const bool movedFromAnchor =
+                    glm::length(pos - ob.AnchorPosition) >= static_cast<double>(moveThreshold) ||
+                    std::abs(yaw - ob.AnchorYaw) >= 0.08f;
+                if (movedFromAnchor)
+                {
+                    ob.AnchorPosition = pos;
+                    ob.AnchorYaw = yaw;
+                    ob.StationaryTimer = 0.0f;
+                }
+                else
+                {
+                    ob.StationaryTimer += dt;
+                }
+            }
+
+            ob.TimeSinceLastCarve += dt;
+
+            if (!ob.Carve)
+            {
+                uncarveObstacle();
+            }
+            else if (ob.CarveOnlyStationary)
+            {
+                const bool isStationary = (ob.StationaryTimer >= std::max(ob.TimeToStationary, 0.0f));
+                if (!isStationary)
+                {
+                    uncarveObstacle();
+                }
+                else
+                {
+                    const bool driftedFromCarve =
+                        glm::length(pos - ob.LastCarvedPosition) >= static_cast<double>(moveThreshold) ||
+                        std::abs(yaw - ob.LastCarvedYaw) >= 0.08f;
+                    if (!ob.WasCarved || driftedFromCarve)
+                        carveObstacle();
+                }
+            }
+            else
+            {
+                const bool movedEnough =
+                    glm::length(pos - ob.LastCarvedPosition) >= static_cast<double>(moveThreshold) ||
+                    std::abs(yaw - ob.LastCarvedYaw) >= 0.08f;
+                const bool shouldCarve = !ob.WasCarved || (movedEnough && ob.TimeSinceLastCarve >= std::max(ob.RecarveIntervalSeconds, 0.0f));
+                if (shouldCarve)
+                    carveObstacle();
+            }
+
+            // While uncarved (moving or Carve == false), feed into DetourCrowd local RVO avoidance + smooth slide.
+            if (ob.AvoidanceEnabled && !ob.WasCarved)
+            {
+                NavDynamicObstacle dyn;
+                dyn.IsCylinder = (ob.Shape == NavObstacleComponent::ShapeKind::Cylinder);
+                dyn.Center = pos;
+                dyn.HalfExtentsWorld = glm::dvec3(ob.HalfExtents) * glm::dvec3(tc.Scale);
+                dyn.YawRadians = yaw;
+                dyn.RadiusWorld = ob.Radius * std::max(tc.Scale.x, tc.Scale.z);
+                dyn.HeightWorld = ob.Height * tc.Scale.y;
+                dyn.VelocityWorld = ob.RuntimeVelocity;
+                dynamicAvoidanceObstacles.push_back(dyn);
+            }
+        }
+        if (obstaclesChanged)
+            m_NavWorld->UpdateObstacles(0, 64);
+
+        // 2. Sync DetourCrowd agents
+        auto agentView = m_Registry.view<NavAgentComponent, TransformComponent>(entt::exclude<InactiveInHierarchyComponent>);
+        bool anyActiveAgents = false;
+        for (auto entityHandle : agentView)
+        {
+            if (IsNetProxy(entityHandle))
+                continue;
+            auto [ag, tc] = agentView.get<NavAgentComponent, TransformComponent>(entityHandle);
+            if (!ag.Enabled)
+            {
+                if (ag.RuntimeCrowdAgent != kInvalidNavCrowdAgent)
+                {
+                    m_NavWorld->RemoveCrowdAgent(ag.ProfileIndex, ag.RuntimeCrowdAgent);
+                    ag.RuntimeCrowdAgent = kInvalidNavCrowdAgent;
+                }
+                continue;
+            }
+
+            NavCrowdAgentParams params;
+            params.RadiusWorld = WorldUnits::FromMeters(ag.RadiusMeters);
+            params.HeightWorld = WorldUnits::FromMeters(ag.HeightMeters);
+            params.MaxSpeedWorld = ag.Speed;
+            params.MaxAccelerationWorld = ag.Acceleration;
+            params.SeparationWeight = ag.SeparationWeight;
+            params.ObstacleAvoidance = ag.ObstacleAvoidance;
+
+            if (ag.RuntimeCrowdAgent == kInvalidNavCrowdAgent)
+            {
+                ag.RuntimeCrowdAgent = m_NavWorld->AddCrowdAgent(ag.ProfileIndex, tc.Translation, params);
+                ag.DestinationDirty = ag.HasDestination;
+            }
+            else
+            {
+                m_NavWorld->UpdateCrowdAgentParams(ag.ProfileIndex, ag.RuntimeCrowdAgent, params);
+            }
+
+            if (ag.RuntimeCrowdAgent != kInvalidNavCrowdAgent)
+            {
+                anyActiveAgents = true;
+                // If dynamic tile carving invalidated this agent's corridor, smoothly re-issue its target so it doesn't stall.
+                if (obstaclesChanged && ag.HasDestination && !ag.DestinationDirty)
+                {
+                    const NavCrowdAgentState pre = m_NavWorld->GetCrowdAgentState(ag.ProfileIndex, ag.RuntimeCrowdAgent);
+                    if (pre.Valid && !pre.HasTarget)
+                        ag.DestinationDirty = true;
+                }
+                if (ag.DestinationDirty)
+                {
+                    if (ag.HasDestination)
+                    {
+                        m_NavWorld->SetCrowdAgentTarget(ag.ProfileIndex, ag.RuntimeCrowdAgent, ag.Destination);
+                        ag.Arrived = false;
+                    }
+                    else
+                    {
+                        m_NavWorld->StopCrowdAgent(ag.ProfileIndex, ag.RuntimeCrowdAgent);
+                    }
+                    ag.DestinationDirty = false;
+                }
+            }
+        }
+
+        if (!anyActiveAgents)
+            return;
+
+        // Step DetourCrowd simulation for active profiles
+        const uint32_t profCount = m_NavWorld->GetProfileCount();
+        for (uint32_t p = 0; p < profCount; ++p)
+        {
+            m_NavWorld->SetDynamicAvoidanceObstacles(p, dynamicAvoidanceObstacles);
+            m_NavWorld->UpdateCrowd(p, dt);
+        }
+
+        for (auto entityHandle : agentView)
+        {
+            if (IsNetProxy(entityHandle))
+                continue;
+            auto [ag, tc] = agentView.get<NavAgentComponent, TransformComponent>(entityHandle);
+            if (!ag.Enabled || ag.RuntimeCrowdAgent == kInvalidNavCrowdAgent)
+                continue;
+
+            const NavCrowdAgentState st = m_NavWorld->GetCrowdAgentState(ag.ProfileIndex, ag.RuntimeCrowdAgent);
+            if (!st.Valid)
+                continue;
+
+            ag.DesiredVelocity = st.Velocity;
+            if (ag.HasDestination)
+            {
+                const glm::dvec3 diff = ag.Destination - st.Position;
+                const double dist = (spaceMode == NavSpaceMode::PlaneXY)
+                    ? glm::length(glm::dvec2(diff.x, diff.y))
+                    : glm::length(glm::dvec2(diff.x, diff.z));
+                ag.RemainingDistance = static_cast<float>(dist);
+                if (dist <= static_cast<double>(ag.StoppingDistance))
+                {
+                    ag.Arrived = true;
+                    ag.HasDestination = false;
+                    ag.DesiredVelocity = glm::vec3(0.0f);
+                    m_NavWorld->StopCrowdAgent(ag.ProfileIndex, ag.RuntimeCrowdAgent);
+                }
+            }
+            else
+            {
+                ag.RemainingDistance = 0.0f;
+            }
+
+            // Drive CharacterController3D, RigidBody2D, or TransformComponent directly.
+            if (auto* cc = m_Registry.try_get<CharacterController3DComponent>(entityHandle))
+            {
+                cc->MoveVelocity = ag.DesiredVelocity;
+            }
+            else if (auto* rb2d = m_Registry.try_get<RigidBody2DComponent>(entityHandle);
+                     rb2d && rb2d->Type == RigidBody2DComponent::BodyType::Dynamic && b2Body_IsValid(rb2d->RuntimeBody))
+            {
+                b2Body_SetLinearVelocity(rb2d->RuntimeBody, b2Vec2{ ag.DesiredVelocity.x, ag.DesiredVelocity.y });
+            }
+            else
+            {
+                tc.Translation = st.Position;
+                if (ag.AutoRotate)
+                {
+                    if (spaceMode == NavSpaceMode::PlaneXY)
+                    {
+                        const float speed2d = glm::length(glm::vec2(st.Velocity.x, st.Velocity.y));
+                        if (speed2d > 1e-2f)
+                            tc.Rotation.z = std::atan2(st.Velocity.y, st.Velocity.x);
+                    }
+                    else
+                    {
+                        const float speedXZ = glm::length(glm::vec2(st.Velocity.x, st.Velocity.z));
+                        if (speedXZ > 1e-2f)
+                            tc.Rotation.y = std::atan2(st.Velocity.x, st.Velocity.z);
+                    }
+                }
+                if (auto* dirty = m_Registry.try_get<DirtyTransformComponent>(entityHandle))
+                    dirty->isDirty = true;
+            }
+        }
+    }
+
+    void Scene::SyncSplineGeometry(bool synchronous)
+    {
+        if (!m_SplineGeometry)
+            return;
+
+        auto resolveSplineEntity = [&](entt::entity entityHandle, UUID explicitTarget) -> entt::entity
+        {
+            if (explicitTarget != 0)
+            {
+                auto it = m_EntityMap.find(explicitTarget);
+                if (it != m_EntityMap.end() && m_Registry.valid(it->second) && m_Registry.all_of<SplineComponent>(it->second))
+                    return it->second;
+                return entt::null;
+            }
+            if (m_Registry.all_of<SplineComponent>(entityHandle))
+                return entityHandle;
+            if (auto* rel = m_Registry.try_get<RelationshipComponent>(entityHandle); rel && rel->Parent != 0)
+            {
+                auto it = m_EntityMap.find(rel->Parent);
+                if (it != m_EntityMap.end() && m_Registry.valid(it->second) && m_Registry.all_of<SplineComponent>(it->second))
+                    return it->second;
+            }
+            return entt::null;
+        };
+
+        auto applyCompletedMesh = [&](Scene::SplineGeometryState::CompletedMesh& completed)
+        {
+            Entity ent = GetEntityByUUID(completed.EntityId);
+            if (!ent || !ent.HasComponent<SplineMeshComponent>())
+                return;
+
+            auto& sm = ent.GetComponent<SplineMeshComponent>();
+            sm.BuildInFlight = false;
+
+            if (!m_renderer)
+                return;
+
+            if (sm.RuntimeMesh == 0 || !DynamicMeshes::Exists(sm.RuntimeMesh))
+                sm.RuntimeMesh = DynamicMeshes::Create();
+            if (sm.RuntimeMesh == 0)
+                return;
+
+            if (completed.Sections.empty())
+            {
+                DynamicMeshes::Clear(sm.RuntimeMesh);
+            }
+            else
+            {
+                DynamicMeshes::SetSections(sm.RuntimeMesh, completed.Sections);
+                if (completed.MaterialOverride != 0)
+                    DynamicMeshes::SetMaterial(sm.RuntimeMesh, completed.MaterialOverride);
+            }
+
+            sm.LastBuildSignature = completed.Signature;
+            sm.Dirty = false;
+
+            auto& meshComp = ent.HasComponent<MeshComponent>() ? ent.GetComponent<MeshComponent>() : ent.AddComponent<MeshComponent>();
+            if (meshComp.Mesh != sm.RuntimeMesh)
+            {
+                meshComp.Mesh = sm.RuntimeMesh;
+                OnMeshEntityChanged(m_Registry, static_cast<entt::entity>(ent));
+            }
+
+            if (sm.GenerateCollision)
+            {
+                auto& col = ent.HasComponent<MeshCollider3DComponent>() ? ent.GetComponent<MeshCollider3DComponent>() : ent.AddComponent<MeshCollider3DComponent>();
+                col.Mesh = sm.RuntimeMesh;
+                col.Convex = false;
+                if (!ent.HasComponent<RigidBody3DComponent>())
+                {
+                    auto& rb = ent.AddComponent<RigidBody3DComponent>();
+                    rb.Type = RigidBody3DComponent::BodyType::Static;
+                }
+                OnPhysics3DComponentChanged(m_Registry, static_cast<entt::entity>(ent));
+            }
+        };
+
+        // 1. Drain completed async spline mesh jobs.
+        auto& jobs = m_SplineGeometry->PendingMeshJobs;
+        for (size_t i = 0; i < jobs.size(); )
+        {
+            if (synchronous || jobs[i].IsReady())
+            {
+                auto completed = jobs[i].Get();
+                jobs.erase(jobs.begin() + static_cast<ptrdiff_t>(i));
+                applyCompletedMesh(completed);
+            }
+            else
+            {
+                ++i;
+            }
+        }
+
+        // 2. Kick off builds for dirty or changed SplineMeshComponent entities.
+        if (m_renderer && Project::GetActive())
+        {
+            const std::filesystem::path assetDir = Project::GetActiveAssetDirectory();
+            for (auto entityHandle : m_Registry.view<SplineMeshComponent>(entt::exclude<InactiveInHierarchyComponent>))
+            {
+                auto& sm = m_Registry.get<SplineMeshComponent>(entityHandle);
+                if (sm.BuildInFlight)
+                    continue;
+                const bool runtimeMissing = (sm.RuntimeMesh == 0 || !DynamicMeshes::Exists(sm.RuntimeMesh));
+                if (!sm.AutoRebuild && !sm.Dirty && !runtimeMissing)
+                    continue;
+
+                const entt::entity splineHandle = resolveSplineEntity(entityHandle, sm.SplineEntity);
+                if (splineHandle == entt::null)
+                    continue;
+
+                auto& splineComp = m_Registry.get<SplineComponent>(splineHandle);
+                splineComp.SyncCurveSettings();
+                const uint64_t sig = HashSplineMeshSignature(splineComp.Curve, sm);
+                if (!sm.Dirty && !runtimeMissing && sig == sm.LastBuildSignature)
+                    continue;
+
+                const UUID entityId = m_Registry.get<IDComponent>(entityHandle).ID;
+                SplineCurve curveCopy = splineComp.Curve;
+                SplineMeshComponent snapshot = sm;
+                AssetMetadata sourceMeta{};
+                bool hasSourceMeta = false;
+                if (sm.Profile == SplineProfileKind::SourceMesh && sm.SourceMesh != 0)
+                {
+                    const AssetType t = AssetManager::GetAssetType(sm.SourceMesh);
+                    if (t == AssetType::StaticMesh || t == AssetType::Mesh)
+                    {
+                        sourceMeta = AssetManager::GetMetadata(sm.SourceMesh);
+                        hasSourceMeta = !sourceMeta.FilePath.empty();
+                    }
+                }
+
+                sm.BuildInFlight = true;
+                if (!synchronous && NoxTasks::JobSystem::IsInitialized())
+                {
+                    jobs.push_back(NoxTasks::JobSystem::Get().Async(
+                        "SplineMesh Build",
+                        NoxTasks::JobPriority::Normal,
+                        [entityId, sig, curveCopy = std::move(curveCopy), snapshot, assetDir, sourceMeta, hasSourceMeta](const NoxTasks::CancellationToken& cancel) -> Scene::SplineGeometryState::CompletedMesh
+                        {
+                            Scene::SplineGeometryState::CompletedMesh res;
+                            res.EntityId = entityId;
+                            res.Signature = sig;
+                            res.MaterialOverride = snapshot.Material;
+                            if (!cancel.IsCancelled())
+                                res.Sections = BuildSplineMeshSectionsWorker(curveCopy, snapshot, assetDir, sourceMeta, hasSourceMeta);
+                            return res;
+                        }));
+                }
+                else
+                {
+                    Scene::SplineGeometryState::CompletedMesh res;
+                    res.EntityId = entityId;
+                    res.Signature = sig;
+                    res.MaterialOverride = snapshot.Material;
+                    res.Sections = BuildSplineMeshSectionsWorker(curveCopy, snapshot, assetDir, sourceMeta, hasSourceMeta);
+                    applyCompletedMesh(res);
+                }
+            }
+        }
+
+        // 3. Sync SplineInstancerComponent transient children.
+        for (auto entityHandle : m_Registry.view<SplineInstancerComponent>(entt::exclude<InactiveInHierarchyComponent>))
+        {
+            auto& si = m_Registry.get<SplineInstancerComponent>(entityHandle);
+            if (!si.AutoRebuild && !si.Dirty)
+                continue;
+
+            const entt::entity splineHandle = resolveSplineEntity(entityHandle, si.SplineEntity);
+            if (splineHandle == entt::null || si.Mesh == 0)
+            {
+                if (!si.SpawnedEntities.empty())
+                {
+                    std::vector<UUID> old = std::move(si.SpawnedEntities);
+                    si.SpawnedEntities.clear();
+                    for (UUID id : old)
+                        if (Entity child = GetEntityByUUID(id))
+                            DestroyEntity(child);
+                }
+                si.Dirty = false;
+                continue;
+            }
+
+            auto& splineComp = m_Registry.get<SplineComponent>(splineHandle);
+            splineComp.SyncCurveSettings();
+            const uint64_t sig = HashSplineInstancerSignature(splineComp.Curve, si);
+            if (!si.Dirty && sig == si.LastBuildSignature)
+                continue;
+
+            SplineInstanceParams instParams;
+            instParams.Spacing = si.Spacing;
+            instParams.Count = si.Count;
+            instParams.StartOffset = si.StartOffset;
+            instParams.EndOffset = si.EndOffset;
+            instParams.LocalOffset = si.LocalOffset;
+            instParams.LocalRotationDegrees = si.LocalRotationDegrees;
+            instParams.InstanceScale = si.InstanceScale;
+            instParams.AlignToSpline = si.AlignToSpline;
+
+            const std::vector<SplineInstanceTransform> transforms = SplineMeshBuilder::EvaluateInstances(splineComp.Curve, instParams);
+
+            // Prune any dead handles from SpawnedEntities first.
+            std::erase_if(si.SpawnedEntities, [&](UUID id) { return !static_cast<bool>(GetEntityByUUID(id)); });
+
+            Entity ownerEntity(entityHandle, this);
+            const UUID ownerId = ownerEntity.GetUUID();
+            Entity parentForInstances(splineHandle, this);
+
+            // Destroy excess children if count shrank.
+            while (si.SpawnedEntities.size() > transforms.size())
+            {
+                const UUID deadId = si.SpawnedEntities.back();
+                si.SpawnedEntities.pop_back();
+                if (Entity child = GetEntityByUUID(deadId))
+                    DestroyEntity(child);
+            }
+
+            // Create missing children if count grew.
+            while (si.SpawnedEntities.size() < transforms.size())
+            {
+                const uint32_t idx = static_cast<uint32_t>(si.SpawnedEntities.size());
+                Entity child = CreateEntity("SplineInstance_" + std::to_string(idx));
+                auto& marker = child.AddComponent<TransientSplineInstanceComponent>();
+                marker.OwnerInstancer = ownerId;
+                marker.InstanceIndex = idx;
+                child.AddComponent<MeshComponent>().Mesh = si.Mesh;
+                child.SetParent(parentForInstances);
+                si.SpawnedEntities.push_back(child.GetUUID());
+            }
+
+            // Update transforms, meshes, and material overrides in place.
+            for (size_t i = 0; i < transforms.size(); ++i)
+            {
+                Entity child = GetEntityByUUID(si.SpawnedEntities[i]);
+                if (!child)
+                    continue;
+                auto& tc = child.GetComponent<TransformComponent>();
+                tc.Translation = transforms[i].Position;
+                tc.Rotation = transforms[i].RotationEulerRadians;
+                tc.Scale = transforms[i].Scale;
+                if (auto* dirty = m_Registry.try_get<DirtyTransformComponent>(static_cast<entt::entity>(child)))
+                    dirty->isDirty = true;
+
+                auto& mc = child.GetComponent<MeshComponent>();
+                if (mc.Mesh != si.Mesh)
+                {
+                    mc.Mesh = si.Mesh;
+                    OnMeshEntityChanged(m_Registry, static_cast<entt::entity>(child));
+                }
+
+                if (si.Material != 0)
+                {
+                    auto& mat = child.HasComponent<MaterialComponent>() ? child.GetComponent<MaterialComponent>() : child.AddComponent<MaterialComponent>();
+                    if (mat.MaterialAssets.empty() || mat.MaterialAssets[0] != si.Material)
+                    {
+                        mat.MaterialAssets = { si.Material };
+                        OnMeshEntityChanged(m_Registry, static_cast<entt::entity>(child));
+                    }
+                }
+                else if (child.HasComponent<MaterialComponent>())
+                {
+                    child.RemoveComponent<MaterialComponent>();
+                    OnMeshEntityChanged(m_Registry, static_cast<entt::entity>(child));
+                }
+            }
+
+            si.LastBuildSignature = sig;
+            si.Dirty = false;
+        }
+    }
+
+    void Scene::UpdateSplines()
+    {
+        StepSplines(m_FrameInput.StepAnimation ? m_FrameInput.Timestep : 0.0f);
+    }
+
+    void Scene::StepSplines(float dt)
+    {
+        for (auto entity : m_Registry.view<SplineComponent>())
+            m_Registry.get<SplineComponent>(entity).SyncCurveSettings();
+        for (auto entity : m_Registry.view<SplineGraphComponent>())
+            m_Registry.get<SplineGraphComponent>(entity).SyncGraphSettings();
+
+        if (dt <= 0.0f)
+            return;
+
+        auto followers = m_Registry.view<SplineFollowerComponent, TransformComponent>(entt::exclude<InactiveInHierarchyComponent>);
+        for (auto entityHandle : followers)
+        {
+            if (IsNetProxy(entityHandle))
+                continue;
+            auto [follower, transform] = followers.get<SplineFollowerComponent, TransformComponent>(entityHandle);
+            if (!follower.Playing)
+                continue;
+
+            // Resolve target SplineComponent: explicit SplineEntity, else parent entity, else self.
+            entt::entity splineHandle = entt::null;
+            if (follower.SplineEntity != 0)
+            {
+                auto it = m_EntityMap.find(follower.SplineEntity);
+                if (it != m_EntityMap.end())
+                    splineHandle = it->second;
+            }
+            else if (auto* rel = m_Registry.try_get<RelationshipComponent>(entityHandle); rel && rel->Parent != 0)
+            {
+                auto it = m_EntityMap.find(rel->Parent);
+                if (it != m_EntityMap.end() && m_Registry.all_of<SplineComponent>(it->second))
+                    splineHandle = it->second;
+            }
+            if (splineHandle == entt::null && m_Registry.all_of<SplineComponent>(entityHandle))
+                splineHandle = entityHandle;
+
+            if (splineHandle == entt::null || !m_Registry.all_of<SplineComponent>(splineHandle))
+                continue;
+
+            const SplineComponent& splineComp = m_Registry.get<SplineComponent>(splineHandle);
+            const double totalLen = splineComp.Curve.GetTotalLength();
+            if (!splineComp.Curve.IsValid() || totalLen <= 1e-6)
+                continue;
+
+            const double delta = static_cast<double>(follower.Speed) * static_cast<double>(dt) * (follower.Reverse ? -1.0 : 1.0);
+            follower.Distance += delta;
+
+            switch (follower.Mode)
+            {
+            case SplineFollowerComponent::LoopMode::Once:
+                if (follower.Distance >= totalLen)
+                {
+                    follower.Distance = totalLen;
+                    follower.Playing = false;
+                }
+                else if (follower.Distance <= 0.0)
+                {
+                    follower.Distance = 0.0;
+                    follower.Playing = false;
+                }
+                break;
+
+            case SplineFollowerComponent::LoopMode::Loop:
+                follower.Distance = std::fmod(follower.Distance, totalLen);
+                if (follower.Distance < 0.0)
+                    follower.Distance += totalLen;
+                break;
+
+            case SplineFollowerComponent::LoopMode::PingPong:
+                if (follower.Distance >= totalLen)
+                {
+                    follower.Distance = totalLen - (follower.Distance - totalLen);
+                    follower.Reverse = true;
+                }
+                else if (follower.Distance <= 0.0)
+                {
+                    follower.Distance = -follower.Distance;
+                    follower.Reverse = false;
+                }
+                follower.Distance = std::clamp(follower.Distance, 0.0, totalLen);
+                break;
+            }
+
+            const SplineFrame localFrame = splineComp.Curve.EvaluateFrame(follower.Distance);
+            const bool isChildOfSpline = [&]()
+            {
+                const auto* rel = m_Registry.try_get<RelationshipComponent>(entityHandle);
+                const auto* splineId = m_Registry.try_get<IDComponent>(splineHandle);
+                return rel && splineId && rel->Parent == splineId->ID;
+            }();
+
+            glm::dvec3 targetPos = localFrame.Position;
+            glm::vec3 forward = follower.Reverse ? -localFrame.Forward : localFrame.Forward;
+            glm::vec3 up = localFrame.Up;
+
+            if (!isChildOfSpline)
+            {
+                const glm::dmat4 splineWorld = m_Registry.all_of<WorldTransformComponent>(splineHandle)
+                    ? m_Registry.get<WorldTransformComponent>(splineHandle).WorldMatrix
+                    : m_Registry.get<TransformComponent>(splineHandle).GetTransform();
+                targetPos = glm::dvec3(splineWorld * glm::dvec4(localFrame.Position, 1.0));
+                const glm::mat3 basis = Math::Basis(splineWorld);
+                const glm::vec3 wFwd = basis * forward;
+                const glm::vec3 wUp = basis * up;
+                if (glm::length(wFwd) > 1e-6f) forward = glm::normalize(wFwd);
+                if (glm::length(wUp) > 1e-6f) up = glm::normalize(wUp);
+
+                // If follower has another parent, convert world position into parent-local space.
+                if (const auto* rel = m_Registry.try_get<RelationshipComponent>(entityHandle); rel && rel->Parent != 0)
+                {
+                    auto pit = m_EntityMap.find(rel->Parent);
+                    if (pit != m_EntityMap.end() && m_Registry.all_of<WorldTransformComponent>(pit->second))
+                    {
+                        const glm::dmat4 invParent = glm::inverse(m_Registry.get<WorldTransformComponent>(pit->second).WorldMatrix);
+                        targetPos = glm::dvec3(invParent * glm::dvec4(targetPos, 1.0));
+                    }
+                }
+            }
+
+            transform.Translation = targetPos;
+            if (follower.AlignRotation && glm::length(forward) > 1e-6f)
+            {
+                if (splineComp.Dimension == SplineDimension::PlaneXY)
+                {
+                    transform.Rotation = { 0.0f, 0.0f, std::atan2(forward.y, forward.x) };
+                }
+                else
+                {
+                    glm::vec3 right = glm::cross(forward, up);
+                    if (glm::length(right) <= 1e-6f)
+                        right = glm::vec3(1.0f, 0.0f, 0.0f);
+                    else
+                        right = glm::normalize(right);
+                    const glm::vec3 orthoUp = glm::normalize(glm::cross(right, forward));
+                    // Right-handed rotation matrix (det = +1) with local +Z facing forward and +Y up.
+                    const glm::mat3 rotMat(-right, orthoUp, forward);
+                    transform.Rotation = glm::eulerAngles(glm::quat_cast(rotMat));
+                }
+            }
+            if (auto* dirty = m_Registry.try_get<DirtyTransformComponent>(entityHandle))
+                dirty->isDirty = true;
         }
     }
 
@@ -2504,6 +3821,8 @@ namespace Nox
             m_VoxelChunkMeshes->OnWorldEdited(m_VoxelWorld, lo, hi, changedChunks, loadedChunks);
         if (m_VoxelNearBuild)
             m_VoxelNearBuildEdits.push_back({ lo, hi, changedChunks, loadedChunks }); // (the build in flight gets them when it is done)
+        if (m_NavWorld && m_NavWorld->IsBaked(0) && m_NavWorld->GetSpaceMode() == NavSpaceMode::Mode3D)
+            m_NavDirtyFromVoxelEdit = true;
         if (!m_VoxelCollision || !m_VoxelCollision->IsReady() || !m_VoxelWorld)
             return;
         const std::vector<Voxel::VoxelCollision::Chunk> rebuilt = m_VoxelCollision->Update(*m_VoxelWorld->World(), lo, hi, changedChunks, loadedChunks);
@@ -5791,7 +7110,9 @@ namespace Nox
             CircleCollider2DComponent, RigidBody3DComponent, BoxCollider3DComponent, SphereCollider3DComponent, CapsuleCollider3DComponent,
             CylinderCollider3DComponent, PlaneCollider3DComponent, MeshCollider3DComponent, PhysicsJoint3DComponent, CollisionFilter3DComponent,
             CharacterController3DComponent, TextComponent, LevelStreamingVolumeComponent, WorldPartitionComponent, WorldStreamingSourceComponent,
-            NetworkIdentityComponent>;
+            NetworkIdentityComponent, SplineComponent, SplineGraphComponent, SplineEdgeRefComponent, SplineFollowerComponent,
+            SplineMeshComponent, SplineInstancerComponent, SplineCollider2DComponent,
+            NavBoundsComponent, NavModifierComponent, NavLinkComponent, NavObstacleComponent, NavAgentComponent>;
 
         // Source UUID -> duplicate UUID, so a duplicated animator drives the duplicated nodes
         // instead of still pointing at the original hierarchy.
@@ -5813,6 +7134,40 @@ namespace Nox
                 instance.Spawned = false;
             }
             // A duplicated prefab instance spawns its own entities from the prefab.
+            if (duplicate.HasComponent<SplineGraphComponent>())
+            {
+                auto& sg = duplicate.GetComponent<SplineGraphComponent>();
+                auto copyGraph = std::make_shared<SplineGraph>(std::max(static_cast<double>(sg.SpatialCellSize), 1.0));
+                if (sg.Graph)
+                {
+                    const std::vector<uint8_t> bytes = sg.Graph->SerializeBinary();
+                    copyGraph->DeserializeBinary(bytes.data(), bytes.size());
+                }
+                sg.Graph = std::move(copyGraph);
+                sg.Occupancy = std::make_shared<SplineGraphOccupancy>();
+                sg.SyncGraphSettings();
+            }
+            if (duplicate.HasComponent<SplineMeshComponent>())
+            {
+                auto& sm = duplicate.GetComponent<SplineMeshComponent>();
+                sm.RuntimeMesh = 0;
+                sm.LastBuildSignature = 0;
+                sm.Dirty = true;
+                sm.BuildInFlight = false;
+            }
+            if (duplicate.HasComponent<SplineInstancerComponent>())
+            {
+                auto& si = duplicate.GetComponent<SplineInstancerComponent>();
+                si.SpawnedEntities.clear();
+                si.LastBuildSignature = 0;
+                si.Dirty = true;
+            }
+            if (duplicate.HasComponent<SplineCollider2DComponent>())
+            {
+                auto& sc = duplicate.GetComponent<SplineCollider2DComponent>();
+                sc.RuntimeChain = b2_nullChainId;
+                sc.RuntimeStandaloneBody = b2_nullBodyId;
+            }
             if (duplicate.HasComponent<PrefabInstanceComponent>())
             {
                 auto& instance = duplicate.GetComponent<PrefabInstanceComponent>();
@@ -5842,7 +7197,8 @@ namespace Nox
             {
                 Entity child = GetEntityByUUID(childUUID);
                 if (child && !(child.HasComponent<ModelNodeComponent>() && source.HasComponent<ModelInstanceComponent>()) &&
-                    !(child.HasComponent<PrefabNodeComponent>() && source.HasComponent<PrefabInstanceComponent>()))
+                    !(child.HasComponent<PrefabNodeComponent>() && source.HasComponent<PrefabInstanceComponent>()) &&
+                    !child.HasComponent<TransientSplineInstanceComponent>())
                     duplicateHierarchy(child, duplicate);
             }
 
@@ -5974,6 +7330,86 @@ namespace Nox
 
         for (auto e : view)
             CreatePhysics2DBody(Entity(e, this));
+
+        // Standalone SplineCollider2DComponent entities (without a RigidBody2DComponent) get an automatic static body.
+        auto standaloneSplines = m_Registry.view<SplineCollider2DComponent>(entt::exclude<RigidBody2DComponent, InactiveInHierarchyComponent>);
+        for (auto e : standaloneSplines)
+        {
+            Entity entity(e, this);
+            auto& transform = entity.GetComponent<TransformComponent>();
+            auto& sc2d = entity.GetComponent<SplineCollider2DComponent>();
+            b2BodyDef bodyDef = b2DefaultBodyDef();
+            bodyDef.type = b2_staticBody;
+            bodyDef.position = b2Vec2{ static_cast<float>(transform.Translation.x), static_cast<float>(transform.Translation.y) };
+            bodyDef.rotation = b2MakeRot(transform.Rotation.z);
+            sc2d.RuntimeStandaloneBody = b2CreateBody(m_PhysicsWorldID, &bodyDef);
+            CreateSplineCollider2DChain(entity, sc2d.RuntimeStandaloneBody);
+        }
+    }
+
+    void Scene::CreateSplineCollider2DChain(Entity entity, b2BodyId body)
+    {
+        if (!entity.HasComponent<SplineCollider2DComponent>())
+            return;
+        auto& sc2d = entity.GetComponent<SplineCollider2DComponent>();
+        const auto& transform = entity.GetComponent<TransformComponent>();
+
+        entt::entity splineHandle = entt::null;
+        if (sc2d.SplineEntity != 0)
+        {
+            auto it = m_EntityMap.find(sc2d.SplineEntity);
+            if (it != m_EntityMap.end() && m_Registry.valid(it->second) && m_Registry.all_of<SplineComponent>(it->second))
+                splineHandle = it->second;
+        }
+        else if (entity.HasComponent<SplineComponent>())
+        {
+            splineHandle = static_cast<entt::entity>(entity);
+        }
+        else if (entity.HasComponent<RelationshipComponent>())
+        {
+            const UUID parentId = entity.GetComponent<RelationshipComponent>().Parent;
+            auto it = m_EntityMap.find(parentId);
+            if (it != m_EntityMap.end() && m_Registry.valid(it->second) && m_Registry.all_of<SplineComponent>(it->second))
+                splineHandle = it->second;
+        }
+        if (splineHandle == entt::null)
+            return;
+
+        auto& splineComp = m_Registry.get<SplineComponent>(splineHandle);
+        splineComp.SyncCurveSettings();
+        const bool isLoop = sc2d.IsLoop || splineComp.Curve.IsClosed();
+        glm::vec2 ghost1{ 0.0f }, ghost2{ 0.0f };
+        const std::vector<glm::vec2> pts = SplineMeshBuilder::BuildCollider2DPoints(
+            splineComp.Curve,
+            sc2d.MaxError,
+            sc2d.MaxSegmentLength,
+            glm::vec2(transform.Scale.x, transform.Scale.y),
+            isLoop,
+            &ghost1,
+            &ghost2);
+        if (pts.size() < (isLoop ? 3u : 2u))
+            return;
+
+        std::vector<b2Vec2> b2Pts;
+        b2Pts.reserve(pts.size());
+        for (const glm::vec2& p : pts)
+            b2Pts.push_back(b2Vec2{ p.x, p.y });
+
+        b2SurfaceMaterial mat = b2DefaultSurfaceMaterial();
+        mat.friction = sc2d.Friction;
+        mat.restitution = sc2d.Restitution;
+        mat.rollingResistance = sc2d.RollingResistance;
+        mat.tangentSpeed = WorldUnits::FromMeters(sc2d.TangentSpeed);
+
+        b2ChainDef chainDef = b2DefaultChainDef();
+        chainDef.points = b2Pts.data();
+        chainDef.pointCount = static_cast<int>(b2Pts.size());
+        chainDef.ghost1 = b2Vec2{ ghost1.x, ghost1.y };
+        chainDef.ghost2 = b2Vec2{ ghost2.x, ghost2.y };
+        chainDef.materials = &mat;
+        chainDef.materialCount = 1;
+        chainDef.isLoop = isLoop;
+        sc2d.RuntimeChain = b2CreateChain(body, &chainDef);
     }
 
     void Scene::CreatePhysics2DBody(Entity entity)
@@ -6031,16 +7467,39 @@ namespace Nox
             shapeDef.material.tangentSpeed = WorldUnits::FromMeters(cc2d.TangentSpeed);
             b2ShapeId shapeID = b2CreateCircleShape(body, &shapeDef, &circleShape);
         }
+
+        if (entity.HasComponent<SplineCollider2DComponent>())
+        {
+            if (r2bd.Type == RigidBody2DComponent::BodyType::Static)
+                CreateSplineCollider2DChain(entity, body);
+            else
+                NOX_CORE_WARN("SplineCollider2DComponent on '{}' requires a Static RigidBody2DComponent (Box2D chains are static-only)", entity.GetName());
+        }
     }
 
     void Scene::OnPhysics2DStop()
     {
+        for (auto e : m_Registry.view<SplineCollider2DComponent>())
+        {
+            auto& sc2d = m_Registry.get<SplineCollider2DComponent>(e);
+            sc2d.RuntimeChain = b2_nullChainId;
+            sc2d.RuntimeStandaloneBody = b2_nullBodyId;
+        }
         b2DestroyWorld(m_PhysicsWorldID);
         m_PhysicsWorldID = b2_nullWorldId;
     }
 
     void Scene::OnPhysics3DStart()
     {
+        // Ensure any SplineMeshComponent with GenerateCollision has its triangles ready before Jolt builds bodies.
+        for (auto e : m_Registry.view<SplineMeshComponent>(entt::exclude<InactiveInHierarchyComponent>))
+        {
+            if (m_Registry.get<SplineMeshComponent>(e).GenerateCollision)
+            {
+                SyncSplineGeometry(true);
+                break;
+            }
+        }
         m_Physics3DScene = IPhysics3DScene::Create(this);
         m_Physics3DScene->Init();
         m_VoxelCollisionInPhysics.reset();
@@ -6504,6 +7963,75 @@ namespace Nox
 
     template <>
     void Scene::OnComponentAdded<VoxelWorldComponent>(Entity entity, VoxelWorldComponent& component)
+    {
+    }
+
+    template <>
+    void Scene::OnComponentAdded<SplineComponent>(Entity entity, SplineComponent& component)
+    {
+        component.EnsureDefaultKnots();
+    }
+
+    template <>
+    void Scene::OnComponentAdded<SplineGraphComponent>(Entity entity, SplineGraphComponent& component)
+    {
+        component.SyncGraphSettings();
+    }
+
+    template <>
+    void Scene::OnComponentAdded<SplineEdgeRefComponent>(Entity entity, SplineEdgeRefComponent& component)
+    {
+    }
+
+    template <>
+    void Scene::OnComponentAdded<SplineFollowerComponent>(Entity entity, SplineFollowerComponent& component)
+    {
+    }
+
+    template <>
+    void Scene::OnComponentAdded<SplineMeshComponent>(Entity entity, SplineMeshComponent& component)
+    {
+        component.Dirty = true;
+    }
+
+    template <>
+    void Scene::OnComponentAdded<SplineInstancerComponent>(Entity entity, SplineInstancerComponent& component)
+    {
+        component.Dirty = true;
+    }
+
+    template <>
+    void Scene::OnComponentAdded<SplineCollider2DComponent>(Entity entity, SplineCollider2DComponent& component)
+    {
+    }
+
+    template <>
+    void Scene::OnComponentAdded<TransientSplineInstanceComponent>(Entity entity, TransientSplineInstanceComponent& component)
+    {
+    }
+
+    template <>
+    void Scene::OnComponentAdded<NavBoundsComponent>(Entity entity, NavBoundsComponent& component)
+    {
+    }
+
+    template <>
+    void Scene::OnComponentAdded<NavModifierComponent>(Entity entity, NavModifierComponent& component)
+    {
+    }
+
+    template <>
+    void Scene::OnComponentAdded<NavLinkComponent>(Entity entity, NavLinkComponent& component)
+    {
+    }
+
+    template <>
+    void Scene::OnComponentAdded<NavObstacleComponent>(Entity entity, NavObstacleComponent& component)
+    {
+    }
+
+    template <>
+    void Scene::OnComponentAdded<NavAgentComponent>(Entity entity, NavAgentComponent& component)
     {
     }
 

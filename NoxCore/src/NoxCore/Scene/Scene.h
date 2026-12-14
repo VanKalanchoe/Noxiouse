@@ -31,6 +31,7 @@ namespace Nox
     namespace Voxel { class VoxelSceneWorld; class VoxelCollision; struct VoxelBrush; struct VoxelSceneWorldDesc; struct BrushResult; class VoxelDebris;
                       struct LoosePiece; struct VoxelEditOptions; }
     class VoxelChunkMeshes;
+    class NavWorld;
     struct AnimatorComponent;
     class IPhysics3DScene;
     class SceneLoader;
@@ -388,6 +389,20 @@ namespace Nox
         // session, and sent to its sound if it plays; a trigger parameter (Trigger) fires on the playing sound.
         void SetAudioSourceParameter(Entity entity, const std::string& name, const NodeGraphValue& value);
         void FireAudioSourceParameter(Entity entity, const std::string& name);
+
+        // Syncs SplineComponent / SplineGraphComponent settings and advances SplineFollowerComponent entities by deltaTime (> 0).
+        void StepSplines(float deltaTime);
+        // Main thread: polls async SplineMeshComponent jobs, launches dirty spline mesh builds on JobSystem,
+        // and syncs SplineInstancerComponent transient child entities.
+        void SyncSplineGeometry(bool synchronous = false);
+
+        // Navigation Mesh (NAV1-NAV3): 3D Recast + 2D Clipper2 + unified Detour runtime & DetourCrowd.
+        std::shared_ptr<NavWorld> GetNavWorld() const { return m_NavWorld; }
+        bool BakeNavMesh(bool async = false, bool saveAsset = false);
+        void ClearNavMesh();
+        bool LoadSavedNavMesh();
+        void SaveWorldCellNavMeshes() const;
+        bool IsNavMeshBakeInFlight() const;
     private:
         template<typename T>
         void OnComponentAdded(Entity entity, T& component);
@@ -465,6 +480,9 @@ namespace Nox
         void DestroyWorldCellEntities(const WorldCellCoord& cell);
         // A Box2D body for one entity with a RigidBody2DComponent (Play / Simulate start, and entities that come in later).
         void CreatePhysics2DBody(Entity entity);
+        void CreateSplineCollider2DChain(Entity entity, b2BodyId body);
+        void OnSplineMeshDestroyed(entt::registry& registry, entt::entity entity);
+        void OnSplineInstancerDestroyed(entt::registry& registry, entt::entity entity);
 
         // Systems (run as tasks).
         void UpdatePhysics2D();
@@ -477,6 +495,11 @@ namespace Nox
         // Sequencer timelines (TimelinePlayerComponent): played in Play and Simulate from their start.
         void StartTimelines();
         void UpdateTimelines();
+        void UpdateSplines();
+        void UpdateNavigation();
+        void PollAsyncNavMeshBake();
+        void OnNavObstacleDestroyed(entt::registry& registry, entt::entity entity);
+        void OnNavAgentDestroyed(entt::registry& registry, entt::entity entity);
         // cameraCuts: Camera Cut tracks switch the primary camera (Play only: the editor previews through its own camera).
         // `depth`: how deep in Sub-Timeline tracks (a timeline nesting itself stops at 8).
         void ApplyTimeline(Entity player, const Timeline& timeline, float time, bool cameraCuts = false, int depth = 0);
@@ -776,6 +799,10 @@ namespace Nox
         // Animated characters held back until their animation can pose them (AnimationGraphInstance::IsPoseReady): since when.
         std::unordered_map<entt::entity, std::chrono::steady_clock::time_point> m_AnimationWaits;
         NoxTasks::WorkerLocal<std::vector<entt::entity>> m_MovedEntities; // world transform changed (transform propagation)
+        struct SplineGeometryState;
+        std::unique_ptr<SplineGeometryState> m_SplineGeometry;
+        std::shared_ptr<NavWorld> m_NavWorld;
+        bool m_NavDirtyFromVoxelEdit = false;
 
         // Allow the Entity class to access m_Registry to add/get components
         friend class Entity;
