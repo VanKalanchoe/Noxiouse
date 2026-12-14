@@ -15,9 +15,12 @@ namespace Nox
     // a packaged game mounts Game/*.npak over its asset directory and reads assets out of them, only the table of contents
     // staying in memory.
     //
-    // .npak (little endian): the 8-byte magic "NOXPAK01", uint32 version (1), uint32 entry count, uint64 offset of the table of
-    // contents; the files' bytes, each 16-byte aligned; the table of contents: per entry its path (uint32 length + UTF-8, '/'
-    // separated, relative to the directory the pack was made from), uint64 offset, uint64 size.
+    // .npak (little endian):
+    //   v1 ("NOXPAK01", version 1): uncompressed entries; TOC record = path + uint64 offset + uint64 size.
+    //   v2 ("NOXPAK02", version 2): per-entry optional Zstd compression; TOC record = path + uint64 offset +
+    //                               uint64 uncompressedSize + uint64 storedSize + uint32 flags (bit 0 = Zstd).
+    // Already-compressed / range-streamed assets (.ntex, .ktx2, .png, .jpg, .ogg, .mp4, ...) stay uncompressed so
+    // ReadRange keeps O(1) zero-copy seeking; compressible files (.spv, .dxil.bin, .nscene, .ttf, ...) compress with Zstd.
     namespace VFS
     {
         // Mounts a pack: its entries appear as files under `root`. False when it is not a readable pack.
@@ -39,7 +42,13 @@ namespace Nox
         std::unique_ptr<std::istream> Open(const std::filesystem::path& path);
 
         // Writes a pack of `files` (paths relative to `root`); false and `error` when it could not be written.
+        // When `compress` is true (default), compressible entries are stored with Zstd (NOXPAK02) while already-compressed
+        // or range-streamed formats stay uncompressed.
         bool WritePack(const std::filesystem::path& pack, const std::filesystem::path& root, const std::vector<std::filesystem::path>& files,
-                       std::string& error, uint64_t* bytesWritten = nullptr);
+                       std::string& error, uint64_t* bytesWritten = nullptr, bool compress = true);
+
+        // Unpacks every entry of `pack` into `destinationRoot` (used for Shaders.npak -> player local cache).
+        bool ExtractPack(const std::filesystem::path& pack, const std::filesystem::path& destinationRoot,
+                         std::string& error, size_t* filesExtracted = nullptr, uint64_t* bytesExtracted = nullptr);
     }
 }

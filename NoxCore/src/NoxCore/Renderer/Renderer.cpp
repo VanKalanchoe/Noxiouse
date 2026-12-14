@@ -4,6 +4,7 @@
 #include "NoxCore/Core/Application.h"
 #include "NoxCore/Math/Math.h"
 #include <SDL3/SDL_filesystem.h>
+#include <SDL3/SDL_loadso.h>
 #include "NoxCore/Project/ProjectRendererSettings.h"
 #include <Rtxdi/GI/ReSTIRGI.h>
 #include <Rtxdi/PT/ReSTIRPT.h>
@@ -637,13 +638,76 @@ namespace Nox
             return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - from).count();
         };
         const char* basePath = SDL_GetBasePath();
-        const std::string shaderCacheDir = (std::filesystem::path(basePath ? basePath : "") / "shader_cache").string();
+        const std::filesystem::path exeDir = basePath ? std::filesystem::path(basePath) : std::filesystem::current_path();
+        std::filesystem::path shaderCachePath = exeDir / "shader_cache";
+
+        // Packaged games ship portable precompiled shaders (.spv / .dxil.bin / .nrmtl) compressed in Shaders.npak next to the
+        // executable. Extract once into a writable per-user cache folder (and re-extract whenever Shaders.npak updates) so
+        // NoxRHI can read portable bytecode and cache GPU-specific driver binaries locally without requiring write access to
+        // the install directory (e.g. Program Files or a macOS app bundle).
+        if (!m_isEditor)
+        {
+            std::error_code packEc;
+            const std::filesystem::path shaderPack = exeDir / "Shaders.npak";
+            if (std::filesystem::exists(shaderPack, packEc) && std::filesystem::is_regular_file(shaderPack, packEc))
+            {
+                std::string appName = Application::Get().GetSpecification().Name;
+                std::string safeName;
+                safeName.reserve(appName.size());
+                for (unsigned char ch : appName)
+                    safeName.push_back((std::isalnum(ch) || ch == '-' || ch == '_') ? static_cast<char>(ch) : '_');
+                if (safeName.empty())
+                    safeName = "NoxGame";
+
+                std::filesystem::path extractedRoot = shaderCachePath;
+                if (char* prefPath = SDL_GetPrefPath("Nox", safeName.c_str()))
+                {
+                    extractedRoot = std::filesystem::path(prefPath) / "shader_cache";
+                    SDL_free(prefPath);
+                }
+
+                const uint64_t packSize = std::filesystem::file_size(shaderPack, packEc);
+                const auto packMtime = std::filesystem::last_write_time(shaderPack, packEc).time_since_epoch().count();
+                const std::string stamp = std::to_string(packSize) + ":" + std::to_string(packMtime);
+                const std::filesystem::path stampFile = extractedRoot / ".shaders_pack_stamp";
+
+                std::string existingStamp;
+                if (std::ifstream in(stampFile, std::ios::binary); in)
+                    std::getline(in, existingStamp);
+
+                if (existingStamp != stamp)
+                {
+                    std::string extractErr;
+                    size_t extractedFiles = 0;
+                    uint64_t extractedBytes = 0;
+                    if (VFS::ExtractPack(shaderPack, extractedRoot, extractErr, &extractedFiles, &extractedBytes))
+                    {
+                        std::ofstream out(stampFile, std::ios::binary | std::ios::trunc);
+                        out << stamp;
+                        NOX_CORE_INFO("Extracted Shaders.npak ({} files, {:.1f} MB) to {}", extractedFiles,
+                                      static_cast<double>(extractedBytes) / (1024.0 * 1024.0), extractedRoot.generic_string());
+                    }
+                    else
+                    {
+                        NOX_CORE_ERROR("Failed to extract Shaders.npak: {}", extractErr);
+                    }
+                }
+                shaderCachePath = extractedRoot;
+            }
+        }
+
+        const std::string shaderCacheDir = shaderCachePath.string();
         nriSetLogCallback(&NoxRHILogCallback, nullptr);
         nri::DeviceDesc deviceDesc{};
         deviceDesc.api = api;
         deviceDesc.window = m_window->GetNativeWindowHandle();
         deviceDesc.shaderCacheDir = shaderCacheDir;
+#ifdef _WIN32
+        const bool streamlinePresent = std::filesystem::exists(exeDir / "sl.interposer.dll");
+        deviceDesc.enableStreamline = (api != NRI_GRAPHICS_API_METAL) && streamlinePresent;
+#else
         deviceDesc.enableStreamline = (api != NRI_GRAPHICS_API_METAL);
+#endif
         deviceDesc.logCallback = &NoxRHILogCallback;
         m_device = nri::createDevice(deviceDesc);
         NOX_CORE_ASSERT(m_device, "Failed to create NRI device");
@@ -1156,7 +1220,7 @@ namespace Nox
         createRTAOPipeline(false);
         createSSAOKernel();
         // NRD keeps size-dependent internal state; its textures are render graph resources.
-        if (m_renderSize.width > 0 && m_renderSize.height > 0 && nri::isDenoiserAvailable(m_device))
+        if (m_renderSize.width > 0 && m_renderSize.height > 0 && isNRDAvailable())
             m_denoiser = nri::createDenoiser(m_device, { .width = m_renderSize.width, .height = m_renderSize.height });
         // ReSTIR GI/DI static data, ReSTIR PT context
         m_lightPDFMipLevels = static_cast<uint32_t>(log2(static_cast<double>(m_lightPDFTextureSize)));
@@ -1234,7 +1298,7 @@ namespace Nox
         {
             if (m_denoiser)
                 m_denoiser.resize(m_renderSize.width, m_renderSize.height);
-            else if (nri::isDenoiserAvailable(m_device))
+            else if (isNRDAvailable())
                 m_denoiser = nri::createDenoiser(m_device, { .width = m_renderSize.width, .height = m_renderSize.height });
         }
         m_renderGraph.ResetHistory(NRDHistoryKey);
@@ -1643,6 +1707,39 @@ namespace Nox
         }
     }
 
+    bool Renderer::isNRDAvailable() const
+    {
+        static const bool binariesPresent = []()
+        {
+#ifdef _WIN32
+            auto hasDll = [](const char* dllName) -> bool
+            {
+                const char* base = SDL_GetBasePath();
+                std::error_code ec;
+                if (base && std::filesystem::exists(std::filesystem::path(base) / dllName, ec))
+                    return true;
+                if (SDL_SharedObject* handle = SDL_LoadObject(dllName))
+                {
+                    SDL_UnloadObject(handle);
+                    return true;
+                }
+                return false;
+            };
+            return hasDll("NRD.dll") && hasDll("NRI.dll");
+#else
+            return true;
+#endif
+        }();
+        return binariesPresent && m_device && nri::isDenoiserAvailable(m_device);
+    }
+
+    uint64_t Renderer::ComputeShaderSourceHash(const std::filesystem::path& sourcePath) const
+    {
+        if (!m_shaderCompiler)
+            return 0;
+        return m_shaderCompiler.sourceHash(sourcePath.generic_string());
+    }
+
     void Renderer::setNRDReflectionDenoiser(Nox::NRDReflectionDenoiser mode)
     {
         if (!isNRDAvailable())
@@ -1763,7 +1860,7 @@ namespace Nox
         m_renderGraph.ResetAllHistory();
         if (m_denoiser)
             m_denoiser.resize(m_renderSize.width, m_renderSize.height);
-        else if (nri::isDenoiserAvailable(m_device))
+        else if (isNRDAvailable())
             m_denoiser = nri::createDenoiser(m_device, { .width = m_renderSize.width, .height = m_renderSize.height });
         createReSTIRPTContext();
         m_pathTracerSampleCount = 0;

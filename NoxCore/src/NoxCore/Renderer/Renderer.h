@@ -1386,10 +1386,8 @@ namespace Nox
         {
             return m_device && m_device.getAPI() == NRI_GRAPHICS_API_METAL;
         }
-        bool isNRDAvailable() const
-        {
-            return m_device && nri::isDenoiserAvailable(m_device);
-        }
+        bool isNRDAvailable() const;
+        uint64_t ComputeShaderSourceHash(const std::filesystem::path& sourcePath) const;
         bool isUsingMetalFX() const
         {
             if (m_upscalerSRType.has_value())

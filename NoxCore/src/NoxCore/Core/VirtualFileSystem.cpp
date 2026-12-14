@@ -10,18 +10,42 @@
 
 #include "NoxCore/Core/Log.h"
 
+// Static zstd from NoxCore/vendors/zstd (matches VoxelChunk.cpp; avoids vcpkg DLL import header).
+#if defined(ZSTD_DLL_IMPORT) && (ZSTD_DLL_IMPORT == 1)
+#error "ZSTD_DLL_IMPORT is defined: NoxCore links zstd statically (NoxCore/vendors/zstd)"
+#endif
+#include "../../../vendors/zstd/lib/zstd.h"
+
 namespace Nox::VFS
 {
     namespace
     {
-        constexpr char kMagic[8] = { 'N', 'O', 'X', 'P', 'A', 'K', '0', '1' };
-        constexpr uint32_t kVersion = 1;
+        constexpr char kMagicV1[8] = { 'N', 'O', 'X', 'P', 'A', 'K', '0', '1' };
+        constexpr char kMagicV2[8] = { 'N', 'O', 'X', 'P', 'A', 'K', '0', '2' };
+        constexpr uint32_t kVersionV1 = 1;
+        constexpr uint32_t kVersionV2 = 2;
+        constexpr uint32_t kFlagZstd = 1u << 0;
 
         struct Entry
         {
             uint64_t Offset = 0;
-            uint64_t Size = 0;
+            uint64_t UncompressedSize = 0;
+            uint64_t StoredSize = 0;
+            uint32_t Flags = 0;
+
+            bool IsCompressed() const { return (Flags & kFlagZstd) != 0; }
         };
+
+        bool ShouldCompressExtension(const std::filesystem::path& path)
+        {
+            std::string ext = path.extension().string();
+            std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+            // Keep range-streamed / already-compressed formats uncompressed so ReadRange stays O(1) direct seek.
+            return ext != ".ntex" && ext != ".ktx2" && ext != ".png" && ext != ".jpg" && ext != ".jpeg" &&
+                   ext != ".webp" && ext != ".ogg" && ext != ".mp3" && ext != ".mp4" && ext != ".mkv" &&
+                   ext != ".webm" && ext != ".flac" && ext != ".aac" && ext != ".zst" && ext != ".zip" &&
+                   ext != ".gz" && ext != ".7z";
+        }
 
         struct Pack
         {
@@ -62,12 +86,28 @@ namespace Nox::VFS
 
         bool ReadEntry(Pack& pack, const Entry& entry, std::vector<char>& out)
         {
-            out.resize(static_cast<size_t>(entry.Size));
-            std::scoped_lock lock(pack.StreamMutex);
-            pack.Stream.clear();
-            pack.Stream.seekg(static_cast<std::streamoff>(entry.Offset));
-            pack.Stream.read(out.data(), static_cast<std::streamsize>(entry.Size));
-            return static_cast<uint64_t>(pack.Stream.gcount()) == entry.Size;
+            std::vector<char> stored;
+            std::vector<char>& dst = entry.IsCompressed() ? stored : out;
+            dst.resize(static_cast<size_t>(entry.StoredSize));
+            {
+                std::scoped_lock lock(pack.StreamMutex);
+                pack.Stream.clear();
+                pack.Stream.seekg(static_cast<std::streamoff>(entry.Offset));
+                pack.Stream.read(dst.data(), static_cast<std::streamsize>(entry.StoredSize));
+                if (static_cast<uint64_t>(pack.Stream.gcount()) != entry.StoredSize)
+                    return false;
+            }
+            if (!entry.IsCompressed())
+                return true;
+            out.resize(static_cast<size_t>(entry.UncompressedSize));
+            const size_t result = ZSTD_decompress(out.data(), out.size(), stored.data(), stored.size());
+            if (ZSTD_isError(result) || result != out.size())
+            {
+                NOX_CORE_ERROR("VFS: Zstd decompression failed in '{}': {}", pack.Path.generic_string(), ZSTD_getErrorName(result));
+                out.clear();
+                return false;
+            }
+            return true;
         }
 
         // An istream over bytes it owns, seekable (the importers seek within their files).
@@ -141,10 +181,13 @@ namespace Nox::VFS
         uint32_t version = 0, count = 0;
         uint64_t tocOffset = 0;
         pack->Stream.read(magic, sizeof(magic));
-        if (!pack->Stream || std::memcmp(magic, kMagic, sizeof(magic)) != 0 || !ReadValue(pack->Stream, version) || version != kVersion ||
+        const bool isV1 = std::memcmp(magic, kMagicV1, sizeof(magic)) == 0;
+        const bool isV2 = std::memcmp(magic, kMagicV2, sizeof(magic)) == 0;
+        if (!pack->Stream || (!isV1 && !isV2) || !ReadValue(pack->Stream, version) ||
+            (isV1 && version != kVersionV1) || (isV2 && version != kVersionV2) ||
             !ReadValue(pack->Stream, count) || !ReadValue(pack->Stream, tocOffset))
         {
-            NOX_CORE_ERROR("VFS: '{}' is not a pack of version {}", packPath.string(), kVersion);
+            NOX_CORE_ERROR("VFS: '{}' is not a readable pack (expected NOXPAK01 or NOXPAK02)", packPath.string());
             return false;
         }
         pack->Stream.seekg(static_cast<std::streamoff>(tocOffset));
@@ -156,8 +199,23 @@ namespace Nox::VFS
                 break;
             std::string path(length, '\0');
             pack->Stream.read(path.data(), length);
-            if (!pack->Stream || !ReadValue(pack->Stream, entry.Offset) || !ReadValue(pack->Stream, entry.Size))
-                break;
+            if (isV1)
+            {
+                uint64_t size = 0;
+                if (!pack->Stream || !ReadValue(pack->Stream, entry.Offset) || !ReadValue(pack->Stream, size))
+                    break;
+                entry.UncompressedSize = size;
+                entry.StoredSize = size;
+                entry.Flags = 0;
+            }
+            else
+            {
+                if (!pack->Stream || !ReadValue(pack->Stream, entry.Offset) ||
+                    !ReadValue(pack->Stream, entry.UncompressedSize) ||
+                    !ReadValue(pack->Stream, entry.StoredSize) ||
+                    !ReadValue(pack->Stream, entry.Flags))
+                    break;
+            }
             pack->Entries.emplace(Key(path), entry);
         }
         if (pack->Entries.size() != count)
@@ -219,7 +277,7 @@ namespace Nox::VFS
         }
         std::shared_lock lock(s_MountMutex);
         if (const Entry* entry = Find(path).second)
-            return entry->Size;
+            return entry->UncompressedSize;
         return std::nullopt;
     }
 
@@ -270,8 +328,16 @@ namespace Nox::VFS
         }
         std::shared_lock lock(s_MountMutex);
         auto [pack, entry] = Find(path);
-        if (!pack || offset + size > entry->Size)
+        if (!pack || offset + size > entry->UncompressedSize)
             return false;
+        if (entry->IsCompressed())
+        {
+            std::vector<char> full;
+            if (!ReadEntry(*pack, *entry, full) || offset + size > full.size())
+                return false;
+            std::memcpy(destination, full.data() + offset, static_cast<size_t>(size));
+            return true;
+        }
         std::scoped_lock streamLock(pack->StreamMutex);
         pack->Stream.clear();
         pack->Stream.seekg(static_cast<std::streamoff>(entry->Offset + offset));
@@ -300,7 +366,7 @@ namespace Nox::VFS
     }
 
     bool WritePack(const std::filesystem::path& packPath, const std::filesystem::path& root, const std::vector<std::filesystem::path>& files,
-                   std::string& error, uint64_t* bytesWritten)
+                   std::string& error, uint64_t* bytesWritten, bool compress)
     {
         std::error_code fsError;
         std::filesystem::create_directories(packPath.parent_path(), fsError);
@@ -310,15 +376,23 @@ namespace Nox::VFS
             error = "cannot write " + packPath.generic_string();
             return false;
         }
-        out.write(kMagic, sizeof(kMagic));
-        WriteValue(out, kVersion);
+        out.write(kMagicV2, sizeof(kMagicV2));
+        WriteValue(out, kVersionV2);
         WriteValue(out, static_cast<uint32_t>(files.size()));
         WriteValue(out, uint64_t(0)); // the table of contents' offset, written at the end
 
-        struct Written { std::string Path; uint64_t Offset; uint64_t Size; };
+        struct Written
+        {
+            std::string Path;
+            uint64_t Offset = 0;
+            uint64_t UncompressedSize = 0;
+            uint64_t StoredSize = 0;
+            uint32_t Flags = 0;
+        };
         std::vector<Written> written;
         written.reserve(files.size());
         std::vector<char> buffer;
+        std::vector<char> compressed;
         for (const std::filesystem::path& relative : files)
         {
             std::ifstream in(root / relative, std::ios::binary | std::ios::ate);
@@ -327,18 +401,37 @@ namespace Nox::VFS
                 error = "cannot read " + (root / relative).generic_string();
                 return false;
             }
-            const std::streamsize size = in.tellg();
-            buffer.resize(static_cast<size_t>(std::max<std::streamsize>(size, 0)));
+            const std::streamsize rawSizeSigned = in.tellg();
+            const uint64_t rawSize = static_cast<uint64_t>(std::max<std::streamsize>(rawSizeSigned, 0));
+            buffer.resize(static_cast<size_t>(rawSize));
             in.seekg(0);
-            in.read(buffer.data(), size);
+            if (rawSize > 0)
+                in.read(buffer.data(), static_cast<std::streamsize>(rawSize));
+
+            const char* payload = buffer.data();
+            uint64_t storedSize = rawSize;
+            uint32_t flags = 0;
+            if (compress && rawSize >= 64 && ShouldCompressExtension(relative))
+            {
+                const size_t bound = ZSTD_compressBound(static_cast<size_t>(rawSize));
+                compressed.resize(bound);
+                const size_t cSize = ZSTD_compress(compressed.data(), bound, buffer.data(), static_cast<size_t>(rawSize), 6);
+                if (!ZSTD_isError(cSize) && cSize < (rawSize * 95) / 100)
+                {
+                    payload = compressed.data();
+                    storedSize = static_cast<uint64_t>(cSize);
+                    flags = kFlagZstd;
+                }
+            }
 
             uint64_t offset = static_cast<uint64_t>(out.tellp());
             const uint64_t padding = (16 - offset % 16) % 16;
             static const char zeros[16] = {};
             out.write(zeros, static_cast<std::streamsize>(padding));
             offset += padding;
-            out.write(buffer.data(), size);
-            written.push_back({ relative.lexically_normal().generic_string(), offset, static_cast<uint64_t>(size) });
+            if (storedSize > 0)
+                out.write(payload, static_cast<std::streamsize>(storedSize));
+            written.push_back({ relative.lexically_normal().generic_string(), offset, rawSize, storedSize, flags });
         }
 
         const uint64_t tocOffset = static_cast<uint64_t>(out.tellp());
@@ -347,10 +440,12 @@ namespace Nox::VFS
             WriteValue(out, static_cast<uint32_t>(entry.Path.size()));
             out.write(entry.Path.data(), static_cast<std::streamsize>(entry.Path.size()));
             WriteValue(out, entry.Offset);
-            WriteValue(out, entry.Size);
+            WriteValue(out, entry.UncompressedSize);
+            WriteValue(out, entry.StoredSize);
+            WriteValue(out, entry.Flags);
         }
         const uint64_t total = static_cast<uint64_t>(out.tellp());
-        out.seekp(sizeof(kMagic) + sizeof(uint32_t) * 2);
+        out.seekp(sizeof(kMagicV2) + sizeof(uint32_t) * 2);
         WriteValue(out, tocOffset);
         out.close();
         if (!out)
@@ -360,6 +455,135 @@ namespace Nox::VFS
         }
         if (bytesWritten)
             *bytesWritten = total;
+        return true;
+    }
+
+    bool ExtractPack(const std::filesystem::path& packPath, const std::filesystem::path& destinationRoot,
+                     std::string& error, size_t* filesExtracted, uint64_t* bytesExtracted)
+    {
+        std::ifstream in(packPath, std::ios::binary);
+        if (!in)
+        {
+            error = "cannot open " + packPath.generic_string();
+            return false;
+        }
+        char magic[8];
+        uint32_t version = 0, count = 0;
+        uint64_t tocOffset = 0;
+        in.read(magic, sizeof(magic));
+        const bool isV1 = std::memcmp(magic, kMagicV1, sizeof(magic)) == 0;
+        const bool isV2 = std::memcmp(magic, kMagicV2, sizeof(magic)) == 0;
+        if (!in || (!isV1 && !isV2) || !ReadValue(in, version) ||
+            (isV1 && version != kVersionV1) || (isV2 && version != kVersionV2) ||
+            !ReadValue(in, count) || !ReadValue(in, tocOffset))
+        {
+            error = "invalid pack header: " + packPath.generic_string();
+            return false;
+        }
+
+        struct TocEntry
+        {
+            std::string Path;
+            Entry Meta;
+        };
+        std::vector<TocEntry> entries;
+        entries.reserve(count);
+        in.seekg(static_cast<std::streamoff>(tocOffset));
+        for (uint32_t i = 0; i < count; ++i)
+        {
+            uint32_t length = 0;
+            if (!ReadValue(in, length) || length > 4096)
+                break;
+            TocEntry item;
+            item.Path.resize(length);
+            in.read(item.Path.data(), length);
+            if (isV1)
+            {
+                uint64_t size = 0;
+                if (!in || !ReadValue(in, item.Meta.Offset) || !ReadValue(in, size))
+                    break;
+                item.Meta.UncompressedSize = size;
+                item.Meta.StoredSize = size;
+                item.Meta.Flags = 0;
+            }
+            else
+            {
+                if (!in || !ReadValue(in, item.Meta.Offset) ||
+                    !ReadValue(in, item.Meta.UncompressedSize) ||
+                    !ReadValue(in, item.Meta.StoredSize) ||
+                    !ReadValue(in, item.Meta.Flags))
+                    break;
+            }
+            entries.push_back(std::move(item));
+        }
+        if (entries.size() != count)
+        {
+            error = "truncated table of contents in " + packPath.generic_string();
+            return false;
+        }
+
+        std::error_code fsError;
+        std::filesystem::create_directories(destinationRoot, fsError);
+        std::vector<char> stored;
+        std::vector<char> raw;
+        size_t extractedCount = 0;
+        uint64_t extractedBytes = 0;
+        for (const TocEntry& item : entries)
+        {
+            const std::filesystem::path rel = std::filesystem::path(item.Path).lexically_normal();
+            if (rel.empty() || rel.is_absolute() || *rel.begin() == "..")
+                continue;
+            const std::filesystem::path dstPath = destinationRoot / rel;
+            std::filesystem::create_directories(dstPath.parent_path(), fsError);
+
+            stored.resize(static_cast<size_t>(item.Meta.StoredSize));
+            in.clear();
+            in.seekg(static_cast<std::streamoff>(item.Meta.Offset));
+            if (item.Meta.StoredSize > 0)
+            {
+                in.read(stored.data(), static_cast<std::streamsize>(item.Meta.StoredSize));
+                if (static_cast<uint64_t>(in.gcount()) != item.Meta.StoredSize)
+                {
+                    error = "failed reading entry " + item.Path;
+                    return false;
+                }
+            }
+
+            const char* outPtr = stored.data();
+            size_t outSize = stored.size();
+            if (item.Meta.IsCompressed())
+            {
+                raw.resize(static_cast<size_t>(item.Meta.UncompressedSize));
+                const size_t res = ZSTD_decompress(raw.data(), raw.size(), stored.data(), stored.size());
+                if (ZSTD_isError(res) || res != raw.size())
+                {
+                    error = "Zstd decompress failed for " + item.Path + ": " + ZSTD_getErrorName(res);
+                    return false;
+                }
+                outPtr = raw.data();
+                outSize = raw.size();
+            }
+
+            std::ofstream outFile(dstPath, std::ios::binary | std::ios::trunc);
+            if (!outFile)
+            {
+                error = "cannot write " + dstPath.generic_string();
+                return false;
+            }
+            if (outSize > 0)
+                outFile.write(outPtr, static_cast<std::streamsize>(outSize));
+            if (!outFile)
+            {
+                error = "write failed for " + dstPath.generic_string();
+                return false;
+            }
+            ++extractedCount;
+            extractedBytes += outSize;
+        }
+        if (filesExtracted)
+            *filesExtracted = extractedCount;
+        if (bytesExtracted)
+            *bytesExtracted = extractedBytes;
         return true;
     }
 }

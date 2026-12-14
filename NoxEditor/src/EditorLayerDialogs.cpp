@@ -111,15 +111,33 @@ namespace Nox
         PackageSettings* settings = &m_PackageSettings;
         rows.Check("Every Scene", [settings]() { return settings->AllScenes; }, [settings](bool v) { settings->AllScenes = v; },
                    "The start scene and what it uses is the game; tick this when scripts load other scenes.");
-        rows.Check("Pack Files (Content.npak)", [settings]() { return settings->PackFiles; }, [settings](bool v) { settings->PackFiles = v; },
-                   "The assets in one pack file the game reads from (only its table of contents stays in memory). Off: a folder of loose files, easier to inspect.");
+        rows.Check("Pack Files (Content.npak + Shaders.npak)", [settings]() { return settings->PackFiles; }, [settings](bool v) { settings->PackFiles = v; },
+                   "Packs game assets into Content.npak and portable precompiled shaders into Zstd-compressed Shaders.npak. Off: loose folders, easier to inspect.");
         Ref<NoxUI::UIElement> shaders = rows.Check("Precompiled Shaders Only (no Slang)", [settings]() { return settings->PrecompiledShadersOnly; },
                    [settings](bool v) { settings->PrecompiledShadersOnly = v; },
-                   "The game uses the shader cache the editor wrote (every pipeline it created) and ships without the shader compiler. A shader the "
-                   "editor never compiled would fail: off ships Slang to compile it.");
+                   "Ships only current portable shader bytecode (.spv / .dxil.bin / .nrmtl) without the Slang compiler (~38 MB saved). The player's GPU driver compiles local .bin caches on first run.");
         rows.EnableWhen(shaders, [server]() { return !server; }, []() { return std::string("a server has no shaders"); });
         rows.Check("Self-Contained .NET", [settings]() { return settings->SelfContainedDotNet; }, [settings](bool v) { settings->SelfContainedDotNet = v; },
-                   "Copies the .NET 9 runtime into the game (about 70 MB): it runs where .NET is not installed.");
+                   "Copies the .NET 10 runtime into the game (~77 MB): it runs where .NET 10 is not installed. Off: players need .NET 10 Runtime installed.");
+#ifdef _WIN32
+        Ref<NoxUI::UIElement> dlss = rows.Check("Include DLSS / Streamline (~59 MB)", [settings]() { return settings->IncludeDLSS; },
+                   [settings](bool v) { settings->IncludeDLSS = v; },
+                   "Ships NVIDIA Streamline and DLSS Super Resolution DLLs. Uncheck to reduce package size if your game does not use DLSS.");
+        rows.EnableWhen(dlss, [server]() { return !server; }, []() { return std::string("a server has no upscaler"); });
+        Ref<NoxUI::UIElement> dlssRR = rows.Check("Include DLSS Ray Reconstruction (~46 MB)", [settings]() { return settings->IncludeDLSSRayReconstruction; },
+                   [settings](bool v) { settings->IncludeDLSSRayReconstruction = v; },
+                   "Ships NVIDIA DLSS Ray Reconstruction (nvngx_dlssd.dll). Requires DLSS / Streamline.");
+        rows.EnableWhen(dlssRR, [server, settings]() { return !server && settings->IncludeDLSS; },
+                        [server]() { return server ? std::string("a server has no denoiser") : std::string("requires DLSS / Streamline"); });
+        Ref<NoxUI::UIElement> nrd = rows.Check("Include NRD Denoiser (~14 MB)", [settings]() { return settings->IncludeNRD; },
+                   [settings](bool v) { settings->IncludeNRD = v; },
+                   "Ships NVIDIA Real-Time Denoisers (NRD.dll / NRI.dll) for ray-traced shadows, reflections, and GI.");
+        rows.EnableWhen(nrd, [server]() { return !server; }, []() { return std::string("a server has no denoiser"); });
+        Ref<NoxUI::UIElement> networking = rows.Check("Include Networking (~19 MB)", [settings, server]() { return server ? true : settings->IncludeNetworking; },
+                   [settings](bool v) { settings->IncludeNetworking = v; },
+                   "Ships GameNetworkingSockets and its crypto/protobuf dependencies. Uncheck for single-player games to save ~19 MB.");
+        rows.EnableWhen(networking, [server]() { return !server; }, []() { return std::string("a dedicated server always requires networking"); });
+#endif
 
         // What the game takes from Window > Project Settings (kept there, as Unreal and Godot do: the editor's Play uses them too).
         rows.Header("From Project Settings", "Set in Window > Project Settings > Description and Packaged Game (the Project Settings... button below).");

@@ -1,5 +1,7 @@
 Project:
   Name: Facerun
+  FormatVersion: 1
+  EngineVersion: 0.1.0
   StartScene: 2705503397852889058
   AssetDirectory: assets
   AssetRegistryPath: AssetRegistry.nxr
@@ -10,3 +12,7 @@ Project:
   WindowMode: Borderless
   AudioMixer: Audio/Mixer.nmixer
   PhysicalSurfaces: [Default, Concrete, Stone, Grass, Dirt, Sand, Gravel, Wood, Metal, Water, Snow, Carpet, Tile, Glass]
+  Version: 1.0.0
+  Resolution: [1920, 1080]
+  InputContexts:
+    - {Context: 0, Priority: 0}

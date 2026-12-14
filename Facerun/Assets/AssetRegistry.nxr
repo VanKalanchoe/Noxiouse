@@ -2755,6 +2755,10 @@ AssetRegistry:
       Format: SRGBA8
       GenerateMips: true
       Flip: false
+  - Handle: 313972088367571752
+    FilePath: Models/blendtest/Materials/blendtest_Material.nmat
+    SourceFilePath: Models/blendtest/Materials/blendtest_Material.nmat
+    Type: AssetType::Material
   - Handle: 314557372373562440
     FilePath: StreamingTest/Meshes/Tile_53_32.nsmesh
     Type: AssetType::StaticMesh
@@ -42428,6 +42432,7 @@ AssetRegistry:
       Format: SRGBA8
       GenerateMips: true
       Flip: false
+      Filter: Nearest
   - Handle: 4853232043495217949
     FilePath: StreamingTest/Materials/Tile_41_11_Tile_41_11.nmat
     SourceFilePath: StreamingTest/Materials/Tile_41_11_Tile_41_11.nmat
@@ -53666,6 +53671,20 @@ AssetRegistry:
       SkeletalCombine: 0
       SourceMeshIndex: -1
       ImportScale: 1
+  - Handle: 6099652018227605166
+    FilePath: Models/blendtest/Meshes/Cube.nsmesh
+    SourceFilePath: Models/blendtest/blendtest.glb
+    Type: AssetType::StaticMesh
+    MeshSettings:
+      ImportStaticMeshes: true
+      ImportSkeletalMeshes: false
+      ImportAnimations: false
+      ImportSkinWeights: true
+      StaticCombine: 0
+      SkeletalCombine: 0
+      SourceMeshIndex: 0
+      ImportScale: 1
+      MaterialBasePath: Models/blendtest/Meshes/blendtest.nsmesh
   - Handle: 6100055219821465391
     FilePath: StreamingTest/Textures/Tile_49_19.ntex
     Type: AssetType::Texture2D
@@ -57051,6 +57070,7 @@ AssetRegistry:
       Format: SRGBA8
       GenerateMips: true
       Flip: false
+      Filter: Nearest
   - Handle: 6479062986352000340
     FilePath: StreamingTest/Textures/Tile_51_51.ntex
     Type: AssetType::Texture2D
@@ -126351,6 +126371,10 @@ AssetRegistry:
       Format: SRGBA8
       GenerateMips: true
       Flip: false
+  - Handle: 14440296988610275532
+    FilePath: Models/blendtest/Materials/blendtest_Material_0.nmat
+    SourceFilePath: Models/blendtest/Materials/blendtest_Material_0.nmat
+    Type: AssetType::Material
   - Handle: 14441789827016509461
     FilePath: StreamingTest/Textures/Tile_63_14.ntex
     Type: AssetType::Texture2D
