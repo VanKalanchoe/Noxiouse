@@ -3,6 +3,7 @@
 #include <yaml-cpp/yaml.h>
 
 #include <algorithm>
+#include <charconv>
 #include <chrono>
 #include <format>
 #include <map>
@@ -10,6 +11,7 @@
 #include <fstream>
 #include <regex>
 #include <system_error>
+#include <unordered_map>
 #include <unordered_set>
 
 #include <SDL3/SDL_filesystem.h>
@@ -95,6 +97,39 @@ namespace Nox
         {
             std::transform(text.begin(), text.end(), text.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
             return text;
+        }
+
+        // Parses a portable precompiled shader filename inside shader_cache/<stem>/:
+        //   <stem>.<stage>.<entry>.<uint64_hash>.spv        (Vulkan SPIR-V)
+        //   <stem>.<stage>.<entry>.<uint64_hash>.dxil.bin   (D3D12 DXIL)
+        //   <stem>.<stage>.<entry>.<uint64_hash>.nrmtl      (Metal metallib)
+        // Returns false for GPU-specific driver caches (.bin) and temporary files so they are never shipped.
+        bool ParsePortableShaderCacheFile(const std::string& filename, uint64_t& outHash)
+        {
+            const std::string lower = Lower(filename);
+            size_t suffixLen = 0;
+            if (lower.ends_with(".dxil.bin"))
+                suffixLen = 9;
+            else if (lower.ends_with(".spv"))
+                suffixLen = 4;
+            else if (lower.ends_with(".nrmtl"))
+                suffixLen = 6;
+            else
+                return false;
+
+            const size_t baseLen = filename.size() - suffixLen;
+            const size_t lastDot = filename.rfind('.', baseLen - 1);
+            if (lastDot == std::string::npos || lastDot + 1 >= baseLen)
+                return false;
+
+            const char* begin = filename.data() + lastDot + 1;
+            const char* end = filename.data() + baseLen;
+            uint64_t parsed = 0;
+            const auto [ptr, ec] = std::from_chars(begin, end, parsed);
+            if (ec != std::errc{} || ptr != end)
+                return false;
+            outHash = parsed;
+            return true;
         }
 
         bool IsWithin(const std::filesystem::path& path, const std::filesystem::path& directory)
@@ -188,6 +223,9 @@ namespace Nox
         std::vector<std::filesystem::path> CellFiles;
         std::string RegistryText;
         std::string ProjectText;
+        // Lowercased shader stem -> current valid source hashes (computed on the main thread via Renderer's ShaderCompiler).
+        // Used to strip stale historical shader hashes and GPU-specific .bin caches when packaging shaders.
+        std::unordered_map<std::string, std::unordered_set<uint64_t>> CurrentShaderHashes;
     };
 
     std::shared_ptr<PackageJob> PackageJob::Start(const PackageSettings& settings)
@@ -271,6 +309,28 @@ namespace Nox
                                               "): their materials show their own values in the game until they are and it is packaged again");
                 for (const auto& [path, err] : status.GraphErrors)
                     report.Warnings.push_back("Material graph " + path + " does not compile (" + err + "): its materials show their own values");
+
+                // Compute current source hashes for all active shaders (engine shaders, generated material-graph/custom-lit shaders,
+                // and built-in NoxUI shaders) so packaging only ships portable bytecode matching the current sources.
+                auto collectShaderHashes = [&](const std::filesystem::path& root)
+                {
+                    std::error_code scanEc;
+                    if (!std::filesystem::exists(root, scanEc))
+                        return;
+                    for (auto it = std::filesystem::recursive_directory_iterator(root, scanEc);
+                         !scanEc && it != std::filesystem::recursive_directory_iterator();
+                         it.increment(scanEc))
+                    {
+                        if (!it->is_regular_file(scanEc) || Lower(it->path().extension().string()) != ".slang")
+                            continue;
+                        const uint64_t hash = renderer->ComputeShaderSourceHash(it->path());
+                        if (hash != 0)
+                            plan->CurrentShaderHashes[Lower(it->path().stem().string())].insert(hash);
+                    }
+                };
+                collectShaderHashes(plan->EngineFolder / "assets" / "shaders");
+                collectShaderHashes(plan->BinaryDirectory / "shaders");
+                collectShaderHashes(plan->BinaryDirectory / "shader_cache_noxui");
             }
         }
 
@@ -430,6 +490,8 @@ namespace Nox
             SetStep("Preparing the output folder");
             std::filesystem::create_directories(output, error);
             std::filesystem::remove_all(output / "Game", error);
+            std::filesystem::remove_all(output / "shader_cache", error);
+            std::filesystem::remove(output / "Shaders.npak", error);
 
             // 1. Textures not cooked yet (the game reads only cooked textures).
             std::vector<const AssetMetadata*> toCook;
@@ -463,19 +525,60 @@ namespace Nox
                 if (directory && relative.parent_path() == "Scripts" && relative.filename() != "Core" && relative.filename() != plan.AssemblyName)
                     return true;
                 if (directory)
-                    return IsWithin(binaryDirectory / relative, output) || (relative.parent_path().empty() && Lower(relative.filename().string()) == "assets") ||
-                           (settings.Server && relative.parent_path().empty() &&
-                            (Lower(relative.filename().string()) == "shaders" || Lower(relative.filename().string()) == "agilitysdk"));
+                {
+                    if (IsWithin(binaryDirectory / relative, output))
+                        return true;
+                    if (relative.parent_path().empty())
+                    {
+                        const std::string dirName = Lower(relative.filename().string());
+                        if (dirName == "assets" || dirName == "shader_cache")
+                            return true;
+                        if ((settings.PrecompiledShadersOnly || settings.Server) && dirName.rfind("slang-standard-module", 0) == 0)
+                            return true;
+                        if (settings.Server && (dirName == "shaders" || dirName == "agilitysdk" || dirName == "shader_cache_noxui"))
+                            return true;
+                    }
+                    return false;
+                }
                 const std::string name = Lower(relative.filename().string());
                 const std::string extension = Lower(relative.extension().string());
-                if (settings.PrecompiledShadersOnly &&
+                // Windows delay-loads slang.dll (and dxcompiler/dxil are loaded dynamically); macOS hard-links libslang*.dylib
+                // and libmetalirconverter.dylib via dyld, so only skip Windows compiler DLLs here (slang-standard-module-* is
+                // pure data and safely skipped on all platforms above).
+                if ((settings.PrecompiledShadersOnly || settings.Server) &&
                     ((name.rfind("slang", 0) == 0 || name == "dxcompiler.dll" || name == "dxil.dll") &&
                      (extension == ".dll" || extension == ".so" || extension == ".dylib")))
                     return true;
-                // Never ship the D3D12 debug validation layer or NVIDIA Nsight Perf SDK binary in packaged games;
-                // AgilitySDK/D3D12Core.dll and third-party license notices are copied automatically.
-                if (name == "d3d12sdklayers.dll" || name == "sl.nvperf.dll")
+                // Never ship debug layers, profiler hooks, test binaries, or editor-only volume-cooking DLLs (OpenVDB is delay-loaded in NoxRuntime).
+                if (name == "d3d12sdklayers.dll" || name == "sl.nvperf.dll" ||
+                    name.rfind("noxtoolstest", 0) == 0 || name.rfind("noxnettest", 0) == 0 ||
+                    name == "openvdb.dll" || name == "tbb12.dll" || name == "blosc.dll" || name == "lz4.dll" ||
+                    (name.rfind("imath-", 0) == 0 && extension == ".dll"))
                     return true;
+                // Optional DLSS / Streamline runtime binaries (delay-loaded via sl.interposer.dll).
+                if (!settings.IncludeDLSS || settings.Server)
+                {
+                    if ((name.rfind("sl.", 0) == 0 && extension == ".dll") ||
+                        name == "nvngx_dlss.dll" || name == "nvngx_dlssd.dll" || name == "nvlowlatencyvk.dll" ||
+                        name == "streamline_3rd_party_licenses.md" || name == "nvngx_dlss.license.txt" ||
+                        name == "reflex.license.txt" || name == "nis.license.txt")
+                        return true;
+                }
+                else if (!settings.IncludeDLSSRayReconstruction)
+                {
+                    if (name == "nvngx_dlssd.dll" || name == "sl.dlss_d.dll")
+                        return true;
+                }
+                // Optional NRD denoiser binaries (delay-loaded via NRD.dll / NRI.dll).
+                if ((!settings.IncludeNRD || settings.Server) && (name == "nrd.dll" || name == "nri.dll"))
+                    return true;
+                // Optional GameNetworkingSockets binaries (delay-loaded in NoxRuntime; always kept for dedicated servers).
+                if (!settings.IncludeNetworking && !settings.Server)
+                {
+                    if (name == "gamenetworkingsockets.dll" || name == "libprotobuf.dll" || name == "abseil_dll.dll" ||
+                        (name.rfind("libcrypto-", 0) == 0 && extension == ".dll"))
+                        return true;
+                }
                 return name.rfind("noxeditor", 0) == 0 || name.rfind("noxruntime", 0) == 0 || extension == ".pdb" || extension == ".ilk" ||
                        extension == ".exp" || extension == ".lib" || extension == ".log" || name == "imgui.ini";
             });
@@ -524,15 +627,71 @@ namespace Nox
                     report.Warnings.push_back("Self-contained .NET: no .NET 10 runtime found (DOTNET_ROOT, Program Files/dotnet): the game needs one installed");
             }
 
-            for (const char* folder : { "shaders", "fonts", "textures", "Icons/lucide" })
+            for (const char* folder : { "shaders", "fonts", "Icons/lucide" })
             {
                 if (settings.Server)
                     break;
                 if (std::filesystem::exists(engineAssets / folder))
-                    list.Tree(engineAssets / folder, output / "assets" / folder, [](const std::filesystem::path&, bool) { return false; });
+                {
+                    if (std::string_view(folder) == "fonts")
+                    {
+                        // Runtime UI uses Inter (EngineUIAssets.cpp) and OpenSans-Regular (Font::GetDefault); skip the 39 unused
+                        // OpenSans weight/condensed variants to save ~5.5 MB.
+                        list.Tree(engineAssets / folder, output / "assets" / folder, [](const std::filesystem::path& rel, bool dir)
+                        {
+                            if (dir)
+                                return false;
+                            const std::string relStr = Lower(rel.generic_string());
+                            if (relStr.rfind("inter/", 0) == 0)
+                                return false;
+                            if (relStr == "opensans/static/opensans-regular.ttf" || relStr.ends_with("ofl.txt") || relStr.ends_with("license.txt"))
+                                return false;
+                            return true;
+                        });
+                    }
+                    else
+                    {
+                        list.Tree(engineAssets / folder, output / "assets" / folder, [](const std::filesystem::path&, bool) { return false; });
+                    }
+                }
                 else
+                {
                     report.Warnings.push_back(std::string("The engine's assets/") + folder + " folder was not found in the engine folder " + plan.EngineFolder.generic_string() +
                                               " (see the \"Engine folder\" line at the top of the Output Log; --engine-folder=<path> picks one)");
+                }
+            }
+
+            // Portable precompiled shaders (.spv / .dxil.bin / .nrmtl) matching the current shader sources -- never ship stale
+            // historical hashes or GPU-driver-specific .bin files (players' drivers compile portable bytecode to local .bin on first run).
+            const std::filesystem::path shaderCacheRoot = binaryDirectory / "shader_cache";
+            std::vector<std::filesystem::path> portableShaderFiles;
+            if (!settings.Server && std::filesystem::exists(shaderCacheRoot, error))
+            {
+                for (auto it = std::filesystem::recursive_directory_iterator(shaderCacheRoot, error);
+                     !error && it != std::filesystem::recursive_directory_iterator();
+                     it.increment(error))
+                {
+                    if (!it->is_regular_file(error))
+                        continue;
+                    uint64_t fileHash = 0;
+                    if (!ParsePortableShaderCacheFile(it->path().filename().string(), fileHash))
+                        continue;
+                    const std::filesystem::path rel = it->path().lexically_relative(shaderCacheRoot);
+                    const std::string stemFolder = Lower(rel.begin()->string());
+                    if (!plan.CurrentShaderHashes.empty())
+                    {
+                        const auto found = plan.CurrentShaderHashes.find(stemFolder);
+                        if (found == plan.CurrentShaderHashes.end() || !found->second.contains(fileHash))
+                            continue;
+                    }
+                    portableShaderFiles.push_back(rel);
+                }
+                std::sort(portableShaderFiles.begin(), portableShaderFiles.end());
+                if (!settings.PackFiles)
+                {
+                    for (const std::filesystem::path& rel : portableShaderFiles)
+                        list.File(shaderCacheRoot / rel, output / "shader_cache" / rel);
+                }
             }
 
             // RTXDI's headers (ReSTIR DI / GI / PT and their material graph variants include them). A shader's cache key hashes the files
@@ -712,27 +871,52 @@ namespace Nox
                     report.Warnings.push_back("Could not write the project file");
             }
 
-            // 7. The pack.
+            // 7. The packs (Content.npak + Shaders.npak, Zstd-compressed).
             if (settings.PackFiles)
             {
                 SetStep("Writing Content.npak");
                 std::vector<std::filesystem::path> files;
+                uint64_t looseContentBytes = 0;
                 for (auto it = std::filesystem::recursive_directory_iterator(gameAssets, error); !error && it != std::filesystem::recursive_directory_iterator(); it.increment(error))
                 {
                     if (it->is_regular_file(error))
+                    {
                         files.push_back(it->path().lexically_relative(gameAssets));
+                        looseContentBytes += std::filesystem::file_size(it->path(), error);
+                    }
                 }
                 std::sort(files.begin(), files.end());
                 std::string packError;
                 uint64_t packBytes = 0;
-                if (VFS::WritePack(output / "Game" / "Content.npak", gameAssets, files, packError, &packBytes))
+                if (VFS::WritePack(output / "Game" / "Content.npak", gameAssets, files, packError, &packBytes, true))
                 {
                     std::filesystem::remove_all(gameAssets, error);
                     report.Files = report.Files - std::min(report.Files, files.size()) + 1;
+                    report.Bytes = report.Bytes - std::min(report.Bytes, looseContentBytes) + packBytes;
                     NOX_CORE_INFO("Packed {} files into Content.npak ({:.1f} MB)", files.size(), static_cast<double>(packBytes) / (1024.0 * 1024.0));
                 }
                 else
                     report.Warnings.push_back("Could not write the pack (" + packError + "): the assets stay loose");
+
+                if (!settings.Server && !portableShaderFiles.empty() && !stopped())
+                {
+                    SetStep("Writing Shaders.npak");
+                    std::string shaderPackError;
+                    uint64_t shaderPackBytes = 0;
+                    if (VFS::WritePack(output / "Shaders.npak", shaderCacheRoot, portableShaderFiles, shaderPackError, &shaderPackBytes, true))
+                    {
+                        ++report.Files;
+                        report.Bytes += shaderPackBytes;
+                        NOX_CORE_INFO("Packed {} portable shaders into Shaders.npak ({:.1f} MB)", portableShaderFiles.size(),
+                                      static_cast<double>(shaderPackBytes) / (1024.0 * 1024.0));
+                    }
+                    else
+                    {
+                        report.Warnings.push_back("Could not write Shaders.npak (" + shaderPackError + "): copying shaders loose");
+                        for (const std::filesystem::path& rel : portableShaderFiles)
+                            CopyOne(shaderCacheRoot / rel, output / "shader_cache" / rel, report);
+                    }
+                }
             }
 
             report.Success = true;

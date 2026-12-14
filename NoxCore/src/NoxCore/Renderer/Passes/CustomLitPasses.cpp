@@ -125,38 +125,74 @@ namespace Nox
         // every Custom Lit material packed as Default Lit and every graph material with its own values.
         const bool shaders = m_customLitStatus.ShaderCount > 0;
         const bool graphs = m_customLitStatus.GraphCount > 0;
+        // Build all needed Custom Lit / Material Graph pipelines concurrently (same std::async pattern as buildRayTracingPassPipelines):
+        // on a packaged game's first launch, compiling the G-buffer, visibility, forward and offset variants in parallel avoids
+        // waiting sequentially for each GPU driver compile.
+        auto launch = [](bool enabled, auto&& fn) -> std::future<nri::Pipeline>
+        {
+            if (!enabled)
+                return {};
+            return std::async(std::launch::async, [fn = std::forward<decltype(fn)>(fn)]()
+            {
+                const BuildThreadPriority priority;
+                return fn();
+            });
+        };
+
+        std::array<std::future<nri::Pipeline>, 15> tasks = {
+            launch(shaders, [this, forceCompile]() { return buildCustomLitDeferredPipeline(forceCompile); }),
+            launch(graphs, [this, forceCompile]() { return buildMaterialGraphGBufferPipeline(forceCompile, true, true, true); }),
+            launch(graphs, [this, forceCompile]() { return buildMaterialGraphGBufferPipeline(forceCompile, false, true, true); }),
+            launch(graphs, [this, forceCompile]() { return buildMaterialGraphGBufferPipeline(forceCompile, true, false, true); }),
+            launch(graphs, [this, forceCompile]() { return buildMaterialGraphGBufferPipeline(forceCompile, false, false, true); }),
+            launch(graphs, [this, forceCompile]() { return buildMaterialGraphGBufferPipeline(forceCompile, true, false, false); }),
+            launch(graphs, [this, forceCompile]() { return buildMaterialGraphGBufferPipeline(forceCompile, false, false, false); }),
+            launch(graphs, [this, forceCompile]() { return buildMaterialGraphVisibilityPipeline(forceCompile, false); }),
+            launch(graphs, [this, forceCompile]() { return buildMaterialGraphVisibilityPipeline(forceCompile, true); }),
+            launch(graphs && m_isEditor, [this]() { return buildMaterialGraphEditorPipeline(false); }),
+            launch(graphs && m_isEditor, [this]() { return buildMaterialGraphEditorPipeline(true); }),
+            launch(graphs, [this, forceCompile]() { return buildMaterialGraphRayTracingOffsetPipeline(forceCompile); }),
+            launch(shaders || graphs, [this, forceCompile, graphs]() { return buildCustomLitForwardPipeline(forceCompile, graphs, "fragMain"); }),
+            launch(shaders || graphs, [this, forceCompile, graphs]() { return buildCustomLitForwardPipeline(forceCompile, graphs, "fragMainNoRT"); }),
+            launch(shaders || graphs, [this, forceCompile, graphs]() { return buildCustomLitForwardPipeline(forceCompile, graphs, "fragMainRasterLean"); })
+        };
+
+        std::array<nri::Pipeline, 15> built;
+        std::exception_ptr firstError;
+        for (size_t i = 0; i < tasks.size(); ++i)
+        {
+            if (!tasks[i].valid())
+                continue;
+            try
+            {
+                built[i] = tasks[i].get();
+            }
+            catch (...)
+            {
+                if (!firstError)
+                    firstError = std::current_exception();
+            }
+        }
+
         try
         {
-            nri::Pipeline deferred = shaders ? buildCustomLitDeferredPipeline(forceCompile) : nri::Pipeline{};
-            nri::Pipeline gbuffer = graphs ? buildMaterialGraphGBufferPipeline(forceCompile, true, true, true) : nri::Pipeline{};
-            nri::Pipeline gbufferNoVelocity = graphs ? buildMaterialGraphGBufferPipeline(forceCompile, false, true, true) : nri::Pipeline{};
-            nri::Pipeline gbufferNoVT = graphs ? buildMaterialGraphGBufferPipeline(forceCompile, true, false, true) : nri::Pipeline{};
-            nri::Pipeline gbufferNoVelocityNoVT = graphs ? buildMaterialGraphGBufferPipeline(forceCompile, false, false, true) : nri::Pipeline{};
-            nri::Pipeline gbufferStaticNoVT = graphs ? buildMaterialGraphGBufferPipeline(forceCompile, true, false, false) : nri::Pipeline{};
-            nri::Pipeline gbufferNoVelocityStaticNoVT = graphs ? buildMaterialGraphGBufferPipeline(forceCompile, false, false, false) : nri::Pipeline{};
-            nri::Pipeline visibility = graphs ? buildMaterialGraphVisibilityPipeline(forceCompile, false) : nri::Pipeline{};
-            nri::Pipeline shadowDepthMask = graphs ? buildMaterialGraphVisibilityPipeline(forceCompile, true) : nri::Pipeline{};
-            nri::Pipeline stableDepth = graphs && m_isEditor ? buildMaterialGraphEditorPipeline(false) : nri::Pipeline{};
-            nri::Pipeline selectionMask = graphs && m_isEditor ? buildMaterialGraphEditorPipeline(true) : nri::Pipeline{};
-            nri::Pipeline rayTracingOffset = graphs ? buildMaterialGraphRayTracingOffsetPipeline(forceCompile) : nri::Pipeline{};
-            nri::Pipeline forward = shaders || graphs ? buildCustomLitForwardPipeline(forceCompile, graphs, "fragMain") : nri::Pipeline{};
-            nri::Pipeline forwardNoRT = shaders || graphs ? buildCustomLitForwardPipeline(forceCompile, graphs, "fragMainNoRT") : nri::Pipeline{};
-            nri::Pipeline forwardRasterLean = shaders || graphs ? buildCustomLitForwardPipeline(forceCompile, graphs, "fragMainRasterLean") : nri::Pipeline{};
-            m_customLitPipeline = std::move(deferred);
-            m_gbufferGraphPipeline = std::move(gbuffer);
-            m_gbufferGraphPipelineNoVelocity = std::move(gbufferNoVelocity);
-            m_gbufferGraphPipelineNoVT = std::move(gbufferNoVT);
-            m_gbufferGraphPipelineNoVelocityNoVT = std::move(gbufferNoVelocityNoVT);
-            m_gbufferGraphPipelineStaticNoVT = std::move(gbufferStaticNoVT);
-            m_gbufferGraphPipelineNoVelocityStaticNoVT = std::move(gbufferNoVelocityStaticNoVT);
-            m_visibilityGraphPipeline = std::move(visibility);
-            m_shadowDepthMaskGraphPipeline = std::move(shadowDepthMask);
-            m_stableEntityDepthGraphPipeline = std::move(stableDepth);
-            m_selectionMaskGraphPipeline = std::move(selectionMask);
-            m_rayTracingOffsetGraphPipeline = std::move(rayTracingOffset);
-            m_transparentLitCustomPipeline = std::move(forward);
-            m_transparentLitCustomNoRTPipeline = std::move(forwardNoRT);
-            m_transparentLitCustomRasterLeanPipeline = std::move(forwardRasterLean);
+            if (firstError)
+                std::rethrow_exception(firstError);
+            m_customLitPipeline = std::move(built[0]);
+            m_gbufferGraphPipeline = std::move(built[1]);
+            m_gbufferGraphPipelineNoVelocity = std::move(built[2]);
+            m_gbufferGraphPipelineNoVT = std::move(built[3]);
+            m_gbufferGraphPipelineNoVelocityNoVT = std::move(built[4]);
+            m_gbufferGraphPipelineStaticNoVT = std::move(built[5]);
+            m_gbufferGraphPipelineNoVelocityStaticNoVT = std::move(built[6]);
+            m_visibilityGraphPipeline = std::move(built[7]);
+            m_shadowDepthMaskGraphPipeline = std::move(built[8]);
+            m_stableEntityDepthGraphPipeline = std::move(built[9]);
+            m_selectionMaskGraphPipeline = std::move(built[10]);
+            m_rayTracingOffsetGraphPipeline = std::move(built[11]);
+            m_transparentLitCustomPipeline = std::move(built[12]);
+            m_transparentLitCustomNoRTPipeline = std::move(built[13]);
+            m_transparentLitCustomRasterLeanPipeline = std::move(built[14]);
         }
         catch (const std::exception& error)
         {
@@ -881,11 +917,40 @@ namespace Nox
         if ((shaderCount > 0 || m_customLitStatus.GraphCount > 0) && sourcesShipped)
         {
             m_device.waitIdle();
-            createCustomLitPipelines(false);
             // (the ray tracing passes' mask variants shipped with their binaries when the editor had built them)
             const bool variantsShipped = std::all_of(CustomLitShaders::RayTracingMaskVariants().begin(), CustomLitShaders::RayTracingMaskVariants().end(),
                                                      [](const CustomLitShaders::RayTracingMaskVariant& variant) { return std::filesystem::exists(variant.Variant); });
-            updateRayTracingGraphMasks(m_gbufferGraphPipeline && variantsShipped && GraphsUseRayTracing(m_materialGraphPrograms));
+            const bool wantsRayMasks = m_customLitStatus.GraphCount > 0 && variantsShipped && GraphsUseRayTracing(m_materialGraphPrograms);
+            const uint64_t masksHash = wantsRayMasks ? rayTracingGraphsHash() : 0;
+            const bool needRayBuild = wantsRayMasks && (!m_rayTracingGraphMasks || masksHash != m_rayTracingGraphMasksHash);
+
+            // Overlap the ray-tracing GraphMask builds with createCustomLitPipelines so they compile in parallel on first run.
+            std::future<RayTracingPassPipelines> rayTask;
+            if (needRayBuild)
+                rayTask = std::async(std::launch::async, [this]() { return buildRayTracingPassPipelines(true); });
+
+            createCustomLitPipelines(false);
+
+            if (rayTask.valid())
+            {
+                try
+                {
+                    RayTracingPassPipelines pipelines = rayTask.get();
+                    if (m_gbufferGraphPipeline)
+                        installRayTracingPassPipelines(std::move(pipelines), true, masksHash);
+                    else
+                        updateRayTracingGraphMasks(false);
+                }
+                catch (const std::exception& e)
+                {
+                    NOX_CORE_ERROR("Material graphs: the ray tracing passes' graph variants could not be built ({})", e.what());
+                    updateRayTracingGraphMasks(false);
+                }
+            }
+            else
+            {
+                updateRayTracingGraphMasks(m_gbufferGraphPipeline && wantsRayMasks);
+            }
         }
         ++m_customLitStatus.Version;
         m_gpuMaterialsDirty = true;

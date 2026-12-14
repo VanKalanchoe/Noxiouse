@@ -18,6 +18,10 @@ namespace Nox
         bool PrecompiledShadersOnly = true;
         bool SelfContainedDotNet = false;
         bool Server = false;
+        bool IncludeDLSS = true;
+        bool IncludeDLSSRayReconstruction = true;
+        bool IncludeNRD = true;
+        bool IncludeNetworking = true;
     };
 
     struct PackageReport

@@ -1,36 +1,55 @@
 Scene: Untitled
 Entities:
-  - Entity: 2945591178358945670
+  - Entity: 1561679628121283748
     TagComponent:
       Tag: Empty Entity
     TransformComponent:
-      Translation: [0, 1500, 1000]
+      Translation: [0, 0, 0]
       Rotation: [0, 0, 0]
       Scale: [1, 1, 1]
-    CameraComponent:
-      Camera:
-        ProjectionType: 0
-        PerspectiveFOV: 0.7853982
-        PerspectiveNear: 10
-        PerspectiveFar: 100000
-        OrthographicSize: 10
-        OrthographicNear: -1
-        OrthographicFar: 1
-      Primary: true
-      FixedAspectRatio: false
-      AutoExposure: false
-      ManualEV100: 2
-      ExposureCompensation: 0
-      AutoExposureMinEV: -16
-      AutoExposureMaxEV: 16
+    VoxelWorldComponent:
+      Enabled: true
+      VoxelSize: 1
+      Seed: 1337
+      GenerateTerrain: true
+      RegionRadius: 4
+      StampModel: 2224673011389991670
+      StampPosition: [0, 0, 0]
+      StampOnTerrain: true
+      CornerOcclusion: 0.5
+      FallingPieces: true
+      MaxPieceVoxels: 20000
+      PieceLifetime: 0
+      PiecesSettle: false
+      PieceSettleSeconds: 2
+      Endless: false
+      ViewDistance: 128
+      CollisionDistance: 16
+      NetEditReach: 0
+      NetMaxEditSize: 3
+      NetEditsPerSecond: 15
+      HideUndergroundContent: false
+      NetRevealDistance: 32
+    VoxelWorldEdits: TlZFMQEAAAA8AAAAAAAAAHJ07TZ5bz1eKLUv/SA8xQEA9ALijtrqXzAPyzkFAADNzMw9AAAAAAEAAuH//wD///8K////AAQAAAEAAAEAAAAAAAIAdrUEoAk=
+    VoxelBlockTextures:
+      - Material: Grass
+        Top: 6478009099090139522
+        Side: 4852153931576093830
+        Bottom: 0
     ScriptComponent:
       Classes:
-        - Facerun.FlyCamera
-        - Facerun.VoxelDigTest
+        - Facerun.VoxelRulesTest
       EntityReferences:
         []
       FieldOverrides:
-        []
+        - Class: Facerun.VoxelRulesTest
+          Field: StoneCostPerBuild
+          Type: Int
+          Value: 0
+        - Class: Facerun.VoxelRulesTest
+          Field: ProtectedRadius
+          Type: Float
+          Value: 0
   - Entity: 9369778421425583251
     TagComponent:
       Tag: Env
@@ -79,43 +98,33 @@ Entities:
       FogColor: [1, 1, 1]
       FogSunScattering: 0.05
       FogSunExponent: 8
-  - Entity: 1561679628121283748
+  - Entity: 2945591178358945670
     TagComponent:
       Tag: Empty Entity
     TransformComponent:
-      Translation: [0, 0, 0]
+      Translation: [0, 1500, 1000]
       Rotation: [0, 0, 0]
       Scale: [1, 1, 1]
-    VoxelWorldComponent:
-      Enabled: true
-      VoxelSize: 1
-      Seed: 1337
-      GenerateTerrain: true
-      RegionRadius: 4
-      StampModel: 2224673011389991670
-      StampPosition: [0, 0, 0]
-      StampOnTerrain: true
-      CornerOcclusion: 0.5
-      FallingPieces: true
-      MaxPieceVoxels: 20000
-      PieceLifetime: 30
-      Endless: false
-      ViewDistance: 128
-      CollisionDistance: 16
-      NetEditReach: 0
-      NetMaxEditSize: 3
-      NetEditsPerSecond: 15
-      HideUndergroundContent: false
-      NetRevealDistance: 32
-    VoxelWorldEdits: TlZFMQEAAAA8AAAAAAAAAHJ07TZ5bz1eKLUv/SA8xQEA9ALijtrqXzAPyzkFAADNzMw9AAAAAAEAAuH//wD///8K////AAQAAAEAAAEAAAAAAAIAdrUEoAk=
-    VoxelBlockTextures:
-      - Material: Grass
-        Top: 6478009099090139522
-        Side: 4852153931576093830
-        Bottom: 0
+    CameraComponent:
+      Camera:
+        ProjectionType: 0
+        PerspectiveFOV: 0.7853982
+        PerspectiveNear: 10
+        PerspectiveFar: 100000
+        OrthographicSize: 10
+        OrthographicNear: -1
+        OrthographicFar: 1
+      Primary: true
+      FixedAspectRatio: false
+      AutoExposure: false
+      ManualEV100: 2
+      ExposureCompensation: 0
+      AutoExposureMinEV: -16
+      AutoExposureMaxEV: 16
     ScriptComponent:
       Classes:
-        - Facerun.VoxelRulesTest
+        - Facerun.FlyCamera
+        - Facerun.VoxelDigTest
       EntityReferences:
         []
       FieldOverrides:

@@ -38,6 +38,18 @@ if(NOX_DIST AND WIN32)
     set_target_properties(${PROJECT_NAME} PROPERTIES WIN32_EXECUTABLE ON)
 endif()
 
+if(WIN32)
+    # Delay-load editor-only (OpenVDB volume cooker) and optional runtime (GameNetworkingSockets) DLLs so packaged games
+    # can safely omit them without failing Windows loader startup, and strip unreferenced editor/cooker code in Release.
+    target_link_libraries(${PROJECT_NAME} PRIVATE delayimp)
+    target_link_options(${PROJECT_NAME} PRIVATE
+        "/DELAYLOAD:openvdb.dll"
+        "/DELAYLOAD:GameNetworkingSockets.dll"
+        "$<$<NOT:$<CONFIG:Debug>>:/OPT:REF>"
+        "$<$<NOT:$<CONFIG:Debug>>:/OPT:ICF>"
+    )
+endif()
+
 if(WIN32 AND (MSVC OR ${CMAKE_GENERATOR} MATCHES "Visual Studio.*"))
     # Engine assets (shaders, fonts) are found relative to NoxEditor/ like for the editor; the sample project is played by default.
     set_target_properties(${PROJECT_NAME} PROPERTIES

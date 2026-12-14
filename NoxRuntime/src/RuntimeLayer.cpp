@@ -16,11 +16,14 @@
 #include <SDL3/SDL_events.h>
 #include <SDL3/SDL_filesystem.h>
 #include <SDL3/SDL_keyboard.h>
+#include <SDL3/SDL_loadso.h>
+#include <SDL3/SDL_messagebox.h>
 #include <SDL3/SDL_surface.h>
 #include <SDL3/SDL_video.h>
 
 #include "NoxCore/Asset/AssetManager.h"
 #include "NoxCore/Core/Application.h"
+#include "NoxCore/Core/EngineFolder.h"
 #include "NoxCore/Core/Input.h"
 #include "NoxCore/Core/Log.h"
 #include "NoxCore/Core/Window.h"
@@ -128,7 +131,36 @@ namespace Nox
 
         // The RuntimeAssetManager (Project::Load(path, true)): the cooked assets as they are, nothing on disk is ever written.
         if (!ScriptEngine::Initialize(SDL_GetBasePath()))
+        {
             NOX_CORE_ERROR("NoxRuntime: failed to initialize the .NET scripting backend (scripts will not run)");
+            const char* base = SDL_GetBasePath();
+            const std::filesystem::path exeDir = base ? std::filesystem::path(base) : std::filesystem::current_path();
+            if (!m_Headless && IsPackagedGameFolder(exeDir))
+            {
+                // Only warn the player when this packaged game actually ships project script assemblies.
+                std::error_code ec;
+                bool hasProjectScripts = false;
+                const std::filesystem::path scriptsDir = exeDir / "Scripts";
+                for (const auto& entry : std::filesystem::directory_iterator(scriptsDir, ec))
+                {
+                    if (entry.is_directory(ec) && entry.path().filename() != "Core")
+                    {
+                        hasProjectScripts = true;
+                        break;
+                    }
+                }
+                if (hasProjectScripts)
+                {
+                    SDL_Window* win = Application::Get().getWindow() ? Application::Get().getWindow()->getHandle() : nullptr;
+                    SDL_ShowSimpleMessageBox(
+                        SDL_MESSAGEBOX_WARNING,
+                        m_ProjectName.empty() ? "Missing .NET Runtime" : m_ProjectName.c_str(),
+                        "The .NET 10 Runtime was not found on this PC, so game scripts cannot run.\n\n"
+                        "Please install the .NET 10 Desktop Runtime from:\nhttps://dotnet.microsoft.com/download/dotnet/10.0",
+                        win);
+                }
+            }
+        }
 
         // --scene=Scenes/NetDemo.nox: another scene than the project's start scene (by its path under the asset directory).
         AssetHandle startScene = Project::GetActive()->GetConfig().StartScene;
@@ -670,6 +702,29 @@ namespace Nox
             NOX_CORE_INFO("NoxRuntime: standalone (no networking: --server, --listen or --connect <address> make a server or a client)");
             return;
         }
+#ifdef _WIN32
+        {
+            const char* base = SDL_GetBasePath();
+            const std::filesystem::path exeDir = base ? std::filesystem::path(base) : std::filesystem::current_path();
+            bool hasGns = std::filesystem::exists(exeDir / "GameNetworkingSockets.dll");
+            if (!hasGns)
+            {
+                if (SDL_SharedObject* handle = SDL_LoadObject("GameNetworkingSockets.dll"))
+                {
+                    SDL_UnloadObject(handle);
+                    hasGns = true;
+                }
+            }
+            if (!hasGns)
+            {
+                NOX_CORE_ERROR("NoxRuntime: networking is not included in this packaged build (GameNetworkingSockets.dll is missing); "
+                               "repackage with Include Networking enabled");
+                if (m_NetRole == NetRole::DedicatedServer)
+                    Quit();
+                return;
+            }
+        }
+#endif
         NOX_CORE_INFO("NoxRuntime: {}", m_NetRole == NetRole::DedicatedServer ? "dedicated server"
                                         : m_NetRole == NetRole::ListenServer  ? "listen server"
                                                                               : "client");
