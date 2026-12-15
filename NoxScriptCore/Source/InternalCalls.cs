@@ -272,6 +272,23 @@ internal static unsafe class InternalCalls
     private static delegate*<ulong, Vector3*, void> NavAgent_SetDestination;
     private static delegate*<ulong, void> NavAgent_Stop;
     private static delegate*<ulong, Vector3*, void> NavAgent_Warp;
+    // SimScheduler (GS1)
+    private static delegate*<ulong> Sim_GetCurrentTick;
+    private static delegate*<double> Sim_GetFixedDelta;
+    private static delegate*<double> Sim_GetElapsedTime;
+    private static delegate*<float> Sim_GetInterpolationAlpha;
+    private static delegate*<uint> Sim_GetTickRate;
+    private static delegate*<uint, void> Sim_SetTickRate;
+    private static delegate*<float> Sim_GetTimeScale;
+    private static delegate*<float, void> Sim_SetTimeScale;
+    private static delegate*<uint> Sim_GetPaused;
+    private static delegate*<uint, void> Sim_SetPaused;
+    private static delegate*<void> Sim_StepOneTick;
+    private static delegate*<ulong, byte, uint, void> Sim_SetTickPolicy;
+    private static delegate*<ulong, void> Sim_RemoveEntity;
+    private static delegate*<ulong, void> Sim_Sleep;
+    private static delegate*<ulong, void> Sim_Wake;
+    private static delegate*<ulong, uint> Sim_IsAwake;
 #pragma warning restore CS0649
 
     internal static float GetUnitsPerMeter() => WorldUnits_PerMeter();
@@ -1346,6 +1363,24 @@ internal static unsafe class InternalCalls
     internal static void NavAgentSetDestination(ulong entityID, Vector3 dest) => NavAgent_SetDestination(entityID, &dest);
     internal static void NavAgentStop(ulong entityID) => NavAgent_Stop(entityID);
     internal static void NavAgentWarp(ulong entityID, Vector3 pos) => NavAgent_Warp(entityID, &pos);
+
+    // SimScheduler (GS1)
+    internal static ulong SimGetCurrentTick() => Sim_GetCurrentTick();
+    internal static double SimGetFixedDelta() => Sim_GetFixedDelta();
+    internal static double SimGetElapsedTime() => Sim_GetElapsedTime();
+    internal static float SimGetInterpolationAlpha() => Sim_GetInterpolationAlpha();
+    internal static uint SimGetTickRate() => Sim_GetTickRate();
+    internal static void SimSetTickRate(uint hz) => Sim_SetTickRate(hz);
+    internal static float SimGetTimeScale() => Sim_GetTimeScale();
+    internal static void SimSetTimeScale(float scale) => Sim_SetTimeScale(scale);
+    internal static bool SimGetPaused() => Sim_GetPaused() != 0;
+    internal static void SimSetPaused(bool paused) => Sim_SetPaused(paused ? 1u : 0u);
+    internal static void SimStepOneTick() => Sim_StepOneTick();
+    internal static void SimSetTickPolicy(ulong entityID, byte policy, uint interval) => Sim_SetTickPolicy(entityID, policy, interval);
+    internal static void SimRemoveEntity(ulong entityID) => Sim_RemoveEntity(entityID);
+    internal static void SimSleep(ulong entityID) => Sim_Sleep(entityID);
+    internal static void SimWake(ulong entityID) => Sim_Wake(entityID);
+    internal static bool SimIsAwake(ulong entityID) => Sim_IsAwake(entityID) != 0;
 
     // Matches Coral::String without making the public Nox API depend on
     // Coral.Managed. The allocation lives only for the duration of the call.

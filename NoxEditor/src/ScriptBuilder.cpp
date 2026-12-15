@@ -30,11 +30,13 @@ namespace Nox
             m_Build.wait();
     }
 
-    void ScriptBuilder::SetProject(const std::filesystem::path& csproj)
+    void ScriptBuilder::SetProject(const std::filesystem::path& csproj, const std::filesystem::path& editorCsproj)
     {
-        if (csproj == m_Project)
+        const std::filesystem::path resolvedEditor = editorCsproj.empty() ? ScriptEngine::GetProjectEditorScriptsProject() : editorCsproj;
+        if (csproj == m_Project && resolvedEditor == m_EditorProject)
             return;
         m_Project = csproj;
+        m_EditorProject = resolvedEditor;
         m_Watcher.reset();
         m_Changed = false;
         if (m_Project.empty())
@@ -88,13 +90,23 @@ namespace Nox
             }
         }
 #endif
+        // Refresh editor project discovery in case Assets/Scripts/Editor/*.csproj was added while the editor was open.
+        if (m_EditorProject.empty() || !std::filesystem::exists(m_EditorProject, ignored))
+            m_EditorProject = ScriptEngine::GetProjectEditorScriptsProject();
+
         std::string command = dotnetExe + " build \"" + m_Project.string() + "\" --configuration " + kConfiguration +
                               " -nologo -verbosity:quiet > \"" + m_Log.string() + "\" 2>&1";
+        if (!m_EditorProject.empty())
+        {
+            command += " && " + dotnetExe + " build \"" + m_EditorProject.string() + "\" --configuration " + kConfiguration +
+                       " -nologo -verbosity:quiet >> \"" + m_Log.string() + "\" 2>&1";
+        }
 #ifdef _WIN32
         command = "\"" + command + "\"";
 #endif
-        m_Status = "Building " + m_Project.filename().string() + "...";
-        NOX_CORE_INFO("Scripts: building {}", m_Project.generic_string());
+        m_Status = "Building " + m_Project.filename().string() + (m_EditorProject.empty() ? "..." : " + Editor...");
+        NOX_CORE_INFO("Scripts: building {}{}", m_Project.generic_string(),
+                      m_EditorProject.empty() ? std::string() : " + " + m_EditorProject.generic_string());
         m_BuildStarted = std::chrono::steady_clock::now();
         m_Build = std::async(std::launch::async, [command]() { return std::system(command.c_str()); });
     }

@@ -36,6 +36,12 @@ namespace Nox
                 out << YAML::Key << "AssetDirectory" << YAML::Value << config.AssetDirectory.string();
                 out << YAML::Key << "AssetRegistryPath" << YAML::Value << config.AssetRegistryPath.string();
                 out << YAML::Key << "ScriptModulePath" << YAML::Value << config.ScriptModulePath.string();
+                if (!config.EditorScriptModulePath.empty())
+                    out << YAML::Key << "EditorScriptModulePath" << YAML::Value << config.EditorScriptModulePath.generic_string();
+                if (!config.Modules.empty())
+                    out << YAML::Key << "Modules" << YAML::Value << YAML::Flow << config.Modules;
+                if (!config.Plugins.empty())
+                    out << YAML::Key << "Plugins" << YAML::Value << YAML::Flow << config.Plugins;
                 out << YAML::Key << "WorldUnitsPerMeter" << YAML::Value << config.WorldUnitsPerMeter;
                 out << YAML::Key << "RenderQuality" << YAML::Value << config.RenderQuality;
                 out << YAML::Key << "RenderingStyle" << YAML::Value << config.RenderingStyle;
@@ -127,6 +133,23 @@ namespace Nox
         if (projectNode["AssetRegistryPath"])
             config.AssetRegistryPath = projectNode["AssetRegistryPath"].as<std::string>();
         config.ScriptModulePath = projectNode["ScriptModulePath"].as<std::string>();
+        config.EditorScriptModulePath = projectNode["EditorScriptModulePath"]
+            ? std::filesystem::path(projectNode["EditorScriptModulePath"].as<std::string>())
+            : std::filesystem::path();
+        config.Modules.clear();
+        if (const YAML::Node modules = projectNode["Modules"]; modules && modules.IsSequence())
+        {
+            for (const YAML::Node& mod : modules)
+                if (auto name = mod.as<std::string>(); !name.empty())
+                    config.Modules.push_back(std::move(name));
+        }
+        config.Plugins.clear();
+        if (const YAML::Node plugins = projectNode["Plugins"]; plugins && plugins.IsSequence())
+        {
+            for (const YAML::Node& plugin : plugins)
+                if (auto name = plugin.as<std::string>(); !name.empty())
+                    config.Plugins.push_back(std::move(name));
+        }
         if (projectNode["WorldUnitsPerMeter"])
             config.WorldUnitsPerMeter = projectNode["WorldUnitsPerMeter"].as<float>();
         if (projectNode["RenderQuality"])

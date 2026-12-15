@@ -4,6 +4,7 @@
 // leaves nothing behind. Files only: in a temporary folder, with the settings folder (recent list, templates) pointed there too.
 #include "ProjectManager/ProjectLibrary.h"
 #include "NoxCore/Core/Version.h"
+#include "NoxCore/Project/ProjectSerializer.h"
 
 namespace ProjectTestsDetail
 {
@@ -61,8 +62,9 @@ static void TestProjectLibrary()
           Contains(nproj, std::string("EngineVersion: ") + kEngineVersion) && Contains(nproj, "RenderQuality: Auto"),
           "the .nproj has the name, the format and engine version, Render Quality Auto");
     const std::string csproj = ReadAll(directory / "Assets/Scripts/MyGame.csproj");
-    CHECK(Contains(csproj, "<AssemblyName>MyGame</AssemblyName>") && Contains(csproj, "<RootNamespace>MyGame</RootNamespace>"),
-          "the scripts project is always made, named after the project");
+    CHECK(Contains(csproj, "<AssemblyName>MyGame</AssemblyName>") && Contains(csproj, "<RootNamespace>MyGame</RootNamespace>") &&
+          Contains(csproj, "<Compile Remove=\"Editor/**\" />"),
+          "the scripts project is always made, named after the project, and excludes Editor/**");
     CHECK(Contains(csproj, "$(MSBuildThisFileDirectory)../../Intermediate/Nox.Engine.props") && Contains(csproj, "$(NoxScriptCoreDll)") &&
           Contains(csproj, "$(NoxScriptCoreProject)"), "the scripts project finds the engine through Intermediate/Nox.Engine.props");
     CHECK(!Contains(csproj, ":/") && !Contains(csproj, "<HintPath>/") && !Contains(csproj, "Include=\"/"), "the scripts project holds no absolute path");
@@ -201,6 +203,39 @@ static void TestProjectLibrary()
     const std::string relativeText = "<Project Sdk=\"Microsoft.NET.Sdk\">\n  <ItemGroup>\n    <ProjectReference Include=\"../../../NoxScriptCore/Nox.ScriptCore.csproj\" />\n  </ItemGroup>\n</Project>\n";
     WriteAll(relative, relativeText);
     CHECK(!ProjectLibrary::UpgradeScriptsProject(relative, root / "Sample") && ReadAll(relative) == relativeText, "a relative engine reference is left as it is");
+
+    // GS0: .nproj Modules, Plugins, and EditorScriptModulePath round-trip + IsModuleEnabled semantics.
+    {
+        Ref<Project> proj = CreateRef<Project>();
+        auto& cfg = proj->GetConfig();
+        cfg.Name = "SimTest";
+        cfg.AssetDirectory = "Assets";
+        cfg.ScriptModulePath = "Scripts/Binaries/SimTest.dll";
+        CHECK(cfg.IsModuleEnabled("Navigation") && cfg.IsModuleEnabled("PlacementGrid"),
+              "empty Modules list keeps all optional modules enabled by default");
+
+        cfg.Modules = { "Navigation", "Spline", "PlacementGrid" };
+        cfg.Plugins = { "FastBeltSim" };
+        cfg.EditorScriptModulePath = "Scripts/Editor/bin/Debug/SimTest.Editor.dll";
+        CHECK(cfg.IsModuleEnabled("Navigation") && cfg.IsModuleEnabled("PlacementGrid") && !cfg.IsModuleEnabled("Voxel"),
+              "explicit Modules list filters enabled modules");
+
+        const std::filesystem::path gs0File = root / "GS0/SimTest.nproj";
+        std::filesystem::create_directories(gs0File.parent_path(), error);
+        ProjectSerializer writer(proj);
+        CHECK(writer.Serialize(gs0File), "GS0 .nproj serializes cleanly");
+
+        Ref<Project> reloaded = CreateRef<Project>();
+        ProjectSerializer reader(reloaded);
+        CHECK(reader.Deserialize(gs0File), "GS0 .nproj deserializes cleanly");
+        const auto& rcfg = reloaded->GetConfig();
+        CHECK(rcfg.Modules.size() == 3 && rcfg.Modules[0] == "Navigation" && rcfg.Modules[2] == "PlacementGrid",
+              "Modules round-trip through .nproj");
+        CHECK(rcfg.Plugins.size() == 1 && rcfg.Plugins[0] == "FastBeltSim",
+              "Plugins round-trip through .nproj");
+        CHECK(rcfg.EditorScriptModulePath == std::filesystem::path("Scripts/Editor/bin/Debug/SimTest.Editor.dll"),
+              "EditorScriptModulePath round-trips through .nproj");
+    }
 
     ProjectLibrary::SetSettingsFolderOverride({});
     std::filesystem::remove_all(root, error);

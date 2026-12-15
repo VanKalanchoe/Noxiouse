@@ -21,7 +21,7 @@ namespace Nox
         ScriptBuilder();
         ~ScriptBuilder();
 
-        void SetProject(const std::filesystem::path& csproj);
+        void SetProject(const std::filesystem::path& csproj, const std::filesystem::path& editorCsproj = {});
         void Update();
         void RequestBuild();
 
@@ -45,6 +45,7 @@ namespace Nox
         void StartBuild();
 
         std::filesystem::path m_Project;
+        std::filesystem::path m_EditorProject;
         std::unique_ptr<Utils::NOXWatcher> m_Watcher;
         std::atomic<bool> m_Changed{ false };
         std::atomic<int64_t> m_ChangedAt{ 0 };
