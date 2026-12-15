@@ -12,6 +12,7 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <Compile Remove="Editor/**" />
     <ProjectReference Include="../../../NoxScriptCore/Nox.ScriptCore.csproj" />
   </ItemGroup>
 </Project>

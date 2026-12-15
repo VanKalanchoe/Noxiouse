@@ -1,6 +1,7 @@
 # pragma once
 
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "NoxCore/Core/core.h"
@@ -35,6 +36,13 @@ namespace Nox
         std::filesystem::path AssetDirectory;
         std::filesystem::path AssetRegistryPath; // Relative to AssetDirectory
         std::filesystem::path ScriptModulePath;
+        // Optional editor-only script assembly (GS0: Assets/Scripts/Editor/); empty auto-discovers <AssemblyName>.Editor.dll.
+        std::filesystem::path EditorScriptModulePath;
+        // Optional engine modules enabled for this project (GS0: e.g. Navigation, Spline, PlacementGrid, DistributionGraph, Voxel).
+        // Empty means all built-in optional modules are available (backward-compatible default; subsystems stay lazy-initialized).
+        std::vector<std::string> Modules;
+        // Optional per-project native plugins (GS0/GS8: shared library names/paths under <Project>/Plugins/).
+        std::vector<std::string> Plugins;
 
         // World units per meter (docs/Units_And_World_Tools_Plan_2026.md, U6): 100 = 1 unit is 1 cm (like UE5), the project default.
         // 1 (meters) was the default through U1-U5 while the tools were being built; existing scenes/prefabs built under it are not
@@ -73,6 +81,15 @@ namespace Nox
         uint32_t ResolutionHeight = 1080;
 
         const std::string& GetDisplayName() const { return DisplayName.empty() ? Name : DisplayName; }
+        bool IsModuleEnabled(std::string_view moduleName) const
+        {
+            if (Modules.empty())
+                return true;
+            for (const std::string& mod : Modules)
+                if (mod == moduleName)
+                    return true;
+            return false;
+        }
     };
     
     class Project : public RefCounted
@@ -135,6 +152,10 @@ namespace Nox
         const std::filesystem::path& GetProjectFile() const { return m_ProjectFile; }
 
         static Ref<Project> GetActive() { return s_ActiveProject; }
+        static bool IsActiveModuleEnabled(std::string_view moduleName)
+        {
+            return !s_ActiveProject || s_ActiveProject->m_Config.IsModuleEnabled(moduleName);
+        }
         // No Ref/shared_ptr copies: asset lookups run from many tasks per frame, and copying those handles writes the
         // same two reference counts from every thread.
         static AssetManagerBase& GetActiveAssetManager()

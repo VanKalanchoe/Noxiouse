@@ -54,4 +54,25 @@ namespace Nox
         std::string HandlerType;
         std::string Tooltip;
     };
+
+    // Ordered simulation phases for C++ and C# ISimulationSystem hooks (GS0 / GS1).
+    enum class SimPhase : int32_t
+    {
+        PrePhysics = 0,
+        Physics = 1,
+        PostPhysics = 2,
+        Simulation = 3,
+        LateSimulation = 4,
+        RenderSync = 5
+    };
+
+    // Immutable per-tick timing data passed to ISimulationSystem::OnSimTick (matches Nox.SimTickContext).
+    struct SimTickContext
+    {
+        uint64_t TickIndex = 0;
+        double FixedDelta = 0.0;
+        double ElapsedTime = 0.0;
+        float TimeScale = 1.0f;
+        float InterpolationAlpha = 0.0f;
+    };
 }

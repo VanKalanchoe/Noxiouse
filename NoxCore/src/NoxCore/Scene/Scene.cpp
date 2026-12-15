@@ -1560,6 +1560,8 @@ namespace Nox
         
         // Scripting
         {
+            m_SimScheduler.ResetTiming();
+            m_SimScheduler.ClearEntities();
             ScriptEngine::OnRuntimeStart(this);
             // Instantiate all script entities
 
@@ -1580,6 +1582,7 @@ namespace Nox
         m_TimelinesRunning = false;
         
         ScriptEngine::OnRuntimeStop();
+        m_SimScheduler.ClearEntities();
         if (m_GameUI)
             m_GameUI->Clear(m_renderer);
         StopAudio();
@@ -1628,6 +1631,8 @@ namespace Nox
     void Scene::OnUpdateRuntime(Timestep ts)
     {
         const bool step = !m_IsPaused || m_StepFrames-- > 0;
+        uint32_t frameTicks = 0;
+        uint64_t frameTickBase = m_SimScheduler.GetCurrentTick();
         if (step)
         {
             // Streamed levels first, outside every script call (unloading one calls OnDestroy): where the primary camera stood last
@@ -1648,15 +1653,25 @@ namespace Nox
                 auto scripts = m_Registry.view<ScriptComponent>(entt::exclude<InactiveInHierarchyComponent>);
                 scriptEntities.assign(scripts.begin(), scripts.end());
             }
-            // The frame's fixed ticks (AdvanceTicks): OnFixedUpdate for each, the 3D physics steps as many in RunUpdateSystems;
-            // then OnUpdate once.
-            const uint32_t ticks = AdvanceTicks(static_cast<float>(ts));
-            for (uint32_t tick = 0; tick < ticks; ++tick)
+            // The frame's fixed ticks (AdvanceTicks -> SimScheduler): OnFixedUpdate and PrePhysics for each,
+            // 3D physics steps as many in RunUpdateSystems; then OnUpdate once.
+            frameTicks = AdvanceTicks(static_cast<float>(ts));
+            frameTickBase = frameTicks > 0 ? (m_SimScheduler.GetLastStepFirstTick() - 1) : m_SimScheduler.GetCurrentTick();
+            const bool hasCppSim = m_SimScheduler.GetRegisteredSystemCount() > 0;
+            const bool hasCsSim = ScriptEngine::GetSimulationSystemCount() > 0;
+            const float fixedDeltaF = static_cast<float>(m_SimScheduler.GetFixedDelta());
+            for (uint32_t tick = 0; tick < frameTicks; ++tick)
             {
+                if (hasCppSim || hasCsSim)
+                {
+                    const SimTickContext ctx = m_SimScheduler.MakeContext(frameTickBase + tick + 1);
+                    if (hasCppSim) m_SimScheduler.RunPhase(SimPhase::PrePhysics, ctx);
+                    if (hasCsSim) ScriptEngine::OnSimTick(SimPhase::PrePhysics, ctx);
+                }
                 for (entt::entity handle : scriptEntities)
                 {
                     if (m_Registry.valid(handle) && IsActiveInHierarchy(handle))
-                        ScriptEngine::OnFixedUpdateEntity(Entity(handle, this), TickSeconds);
+                        ScriptEngine::OnFixedUpdateEntity(Entity(handle, this), fixedDeltaF);
                 }
             }
             for (entt::entity handle : scriptEntities)
@@ -1673,6 +1688,29 @@ namespace Nox
         RunUpdateSystems(ts, step, step);
         if (step)
         {
+            // Post-physics & simulation phases driven by SimScheduler (GS1).
+            const bool hasCppSim = m_SimScheduler.GetRegisteredSystemCount() > 0;
+            const bool hasCsSim = ScriptEngine::GetSimulationSystemCount() > 0;
+            if ((hasCppSim || hasCsSim) && frameTicks > 0)
+            {
+                for (uint32_t tick = 0; tick < frameTicks; ++tick)
+                {
+                    const SimTickContext ctx = m_SimScheduler.MakeContext(frameTickBase + tick + 1);
+                    if (hasCppSim)
+                    {
+                        m_SimScheduler.RunPhase(SimPhase::PostPhysics, ctx);
+                        m_SimScheduler.RunPhase(SimPhase::Simulation, ctx);
+                        m_SimScheduler.RunPhase(SimPhase::LateSimulation, ctx);
+                    }
+                    if (hasCsSim)
+                    {
+                        ScriptEngine::OnSimTick(SimPhase::PostPhysics, ctx);
+                        ScriptEngine::OnSimTick(SimPhase::Simulation, ctx);
+                        ScriptEngine::OnSimTick(SimPhase::LateSimulation, ctx);
+                    }
+                }
+            }
+
             // Animation notifies the animators crossed this frame, and the timelines' event keys, to the entity's scripts (main
             // thread: managed code).
             std::vector<std::pair<entt::entity, std::string>> notifies;
@@ -1709,6 +1747,14 @@ namespace Nox
             {
                 SceneGraph::UpdateWorldTransforms(m_Registry, m_EntityMap, m_CommandBuffers, m_MovedEntities);
                 ApplySyncPoint();
+            }
+            if (m_SimScheduler.GetRegisteredSystemCount() > 0 || ScriptEngine::GetSimulationSystemCount() > 0)
+            {
+                const SimTickContext ctx = m_SimScheduler.MakeContext();
+                if (m_SimScheduler.GetRegisteredSystemCount() > 0)
+                    m_SimScheduler.RunPhase(SimPhase::RenderSync, ctx);
+                if (ScriptEngine::GetSimulationSystemCount() > 0)
+                    ScriptEngine::OnSimTick(SimPhase::RenderSync, ctx);
             }
             StartPendingScripts();
             FlushPendingDestroy();
@@ -1842,16 +1888,11 @@ namespace Nox
 
     uint32_t Scene::AdvanceTicks(float ts)
     {
-        // At most 5 ticks a frame: a long hitch does not snowball (the simulation runs slower than real time then).
-        m_FixedTimeAccumulator = std::min(m_FixedTimeAccumulator + std::max(ts, 0.0f), 5.0f * TickSeconds);
-        uint32_t ticks = 0;
-        while (m_FixedTimeAccumulator >= TickSeconds)
-        {
-            m_FixedTimeAccumulator -= TickSeconds;
-            ++ticks;
-        }
+        // Delegates to SimScheduler (GS1): capped catchup ticks prevent spiral of death, respects TimeScale & StepOneTick.
+        const uint32_t ticks = m_SimScheduler.Advance(static_cast<double>(ts));
         m_PendingTicks += ticks;
-        m_Tick += ticks;
+        m_Tick = m_SimScheduler.GetCurrentTick();
+        m_FixedTimeAccumulator = static_cast<float>(m_SimScheduler.GetAccumulator());
         return ticks;
     }
 

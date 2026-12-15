@@ -29,16 +29,26 @@ namespace Nox
         static bool LoadProjectAssembly();
         // The project's script assembly name: the file name of ProjectConfig::ScriptModulePath, else the project's name.
         static std::string GetProjectAssemblyName();
-        // The project's C# project: the .csproj under Assets/Scripts (the one named like the assembly, else the first).
+        // The project's C# project: the .csproj under Assets/Scripts (excluding Assets/Scripts/Editor; named like the assembly, else the first).
         static std::filesystem::path GetProjectScriptsProject();
+        // Optional editor-only C# project under Assets/Scripts/Editor (GS0: loaded only by NoxEditor, stripped by GamePackager).
+        static std::filesystem::path GetProjectEditorScriptsProject();
         // Where LoadProjectAssembly would load Nox.ScriptCore and the game assembly from (built files, not staged copies).
         static bool FindAssemblies(std::filesystem::path& coreAssembly, std::filesystem::path& gameAssembly);
+        // Optional built editor-only script assembly (empty / false in NoxRuntime or when the project has no Editor scripts).
+        static bool FindEditorAssembly(std::filesystem::path& editorAssembly);
+        static bool HasEditorAssembly();
         static bool ReloadAssembly();
         static void OnRuntimeStart(Scene* scene);
         // Script > Wait for Debugger: the next Play waits (up to 60 s) for a .NET debugger before the first OnCreate.
         static void SetWaitForDebugger(bool wait) { s_WaitForDebugger = wait; }
         static bool GetWaitForDebugger() { return s_WaitForDebugger; }
         static void OnRuntimeStop();
+        // Project-level ISimulationSystem lifecycle hooks (GS0 / GS1).
+        static uint32_t GetSimulationSystemCount();
+        static void OnSimStart();
+        static void OnSimTick(SimPhase phase, const SimTickContext& ctx);
+        static void OnSimStop();
         static void OnCreateEntity(Entity entity);
         static void OnDestroyEntity(Entity entity);
         static void OnUpdateEntity(Entity entity, float deltaTime);

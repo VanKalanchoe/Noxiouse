@@ -1,0 +1,130 @@
+Scene: GenericSystemsShowcase
+Entities:
+  - Entity: 9300000000000001
+    TagComponent:
+      Tag: Camera
+    TransformComponent:
+      Translation: [0, 500, 1100]
+      Rotation: [-0.38, 0, 0]
+      Scale: [1, 1, 1]
+    CameraComponent:
+      Camera:
+        ProjectionType: 0
+        PerspectiveFOV: 0.785398
+        PerspectiveNear: 10
+        PerspectiveFar: 100000
+        OrthographicSize: 10
+        OrthographicNear: -1
+        OrthographicFar: 1
+      Primary: true
+      FixedAspectRatio: false
+      AutoExposure: false
+      ManualEV100: 2
+      ExposureCompensation: 0
+      AutoExposureMinEV: -16
+      AutoExposureMaxEV: 16
+    ScriptComponent:
+      Classes:
+        - Facerun.FlyCamera
+      EntityReferences:
+        []
+      FieldOverrides:
+        - Class: Facerun.FlyCamera
+          Field: SpeedMetersPerSecond
+          Type: Float
+          Value: 10
+  - Entity: 9300000000000002
+    TagComponent:
+      Tag: Sun
+    TransformComponent:
+      Translation: [0, 800, 0]
+      Rotation: [-0.85, 0.55, 0]
+      Scale: [1, 1, 1]
+    DirectionalLightComponent:
+      Color: [1, 1, 1]
+      Intensity: 10
+      AngularDiameter: 0.5357
+      ShadowSamples: 1
+  - Entity: 9300000000000003
+    TagComponent:
+      Tag: Sky
+    TransformComponent:
+      Translation: [0, 0, 0]
+      Rotation: [0, 0, 0]
+      Scale: [1, 1, 1]
+    EnvironmentLightComponent:
+      Enabled: true
+      RadianceScale: [1, 1, 1]
+      Source: ProceduralSky
+      TexturePath: ""
+      Rotation: 0
+      RayleighScale: 1
+      MieScale: 1
+      OzoneScale: 1
+      MieAnisotropy: 0.8
+      GroundAlbedo: [0.3, 0.3, 0.3]
+      AltitudeKm: 0
+      AerialPerspectiveScale: 1
+      Clouds: true
+      CloudCoverage: 0.35
+      CloudDensity: 1
+      CloudBottomKm: 1.5
+      CloudThicknessKm: 2
+      CloudScaleKm: 8
+      CloudOffsetKm: [0, 0]
+      CloudWind: [0, 0]
+      SunThroughAtmosphere: true
+      Moon: false
+      Stars: false
+      HeightFog: false
+  - Entity: 9300000000000004
+    TagComponent:
+      Tag: Ground
+    TransformComponent:
+      Translation: [0, -20, 0]
+      Rotation: [0, 0, 0]
+      Scale: [20, 0.4, 20]
+    MeshComponent:
+      MeshHandle: 11025342519802008604
+      SubmeshIndex: 0
+      SubmeshCount: 1
+    MaterialComponent:
+      MaterialAssets:
+        - 9065232913309162434
+  - Entity: 9300000000000005
+    TagComponent:
+      Tag: SimDemoCube
+    TransformComponent:
+      Translation: [350, 120, 0]
+      Rotation: [0, 0, 0]
+      Scale: [1.5, 1.5, 1.5]
+    MeshComponent:
+      MeshHandle: 11025342519802008604
+      SubmeshIndex: 0
+      SubmeshCount: 1
+    MaterialComponent:
+      MaterialAssets:
+        - 9065232913309162434
+  - Entity: 9300000000000006
+    TagComponent:
+      Tag: SimShowcaseController
+    TransformComponent:
+      Translation: [0, 0, 0]
+      Rotation: [0, 0, 0]
+      Scale: [1, 1, 1]
+    ScriptComponent:
+      Classes:
+        - Facerun.GenericSystemsShowcase
+      EntityReferences:
+        - Class: Facerun.GenericSystemsShowcase
+          Field: AnimatedTarget
+          Entity: 9300000000000005
+      FieldOverrides:
+        - Class: Facerun.GenericSystemsShowcase
+          Field: LogIntervalTicks
+          Type: Int
+          Value: 60
+        - Class: Facerun.GenericSystemsShowcase
+          Field: OrbitRadius
+          Type: Float
+          Value: 350

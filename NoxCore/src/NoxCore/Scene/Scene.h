@@ -22,6 +22,7 @@
 #include "NoxCore/Core/Timestep.h"
 #include "NoxCore/Renderer/EditorCamera.h"
 #include "NoxCore/Renderer/Renderer.h"
+#include "NoxCore/Simulation/SimScheduler.h"
 #include <NoxTasks/SystemGraph.h>
 #include <NoxTasks/WorkerLocal.h>
 
@@ -108,7 +109,9 @@ namespace Nox
         static constexpr uint32_t TickRate = 60;
         static constexpr float TickSeconds = 1.0f / static_cast<float>(TickRate);
         // Fixed ticks simulated since the scene was made (Play, Simulate).
-        uint64_t GetTick() const { return m_Tick; }
+        uint64_t GetTick() const { return m_SimScheduler.GetCurrentTick(); }
+        SimScheduler& GetSimScheduler() { return m_SimScheduler; }
+        const SimScheduler& GetSimScheduler() const { return m_SimScheduler; }
 
         template<typename... Components>
         auto GetAllEntitiesWith()
@@ -640,6 +643,7 @@ namespace Nox
         std::vector<entt::entity> m_PendingActiveChanges;
         bool m_IsPaused = false;
         int m_StepFrames = 0;
+        SimScheduler m_SimScheduler;
         float m_FixedTimeAccumulator = 0.0f; // seconds into the next fixed tick (AdvanceTicks)
         uint32_t m_PendingTicks = 0;         // ticks the physics owes (AdvanceTicks -> RunUpdateSystems)
         uint64_t m_Tick = 0;

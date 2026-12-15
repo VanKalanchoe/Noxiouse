@@ -24,7 +24,9 @@ namespace Nox
         // returns false. Every load, the restored one too, is a new generation: instance handles of the one before stop
         // working, so the caller makes the instances again whenever it called this.
         virtual bool LoadModule(const std::filesystem::path& coreAssembly,
-                                const std::filesystem::path& gameAssembly) = 0;
+                                const std::filesystem::path& gameAssembly,
+                                const std::filesystem::path& editorAssembly = {}) = 0;
+        virtual bool HasEditorAssembly() const { return false; }
         // Waits for the scripts' background jobs (Nox.Jobs) before their code is unloaded; false if some still run after
         // timeoutMilliseconds.
         virtual bool WaitForJobs(uint32_t timeoutMilliseconds) = 0;
@@ -66,5 +68,11 @@ namespace Nox
         virtual void InvokeRpc(ScriptInstanceHandle instance, uint8_t kind, uint32_t method, std::span<const uint8_t> arguments) = 0;
         // Nox.Network's events: 0 a client joined, 1 a client left (on the server).
         virtual void RaiseNetworkEvent(int32_t event, uint32_t client) = 0;
+
+        // Project-level ISimulationSystem lifecycle hooks (GS0 / GS1).
+        virtual uint32_t GetSimulationSystemCount() const { return 0; }
+        virtual void StartSimulationSystems() {}
+        virtual void TickSimulationSystems(SimPhase phase, const SimTickContext& ctx) {}
+        virtual void StopSimulationSystems() {}
     };
 }

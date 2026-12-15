@@ -123,6 +123,8 @@ static void TestGltfReferencedFiles()
 #include "InputTests.inl"
 #include "ShippingTests.inl"
 #include "EditorUIStateTests.inl"
+#include "SimSchedulerTests.inl"
+#include "GenericSystemsTests.inl"
 
 using namespace Nox;
 
@@ -827,7 +829,7 @@ static void TestEntityGraphParameters()
           "FindGraphParameter matches name, kind and slot");
 }
 
-int main()
+int main(int argc, char** argv)
 {
     Log::Init("NoxToolsTest.log");
     {
@@ -835,6 +837,18 @@ int main()
         s_Report = std::make_shared<spdlog::logger>("TEST", sinks.begin(), sinks.end());
         s_Report->set_level(spdlog::level::trace);
         s_Report->flush_on(spdlog::level::trace);
+    }
+    const bool gsOnly = (argc > 1 && std::string_view(argv[1]) == "--gs");
+    if (gsOnly)
+    {
+        TestProjectLibrary();
+        TestSimScheduler();
+        TestGenericSystemsGS2ToGS8();
+        Report(s_Failed != 0, std::format("{} checks, {} failed", s_Checks, s_Failed));
+        std::error_code error;
+        Report(false, "Report written to " + std::filesystem::absolute("NoxToolsTest.log", error).string());
+        s_Report->flush();
+        return s_Failed != 0 ? 1 : 0;
     }
     TestConsole();
     TestReflection();
@@ -887,6 +901,8 @@ int main()
     TestInput();
     TestShipping();
     TestEditorUIState();
+    TestSimScheduler();
+    TestGenericSystemsGS2ToGS8();
 #ifdef NOX_TOOLS_TEST_MCP
     TestMcp();
     TestMcpValidation();

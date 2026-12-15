@@ -370,44 +370,35 @@ namespace Nox
         // Bottom cinema dovetail tripod baseplate
         AddChamferedBox(metal,   glm::vec3(-0.088f, -0.106f, 0.21f) * m, glm::vec3(0.088f, -0.080f, 0.47f) * m, 0.008f * m);
 
-        // --- 2. Iconic Twin Studio Film Magazines / Reels on top (UE5 cine-camera silhouette) ---
-        auto addFilmMagazine = [&](float zCenter)
+        // --- 2. Modern UE5 CineCamera Top Carry Handle, NATO Rail & Cold-Shoe Mount ---
+        // Top NATO accessory mounting plate sitting flush on the camera chassis
+        AddChamferedBox(metal, glm::vec3(-0.056f, 0.090f, 0.242f) * m, glm::vec3(0.056f, 0.104f, 0.468f) * m, 0.004f * m);
+
+        // Front and rear handle risers (stanchions)
+        AddChamferedBox(chassis, glm::vec3(-0.020f, 0.100f, 0.256f) * m, glm::vec3(0.020f, 0.168f, 0.296f) * m, 0.005f * m);
+        AddChamferedBox(chassis, glm::vec3(-0.020f, 0.100f, 0.422f) * m, glm::vec3(0.020f, 0.168f, 0.458f) * m, 0.005f * m);
+
+        // Horizontal cinema carry handle spine (cantilevered slightly forward over the front brow)
+        AddChamferedBox(chassis, glm::vec3(-0.019f, 0.162f, 0.228f) * m, glm::vec3(0.019f, 0.186f, 0.468f) * m, 0.006f * m);
+
+        // Ergonomic matte rubber grip sleeve wrapped around the mid-span of the handle
+        AddChamferedBox(rubber, glm::vec3(-0.023f, 0.159f, 0.298f) * m, glm::vec3(0.023f, 0.189f, 0.420f) * m, 0.007f * m);
+
+        // Front cold-shoe accessory mount on top of the handle nose
+        AddChamferedBox(metal, glm::vec3(-0.021f, 0.184f, 0.236f) * m, glm::vec3(0.021f, 0.195f, 0.276f) * m, 0.0025f * m);
+
+        // Side quick-release locking thumbscrews on the front & rear handle stanchions
+        for (float zKnob : { 0.276f, 0.440f })
         {
-            const glm::vec3 drumCenter(0.0f, 0.172f * m, zCenter * m);
-            // Outer beveled film reel drum (axis along +X)
-            const std::vector<LatheRing> drumRings = {
-                { -0.032f * m, 0.078f * m },
-                { -0.028f * m, 0.088f * m },
-                {  0.028f * m, 0.088f * m },
-                {  0.032f * m, 0.078f * m }
+            const std::vector<LatheRing> knob = {
+                { 0.018f * m, 0.007f * m },
+                { 0.027f * m, 0.007f * m },
+                { 0.028f * m, 0.011f * m },
+                { 0.036f * m, 0.011f * m },
+                { 0.038f * m, 0.009f * m }
             };
-            AddLathe(chassis, drumCenter, { 1, 0, 0 }, { 0, 1, 0 }, drumRings, 32, true, true);
-
-            // Recessed chrome center hubs + decorative metal trim rings on both sides of the reel
-            const std::vector<LatheRing> hubRings = {
-                { -0.038f * m, 0.022f * m },
-                { -0.034f * m, 0.028f * m },
-                {  0.034f * m, 0.028f * m },
-                {  0.038f * m, 0.022f * m }
-            };
-            AddLathe(metal, drumCenter, { 1, 0, 0 }, { 0, 1, 0 }, hubRings, 24, true, true);
-
-            // Subtle raised metallic outer flange ring
-            const std::vector<LatheRing> rimL = {
-                { -0.035f * m, 0.056f * m },
-                { -0.032f * m, 0.062f * m }
-            };
-            const std::vector<LatheRing> rimR = {
-                {  0.032f * m, 0.062f * m },
-                {  0.035f * m, 0.056f * m }
-            };
-            AddLathe(metal, drumCenter, { 1, 0, 0 }, { 0, 1, 0 }, rimL, 28, false, false);
-            AddLathe(metal, drumCenter, { 1, 0, 0 }, { 0, 1, 0 }, rimR, 28, false, false);
-        };
-        addFilmMagazine(0.275f);
-        addFilmMagazine(0.445f);
-        // Magazine bridge pedestal joining both reels cleanly to the camera top
-        AddChamferedBox(chassis, glm::vec3(-0.028f, 0.088f, 0.255f) * m, glm::vec3(0.028f, 0.135f, 0.465f) * m, 0.008f * m);
+            AddLathe(metal, glm::vec3(0.0f, 0.118f * m, zKnob * m), { 1, 0, 0 }, { 0, 1, 0 }, knob, 16, false, true);
+        }
 
         // --- 3. Lathe-Turned Multi-Ring Cinema Telephoto Lens (Z: +0.085 m .. +0.205 m) ---
         const std::vector<LatheRing> metalLens = {

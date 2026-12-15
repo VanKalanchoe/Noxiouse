@@ -363,6 +363,17 @@ namespace Nox
         std::vector<std::filesystem::path> scripts;
         for (auto it = std::filesystem::recursive_directory_iterator(assetDirectory, error); !error && it != std::filesystem::recursive_directory_iterator(); it.increment(error))
         {
+            // GS0: exclude editor-only scripts (Assets/Scripts/Editor/) from packaged dependency scans.
+            if (it->is_directory(error))
+            {
+                const std::string folder = Lower(it->path().filename().string());
+                const std::string parent = Lower(it->path().parent_path().filename().string());
+                if (folder == "editor" && parent == "scripts")
+                {
+                    it.disable_recursion_pending();
+                    continue;
+                }
+            }
             if (it->is_regular_file(error) && it->path().extension() == ".cs")
                 scripts.push_back(it->path());
         }

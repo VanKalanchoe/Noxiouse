@@ -143416,6 +143416,10 @@ AssetRegistry:
       SkeletalCombine: 0
       SourceMeshIndex: -1
       ImportScale: 1
+  - Handle: 16382986445055405702
+    FilePath: Scenes/GenericSystemsShowcase.nox
+    SourceFilePath: Scenes/GenericSystemsShowcase.nox
+    Type: AssetType::Scene
   - Handle: 16383345816164834744
     FilePath: StreamingDense/Materials/Tile_19_4_Tile_19_4.nmat
     SourceFilePath: StreamingDense/Materials/Tile_19_4_Tile_19_4.nmat

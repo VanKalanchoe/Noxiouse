@@ -3092,16 +3092,41 @@ namespace Nox
             }
             return options;
         }
+
+        // SimScheduler internal calls (GS1)
+        uint64_t SimGetCurrentTick() { return s_Scene ? s_Scene->GetSimScheduler().GetCurrentTick() : 0; }
+        double SimGetFixedDelta() { return s_Scene ? s_Scene->GetSimScheduler().GetFixedDelta() : (1.0 / 60.0); }
+        double SimGetElapsedTime() { return s_Scene ? s_Scene->GetSimScheduler().GetElapsedTime() : 0.0; }
+        float SimGetInterpolationAlpha() { return s_Scene ? s_Scene->GetSimScheduler().GetInterpolationAlpha() : 0.0f; }
+        uint32_t SimGetTickRate() { return s_Scene ? s_Scene->GetSimScheduler().GetTickRate() : SimScheduler::kDefaultTickRate; }
+        void SimSetTickRate(uint32_t hz) { if (s_Scene && OnMainThread("Sim.TickRate")) s_Scene->GetSimScheduler().SetTickRate(hz); }
+        float SimGetTimeScale() { return s_Scene ? s_Scene->GetSimScheduler().GetTimeScale() : 1.0f; }
+        void SimSetTimeScale(float scale) { if (s_Scene && OnMainThread("Sim.TimeScale")) s_Scene->GetSimScheduler().SetTimeScale(scale); }
+        Coral::Bool32 SimGetPaused() { return s_Scene && s_Scene->GetSimScheduler().IsPaused(); }
+        void SimSetPaused(Coral::Bool32 paused) { if (s_Scene && OnMainThread("Sim.IsPaused")) s_Scene->GetSimScheduler().SetPaused(paused); }
+        void SimStepOneTick() { if (s_Scene && OnMainThread("Sim.StepOneTick")) s_Scene->GetSimScheduler().StepOneTick(); }
+        void SimSetTickPolicy(uint64_t id, uint8_t policy, uint32_t interval)
+        {
+            if (s_Scene && OnMainThread("Sim.SetTickPolicy"))
+                s_Scene->GetSimScheduler().SetTickPolicy(id, static_cast<SimTickPolicy>(policy), interval);
+        }
+        void SimRemoveEntity(uint64_t id) { if (s_Scene && OnMainThread("Sim.RemoveEntity")) s_Scene->GetSimScheduler().RemoveEntity(id); }
+        void SimSleep(uint64_t id) { if (s_Scene && OnMainThread("Sim.Sleep")) s_Scene->GetSimScheduler().Sleep(id); }
+        void SimWake(uint64_t id) { if (s_Scene && OnMainThread("Sim.Wake")) s_Scene->GetSimScheduler().Wake(id); }
+        Coral::Bool32 SimIsAwake(uint64_t id) { return s_Scene && s_Scene->GetSimScheduler().IsAwake(id); }
     }
 
     bool DotNetBackend::LoadModule(const std::filesystem::path& coreAssembly,
-                                   const std::filesystem::path& gameAssembly)
+                                   const std::filesystem::path& gameAssembly,
+                                   const std::filesystem::path& editorAssembly)
     {
         // Atomic hot-reload: Coral's per-ALC reflection caches let us load and validate the new context while the old one is
         // still alive. If anything fails (missing DLL, API mismatch), we unload only the new context and leave the running
         // module and its live instances untouched.
-        const std::string searchPath = coreAssembly.parent_path().string() + ";" +
-                                       gameAssembly.parent_path().string();
+        std::string searchPath = coreAssembly.parent_path().string() + ";" +
+                                 gameAssembly.parent_path().string();
+        if (!editorAssembly.empty())
+            searchPath += ";" + editorAssembly.parent_path().string();
         auto newLoadContext = std::make_unique<Coral::AssemblyLoadContext>(
             m_Host.CreateAssemblyLoadContext("NoxGameScripts-" + std::to_string(++m_LoadContextCount), searchPath));
         Coral::ManagedAssembly* newCore = &newLoadContext->LoadAssembly(coreAssembly.string());
@@ -3128,6 +3153,32 @@ namespace Nox
         }
 
         RegisterInternalCalls(*newCore);
+
+        // Discover runtime ISimulationSystem implementations from the gameplay assembly BEFORE loading any optional
+        // editor-only assembly into the same ALC, so editor tools can never register runtime simulation systems.
+        uint32_t newSimSystemCount = 0;
+        if (const Coral::Type& simHost = static_cast<const Coral::ManagedAssembly*>(newCore)->GetLocalType("Nox.SimulationSystemHost"); simHost)
+        {
+            const int32_t count = simHost.InvokeStaticMethod<int32_t>("DiscoverSystems");
+            if (count > 0)
+                newSimSystemCount = static_cast<uint32_t>(count);
+        }
+
+        // Optional editor-only assembly (GS0: Assets/Scripts/Editor/*.csproj), loaded only by NoxEditor.
+        Coral::ManagedAssembly* newEditor = nullptr;
+        if (!editorAssembly.empty())
+        {
+            Coral::ManagedAssembly* loaded = &newLoadContext->LoadAssembly(editorAssembly.string());
+            if (loaded->GetLoadStatus() == Coral::AssemblyLoadStatus::Success)
+            {
+                newEditor = loaded;
+                NOX_CORE_INFO("Scripts: loaded editor assembly '{}'", editorAssembly.generic_string());
+            }
+            else
+            {
+                NOX_CORE_WARN("Scripts: failed to load optional editor assembly '{}' (runtime scripts still loaded)", editorAssembly.generic_string());
+            }
+        }
 
         std::unordered_map<std::string, const Coral::Type*> newTypes;
         std::unordered_map<std::string, std::vector<ScriptFieldInfo>> newExposedFields;
@@ -3297,6 +3348,7 @@ namespace Nox
         }
 
         // Commit the new module and unload the previous context afterwards.
+        StopSimulationSystems();
         for (auto& [_, instance] : m_Instances)
             if (instance->Object.IsValid()) instance->Object.Destroy();
         m_Instances.clear();
@@ -3307,8 +3359,11 @@ namespace Nox
         m_LoadContext = std::move(newLoadContext);
         m_CoreAssembly = newCore;
         m_GameAssembly = newGame;
+        m_EditorAssembly = newEditor;
+        m_SimulationSystemCount = newSimSystemCount;
         m_CorePath = coreAssembly;
         m_GamePath = gameAssembly;
+        m_EditorPath = newEditor ? editorAssembly : std::filesystem::path();
         m_Types = std::move(newTypes);
         m_ExposedFields = std::move(newExposedFields);
         m_ExposedEvents = std::move(newExposedEvents);
@@ -3319,7 +3374,7 @@ namespace Nox
         if (oldLoadContext)
             m_Host.UnloadAssemblyLoadContext(*oldLoadContext);
 
-        NOX_CORE_INFO("Loaded {} C# script types", m_Types.size());
+        NOX_CORE_INFO("Loaded {} C# script types ({} simulation systems)", m_Types.size(), m_SimulationSystemCount);
         return true;
     }
 
@@ -3358,6 +3413,7 @@ namespace Nox
 
     void DotNetBackend::ClearModule()
     {
+        StopSimulationSystems();
         for (auto& [_, instance] : m_Instances)
             if (instance->Object.IsValid()) instance->Object.Destroy();
         m_Instances.clear();
@@ -3371,11 +3427,46 @@ namespace Nox
         ++m_Generation;
         m_CoreAssembly = nullptr;
         m_GameAssembly = nullptr;
+        m_EditorAssembly = nullptr;
+        m_SimulationSystemCount = 0;
+        m_EditorPath.clear();
         if (m_LoadContext)
         {
             m_Host.UnloadAssemblyLoadContext(*m_LoadContext);
             m_LoadContext.reset();
         }
+    }
+
+    void DotNetBackend::StartSimulationSystems()
+    {
+        if (!m_CoreAssembly || m_SimulationSystemCount == 0)
+            return;
+        if (Coral::Type& simHost = m_CoreAssembly->GetLocalType("Nox.SimulationSystemHost"); simHost)
+            simHost.InvokeStaticMethod("StartAll");
+    }
+
+    void DotNetBackend::TickSimulationSystems(SimPhase phase, const SimTickContext& ctx)
+    {
+        if (!m_CoreAssembly || m_SimulationSystemCount == 0)
+            return;
+        if (Coral::Type& simHost = m_CoreAssembly->GetLocalType("Nox.SimulationSystemHost"); simHost)
+        {
+            simHost.InvokeStaticMethod("TickPhase",
+                                       static_cast<int32_t>(phase),
+                                       ctx.TickIndex,
+                                       ctx.FixedDelta,
+                                       ctx.ElapsedTime,
+                                       ctx.TimeScale,
+                                       ctx.InterpolationAlpha);
+        }
+    }
+
+    void DotNetBackend::StopSimulationSystems()
+    {
+        if (!m_CoreAssembly || m_SimulationSystemCount == 0)
+            return;
+        if (Coral::Type& simHost = m_CoreAssembly->GetLocalType("Nox.SimulationSystemHost"); simHost)
+            simHost.InvokeStaticMethod("StopAll");
     }
 
     void DotNetBackend::RegisterInternalCalls(Coral::ManagedAssembly& assembly)
@@ -3646,6 +3737,22 @@ namespace Nox
         assembly.AddInternalCall("Nox.InternalCalls", "NavAgent_Warp", reinterpret_cast<void*>(&NavAgentWarp));
         assembly.AddInternalCall("Nox.InternalCalls", "UI_StopStoryboard", reinterpret_cast<void*>(&UIStopStoryboard));
         assembly.AddInternalCall("Nox.InternalCalls", "UI_FindPrimaryScreen", reinterpret_cast<void*>(&UIFindPrimaryScreen));
+        assembly.AddInternalCall("Nox.InternalCalls", "Sim_GetCurrentTick", reinterpret_cast<void*>(&SimGetCurrentTick));
+        assembly.AddInternalCall("Nox.InternalCalls", "Sim_GetFixedDelta", reinterpret_cast<void*>(&SimGetFixedDelta));
+        assembly.AddInternalCall("Nox.InternalCalls", "Sim_GetElapsedTime", reinterpret_cast<void*>(&SimGetElapsedTime));
+        assembly.AddInternalCall("Nox.InternalCalls", "Sim_GetInterpolationAlpha", reinterpret_cast<void*>(&SimGetInterpolationAlpha));
+        assembly.AddInternalCall("Nox.InternalCalls", "Sim_GetTickRate", reinterpret_cast<void*>(&SimGetTickRate));
+        assembly.AddInternalCall("Nox.InternalCalls", "Sim_SetTickRate", reinterpret_cast<void*>(&SimSetTickRate));
+        assembly.AddInternalCall("Nox.InternalCalls", "Sim_GetTimeScale", reinterpret_cast<void*>(&SimGetTimeScale));
+        assembly.AddInternalCall("Nox.InternalCalls", "Sim_SetTimeScale", reinterpret_cast<void*>(&SimSetTimeScale));
+        assembly.AddInternalCall("Nox.InternalCalls", "Sim_GetPaused", reinterpret_cast<void*>(&SimGetPaused));
+        assembly.AddInternalCall("Nox.InternalCalls", "Sim_SetPaused", reinterpret_cast<void*>(&SimSetPaused));
+        assembly.AddInternalCall("Nox.InternalCalls", "Sim_StepOneTick", reinterpret_cast<void*>(&SimStepOneTick));
+        assembly.AddInternalCall("Nox.InternalCalls", "Sim_SetTickPolicy", reinterpret_cast<void*>(&SimSetTickPolicy));
+        assembly.AddInternalCall("Nox.InternalCalls", "Sim_RemoveEntity", reinterpret_cast<void*>(&SimRemoveEntity));
+        assembly.AddInternalCall("Nox.InternalCalls", "Sim_Sleep", reinterpret_cast<void*>(&SimSleep));
+        assembly.AddInternalCall("Nox.InternalCalls", "Sim_Wake", reinterpret_cast<void*>(&SimWake));
+        assembly.AddInternalCall("Nox.InternalCalls", "Sim_IsAwake", reinterpret_cast<void*>(&SimIsAwake));
         assembly.UploadInternalCalls();
     }
 

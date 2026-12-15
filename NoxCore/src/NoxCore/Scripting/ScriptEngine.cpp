@@ -58,6 +58,7 @@ namespace Nox
         {
             std::filesystem::path CoreAssembly;
             std::filesystem::path GameAssembly;
+            std::filesystem::path EditorAssembly;
         };
 
         // An assembly and the files beside it that load with it (.pdb for the debugger, .deps.json, .runtimeconfig.json).
@@ -105,7 +106,10 @@ namespace Nox
             }
             if (!CopyAssembly(built.CoreAssembly, directory) || !CopyAssembly(built.GameAssembly, directory))
                 return std::nullopt;
-            return ScriptGeneration{ directory / built.CoreAssembly.filename(), directory / built.GameAssembly.filename() };
+            std::filesystem::path stagedEditor;
+            if (!built.EditorAssembly.empty() && CopyAssembly(built.EditorAssembly, directory))
+                stagedEditor = directory / built.EditorAssembly.filename();
+            return ScriptGeneration{ directory / built.CoreAssembly.filename(), directory / built.GameAssembly.filename(), stagedEditor };
         }
     }
 
@@ -153,7 +157,7 @@ namespace Nox
         {
             const std::filesystem::path& path = it->path();
             const std::string folder = path.filename().string();
-            if (it->is_directory() && (folder == "bin" || folder == "obj"))
+            if (it->is_directory() && (folder == "bin" || folder == "obj" || folder == "Editor" || folder == "editor"))
             {
                 it.disable_recursion_pending();
                 continue;
@@ -166,6 +170,60 @@ namespace Nox
                 first = path;
         }
         return first;
+    }
+
+    std::filesystem::path ScriptEngine::GetProjectEditorScriptsProject()
+    {
+        if (!Project::GetActive())
+            return {};
+        const std::filesystem::path editorDir = Project::GetActiveAssetDirectory() / "Scripts" / "Editor";
+        std::error_code error;
+        if (!std::filesystem::is_directory(editorDir, error))
+            return {};
+        const std::string preferredName = GetProjectAssemblyName() + ".Editor";
+        std::filesystem::path first;
+        for (auto it = std::filesystem::recursive_directory_iterator(editorDir, error); !error && it != std::filesystem::recursive_directory_iterator(); it.increment(error))
+        {
+            const std::filesystem::path& path = it->path();
+            const std::string folder = path.filename().string();
+            if (it->is_directory() && (folder == "bin" || folder == "obj"))
+            {
+                it.disable_recursion_pending();
+                continue;
+            }
+            if (path.extension() != ".csproj")
+                continue;
+            if (path.stem() == preferredName)
+                return path;
+            if (first.empty())
+                first = path;
+        }
+        return first;
+    }
+
+    bool ScriptEngine::FindEditorAssembly(std::filesystem::path& editorAssembly)
+    {
+        editorAssembly.clear();
+        Ref<Project> project = Project::GetActive();
+        if (!project || project->IsRuntime())
+            return false;
+
+        std::filesystem::path fromConfig;
+        if (!project->GetConfig().EditorScriptModulePath.empty())
+            fromConfig = Project::GetActiveAssetDirectory() / project->GetConfig().EditorScriptModulePath;
+
+        const std::filesystem::path editorCsproj = GetProjectEditorScriptsProject();
+        std::filesystem::path fromBuild;
+        if (!editorCsproj.empty())
+            fromBuild = editorCsproj.parent_path() / "bin" / kConfiguration / (editorCsproj.stem().string() + ".dll");
+
+        editorAssembly = Newest({ fromConfig, fromBuild });
+        return !editorAssembly.empty();
+    }
+
+    bool ScriptEngine::HasEditorAssembly()
+    {
+        return s_Backend && s_Backend->HasEditorAssembly();
     }
 
     bool ScriptEngine::FindAssemblies(std::filesystem::path& coreAssembly, std::filesystem::path& gameAssembly)
@@ -197,20 +255,22 @@ namespace Nox
     {
         if (!s_Backend)
             return false;
-        std::filesystem::path core, game;
+        std::filesystem::path core, game, editor;
         if (!FindAssemblies(core, game))
             return false;
+        FindEditorAssembly(editor);
         // The editor loads copies (the build overwrites its output while the editor runs); a packaged game loads them where they are.
         if (s_StageAssemblies && Project::GetActive())
         {
-            const auto staged = StageAssemblies({ core, game }, Project::GetActiveProjectDirectory() / "Intermediate/Scripts");
+            const auto staged = StageAssemblies({ core, game, editor }, Project::GetActiveProjectDirectory() / "Intermediate/Scripts");
             if (!staged)
                 return false;
             core = staged->CoreAssembly;
             game = staged->GameAssembly;
+            editor = staged->EditorAssembly;
         }
         NOX_CORE_INFO("Scripts: loading {}", game.generic_string());
-        return s_Backend->LoadModule(core, game);
+        return s_Backend->LoadModule(core, game, editor);
     }
 
     void ScriptEngine::UnloadProjectAssembly()
@@ -230,9 +290,10 @@ namespace Nox
     bool ScriptEngine::ReloadAssembly()
     {
         if (!s_Backend || !Project::GetActive()) return false;
-        std::filesystem::path core, game;
+        std::filesystem::path core, game, editor;
         if (!FindAssemblies(core, game)) return false;
-        const auto build = StageAssemblies({ core, game }, Project::GetActiveProjectDirectory() / "Intermediate/Scripts");
+        FindEditorAssembly(editor);
+        const auto build = StageAssemblies({ core, game, editor }, Project::GetActiveProjectDirectory() / "Intermediate/Scripts");
         if (!build) return false;
 
         // The jobs the scripts started run code of the assemblies about to go: they finish first, or the reload waits.
@@ -259,7 +320,7 @@ namespace Nox
         }
 
         // Atomic hot-reload: if the new build fails to load, the running module and its live instances stay untouched.
-        if (!s_Backend->LoadModule(build->CoreAssembly, build->GameAssembly))
+        if (!s_Backend->LoadModule(build->CoreAssembly, build->GameAssembly, build->EditorAssembly))
             return false;
 
         s_Instances.clear();
@@ -276,6 +337,7 @@ namespace Nox
             for (const auto& [_, instances] : s_Instances)
                 for (ScriptInstanceHandle instance : instances)
                     s_Backend->Invoke(instance, ScriptCallback::AfterReload);
+            s_Backend->StartSimulationSystems();
         }
         return true;
     }
@@ -286,17 +348,42 @@ namespace Nox
         if (s_Backend) s_Backend->SetSceneContext(scene);
         if (s_Backend && s_WaitForDebugger && !s_Backend->WaitForDebugger(60000))
             NOX_CORE_WARN("Scripts: no debugger attached within 60 s, playing on");
+        OnSimStart();
     }
 
     void ScriptEngine::OnRuntimeStop()
     {
         if (!s_Backend) return;
+        OnSimStop();
         for (auto& [_, instances] : s_Instances)
             for (auto instance : instances)
                 s_Backend->DestroyInstance(instance);
         s_Instances.clear();
         s_Backend->SetSceneContext(nullptr);
         s_Scene = nullptr;
+    }
+
+    uint32_t ScriptEngine::GetSimulationSystemCount()
+    {
+        return s_Backend ? s_Backend->GetSimulationSystemCount() : 0;
+    }
+
+    void ScriptEngine::OnSimStart()
+    {
+        if (s_Backend)
+            s_Backend->StartSimulationSystems();
+    }
+
+    void ScriptEngine::OnSimTick(SimPhase phase, const SimTickContext& ctx)
+    {
+        if (s_Backend)
+            s_Backend->TickSimulationSystems(phase, ctx);
+    }
+
+    void ScriptEngine::OnSimStop()
+    {
+        if (s_Backend)
+            s_Backend->StopSimulationSystems();
     }
 
     void ScriptEngine::OnCreateEntity(Entity entity)

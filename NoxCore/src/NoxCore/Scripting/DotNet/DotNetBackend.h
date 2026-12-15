@@ -16,11 +16,13 @@ namespace Nox
         bool Initialize(const std::filesystem::path& runtimeDirectory) override;
         void Shutdown() override;
         bool LoadModule(const std::filesystem::path& coreAssembly,
-                        const std::filesystem::path& gameAssembly) override;
+                        const std::filesystem::path& gameAssembly,
+                        const std::filesystem::path& editorAssembly = {}) override;
+        bool HasEditorAssembly() const override { return m_EditorAssembly != nullptr; }
         bool WaitForJobs(uint32_t timeoutMilliseconds) override;
         bool WaitForDebugger(uint32_t timeoutMilliseconds) override;
         // Nox.ScriptApi.Version (ScriptApi.cs) this engine's internal calls match.
-        static constexpr int32_t kScriptApiVersion = 29;
+        static constexpr int32_t kScriptApiVersion = 30;
         bool HasType(std::string_view fullName) const override;
         std::vector<ScriptFieldInfo> GetExposedFields(std::string_view fullName) const override;
         std::vector<ScriptEventInfo> GetExposedEvents(std::string_view fullName) const override;
@@ -42,6 +44,10 @@ namespace Nox
         void ReadReplicated(ScriptInstanceHandle instance, std::span<const uint8_t> records) override;
         void InvokeRpc(ScriptInstanceHandle instance, uint8_t kind, uint32_t method, std::span<const uint8_t> arguments) override;
         void RaiseNetworkEvent(int32_t event, uint32_t client) override;
+        uint32_t GetSimulationSystemCount() const override { return m_SimulationSystemCount; }
+        void StartSimulationSystems() override;
+        void TickSimulationSystems(SimPhase phase, const SimTickContext& ctx) override;
+        void StopSimulationSystems() override;
 
     private:
         struct Instance { uint32_t Generation; Coral::ManagedObject Object; std::string ClassName; int32_t CallbackMask = 0; };
@@ -57,6 +63,8 @@ namespace Nox
         std::unique_ptr<Coral::AssemblyLoadContext> m_LoadContext;
         Coral::ManagedAssembly* m_CoreAssembly = nullptr;
         Coral::ManagedAssembly* m_GameAssembly = nullptr;
+        Coral::ManagedAssembly* m_EditorAssembly = nullptr;
+        uint32_t m_SimulationSystemCount = 0;
         std::unordered_map<std::string, const Coral::Type*> m_Types;
         std::unordered_map<std::string, std::vector<ScriptFieldInfo>> m_ExposedFields;
         std::unordered_map<std::string, std::vector<ScriptEventInfo>> m_ExposedEvents;
@@ -65,7 +73,7 @@ namespace Nox
         std::unordered_map<std::string, uint32_t> m_ReplicatedFieldCounts; // per class (EntityBehaviour.NetReplicatedFieldCount)
         std::vector<uint8_t> m_NetBuffer = std::vector<uint8_t>(4096); // the scripts write their replicated fields into it
         std::unordered_map<uint64_t, std::unique_ptr<Instance>> m_Instances;
-        std::filesystem::path m_CorePath, m_GamePath;
+        std::filesystem::path m_CorePath, m_GamePath, m_EditorPath;
         uint32_t m_LoadContextCount = 0; // names each load context apart: the old one is still loaded while the new one loads
         Scene* m_Scene = nullptr;
         uint64_t m_NextInstanceID = 1;

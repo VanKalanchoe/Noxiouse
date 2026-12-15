@@ -428,6 +428,9 @@ public sealed class FlyCamera : EntityBehaviour
                    "    <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>\n"
                    "    <EnableDynamicLoading>true</EnableDynamicLoading>\n"
                    "  </PropertyGroup>\n"
+                   "  <ItemGroup>\n"
+                   "    <Compile Remove=\"Editor/**\" />\n"
+                   "  </ItemGroup>\n"
                    "\n" + engineReference +
                    "</Project>\n";
         }
