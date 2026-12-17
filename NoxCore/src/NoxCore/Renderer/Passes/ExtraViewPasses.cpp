@@ -57,6 +57,20 @@ namespace Nox
             "Animation Preview Image",
             "Camera Preview Image"
         };
+        constexpr const char* kResolveNames[Renderer::MaxExtraViews] = {
+            "Viewport 1 Resolve", "Viewport 2 Resolve", "Viewport 3 Resolve", "Viewport 4 Resolve",
+            "Thumbnail Resolve",
+            "Material Preview 1 Resolve", "Material Preview 2 Resolve", "Material Preview 3 Resolve", "Material Preview 4 Resolve",
+            "Animation Preview Resolve",
+            "Camera Preview Resolve"
+        };
+        constexpr const char* kSupersampledNames[Renderer::MaxExtraViews] = {
+            "Viewport 1 Supersampled", "Viewport 2 Supersampled", "Viewport 3 Supersampled", "Viewport 4 Supersampled",
+            "Thumbnail Supersampled",
+            "Material Preview 1 Supersampled", "Material Preview 2 Supersampled", "Material Preview 3 Supersampled", "Material Preview 4 Supersampled",
+            "Animation Preview Supersampled",
+            "Camera Preview Supersampled"
+        };
         constexpr const char* kHdrNames[Renderer::MaxExtraViews] = {
             "Viewport 1 HDR", "Viewport 2 HDR", "Viewport 3 HDR", "Viewport 4 HDR",
             "Thumbnail HDR",
@@ -161,10 +175,14 @@ namespace Nox
                 addCullingDispatchPass(kCullNames[index], draws, flags, blocks, entryCount, RGTexture{}, uniformBuffer, cullViewBuffer);
             }
 
+            // Supersampled (ExtraViewSupersample): everything is drawn at twice the size into an image of the view's format, which
+            // the resolve averages into the view's image at the end.
+            const bool supersample = (flags & ExtraViewSupersample) != 0 && m_previewResolvePipeline;
+            const uint32_t scale = supersample ? 2u : 1u;
             RGTextureDesc targetDesc;
             targetDesc.Size = RGSize::Absolute;
-            targetDesc.Width = view.Size.width;
-            targetDesc.Height = view.Size.height;
+            targetDesc.Width = view.Size.width * scale;
+            targetDesc.Height = view.Size.height * scale;
             targetDesc.Format = NRI_FORMAT_R16G16B16A16_SFLOAT;
             const RGTexture hdr = m_renderGraph.CreateTexture(kHdrNames[index], targetDesc);
             targetDesc.Format = NRI_FORMAT_R32_SINT;
@@ -172,8 +190,16 @@ namespace Nox
             targetDesc.Format = NRI_FORMAT_NONE;
             targetDesc.Usage = NRI_TEXTURE_USAGE_DEPTH_STENCIL_ATTACHMENT;
             const RGTexture depth = m_renderGraph.CreateTexture(kDepthNames[index], targetDesc);
-            const RGTexture output = m_renderGraph.ImportTexture(kOutputNames[index], view.Output->GetHandle());
-            const nri::Extent2D extent = view.Size;
+            const RGTexture viewImage = m_renderGraph.ImportTexture(kOutputNames[index], view.Output->GetHandle());
+            RGTexture output = viewImage; // what the passes below draw into
+            if (supersample)
+            {
+                RGTextureDesc supersampledDesc = targetDesc;
+                supersampledDesc.Format = NRI_FORMAT_SURFACE;
+                supersampledDesc.Usage = NRI_TEXTURE_USAGE_COLOR_ATTACHMENT;
+                output = m_renderGraph.CreateTexture(kSupersampledNames[index], supersampledDesc);
+            }
+            const nri::Extent2D extent{ view.Size.width * scale, view.Size.height * scale };
 
             m_renderGraph.AddPass(kForwardNames[index], RGPassFlags::Raster,
                 [&](RGBuilder& builder)
@@ -498,6 +524,34 @@ namespace Nox
 
                     m_renderer2D->FlushWorld(cmd, *uniformBuffer, frameIndex, grid ? &*grid : nullptr);
                 });
+            }
+
+            // Supersampled: each 2 x 2 block of what was drawn averaged into one pixel of the view's image.
+            if (supersample)
+            {
+                const nri::Extent2D viewExtent = view.Size;
+                m_renderGraph.AddPass(kResolveNames[index], RGPassFlags::Raster,
+                    [&](RGBuilder& builder)
+                    {
+                        builder.Read(output);
+                        builder.ColorTarget(viewImage, NRI_LOAD_OP_DONT_CARE, NRI_STORE_OP_STORE);
+                        builder.SetRenderArea(viewExtent);
+                    },
+                    [this, output, uniformBuffer](RGPassContext& context)
+                    {
+                        nri::CommandBuffer& cmd = context.Cmd();
+                        cmd.bindPipeline(NRI_PIPELINE_BIND_POINT_GRAPHICS, m_previewResolvePipeline);
+                        cmd.setCullMode(NRI_CULL_MODE_NONE);
+                        cmd.setDepthTestEnable(false);
+                        cmd.setDepthWriteEnable(false);
+                        cmd.setColorBlendEnable(0, false);
+                        cmd.setColorWriteMask(0, nri::ColorComponent::All);
+                        shaderio::PushConstantPostProcess push{};
+                        push.matrixReference = bufferReadRef(*uniformBuffer);
+                        push.hdrTextureIndex = context.Slot(output); // (the supersampled image)
+                        cmd.pushData(&push, sizeof(shaderio::PushConstantPostProcess));
+                        nri::drawMeshTasks(cmd, 1, 1, 1);
+                    });
             }
         }
     }

@@ -180,3 +180,19 @@ import Tonemapping;
         }
         return float4(ldrColor, 1.0);
     }
+
+    // ExtraViewSupersample (ExtraViewPasses): the view was drawn at twice the width and height into an image of its own (sRGB);
+    // each pixel of the view is the average of its 2 x 2 block -- in linear light, as the sRGB image reads and writes.
+    [shader("fragment")]
+    float4 previewResolveMain(
+        MSOutput input,
+        uniform PushConstantPostProcess pushConstant
+    ) : SV_Target
+    {
+        UniformBufferObject ubo = loadUbo(pushConstant.matrixReference);
+        Texture2D image = Texture2D.Handle(uint2(ubo.imageHeapIndexOffset + pushConstant.hdrTextureIndex, 0));
+        const int2 corner = int2(input.pos.xy) * 2;
+        const float4 sum = image.Load(int3(corner, 0)) + image.Load(int3(corner + int2(1, 0), 0)) +
+                           image.Load(int3(corner + int2(0, 1), 0)) + image.Load(int3(corner + int2(1, 1), 0));
+        return sum * 0.25;
+    }

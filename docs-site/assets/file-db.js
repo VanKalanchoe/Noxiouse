@@ -810,7 +810,7 @@ window.NOX_FILE_DATABASE = [
         ["RTXDI/PT/ReSTIRPTTemporal.slang", "ReSTIR PT Temporal Resampling with Hybrid Shift Mapping (random replay + Jacobians)."],
         ["RTXDI/PT/ReSTIRPTFinalShading.slang", "Unpacks final resampled path reservoir, adds bounce-1 direct lighting, encodes YCoCg."],
         ["TAA.slang", "Compute Temporal AA with 3x3 velocity dilation, 5-tap Catmull-Rom, YCoCg variance clipping."],
-        ["PostProcess.slang", "Applies adapted auto-exposure / manual EV compensation and executes selected tonemapper."],
+        ["PostProcess.slang", "Applies adapted auto-exposure / manual EV compensation and executes selected tonemapper; previewResolveMain averages a supersampled preview (ExtraViewSupersample) into its image."],
         ["Tonemapping.slang", "Implements 10 tonemappers (Hable UC2, ACES, Khronos Neutral, Reinhard) and inverse tonemapping."],
         ["AutoExposure.slang", "256x256 log-luminance mip pyramid down to 1x1 with exponential temporal adaptation."],
         ["SelectionMask.slang", "Renders selected instances at display resolution with nonJitteredProj into an R8 mask."],
