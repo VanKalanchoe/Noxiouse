@@ -25,7 +25,8 @@ edges at rest, one tone step for hover and one for pressed; only the field being
 |---|---|---|
 | Background / Surface0 | #1F2430 | the page and the docked panels (one colour; Ayu `sideBar.background`) |
 | WorkArea | #242936 | the tool strip, the open document tab, fields (Ayu `editor.background`) |
-| TabRow | #181C26 | the tab rows (panel tabs, document tabs), inactive tabs (Ayu `titleBar.activeBackground`) |
+| TabRow | #181C26 | the menu row and the tab rows (panel tabs, document tabs), inactive tabs (Ayu `titleBar.activeBackground`) |
+| TreeGuide | #2F3542 | the indent guides under open folders in trees (Scene Hierarchy, Content Browser folders) |
 | Border | #2F3542 | the 1 px lines between panels and above the status bar (Ayu `input.border` on the panel) |
 | TabUnderline | #CAC8C1 | the open tab's full-width underline |
 | Text | #FEFAEC | all normal text, values, button text |
@@ -173,6 +174,9 @@ JetBrains Mono 15 on FieldFill.
   (#2F3542, never black), no outlines or focus rings on tools, no glass. Tab rows are a darker band; the open tab is a full-height
   cell in its content's colour with a full-width underline; inactive tabs are the band's colour. White text; no coloured buttons
   (only the Play icon is green). This replaces option 2's lifted panels and gaps.
+- 2026-12-17 (U10 part 4 B, after the user's test): the menu row takes the tab rows' dark colour (one dark frame); the status bar
+  stays in the panel colour for now. The Inspector has flat sections with full-width lines, not cards; a chip per component under
+  the name (click: go to it). A docked panel's tab can carry a muted count (Scene Hierarchy). Trees draw indent guides.
 
 ## 9. Theme classes the panels use
 
@@ -206,4 +210,7 @@ Panels name a class, never a size or a colour. The ones added for U9 (all in `De
 | DocTabRow, DocTab (.on, .onpanel), DocTabContent | the document tab row above the viewport, a document tab (`.on` = the open viewport tab, `.onpanel` = an open asset editor tab), its icon / name / close chip |
 | EditorShell, `.NoDividerBefore` | the editor's root column: 1 px lines between menu row, workspace and status bar; a child that skips the line above it |
 | PlayControls | the Play / Pause / Stop group in the menu row (flat tool buttons, Play's icon in Success) |
+| InspectorSections, InspectorSection | the Inspector's components: one under the other with a full-width line between (divider), each flat (no fill, no rounding) |
+| InspectorTags, InspectorTag, InspectorMeta | the chips under the Inspector's name: one per component (a button), the size chip (`.inactive` Warning) |
+| StatusIconButton, StatusSaveState (.unsaved) | the status bar's Profiler / Render Graph icons; "All saved" / "Unsaved" at its right end |
 | Popover, PopoverRow, PopoverLabel, PopoverValue, `.PopoverSlider`, `.PopoverSegments` | a small card under a bar button: rows of a label and a control |

@@ -53,6 +53,7 @@ namespace Nox::Mcp
 namespace NoxUI
 {
         class UIDockSpace;
+        class UIButton;
         class UIDrawerHost;
         class UIElement;
         class UIImage;
@@ -200,6 +201,8 @@ namespace Nox
         void DrawReferenceFigure(const glm::dvec3& worldPosition);
         void DrawPhysicsColliders3D();
         void RefreshStatusBar();
+        void OpenProfilerWindow();    // (Window > Profiler; the status bar's Profiler button)
+        void OpenRenderGraphWindow(); // (Window > Render Graph; the status bar's Render Graph button)
         void RefreshToolBar();
         void RefreshDocumentTabs();
         void RefreshSceneLoadOverlay();
@@ -424,7 +427,8 @@ namespace Nox
         Ref<NoxUI::UILabel> m_FpsLabel;
         Ref<NoxUI::UIElement> m_StatusBar;
         Ref<NoxUI::UIElement> m_StatusActivity; // left: Ready / loading / streaming / importing / building
-        Ref<NoxUI::UIElement> m_StatusCounts;   // right: warnings and errors in the log (click: the Output Log)
+        Ref<NoxUI::UIElement> m_StatusCounts;   // beside the Output Log tab: warnings and errors in the log (click: the Output Log)
+        Ref<NoxUI::UIButton> m_StatusSaveState; // right end: All saved / Unsaved (click: Save All)
         bool m_ResetLayoutRequested = false;
         bool m_LayoutBuilt = false;
         uint64_t m_SavedMainDockVersion = 0;
