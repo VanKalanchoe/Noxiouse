@@ -317,23 +317,40 @@ namespace Nox
         return MakeMoreButton(std::move(onOpen), tooltip);
     }
 
+    bool InspectorCardBuilder::Shows(const std::string& label) const
+    {
+        if (Filter.empty())
+            return true;
+        std::string lower = label;
+        std::transform(lower.begin(), lower.end(), lower.begin(), [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
+        return lower.find(Filter) != std::string::npos;
+    }
+
     void InspectorCardBuilder::AddRow(const std::string& labelText, const Ref<NoxUI::UIElement>& editor, const std::string& tooltip)
     {
+        if (!Shows(labelText))
+            return;
         NoxUI::UIPropertyRows(Body, Context).Row(labelText, editor, tooltip);
     }
 
     void InspectorCardBuilder::AddSubheader(const std::string& title, const std::string& tooltip)
     {
+        if (!Filter.empty())
+            return;
         NoxUI::UIPropertyRows(Body, Context).Header(title, tooltip);
     }
 
     void InspectorCardBuilder::AddSeparator()
     {
+        if (!Filter.empty())
+            return;
         NoxUI::UIPropertyRows(Body, Context).Separator();
     }
 
     void InspectorCardBuilder::AddStatusNote(const std::string& text, const char* tone)
     {
+        if (!Filter.empty())
+            return;
         auto lbl = NoxUI::Label(text);
         lbl->StyleClass = "InspectorNote";
         lbl->StyleVariant = tone ? tone : "";
@@ -532,6 +549,8 @@ namespace Nox
 
     void InspectorCardBuilder::AddColor3(const std::string& label, glm::vec3* target, std::function<void()> onChange)
     {
+        if (!Shows(label))
+            return;
         NoxUI::UIPropertyRows(Body, Context).Color3(label, target, [mutate = OnMutate, onChange]()
         {
             if (onChange) onChange();
@@ -541,6 +560,8 @@ namespace Nox
 
     void InspectorCardBuilder::AddColor4(const std::string& label, glm::vec4* target, std::function<void()> onChange)
     {
+        if (!Shows(label))
+            return;
         NoxUI::UIPropertyRows(Body, Context).Color4(label, target, [mutate = OnMutate, onChange]()
         {
             if (onChange) onChange();
@@ -551,6 +572,8 @@ namespace Nox
     void InspectorCardBuilder::AddString(const std::string& label, std::string* target, const std::string& placeholder,
                                          std::function<void()> onChange, const std::string& tooltip)
     {
+        if (!Shows(label))
+            return;
         NoxUI::UIPropertyRows(Body, Context).String(label, target, placeholder, [mutate = OnMutate, onChange]()
         {
             if (onChange) onChange();
@@ -655,6 +678,12 @@ namespace Nox
     void SetAssetFieldHooks(AssetFieldHooks hooks)
     {
         FieldHooks() = std::move(hooks);
+    }
+
+    void RevealInContentDrawer(AssetHandle handle)
+    {
+        if (handle != 0 && FieldHooks().Reveal)
+            FieldHooks().Reveal(handle);
     }
 
     Ref<NoxUI::UIElement> MakeAssetFieldButton(const char* icon, const std::string& tooltip, std::function<void()> onClick)
@@ -800,6 +829,20 @@ namespace Nox
         std::unordered_map<std::string, bool>& expandedSections,
         const MaterialPropertiesCallbacks& callbacks)
     {
+        // The Material window puts the rows into its sections (callbacks.Section); the Inspector keeps one list.
+        const bool sections = static_cast<bool>(callbacks.Section);
+        std::unordered_map<std::string, InspectorCardBuilder> sectionBuilders; // (nodes: the pointers stay valid)
+        InspectorCardBuilder* cur = &c;
+        auto use = [&](const std::string& title)
+        {
+            if (!sections)
+                return;
+            auto it = sectionBuilders.find(title);
+            if (it == sectionBuilders.end())
+                it = sectionBuilders.emplace(title, callbacks.Section(title)).first;
+            cur = &it->second;
+        };
+
         if (callbacks.InlineSave)
         {
             auto line = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Horizontal, 0.0f);
@@ -822,7 +865,7 @@ namespace Nox
             revert->Tooltip = "Drop the changes: the material as its file has it";
             line->AddChild(revert);
             Ref<NoxUI::UIStackBox> lineRef = line;
-            c.Body->AddChild(lineRef);
+            cur->Body->AddChild(lineRef);
             NoxUI::AppendSync(*lineRef, [line = lineRef.get(), handle]() { line->Visible = MaterialEdits::IsUnsaved(handle); });
         }
 
@@ -837,6 +880,7 @@ namespace Nox
 
         if (handle != 0 && Project::GetActive() && Project::GetActive()->GetEditorAssetManager())
         {
+            use("Physics & Audio");
             auto assets = Project::GetActive()->GetEditorAssetManager();
             const NoxAudio::AcousticMaterial chosen = assets->GetMetadata(handle).AudioSettings.Acoustic;
             const NoxAudio::AcousticMaterial resolved = ResolveAcousticMaterial(chosen, data.MetallicFactor, data.TransmissionFactor, data.Mode == AlphaMode::Blend);
@@ -849,7 +893,7 @@ namespace Nox
                 else
                     acousticNames.push_back(std::string(NoxAudio::AcousticMaterialToString(opt)));
             }
-            c.AddEnum("Acoustic Material", std::move(acousticNames), static_cast<int>(chosen),
+            cur->AddEnum("Acoustic Material", std::move(acousticNames), static_cast<int>(chosen),
                 [assets, handle](int idx)
                 {
                     assets->SetAcousticMaterial(handle, static_cast<NoxAudio::AcousticMaterial>(idx));
@@ -869,7 +913,7 @@ namespace Nox
                     surfIdx = static_cast<int>(surfItems.size());
                 surfItems.push_back(s);
             }
-            c.AddEnum("Physical Surface", std::move(surfItems), surfIdx,
+            cur->AddEnum("Physical Surface", std::move(surfItems), surfIdx,
                 [assets, handle, surfaces](int idx)
                 {
                     std::string picked;
@@ -887,7 +931,8 @@ namespace Nox
                     assets->SetPhysicalSurface(handle, picked);
                 },
                 "Surface type for footsteps / physics sounds.");
-            c.AddSeparator();
+            if (!sections)
+                cur->AddSeparator();
         }
 
         auto addTextureSlot = [&](const std::string& label, std::string& texturePath, const std::string& tooltip = {})
@@ -912,52 +957,65 @@ namespace Nox
                 }
                 notifySavedRebuild();
             };
-            c.AddRow(label, CreateAssetField(std::move(desc)), tooltip);
+            cur->AddRow(label, CreateAssetField(std::move(desc)), tooltip);
         };
 
         const bool specularGlossiness = (data.Workflow == 1.0f);
+        use("Surface");
         if (specularGlossiness)
         {
-            c.AddReadonly("Workflow", "Specular-Glossiness");
-            c.AddColor4("Diffuse", &data.DiffuseFactor, notifySaved);
-            c.AddColor3("Specular", reinterpret_cast<glm::vec3*>(&data.SpecularFactor), notifySaved);
-            c.AddSlider("Glossiness", &data.SpecularFactor.a, 0.0f, 1.0f, notifySaved);
+            cur->AddReadonly("Workflow", "Specular-Glossiness");
+            cur->AddColor4("Diffuse", &data.DiffuseFactor, notifySaved);
+            cur->AddColor3("Specular", reinterpret_cast<glm::vec3*>(&data.SpecularFactor), notifySaved);
+            cur->AddSlider("Glossiness", &data.SpecularFactor.a, 0.0f, 1.0f, notifySaved);
         }
         else
         {
-            c.AddReadonly("Workflow", "Metallic-Roughness");
-            c.AddColor4("Base Color", &data.BaseColorFactor, notifySaved);
-            c.AddSlider("Metallic", &data.MetallicFactor, 0.0f, 1.0f, notifySaved);
-            c.AddSlider("Roughness", &data.RoughnessFactor, 0.0f, 1.0f, notifySaved);
+            cur->AddReadonly("Workflow", "Metallic-Roughness");
+            cur->AddColor4("Base Color", &data.BaseColorFactor, notifySaved);
+            cur->AddSlider("Metallic", &data.MetallicFactor, 0.0f, 1.0f, notifySaved);
+            cur->AddSlider("Roughness", &data.RoughnessFactor, 0.0f, 1.0f, notifySaved);
         }
 
-        c.AddColor3("Emissive", &data.EmissiveFactor, notifySaved);
-        c.AddFloat("Emissive Strength", &data.emissiveStrength, 0.05f, 0.0f, 100.0f, "{:.2f}", notifySaved);
-        c.AddSlider("Transmission", &data.TransmissionFactor, 0.0f, 1.0f, notifySaved);
-        c.AddFloat("IOR", &data.IOR, 0.01f, 1.0f, 3.0f, "{:.2f}", notifySaved);
-        c.AddFloat("Thickness", &data.Thickness, 0.01f, 0.0f, 10.0f, "{:.2f}", notifySaved);
-        c.AddColor3("Attenuation Color", &data.AttenuationColor, notifySaved);
-        c.AddFloat("Attenuation Dist", &data.AttenuationDistance, 0.05f, 0.0f, 100000.0f, "{:.2f}", notifySaved);
-        c.AddSlider("Diffuse Trans", &data.DiffuseTransmission, 0.0f, 1.0f, notifySaved);
-        c.AddFloat("Depth Bias", &data.DepthBias, 0.00001f, 0.0f, 1.0f, "{:.5f}", notifySaved);
+        cur->AddColor3("Emissive", &data.EmissiveFactor, notifySaved);
+        cur->AddFloat("Emissive Strength", &data.emissiveStrength, 0.05f, 0.0f, 100.0f, "{:.2f}", notifySaved);
+        use("Transmission");
+        cur->AddSlider("Transmission", &data.TransmissionFactor, 0.0f, 1.0f, notifySaved);
+        cur->AddFloat("IOR", &data.IOR, 0.01f, 1.0f, 3.0f, "{:.2f}", notifySaved);
+        cur->AddFloat("Thickness", &data.Thickness, 0.01f, 0.0f, 10.0f, "{:.2f}", notifySaved);
+        cur->AddColor3("Attenuation Color", &data.AttenuationColor, notifySaved);
+        cur->AddFloat("Attenuation Dist", &data.AttenuationDistance, 0.05f, 0.0f, 100000.0f, "{:.2f}", notifySaved);
+        cur->AddSlider("Diffuse Trans", &data.DiffuseTransmission, 0.0f, 1.0f, notifySaved);
+        auto addDepthBias = [&]() { cur->AddFloat("Depth Bias", &data.DepthBias, 0.00001f, 0.0f, 1.0f, "{:.5f}", notifySaved); };
+        if (!sections)
+            addDepthBias(); // (the Material window: under Rendering, after Two Sided)
 
-        c.AddSeparator();
+        use("Textures");
+        if (!sections)
+            cur->AddSeparator();
         addTextureSlot(specularGlossiness ? "Diffuse Tex" : "Base Color Tex", data.BaseColorTexturePath);
         addTextureSlot(specularGlossiness ? "Spec Gloss Tex" : "Metal Rough Tex", data.MetallicRoughnessTexturePath);
         addTextureSlot("Normal Tex", data.NormalTexturePath);
-        c.AddFloat("Normal Strength", &data.NormalScale, 0.02f, 0.0f, 4.0f, "{:.2f}", notifySaved);
+        cur->AddFloat("Normal Strength", &data.NormalScale, 0.02f, 0.0f, 4.0f, "{:.2f}", notifySaved);
         addTextureSlot("Occlusion Tex", data.OcclusionTexturePath);
-        c.AddSlider("AO Strength", &data.OcclusionStrength, 0.0f, 1.0f, notifySaved);
+        cur->AddSlider("AO Strength", &data.OcclusionStrength, 0.0f, 1.0f, notifySaved);
         addTextureSlot("Emissive Tex", data.EmissiveTexturePath);
         addTextureSlot("Transmission Tex", data.TransmissionTexturePath);
 
         if (!specularGlossiness)
         {
-            const std::string layersKey = "MatLayers_" + std::to_string(static_cast<uint64_t>(handle));
-            bool layersOpen = expandedSections.contains(layersKey) ? expandedSections[layersKey] : false;
-            auto layersCard = CreateCollapsibleCard("Material Layers", layersOpen,
-                [&expandedSections, layersKey](bool next) { expandedSections[layersKey] = next; }, false, {}, {});
-            InspectorCardBuilder lc{ layersCard.Body, c.OnMutate, c.Context };
+            // The Inspector: a card in the list; the Material window: its own section.
+            use("Material Layers");
+            InspectorCardResult layersCard;
+            InspectorCardBuilder lc = *cur;
+            if (!sections)
+            {
+                const std::string layersKey = "MatLayers_" + std::to_string(static_cast<uint64_t>(handle));
+                bool layersOpen = expandedSections.contains(layersKey) ? expandedSections[layersKey] : false;
+                layersCard = CreateCollapsibleCard("Material Layers", layersOpen,
+                    [&expandedSections, layersKey](bool next) { expandedSections[layersKey] = next; }, false, {}, {});
+                lc = InspectorCardBuilder{ layersCard.Body, cur->OnMutate, cur->Context, cur->Filter };
+            }
             lc.AddSubheader("Clear Coat");
             lc.AddSlider("Clear Coat", &data.ClearcoatFactor, 0.0f, 1.0f, notifySaved);
             lc.AddSlider("Coat Roughness", &data.ClearcoatRoughnessFactor, 0.0f, 1.0f, notifySaved);
@@ -975,14 +1033,21 @@ namespace Nox
             lc.AddSubheader("Anisotropy & Dispersion");
             lc.AddSlider("Anisotropy", &data.AnisotropyStrength, 0.0f, 1.0f, notifySaved);
             lc.AddFloat("Dispersion", &data.Dispersion, 0.01f, 0.0f, 3.0f, "{:.2f}", notifySaved);
-            c.Body->AddChild(layersCard.Card);
+            if (layersCard.Card)
+                cur->Body->AddChild(layersCard.Card);
         }
 
-        const std::string uvKey = "MatUV_" + std::to_string(static_cast<uint64_t>(handle));
-        bool uvOpen = expandedSections.contains(uvKey) ? expandedSections[uvKey] : false;
-        auto uvCard = CreateCollapsibleCard("UV Channels", uvOpen,
-            [&expandedSections, uvKey](bool next) { expandedSections[uvKey] = next; }, false, {}, {});
-        InspectorCardBuilder uvc{ uvCard.Body, c.OnMutate, c.Context };
+        use("UV Channels");
+        InspectorCardResult uvCard;
+        InspectorCardBuilder uvc = *cur;
+        if (!sections)
+        {
+            const std::string uvKey = "MatUV_" + std::to_string(static_cast<uint64_t>(handle));
+            bool uvOpen = expandedSections.contains(uvKey) ? expandedSections[uvKey] : false;
+            uvCard = CreateCollapsibleCard("UV Channels", uvOpen,
+                [&expandedSections, uvKey](bool next) { expandedSections[uvKey] = next; }, false, {}, {});
+            uvc = InspectorCardBuilder{ uvCard.Body, cur->OnMutate, cur->Context, cur->Filter };
+        }
         for (int ch = 0; ch < MaxMaterialUVChannels; ++ch)
         {
             MaterialUVChannel& channel = data.UVChannels[ch];
@@ -991,20 +1056,25 @@ namespace Nox
             uvc.AddVec2("Tiling", &channel.Scale, 0.02f, notifySaved);
             uvc.AddVec2("Offset", &channel.Offset, 0.02f, notifySaved);
         }
-        c.Body->AddChild(uvCard.Card);
+        if (uvCard.Card)
+            cur->Body->AddChild(uvCard.Card);
 
-        c.AddSeparator();
-        c.AddEnum("Blend Mode", { "Opaque", "Masked", "Translucent" }, static_cast<int>(data.Mode),
+        use("Rendering");
+        if (!sections)
+            cur->AddSeparator();
+        cur->AddEnum("Blend Mode", { "Opaque", "Masked", "Translucent" }, static_cast<int>(data.Mode),
             [&data, notifySavedRebuild](int idx)
             {
                 data.Mode = static_cast<AlphaMode>(idx);
                 notifySavedRebuild();
             });
         if (data.Mode == AlphaMode::Mask)
-            c.AddFloat("Alpha Cutoff", &data.AlphaMaskCutoff, 0.005f, 0.0f, 1.0f, "{:.3f}", notifySaved);
-        c.AddBool("Two Sided", &data.DoubleSided, notifySaved);
+            cur->AddFloat("Alpha Cutoff", &data.AlphaMaskCutoff, 0.005f, 0.0f, 1.0f, "{:.3f}", notifySaved);
+        cur->AddBool("Two Sided", &data.DoubleSided, notifySaved);
+        if (sections)
+            addDepthBias();
 
-        c.AddEnum("Shading Model", { "Default Lit", "Unlit", "Toon", "Custom Lit", "Subsurface" }, static_cast<int>(data.ShadingModel),
+        cur->AddEnum("Shading Model", { "Default Lit", "Unlit", "Toon", "Custom Lit", "Subsurface" }, static_cast<int>(data.ShadingModel),
             [&data, notifySavedRebuild](int idx)
             {
                 data.ShadingModel = static_cast<MaterialShadingModel>(idx);
@@ -1016,33 +1086,33 @@ namespace Nox
             activeProj && activeProj->GetConfig().RenderingStyle != "Stylized" &&
             (data.ShadingModel == MaterialShadingModel::Toon || data.ShadingModel == MaterialShadingModel::CustomLit))
         {
-            c.AddStatusNote("The project's Rendering Style is Physical: set it to Stylized in Project Settings to use this shading model.", "warning");
+            cur->AddStatusNote("The project's Rendering Style is Physical: set it to Stylized in Project Settings to use this shading model.", "warning");
         }
 
         if (data.ShadingModel == MaterialShadingModel::Subsurface)
         {
-            c.AddSubheader("Subsurface Scattering");
-            c.AddColor3("Subsurface Color", &data.SubsurfaceColor, notifySaved);
-            c.AddSlider("Opacity (Thickness)", &data.SubsurfaceOpacity, 0.0f, 1.0f, notifySaved);
-            c.AddSlider("Scatter Radius", &data.SubsurfaceRadius, 0.0f, 2.0f, notifySaved);
+            cur->AddSubheader("Subsurface Scattering");
+            cur->AddColor3("Subsurface Color", &data.SubsurfaceColor, notifySaved);
+            cur->AddSlider("Opacity (Thickness)", &data.SubsurfaceOpacity, 0.0f, 1.0f, notifySaved);
+            cur->AddSlider("Scatter Radius", &data.SubsurfaceRadius, 0.0f, 2.0f, notifySaved);
             addTextureSlot("Subsurface Texture", data.SubsurfaceColorTexture.Path);
         }
         else if (data.ShadingModel == MaterialShadingModel::Toon)
         {
-            c.AddSubheader("Toon Shading");
-            c.AddInt32("Bands", &data.ToonBands, 1, 8, notifySaved);
-            c.AddSlider("Band Softness", &data.ToonBandSoftness, 0.0f, 1.0f, notifySaved);
+            cur->AddSubheader("Toon Shading");
+            cur->AddInt32("Bands", &data.ToonBands, 1, 8, notifySaved);
+            cur->AddSlider("Band Softness", &data.ToonBandSoftness, 0.0f, 1.0f, notifySaved);
             addTextureSlot("Ramp Texture", data.ToonRampTexture.Path);
-            c.AddSlider("Spec Size", &data.ToonSpecularSize, 0.0f, 1.0f, notifySaved);
-            c.AddSlider("Spec Softness", &data.ToonSpecularSoftness, 0.0f, 1.0f, notifySaved);
-            c.AddSlider("Spec Intensity", &data.ToonSpecularIntensity, 0.0f, 8.0f, notifySaved);
-            c.AddColor3("Rim Color", &data.ToonRimColor, notifySaved);
-            c.AddSlider("Rim Width", &data.ToonRimWidth, 0.0f, 1.0f, notifySaved);
-            c.AddSlider("Rim Intensity", &data.ToonRimIntensity, 0.0f, 8.0f, notifySaved);
+            cur->AddSlider("Spec Size", &data.ToonSpecularSize, 0.0f, 1.0f, notifySaved);
+            cur->AddSlider("Spec Softness", &data.ToonSpecularSoftness, 0.0f, 1.0f, notifySaved);
+            cur->AddSlider("Spec Intensity", &data.ToonSpecularIntensity, 0.0f, 8.0f, notifySaved);
+            cur->AddColor3("Rim Color", &data.ToonRimColor, notifySaved);
+            cur->AddSlider("Rim Width", &data.ToonRimWidth, 0.0f, 1.0f, notifySaved);
+            cur->AddSlider("Rim Intensity", &data.ToonRimIntensity, 0.0f, 8.0f, notifySaved);
         }
         else if (data.ShadingModel == MaterialShadingModel::CustomLit)
         {
-            c.AddSubheader("Custom Lit Shader");
+            cur->AddSubheader("Custom Lit Shader");
             auto assets = Project::GetActive() ? Project::GetActive()->GetEditorAssetManager() : nullptr;
             const AssetHandle currentShader = (assets && !data.CustomShader.empty())
                 ? assets->FindHandleByPath(data.CustomShader, AssetType::MaterialShader)
@@ -1085,17 +1155,19 @@ namespace Nox
                 }).Tooltip("Open .slang file in external code editor");
                 shRow->AddChild(openExtBtn);
             }
-            c.AddRow("Material Shader", shRow);
+            cur->AddRow("Material Shader", shRow);
 
             for (int p = 0; p < MaterialCustomParameterCount; ++p)
-                c.AddColor4("Parameter " + std::to_string(p + 1), &data.CustomParameters[p], notifySaved);
+                cur->AddColor4("Parameter " + std::to_string(p + 1), &data.CustomParameters[p], notifySaved);
             addTextureSlot("Custom Tex 1 (sRGB)", data.CustomTexture1.Path);
             addTextureSlot("Custom Tex 2 (lin)", data.CustomTexture2.Path);
         }
 
         // Material Graph / Surface Shader section (step 4 & step 5)
         {
-            c.AddSubheader("Surface Graph / Shader");
+            use("Surface Graph / Shader");
+            if (!sections)
+                cur->AddSubheader("Surface Graph / Shader");
             auto assets = Project::GetActive() ? Project::GetActive()->GetEditorAssetManager() : nullptr;
             AssetHandle currentGraph = 0;
             if (assets && !data.SurfaceGraph.empty())
@@ -1157,20 +1229,20 @@ namespace Nox
                 clrBtn->StyleClasses = { "RowIcon" }; // (a square button of the row's height)
                 grRow->AddChild(clrBtn);
             }
-            c.AddRow("Surface Graph", grRow);
+            cur->AddRow("Surface Graph", grRow);
 
             if (!data.SurfaceGraph.empty() && currentGraph != 0 && isShaderAsset)
             {
-                c.AddStatusNote("Hand-written Slang surface() shader active.", "good");
+                cur->AddStatusNote("Hand-written Slang surface() shader active.", "good");
             }
             else if (!data.SurfaceGraph.empty() && currentGraph != 0)
             {
                 const Ref<NodeGraphAsset> graphAsset = AssetManager::GetAsset<NodeGraphAsset>(currentGraph);
                 const MaterialGraphProgram program = graphAsset ? CompileMaterialGraph(graphAsset->Graph) : MaterialGraphProgram{};
                 if (!graphAsset)
-                    c.AddStatusNote("Graph asset not loaded in project Assets.", "warning");
+                    cur->AddStatusNote("Graph asset not loaded in project Assets.", "warning");
                 else if (!program.Valid)
-                    c.AddStatusNote("Graph compile error: " + program.Error, "error");
+                    cur->AddStatusNote("Graph compile error: " + program.Error, "error");
                 else
                 {
                     for (const MaterialGraphParameter& param : program.Parameters)
@@ -1273,7 +1345,7 @@ namespace Nox
                         }
                         else
                         {
-                            auto col = NoxUI::MakeUI<NoxUI::UIColorEdit>(c.Context, overridden ? it->Value : param.Default,
+                            auto col = NoxUI::MakeUI<NoxUI::UIColorEdit>(cur->Context, overridden ? it->Value : param.Default,
                                 [&data, paramName = param.Name, overridden, notifySaved](const NoxUI::UIColor& v)
                                 {
                                     if (!overridden) return;
@@ -1292,7 +1364,7 @@ namespace Nox
                             col->SetEnabled(overridden);
                             paramRow->AddChild(col);
                         }
-                        c.AddRow(param.Name, paramRow);
+                        cur->AddRow(param.Name, paramRow);
                     }
                 }
             }

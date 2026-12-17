@@ -10,12 +10,23 @@
 #include <glm/glm.hpp>
 
 #include "NoxCore/Asset/Asset.h"
+#include "NoxCore/Asset/PrimitiveShapes.h"
 #include "NoxCore/Core/Ref.h"
 #include "NoxCore/Renderer/Texture2D.h"
 
 namespace Nox
 {
     class Renderer;
+
+    // How the Material window shows its material: on which shape, from where (degrees; the camera turns around the shape) and how
+    // close (1 = the shape fills the view; smaller is closer).
+    struct LivePreviewOptions
+    {
+        PrimitiveShape Shape = PrimitiveShape::Sphere;
+        float Pitch = 22.0f;
+        float Yaw = -35.0f;
+        float Zoom = 1.0f;
+    };
 
     // Rendered previews of assets (docs/Editor_Features_Plan_2026-10.md B1 / B2), drawn by the renderer's extra views
     // (Renderer::SubmitExtraView with preview on). The asset is placed on a preview stage 10 km below the world -- out of every
@@ -32,8 +43,8 @@ namespace Nox
 
         // The renderer the previews draw with (the editor's; it outlives the editor layer, which clears this on its way out).
         static void SetRenderer(Renderer* renderer);
-        // Where material previews get their sphere (EditorLayer: the Sphere shape asset, made the first time it is needed).
-        void SetSphereProvider(std::function<AssetHandle()> provider) { m_SphereProvider = std::move(provider); }
+        // Where material previews get their shapes (EditorLayer: the shape assets, made the first time each is needed).
+        void SetShapeProvider(std::function<AssetHandle(PrimitiveShape)> provider) { m_ShapeProvider = std::move(provider); }
         // Once per frame before ImGui (EditorLayer::OnUpdate): advances the thumbnail being drawn and takes the live preview down
         // when nothing showed it last frame.
         void Update();
@@ -46,8 +57,9 @@ namespace Nox
         // Drawn again on the next request (a material was edited).
         void Invalidate(AssetHandle handle);
 
-        // The material on a sphere, square at `size` pixels, null until the first image is drawn. Call every frame it is shown.
-        Texture2D* GetLivePreview(AssetHandle material, uint32_t size);
+        // The material on a shape (options), `width` x `height` pixels, null until the first image is drawn. Call every frame it is
+        // shown.
+        Texture2D* GetLivePreview(AssetHandle material, uint32_t width, uint32_t height, const LivePreviewOptions& options = {});
         // A skeletal mesh posed by a clip at `time` seconds (the Animation Clip window), square at `size` pixels, null until the first
         // image is drawn. Call every frame it is shown.
         Texture2D* GetAnimationPreview(AssetHandle mesh, AssetHandle skeleton, AssetHandle clip, float time, uint32_t size);
@@ -71,9 +83,13 @@ namespace Nox
         };
         // Puts the asset (a mesh, or a material on the sphere) on the stage `stageOffset` from the render origin; false while its assets still load
         // (allowStandIns: the mesh's embedded materials may stand in for .nmat files still loading).
-        bool Place(AssetHandle asset, const glm::vec3& stageOffset, Placement& out, bool allowStandIns);
+        // (shape: what a material is shown on)
+        bool Place(AssetHandle asset, const glm::vec3& stageOffset, Placement& out, bool allowStandIns,
+                   PrimitiveShape shape = PrimitiveShape::Sphere);
         void Remove(Placement& placement);
-        void Submit(uint32_t view, const Placement& placement, uint32_t size, float framing = 1.0f);
+        // From the front right and a little above by default (pitch / yaw in degrees), the bounds' sphere filling the view times framing.
+        void Submit(uint32_t view, const Placement& placement, uint32_t width, uint32_t height, float framing = 1.0f,
+                    float pitch = 22.0f, float yaw = -35.0f);
 
         // The thumbnail cache on disk: <project>/Cache/Thumbnails/<handle>.nthumb (width, height, the image's 4-byte texels).
         static std::filesystem::path CachePath(AssetHandle handle);
@@ -97,12 +113,13 @@ namespace Nox
         struct LiveSlot
         {
             Placement Placed;
+            PrimitiveShape Shape = PrimitiveShape::Sphere;
             uint64_t RequestedFrame = 0;
         };
 
         static constexpr uint32_t MaxLiveSlots = 4;
 
-        std::function<AssetHandle()> m_SphereProvider;
+        std::function<AssetHandle(PrimitiveShape)> m_ShapeProvider;
         std::unordered_map<AssetHandle, Ref<Texture2D>> m_Thumbnails;
         std::unordered_set<AssetHandle> m_StaleThumbnails;       // invalidated: keep showing previous image while re-rendering
         std::unordered_map<AssetHandle, uint64_t> m_LastUsed;   // frame of the last request, for eviction

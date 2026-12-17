@@ -1,23 +1,28 @@
 #pragma once
 
+#include <array>
 #include <functional>
 #include <string>
 #include <unordered_map>
 #include <vector>
 
 #include "Panels/AssetEditor.h"
+#include "Panels/AssetPreviewRenderer.h"
 
 namespace NoxUI
 {
-        class UIStackBox;
-    }
+    class UIButton;
+    class UIStackBox;
+}
 
 namespace Nox
 {
 
-    // A material (.nmat) in its own window: a live preview sphere, Save, and its properties as the Inspector's material card shows
-    // them. Edits change the loaded material at once and mark it unsaved (MaterialEdits); Save writes the file; closing with unsaved
-    // edits asks (Save / Don't Save / Cancel).
+    // A material (.nmat) in its own window (U10 part 5, sheet docs/ui-concepts/u10-5-material-editor.png): a toolbar (Save,
+    // Revert, Find in Content Drawer, Open Surface Graph), a large live preview on the left (drag to turn, wheel to zoom; sphere,
+    // box or plane; reset view) and the properties on the right in flat sections with a filter field. Edits change the loaded
+    // material at once and mark it unsaved (MaterialEdits); Save writes the file; closing with unsaved edits asks (Save / Don't
+    // Save / Cancel).
     class MaterialEditor final : public AssetEditor
     {
     public:
@@ -27,7 +32,7 @@ namespace Nox
         const std::string& GetName() const override { return m_Name; }
         const char* GetKind() const override { return "material"; }
         std::string GetWindowTitle() const override { return "Material: " + m_Name; }
-        NoxUI::UIVec2 GetDefaultSize() const override { return { 430.0f, 580.0f }; }
+        NoxUI::UIVec2 GetDefaultSize() const override { return { 1100.0f, 700.0f }; }
 
         Ref<NoxUI::UIElement> BuildUI() override;
         void Update() override;
@@ -38,9 +43,18 @@ namespace Nox
     private:
         AssetHandle m_Handle = 0;
         std::string m_Name;
-        Ref<NoxUI::UIStackBox> m_Body;
+        void RebuildSections();
+        void SetShape(PrimitiveShape shape);
+
+        Ref<NoxUI::UIStackBox> m_Body; // the sections (InspectorSections)
         Ref<NoxUI::UIElement> m_SaveButton;
+        Ref<NoxUI::UIElement> m_RevertButton;
+        Ref<NoxUI::UIElement> m_GraphButton;
         Ref<NoxUI::UIElement> m_Preview;
+        std::array<Ref<NoxUI::UIButton>, 3> m_ShapeButtons; // Sphere, Box (the Cube shape), Plane
+        LivePreviewOptions m_View;
+        AssetHandle m_SurfaceGraph = 0; // the material's graph (or Slang shader), for Open Surface Graph
+        std::string m_Filter;           // lower case
         std::unordered_map<std::string, bool> m_ExpandedSections;
         std::string m_LastRenderingStyle;
         bool m_Rebuild = true;

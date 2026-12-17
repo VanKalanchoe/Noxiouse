@@ -264,10 +264,10 @@ namespace Nox
         }
     }
 
-    Texture2D* AssetPreviewRenderer::GetLivePreview(AssetHandle material, uint32_t size)
+    Texture2D* AssetPreviewRenderer::GetLivePreview(AssetHandle material, uint32_t width, uint32_t height, const LivePreviewOptions& options)
     {
         Renderer* renderer = GetRenderer();
-        if (!renderer || material == 0 || size == 0)
+        if (!renderer || material == 0 || width == 0 || height == 0)
             return nullptr;
 
         static_assert(MaxLiveSlots <= Renderer::LivePreviewCount);
@@ -310,14 +310,15 @@ namespace Nox
         LiveSlot& slot = m_LiveSlots[chosen];
         const uint32_t view = Renderer::LivePreviewView + chosen;
         slot.RequestedFrame = m_Frame;
-        if (slot.Placed.Asset != material)
+        if (slot.Placed.Asset != material || slot.Shape != options.Shape)
         {
             Remove(slot.Placed);
             renderer->ReleaseExtraView(view);
-            if (!Place(material, LiveStage(chosen), slot.Placed, true))
+            slot.Shape = options.Shape;
+            if (!Place(material, LiveStage(chosen), slot.Placed, true, options.Shape))
                 return GetThumbnail(material).get();
         }
-        Submit(view, slot.Placed, size);
+        Submit(view, slot.Placed, width, height, options.Zoom, options.Pitch, options.Yaw);
         return renderer->GetExtraViewTexture(view);
     }
 
@@ -352,7 +353,7 @@ namespace Nox
             renderer->SetMeshInstancesBones(m_Animated.Instances, {});
 
         // Framed a little wider than the rest pose's bounds: the animation moves out of them.
-        Submit(Renderer::AnimationPreviewView, m_Animated, size, 1.3f);
+        Submit(Renderer::AnimationPreviewView, m_Animated, size, size, 1.3f);
         return renderer->GetExtraViewTexture(Renderer::AnimationPreviewView);
     }
 
@@ -376,7 +377,7 @@ namespace Nox
         m_AnimatedSources = sources;
         m_AnimatedBones = bones;
         renderer->SetMeshInstancesBones(m_Animated.Instances, m_AnimatedBones);
-        Submit(Renderer::AnimationPreviewView, m_Animated, size, 1.3f);
+        Submit(Renderer::AnimationPreviewView, m_Animated, size, size, 1.3f);
         return renderer->GetExtraViewTexture(Renderer::AnimationPreviewView);
     }
 
@@ -478,7 +479,7 @@ namespace Nox
         // Also while geometry pages it asked for are streaming in (§5.7.2), for a while.
         if (job.Frames < SettleFrames || (!renderer->GetGeometryStreamer().IsIdle() && job.Frames < SettleFrames + StreamingSettleFrames))
         {
-            Submit(Renderer::ThumbnailView, job.Placed, ThumbnailSize * ThumbnailSupersample);
+            Submit(Renderer::ThumbnailView, job.Placed, ThumbnailSize * ThumbnailSupersample, ThumbnailSize * ThumbnailSupersample);
             ++job.Frames;
             return;
         }
@@ -542,7 +543,7 @@ namespace Nox
         }
     }
 
-    bool AssetPreviewRenderer::Place(AssetHandle asset, const glm::vec3& stageOffset, Placement& out, bool allowStandIns)
+    bool AssetPreviewRenderer::Place(AssetHandle asset, const glm::vec3& stageOffset, Placement& out, bool allowStandIns, PrimitiveShape shape)
     {
         Renderer* renderer = GetRenderer();
         if (!renderer || !AssetManager::IsAssetHandleValid(asset))
@@ -554,7 +555,7 @@ namespace Nox
         if (type == AssetType::Material)
         {
             PrefabInstance::MeshPart part;
-            part.Mesh.Mesh = m_SphereProvider ? m_SphereProvider() : AssetHandle(0);
+            part.Mesh.Mesh = m_ShapeProvider ? m_ShapeProvider(shape) : AssetHandle(0);
             part.Mesh.SubmeshCount = UINT32_MAX;
             if (part.Mesh.Mesh == 0 || AssetManager::RequestAsset(asset) != AssetState::Ready)
                 return false;
@@ -677,21 +678,24 @@ namespace Nox
         placement = Placement{};
     }
 
-    void AssetPreviewRenderer::Submit(uint32_t view, const Placement& placement, uint32_t size, float framing)
+    void AssetPreviewRenderer::Submit(uint32_t view, const Placement& placement, uint32_t width, uint32_t height, float framing, float pitch,
+                                      float yaw)
     {
         Renderer* renderer = GetRenderer();
         if (!renderer)
             return;
 
-        // From the front right and a little above, framed so the bounds' sphere fills the 30 degree view.
+        // Framed so the bounds' sphere fills the 30 degree view (its narrower side when the view is not square).
         constexpr float FieldOfView = 30.0f;
-        const float distance = placement.Radius * framing / std::sin(glm::radians(FieldOfView * 0.5f)) * 1.08f;
+        const float aspect = static_cast<float>(width) / static_cast<float>(std::max(height, 1u));
+        const float halfFov = std::atan(std::tan(glm::radians(FieldOfView * 0.5f)) * std::min(aspect, 1.0f));
+        const float distance = placement.Radius * framing / std::sin(halfFov) * 1.08f;
         const float nearClip = std::min(WorldUnits::FromMeters(0.01f), distance * 0.1f);
-        EditorCamera camera(FieldOfView, 1.0f, nearClip, distance * 4.0f);
-        camera.SetViewportSize(static_cast<float>(size), static_cast<float>(size));
+        EditorCamera camera(FieldOfView, aspect, nearClip, distance * 4.0f);
+        camera.SetViewportSize(static_cast<float>(width), static_cast<float>(height));
         camera.SetFocalPoint(placement.Center);
         camera.SetDistance(distance);
-        camera.SetOrientation(glm::radians(22.0f), glm::radians(-35.0f));
-        renderer->SubmitExtraView(view, camera, nri::Extent2D{ size, size }, nullptr, true);
+        camera.SetOrientation(glm::radians(pitch), glm::radians(yaw));
+        renderer->SubmitExtraView(view, camera, nri::Extent2D{ width, height }, nullptr, true);
     }
 }
