@@ -80,8 +80,9 @@ namespace Nox
             {
                 if (!m_Dragging)
                     return false;
-                // (a quarter of a degree per pixel; the camera never goes over the top)
-                m_View->Yaw -= (e.Position.x - m_Last.x) * 0.4f;
+                // (0.4 degree per pixel; the camera never goes over the top). Dragging right turns the shape to the right, its front
+                // following the mouse -- the camera goes the other way round (the user's test: the other way felt reversed).
+                m_View->Yaw += (e.Position.x - m_Last.x) * 0.4f;
                 m_View->Pitch = std::clamp(m_View->Pitch + (e.Position.y - m_Last.y) * 0.4f, -85.0f, 85.0f);
                 m_Last = e.Position;
                 return true;
