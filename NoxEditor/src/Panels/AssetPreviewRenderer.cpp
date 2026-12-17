@@ -1,6 +1,7 @@
 #include "AssetPreviewRenderer.h"
 
 #include <algorithm>
+#include <array>
 #include <cfloat>
 #include <cmath>
 #include <cstring>
@@ -26,6 +27,9 @@ namespace Nox
     namespace
     {
         constexpr uint32_t ThumbnailSize = 192;
+        // Thumbnails are drawn at this many times their size and averaged down (2 x 2 samples a pixel): the extra views have no
+        // anti-aliasing of their own, and a sphere's outline drawn at 192 has stair steps.
+        constexpr uint32_t ThumbnailSupersample = 2;
         // Frames a thumbnail is drawn before its image is kept: the GPU scene upload, then materials and textures settling.
         constexpr uint32_t SettleFrames = 8;
         constexpr uint32_t StreamingSettleFrames = 60;
@@ -36,7 +40,59 @@ namespace Nox
         constexpr size_t MaxThumbnails = 512;
         // Cached thumbnails uploaded per frame (each a small synchronous upload).
         constexpr size_t DiskLoadsPerFrame = 4;
-        constexpr char CacheMagic[4] = { 'N', 'T', 'H', '1' };
+        // NTH2: the supersampled thumbnails on the dark backdrop (NTH1 files, on the old grey one, are drawn again).
+        constexpr char CacheMagic[4] = { 'N', 'T', 'H', '2' };
+
+        // The 8-bit texels are sRGB-encoded: averaged in linear light, so an edge between light and dark is not too dark.
+        float SrgbToLinear(uint8_t value)
+        {
+            const float c = static_cast<float>(value) / 255.0f;
+            return c <= 0.04045f ? c / 12.92f : std::pow((c + 0.055f) / 1.055f, 2.4f);
+        }
+
+        uint8_t LinearToSrgb(float value)
+        {
+            const float c = std::clamp(value, 0.0f, 1.0f);
+            const float s = c <= 0.0031308f ? c * 12.92f : 1.055f * std::pow(c, 1.0f / 2.4f) - 0.055f;
+            return static_cast<uint8_t>(std::lround(s * 255.0f));
+        }
+
+        // A box filter: every factor x factor block of 4-byte texels becomes one (colour in linear light, alpha as is).
+        std::vector<uint8_t> Downsample(const std::vector<uint8_t>& pixels, uint32_t width, uint32_t height, uint32_t factor)
+        {
+            static const auto table = []()
+            {
+                std::array<float, 256> values{};
+                for (uint32_t i = 0; i < 256; ++i)
+                    values[i] = SrgbToLinear(static_cast<uint8_t>(i));
+                return values;
+            }();
+            const uint32_t outWidth = width / factor, outHeight = height / factor;
+            const float weight = 1.0f / static_cast<float>(factor * factor);
+            std::vector<uint8_t> result(static_cast<size_t>(outWidth) * outHeight * 4);
+            for (uint32_t y = 0; y < outHeight; ++y)
+            {
+                for (uint32_t x = 0; x < outWidth; ++x)
+                {
+                    float sum[4] = {};
+                    for (uint32_t sy = 0; sy < factor; ++sy)
+                    {
+                        const uint8_t* row = pixels.data() + (static_cast<size_t>(y * factor + sy) * width + x * factor) * 4;
+                        for (uint32_t sx = 0; sx < factor; ++sx)
+                        {
+                            for (int c = 0; c < 3; ++c)
+                                sum[c] += table[row[sx * 4 + c]];
+                            sum[3] += static_cast<float>(row[sx * 4 + 3]);
+                        }
+                    }
+                    uint8_t* out = result.data() + (static_cast<size_t>(y) * outWidth + x) * 4;
+                    for (int c = 0; c < 3; ++c)
+                        out[c] = LinearToSrgb(sum[c] * weight);
+                    out[3] = static_cast<uint8_t>(std::lround(sum[3] * weight));
+                }
+            }
+            return result;
+        }
 
         // The preview stage: 10 km below the renderer's origin (whatever the project's unit; relative to it, so a preview keeps its
         // precision however far out the camera is: large world coordinates), thumbnails and the live preview 2 km apart.
@@ -130,6 +186,18 @@ namespace Nox
         if (!file)
             return false;
 
+        Ref<Texture2D> texture = UploadPixels(pixels, width, height);
+        if (!texture)
+            return false;
+        m_Thumbnails[handle] = texture;
+        return true;
+    }
+
+    Ref<Texture2D> AssetPreviewRenderer::UploadPixels(std::vector<uint8_t>& pixels, uint32_t width, uint32_t height)
+    {
+        Renderer* renderer = GetRenderer();
+        if (!renderer || pixels.size() != static_cast<size_t>(width) * height * 4)
+            return nullptr;
         // The extra views' image format (the surface's), the order the texels were read back in.
         TextureData data;
         data.Width = width;
@@ -140,11 +208,7 @@ namespace Nox
         data.Data.Data = pixels.data();
         data.Data.Size = pixels.size();
         data.MipOffsets = { 0 };
-        Ref<Texture2D> texture = renderer->UploadTexture(data);
-        if (!texture)
-            return false;
-        m_Thumbnails[handle] = texture;
-        return true;
+        return renderer->UploadTexture(data);
     }
 
     void AssetPreviewRenderer::SaveCached(AssetHandle handle, Ref<Texture2D> image)
@@ -159,6 +223,21 @@ namespace Nox
             AssetPreviewRenderer& previews = AssetPreviewRenderer::Get();
             if (pixels.size() != static_cast<size_t>(width) * height * 4 || previews.m_Generations[handle] != generation)
                 return;
+            if (width == ThumbnailSize * ThumbnailSupersample && height == ThumbnailSize * ThumbnailSupersample)
+            {
+                pixels = Downsample(pixels, width, height, ThumbnailSupersample);
+                width = ThumbnailSize;
+                height = ThumbnailSize;
+                // The averaged image replaces the large one on screen (when the asset still has it: not dropped meanwhile).
+                if (auto shown = previews.m_Thumbnails.find(handle); shown != previews.m_Thumbnails.end())
+                {
+                    if (Ref<Texture2D> small = UploadPixels(pixels, width, height))
+                    {
+                        Renderer::DeferAssetRelease(shown->second);
+                        shown->second = small;
+                    }
+                }
+            }
             std::error_code error;
             std::filesystem::create_directories(path.parent_path(), error);
             std::ofstream file(path, std::ios::binary | std::ios::trunc);
@@ -399,7 +478,7 @@ namespace Nox
         // Also while geometry pages it asked for are streaming in (§5.7.2), for a while.
         if (job.Frames < SettleFrames || (!renderer->GetGeometryStreamer().IsIdle() && job.Frames < SettleFrames + StreamingSettleFrames))
         {
-            Submit(Renderer::ThumbnailView, job.Placed, ThumbnailSize);
+            Submit(Renderer::ThumbnailView, job.Placed, ThumbnailSize * ThumbnailSupersample);
             ++job.Frames;
             return;
         }

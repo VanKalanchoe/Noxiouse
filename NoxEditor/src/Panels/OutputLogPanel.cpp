@@ -329,7 +329,7 @@ namespace Nox
                 const bool selected = std::binary_search(m_Panel.m_Selected.begin(), m_Panel.m_Selected.end(), entry.Sequence);
                 const int group = LevelGroup(entry.Level);
                 if (selected)
-                    d.AddRoundedRect({ b.Min.x + 2.0f, y }, { b.Max.x - 2.0f, y + kRow }, { accent.r, accent.g, accent.b, 0.26f });
+                    d.AddRoundedRect({ b.Min.x + 2.0f, y }, { b.Max.x - 2.0f, y + kRow }, NoxUI::ThemeColor("LogRowSelected", { accent.r, accent.g, accent.b, 0.26f }));
                 else if (i == m_HoveredRow)
                     d.AddRoundedRect({ b.Min.x + 2.0f, y }, { b.Max.x - 2.0f, y + kRow }, NoxUI::ThemeColor("LogRowHover", { 1.0f, 1.0f, 1.0f, 0.04f }));
                 else if (group <= 1)

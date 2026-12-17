@@ -286,8 +286,8 @@ namespace Nox
         m_ErrorLabel->WidthMode = UISizeMode::Fill;
         m_ErrorLabel->Visible = false;
 
-        // The page (PMPage): a column of at most its max_width, centred, in a scroll view as wide as the window (its scroll bar at
-        // the window's edge). The projects go into m_ProjectArea.
+        // The page (PMPage): the window's width less the theme's margins, in a scroll view as wide as the window (its scroll bar
+        // at the window's edge); the grid adds columns as the window grows. The projects go into m_ProjectArea.
         m_ProjectArea = NoxUI::VStack(0.0f, {}).FillWidth();
         m_ProjectArea->HeightMode = UISizeMode::Auto;
         auto page = ClassStack(NoxUI::UIOrientation::Vertical, "PMPage", true);

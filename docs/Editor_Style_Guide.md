@@ -39,7 +39,10 @@ edges at rest, one tone step for hover and one for pressed; only the field being
 | RowOpen | #17191F | an open row (Input page) |
 | SliderFill | #262931 | the filled part of a slider field (hover #2C2F38) |
 | Track | #252830 | a switch's off track |
-| AxisBadge | #1E2127, text #9A9FAD | the X / Y / Z square inside a number field (hover #2A2D35) |
+| AxisBadge | #1E2127, text #9A9FAD | the X / Y / Z square's base; with `prefix_badge_tint` 0.8 it takes the axis colour |
+| AxisX / AxisY / AxisZ / AxisW | #EB4747 / #6EC747 / #478AF0 / #AD6BE0, letter AxisBadgeTextOn #FFFFFF | the vector fields' badges, the same as the gizmo (`GizmoAxisX`..`Z`) |
+| TextSelection | #264F78 | selected text while typing in a field (Dear ImGui's blue; the one blue in the theme) |
+| StatusTabHover | #202329 | a status bar tab under the mouse (the open one: text + Accent underline, no fill) |
 | PickerTile | #22252C | the tile at the left of an asset field |
 | CardPill | #22252C | a pill on a card ("Sample"), white text |
 | Accent | #EDEEF2 | what is on: switch on, checkbox on, tab underline |
@@ -94,7 +97,7 @@ JetBrains Mono 15 on FieldFill.
   "None" clears it. No separate "x" button.
 - **Colour:** an asset-field look with the colour on the tile and its hex value (`B8B2A6`, `  50%` when see-through); a click opens
   the colour picker.
-- **Number with an axis** (X / Y / Z): the letter in an 18 px AxisBadge square inside the field, 8 px from its left edge.
+- **Number with an axis** (X / Y / Z): the letter in an 18 px square inside the field, 8 px from its left edge, in the gizmo's axis colour (X red, Y green, Z blue).
 - **Slider: one field that fills with the value** (slider B, decided 2026-12-12): SliderFill from the left up to the value, the
   number in it; drag across it to change, click to type. Every ranged value is drawn this way.
 - **Button:** Control, an icon (Lucide) and a word, centred together. Ghost buttons (no fill) only for icon-only "..." menus and
@@ -148,6 +151,9 @@ JetBrains Mono 15 on FieldFill.
 - 2026-12-17: asset fields as in Unreal's Details panel (a 64 px picture, the name with a searchable list, small buttons Use
   Selected / Find in Content Drawer; assets can also be dragged on); the Scene Hierarchy's eye as in Unity (hides in the editor's
   view only, the Active switch is in the Inspector); the eye shows under the mouse and on hidden rows.
+- 2026-12-17 (after the test): X / Y / Z in the gizmo's colours; selected text in Dear ImGui's blue (`TextSelection`), the one
+  blue in the theme; no see-through fills anywhere (status tabs, log rows); thumbnails on a dark backdrop. Pending: Material Editor
+  layout, toolbar / scene tabs, panel contrast (sheets `docs/ui-concepts/u10-*.png`).
 
 ## 9. Theme classes the panels use
 
