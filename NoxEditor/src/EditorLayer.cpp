@@ -333,7 +333,7 @@ namespace Nox
                 m_ViewportTools.MeasureTool = false;
                 m_ViewportTools.MeasureStage = 0;
             }
-            m_ViewportToolbar.Sync();
+            SyncViewportBars();
         });
         m_InspectorPanel.SetSelectEntityCallback([this](Entity entity)
         {
@@ -2759,8 +2759,7 @@ namespace Nox
         {
             if (m_ViewportSlotRoots[index] && m_ExtraViewportHosts[index] && index != m_ActiveViewport)
             {
-                m_ViewportSlotRoots[index]->ClearChildren();
-                m_ViewportSlotRoots[index]->AddChild(m_ExtraViewportHosts[index]);
+                SetViewportSlotContent(index, m_ExtraViewportHosts[index]);
             }
             if (m_ViewportDockSpace && !m_ViewportDockSpace->FindNodeByPanelTitle(slot.Title))
             {
@@ -2819,16 +2818,17 @@ namespace Nox
         previous.DrawnSize = { 0, 0 };
         m_EditorCamera = next.Camera;
         m_ActiveViewport = index;
+        // The renderer's view mode becomes this viewport's (a debug view other than Base Color stays with the viewport it was used in).
+        if (m_Renderer)
+            m_Renderer->setDebugMode((next.ShowFlags & Renderer::ExtraViewUnlit) ? 1u : 0u);
 
         if (m_ViewportSlotRoots[prevIdx] && m_ExtraViewportHosts[prevIdx])
         {
-            m_ViewportSlotRoots[prevIdx]->ClearChildren();
-            m_ViewportSlotRoots[prevIdx]->AddChild(m_ExtraViewportHosts[prevIdx]);
+            SetViewportSlotContent(prevIdx, m_ExtraViewportHosts[prevIdx]);
         }
         if (m_ViewportSlotRoots[index] && m_ActiveViewportHost)
         {
-            m_ViewportSlotRoots[index]->ClearChildren();
-            m_ViewportSlotRoots[index]->AddChild(m_ActiveViewportHost);
+            SetViewportSlotContent(index, m_ActiveViewportHost);
             const NoxUI::UIRect& b = m_ViewportSlotRoots[index]->GetBounds();
             const float pixelScale = m_ViewportCanvas ? m_ViewportCanvas->PixelScale() : 1.0f; // (the camera works in render pixels)
             if (b.Width() > 1.0f && b.Height() > 1.0f)
@@ -2840,7 +2840,7 @@ namespace Nox
         SyncOrthoRenderSettings(wasOrthographic);
         if (m_Renderer)
             m_Renderer->ResetCameraHistory();
-        m_ViewportToolbar.Sync();
+        SyncViewportBars();
     }
 
     void EditorLayer::ApplyViewportLayout(ViewportLayout layout)
@@ -2896,8 +2896,7 @@ namespace Nox
             slot.Open = true;
             if (index != m_ActiveViewport && m_ViewportSlotRoots[index] && m_ExtraViewportHosts[index])
             {
-                m_ViewportSlotRoots[index]->ClearChildren();
-                m_ViewportSlotRoots[index]->AddChild(m_ExtraViewportHosts[index]);
+                SetViewportSlotContent(index, m_ExtraViewportHosts[index]);
             }
         };
 
@@ -3002,7 +3001,7 @@ namespace Nox
             slot.SinceDrawn = 0.0f;
 
             shaderio::PushConstantGrid grid{};
-            const bool showGrid = (m_SceneState != SceneState::Play && m_ViewportTools.ShowGrid && slot.ShowGrid);
+            const bool showGrid = (m_SceneState != SceneState::Play && slot.ShowGrid);
             if (showGrid)
             {
                 const EditorViewMode mode = slot.Camera.GetViewMode();
@@ -3144,45 +3143,43 @@ namespace Nox
         }
     }
 
-    std::vector<NoxUI::UIMenuItem> EditorLayer::BuildViewportOptionsItems(int index)
+    void EditorLayer::SetViewportSlotContent(int index, const Ref<NoxUI::UIElement>& host)
     {
-        ViewportSlot& slot = m_Viewports[index];
-        auto toggleFlag = [&slot](uint32_t bit, bool inverted)
-        {
-            const bool on = ((slot.ShowFlags & bit) != 0) != inverted;
-            slot.ShowFlags = (!on != inverted) ? (slot.ShowFlags | bit) : (slot.ShowFlags & ~bit);
-        };
-        const bool lit = (slot.ShowFlags & Renderer::ExtraViewUnlit) == 0;
-        const bool wf = (slot.ShowFlags & Renderer::ExtraViewWireframe) != 0;
-        const bool sky = (slot.ShowFlags & Renderer::ExtraViewNoSky) == 0;
-        const bool particles = (slot.ShowFlags & Renderer::ExtraViewNoParticles) == 0;
-        const bool outline = (slot.ShowFlags & Renderer::ExtraViewOutline) != 0;
+        const Ref<NoxUI::UIElement>& root = m_ViewportSlotRoots[index];
+        if (!root || !host)
+            return;
+        root->ClearChildren();
+        root->AddChild(host);
+        if (m_ViewportBarRoots[index])
+            root->AddChild(m_ViewportBarRoots[index]);
+    }
 
-        return {
-            {"While it is not the active viewport (full render)", "", {}, false, false, false, true},
-            {"Lit", "", [&slot]() { slot.ShowFlags &= ~Renderer::ExtraViewUnlit; }, false, true, lit},
-            {"Unlit", "", [&slot]() { slot.ShowFlags |= Renderer::ExtraViewUnlit; }, false, true, !lit, false,
-             "Base colors without lighting or exposure."},
-            {"", "", {}, true},
-            {"Wireframe", "", [toggleFlag]() mutable { toggleFlag(Renderer::ExtraViewWireframe, false); }, false, true, wf, false,
-             "The triangles' edges over the image."},
-            {"Sky", "", [toggleFlag]() mutable { toggleFlag(Renderer::ExtraViewNoSky, true); }, false, true, sky, false,
-             "The sky behind the geometry (off: black)."},
-            {"Particles", "", [toggleFlag]() mutable { toggleFlag(Renderer::ExtraViewNoParticles, true); }, false, true, particles, false,
-             "The scene's particle systems."},
-            {"Selection Outline", "", [toggleFlag]() mutable { toggleFlag(Renderer::ExtraViewOutline, false); }, false, true, outline, false,
-             "The orange outline of the selected entities."},
-            {"Grid", "", [&slot]() { slot.ShowGrid = !slot.ShowGrid; }, false, true, slot.ShowGrid},
-            {"", "", {}, true},
-            {"Full Resolution", "", [&slot]() { slot.ResolutionIndex = 0; }, false, true, slot.ResolutionIndex == 0},
-            {"Half Resolution", "", [&slot]() { slot.ResolutionIndex = 1; }, false, true, slot.ResolutionIndex == 1},
-            {"Quarter Resolution", "", [&slot]() { slot.ResolutionIndex = 2; }, false, true, slot.ResolutionIndex == 2},
-            {"", "", {}, true},
-            {"Camera Position", "", [&slot]() { slot.ShowCameraPosition = !slot.ShowCameraPosition; }, false, true, slot.ShowCameraPosition, false,
-             "Show world-unit coordinates next to the axis indicator."},
-            {"Realtime", "", [&slot]() { slot.Realtime = !slot.Realtime; }, false, true, slot.Realtime, false,
-             "Off: drawn again only when its camera, the scene or the selection change."}
-        };
+    void EditorLayer::ApplyActiveViewportView()
+    {
+        if (!m_Renderer)
+            return;
+        ViewportSlot& slot = m_Viewports[m_ActiveViewport];
+        // The renderer's debug view is the viewport in use's view mode (Renderer Settings can change it too): Base Color is Unlit.
+        if (m_Renderer->getDebugMode() == 1)
+            slot.ShowFlags |= Renderer::ExtraViewUnlit;
+        else
+            slot.ShowFlags &= ~Renderer::ExtraViewUnlit;
+        uint32_t flags = slot.ShowFlags;
+        // A game being played shows its sky and particles whatever the viewport's Show says (the editor's view, not the game's).
+        if (m_SceneState == SceneState::Play)
+            flags &= ~(Renderer::ExtraViewNoSky | Renderer::ExtraViewNoParticles);
+        m_Renderer->setMainViewFlags(flags);
+        m_Renderer->setWireframeOverlay((slot.ShowFlags & Renderer::ExtraViewWireframe) != 0);
+    }
+
+    void EditorLayer::SyncViewportBars()
+    {
+        m_ToolStrip.Sync();
+        for (int index = 0; index < kMaxViewports; ++index)
+        {
+            if (m_Viewports[index].Open)
+                m_ViewportBars[index].Sync();
+        }
     }
 
     int EditorLayer::GridPlaneAxis() const
@@ -3570,7 +3567,7 @@ namespace Nox
             m_Renderer->BeginScene(m_EditorCamera);
         }
 
-        if (m_SceneState != SceneState::Play && m_ViewportTools.ShowGrid)
+        if (m_SceneState != SceneState::Play && m_Viewports[m_ActiveViewport].ShowGrid)
             DrawWorldGrid();
 
         if (m_SceneState != SceneState::Play && m_ViewportTools.ShowReferenceFigure)
@@ -4946,6 +4943,7 @@ namespace Nox
                 selectedIDs.push_back(static_cast<int32_t>(static_cast<uint32_t>(entity)));
         }
         m_Renderer->SetSelectedEntityID(selectedIDs);
+        ApplyActiveViewportView();
 
         SyncCameraProxyMeshes();
         OnOverlayRender();
@@ -4953,7 +4951,7 @@ namespace Nox
         AssetPreviewRenderer::Get().Update(); // the Content Browser thumbnail in progress
         UpdateHistory();
         RefreshToolBar();
-        m_ViewportToolbar.Sync();
+        SyncViewportBars();
 
         m_StatusRefreshTimer += ts;
         if (m_StatusRefreshTimer >= 0.25f)
@@ -5248,12 +5246,11 @@ namespace Nox
             return true;
         };
 
-        Ref<NoxUI::UIElement> overlayToolbar = m_ViewportToolbar.Build(m_Renderer, &m_EditorCamera, &m_ViewportTools, {
-            .SetViewMode = [this](EditorViewMode mode) { SetViewMode(mode); },
-            .SnapToFloor = [this]() { SnapSelectionToFloor(); },
+        // The tools for every viewport, in one strip between the tab row and the viewports.
+        m_ToolStripRoot = m_ToolStrip.Build(m_Renderer, &m_ViewportTools, {
             .SnapToGrid = [this]() { SnapSelectionToGrid(); },
-            .GetShowCameraPosition = [this]() { return m_Viewports[m_ActiveViewport].ShowCameraPosition; },
-            .SetShowCameraPosition = [this](bool show) { m_Viewports[m_ActiveViewport].ShowCameraPosition = show; }
+            .ApplyLayout = [this](int layout) { ApplyViewportLayout(static_cast<ViewportLayout>(layout)); },
+            .OpenViewportCount = [this]() { return OpenViewportCount(); }
         });
 
         // Floating scene load progress banner inside the bottom center of the viewport
@@ -5298,7 +5295,6 @@ namespace Nox
         viewportHost->AnchorOffsets = { 0.0f, 0.0f, 0.0f, 0.0f };
         viewportHost->AddChild(m_ViewportImage);
         viewportHost->AddChild(m_ViewportCanvas);
-        viewportHost->AddChild(overlayToolbar);
         viewportHost->AddChild(m_SceneLoadBanner);
         m_ActiveViewportHost = viewportHost;
 
@@ -5322,6 +5318,7 @@ namespace Nox
                 .Camera = &m_Viewports[index].Camera,
                 .Selection = &m_Selection,
                 .GizmoMode = &m_ViewportTools.GizmoMode,
+                .Space = &m_ViewportTools.Space,
                 .ShowCameraPosition = &m_Viewports[index].ShowCameraPosition,
                 .ShowFlags = &m_Viewports[index].ShowFlags,
                 .ResolutionIndex = &m_Viewports[index].ResolutionIndex,
@@ -5345,11 +5342,29 @@ namespace Nox
             auto root = NoxUI::MakeUI<NoxUI::UIAnchorBox>();
             root->WidthMode = NoxUI::UISizeMode::Fill;
             root->HeightMode = NoxUI::UISizeMode::Fill;
-            root->AddChild(index == m_ActiveViewport ? m_ActiveViewportHost : m_ExtraViewportHosts[index]);
             m_ViewportSlotRoots[index] = root;
+            m_ViewportBarRoots[index] = m_ViewportBars[index].Build({
+                .Render = m_Renderer,
+                .Tools = &m_ViewportTools,
+                .Camera = [this, index]() -> EditorCamera* { return index == m_ActiveViewport ? &m_EditorCamera : &m_Viewports[index].Camera; },
+                .IsActive = [this, index]() { return index == m_ActiveViewport; },
+                .SetViewMode = [this, index](EditorViewMode mode)
+                {
+                    if (index == m_ActiveViewport)
+                        SetViewMode(mode);
+                    else
+                        m_Viewports[index].Camera.SetViewMode(mode);
+                },
+                .ShowFlags = &m_Viewports[index].ShowFlags,
+                .ShowGrid = &m_Viewports[index].ShowGrid,
+                .ResolutionIndex = &m_Viewports[index].ResolutionIndex,
+                .Realtime = &m_Viewports[index].Realtime,
+                .ShowCameraPosition = &m_Viewports[index].ShowCameraPosition
+            });
+            SetViewportSlotContent(index, index == m_ActiveViewport ? m_ActiveViewportHost : m_ExtraViewportHosts[index]);
         }
 
-        // Play / Simulate / Pause / Step / Play Settings: icon buttons (Lucide) in one pill, centred in the viewports' top row.
+        // Play / Simulate / Pause / Step / Play Settings: icon buttons (Lucide) in one pill, centred in the menu bar's row.
         // The text is the tooltip's subject and what a program without the icon set shows.
         const auto makePlayButton = [](const std::string& text, const char* icon, const std::string& tip, std::function<void()> onClick)
         {
@@ -5424,19 +5439,13 @@ namespace Nox
         m_DocumentTabsBox->HeightMode = NoxUI::UISizeMode::Auto;
         m_DocumentTabsBox->VAlign = NoxUI::UIAlignment::Center;
 
-        // The viewports' top row (only as wide as the viewports): tabs at the left, the play pill in the middle, the multiplayer
-        // status at the right. The two sides share the width equally, so the pill stays centred; long tab lists are clipped.
+        // The viewports' top row (only as wide as the viewports): the document tabs, the whole width (the play controls are in the
+        // menu bar's row, so many open tabs never run into them). Long tab lists are clipped.
         m_ViewportTabsSlot = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Horizontal, 0.0f);
         m_ViewportTabsSlot->WidthMode = NoxUI::UISizeMode::Fill;
         m_ViewportTabsSlot->HeightMode = NoxUI::UISizeMode::Fill;
         m_ViewportTabsSlot->ClipChildren = true;
-        auto rightSpacer = NoxUI::MakeUI<NoxUI::UIElement>();
-        rightSpacer->WidthMode = NoxUI::UISizeMode::Fill;
-        auto rightSlot = NoxUI::HStack(0.0f, { rightSpacer, m_PlayNetStatusLabel }).Get();
-        rightSlot->WidthMode = NoxUI::UISizeMode::Fill;
-        rightSlot->HeightMode = NoxUI::UISizeMode::Fill;
-        rightSlot->ClipChildren = true;
-        m_ViewportTopRow = NoxUI::HStack(8.0f, { m_ViewportTabsSlot, m_ToolBar, rightSlot }).Padding(6.0f, 4.0f).Get();
+        m_ViewportTopRow = NoxUI::HStack(8.0f, { m_ViewportTabsSlot }).Padding(6.0f, 4.0f).Get();
         m_ViewportTopRow->WidthMode = NoxUI::UISizeMode::Fill;
         m_ViewportTopRow->HeightMode = NoxUI::UISizeMode::Fixed;
         m_ViewportTopRow->FixedSize = { 0.0f, 44.0f };
@@ -5478,7 +5487,7 @@ namespace Nox
         }
 
         // Dock outer panels: Viewports Center -> Scene Hierarchy Left -> Toolbar Top of Viewports (no tab strip)
-        auto viewportsRoot = NoxUI::VStack(0.0f, { m_ViewportTopRow, m_ViewportDockSpace }).Get();
+        auto viewportsRoot = NoxUI::VStack(0.0f, { m_ViewportTopRow, m_ToolStripRoot, m_ViewportDockSpace }).Get();
         viewportsRoot->WidthMode = NoxUI::UISizeMode::Fill;
         viewportsRoot->HeightMode = NoxUI::UISizeMode::Fill;
         uiLayer->AddPanel(
@@ -5641,6 +5650,11 @@ namespace Nox
         menuBar->AddDynamicMenu("Edit", [this]() -> std::vector<NoxUI::UIMenuItem>
         {
             const bool editing = m_SceneState == SceneState::Edit;
+            std::vector<NoxUI::UIMenuItem> displayUnitItems;
+            const char* unitNames[] = { "cm", "m", "auto" };
+            const int unit = static_cast<int>(WorldUnits::GetDisplayUnit());
+            for (int i = 0; i < 3; ++i)
+                displayUnitItems.push_back({unitNames[i], "", [i]() { WorldUnits::SetDisplayUnit(static_cast<WorldUnits::DisplayUnit>(i)); }, false, true, unit == i});
             const std::string undoLabel = m_History.CanUndo() ? "Undo " + m_History.GetUndoName() : std::string("Undo");
             const std::string redoLabel = m_History.CanRedo() ? "Redo " + m_History.GetRedoName() : std::string("Redo");
             char historyText[96];
@@ -5654,6 +5668,10 @@ namespace Nox
                 {"Duplicate", m_Commands.ShortcutText("Edit.Duplicate"), [this]() { m_Commands.Execute("Edit.Duplicate"); }, false, m_Commands.CanExecute("Edit.Duplicate")},
                 {"Delete", m_Commands.ShortcutText("Edit.Delete"), [this]() { m_Commands.Execute("Edit.Delete"); }, false, m_Commands.CanExecute("Edit.Delete")},
                 {"Snap Selection to Floor", m_Commands.ShortcutText("Edit.SnapToFloor"), [this]() { m_Commands.Execute("Edit.SnapToFloor"); }, false, m_Commands.CanExecute("Edit.SnapToFloor")},
+                {"", "", {}, true},
+                {"Display Units", "", {}, false, true, false, false,
+                 "How lengths are written in the size readouts (Inspector, Content Browser) and the Measure Tool: always cm, always m, or cm below one metre and m above.",
+                 displayUnitItems},
                 {"", "", {}, true},
                 {"Keyboard Shortcuts", "", [this]() { m_Commands.Execute("Edit.KeyboardShortcuts"); }, false, true, false, false,
                  "Every command and its keys; click a key to change it."},
@@ -5722,17 +5740,6 @@ namespace Nox
                             OpenViewport(index);
                     },
                     false, true, open
-                });
-            }
-            viewportItems.push_back({"", "", {}, true});
-            for (int index = 0; index < kMaxViewports; ++index)
-            {
-                viewportItems.push_back({
-                    std::string(m_Viewports[index].Title) + " Options",
-                    "",
-                    {},
-                    false, true, false, false, "",
-                    BuildViewportOptionsItems(index)
                 });
             }
             viewportItems.push_back({"", "", {}, true});
@@ -5869,26 +5876,43 @@ namespace Nox
             return items;
         });
 
-        auto spacer = NoxUI::MakeUI<NoxUI::UIElement>();
-        spacer->WidthMode = NoxUI::UISizeMode::Fill;
-        menuBar->AddChild(spacer);
-
         Renderer* renderer = Application::Get().GetRenderer();
         auto vsyncBox = NoxUI::CheckBox("VSync", renderer ? renderer->getVSync() : false, [renderer](bool enabled)
         {
             if (renderer)
                 renderer->setVSync(enabled);
         }).VAlign(NoxUI::UIAlignment::Center).Margin(6.0f, 0.0f);
-        menuBar->AddChild(vsyncBox);
 
         m_FpsLabel = NoxUI::Label("FPS: --.-").VAlign(NoxUI::UIAlignment::Center).Margin(10.0f, 0.0f);
         m_FpsLabel->UseColorOverride = true;
         m_FpsLabel->ColorOverride = NoxUI::ThemeColor("FpsText", { 0.72f, 0.76f, 0.82f, 1.0f });
-        menuBar->AddChild(m_FpsLabel);
+
+        // The menu bar's row: the menus at the left, the play controls in the middle of the window (one place for the whole editor,
+        // as Unity's toolbar and Unreal's Play), the multiplayer status, VSync and FPS at the right. The two sides share the width
+        // equally, so the pill stays centred; each side clips what does not fit.
+        menuBar->DrawBackground = false;
+        menuBar->WidthMode = NoxUI::UISizeMode::Auto;
+        auto menuSide = NoxUI::HStack(0.0f, { menuBar }).Get();
+        menuSide->WidthMode = NoxUI::UISizeMode::Fill;
+        menuSide->HeightMode = NoxUI::UISizeMode::Auto;
+        menuSide->ClipChildren = true;
+        auto statusSpacer = NoxUI::MakeUI<NoxUI::UIElement>();
+        statusSpacer->WidthMode = NoxUI::UISizeMode::Fill;
+        auto statusSide = NoxUI::HStack(0.0f, { statusSpacer, m_PlayNetStatusLabel, vsyncBox, m_FpsLabel }).Get();
+        statusSide->WidthMode = NoxUI::UISizeMode::Fill;
+        statusSide->HeightMode = NoxUI::UISizeMode::Fill;
+        statusSide->ClipChildren = true;
+        auto menuRow = NoxUI::HStack(8.0f, { menuSide, m_ToolBar, statusSide }).Get();
+        menuRow->StyleClass = "MenuBar";
+        menuRow->DrawBackground = true;
+        menuRow->WidthMode = NoxUI::UISizeMode::Fill;
+        menuRow->HeightMode = NoxUI::UISizeMode::Auto;
+        menuRow->Padding = NoxUI::UIThickness::Symmetric(0.0f, 3.0f);
+        menuRow->Margin = NoxUI::UIThickness::Symmetric(0.0f, 0.0f);
 
         uiLayer->SetRoot(
             NoxUI::VStack(0.0f, {
-                           menuBar,
+                           menuRow,
                            m_AssetTabRow,
                            m_CenterArea,
                            m_StatusBar

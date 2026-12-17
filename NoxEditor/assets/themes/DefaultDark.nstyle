@@ -999,6 +999,88 @@ styles:
     fill: "$Surface2"
     text_color: "$Text"
 
+  # The tool strip under the tab row (one for every viewport: Select / Move / Rotate / Scale, World / Local, the pivot, snapping,
+  # Measure, the viewport layout). On the page colour; its groups are pills like the play controls'.
+  ToolStrip:
+    fill: "$Background"
+    border_thickness: 0
+    padding: [6, 0, 6, 6]
+    gap: 6
+
+  ToolGroup:
+    fill: "$Surface1"
+    border_thickness: 0
+    corner_radius: 10
+    padding: [3, 3]
+    gap: 2
+
+  # A tool: no fill at rest, one tone step under the mouse; the tool in use ("on") the lifted tone with the text colour.
+  ToolButton:
+    fill: "#00000000"
+    border_color: "#00000000"
+    border_thickness: 0
+    corner_radius: 8
+    padding: [8, 0]
+    height: 30
+    font_size: 14
+    font: Medium
+    text_color: "$TextMuted"
+    transition_ms: 80
+
+  "ToolButton:hover":
+    fill: "$Surface2"
+    border_color: "$Surface2"
+    text_color: "$Text"
+
+  "ToolButton:pressed":
+    fill: "$Surface3"
+    border_color: "$Surface3"
+
+  "ToolButton.on":
+    fill: "$Surface3"
+    border_color: "$Surface3"
+    text_color: "$Text"
+
+  "ToolButton.on:hover":
+    fill: "$SurfaceOn"
+    border_color: "$SurfaceOn"
+
+  ToolSeparator:
+    fill: "$Border"
+    border_thickness: 0
+
+  # Each viewport's own bar over its picture (camera view, view mode, Show, camera speed, "..."): solid pills at its top corners.
+  ViewportBarRow:
+    padding: [6, 6]
+    gap: 6
+
+  ViewportBar:
+    fill: "$Surface0"
+    border_thickness: 0
+    corner_radius: 9
+    padding: [3, 3]
+    gap: 2
+
+  ViewportBarButton:
+    fill: "#00000000"
+    border_color: "#00000000"
+    border_thickness: 0
+    corner_radius: 7
+    padding: [8, 0]
+    height: 28
+    font_size: 14
+    font: Medium
+    text_color: "$Text"
+    transition_ms: 80
+
+  "ViewportBarButton:hover":
+    fill: "$Surface2"
+    border_color: "$Surface2"
+
+  "ViewportBarButton:pressed":
+    fill: "$Surface3"
+    border_color: "$Surface3"
+
   # Popups float: a soft shadow and a faint edge so they read against panels of the same grey.
   MenuPopup:
     fill: "$Surface1"

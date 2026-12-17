@@ -1229,6 +1229,11 @@ namespace Nox
         // Editor: every mesh's triangle edges over the image (Show > Wireframe).
         void setWireframeOverlay(bool enabled) { m_wireframeOverlay = enabled; }
         bool getWireframeOverlay() const { return m_wireframeOverlay; }
+        // Editor: the Show flags of the viewport in use (the camera's own view), the same bits as an extra view's: ExtraViewNoSky
+        // (black behind the geometry), ExtraViewNoParticles (no particle systems), ExtraViewOutline (the selection's outline; off
+        // hides it). Unlit and Wireframe there are the debug view and the wireframe overlay. A game (no editor) never sets it.
+        void setMainViewFlags(uint32_t flags) { m_mainViewFlags = flags; }
+        uint32_t getMainViewFlags() const { return m_mainViewFlags; }
         void setOITEnabled(bool enabled) { m_oitEnabled = enabled; }
         bool getOITEnabled() const { return m_oitEnabled; }
         // How OIT weights the layers (Passes/AVBOITPasses.cpp, OITShared.slang): AVBOIT (adaptive voxel-based OIT, Drobot, SIGGRAPH
@@ -2369,6 +2374,7 @@ namespace Nox
         bool m_refractionEnabled = true;
         bool m_oitEnabled = false;
         bool m_wireframeOverlay = false;
+        uint32_t m_mainViewFlags = ExtraViewOutline;
         nri::Pipeline m_wireframePipeline;
         bool m_rtRefractionEnabled = true;
         // NRD

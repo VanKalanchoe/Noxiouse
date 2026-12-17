@@ -357,7 +357,7 @@ namespace Nox
 
     void Renderer::addSelectionMaskPass()
     {
-        if (m_SelectedEntityIDs.empty() || !m_outlinePipeline || !m_selectionMaskPipeline)
+        if (m_SelectedEntityIDs.empty() || !m_outlinePipeline || !(m_mainViewFlags & ExtraViewOutline) || !m_selectionMaskPipeline)
             return;
 
         // The selected entities' instances in the draw list (every bucket: the outline is about the shape, not the shading),
@@ -440,7 +440,7 @@ namespace Nox
 
     void Renderer::addOutlinePass()
     {
-        if (m_SelectedEntityIDs.empty() || !m_outlinePipeline)
+        if (m_SelectedEntityIDs.empty() || !m_outlinePipeline || !(m_mainViewFlags & ExtraViewOutline))
             return;
 
         const FrameGraphResources& resources = m_renderGraph.GetBlackboard().Get<FrameGraphResources>();

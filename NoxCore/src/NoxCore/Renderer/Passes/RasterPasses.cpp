@@ -1162,7 +1162,8 @@ namespace Nox
     {
         const bool hasCpuParticles = std::any_of(m_particleBatches.begin(), m_particleBatches.end(),
             [](const ParticleBatch& b) { return b.GpuIndirectBuffer == nullptr; });
-        if (m_particleBatches.empty() || !m_particlePipeline ||
+        // (The editor's Show > Particles off for the viewport in use: none drawn, the transparent surfaces' resolve still runs.)
+        if (m_particleBatches.empty() || !m_particlePipeline || (m_mainViewFlags & ExtraViewNoParticles) ||
             (hasCpuParticles && (m_particleBuffers.size() <= frameIndex || !m_particleBuffers[frameIndex])) ||
             m_frame.renderExtent.width == 0 || m_frame.renderExtent.height == 0)
         {
@@ -1456,7 +1457,7 @@ namespace Nox
                 }
 
                 // B. SKYBOX (Tested against depth == 0.0)
-                if (m_skyboxPipeline && m_environmentCubemap && m_debugMode == 0)
+                if (m_skyboxPipeline && m_environmentCubemap && m_debugMode == 0 && !(m_mainViewFlags & ExtraViewNoSky))
                 {
                     cmd.bindPipeline(NRI_PIPELINE_BIND_POINT_GRAPHICS, m_skyboxPipeline);
                     cursor.boundPipeline = &m_skyboxPipeline;

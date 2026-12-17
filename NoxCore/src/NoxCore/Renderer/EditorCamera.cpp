@@ -207,13 +207,21 @@ namespace Nox
 		dispatcher.Dispatch<MouseScrolledEvent>(Nox_BIND_EVENT_FN(EditorCamera::OnMouseScroll));
 	}
 
+	float EditorCamera::MinFlySpeed() { return WorldUnits::FromCentimeters(10.0f); }
+	float EditorCamera::MaxFlySpeed() { return WorldUnits::FromMeters(1000.0f); }
+
+	void EditorCamera::SetFlySpeed(float worldUnitsPerSecond)
+	{
+		m_FlySpeed = std::clamp(worldUnitsPerSecond, MinFlySpeed(), MaxFlySpeed());
+	}
+
 	bool EditorCamera::OnMouseScroll(MouseScrolledEvent& e)
 	{
 		float delta = e.GetYOffset() * 0.1f;
 		// While flying, the wheel changes fly speed instead of dollying (Godot / UE5).
 		if (!IsOrthographic() && !Input::IsKeyDown(Key::LeftAlt) && Input::IsKeyDown(Key::MouseRight))
 		{
-			m_FlySpeed = std::clamp(m_FlySpeed * std::exp(delta * 2.0f), WorldUnits::FromCentimeters(10.0f), WorldUnits::FromMeters(1000.0f));
+			SetFlySpeed(m_FlySpeed * std::exp(delta * 2.0f));
 			return false;
 		}
 		MouseZoom(delta);
