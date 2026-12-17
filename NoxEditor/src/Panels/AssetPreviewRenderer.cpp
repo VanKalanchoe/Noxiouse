@@ -231,10 +231,10 @@ namespace Nox
                 // The averaged image replaces the large one on screen (when the asset still has it: not dropped meanwhile).
                 if (auto shown = previews.m_Thumbnails.find(handle); shown != previews.m_Thumbnails.end())
                 {
-                    if (Ref<Texture2D> small = UploadPixels(pixels, width, height))
+                    if (Ref<Texture2D> averaged = UploadPixels(pixels, width, height))
                     {
                         Renderer::DeferAssetRelease(shown->second);
-                        shown->second = small;
+                        shown->second = averaged;
                     }
                 }
             }
