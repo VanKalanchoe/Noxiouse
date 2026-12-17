@@ -72,7 +72,11 @@ namespace Nox
         uint64_t ComputeSceneSignature() const;
         std::set<std::string> CollectFolderPaths() const;
         std::vector<Entity> CollectFolderContents(const std::string& path) const;
-        void SetFolderContentsActive(const std::string& path, bool active);
+        // The eye (Unity's scene visibility): hidden in the editor's view only (Scene::SetHiddenInEditor). The panel keeps what is
+        // hidden by id and hides it again in a scene rebuilt from its file (undo / redo); not saved, nothing in Play.
+        void SetHiddenInEditor(Entity entity, bool hidden);
+        void SetFolderContentsHidden(const std::string& path, bool hidden);
+        void ApplyHiddenInEditor();
         void FileEntities(const std::vector<Entity>& entities, const std::string& folderPath);
         void ReparentEntities(const std::vector<Entity>& entities, Entity parent);
         bool MoveFolder(const std::string& sourcePath, const std::string& targetParentFolder);
@@ -97,6 +101,7 @@ namespace Nox
         size_t m_MatchedEntities = 0;
         bool m_Filtering = false;
         std::unordered_set<UUID> m_OpenRows;
+        std::unordered_set<UUID> m_HiddenInEditor; // hidden by the eye (the editor's view only)
 
         std::string m_SearchFilter;
         uint64_t m_LastSignature = 0;

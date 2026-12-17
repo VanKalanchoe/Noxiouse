@@ -1628,6 +1628,22 @@ namespace Nox
         bool Inactive = true;
     };
 
+    // Hidden in the editor's view by the Scene Hierarchy's eye (Unity's scene visibility): what it draws -- meshes, particles,
+    // VFX, trails, beams, decals, volumes, sprites, text, a voxel world -- and its icons and gizmos are left out of the editor's
+    // viewport; it stays active (lights still light, physics and scripts run). Editor state only: not saved, not copied for Play
+    // (the game shows everything). Scene::SetHiddenInEditor adds and removes it.
+    struct EditorHiddenComponent
+    {
+        bool Hidden = true;
+    };
+
+    // On every entity that is hidden itself or below a hidden one (Scene::RefreshActiveTree keeps it, with
+    // InactiveInHierarchyComponent). Not saved.
+    struct EditorHiddenInHierarchyComponent
+    {
+        bool Hidden = true;
+    };
+
     // -------------------------------------------------------------------------
     // Splines & Spatial Route Graphs (docs/Splines_And_Navigation_Plan_2026-12.md)
     // -------------------------------------------------------------------------

@@ -81,6 +81,14 @@ namespace Nox
         glm::uvec2 GetViewportSize() const { return { m_ViewportWidth, m_ViewportHeight }; }
         // Unity's activeInHierarchy: false when the entity or one above it is switched off (InactiveComponent).
         bool IsActiveInHierarchy(entt::entity entity) const { return !m_Registry.all_of<InactiveInHierarchyComponent>(entity); }
+        // The Scene Hierarchy's eye (EditorHiddenComponent): hidden in the editor's view only, it and everything under it.
+        void SetHiddenInEditor(Entity entity, bool hidden);
+        bool IsHiddenInEditor(entt::entity entity) const { return m_Registry.all_of<EditorHiddenComponent>(entity); }
+        // Drawn in the editor's view: active, and neither it nor one above it hidden by the eye.
+        bool IsShownInEditor(entt::entity entity) const
+        {
+            return !m_Registry.any_of<InactiveInHierarchyComponent, EditorHiddenInHierarchyComponent>(entity);
+        }
 
         bool IsRunning() const { return m_IsRunning; }
         // The scene's part in a multiplayer game (docs/Networking_Plan_2026-11.md, NET2; Unreal's ENetMode): on a client the entities

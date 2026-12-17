@@ -73,11 +73,11 @@ namespace Nox
             AudioEngine::Play(desc);
         }
 
-        Ref<NoxUI::UILabel> Muted(const std::string& text, float size = 13.0f)
+        // A muted line of text (theme class PanelLabel; `styleClass` for another: TableHeader, InspectorNote).
+        Ref<NoxUI::UILabel> Muted(const std::string& text, const char* styleClass = "PanelLabel")
         {
-            Ref<NoxUI::UILabel> label(new NoxUI::UILabel(text, size));
-            label->UseColorOverride = true;
-            label->ColorOverride = NoxUI::ThemeColor("TextMuted", { 0.60f, 0.64f, 0.72f, 1.0f });
+            Ref<NoxUI::UILabel> label(new NoxUI::UILabel(text));
+            label->StyleClass = styleClass;
             label->VAlign = NoxUI::UIAlignment::Center;
             return label;
         }
@@ -90,8 +90,7 @@ namespace Nox
             {
                 HitTestMode = NoxUI::UIHitTestMode::Self;
                 WidthMode = NoxUI::UISizeMode::Fill;
-                HeightMode = NoxUI::UISizeMode::Fixed;
-                FixedSize = { 0.0f, 36.0f };
+                StyleClass = "ClipTimeline"; // (its height from the theme)
                 Tooltip = "Click or drag: move the playhead. Orange: notifies (events), green: sync markers, blue: the loop range.";
             }
             bool OnPointerDown(const NoxUI::UIPointerEvent& e) override
@@ -231,16 +230,21 @@ namespace Nox
 
     Ref<NoxUI::UIElement> AnimationClipEditor::BuildUI()
     {
-        auto root = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Vertical, 6.0f);
+        // Theme classes (style guide): EditorRoot (padding, gap), FieldRow (bars), EditorSplit (preview | controls), PanelColumn,
+        // ClipPreview / ClipTimeline (their sizes), FieldNarrow / FieldMedium / FieldWide / FieldCheck (the notify table's columns).
+        auto root = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Vertical, 0.0f);
         root->WidthMode = NoxUI::UISizeMode::Fill;
         root->HeightMode = NoxUI::UISizeMode::Fill;
-        root->StyleClass = "Surface";
+        root->StyleClass = "EditorRoot"; // (theme: the page colour, padding and gap; panel-height controls)
         root->DrawBackground = true;
-        root->Padding = NoxUI::UIThickness::All(10.0f);
+        root->PaddingFromStyle = true;
+        root->ChildStyleVariant = "panel";
         m_Root = root;
 
         // Toolbar: Save (lit while unsaved; the tab names the clip), the clip's figures.
-        auto bar = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Horizontal, 8.0f);
+        auto bar = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Horizontal, 0.0f);
+        bar->StyleClass = "FieldRow";
+        bar->VAlign = NoxUI::UIAlignment::Center;
         bar->WidthMode = NoxUI::UISizeMode::Fill;
         Ref<NoxUI::UIButton> save(new NoxUI::UIButton("Save", [this]() { Save(); }));
         bar->AddChild(save);
@@ -256,14 +260,14 @@ namespace Nox
         });
 
         // Preview and its controls.
-        auto previewRow = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Horizontal, 10.0f);
+        auto previewRow = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Horizontal, 0.0f);
+        previewRow->StyleClass = "EditorSplit";
         previewRow->WidthMode = NoxUI::UISizeMode::Fill;
-        Ref<NoxUI::UIImage> image(new NoxUI::UIImage(~0u, { 256.0f, 256.0f }));
-        image->WidthMode = NoxUI::UISizeMode::Fixed;
-        image->HeightMode = NoxUI::UISizeMode::Fixed;
-        image->FixedSize = { 256.0f, 256.0f };
+        Ref<NoxUI::UIImage> image(new NoxUI::UIImage(~0u, { 256.0f, 256.0f })); // (the preview is rendered 256 square)
+        image->StyleClasses = { "ClipPreview" };
         previewRow->AddChild(image);
-        auto controls = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Vertical, 6.0f);
+        auto controls = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Vertical, 0.0f);
+        controls->StyleClass = "PanelColumn";
         Ref<NoxUI::UIButton> play(new NoxUI::UIButton("Pause", [this]()
         {
             const AnimationSequence* clip = Clip(m_Clip);
@@ -279,8 +283,8 @@ namespace Nox
         controls->AddChild(Muted("Speed"));
         Ref<NoxUI::UIDragScalar> speed = CreateSliderField(m_Speed, -2.0f, 2.0f, [this](float v) { m_Speed = v; });
         speed->Format = "{:.2f}x";
-        speed->WidthMode = NoxUI::UISizeMode::Fixed;
-        speed->FixedSize = { 160.0f, 24.0f };
+        speed->WidthMode = NoxUI::UISizeMode::Auto;
+        speed->StyleClasses = { "FieldMedium" };
         controls->AddChild(speed);
         controls->AddChild(Muted("Preview Mesh"));
         Ref<NoxUI::UIButton> mesh(new NoxUI::UIButton("(none)"));
@@ -303,12 +307,11 @@ namespace Nox
                 items.push_back({ "No skeletal meshes in the project", "", {}, false, false, false, true });
             NoxUI::UIMenuPopup::ShowPopupMenu(*context, meshRaw->GetBounds(), std::move(items));
         };
-        mesh->WidthMode = NoxUI::UISizeMode::Fixed;
-        mesh->FixedSize = { 200.0f, 24.0f };
+        mesh->WidthMode = NoxUI::UISizeMode::Auto;
+        mesh->StyleClasses = { "FieldWide" };
         controls->AddChild(mesh);
-        auto meshNote = Muted("", 12.5f);
-        meshNote->UseColorOverride = true;
-        meshNote->ColorOverride = NoxUI::ThemeColor("StatusWarning", { 1.0f, 0.7f, 0.3f, 1.0f });
+        auto meshNote = Muted("", "InspectorNote");
+        meshNote->StyleVariant = "warning";
         controls->AddChild(meshNote);
         previewRow->AddChild(controls);
         root->AddChild(previewRow);
@@ -328,7 +331,9 @@ namespace Nox
 
         // Timeline and the loop range.
         root->AddChild(Ref<ClipTimeline>(new ClipTimeline(this, m_Clip)));
-        auto rangeRow = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Horizontal, 6.0f);
+        auto rangeRow = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Horizontal, 0.0f);
+        rangeRow->StyleClass = "FieldRow";
+        rangeRow->VAlign = NoxUI::UIAlignment::Center;
         rangeRow->WidthMode = NoxUI::UISizeMode::Fill;
         rangeRow->AddChild(Ref<NoxUI::UIButton>(new NoxUI::UIButton("Range Start Here", [this]() { RangeStart = Cursor; })));
         rangeRow->AddChild(Ref<NoxUI::UIButton>(new NoxUI::UIButton("Range End Here", [this]() { RangeEnd = Cursor; })));
@@ -344,13 +349,15 @@ namespace Nox
         });
 
         // Notifies.
-        auto addRow = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Horizontal, 6.0f);
+        auto addRow = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Horizontal, 0.0f);
+        addRow->StyleClass = "FieldRow";
+        addRow->VAlign = NoxUI::UIAlignment::Center;
         addRow->WidthMode = NoxUI::UISizeMode::Fill;
         addRow->AddChild(Muted("Notifies"));
         auto newName = NoxUI::MakeUI<NoxUI::UITextInput>();
         newName->Text = m_NewName;
-        newName->WidthMode = NoxUI::UISizeMode::Fixed;
-        newName->FixedSize = { 180.0f, 24.0f };
+        newName->WidthMode = NoxUI::UISizeMode::Auto;
+        newName->StyleClasses = { "FieldMedium" };
         newName->OnChanged = [this](const std::string& text) { m_NewName = text; };
         addRow->AddChild(newName);
         Ref<NoxUI::UIButton> add(new NoxUI::UIButton("Add at Playhead", [this]()
@@ -370,7 +377,8 @@ namespace Nox
         auto scroll = NoxUI::MakeUI<NoxUI::UIScrollView>();
         scroll->WidthMode = NoxUI::UISizeMode::Fill;
         scroll->HeightMode = NoxUI::UISizeMode::Fill;
-        m_Notifies = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Vertical, 3.0f);
+        m_Notifies = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Vertical, 0.0f);
+        m_Notifies->StyleClass = "PanelColumn";
         m_Notifies->WidthMode = NoxUI::UISizeMode::Fill;
         scroll->AddChild(m_Notifies);
         root->AddChild(scroll);
@@ -386,31 +394,34 @@ namespace Nox
             return;
         m_NotifyCount = clip->Notifies.size();
         const float duration = std::max(clip->Duration, 1e-3f);
-        auto header = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Horizontal, 6.0f);
-        for (const auto& [title, width] : std::initializer_list<std::pair<const char*, float>>{ { "Time", 110.0f }, { "Name", 200.0f }, { "Sync", 44.0f }, { "Sound", 160.0f } })
+        // The column titles take the same width classes as the fields under them.
+        auto header = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Horizontal, 0.0f);
+        header->StyleClass = "FieldRow";
+        for (const auto& [title, column] : std::initializer_list<std::pair<const char*, const char*>>{ { "Time", "FieldNarrow" }, { "Name", "FieldWide" }, { "Sync", "FieldCheck" }, { "Sound", "FieldMedium" } })
         {
-            auto label = Muted(title, 12.5f);
-            label->WidthMode = NoxUI::UISizeMode::Fixed;
-            label->FixedSize = { width, 18.0f };
+            auto label = Muted(title, "TableHeader");
+            label->StyleClasses = { column };
             header->AddChild(label);
         }
         m_Notifies->AddChild(header);
         for (size_t i = 0; i < clip->Notifies.size(); ++i)
         {
-            auto row = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Horizontal, 6.0f);
+            auto row = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Horizontal, 0.0f);
+            row->StyleClass = "FieldRow";
+            row->VAlign = NoxUI::UIAlignment::Center;
             row->WidthMode = NoxUI::UISizeMode::Fill;
             const auto notify = [this, i]() -> AnimationNotify* { AnimationSequence* c = Clip(m_Clip); return c && i < c->Notifies.size() ? &c->Notifies[i] : nullptr; };
             auto time = NoxUI::MakeUI<NoxUI::UIDragScalar>(clip->Notifies[i].Time, 0.005f, [this, notify](float v) { if (AnimationNotify* n = notify()) { n->Time = v; Edited(); } });
             time->Min = 0.0f;
             time->Max = duration;
             time->Format = "{:.3f} s";
-            time->WidthMode = NoxUI::UISizeMode::Fixed;
-            time->FixedSize = { 110.0f, 24.0f };
+            time->WidthMode = NoxUI::UISizeMode::Auto;
+            time->StyleClasses = { "FieldNarrow" };
             row->AddChild(time);
             auto name = NoxUI::MakeUI<NoxUI::UITextInput>();
             name->Text = clip->Notifies[i].Name;
-            name->WidthMode = NoxUI::UISizeMode::Fixed;
-            name->FixedSize = { 200.0f, 24.0f };
+            name->WidthMode = NoxUI::UISizeMode::Auto;
+            name->StyleClasses = { "FieldWide" };
             // Renamed when the edit ends (Enter or click away); an empty name puts the old one back.
             NoxUI::UITextInput* nameRaw = name.get();
             const auto applyName = [this, notify, nameRaw]()
@@ -430,15 +441,15 @@ namespace Nox
             row->AddChild(name);
             Ref<NoxUI::UICheckBox> sync(new NoxUI::UICheckBox("", clip->Notifies[i].SyncMarker, [this, notify](bool v) { if (AnimationNotify* n = notify()) { n->SyncMarker = v; Edited(); } }));
             sync->Tooltip = "Sync marker: not raised as an event; blend spaces line their clips up at markers of the same name (e.g. L and R where each foot plants)";
-            sync->WidthMode = NoxUI::UISizeMode::Fixed;
-            sync->FixedSize = { 44.0f, 24.0f };
+            sync->WidthMode = NoxUI::UISizeMode::Auto;
+            sync->StyleClasses = { "FieldCheck" };
             row->AddChild(sync);
             Ref<NoxUI::UIButton> sound(new NoxUI::UIButton("Add Sound"));
             NoxUI::UIButton* soundRaw = sound.get();
             sound->OnClick = [this, i, soundRaw]() { ShowSoundSettings(i, soundRaw->GetBounds()); };
             sound->Tooltip = "Play Sound: a sound this notify plays where the character is (or at a bone), optionally picked by the physical surface under it.";
-            sound->WidthMode = NoxUI::UISizeMode::Fixed;
-            sound->FixedSize = { 160.0f, 24.0f };
+            sound->WidthMode = NoxUI::UISizeMode::Auto;
+            sound->StyleClasses = { "FieldMedium" };
             row->AddChild(sound);
             row->AddChild(Ref<NoxUI::UIButton>(new NoxUI::UIButton("Go to", [this, notify]() { if (AnimationNotify* n = notify()) { Cursor = n->Time; Playing = false; } })));
             row->AddChild(Ref<NoxUI::UIButton>(new NoxUI::UIButton("Delete", [this, i]()
@@ -481,9 +492,10 @@ namespace Nox
         if (!context || !clip || index >= clip->Notifies.size())
             return;
         AnimationNotify* n = &clip->Notifies[index];
-        auto box = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Vertical, 4.0f);
-        box->Padding = NoxUI::UIThickness::All(10.0f);
-        box->FixedSize = { 460.0f, 0.0f };
+        auto box = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Vertical, 0.0f);
+        box->StyleClass = "PopupForm"; // (its width, padding and gap from the theme)
+        box->PaddingFromStyle = true;
+        box->ChildStyleVariant = "panel";
         NoxUI::UIPropertyRows rows(box, context);
         rows.Header("Play Sound: " + n->Name);
         const auto changed = [this]() { Edited(); };

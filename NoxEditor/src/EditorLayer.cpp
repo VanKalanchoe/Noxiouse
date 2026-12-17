@@ -356,6 +356,16 @@ namespace Nox
             m_ContentBrowserPanel.ShowNewAsset(created);
         });
         m_ContentBrowserPanel.SetOpenAssetCallback([this](AssetHandle handle) { OpenAsset(handle); });
+        // The Inspector's asset fields: Use Selected, Find in Content Drawer (opens the drawer, or brings its docked tab to the
+        // front), a double click on the picture.
+        SetAssetFieldHooks({
+            [this]() { return m_ContentBrowserPanel.GetSelectedAsset(); },
+            [this](AssetHandle handle)
+            {
+                ShowPage(DrawerPage::Content);
+                m_ContentBrowserPanel.RevealAsset(handle);
+            },
+            [this](AssetHandle handle) { OpenAsset(handle); } });
         m_ContentBrowserPanel.SetCreateVariantCallback([this](AssetHandle base, const std::filesystem::path& folder) { return CreateVariant(base, folder); });
         m_ContentBrowserPanel.SetReplaceReferencesCallback([this](AssetHandle from, AssetHandle to) { ReplaceReferences(from, to); });
         m_ContentBrowserPanel.SetCreatePrefabCallback([this](uint64_t dragId, const std::filesystem::path& folder)
@@ -453,6 +463,7 @@ namespace Nox
         AssetPreviewRenderer::Get().Clear();
         AssetPreviewRenderer::Get().SetSphereProvider({}); // (it called into this layer)
         AssetPreviewRenderer::SetRenderer(nullptr);
+        SetAssetFieldHooks({}); // (they reach this layer)
         if (Project::GetActive() && Project::GetActive()->GetEditorAssetManager())
             Project::GetActive()->GetEditorAssetManager()->Shutdown();
         if (m_ReturningToProjectManager)
@@ -3077,7 +3088,7 @@ namespace Nox
         auto cameras = m_ActiveScene->GetAllEntitiesWith<WorldTransformComponent, CameraComponent>();
         for (auto entity : cameras)
         {
-            if (!m_ActiveScene->IsActiveInHierarchy(entity))
+            if (!m_ActiveScene->IsShownInEditor(entity))
                 continue;
 
             const uint32_t key = static_cast<uint32_t>(entity);
@@ -3350,7 +3361,7 @@ namespace Nox
         auto boxView = m_ActiveScene->GetAllEntitiesWith<WorldTransformComponent, BoxCollider3DComponent>();
         for (auto entity : boxView)
         {
-            if (!m_ActiveScene->IsActiveInHierarchy(entity))
+            if (!m_ActiveScene->IsShownInEditor(entity))
                 continue;
             auto [wtc, box] = boxView.get<WorldTransformComponent, BoxCollider3DComponent>(entity);
             const glm::vec4 color = colorOf(entity);
@@ -3370,7 +3381,7 @@ namespace Nox
         auto sphereView = m_ActiveScene->GetAllEntitiesWith<WorldTransformComponent, SphereCollider3DComponent>();
         for (auto entity : sphereView)
         {
-            if (!m_ActiveScene->IsActiveInHierarchy(entity))
+            if (!m_ActiveScene->IsShownInEditor(entity))
                 continue;
             auto [wtc, sphere] = sphereView.get<WorldTransformComponent, SphereCollider3DComponent>(entity);
             const glm::vec4 color = colorOf(entity);
@@ -3384,7 +3395,7 @@ namespace Nox
         auto capsuleView = m_ActiveScene->GetAllEntitiesWith<WorldTransformComponent, CapsuleCollider3DComponent>();
         for (auto entity : capsuleView)
         {
-            if (!m_ActiveScene->IsActiveInHierarchy(entity))
+            if (!m_ActiveScene->IsShownInEditor(entity))
                 continue;
             auto [wtc, capsule] = capsuleView.get<WorldTransformComponent, CapsuleCollider3DComponent>(entity);
             const glm::vec3 worldScale = DecomposeWorldScale(m_Renderer->ToRenderSpace(wtc.WorldMatrix));
@@ -3397,7 +3408,7 @@ namespace Nox
         auto characterView = m_ActiveScene->GetAllEntitiesWith<WorldTransformComponent, CharacterController3DComponent>();
         for (auto entity : characterView)
         {
-            if (!m_ActiveScene->IsActiveInHierarchy(entity))
+            if (!m_ActiveScene->IsShownInEditor(entity))
                 continue;
             auto [wtc, controller] = characterView.get<WorldTransformComponent, CharacterController3DComponent>(entity);
             const float radius = std::max(controller.Radius, WorldUnits::FromCentimeters(1.0f));
@@ -3409,7 +3420,7 @@ namespace Nox
         auto cylinderView = m_ActiveScene->GetAllEntitiesWith<WorldTransformComponent, CylinderCollider3DComponent>();
         for (auto entity : cylinderView)
         {
-            if (!m_ActiveScene->IsActiveInHierarchy(entity))
+            if (!m_ActiveScene->IsShownInEditor(entity))
                 continue;
             auto [wtc, cylinder] = cylinderView.get<WorldTransformComponent, CylinderCollider3DComponent>(entity);
             const glm::vec4 color = colorOf(entity);
@@ -3443,7 +3454,7 @@ namespace Nox
         auto planeView = m_ActiveScene->GetAllEntitiesWith<WorldTransformComponent, PlaneCollider3DComponent>();
         for (auto entity : planeView)
         {
-            if (!m_ActiveScene->IsActiveInHierarchy(entity))
+            if (!m_ActiveScene->IsShownInEditor(entity))
                 continue;
             auto [wtc, plane] = planeView.get<WorldTransformComponent, PlaneCollider3DComponent>(entity);
             const glm::vec4 color = colorOf(entity);
@@ -3487,7 +3498,7 @@ namespace Nox
         auto animatorView = m_ActiveScene->GetAllEntitiesWith<WorldTransformComponent, AnimatorComponent>();
         for (auto entity : animatorView)
         {
-            if (!m_ActiveScene->IsActiveInHierarchy(entity))
+            if (!m_ActiveScene->IsShownInEditor(entity))
                 continue;
             auto [wtc, animator] = animatorView.get<WorldTransformComponent, AnimatorComponent>(entity);
             const AnimationGraphInstance& graph = animator.GraphInstance;
@@ -3519,7 +3530,7 @@ namespace Nox
         auto meshView = m_ActiveScene->GetAllEntitiesWith<WorldTransformComponent, MeshCollider3DComponent>();
         for (auto entity : meshView)
         {
-            if (!m_ActiveScene->IsActiveInHierarchy(entity))
+            if (!m_ActiveScene->IsShownInEditor(entity))
                 continue;
             auto [wtc, mesh] = meshView.get<WorldTransformComponent, MeshCollider3DComponent>(entity);
             if (mesh.Mesh == 0)
@@ -3630,7 +3641,7 @@ namespace Nox
                 auto dirLights = m_ActiveScene->GetAllEntitiesWith<WorldTransformComponent, DirectionalLightComponent>();
                 for (auto entity : dirLights)
                 {
-                    if (!m_ActiveScene->IsActiveInHierarchy(entity))
+                    if (!m_ActiveScene->IsShownInEditor(entity))
                         continue;
                     auto [wtc, light] = dirLights.get<WorldTransformComponent, DirectionalLightComponent>(entity);
                     const bool isSel = selected && static_cast<entt::entity>(selected) == entity;
@@ -3658,7 +3669,7 @@ namespace Nox
                 auto pointLights = m_ActiveScene->GetAllEntitiesWith<WorldTransformComponent, PointLightComponent>();
                 for (auto entity : pointLights)
                 {
-                    if (!m_ActiveScene->IsActiveInHierarchy(entity))
+                    if (!m_ActiveScene->IsShownInEditor(entity))
                         continue;
                     auto [wtc, light] = pointLights.get<WorldTransformComponent, PointLightComponent>(entity);
                     const bool isSel = selected && static_cast<entt::entity>(selected) == entity;
@@ -3686,7 +3697,7 @@ namespace Nox
                 auto spotLights = m_ActiveScene->GetAllEntitiesWith<WorldTransformComponent, SpotLightComponent>();
                 for (auto entity : spotLights)
                 {
-                    if (!m_ActiveScene->IsActiveInHierarchy(entity))
+                    if (!m_ActiveScene->IsShownInEditor(entity))
                         continue;
                     auto [wtc, light] = spotLights.get<WorldTransformComponent, SpotLightComponent>(entity);
                     const bool isSel = selected && static_cast<entt::entity>(selected) == entity;
@@ -3741,7 +3752,7 @@ namespace Nox
                 auto rectLights = m_ActiveScene->GetAllEntitiesWith<WorldTransformComponent, RectLightComponent>();
                 for (auto entity : rectLights)
                 {
-                    if (!m_ActiveScene->IsActiveInHierarchy(entity))
+                    if (!m_ActiveScene->IsShownInEditor(entity))
                         continue;
                     auto [wtc, light] = rectLights.get<WorldTransformComponent, RectLightComponent>(entity);
                     const bool isSel = selected && static_cast<entt::entity>(selected) == entity;
@@ -3769,7 +3780,7 @@ namespace Nox
                 auto discLights = m_ActiveScene->GetAllEntitiesWith<WorldTransformComponent, DiscLightComponent>();
                 for (auto entity : discLights)
                 {
-                    if (!m_ActiveScene->IsActiveInHierarchy(entity))
+                    if (!m_ActiveScene->IsShownInEditor(entity))
                         continue;
                     auto [wtc, light] = discLights.get<WorldTransformComponent, DiscLightComponent>(entity);
                     const bool isSel = selected && static_cast<entt::entity>(selected) == entity;
@@ -3798,7 +3809,7 @@ namespace Nox
             auto probes = m_ActiveScene->GetAllEntitiesWith<WorldTransformComponent, ReflectionProbeComponent>();
             for (auto entity : probes)
             {
-                if (!m_ActiveScene->IsActiveInHierarchy(entity))
+                if (!m_ActiveScene->IsShownInEditor(entity))
                     continue;
                 auto [wtc, probe] = probes.get<WorldTransformComponent, ReflectionProbeComponent>(entity);
                 const bool isSel = selected && static_cast<entt::entity>(selected) == entity;
@@ -3819,7 +3830,7 @@ namespace Nox
             auto volumes = m_ActiveScene->GetAllEntitiesWith<WorldTransformComponent, IrradianceVolumeComponent>();
             for (auto entity : volumes)
             {
-                if (!m_ActiveScene->IsActiveInHierarchy(entity))
+                if (!m_ActiveScene->IsShownInEditor(entity))
                     continue;
                 auto [wtc, volume] = volumes.get<WorldTransformComponent, IrradianceVolumeComponent>(entity);
                 const bool isSel = selected && static_cast<entt::entity>(selected) == entity;
@@ -3843,7 +3854,7 @@ namespace Nox
             auto splines = m_ActiveScene->GetAllEntitiesWith<WorldTransformComponent, SplineComponent>();
             for (auto entity : splines)
             {
-                if (Entity(entity, m_ActiveScene.get()).HasComponent<InactiveInHierarchyComponent>())
+                if (!m_ActiveScene->IsShownInEditor(entity))
                     continue;
                 auto [wtc, spline] = splines.get<WorldTransformComponent, SplineComponent>(entity);
                 if (!spline.ShowDebug)
@@ -3907,7 +3918,7 @@ namespace Nox
             auto graphs = m_ActiveScene->GetAllEntitiesWith<SplineGraphComponent>();
             for (auto entity : graphs)
             {
-                if (Entity(entity, m_ActiveScene.get()).HasComponent<InactiveInHierarchyComponent>())
+                if (!m_ActiveScene->IsShownInEditor(entity))
                     continue;
                 auto& sg = graphs.get<SplineGraphComponent>(entity);
                 if (!sg.ShowDebug || !sg.Graph)
@@ -4002,7 +4013,7 @@ namespace Nox
 
             // SplineCollider2DComponent chain wireframe when selected.
             if (selected && selected.HasComponent<SplineCollider2DComponent>() && selected.HasComponent<WorldTransformComponent>() &&
-                !selected.HasComponent<InactiveInHierarchyComponent>())
+                m_ActiveScene->IsShownInEditor(selected))
             {
                 const auto& sc2d = selected.GetComponent<SplineCollider2DComponent>();
                 Entity splineEnt;
@@ -4072,7 +4083,7 @@ namespace Nox
                 auto navBoundsView = m_ActiveScene->GetAllEntitiesWith<WorldTransformComponent, NavBoundsComponent>();
                 for (auto e : navBoundsView)
                 {
-                    if (Entity(e, m_ActiveScene.get()).HasComponent<InactiveInHierarchyComponent>())
+                    if (!m_ActiveScene->IsShownInEditor(e))
                         continue;
                     const auto& nb = navBoundsView.get<NavBoundsComponent>(e);
                     if (nb.ShowDebug)
@@ -4130,7 +4141,7 @@ namespace Nox
                 auto navLinks = m_ActiveScene->GetAllEntitiesWith<WorldTransformComponent, NavLinkComponent>();
                 for (auto e : navLinks)
                 {
-                    if (Entity(e, m_ActiveScene.get()).HasComponent<InactiveInHierarchyComponent>())
+                    if (!m_ActiveScene->IsShownInEditor(e))
                         continue;
                     const auto& wtc = navLinks.get<WorldTransformComponent>(e);
                     const auto& link = navLinks.get<NavLinkComponent>(e);
@@ -4153,7 +4164,7 @@ namespace Nox
                 auto navAgents = m_ActiveScene->GetAllEntitiesWith<WorldTransformComponent, NavAgentComponent>();
                 for (auto e : navAgents)
                 {
-                    if (Entity(e, m_ActiveScene.get()).HasComponent<InactiveInHierarchyComponent>())
+                    if (!m_ActiveScene->IsShownInEditor(e))
                         continue;
                     const auto& wtc = navAgents.get<WorldTransformComponent>(e);
                     const auto& ag = navAgents.get<NavAgentComponent>(e);
@@ -4192,7 +4203,7 @@ namespace Nox
                 }
 
                 // Selected NavModifierComponent / NavObstacleComponent bounds
-                if (selected && selected.HasComponent<WorldTransformComponent>() && !selected.HasComponent<InactiveInHierarchyComponent>())
+                if (selected && selected.HasComponent<WorldTransformComponent>() && m_ActiveScene->IsShownInEditor(selected))
                 {
                     const auto& wtc = selected.GetComponent<WorldTransformComponent>();
                     if (selected.HasComponent<NavModifierComponent>())
@@ -4213,7 +4224,7 @@ namespace Nox
             } // ShowNavMesh
 
             if (selected && selected.HasComponent<AudioSourceComponent>() && selected.HasComponent<WorldTransformComponent>() &&
-                selected.GetComponent<AudioSourceComponent>().Spatial && !selected.HasComponent<InactiveInHierarchyComponent>())
+                selected.GetComponent<AudioSourceComponent>().Spatial && m_ActiveScene->IsShownInEditor(selected))
             {
                 const auto& source = selected.GetComponent<AudioSourceComponent>();
                 const glm::vec3 centre = glm::vec3(m_Renderer->ToRenderSpace(selected.GetComponent<WorldTransformComponent>().WorldMatrix)[3]);
@@ -4256,7 +4267,7 @@ namespace Nox
             auto streamView = m_ActiveScene->GetAllEntitiesWith<WorldTransformComponent, LevelStreamingVolumeComponent>();
             for (auto entity : streamView)
             {
-                if (Entity(entity, m_ActiveScene.get()).HasComponent<InactiveInHierarchyComponent>())
+                if (!m_ActiveScene->IsShownInEditor(entity))
                     continue;
                 auto [wtc, volume] = streamView.get<WorldTransformComponent, LevelStreamingVolumeComponent>(entity);
                 drawBox(wtc, volume.HalfExtents, kVolumeColor);
@@ -4265,7 +4276,7 @@ namespace Nox
             auto postView = m_ActiveScene->GetAllEntitiesWith<WorldTransformComponent, PostProcessVolumeComponent>();
             for (auto entity : postView)
             {
-                if (Entity(entity, m_ActiveScene.get()).HasComponent<InactiveInHierarchyComponent>())
+                if (!m_ActiveScene->IsShownInEditor(entity))
                     continue;
                 auto [wtc, volume] = postView.get<WorldTransformComponent, PostProcessVolumeComponent>(entity);
                 if (!volume.Unbound)
@@ -4274,7 +4285,7 @@ namespace Nox
             auto audioView = m_ActiveScene->GetAllEntitiesWith<WorldTransformComponent, AudioVolumeComponent>();
             for (auto entity : audioView)
             {
-                if (Entity(entity, m_ActiveScene.get()).HasComponent<InactiveInHierarchyComponent>())
+                if (!m_ActiveScene->IsShownInEditor(entity))
                     continue;
                 auto [wtc, volume] = audioView.get<WorldTransformComponent, AudioVolumeComponent>(entity);
                 drawBox(wtc, volume.HalfExtents, kAudioVolumeColor);
@@ -4283,7 +4294,7 @@ namespace Nox
             auto probeView = m_ActiveScene->GetAllEntitiesWith<WorldTransformComponent, AcousticProbeVolumeComponent>();
             for (auto entity : probeView)
             {
-                if (Entity(entity, m_ActiveScene.get()).HasComponent<InactiveInHierarchyComponent>())
+                if (!m_ActiveScene->IsShownInEditor(entity))
                     continue;
                 auto [wtc, volume] = probeView.get<WorldTransformComponent, AcousticProbeVolumeComponent>(entity);
                 drawBox(wtc, volume.HalfExtents, kProbeVolumeColor);

@@ -374,10 +374,11 @@ namespace Nox
     public:
         ContentPathBar()
         {
+            // Theme class PathBar: a field's well and height (34 in a panel), its font size.
+            StyleClass = "PathBar";
+            DrawBackground = true;
             HitTestMode = NoxUI::UIHitTestMode::Self;
             WidthMode = NoxUI::UISizeMode::Fill;
-            HeightMode = NoxUI::UISizeMode::Fixed;
-            FixedSize = { 0.0f, 26.0f };
             VAlign = NoxUI::UIAlignment::Center;
         }
 
@@ -411,22 +412,21 @@ namespace Nox
         }
 
     protected:
-        UIVec2 ComputeDesiredSize() override { return { 80.0f, 26.0f }; }
+        UIVec2 ComputeDesiredSize() override { return { 80.0f, 34.0f }; } // (the theme's height wins)
 
         void OnPaint(NoxUI::UIDrawList& d, const NoxUI::UITheme& theme) override
         {
+            NoxUI::UIElement::OnPaint(d, theme); // (the well: PathBar's fill and corners)
             Place();
             const NoxUI::UIRect& b = GetBounds();
             const UIColor text = theme.GetToken("Text", { 0.92f, 0.93f, 0.95f, 1.0f });
             const UIColor muted = theme.GetToken("TextMuted", { 0.58f, 0.62f, 0.69f, 1.0f });
-            d.AddRoundedRect(b.Min, b.Max, theme.GetToken("Background", { 0.063f, 0.075f, 0.106f, 1.0f }), glm::vec4(4.0f), 1.0f,
-                             theme.GetToken("Border", { 0.20f, 0.235f, 0.32f, 1.0f }));
             d.PushClipRect(b.Min, b.Max);
             const float cy = b.Center().y;
             if (m_Elided)
             {
-                const UIVec2 size = NoxUI::UILabel::MeasureText("...", nullptr, kFont);
-                d.AddText("...", nullptr, { b.Min.x + kInset, cy - size.y * 0.5f }, kFont, muted);
+                const UIVec2 size = NoxUI::UILabel::MeasureText("...", nullptr, kFontSize());
+                d.AddText("...", nullptr, { b.Min.x + kInset, cy - size.y * 0.5f }, kFontSize(), muted);
                 const float x = b.Min.x + kInset + size.x + kChevron * 0.5f;
                 NoxUI::Icons::DrawSegment(d, { x - 2.0f, cy - 4.0f }, { x + 2.0f, cy }, 1.5f, muted);
                 NoxUI::Icons::DrawSegment(d, { x + 2.0f, cy }, { x - 2.0f, cy + 4.0f }, 1.5f, muted);
@@ -436,10 +436,10 @@ namespace Nox
                 const Placed& p = m_Placed[i];
                 const bool last = p.Index + 1 == static_cast<int>(m_Segments.size());
                 if (p.Index == m_Hovered && !last)
-                    d.AddRoundedRect({ p.X0, b.Min.y + 3.0f }, { p.X1, b.Max.y - 3.0f }, NoxUI::ThemeColor("BreadcrumbHover", { 1.0f, 1.0f, 1.0f, 0.08f }), glm::vec4(3.0f));
+                    d.AddRoundedRect({ p.X0, b.Min.y + 4.0f }, { p.X1, b.Max.y - 4.0f }, NoxUI::ThemeColor("BreadcrumbHover", { 1.0f, 1.0f, 1.0f, 0.08f }), glm::vec4(6.0f));
                 const std::string& label = m_Segments[static_cast<size_t>(p.Index)];
-                const UIVec2 size = NoxUI::UILabel::MeasureText(label, nullptr, kFont);
-                d.AddText(label, nullptr, { p.X0 + kPad, cy - size.y * 0.5f }, kFont, last || p.Index == m_Hovered ? text : muted);
+                const UIVec2 size = NoxUI::UILabel::MeasureText(label, nullptr, kFontSize());
+                d.AddText(label, nullptr, { p.X0 + kPad, cy - size.y * 0.5f }, kFontSize(), last || p.Index == m_Hovered ? text : muted);
                 if (!last)
                 {
                     // The chevron after it.
@@ -452,7 +452,7 @@ namespace Nox
         }
 
     private:
-        static constexpr float kFont = 14.0f;
+        float kFontSize() const { return GetStyle().FontSize > 0.0f ? GetStyle().FontSize : 14.0f; } // (theme class PathBar)
         static constexpr float kPad = 6.0f;
         static constexpr float kChevron = 14.0f;
         static constexpr float kInset = 6.0f;
@@ -472,8 +472,8 @@ namespace Nox
             const float available = b.Width() - kInset * 2.0f;
             std::vector<float> widths;
             for (const std::string& segment : m_Segments)
-                widths.push_back(NoxUI::UILabel::MeasureText(segment, nullptr, kFont).x + kPad * 2.0f);
-            const float ellipsis = NoxUI::UILabel::MeasureText("...", nullptr, kFont).x + kChevron;
+                widths.push_back(NoxUI::UILabel::MeasureText(segment, nullptr, kFontSize()).x + kPad * 2.0f);
+            const float ellipsis = NoxUI::UILabel::MeasureText("...", nullptr, kFontSize()).x + kChevron;
             int first = static_cast<int>(m_Segments.size());
             float used = 0.0f;
             while (first > 0)
@@ -611,6 +611,8 @@ namespace Nox
                 return std::none_of(m_Panel.m_Entries.begin(), m_Panel.m_Entries.end(), [handle](const ContentEntry& e) { return e.Handle == handle; });
             });
         }
+
+        int AnchorIndex() const { return m_Anchor; }
 
         void Select(AssetHandle handle, bool scrollTo)
         {
@@ -1187,23 +1189,20 @@ namespace Nox
                 m_CurrentDirectory = m_BaseDirectory;
         }
 
-        // Every control of the bars is this high, so they line up.
-        constexpr float kBarHeight = 26.0f;
+        // The bars' controls take a panel's sizes from the theme (34 high: the panel variant the root passes down).
         auto compactButton = [](const std::string& text, std::function<void()> onClick, const std::string& tooltip)
         {
             Ref<NoxUI::UIButton> button(new NoxUI::UIButton(text, std::move(onClick)));
-            button->Padding = NoxUI::UIThickness::Symmetric(10.0f, 2.0f);
-            button->HeightMode = NoxUI::UISizeMode::Fixed;
-            button->FixedSize = { 0.0f, kBarHeight };
             button->Tooltip = tooltip;
             button->VAlign = NoxUI::UIAlignment::Center;
             return button;
         };
 
         // First row (Unreal's): what makes things, then where you are, then the settings.
-        Ref<NoxUI::UIStackBox> toolbar(new NoxUI::UIStackBox(NoxUI::UIOrientation::Horizontal, 6.0f));
+        Ref<NoxUI::UIStackBox> toolbar(new NoxUI::UIStackBox(NoxUI::UIOrientation::Horizontal, 0.0f));
+        toolbar->StyleClass = "PanelToolbar"; // (its padding and gap)
+        toolbar->PaddingFromStyle = true;
         toolbar->WidthMode = NoxUI::UISizeMode::Fill;
-        toolbar->Padding = NoxUI::UIThickness{ 6.0f, 5.0f, 6.0f, 4.0f };
         toolbar->VAlign = NoxUI::UIAlignment::Center;
 
         Ref<NoxUI::UIButton> addButton = compactButton("Add", {}, "Make a new asset or folder here");
@@ -1219,9 +1218,10 @@ namespace Nox
 
         m_BackButton = compactButton("<", [this]() { GoBack(); }, "Back (the folder you came from)");
         m_ForwardButton = compactButton(">", [this]() { GoForward(); }, "Forward");
-        m_BackButton->IconReplacesText = true; // chevrons
+        m_BackButton->IconReplacesText = true; // chevrons, square buttons of the row's height
         m_ForwardButton->IconReplacesText = true;
-        m_BackButton->Margin = NoxUI::UIThickness{ 6.0f, 0.0f, 0.0f, 0.0f };
+        m_BackButton->StyleClasses = { "RowIcon" };
+        m_ForwardButton->StyleClasses = { "RowIcon" };
         toolbar->AddChild(m_BackButton);
         toolbar->AddChild(m_ForwardButton);
 
@@ -1272,8 +1272,7 @@ namespace Nox
 
         // Folder tree | (type filter + search over the tiles).
         m_FolderTree = Ref<NoxUI::UITreeView>(new NoxUI::UITreeView());
-        m_FolderTree->WidthMode = NoxUI::UISizeMode::Fixed;
-        m_FolderTree->FixedSize = { 210.0f, 0.0f };
+        m_FolderTree->StyleClasses = { "ContentFolderTree" }; // (its width)
         m_FolderTree->HeightMode = NoxUI::UISizeMode::Fill;
         m_FolderTree->ShowTagDots = false;
         m_FolderTree->EmptyText = "No folders";
@@ -1294,10 +1293,7 @@ namespace Nox
                 m_TypeFilter = index;
                 m_EntriesDirty = true;
             }));
-        m_FilterDropdown->WidthMode = NoxUI::UISizeMode::Fixed;
-        m_FilterDropdown->HeightMode = NoxUI::UISizeMode::Fixed;
-        m_FilterDropdown->FixedSize = { 128.0f, kBarHeight };
-        m_FilterDropdown->MinSize = { 0.0f, 0.0f }; // (its own minimum is 28 px)
+        m_FilterDropdown->StyleClasses = { "ContentFilter" }; // (its width)
         m_FilterDropdown->VAlign = NoxUI::UIAlignment::Center;
         m_FilterDropdown->Tooltip = "Show only one kind of asset";
 
@@ -1307,11 +1303,10 @@ namespace Nox
             m_EntriesDirty = true;
         }));
         m_SearchBar->WidthMode = NoxUI::UISizeMode::Fill;
-        m_SearchBar->HeightMode = NoxUI::UISizeMode::Fixed;
-        m_SearchBar->FixedSize = { 0.0f, kBarHeight };
         m_SearchBar->VAlign = NoxUI::UIAlignment::Center;
 
-        Ref<NoxUI::UIStackBox> searchRow(new NoxUI::UIStackBox(NoxUI::UIOrientation::Horizontal, 6.0f));
+        Ref<NoxUI::UIStackBox> searchRow(new NoxUI::UIStackBox(NoxUI::UIOrientation::Horizontal, 0.0f));
+        searchRow->StyleClass = "FieldRow";
         searchRow->WidthMode = NoxUI::UISizeMode::Fill;
         searchRow->VAlign = NoxUI::UIAlignment::Center;
         searchRow->AddChild(m_FilterDropdown);
@@ -1319,27 +1314,30 @@ namespace Nox
 
         m_Tiles = Ref<ContentTileView>(new ContentTileView(*this));
 
-        Ref<NoxUI::UIStackBox> assetsColumn(new NoxUI::UIStackBox(NoxUI::UIOrientation::Vertical, 6.0f));
+        Ref<NoxUI::UIStackBox> assetsColumn(new NoxUI::UIStackBox(NoxUI::UIOrientation::Vertical, 0.0f));
+        assetsColumn->StyleClass = "PanelColumn";
         assetsColumn->WidthMode = NoxUI::UISizeMode::Fill;
         assetsColumn->HeightMode = NoxUI::UISizeMode::Fill;
         assetsColumn->AddChild(searchRow);
         assetsColumn->AddChild(m_Tiles);
 
-        Ref<NoxUI::UIStackBox> body(new NoxUI::UIStackBox(NoxUI::UIOrientation::Horizontal, 6.0f));
+        Ref<NoxUI::UIStackBox> body(new NoxUI::UIStackBox(NoxUI::UIOrientation::Horizontal, 0.0f));
+        body->StyleClass = "PanelBody"; // (its padding and gap)
+        body->PaddingFromStyle = true;
         body->WidthMode = NoxUI::UISizeMode::Fill;
         body->HeightMode = NoxUI::UISizeMode::Fill;
-        body->Padding = NoxUI::UIThickness{ 6.0f, 0.0f, 6.0f, 0.0f };
         body->AddChild(m_FolderTree);
         body->AddChild(assetsColumn);
 
-        m_Footer = Ref<NoxUI::UILabel>(new NoxUI::UILabel("", 13.0f));
-        m_Footer->UseColorOverride = true;
-        m_Footer->ColorOverride = NoxUI::ThemeColor("TextMuted", { 0.60f, 0.64f, 0.72f, 1.0f });
-        m_Footer->Margin = NoxUI::UIThickness{ 10.0f, 3.0f, 10.0f, 4.0f };
+        m_Footer = Ref<NoxUI::UILabel>(new NoxUI::UILabel(""));
+        m_Footer->StyleClass = "PanelFooter"; // (its size, colour and padding)
+        m_Footer->PaddingFromStyle = true;
 
         Ref<NoxUI::UIStackBox> root(new NoxUI::UIStackBox(NoxUI::UIOrientation::Vertical, 0.0f));
         root->WidthMode = NoxUI::UISizeMode::Fill;
         root->HeightMode = NoxUI::UISizeMode::Fill;
+        root->ChildStyleVariant = "panel"; // (panel sizes in the drawer as when docked)
+        root->StyleClasses = { "ContentPanel" }; // (its least width when docked)
         root->AddChild(toolbar);
         root->AddChild(body);
         root->AddChild(m_Footer);
@@ -1372,7 +1370,36 @@ namespace Nox
     void ContentBrowserPanel::ShowNewAsset(AssetHandle handle)
     {
         m_PendingShow = handle;
+        m_PendingRename = true;
         m_EntriesDirty = true;
+    }
+
+    void ContentBrowserPanel::RevealAsset(AssetHandle handle)
+    {
+        if (handle == 0)
+            return;
+        if (!m_Search.empty() && m_SearchBar)
+            m_SearchBar->SetQuery({});
+        m_Search.clear();
+        if (m_TypeFilter != 0 && m_FilterDropdown)
+            m_FilterDropdown->SetSelectedIndex(0);
+        m_TypeFilter = 0;
+        m_PendingShow = handle;
+        m_PendingRename = false;
+        m_EntriesDirty = true;
+    }
+
+    AssetHandle ContentBrowserPanel::GetSelectedAsset() const
+    {
+        if (!m_Tiles || m_Tiles->m_Selected.empty())
+            return 0;
+        if (m_Tiles->m_Selected.size() == 1)
+            return *m_Tiles->m_Selected.begin();
+        // Several: the one clicked last (the anchor), when it is among them.
+        const int anchor = m_Tiles->AnchorIndex();
+        if (anchor >= 0 && anchor < static_cast<int>(m_Entries.size()) && m_Tiles->m_Selected.contains(m_Entries[static_cast<size_t>(anchor)].Handle))
+            return m_Entries[static_cast<size_t>(anchor)].Handle;
+        return 0;
     }
 
     void ContentBrowserPanel::Notify(NoxUI::UINotificationSeverity severity, std::string title, std::string message)
@@ -1433,7 +1460,8 @@ namespace Nox
                     NavigateTo(folder);
                 RebuildEntries();
                 m_Tiles->Select(handle, true);
-                BeginRename(handle);
+                if (m_PendingRename)
+                    BeginRename(handle);
             }
         }
         SyncChrome();

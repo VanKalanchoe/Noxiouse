@@ -200,14 +200,17 @@ namespace Nox
 
     Ref<NoxUI::UIElement> InputAssetEditorBase::BuildUI()
     {
-        auto root = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Vertical, 6.0f);
+        auto root = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Vertical, 0.0f);
         root->WidthMode = NoxUI::UISizeMode::Fill;
         root->HeightMode = NoxUI::UISizeMode::Fill;
-        root->StyleClass = "Surface";
+        root->StyleClass = "EditorRoot"; // (theme: the page colour, padding and gap; panel-height controls)
         root->DrawBackground = true;
-        root->Padding = NoxUI::UIThickness::All(10.0f);
+        root->PaddingFromStyle = true;
+        root->ChildStyleVariant = "panel";
 
-        auto bar = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Horizontal, 8.0f);
+        auto bar = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Horizontal, 0.0f);
+        bar->StyleClass = "FieldRow";
+        bar->VAlign = NoxUI::UIAlignment::Center;
         bar->WidthMode = NoxUI::UISizeMode::Fill;
         Ref<NoxUI::UIButton> save(new NoxUI::UIButton("Save", [this]() { Save(); }));
         m_SaveButton = save;
@@ -217,10 +220,10 @@ namespace Nox
         auto scroll = NoxUI::MakeUI<NoxUI::UIScrollView>();
         scroll->WidthMode = NoxUI::UISizeMode::Fill;
         scroll->HeightMode = NoxUI::UISizeMode::Fill;
-        scroll->ChildSpacing = 6.0f;
         root->AddChild(scroll);
 
-        m_Body = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Vertical, 6.0f);
+        m_Body = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Vertical, 0.0f);
+        m_Body->StyleClass = "CardList";
         m_Body->WidthMode = NoxUI::UISizeMode::Fill;
         scroll->AddChild(m_Body);
         m_Rebuild = true;

@@ -26,15 +26,18 @@ namespace Nox
 
     Ref<NoxUI::UIElement> MaterialEditor::BuildUI()
     {
-        auto root = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Vertical, 6.0f);
+        auto root = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Vertical, 0.0f);
         root->WidthMode = NoxUI::UISizeMode::Fill;
         root->HeightMode = NoxUI::UISizeMode::Fill;
-        root->StyleClass = "Surface";
+        root->StyleClass = "EditorRoot"; // (theme: the page colour, padding and gap; panel-height controls)
         root->DrawBackground = true;
-        root->Padding = NoxUI::UIThickness::All(10.0f);
+        root->PaddingFromStyle = true;
+        root->ChildStyleVariant = "panel";
 
         // Toolbar: Save (lit while there is something to save; the tab names the material, a toast says it was saved).
-        auto bar = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Horizontal, 8.0f);
+        auto bar = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Horizontal, 0.0f);
+        bar->StyleClass = "FieldRow";
+        bar->VAlign = NoxUI::UIAlignment::Center;
         bar->WidthMode = NoxUI::UISizeMode::Fill;
         Ref<NoxUI::UIButton> save(new NoxUI::UIButton("Save", [this]() { Save(); }));
         m_SaveButton = save;
@@ -43,9 +46,7 @@ namespace Nox
 
         // The material on a sphere, drawn every frame this window shows (edits show at once).
         Ref<NoxUI::UIImage> preview(new NoxUI::UIImage(~0u, { 160.0f, 160.0f }));
-        preview->WidthMode = NoxUI::UISizeMode::Fixed;
-        preview->HeightMode = NoxUI::UISizeMode::Fixed;
-        preview->FixedSize = { 160.0f, 160.0f };
+        preview->StyleClasses = { "MaterialPreview" }; // (its size from the theme)
         preview->HAlign = NoxUI::UIAlignment::Center;
         preview->Tooltip = "The material on a sphere, drawn with every change";
         m_Preview = preview;
@@ -54,10 +55,10 @@ namespace Nox
         auto scroll = NoxUI::MakeUI<NoxUI::UIScrollView>();
         scroll->WidthMode = NoxUI::UISizeMode::Fill;
         scroll->HeightMode = NoxUI::UISizeMode::Fill;
-        scroll->ChildSpacing = 6.0f;
         root->AddChild(scroll);
 
-        m_Body = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Vertical, 6.0f);
+        m_Body = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Vertical, 0.0f);
+        m_Body->StyleClass = "CardList";
         m_Body->WidthMode = NoxUI::UISizeMode::Fill;
         scroll->AddChild(m_Body);
         m_Rebuild = true;

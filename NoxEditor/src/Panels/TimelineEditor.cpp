@@ -935,17 +935,20 @@ namespace Nox
     {
         NoxUI::UIContext* context = Context();
         // The window's root: keys typed in it that its children leave (Ctrl+S, Ctrl+Z, Ctrl+Y, Delete) come here.
-        auto root = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Vertical, 6.0f);
+        auto root = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Vertical, 0.0f);
         root->OnKey = [this](const NoxUI::UIKeyEvent& e) { return HandleKey(e); };
         root->WidthMode = NoxUI::UISizeMode::Fill;
         root->HeightMode = NoxUI::UISizeMode::Fill;
-        root->StyleClass = "Surface";
+        root->StyleClass = "EditorRoot"; // (theme: the page colour, padding and gap; panel-height controls)
         root->DrawBackground = true;
-        root->Padding = NoxUI::UIThickness::All(8.0f);
+        root->PaddingFromStyle = true;
+        root->ChildStyleVariant = "panel";
         root->Focusable = true;
         m_Root = root;
 
-        auto bar = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Horizontal, 6.0f);
+        auto bar = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Horizontal, 0.0f);
+        bar->StyleClass = "FieldRow";
+        bar->VAlign = NoxUI::UIAlignment::Center;
         bar->WidthMode = NoxUI::UISizeMode::Fill;
         Ref<NoxUI::UIButton> save(new NoxUI::UIButton("Save", [this]() { Save(); }));
         Ref<NoxUI::UIButton> undo(new NoxUI::UIButton("Undo", [this]() { Undo(); }));
@@ -959,8 +962,9 @@ namespace Nox
         }));
         Ref<NoxUI::UIButton> start(new NoxUI::UIButton("|<", [this]() { Time = 0.0f; Playing = false; }));
         start->Tooltip = "Back to the start";
-        auto timeLabel = NoxUI::Label("", 13.5f);
+        auto timeLabel = NoxUI::Label("");
         Ref<NoxUI::UILabel> timeRef = timeLabel;
+        timeRef->StyleClass = "TimeReadout";
         timeRef->VAlign = NoxUI::UIAlignment::Center;
         auto duration = NoxUI::MakeUI<NoxUI::UIDragScalar>(5.0f, 0.05f, [this](float v) { if (Timeline* t = GetTimeline()) { t->Duration = std::max(v, 0.1f); Changing(); } });
         duration->OnCommitted = [this](float) { Edited(); };
@@ -968,8 +972,8 @@ namespace Nox
         duration->Max = 3600.0f;
         duration->Prefix = "Duration ";
         duration->Format = "{:.2f} s";
-        duration->WidthMode = NoxUI::UISizeMode::Fixed;
-        duration->FixedSize = { 140.0f, 24.0f };
+        duration->WidthMode = NoxUI::UISizeMode::Auto;
+        duration->StyleClasses = { "FieldMedium" };
         Ref<NoxUI::UICheckBox> loop(new NoxUI::UICheckBox("Loop", false, [this](bool v) { if (Timeline* t = GetTimeline()) { t->Loop = v; Edited(); } }));
         Ref<NoxUI::UICheckBox> preview(new NoxUI::UICheckBox("Preview", m_PreviewWanted, [this](bool v) { m_PreviewWanted = v; }));
         preview->Tooltip = "Poses the targets at the playhead while editing; what they had comes back when it is off, the window closes, the scene is saved or Play starts.";
@@ -979,8 +983,8 @@ namespace Nox
         curves->Tooltip = "The selected track's values over time; drag a key up or down to change it.";
         Ref<NoxUI::UIDragScalar> zoom = CreateSliderField(PixelsPerSecond, 20.0f, 600.0f, [this](float v) { PixelsPerSecond = v; });
         zoom->Format = "Zoom {:.0f} px/s";
-        zoom->WidthMode = NoxUI::UISizeMode::Fixed;
-        zoom->FixedSize = { 150.0f, 24.0f };
+        zoom->WidthMode = NoxUI::UISizeMode::Auto;
+        zoom->StyleClasses = { "FieldMedium" };
         Ref<NoxUI::UIButton> addTrack(new NoxUI::UIButton("Add Track"));
         NoxUI::UIButton* addRaw = addTrack.get();
         addTrack->OnClick = [this, addRaw]() { ShowAddTrackMenu(addRaw->GetBounds()); };
@@ -988,8 +992,9 @@ namespace Nox
         for (const Ref<NoxUI::UIElement>& element : std::initializer_list<Ref<NoxUI::UIElement>>{ save, undo, redo, play, start, timeRef, duration, loop, preview, autoKey, curves, zoom, addTrack })
             bar->AddChild(element);
         root->AddChild(bar);
-        auto status = NoxUI::Label("", 13.0f);
+        auto status = NoxUI::Label("");
         Ref<NoxUI::UILabel> statusRef = status;
+        statusRef->StyleClass = "PanelStatus";
         statusRef->WordWrap = true;
         statusRef->WidthMode = NoxUI::UISizeMode::Fill;
         root->AddChild(statusRef);

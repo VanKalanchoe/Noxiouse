@@ -22,7 +22,7 @@
 #include <NoxUI/Widgets/UILabel.h>
 #include <NoxUI/Widgets/UIPropertyRows.h>
 #include <NoxUI/Widgets/UIScrollView.h>
-#include <NoxUI/Widgets/UISeparator.h>
+#include <NoxUI/Layout/UIWrapBox.h>
 #include <NoxUI/Widgets/UITextInput.h>
 #include <NoxUI/Widgets/UITimeline.h>
 #include <NoxUI/Widgets/UIVectorEdit.h>
@@ -65,16 +65,9 @@ namespace Nox
 
         void AddPropRow(const Ref<NoxUI::UIStackBox>& parent, const std::string& label, const Ref<NoxUI::UIElement>& control)
         {
-            auto row = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Horizontal, 8.0f);
-            row->WidthMode = NoxUI::UISizeMode::Fill;
-            auto lbl = NoxUI::Label(label, 13.0f);
-            lbl->WidthMode = NoxUI::UISizeMode::Fixed;
-            lbl->FixedSize = { 132.0f, 22.0f };
-            row->AddChild(lbl);
+            // The Inspector's property rows: the label column and the row height from the theme (PropertyRow), in a card's body.
             control->WidthMode = NoxUI::UISizeMode::Fill;
-            control->FlexWeight = 1.0f;
-            row->AddChild(control);
-            parent->AddChild(row);
+            NoxUI::UIPropertyRows(parent, nullptr).Row(label, control);
         }
 
         void AddFloatRow(const Ref<NoxUI::UIStackBox>& parent, const std::string& label, float* value,
@@ -107,8 +100,7 @@ namespace Nox
                           std::function<void()> onChange)
         {
             auto picker = NoxUI::MakeUI<NoxUI::UIColorPicker>(*value);
-            picker->HeightMode = NoxUI::UISizeMode::Fixed;
-            picker->FixedSize = { 0.0f, 110.0f };
+            picker->StyleClasses = { "VfxColorPicker" }; // (its height)
             picker->OnColorChanged = [value, onChange](const NoxUI::UIColor& c)
             {
                 *value = { c.r, c.g, c.b, c.a };
@@ -122,8 +114,7 @@ namespace Nox
         {
             auto picker = NoxUI::MakeUI<NoxUI::UIColorPicker>(NoxUI::UIColor{ value->r, value->g, value->b, 1.0f });
             picker->ShowAlpha = false;
-            picker->HeightMode = NoxUI::UISizeMode::Fixed;
-            picker->FixedSize = { 0.0f, 100.0f };
+            picker->StyleClasses = { "VfxColorPicker" }; // (its height)
             picker->OnColorChanged = [value, onChange](const NoxUI::UIColor& c)
             {
                 *value = { c.r, c.g, c.b };
@@ -235,18 +226,24 @@ namespace Nox
 
     Ref<NoxUI::UIElement> VfxEditor::BuildUI()
     {
-        auto root = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Vertical, 6.0f);
+        // Theme classes (style guide): EditorRoot (padding, gap), FieldRow (the toolbar), EditorSidebar (the layer list's width),
+        // EditorSection (a list's title), VfxColorPicker / VfxCurve (their heights); controls are the panel height (34).
+        auto root = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Vertical, 0.0f);
+        root->StyleClass = "EditorRoot"; // (theme: the page colour, padding and gap; panel-height controls)
+        root->DrawBackground = true;
+        root->PaddingFromStyle = true;
+        root->ChildStyleVariant = "panel";
         root->WidthMode = NoxUI::UISizeMode::Fill;
         root->HeightMode = NoxUI::UISizeMode::Fill;
-        root->Padding = NoxUI::UIThickness::All(8.0f);
 
         // 1. Top Toolbar
-        auto toolbar = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Horizontal, 6.0f);
+        auto toolbar = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Horizontal, 0.0f);
+        toolbar->StyleClass = "FieldRow";
+        toolbar->VAlign = NoxUI::UIAlignment::Center;
         toolbar->WidthMode = NoxUI::UISizeMode::Fill;
 
         // Save (lit while unsaved; the tab names the asset, a toast says it was saved), Revert, the presets, the preview.
         auto saveBtn = NoxUI::Button("Save", [this]() { Save(); });
-        saveBtn->Padding = NoxUI::UIThickness::Symmetric(10.0f, 4.0f);
         m_SaveButton = saveBtn;
         toolbar->AddChild(saveBtn);
 
@@ -259,12 +256,12 @@ namespace Nox
                 Notify(reverted ? NoxUI::UINotification{ NoxUI::UINotificationSeverity::Info, "VFX reverted", "Back to the saved file." }
                                 : NoxUI::UINotification{ NoxUI::UINotificationSeverity::Error, "Not reverted", "The file could not be read back. The edits stay." });
         });
-        revertBtn->Padding = NoxUI::UIThickness::Symmetric(8.0f, 4.0f);
         revertBtn->Tooltip = "Drop the unsaved edits: the asset as its file has it";
         toolbar->AddChild(revertBtn);
 
-        auto presetsLabel = NoxUI::Label("Presets", 15.0f).TextColor("TextMuted").VAlign(NoxUI::UIAlignment::Center).Get();
-        presetsLabel->Margin = NoxUI::UIThickness{ 12.0f, 0.0f, 0.0f, 0.0f };
+        auto presetsLabel = NoxUI::Label("Presets").VAlign(NoxUI::UIAlignment::Center).Get();
+        presetsLabel->StyleClass = "ToolbarGroupLabel"; // (muted, set apart from the buttons before it)
+        presetsLabel->PaddingFromStyle = true;
         toolbar->AddChild(presetsLabel);
         for (const char* preset : { "Teleport", "Fireball", "Lightning" })
         {
@@ -280,7 +277,6 @@ namespace Nox
                 }
             });
             pBtn->AutoIcon = false; // a preset name, not an action
-            pBtn->Padding = NoxUI::UIThickness::Symmetric(8.0f, 4.0f);
             toolbar->AddChild(pBtn);
         }
 
@@ -289,7 +285,6 @@ namespace Nox
             m_Playing = !m_Playing;
             SyncScenePreview(false);
         });
-        playBtn->Padding = NoxUI::UIThickness::Symmetric(8.0f, 4.0f);
         toolbar->AddChild(playBtn);
 
         auto restartBtn = NoxUI::Button("Restart", [this]()
@@ -298,31 +293,39 @@ namespace Nox
             m_Playhead = 0.0f;
             SyncScenePreview(true);
         });
-        restartBtn->Padding = NoxUI::UIThickness::Symmetric(8.0f, 4.0f);
         toolbar->AddChild(restartBtn);
 
 
         root->AddChild(toolbar);
-        root->AddChild(NoxUI::MakeUI<NoxUI::UISeparator>());
 
         // 2. Main Split Body (Left: Layers + Blackboard; Right: Selected Layer Details + Curve Editor)
-        auto split = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Horizontal, 10.0f);
+        auto split = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Horizontal, 0.0f);
+        split->StyleClass = "EditorSplit";
         split->WidthMode = NoxUI::UISizeMode::Fill;
         split->HeightMode = NoxUI::UISizeMode::Fill;
         split->FlexWeight = 1.0f;
 
-        // Left Column (280px)
+        // Left column: the layers and the parameters (its width from the theme, EditorSidebar)
         auto leftScroll = NoxUI::MakeUI<NoxUI::UIScrollView>();
-        leftScroll->WidthMode = NoxUI::UISizeMode::Fixed;
+        leftScroll->StyleClasses = { "EditorSidebar" };
+        leftScroll->WidthMode = NoxUI::UISizeMode::Auto;
         leftScroll->HeightMode = NoxUI::UISizeMode::Fill;
-        leftScroll->FixedSize = { 290.0f, 0.0f };
 
-        auto leftCol = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Vertical, 6.0f);
+        auto leftCol = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Vertical, 0.0f);
+        leftCol->StyleClass = "PanelColumn";
         leftCol->WidthMode = NoxUI::UISizeMode::Fill;
 
-        leftCol->AddChild(NoxUI::Label("EMITTER & LAYER STACK", 13.0f));
-        auto addRow1 = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Horizontal, 3.0f);
-        auto addRow2 = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Horizontal, 3.0f);
+        auto sectionTitle = [](const char* text)
+        {
+            auto label = NoxUI::Label(text).Get();
+            label->StyleClass = "EditorSection";
+            return label;
+        };
+        leftCol->AddChild(sectionTitle("Layers"));
+        // The "add a layer" buttons wrap onto as many lines as the column needs.
+        Ref<NoxUI::UIWrapBox> addRow(new NoxUI::UIWrapBox());
+        addRow->StyleClass = "FieldWrap";
+        addRow->WidthMode = NoxUI::UISizeMode::Fill;
         for (int lt = 0; lt < 8; ++lt)
         {
             const auto type = static_cast<VfxLayerType>(lt);
@@ -342,19 +345,19 @@ namespace Nox
                 }
             });
             addBtn->Icon = "lucide:plus";
-            addBtn->Padding = NoxUI::UIThickness::Symmetric(5.0f, 2.0f);
-            (lt < 4 ? addRow1 : addRow2)->AddChild(addBtn);
+            addBtn->Tooltip = "Add a " + std::string(LayerTypeName(type)) + " layer";
+            addRow->AddChild(addBtn);
         }
-        leftCol->AddChild(addRow1);
-        leftCol->AddChild(addRow2);
+        leftCol->AddChild(addRow);
 
-        m_LayersBox = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Vertical, 4.0f);
+        m_LayersBox = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Vertical, 0.0f);
+        m_LayersBox->StyleClass = "PanelColumn";
         m_LayersBox->WidthMode = NoxUI::UISizeMode::Fill;
         leftCol->AddChild(m_LayersBox);
 
-        leftCol->AddChild(NoxUI::MakeUI<NoxUI::UISeparator>());
-        leftCol->AddChild(NoxUI::Label("PARAMETERS BLACKBOARD", 13.0f));
-        auto paramAddRow = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Horizontal, 4.0f);
+        leftCol->AddChild(sectionTitle("Parameters"));
+        auto paramAddRow = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Horizontal, 0.0f);
+        paramAddRow->StyleClass = "FieldRow";
         for (int pt = 0; pt < 3; ++pt)
         {
             static const char* pNames[] = { "Float", "Vec3", "Color" };
@@ -371,12 +374,13 @@ namespace Nox
                 }
             });
             pBtn->Icon = "lucide:plus"; // adds a parameter of this type
-            pBtn->Padding = NoxUI::UIThickness::Symmetric(6.0f, 2.0f);
+            pBtn->Tooltip = std::string("Add a ") + pNames[pt] + " parameter";
             paramAddRow->AddChild(pBtn);
         }
         leftCol->AddChild(paramAddRow);
 
-        m_ParamsBox = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Vertical, 4.0f);
+        m_ParamsBox = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Vertical, 0.0f);
+        m_ParamsBox->StyleClass = "PanelColumn";
         m_ParamsBox->WidthMode = NoxUI::UISizeMode::Fill;
         leftCol->AddChild(m_ParamsBox);
 
@@ -389,22 +393,24 @@ namespace Nox
         rightScroll->HeightMode = NoxUI::UISizeMode::Fill;
         rightScroll->FlexWeight = 1.0f;
 
-        m_DetailsBox = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Vertical, 6.0f);
+        // The selected layer's settings in cards, as the Inspector's components (theme classes Card, CardBody, PropertyRow).
+        m_DetailsBox = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Vertical, 0.0f);
+        m_DetailsBox->StyleClass = "CardList";
         m_DetailsBox->WidthMode = NoxUI::UISizeMode::Fill;
-        m_DetailsBox->Padding = NoxUI::UIThickness::Symmetric(6.0f, 2.0f);
         rightScroll->AddChild(m_DetailsBox);
         split->AddChild(rightScroll);
 
         root->AddChild(split);
-        root->AddChild(NoxUI::MakeUI<NoxUI::UISeparator>());
 
         // 3. Bottom Timeline Scrubber Bar
-        auto timeBar = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Horizontal, 8.0f);
+        auto timeBar = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Horizontal, 0.0f);
+        timeBar->StyleClass = "FieldRow";
+        timeBar->VAlign = NoxUI::UIAlignment::Center;
         timeBar->WidthMode = NoxUI::UISizeMode::Fill;
 
-        m_TimeLabel = NoxUI::Label("0.00s", 13.0f);
-        m_TimeLabel->WidthMode = NoxUI::UISizeMode::Fixed;
-        m_TimeLabel->FixedSize = { 54.0f, 24.0f };
+        m_TimeLabel = NoxUI::Label("0.00s").Get();
+        m_TimeLabel->StyleClass = "TimeReadout"; // (a fixed width, so the timeline does not move as the digits change)
+        m_TimeLabel->VAlign = NoxUI::UIAlignment::Center;
         timeBar->AddChild(m_TimeLabel);
 
         const float initDur = GetAsset() ? std::max(GetAsset()->Duration, 0.5f) : 4.0f;
@@ -437,9 +443,10 @@ namespace Nox
             VfxLayer& layer = asset->Layers[i];
             const bool selected = static_cast<int>(i) == m_SelectedLayer;
 
-            auto row = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Horizontal, 4.0f);
+            auto row = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Horizontal, 0.0f);
+            row->StyleClass = "FieldRow";
+            row->VAlign = NoxUI::UIAlignment::Center;
             row->WidthMode = NoxUI::UISizeMode::Fill;
-            row->Padding = NoxUI::UIThickness::Symmetric(4.0f, 3.0f);
 
             auto enBox = NoxUI::MakeUI<NoxUI::UICheckBox>("", layer.Enabled);
             enBox->OnChanged = [this, &layer](bool v) { layer.Enabled = v; MarkDirty(false); };
@@ -448,7 +455,7 @@ namespace Nox
             auto badge = NoxUI::MakeUI<NoxUI::UIBadge>(LayerTypeName(layer.Type), LayerTypeColor(layer.Type));
             row->AddChild(badge);
 
-            auto selBtn = NoxUI::Button(selected ? ("> " + layer.Name) : layer.Name, [this, i]()
+            auto selBtn = NoxUI::Button(layer.Name, [this, i]()
             {
                 m_SelectedLayer = static_cast<int>(i);
                 RebuildLeftPane();
@@ -457,7 +464,7 @@ namespace Nox
             selBtn->AutoIcon = false; // a layer name, not an action
             selBtn->WidthMode = NoxUI::UISizeMode::Fill;
             selBtn->FlexWeight = 1.0f;
-            selBtn->Padding = NoxUI::UIThickness::Symmetric(6.0f, 3.0f);
+            selBtn->StyleVariant = selected ? "on" : ""; // (the picked layer: the theme's "on" tone)
             row->AddChild(selBtn);
 
             auto dupBtn = NoxUI::Button("+", [this, asset, i]()
@@ -473,6 +480,7 @@ namespace Nox
             dupBtn->Icon = "lucide:copy"; // duplicates the layer
             dupBtn->IconReplacesText = true;
             dupBtn->StyleClasses = { "RowIcon" }; // (a square button of the row's height)
+            dupBtn->Tooltip = "Duplicate the layer";
             row->AddChild(dupBtn);
 
             auto delBtn = NoxUI::Button("x", [this, asset, i]()
@@ -484,8 +492,10 @@ namespace Nox
                 RebuildLeftPane();
                 RebuildDetailsPane();
             });
+            delBtn->Icon = "lucide:trash-2";
             delBtn->IconReplacesText = true;
             delBtn->StyleClasses = { "RowIcon" }; // (a square button of the row's height)
+            delBtn->Tooltip = "Delete the layer";
             row->AddChild(delBtn);
 
             m_LayersBox->AddChild(row);
@@ -496,12 +506,13 @@ namespace Nox
         for (size_t i = 0; i < asset->Parameters.size(); ++i)
         {
             VfxParameter& p = asset->Parameters[i];
-            auto row = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Horizontal, 4.0f);
+            auto row = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Horizontal, 0.0f);
+            row->StyleClass = "FieldRow";
             row->WidthMode = NoxUI::UISizeMode::Fill;
 
             auto nameIn = NoxUI::MakeUI<NoxUI::UITextInput>(p.Name, "Name");
-            nameIn->WidthMode = NoxUI::UISizeMode::Fixed;
-            nameIn->FixedSize = { 100.0f, 22.0f };
+            nameIn->WidthMode = NoxUI::UISizeMode::Auto;
+            nameIn->StyleClasses = { "FieldNarrow" }; // (its width)
             nameIn->OnChanged = [this, &p](const std::string& s) { p.Name = s; MarkDirty(false); };
             row->AddChild(nameIn);
 
@@ -519,8 +530,7 @@ namespace Nox
             {
                 auto col = NoxUI::MakeUI<NoxUI::UIColorPicker>(p.ColorValue);
                 col->WidthMode = NoxUI::UISizeMode::Fill;
-                col->HeightMode = NoxUI::UISizeMode::Fixed;
-                col->FixedSize = { 0.0f, 90.0f };
+                col->StyleClasses = { "VfxColorPicker" }; // (its height)
                 col->FlexWeight = 1.0f;
                 col->OnColorChanged = [this, &p](const NoxUI::UIColor& c) { p.ColorValue = { c.r, c.g, c.b, c.a }; MarkDirty(false); };
                 row->AddChild(col);
@@ -540,8 +550,10 @@ namespace Nox
                 MarkDirty(false);
                 RebuildLeftPane();
             });
+            delBtn->Icon = "lucide:trash-2";
             delBtn->IconReplacesText = true;
             delBtn->StyleClasses = { "RowIcon" }; // (a square button of the row's height)
+            delBtn->Tooltip = "Delete the parameter";
             row->AddChild(delBtn);
             m_ParamsBox->AddChild(row);
         }
@@ -554,61 +566,69 @@ namespace Nox
             return;
 
         m_DetailsBox->ClearChildren();
+        // One card per group of settings, open (theme classes Card, CardHeader, CardBody); rows go into the latest card's body.
+        Ref<NoxUI::UIStackBox> body;
+        auto section = [this](const std::string& title)
+        {
+            NoxUI::UICollapsibleCard card = NoxUI::UICollapsibleCard::Create(title, true);
+            m_DetailsBox->AddChild(card.Card);
+            return card.Body;
+        };
 
-        // System-level controls
-        m_DetailsBox->AddChild(NoxUI::Label("SYSTEM SETTINGS", 13.0f));
+        body = section("System");
         auto dirty = [this]() { MarkDirty(false); };
         auto dirtyRestart = [this]() { MarkDirty(true); };
-        AddFloatRow(m_DetailsBox, "Duration (s)", &asset->Duration, 0.1f, 0.1f, 120.0f, dirty);
-        AddBoolRow(m_DetailsBox, "Looping", &asset->Looping, dirty);
-        m_DetailsBox->AddChild(NoxUI::MakeUI<NoxUI::UISeparator>());
+        AddFloatRow(body, "Duration (s)", &asset->Duration, 0.1f, 0.1f, 120.0f, dirty);
+        AddBoolRow(body, "Looping", &asset->Looping, dirty);
 
         if (m_SelectedLayer < 0 || m_SelectedLayer >= static_cast<int>(asset->Layers.size()))
         {
-            m_DetailsBox->AddChild(NoxUI::Label("Select or add a layer on the left to edit its properties.", 13.0f));
+            auto none = NoxUI::Label("No layer selected").Get();
+            none->StyleClass = "InspectorNote";
+            m_DetailsBox->AddChild(none);
             return;
         }
 
         VfxLayer& layer = asset->Layers[static_cast<size_t>(m_SelectedLayer)];
-        m_DetailsBox->AddChild(NoxUI::Label(std::string("LAYER: ") + layer.Name + " [" + LayerTypeName(layer.Type) + "]", 13.5f));
+        body = section(std::string("Layer (") + LayerTypeName(layer.Type) + ")");
 
         auto nameInput = NoxUI::MakeUI<NoxUI::UITextInput>(layer.Name, "Layer Name");
         nameInput->OnChanged = [this, &layer](const std::string& s) { layer.Name = s; MarkDirty(false); RebuildLeftPane(); };
-        AddPropRow(m_DetailsBox, "Layer Name", nameInput);
-        AddBoolRow(m_DetailsBox, "Enabled", &layer.Enabled, dirty);
-        AddVec3Row(m_DetailsBox, "Local Offset (m)", &layer.LocalOffset, 0.05f, dirty);
-        AddVec3Row(m_DetailsBox, "Local Rotation (deg)", &layer.LocalRotation, 0.5f, dirty);
-        AddFloatRow(m_DetailsBox, "Start Delay (s)", &layer.StartDelay, 0.05f, 0.0f, 60.0f, dirty);
-        AddFloatRow(m_DetailsBox, "Layer Duration (s)", &layer.Duration, 0.05f, 0.0f, 60.0f, dirty);
-        m_DetailsBox->AddChild(NoxUI::MakeUI<NoxUI::UISeparator>());
+        AddPropRow(body, "Layer Name", nameInput);
+        AddBoolRow(body, "Enabled", &layer.Enabled, dirty);
+        AddVec3Row(body, "Local Offset (m)", &layer.LocalOffset, 0.05f, dirty);
+        AddVec3Row(body, "Local Rotation (deg)", &layer.LocalRotation, 0.5f, dirty);
+        AddFloatRow(body, "Start Delay (s)", &layer.StartDelay, 0.05f, 0.0f, 60.0f, dirty);
+        AddFloatRow(body, "Layer Duration (s)", &layer.Duration, 0.05f, 0.0f, 60.0f, dirty);
 
+        if (layer.Type != VfxLayerType::Particles) // (particles have their own groups)
+            body = section(LayerTypeName(layer.Type));
         switch (layer.Type)
         {
         case VfxLayerType::Particles:
         {
             auto& p = layer.Particle;
-            m_DetailsBox->AddChild(NoxUI::Label("SPAWN & LIFETIME", 13.0f));
-            AddBoolRow(m_DetailsBox, "GPU Simulated", &p.GpuSimulated, dirtyRestart);
-            AddFloatRow(m_DetailsBox, "Spawn Rate (/s)", &p.SpawnRate, 5.0f, 0.0f, 100000.0f, dirty);
-            AddFloatRow(m_DetailsBox, "Lifetime Min (s)", &p.LifetimeMin, 0.05f, 0.02f, 30.0f, dirty);
-            AddFloatRow(m_DetailsBox, "Lifetime Max (s)", &p.LifetimeMax, 0.05f, 0.02f, 30.0f, dirty);
-            AddVec3Row(m_DetailsBox, "Shape Size (m)", &p.ShapeSize, 0.05f, dirty);
-            AddFloatRow(m_DetailsBox, "Cone Angle (deg)", &p.ConeAngle, 0.5f, 0.0f, 90.0f, dirty);
-            AddVec3Row(m_DetailsBox, "Velocity (m/s)", &p.Velocity, 0.05f, dirty);
-            AddVec3Row(m_DetailsBox, "Velocity Random", &p.VelocityRandom, 0.05f, dirty);
-            AddFloatRow(m_DetailsBox, "Gravity", &p.Gravity, 0.05f, -10.0f, 10.0f, dirty);
-            AddFloatRow(m_DetailsBox, "Drag", &p.Drag, 0.05f, 0.0f, 20.0f, dirty);
+            body = section("Spawn & Lifetime");
+            AddBoolRow(body, "GPU Simulated", &p.GpuSimulated, dirtyRestart);
+            AddFloatRow(body, "Spawn Rate (/s)", &p.SpawnRate, 5.0f, 0.0f, 100000.0f, dirty);
+            AddFloatRow(body, "Lifetime Min (s)", &p.LifetimeMin, 0.05f, 0.02f, 30.0f, dirty);
+            AddFloatRow(body, "Lifetime Max (s)", &p.LifetimeMax, 0.05f, 0.02f, 30.0f, dirty);
+            AddVec3Row(body, "Shape Size (m)", &p.ShapeSize, 0.05f, dirty);
+            AddFloatRow(body, "Cone Angle (deg)", &p.ConeAngle, 0.5f, 0.0f, 90.0f, dirty);
+            AddVec3Row(body, "Velocity (m/s)", &p.Velocity, 0.05f, dirty);
+            AddVec3Row(body, "Velocity Random", &p.VelocityRandom, 0.05f, dirty);
+            AddFloatRow(body, "Gravity", &p.Gravity, 0.05f, -10.0f, 10.0f, dirty);
+            AddFloatRow(body, "Drag", &p.Drag, 0.05f, 0.0f, 20.0f, dirty);
 
-            m_DetailsBox->AddChild(NoxUI::MakeUI<NoxUI::UISeparator>());
-            m_DetailsBox->AddChild(NoxUI::Label("APPEARANCE", 13.0f));
-            AddFloatRow(m_DetailsBox, "Size Start (m)", &p.SizeStart, 0.01f, 0.001f, 10.0f, dirty);
-            AddFloatRow(m_DetailsBox, "Size End (m)", &p.SizeEnd, 0.01f, 0.0f, 10.0f, dirty);
-            AddFloatRow(m_DetailsBox, "HDR Intensity", &p.Intensity, 0.1f, 0.0f, 50.0f, dirty);
-            AddColor4Row(m_DetailsBox, "Color Start", &p.ColorStart, dirty);
-            AddColor4Row(m_DetailsBox, "Color End", &p.ColorEnd, dirty);
+            body = section("Appearance");
+            AddFloatRow(body, "Size Start (m)", &p.SizeStart, 0.01f, 0.001f, 10.0f, dirty);
+            AddFloatRow(body, "Size End (m)", &p.SizeEnd, 0.01f, 0.0f, 10.0f, dirty);
+            AddFloatRow(body, "HDR Intensity", &p.Intensity, 0.1f, 0.0f, 50.0f, dirty);
+            AddColor4Row(body, "Color Start", &p.ColorStart, dirty);
+            AddColor4Row(body, "Color End", &p.ColorEnd, dirty);
 
             // Interactive Size Over Life Curve Editor (NoxUI::UICurveEditor)
-            m_DetailsBox->AddChild(NoxUI::Label("SIZE OVER LIFE CURVE", 13.0f));
+            body = section("Size Over Life");
             std::vector<NoxUI::UIVec2> pts;
             if (p.SizeOverLife.size() >= 2)
             {
@@ -621,8 +641,7 @@ namespace Nox
             }
             auto curve = NoxUI::MakeUI<NoxUI::UICurveEditor>(pts);
             curve->WidthMode = NoxUI::UISizeMode::Fill;
-            curve->HeightMode = NoxUI::UISizeMode::Fixed;
-            curve->FixedSize = { 0.0f, 110.0f };
+            curve->StyleClasses = { "VfxCurve" }; // (its height)
             curve->OnCurveChanged = [this, &p](const std::vector<NoxUI::UIVec2>& updated)
             {
                 p.SizeOverLife.clear();
@@ -630,105 +649,104 @@ namespace Nox
                     p.SizeOverLife.push_back({ pt.x, pt.y });
                 MarkDirty(false);
             };
-            m_DetailsBox->AddChild(curve);
+            body->AddChild(curve);
 
-            m_DetailsBox->AddChild(NoxUI::MakeUI<NoxUI::UISeparator>());
-            m_DetailsBox->AddChild(NoxUI::Label("NIAGARA FORCE MODULES", 13.0f));
-            AddBoolRow(m_DetailsBox, "Curl Noise", &p.CurlNoiseEnabled, dirty);
-            AddFloatRow(m_DetailsBox, "Curl Strength", &p.CurlNoiseStrength, 0.1f, 0.0f, 50.0f, dirty);
-            AddFloatRow(m_DetailsBox, "Curl Frequency", &p.CurlNoiseFrequency, 0.05f, 0.01f, 20.0f, dirty);
-            AddBoolRow(m_DetailsBox, "Vortex", &p.VortexEnabled, dirty);
-            AddFloatRow(m_DetailsBox, "Vortex Strength", &p.VortexStrength, 0.2f, -50.0f, 50.0f, dirty);
-            AddFloatRow(m_DetailsBox, "Vortex Pull", &p.VortexRadialPull, 0.1f, -50.0f, 50.0f, dirty);
-            AddFloatRow(m_DetailsBox, "Vortex Radius", &p.VortexRadius, 0.1f, 0.1f, 50.0f, dirty);
-            AddBoolRow(m_DetailsBox, "Attractor", &p.AttractorEnabled, dirty);
-            AddFloatRow(m_DetailsBox, "Attractor Strength", &p.AttractorStrength, 0.2f, 0.0f, 100.0f, dirty);
-            AddBoolRow(m_DetailsBox, "Depth Collision", &p.DepthCollisionEnabled, dirty);
-            AddFloatRow(m_DetailsBox, "Restitution", &p.CollisionRestitution, 0.02f, 0.0f, 1.0f, dirty);
+            body = section("Forces");
+            AddBoolRow(body, "Curl Noise", &p.CurlNoiseEnabled, dirty);
+            AddFloatRow(body, "Curl Strength", &p.CurlNoiseStrength, 0.1f, 0.0f, 50.0f, dirty);
+            AddFloatRow(body, "Curl Frequency", &p.CurlNoiseFrequency, 0.05f, 0.01f, 20.0f, dirty);
+            AddBoolRow(body, "Vortex", &p.VortexEnabled, dirty);
+            AddFloatRow(body, "Vortex Strength", &p.VortexStrength, 0.2f, -50.0f, 50.0f, dirty);
+            AddFloatRow(body, "Vortex Pull", &p.VortexRadialPull, 0.1f, -50.0f, 50.0f, dirty);
+            AddFloatRow(body, "Vortex Radius", &p.VortexRadius, 0.1f, 0.1f, 50.0f, dirty);
+            AddBoolRow(body, "Attractor", &p.AttractorEnabled, dirty);
+            AddFloatRow(body, "Attractor Strength", &p.AttractorStrength, 0.2f, 0.0f, 100.0f, dirty);
+            AddBoolRow(body, "Depth Collision", &p.DepthCollisionEnabled, dirty);
+            AddFloatRow(body, "Restitution", &p.CollisionRestitution, 0.02f, 0.0f, 1.0f, dirty);
             break;
         }
         case VfxLayerType::Trail:
         {
             auto& t = layer.Trail;
-            AddBoolRow(m_DetailsBox, "Emitting", &t.Emitting, dirty);
-            AddFloatRow(m_DetailsBox, "Lifetime (s)", &t.Lifetime, 0.05f, 0.02f, 20.0f, dirty);
-            AddFloatRow(m_DetailsBox, "Width Start (m)", &t.WidthStart, 0.02f, 0.01f, 10.0f, dirty);
-            AddFloatRow(m_DetailsBox, "Width End (m)", &t.WidthEnd, 0.02f, 0.0f, 10.0f, dirty);
-            AddFloatRow(m_DetailsBox, "HDR Intensity", &t.Intensity, 0.1f, 0.0f, 50.0f, dirty);
-            AddColor4Row(m_DetailsBox, "Color Start", &t.ColorStart, dirty);
-            AddColor4Row(m_DetailsBox, "Color End", &t.ColorEnd, dirty);
+            AddBoolRow(body, "Emitting", &t.Emitting, dirty);
+            AddFloatRow(body, "Lifetime (s)", &t.Lifetime, 0.05f, 0.02f, 20.0f, dirty);
+            AddFloatRow(body, "Width Start (m)", &t.WidthStart, 0.02f, 0.01f, 10.0f, dirty);
+            AddFloatRow(body, "Width End (m)", &t.WidthEnd, 0.02f, 0.0f, 10.0f, dirty);
+            AddFloatRow(body, "HDR Intensity", &t.Intensity, 0.1f, 0.0f, 50.0f, dirty);
+            AddColor4Row(body, "Color Start", &t.ColorStart, dirty);
+            AddColor4Row(body, "Color End", &t.ColorEnd, dirty);
             break;
         }
         case VfxLayerType::Beam:
         {
             auto& b = layer.Beam;
-            AddVec3Row(m_DetailsBox, "Target Offset (m)", &b.TargetOffset, 0.1f, dirty);
-            AddBoolRow(m_DetailsBox, "Local Target", &b.LocalTarget, dirty);
-            AddFloatRow(m_DetailsBox, "Width Start (m)", &b.WidthStart, 0.01f, 0.005f, 5.0f, dirty);
-            AddFloatRow(m_DetailsBox, "Width End (m)", &b.WidthEnd, 0.01f, 0.005f, 5.0f, dirty);
-            AddFloatRow(m_DetailsBox, "Noise Amplitude", &b.NoiseAmplitude, 0.02f, 0.0f, 5.0f, dirty);
-            AddFloatRow(m_DetailsBox, "Noise Frequency", &b.NoiseFrequency, 0.05f, 0.1f, 20.0f, dirty);
-            AddFloatRow(m_DetailsBox, "Noise Speed", &b.NoiseSpeed, 0.2f, 0.0f, 100.0f, dirty);
-            AddFloatRow(m_DetailsBox, "HDR Intensity", &b.Intensity, 0.2f, 0.0f, 50.0f, dirty);
-            AddColor4Row(m_DetailsBox, "Color Start", &b.ColorStart, dirty);
-            AddColor4Row(m_DetailsBox, "Color End", &b.ColorEnd, dirty);
+            AddVec3Row(body, "Target Offset (m)", &b.TargetOffset, 0.1f, dirty);
+            AddBoolRow(body, "Local Target", &b.LocalTarget, dirty);
+            AddFloatRow(body, "Width Start (m)", &b.WidthStart, 0.01f, 0.005f, 5.0f, dirty);
+            AddFloatRow(body, "Width End (m)", &b.WidthEnd, 0.01f, 0.005f, 5.0f, dirty);
+            AddFloatRow(body, "Noise Amplitude", &b.NoiseAmplitude, 0.02f, 0.0f, 5.0f, dirty);
+            AddFloatRow(body, "Noise Frequency", &b.NoiseFrequency, 0.05f, 0.1f, 20.0f, dirty);
+            AddFloatRow(body, "Noise Speed", &b.NoiseSpeed, 0.2f, 0.0f, 100.0f, dirty);
+            AddFloatRow(body, "HDR Intensity", &b.Intensity, 0.2f, 0.0f, 50.0f, dirty);
+            AddColor4Row(body, "Color Start", &b.ColorStart, dirty);
+            AddColor4Row(body, "Color End", &b.ColorEnd, dirty);
             break;
         }
         case VfxLayerType::Decal:
         {
             auto& d = layer.Decal;
-            AddVec3Row(m_DetailsBox, "Size (m)", &d.Size, 0.1f, dirty);
-            AddColor4Row(m_DetailsBox, "Color", &d.Color, dirty);
-            AddFloatRow(m_DetailsBox, "Emissive Intensity", &d.EmissiveIntensity, 0.1f, 0.0f, 50.0f, dirty);
-            AddFloatRow(m_DetailsBox, "Normal Fade", &d.NormalFade, 0.02f, 0.0f, 1.0f, dirty);
-            AddFloatRow(m_DetailsBox, "Edge Fade", &d.EdgeFade, 0.02f, 0.0f, 0.5f, dirty);
+            AddVec3Row(body, "Size (m)", &d.Size, 0.1f, dirty);
+            AddColor4Row(body, "Color", &d.Color, dirty);
+            AddFloatRow(body, "Emissive Intensity", &d.EmissiveIntensity, 0.1f, 0.0f, 50.0f, dirty);
+            AddFloatRow(body, "Normal Fade", &d.NormalFade, 0.02f, 0.0f, 1.0f, dirty);
+            AddFloatRow(body, "Edge Fade", &d.EdgeFade, 0.02f, 0.0f, 0.5f, dirty);
             break;
         }
         case VfxLayerType::Distortion:
         {
             auto& s = layer.Distortion;
-            AddFloatRow(m_DetailsBox, "Radius (m)", &s.Radius, 0.05f, 0.05f, 50.0f, dirty);
-            AddFloatRow(m_DetailsBox, "Strength", &s.Strength, 0.005f, 0.0f, 0.5f, dirty);
-            AddFloatRow(m_DetailsBox, "Ring Width", &s.RingWidth, 0.02f, 0.04f, 1.0f, dirty);
-            AddFloatRow(m_DetailsBox, "Speed", &s.Speed, 0.05f, 0.0f, 20.0f, dirty);
-            AddFloatRow(m_DetailsBox, "Chromatic Aberration", &s.ChromaticAberration, 0.02f, 0.0f, 1.0f, dirty);
-            AddBoolRow(m_DetailsBox, "Camera Facing", &s.CameraFacing, dirty);
-            AddColor4Row(m_DetailsBox, "Rim Tint", &s.RimTint, dirty);
+            AddFloatRow(body, "Radius (m)", &s.Radius, 0.05f, 0.05f, 50.0f, dirty);
+            AddFloatRow(body, "Strength", &s.Strength, 0.005f, 0.0f, 0.5f, dirty);
+            AddFloatRow(body, "Ring Width", &s.RingWidth, 0.02f, 0.04f, 1.0f, dirty);
+            AddFloatRow(body, "Speed", &s.Speed, 0.05f, 0.0f, 20.0f, dirty);
+            AddFloatRow(body, "Chromatic Aberration", &s.ChromaticAberration, 0.02f, 0.0f, 1.0f, dirty);
+            AddBoolRow(body, "Camera Facing", &s.CameraFacing, dirty);
+            AddColor4Row(body, "Rim Tint", &s.RimTint, dirty);
             break;
         }
         case VfxLayerType::Volume:
         {
             auto& v = layer.Volume;
-            AddVec3Row(m_DetailsBox, "Bounds Scale (m)", &v.BoundsScale, 0.1f, dirty);
-            AddFloatRow(m_DetailsBox, "Density Scale", &v.DensityScale, 0.1f, 0.0f, 50.0f, dirty);
-            AddFloatRow(m_DetailsBox, "Emission Scale", &v.EmissionScale, 0.1f, 0.0f, 50.0f, dirty);
-            AddFloatRow(m_DetailsBox, "Blackbody Temp (K)", &v.BlackbodyTemperature, 25.0f, 800.0f, 10000.0f, dirty);
-            AddFloatRow(m_DetailsBox, "Anisotropy (g)", &v.Anisotropy, 0.02f, -0.9f, 0.9f, dirty);
-            AddFloatRow(m_DetailsBox, "Ambient Strength", &v.AmbientStrength, 0.05f, 0.0f, 10.0f, dirty);
-            AddColor3Row(m_DetailsBox, "Albedo", &v.Albedo, dirty);
+            AddVec3Row(body, "Bounds Scale (m)", &v.BoundsScale, 0.1f, dirty);
+            AddFloatRow(body, "Density Scale", &v.DensityScale, 0.1f, 0.0f, 50.0f, dirty);
+            AddFloatRow(body, "Emission Scale", &v.EmissionScale, 0.1f, 0.0f, 50.0f, dirty);
+            AddFloatRow(body, "Blackbody Temp (K)", &v.BlackbodyTemperature, 25.0f, 800.0f, 10000.0f, dirty);
+            AddFloatRow(body, "Anisotropy (g)", &v.Anisotropy, 0.02f, -0.9f, 0.9f, dirty);
+            AddFloatRow(body, "Ambient Strength", &v.AmbientStrength, 0.05f, 0.0f, 10.0f, dirty);
+            AddColor3Row(body, "Albedo", &v.Albedo, dirty);
             break;
         }
         case VfxLayerType::LocalFog:
         {
             auto& f = layer.LocalFog;
-            AddVec3Row(m_DetailsBox, "Extents (m)", &f.Extents, 0.1f, dirty);
-            AddFloatRow(m_DetailsBox, "Density", &f.Density, 0.02f, 0.0f, 10.0f, dirty);
-            AddColor3Row(m_DetailsBox, "Albedo", &f.Albedo, dirty);
-            AddColor3Row(m_DetailsBox, "Emissive Color", &f.EmissiveColor, dirty);
-            AddFloatRow(m_DetailsBox, "Emissive Intensity", &f.EmissiveIntensity, 0.05f, 0.0f, 50.0f, dirty);
-            AddFloatRow(m_DetailsBox, "Edge Falloff", &f.EdgeFalloff, 0.02f, 0.01f, 1.0f, dirty);
-            AddFloatRow(m_DetailsBox, "Noise Strength", &f.NoiseStrength, 0.02f, 0.0f, 1.0f, dirty);
-            AddFloatRow(m_DetailsBox, "Noise Scale", &f.NoiseScale, 0.05f, 0.01f, 10.0f, dirty);
-            AddFloatRow(m_DetailsBox, "Noise Speed", &f.NoiseSpeed, 0.05f, 0.0f, 10.0f, dirty);
+            AddVec3Row(body, "Extents (m)", &f.Extents, 0.1f, dirty);
+            AddFloatRow(body, "Density", &f.Density, 0.02f, 0.0f, 10.0f, dirty);
+            AddColor3Row(body, "Albedo", &f.Albedo, dirty);
+            AddColor3Row(body, "Emissive Color", &f.EmissiveColor, dirty);
+            AddFloatRow(body, "Emissive Intensity", &f.EmissiveIntensity, 0.05f, 0.0f, 50.0f, dirty);
+            AddFloatRow(body, "Edge Falloff", &f.EdgeFalloff, 0.02f, 0.01f, 1.0f, dirty);
+            AddFloatRow(body, "Noise Strength", &f.NoiseStrength, 0.02f, 0.0f, 1.0f, dirty);
+            AddFloatRow(body, "Noise Scale", &f.NoiseScale, 0.05f, 0.01f, 10.0f, dirty);
+            AddFloatRow(body, "Noise Speed", &f.NoiseSpeed, 0.05f, 0.0f, 10.0f, dirty);
             break;
         }
         case VfxLayerType::PointLight:
         {
             auto& l = layer.Light;
-            AddColor3Row(m_DetailsBox, "Color", &l.Color, dirty);
-            AddFloatRow(m_DetailsBox, "Intensity", &l.Intensity, 0.5f, 0.0f, 500.0f, dirty);
-            AddFloatRow(m_DetailsBox, "Radius (m)", &l.Radius, 0.2f, 0.1f, 100.0f, dirty);
-            AddFloatRow(m_DetailsBox, "Pulse Speed", &l.PulseSpeed, 0.2f, 0.0f, 40.0f, dirty);
+            AddColor3Row(body, "Color", &l.Color, dirty);
+            AddFloatRow(body, "Intensity", &l.Intensity, 0.5f, 0.0f, 500.0f, dirty);
+            AddFloatRow(body, "Radius (m)", &l.Radius, 0.2f, 0.1f, 100.0f, dirty);
+            AddFloatRow(body, "Pulse Speed", &l.PulseSpeed, 0.2f, 0.0f, 40.0f, dirty);
             break;
         }
         }

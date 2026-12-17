@@ -92,6 +92,11 @@ namespace Nox
         std::filesystem::path CurrentFolder() const;
         // An asset just made elsewhere (a prefab from the hierarchy): shown, selected, its name ready to be typed.
         void ShowNewAsset(AssetHandle handle);
+        // An asset shown and selected without renaming it (an Inspector field's "Find in Content Drawer"): its folder opened, the
+        // search and the type filter cleared so it is listed, the view scrolled to it.
+        void RevealAsset(AssetHandle handle);
+        // The asset selected in the tiles (the one clicked last); 0 when none (an Inspector field's "Use Selected").
+        AssetHandle GetSelectedAsset() const;
 
         void SetOpenAssetCallback(std::function<void(AssetHandle)> callback) { m_OpenAsset = std::move(callback); }
         // Entities dragged from the hierarchy onto the browser: the prefab made in `folder` (relative), its handle or 0.
@@ -210,6 +215,7 @@ namespace Nox
         std::function<void(AssetHandle, AssetHandle)> m_ReplaceReferences;
         std::function<void(NoxUI::UINotification)> m_Notify;
         AssetHandle m_PendingShow = 0;
+        bool m_PendingRename = true; // the shown asset gets its name field (a new one), or is only selected (RevealAsset)
 
         struct ReferenceCheck
         {

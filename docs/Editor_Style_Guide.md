@@ -145,6 +145,9 @@ JetBrains Mono 15 on FieldFill.
   New parts accepted: taskbar preview, scenes as a list, window modes as pictures, resolution presets.
 - 2026-12-12 (third answer, sheets `docs/ui-concepts/u9c-*.png`): the flat control tones as drawn ("flat new looks ok"); slider
   **B**, one field that fills with the value.
+- 2026-12-17: asset fields as in Unreal's Details panel (a 64 px picture, the name with a searchable list, small buttons Use
+  Selected / Find in Content Drawer; assets can also be dragged on); the Scene Hierarchy's eye as in Unity (hides in the editor's
+  view only, the Active switch is in the Inspector); the eye shows under the mouse and on hidden rows.
 
 ## 9. Theme classes the panels use
 
@@ -163,3 +166,11 @@ Panels name a class, never a size or a colour. The ones added for U9 (all in `De
 | InspectorNote (.good, .warning, .error, .prefab), InspectorReadonly | a line of text in a card; a read-only value |
 | Input* (InputTableLine, InputAction, InputKeys, InputAddRow, ...) | Project Settings > Input (its table columns are InputTableLine metrics) |
 | Tab.active (metrics underline_inset, underline_height) | the open tab's underline |
+| AssetField, AssetFieldColumn, AssetFieldButtons, `.AssetFieldButton`, Thumbnail (.inset) | an asset field: picture beside the picker, the small buttons under it (28 x 24), the 64 px picture |
+| PanelRoot, PanelToolbar, PanelBody, PanelColumn, PanelFooter, PanelStatus, PanelLabel | a docked panel's padding and gaps, its bars of controls, a status / footer line, a muted label |
+| `.HierarchyPanel`, `.ContentPanel` (and InspectorRoot) `min_width` | the least width a docked panel keeps (the dock stops its divider there) |
+| PathBar, `.ContentFolderTree`, `.ContentFilter` | the Content Drawer's folder path, folder tree width, type filter width |
+| LogChip, LogSuggestions | the Output Log's level chips and the command suggestions line |
+| EditorRoot, EditorSplit, `.EditorSidebar`, EditorSection, ToolbarGroupLabel, TimeReadout, CardList, FieldWrap | an asset editor: page colour, padding and gaps, a side column, a list's title, a toolbar group's label, a time readout, cards one under another, buttons that wrap |
+| `.FieldNarrow` / `.FieldMedium` / `.FieldWide` / `.FieldCheck`, TableHeader | short fields' widths (110 / 160 / 200 / 44); a table's column titles use the same width classes |
+| PopupForm, `.ClipPreview`, `.MaterialPreview`, ClipTimeline, `.VfxColorPicker`, `.VfxCurve` | a form in a pop-up; previews' and tall editors' sizes |

@@ -71,6 +71,8 @@ namespace Nox
         LogFilterChip(int group, std::function<void()> onToggle)
             : m_Group(group), m_OnToggle(std::move(onToggle))
         {
+            // Theme class LogChip: height, corners, font size; its fill (Control, ControlHover) while the level is hidden.
+            StyleClass = "LogChip";
             HitTestMode = NoxUI::UIHitTestMode::Self;
             VAlign = NoxUI::UIAlignment::Center;
         }
@@ -93,33 +95,34 @@ namespace Nox
     protected:
         UIVec2 ComputeDesiredSize() override
         {
-            const UIVec2 text = NoxUI::UILabel::MeasureText(Label(), nullptr, kFont);
-            return { 10.0f + 8.0f + 6.0f + text.x + 12.0f, 26.0f };
+            const UIVec2 text = NoxUI::UILabel::MeasureText(Label(), nullptr, FontSize());
+            return { 10.0f + 8.0f + 6.0f + text.x + 14.0f, 34.0f }; // (the theme's height wins)
         }
 
         void OnPaint(NoxUI::UIDrawList& d, const NoxUI::UITheme& theme) override
         {
             const NoxUI::UIRect& b = GetBounds();
             const UIColor color = kGroupColors[m_Group];
-            const UIColor border = theme.GetToken("Border", { 0.20f, 0.235f, 0.32f, 1.0f });
             const UIColor text = theme.GetToken("Text", { 0.92f, 0.93f, 0.95f, 1.0f });
             const UIColor muted = theme.GetToken("TextMuted", { 0.58f, 0.62f, 0.69f, 1.0f });
-            const float radius = b.Height() * 0.5f;
-            const UIColor fill = On ? UIColor{ color.r * 0.22f + 0.06f, color.g * 0.22f + 0.07f, color.b * 0.22f + 0.09f, 1.0f }
-                                    : UIColor{ 0.0f, 0.0f, 0.0f, 0.0f };
-            d.AddRoundedRect(b.Min, b.Max, m_Hovered ? UIColor{ fill.r + 0.04f, fill.g + 0.04f, fill.b + 0.05f, 1.0f } : fill,
-                             glm::vec4(radius), 1.0f, On ? UIColor{ color.r, color.g, color.b, 0.55f } : border);
+            // Flat: hidden, the theme's control fill (lighter under the mouse); shown, the level's colour mixed into it.
+            const NoxUI::UIStyleBox& style = GetStyle();
+            const glm::vec4 radius = style.CornerRadius.ToVec4();
+            UIColor fill = theme.GetToken(m_Hovered ? "ControlHover" : "Control", style.FillColor);
+            if (On)
+                fill = { fill.r * 0.70f + color.r * 0.30f, fill.g * 0.70f + color.g * 0.30f, fill.b * 0.70f + color.b * 0.30f, 1.0f };
+            d.AddRoundedRect(b.Min, b.Max, fill, radius);
             const UIVec2 dot{ b.Min.x + 14.0f, b.Center().y };
             d.AddRoundedRect(dot - UIVec2{ 4.0f }, dot + UIVec2{ 4.0f }, On ? color : UIColor{ color.r, color.g, color.b, 0.35f }, glm::vec4(4.0f));
             const std::string label = Label();
-            const UIVec2 size = NoxUI::UILabel::MeasureText(label, nullptr, kFont);
-            d.AddText(label, nullptr, { dot.x + 10.0f, b.Center().y - size.y * 0.5f }, kFont, On ? text : muted);
+            const UIVec2 size = NoxUI::UILabel::MeasureText(label, nullptr, FontSize());
+            d.AddText(label, nullptr, { dot.x + 10.0f, b.Center().y - size.y * 0.5f }, FontSize(), On ? text : muted);
         }
 
     private:
         std::string Label() const { return std::string(kGroupNames[m_Group]) + "  " + std::to_string(Count); }
+        float FontSize() const { return GetStyle().FontSize > 0.0f ? GetStyle().FontSize : 14.0f; }
 
-        static constexpr float kFont = 14.5f;
         int m_Group;
         std::function<void()> m_OnToggle;
         bool m_Hovered = false;
@@ -464,9 +467,10 @@ namespace Nox
 
     Ref<NoxUI::UIElement> OutputLogPanel::BuildUI()
     {
-        Ref<NoxUI::UIStackBox> toolbar(new NoxUI::UIStackBox(NoxUI::UIOrientation::Horizontal, 6.0f));
+        Ref<NoxUI::UIStackBox> toolbar(new NoxUI::UIStackBox(NoxUI::UIOrientation::Horizontal, 0.0f));
+        toolbar->StyleClass = "PanelToolbar"; // (its padding and gap; controls 34 high in a panel)
+        toolbar->PaddingFromStyle = true;
         toolbar->WidthMode = NoxUI::UISizeMode::Fill;
-        toolbar->Padding = NoxUI::UIThickness::Symmetric(6.0f, 5.0f);
         toolbar->VAlign = NoxUI::UIAlignment::Center;
 
         Ref<NoxUI::UISearchBar> search(new NoxUI::UISearchBar("Search the log (every word must appear)", [this](const std::string& query)
@@ -489,8 +493,6 @@ namespace Nox
             Refilter();
         }));
         search->WidthMode = NoxUI::UISizeMode::Fill;
-        search->HeightMode = NoxUI::UISizeMode::Fixed;
-        search->FixedSize = { 0.0f, 26.0f };
         search->VAlign = NoxUI::UIAlignment::Center;
         toolbar->AddChild(search);
 
@@ -511,9 +513,6 @@ namespace Nox
         auto button = [](const std::string& text, std::function<void()> onClick, const std::string& tooltip)
         {
             Ref<NoxUI::UIButton> b(new NoxUI::UIButton(text, std::move(onClick)));
-            b->Padding = NoxUI::UIThickness::Symmetric(10.0f, 2.0f);
-            b->HeightMode = NoxUI::UISizeMode::Fixed;
-            b->FixedSize = { 0.0f, 26.0f };
             b->Tooltip = tooltip;
             b->VAlign = NoxUI::UIAlignment::Center;
             return b;
@@ -527,19 +526,26 @@ namespace Nox
         }
 
         m_Lines = Ref<LogLinesView>(new LogLinesView(*this));
-        m_Lines->Margin = NoxUI::UIThickness{ 6.0f, 0.0f, 6.0f, 0.0f };
+        Ref<NoxUI::UIStackBox> lines(new NoxUI::UIStackBox(NoxUI::UIOrientation::Vertical, 0.0f));
+        lines->StyleClass = "PanelBody"; // (the lines set in from the sides like the bars' controls)
+        lines->PaddingFromStyle = true;
+        lines->WidthMode = NoxUI::UISizeMode::Fill;
+        lines->HeightMode = NoxUI::UISizeMode::Fill;
+        lines->AddChild(m_Lines);
 
-        m_Suggestions = Ref<NoxUI::UILabel>(new NoxUI::UILabel("", 14.0f));
-        m_Suggestions->UseColorOverride = true;
-        m_Suggestions->ColorOverride = NoxUI::ThemeColor("LogSuggestions", { 0.62f, 0.68f, 0.78f, 1.0f });
-        m_Suggestions->Margin = NoxUI::UIThickness{ 50.0f, 4.0f, 8.0f, 0.0f };
+        m_Suggestions = Ref<NoxUI::UILabel>(new NoxUI::UILabel(""));
+        m_Suggestions->StyleClass = "LogSuggestions"; // (its size, colour, and the indent that puts it under the command field)
+        m_Suggestions->PaddingFromStyle = true;
         m_Suggestions->Visible = false;
 
-        Ref<NoxUI::UIStackBox> commandRow(new NoxUI::UIStackBox(NoxUI::UIOrientation::Horizontal, 8.0f));
+        Ref<NoxUI::UIStackBox> commandRow(new NoxUI::UIStackBox(NoxUI::UIOrientation::Horizontal, 0.0f));
+        commandRow->StyleClass = "PanelToolbar";
+        commandRow->PaddingFromStyle = true;
         commandRow->WidthMode = NoxUI::UISizeMode::Fill;
-        commandRow->Padding = NoxUI::UIThickness{ 6.0f, 5.0f, 6.0f, 6.0f };
         commandRow->VAlign = NoxUI::UIAlignment::Center;
-        Ref<NoxUI::UILabel> cmd(new NoxUI::UILabel("Cmd", 15.0f));
+        Ref<NoxUI::UILabel> cmd(new NoxUI::UILabel("Cmd"));
+        cmd->StyleClass = "PanelLabel";
+        cmd->VAlign = NoxUI::UIAlignment::Center;
         cmd->VAlign = NoxUI::UIAlignment::Center;
         cmd->Tooltip = "Engine console commands and variables: 'help' lists them, 'help <name>' explains one";
         commandRow->AddChild(cmd);
@@ -549,8 +555,9 @@ namespace Nox
         Ref<NoxUI::UIStackBox> root(new NoxUI::UIStackBox(NoxUI::UIOrientation::Vertical, 0.0f));
         root->WidthMode = NoxUI::UISizeMode::Fill;
         root->HeightMode = NoxUI::UISizeMode::Fill;
+        root->ChildStyleVariant = "panel"; // (panel sizes in the drawer as when docked)
         root->AddChild(toolbar);
-        root->AddChild(m_Lines);
+        root->AddChild(lines);
         root->AddChild(m_Suggestions);
         root->AddChild(commandRow);
         m_Root = root;

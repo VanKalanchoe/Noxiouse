@@ -2208,7 +2208,7 @@ namespace Nox
             auto dirView = scene.GetAllEntitiesWith<WorldTransformComponent, DirectionalLightComponent>();
             for (auto e : dirView)
             {
-                if (!scene.IsActiveInHierarchy(e)) continue;
+                if (!scene.IsShownInEditor(e)) continue;
                 const auto& [wtc, l] = dirView.get<WorldTransformComponent, DirectionalLightComponent>(e);
                 tryAdd(e, wtc.WorldMatrix, l.Intensity > 1e-4f ? "lucide:sun" : "lucide:sun-dim", "Directional Light",
                        softLightColor(l.Color, l.Intensity));
@@ -2217,7 +2217,7 @@ namespace Nox
             auto ptView = scene.GetAllEntitiesWith<WorldTransformComponent, PointLightComponent>();
             for (auto e : ptView)
             {
-                if (!scene.IsActiveInHierarchy(e)) continue;
+                if (!scene.IsShownInEditor(e)) continue;
                 const auto& [wtc, l] = ptView.get<WorldTransformComponent, PointLightComponent>(e);
                 tryAdd(e, wtc.WorldMatrix, l.Intensity > 1e-4f ? "lucide:lightbulb" : "lucide:lightbulb-off", "Point Light",
                        softLightColor(l.Color, l.Intensity));
@@ -2226,7 +2226,7 @@ namespace Nox
             auto spView = scene.GetAllEntitiesWith<WorldTransformComponent, SpotLightComponent>();
             for (auto e : spView)
             {
-                if (!scene.IsActiveInHierarchy(e)) continue;
+                if (!scene.IsShownInEditor(e)) continue;
                 const auto& [wtc, l] = spView.get<WorldTransformComponent, SpotLightComponent>(e);
                 tryAdd(e, wtc.WorldMatrix, l.Intensity > 1e-4f ? "lucide:flashlight" : "lucide:flashlight-off", "Spot Light",
                        softLightColor(l.Color, l.Intensity));
@@ -2235,7 +2235,7 @@ namespace Nox
             auto rcView = scene.GetAllEntitiesWith<WorldTransformComponent, RectLightComponent>();
             for (auto e : rcView)
             {
-                if (!scene.IsActiveInHierarchy(e)) continue;
+                if (!scene.IsShownInEditor(e)) continue;
                 const auto& [wtc, l] = rcView.get<WorldTransformComponent, RectLightComponent>(e);
                 tryAdd(e, wtc.WorldMatrix, "lucide:rectangle-horizontal", "Rect Light",
                        softLightColor(l.Color, l.Intensity));
@@ -2244,7 +2244,7 @@ namespace Nox
             auto dcView = scene.GetAllEntitiesWith<WorldTransformComponent, DiscLightComponent>();
             for (auto e : dcView)
             {
-                if (!scene.IsActiveInHierarchy(e)) continue;
+                if (!scene.IsShownInEditor(e)) continue;
                 const auto& [wtc, l] = dcView.get<WorldTransformComponent, DiscLightComponent>(e);
                 tryAdd(e, wtc.WorldMatrix, l.Intensity > 1e-4f ? "lucide:circle-dot" : "lucide:circle-off", "Disc Light",
                        softLightColor(l.Color, l.Intensity));
@@ -2253,7 +2253,7 @@ namespace Nox
             auto envView = scene.GetAllEntitiesWith<WorldTransformComponent, EnvironmentLightComponent>();
             for (auto e : envView)
             {
-                if (!scene.IsActiveInHierarchy(e)) continue;
+                if (!scene.IsShownInEditor(e)) continue;
                 const auto& [wtc, env] = envView.get<WorldTransformComponent, EnvironmentLightComponent>(e);
                 const char* icon = !env.Enabled ? "lucide:cloud-off"
                                  : (env.Source == EnvironmentSource::Texture ? "lucide:globe"
@@ -2266,7 +2266,7 @@ namespace Nox
             auto probeView = scene.GetAllEntitiesWith<WorldTransformComponent, ReflectionProbeComponent>();
             for (auto e : probeView)
             {
-                if (!scene.IsActiveInHierarchy(e)) continue;
+                if (!scene.IsShownInEditor(e)) continue;
                 const auto& wtc = probeView.get<WorldTransformComponent>(e);
                 tryAdd(e, wtc.WorldMatrix, "lucide:globe", "Reflection Probe", { 0.56f, 0.86f, 1.0f, 0.92f });
             }
@@ -2274,7 +2274,7 @@ namespace Nox
             auto irrView = scene.GetAllEntitiesWith<WorldTransformComponent, IrradianceVolumeComponent>();
             for (auto e : irrView)
             {
-                if (!scene.IsActiveInHierarchy(e)) continue;
+                if (!scene.IsShownInEditor(e)) continue;
                 const auto& wtc = irrView.get<WorldTransformComponent>(e);
                 tryAdd(e, wtc.WorldMatrix, "lucide:grid-3x3", "Irradiance Volume", { 1.0f, 0.80f, 0.44f, 0.92f });
             }
@@ -2283,7 +2283,7 @@ namespace Nox
             auto camView = scene.GetAllEntitiesWith<WorldTransformComponent, CameraComponent>();
             for (auto e : camView)
             {
-                if (!scene.IsActiveInHierarchy(e)) continue;
+                if (!scene.IsShownInEditor(e)) continue;
                 const auto& wtc = camView.get<WorldTransformComponent>(e);
                 tryAdd(e, wtc.WorldMatrix, "lucide:video", "Camera", { 0.84f, 0.89f, 0.98f, 0.92f }, 6.0f);
             }

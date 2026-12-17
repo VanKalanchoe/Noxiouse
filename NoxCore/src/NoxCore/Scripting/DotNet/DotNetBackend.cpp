@@ -2287,7 +2287,7 @@ namespace Nox
         }
 
         // Active (Nox.Entity.Active / ActiveInHierarchy / SetActive; Unity's activeSelf / activeInHierarchy / SetActive): the Inspector's
-        // Active box and the Hierarchy's eye. Switched off, the entity and everything under it are out of the game (InactiveComponent).
+        // Active switch (the Hierarchy's eye only hides in the editor's view). Switched off, the entity and everything under it are out of the game (InactiveComponent).
         Coral::Bool32 EntityGetActive(uint64_t entityID)
         {
             if (!s_Scene) return false;

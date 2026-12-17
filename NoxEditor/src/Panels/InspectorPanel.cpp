@@ -2,7 +2,6 @@
 
 #include "EditorSelection.h"
 #include "Panels/RendererSettingsPanel.h"
-#include <NoxUI/Widgets/UIPickerField.h>
 #include <NoxUI/Widgets/UIPropertyRows.h>
 #include "InspectorWidgets.h"
 #include "Panels/AssetPreviewRenderer.h"
@@ -1496,10 +1495,8 @@ namespace Nox
                              const std::string expandKey = "MatInline_" + std::to_string(slot) + "_" + std::to_string(static_cast<uint64_t>(handle));
                              const bool inlineOpen = slotMaterial && m_AssetSections.contains(expandKey) && m_AssetSections[expandKey];
 
-                             auto slotRow = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Horizontal, 0.0f);
-                             slotRow->StyleClass = "FieldRow";
-                             slotRow->WidthMode = NoxUI::UISizeMode::Fill;
-                             slotRow->VAlign = NoxUI::UIAlignment::Center;
+                             // The small buttons under the material's name (an asset field's row, after Use Selected / Find).
+                             std::vector<Ref<NoxUI::UIElement>> slotButtons;
 
                              // The material's properties under the row, set in a little so they read as belonging to it. Built the
                              // first time they are shown; opening and closing then only shows and hides them (a rebuild of the
@@ -1522,7 +1519,7 @@ namespace Nox
                                      PopulateMaterialPropertiesUI(handle, slotMaterial->GetData(), inlineBuilder, m_AssetSections,
                                          { m_OnOpenAsset, [this]() { m_Dirty = true; }, true });
                                  };
-                                 slotRow->AddChild(CreateExpandToggle(inlineOpen,
+                                 Ref<NoxUI::UIElement> toggle = CreateExpandToggle(inlineOpen,
                                      [this, expandKey, body = inlineBody, fillInline](bool open)
                                      {
                                          m_AssetSections[expandKey] = open;
@@ -1530,39 +1527,14 @@ namespace Nox
                                              fillInline();
                                          body->Visible = open;
                                      },
-                                     "Show or hide this material's properties here"));
+                                     "Show or hide this material's properties here");
+                                 toggle->StyleClasses = { "AssetFieldButton" };
+                                 slotButtons.push_back(toggle);
                              }
-
-                             // The material in a picker field (its icon, its name; "*" when this entity overrides the mesh's).
-                             Ref<NoxUI::UIPickerField> pickBtn(new NoxUI::UIPickerField(matLabel));
-                             pickBtn->Placeholder = meshMaterials ? "Default Mesh Material" : "None";
-                             pickBtn->Icon = validMat ? AssetTypeIcon(AssetType::Material) : std::string();
-                             pickBtn->Tooltip = overridden ? "Overridden on this entity. Click to pick another material."
-                                                           : "Click to pick a material for this slot.";
-                             pickBtn->FlexWeight = 1.0f;
-                             const char* emptyText = meshMaterials ? "Use Mesh Material" : "None";
-                             pickBtn->OnOpen = [handle, overrideHandle, emptyText, slot, setOverride](const NoxUI::UIRect& bounds) mutable
-                             {
-                                 NoxUI::UIContext* curCtx = NoxUI::UIContext::GetCurrent();
-                                 if (!curCtx)
-                                     return;
-                                 ShowSearchableAssetPicker(
-                                     *curCtx,
-                                     bounds,
-                                     emptyText,
-                                     overrideHandle != 0 ? overrideHandle : handle,
-                                     CollectAssetPickerOptions({ AssetType::Material }),
-                                     [slot, setOverride](AssetHandle picked) mutable { setOverride(slot, picked); },
-                                     false);
-                             };
-                             slotRow->AddChild(pickBtn);
 
                              if (validMat && m_OnOpenAsset)
-                             {
-                                 auto editBtn = NoxUI::Button("Edit", [this, handle]() { m_OnOpenAsset(handle); })
-                                     .Tooltip("Open in the Material Editor");
-                                 slotRow->AddChild(editBtn);
-                             }
+                                 slotButtons.push_back(MakeAssetFieldButton("lucide:pencil", "Open in the Material Editor",
+                                     [this, handle]() { m_OnOpenAsset(handle); }));
 
                              // An independent copy of the material's asset, assigned to this slot.
                              std::function<void()> makeUnique;
@@ -1595,7 +1567,7 @@ namespace Nox
                              const bool hasMeshMaterials = meshMaterials != nullptr;
                              if (makeUnique || canReset)
                              {
-                                 slotRow->AddChild(CreateMoreButton(
+                                 Ref<NoxUI::UIElement> more = CreateMoreButton(
                                      [makeUnique, canReset, hasMeshMaterials, slot, setOverride](const NoxUI::UIRect& bounds) mutable
                                      {
                                          NoxUI::UIContext* curCtx = NoxUI::UIContext::GetCurrent();
@@ -1619,10 +1591,33 @@ namespace Nox
                                          }
                                          NoxUI::UIMenuPopup::ShowPopupMenu(*curCtx, bounds, std::move(items), true);
                                      },
-                                     "Material options: Make Unique, Reset"));
+                                     "Material options: Make Unique, Reset");
+                                 more->StyleClasses = { "AssetFieldButton" };
+                                 slotButtons.push_back(more);
                              }
 
-                             c.AddRow("Slot " + std::to_string(slot), slotRow);
+                             // The material in an asset field (its picture, its name with "*" when this entity overrides the
+                             // mesh's); the list's first row goes back to the mesh's material (or clears the slot).
+                             AssetFieldDesc matField;
+                             matField.Current = validMat ? handle : AssetHandle(0);
+                             matField.Types = { AssetType::Material };
+                             matField.Name = matLabel;
+                             matField.Placeholder = meshMaterials ? "Default Mesh Material" : "None";
+                             matField.EmptyText = meshMaterials ? "Use Mesh Material" : "None";
+                             matField.Tooltip = overridden ? "Overridden on this entity. Click to pick another material."
+                                                           : "Click to pick a material for this slot.";
+                             matField.OnAssign = [slot, setOverride](AssetHandle picked) mutable { setOverride(slot, picked); };
+                             matField.OnOpen = [handle, overrideHandle, empty = matField.EmptyText, slot, setOverride](const NoxUI::UIRect& bounds) mutable
+                             {
+                                 NoxUI::UIContext* curCtx = NoxUI::UIContext::GetCurrent();
+                                 if (!curCtx)
+                                     return;
+                                 ShowSearchableAssetPicker(*curCtx, bounds, empty, overrideHandle != 0 ? overrideHandle : handle,
+                                     CollectAssetPickerOptions({ AssetType::Material }),
+                                     [slot, setOverride](AssetHandle picked) mutable { setOverride(slot, picked); }, false);
+                             };
+                             matField.Buttons = std::move(slotButtons);
+                             c.AddRow("Slot " + std::to_string(slot), CreateAssetField(std::move(matField)));
 
                              if (inlineBody)
                              {
@@ -2401,10 +2396,33 @@ namespace Nox
 
                          std::string clipLabel = currentAnim ? (currentAnim->Name.empty() ? AssetDisplayName(currentAnim->Handle) : currentAnim->Name)
                                                              : (comp.Animation != 0 ? AssetDisplayName(comp.Animation) : std::string());
-                         // The clip in a picker field; the list's "None" row clears it.
-                         Ref<NoxUI::UIPickerField> clipBtn(new NoxUI::UIPickerField(clipLabel));
-                         clipBtn->Icon = comp.Animation != 0 ? AssetTypeIcon(AssetType::AnimationSequence) : std::string();
-                         clipBtn->OnOpen = [this, entity](const NoxUI::UIRect& clipBounds) mutable
+                         // The clip in an asset field (CreateAssetField); its list holds the skeleton's clips unless "Clip Filter"
+                         // is off, and its "None" row clears it.
+                         auto assignClip = [this, entity](AssetHandle picked) mutable
+                         {
+                             auto& animComp = entity.GetComponent<AnimatorComponent>();
+                             if (picked == 0)
+                             {
+                                 animComp.Animation = 0;
+                                 animComp.Playing = false;
+                                 animComp.Animator.Stop();
+                                 animComp.Animator.PlayAnimation(nullptr);
+                             }
+                             else if (Ref<AnimationSequence> anim = AssetManager::GetAsset<AnimationSequence>(picked))
+                             {
+                                 anim->Handle = picked;
+                                 animComp.Animation = picked;
+                                 animComp.Playing = true;
+                                 animComp.Animator.PlayAnimation(anim);
+                             }
+                             NotifyMutated(true);
+                         };
+                         AssetFieldDesc clipField;
+                         clipField.Current = comp.Animation;
+                         clipField.Types = { AssetType::AnimationSequence };
+                         clipField.Name = clipLabel;
+                         clipField.OnAssign = assignClip;
+                         clipField.OnOpen = [this, entity, assignClip](const NoxUI::UIRect& clipBounds) mutable
                          {
                              NoxUI::UIContext* curCtx = NoxUI::UIContext::GetCurrent();
                              auto mgr = Project::GetActive() ? Project::GetActive()->GetEditorAssetManager() : nullptr;
@@ -2431,28 +2449,9 @@ namespace Nox
                              {
                                  return ToLowerStr(a.Label) < ToLowerStr(b.Label);
                              });
-                             ShowSearchableAssetPicker(*curCtx, clipBounds, "None", ac.Animation, std::move(opts),
-                                 [this, entity](AssetHandle picked) mutable
-                                 {
-                                     auto& animComp = entity.GetComponent<AnimatorComponent>();
-                                     if (picked == 0)
-                                     {
-                                         animComp.Animation = 0;
-                                         animComp.Playing = false;
-                                         animComp.Animator.Stop();
-                                         animComp.Animator.PlayAnimation(nullptr);
-                                     }
-                                     else if (Ref<AnimationSequence> anim = AssetManager::GetAsset<AnimationSequence>(picked))
-                                     {
-                                         anim->Handle = picked;
-                                         animComp.Animation = picked;
-                                         animComp.Playing = true;
-                                         animComp.Animator.PlayAnimation(anim);
-                                     }
-                                     NotifyMutated(true);
-                                 });
+                             ShowSearchableAssetPicker(*curCtx, clipBounds, "None", ac.Animation, std::move(opts), assignClip);
                          };
-                         c.AddRow("Animation Clip", clipBtn);
+                         c.AddRow("Animation Clip", CreateAssetField(std::move(clipField)));
 
                          const float maxDuration = currentAnim ? std::max(0.01f, currentAnim->Duration) : 100.0f;
                          auto timeSlider = NoxUI::MakeUI<NoxUI::UISlider>(comp.Animator.GetCurrentAnimationTime(), 0.0f, maxDuration,
@@ -2467,35 +2466,20 @@ namespace Nox
 
                          // Animation Graph Mode
                          c.AddSubheader("Animation Graph");
-                         auto graphRow = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Horizontal, 0.0f);
-                         graphRow->StyleClass = "FieldRow";
-                         graphRow->WidthMode = NoxUI::UISizeMode::Fill;
-                         graphRow->VAlign = NoxUI::UIAlignment::Center;
-                         // The graph in a picker field (the list's "None" row clears it), then Open.
-                         Ref<NoxUI::UIPickerField> graphBtn(new NoxUI::UIPickerField(comp.Graph != 0 ? AssetDisplayName(comp.Graph) : std::string()));
-                         graphBtn->Icon = comp.Graph != 0 ? AssetTypeIcon(AssetType::AnimationGraph) : std::string();
-                         graphBtn->FlexWeight = 1.0f;
-                         graphBtn->OnOpen = [this, entity](const NoxUI::UIRect& graphBounds) mutable
+                         // The graph in an asset field (its list's "None" row clears it); Edit (or a double click on the picture)
+                         // opens it.
+                         AssetFieldDesc graphField;
+                         graphField.Current = comp.Graph;
+                         graphField.Types = { AssetType::AnimationGraph };
+                         graphField.OnAssign = [this, entity](AssetHandle picked) mutable
                          {
-                             NoxUI::UIContext* curCtx = NoxUI::UIContext::GetCurrent();
-                             if (!curCtx)
-                                 return;
-                             ShowSearchableAssetPicker(*curCtx, graphBounds, "None",
-                                 entity.GetComponent<AnimatorComponent>().Graph,
-                                 CollectAssetPickerOptions({ AssetType::AnimationGraph }),
-                                 [this, entity](AssetHandle picked) mutable
-                                 {
-                                     entity.GetComponent<AnimatorComponent>().Graph = picked;
-                                     NotifyMutated(true);
-                                 });
+                             entity.GetComponent<AnimatorComponent>().Graph = picked;
+                             NotifyMutated(true);
                          };
-                         graphRow->AddChild(graphBtn);
                          if (comp.Graph != 0 && m_OnOpenAsset)
-                         {
-                             auto openGr = NoxUI::Button("Open", [this, gh = comp.Graph]() { m_OnOpenAsset(gh); });
-                             graphRow->AddChild(openGr);
-                         }
-                         c.AddRow("Graph", graphRow);
+                             graphField.Buttons.push_back(MakeAssetFieldButton("lucide:pencil", "Open in the Animation Graph editor",
+                                 [this, gh = comp.Graph]() { m_OnOpenAsset(gh); }));
+                         c.AddRow("Graph", CreateAssetField(std::move(graphField)));
 
                          if (comp.Graph != 0)
                          {
