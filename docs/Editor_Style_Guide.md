@@ -23,26 +23,30 @@ edges at rest, one tone step for hover and one for pressed; only the field being
 
 | Token | Value | Used for |
 |---|---|---|
-| Background | #111318 | the page (main area of a window, dialogs) |
-| Surface0 | #14161C | sidebars and docked panels |
-| Border | #22252E | the line under tabs, separators |
-| Text | #EDEEF2 | all normal text, values, button text |
-| TextMuted | #9A9FAD | labels in front of controls, secondary text, icons in buttons and rows |
-| TextFaint | #6E7381 | placeholders, column headings, hints |
-| Control | #1A1C22 | every button, drop-down and key chip (hover ControlHover #202329, pressed ControlPressed #25282F) |
-| ControlOn | #25282F | a picked segment, a button that is on (hover #2A2D35) |
-| FieldFill | #17191F | every field, number box, search box, segmented well (hover FieldHover #1A1C22) |
-| FieldInset | #111318 | the same controls inside a card or an open row (hover #15171C) |
-| FocusEdge | #5A5F6B | the 1 px edge of the field being typed in |
-| CardFill | #17191F | a card (settings group, Inspector component, project) |
-| RowHover / SidebarSelected | #15171C / #1B1E24 | a row under the mouse, the picked sidebar item |
-| RowOpen | #17191F | an open row (Input page) |
-| SliderFill | #262931 | the filled part of a slider field (hover #2C2F38) |
-| Track | #252830 | a switch's off track |
-| AxisBadge | #1E2127, text #9A9FAD | the X / Y / Z square's base; with `prefix_badge_tint` 0.8 it takes the axis colour |
-| AxisX / AxisY / AxisZ / AxisW | #EB4747 / #6EC747 / #478AF0 / #AD6BE0, letter AxisBadgeTextOn #FFFFFF | the vector fields' badges, the same as the gizmo (`GizmoAxisX`..`Z`) |
-| TextSelection | #264F78 | selected text while typing in a field (Dear ImGui's blue; the one blue in the theme) |
-| StatusTabHover | #202329 | a status bar tab under the mouse (the open one: text + Accent underline, no fill) |
+| Background / Surface0 | #1F2430 | the page and the docked panels (one colour; Ayu `sideBar.background`) |
+| WorkArea | #242936 | the tool strip, the open document tab, fields (Ayu `editor.background`) |
+| TabRow | #181C26 | the tab rows (panel tabs, document tabs), inactive tabs (Ayu `titleBar.activeBackground`) |
+| Border | #2F3542 | the 1 px lines between panels and above the status bar (Ayu `input.border` on the panel) |
+| TabUnderline | #CAC8C1 | the open tab's full-width underline |
+| Text | #FEFAEC | all normal text, values, button text |
+| PropertyLabel | #CAC8C1 | labels in front of controls |
+| TextMuted | #707A8C | secondary text, icons in buttons and rows (Ayu `descriptionForeground`) |
+| TextFaint | #484F5E | placeholders, column headings, hints |
+| Control | #2F3542 | every button, drop-down and key chip (hover ControlHover #3F4655, pressed ControlPressed #484F5E) |
+| ControlOn | #484F5E | a picked segment, a button that is on (hover #515868) |
+| FieldFill | #242936 | every field, number box, search box, segmented well (hover FieldHover #2C323F) |
+| FieldInset | #1F2430 | the same controls inside a card or an open row (hover #232835) |
+| FocusEdge | #707A8C | the 1 px edge of the field being typed in |
+| CardFill | #242936 | a card (settings group, Inspector component, project) |
+| RowHover / SidebarSelected / RowSelected | #282E3B / #2F3542 / #2F3542 | a row under the mouse, the picked sidebar item, a selected row |
+| RowOpen | #242936 | an open row (Input page) |
+| SliderFill | #343A48 | the filled part of a slider field (hover #3F4655) |
+| Track | #2F3542 | a switch's off track |
+| AxisBadge | #2F3542, text #707A8C | the X / Y / Z square's base; with `prefix_badge_tint` 0.8 it takes the axis colour |
+| AxisX / AxisY / AxisZ / AxisW | #F28273 / #87D96C / #6ACDFF / #D4BFFF, letter AxisBadgeTextOn #1F2430 | the vector fields' badges, the same as the gizmo (Ayu terminal colours) |
+| Success / Warning / Danger | #87D96C / #FFCC66 / #FF6666 | the Play icon, warnings, errors |
+| TextSelection | #2B4768 | selected text while typing in a field |
+| StatusTabHover | #282E3B | a status bar tab under the mouse (the open one: text + underline, no fill) |
 | PickerTile | #22252C | the tile at the left of an asset field |
 | CardPill | #22252C | a pill on a card ("Sample"), white text |
 | Accent | #EDEEF2 | what is on: switch on, checkbox on, tab underline |
@@ -164,6 +168,11 @@ JetBrains Mono 15 on FieldFill.
   #272A32, selected #2C303B. Every tab is flat (white text and an underline when open). A button's menu that only picks a value is a
   small card with a control (slider, switch, segments, pictures), not a list of text; explanations go in tooltips. No Create menu
   (the Scene Hierarchy makes entities); settings that are not about the scene go to Project Settings.
+- 2026-12-17 (U10 part 4, sheet `docs/ui-concepts/u10-4-ayu-mirage.png`): the Ayu Mirage palette (ayu-theme/vscode-ayu
+  `ayu-mirage.json`), see-through values composited to solid on #1F2430 / #242936. Flat: no gaps between panels, 1 px soft lines
+  (#2F3542, never black), no outlines or focus rings on tools, no glass. Tab rows are a darker band; the open tab is a full-height
+  cell in its content's colour with a full-width underline; inactive tabs are the band's colour. White text; no coloured buttons
+  (only the Play icon is green). This replaces option 2's lifted panels and gaps.
 
 ## 9. Theme classes the panels use
 
@@ -193,4 +202,8 @@ Panels name a class, never a size or a colour. The ones added for U9 (all in `De
 | ToolStrip, ToolGroup, ToolButton (.on), ToolSeparator | the tool strip under the tabs: its padding, a rounded group of tools, a tool (`.on` = in use / switched on), the thin line between groups |
 | ViewportBarRow, ViewportBar, ViewportBarButton | the bar on each viewport: its row's padding, a rounded group, a button (text and chevron, or an icon) |
 | DockSpace (gap), Workspace, StatusBar, DocTab, DocTabLine | the gap between docked panels, the room around them, the status bar on the page, a document tab and its open line |
+| TabBar, Tab (.active) | a panel's tab row (fill TabRow, no padding) and a tab: a full-height cell, the open one in Surface0 with the full-width underline |
+| DocTabRow, DocTab (.on, .onpanel), DocTabContent | the document tab row above the viewport, a document tab (`.on` = the open viewport tab, `.onpanel` = an open asset editor tab), its icon / name / close chip |
+| EditorShell, `.NoDividerBefore` | the editor's root column: 1 px lines between menu row, workspace and status bar; a child that skips the line above it |
+| PlayControls | the Play / Pause / Stop group in the menu row (flat tool buttons, Play's icon in Success) |
 | Popover, PopoverRow, PopoverLabel, PopoverValue, `.PopoverSlider`, `.PopoverSegments` | a small card under a bar button: rows of a label and a control |
