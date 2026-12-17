@@ -3033,6 +3033,10 @@ namespace Nox
         });
 
         m_postProcessPipeline = m_device.createPipeline(desc, m_shaderCompiler.handle());
+
+        // The supersampled extra views' resolve (ExtraViewSupersample): the same full-screen triangle, its own fragment.
+        desc.shaders.back().entryPoint = "previewResolveMain";
+        m_previewResolvePipeline = m_device.createPipeline(desc, m_shaderCompiler.handle());
     }
 
     void Renderer::createAutoExposurePipelines(bool forceCompile)
@@ -8785,7 +8789,9 @@ namespace Nox
             uniforms.frustum = uniforms.frozenFrustum = shaderio::Frustum{ view.Projection * view.View };
             uniforms.jitterOffset = glm::vec2(0.0f);
             uniforms.prevJitterOffset = glm::vec2(0.0f);
-            uniforms.lodErrorThreshold = m_lodErrorPixels / static_cast<float>(std::max(view.Size.height, 1u));
+            // (in the pixels it is drawn at: twice the height when supersampled)
+            const uint32_t drawnHeight = view.Size.height * ((view.Flags & ExtraViewSupersample) != 0 && m_previewResolvePipeline ? 2u : 1u);
+            uniforms.lodErrorThreshold = m_lodErrorPixels / static_cast<float>(std::max(drawnHeight, 1u));
             uniforms.lodCameraNear = view.NearClip;
             uniforms.lodFullDetail = (m_lodFullDetail || view.Orthographic) ? 1u : 0u;
             // Texture streaming feedback is shared (what a viewport or an asset preview shows is streamed in too); cluster statistics

@@ -638,6 +638,9 @@ namespace Nox
             ExtraViewNoParticles = 1u << 3,
             ExtraViewOutline = 1u << 4,
             ExtraViewNoOverlay = 1u << 5,
+            // Drawn at twice the width and height, each 2 x 2 block averaged into a pixel (4 samples a pixel, in linear light:
+            // the image is sRGB): smooth edges and highlights for the asset previews, which have no TAA (no history).
+            ExtraViewSupersample = 1u << 6,
         };
         void SubmitExtraView(uint32_t index, const EditorCamera& camera, nri::Extent2D size, const shaderio::PushConstantGrid* grid, bool preview = false,
                              uint32_t flags = 0);
@@ -2005,6 +2008,7 @@ namespace Nox
         uint32_t m_gtaoSteps = 4;
         // Post Process
         nri::Pipeline m_postProcessPipeline{};
+        nri::Pipeline m_previewResolvePipeline{}; // ExtraViewSupersample: the 2 x 2 average into the view's image (PostProcess.slang)
         nri::Pipeline m_autoExposureBuildPipeline;
         nri::Pipeline m_autoExposureReducePipeline;
         nri::Pipeline m_autoExposureAdaptPipeline;

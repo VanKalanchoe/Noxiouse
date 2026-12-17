@@ -724,6 +724,9 @@ namespace Nox
             renderer->SetPreviewEnvironment(sky);
         }
         renderer->SetExtraViewLights(view, std::span<const Renderer::ExtraViewLight>(lights.data(), lightCount));
-        renderer->SubmitExtraView(view, camera, nri::Extent2D{ width, height }, nullptr, true);
+        // The live previews are drawn supersampled (4 samples a pixel: smooth edges and highlights -- they have no TAA); a thumbnail
+        // is already drawn at twice its size and averaged after the read-back (SaveCached).
+        const uint32_t flags = view == Renderer::ThumbnailView ? 0u : static_cast<uint32_t>(Renderer::ExtraViewSupersample);
+        renderer->SubmitExtraView(view, camera, nri::Extent2D{ width, height }, nullptr, true, flags);
     }
 }
