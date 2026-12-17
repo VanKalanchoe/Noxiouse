@@ -40,6 +40,14 @@ namespace Nox
         Pivot = 1
     };
 
+    // The axes the Move and Rotate gizmos use (the tool strip's World / Local, as Unreal's Ctrl+` and Godot's Use Local Space):
+    // World the scene's X / Y / Z, Local the selected entity's own. Scale always works along the entity's own axes.
+    enum class GizmoSpace : uint8_t
+    {
+        World = 0,
+        Local = 1
+    };
+
     enum class EditorIconKind : uint8_t
     {
         SelectArrow = 0,
@@ -73,12 +81,12 @@ namespace Nox
 
         ViewportGizmoMode GizmoMode = ViewportGizmoMode::Translate;
         GizmoPivotMode PivotMode = GizmoPivotMode::Center;
+        GizmoSpace Space = GizmoSpace::World;
         bool SnapEnabled = false;
         int LocationSnapIndex = 2; // 10 cm
         int RotationSnapIndex = 2; // 15 degrees
         int ScaleSnapIndex = 1;    // 0.25
 
-        bool ShowGrid = true;
         bool ShowPhysicsColliders = false;
         bool ShowSplines = true;
         bool ShowNavMesh = true;
@@ -237,6 +245,7 @@ namespace Nox
             EditorCamera* Camera = nullptr;
             EditorSelection* Selection = nullptr;
             ViewportGizmoMode* GizmoMode = nullptr;
+            const GizmoSpace* Space = nullptr;
             bool* ShowCameraPosition = nullptr;
             uint32_t* ShowFlags = nullptr;
             int* ResolutionIndex = nullptr;
@@ -262,34 +271,79 @@ namespace Nox
         float m_PixelScale = 1.0f;
     };
 
-    class ViewportOverlayToolbar
+    // The tool strip above the viewports: one for all of them (as Godot's 3D toolbar and Stride's), since a tool works in every
+    // viewport. Select / Move / Rotate / Scale, World / Local, the gizmo pivot, snapping with its steps, Snap Selection to Grid,
+    // Measure, Unfreeze Culling (while culling is frozen) and, at the right, the viewport layout.
+    class ViewportToolStrip
     {
     public:
         struct Callbacks
         {
-            std::function<void(EditorViewMode)> SetViewMode;
-            std::function<void()> SnapToFloor;
             std::function<void()> SnapToGrid;
-            std::function<bool()> GetShowCameraPosition;
-            std::function<void(bool)> SetShowCameraPosition;
+            std::function<void(int layout)> ApplyLayout; // 0 One, 1 Two Side by Side, 2 Two Stacked, 3 Three, 4 Four
+            std::function<int()> OpenViewportCount;
         };
 
-        Ref<NoxUI::UIElement> Build(Renderer* renderer, EditorCamera* camera, ViewportToolState* tools, Callbacks callbacks);
+        Ref<NoxUI::UIElement> Build(Renderer* renderer, ViewportToolState* tools, Callbacks callbacks);
         void Sync();
 
     private:
         Renderer* m_Renderer = nullptr;
-        EditorCamera* m_Camera = nullptr;
         ViewportToolState* m_Tools = nullptr;
         Callbacks m_Callbacks;
 
-        std::array<Ref<UIVectorIconButton>, 4> m_GizmoButtons;
-        Ref<UIVectorIconButton> m_SnapBtn;
-        Ref<UIVectorIconButton> m_MeasureBtn;
-        Ref<UIVectorIconButton> m_GridBtn;
-        Ref<UIVectorIconButton> m_WireframeBtn;
-        Ref<NoxUI::UIButton> m_ViewModeBtn;
-        Ref<UIVectorIconButton> m_SettingsCogBtn;
+        std::array<Ref<NoxUI::UIButton>, 4> m_GizmoButtons;
+        Ref<NoxUI::UIButton> m_SpaceBtn;
+        Ref<NoxUI::UIButton> m_PivotBtn;
+        Ref<NoxUI::UIButton> m_SnapBtn;
+        Ref<NoxUI::UIButton> m_SnapStepBtn;
+        Ref<NoxUI::UIButton> m_MeasureBtn;
         Ref<NoxUI::UIButton> m_UnfreezeBtn;
+        Ref<NoxUI::UIButton> m_LayoutBtn;
+    };
+
+    // The bar at the top of one viewport (as in Unreal, Godot and Unity, each viewport has its own): its camera view (Perspective,
+    // Top, ...), its view mode (Lit, Unlit, Wireframe; the debug views on the viewport in use), Show (Grid, Sky, Particles,
+    // Selection Outline, the editor's helpers, Camera Position), its camera speed and "..." (resolution and Realtime while it is
+    // not the viewport in use). The same bar whether the viewport is in use or not.
+    class ViewportHeaderBar
+    {
+    public:
+        struct Hooks
+        {
+            Renderer* Render = nullptr;
+            ViewportToolState* Tools = nullptr;
+            std::function<EditorCamera*()> Camera; // the viewport's camera (the editor camera while it is the one in use)
+            std::function<bool()> IsActive;        // the viewport in use (the renderer's own view)
+            std::function<void(EditorViewMode)> SetViewMode;
+            uint32_t* ShowFlags = nullptr;         // Renderer::ExtraViewFlags
+            bool* ShowGrid = nullptr;
+            int* ResolutionIndex = nullptr;
+            bool* Realtime = nullptr;
+            bool* ShowCameraPosition = nullptr;
+        };
+
+        Ref<NoxUI::UIElement> Build(Hooks hooks);
+        // The labels again (the view, the view mode -- Renderer Settings can change the debug view -- and the camera speed, which
+        // the wheel changes while flying). Cheap: only a changed text is set.
+        void Sync();
+
+        // The camera speeds the speed menu offers (metres per second).
+        static constexpr float kSpeedsMetersPerSecond[] = { 0.5f, 1.0f, 2.0f, 5.0f, 10.0f, 20.0f, 50.0f, 100.0f, 250.0f, 1000.0f };
+
+    private:
+        std::string ViewModeLabel() const;
+        void ShowViewMenu();
+        void ShowModeMenu();
+        void ShowShowMenu();
+        void ShowSpeedMenu();
+        void ShowMoreMenu();
+
+        Hooks m_Hooks;
+        Ref<NoxUI::UIButton> m_ViewBtn;
+        Ref<NoxUI::UIButton> m_ModeBtn;
+        Ref<NoxUI::UIButton> m_ShowBtn;
+        Ref<NoxUI::UIButton> m_SpeedBtn;
+        Ref<NoxUI::UIButton> m_MoreBtn;
     };
 }

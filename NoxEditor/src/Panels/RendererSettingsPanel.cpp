@@ -27,6 +27,17 @@
 
 namespace Nox
 {
+    const std::vector<std::string>& RendererDebugViewNames()
+    {
+        static const std::vector<std::string> names = {
+            "Lit", "Base Color", "Normal Texture", "Occlusion", "Emissive", "Metallic", "Roughness", "Shading Normal (World)",
+            "Direct Lights Only", "IBL Ambient Only", "World Position", "Entity ID", "Depth Buffer", "RT Shadow Mask", "RT Reflections",
+            "Motion Vectors", "Indirect Diffuse GI Only", "DDGI Probe Spheres", "Path Tracer (1 spp raw)", "Path Tracer (progressive)",
+            "Texture Streaming Mips", "Cluster LOD Level", "Ambient Occlusion", "Geometry Streaming Pages", "Reflection Source",
+            "Reflections Only" };
+        return names;
+    }
+
     namespace
     {
         constexpr NoxUI::UIThemeToken kGood{ "StatusGood", { 0.40f, 0.85f, 0.55f, 1.0f } };
@@ -209,12 +220,7 @@ namespace Nox
                 Entity hovered = hooks.Hovered ? hooks.Hovered() : Entity{};
                 return "Under the pointer: " + (hovered && hovered.HasComponent<TagComponent>() ? hovered.GetComponent<TagComponent>().Tag : std::string("nothing"));
             });
-            view.Choice("Debug View", {
-                "Lit", "Base Color", "Normal Texture", "Occlusion", "Emissive", "Metallic", "Roughness", "Shading Normal (World)",
-                "Direct Lights Only", "IBL Ambient Only", "World Position", "Entity ID", "Depth Buffer", "RT Shadow Mask", "RT Reflections",
-                "Motion Vectors", "Indirect Diffuse GI Only", "DDGI Probe Spheres", "Path Tracer (1 spp raw)", "Path Tracer (progressive)",
-                "Texture Streaming Mips", "Cluster LOD Level", "Ambient Occlusion", "Geometry Streaming Pages", "Reflection Source",
-                "Reflections Only" },
+            view.Choice("Debug View", RendererDebugViewNames(),
                 [r]() { return static_cast<int>(r->getDebugMode()); }, [r](int v) { r->setDebugMode(static_cast<uint32_t>(v)); },
                 "What the viewport shows (Unreal's View Modes). Texture Streaming Mips: red needs more, green as needed, blue more than "
                 "needed. Cluster LOD: green original, then yellow, orange, red, magenta, blue. Reflection Source: green RT / SSR found it, "

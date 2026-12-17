@@ -29,6 +29,7 @@
 #include <NoxUI/Widgets/UILabel.h>
 #include <NoxUI/Widgets/UIMenu.h>
 #include "EditorSelection.h"
+#include "Panels/RendererSettingsPanel.h"
 
 namespace Nox
 {
@@ -36,7 +37,6 @@ namespace Nox
     {
         constexpr const char* kViewModeNames[] = { "Perspective", "Top", "Bottom", "Front", "Back", "Left", "Right" };
         constexpr const char* kFigureNames[] = { "No Figure", "Figure at Origin", "Figure at Cursor" };
-        constexpr const char* kDisplayUnitNames[] = { "cm", "m", "auto" };
         constexpr const char* kPivotModeNames[] = { "Center (Bounds)", "Pivot (Origin)" };
         constexpr float kRotateRingRadiusFactor = 0.88f;
 
@@ -380,6 +380,13 @@ namespace Nox
         }
 
         outWorldRender = m_Ctx.Render->ToRenderSpace(selected.GetComponent<WorldTransformComponent>().WorldMatrix);
+        // World (the tool strip's World / Local): the scene's axes at the entity; Scale keeps the entity's own axes in both.
+        if (m_Ctx.Tools && m_Ctx.Tools->Space == GizmoSpace::World && m_Ctx.Tools->GizmoMode != ViewportGizmoMode::Scale)
+        {
+            const glm::vec4 origin = outWorldRender[3];
+            outWorldRender = glm::mat4(1.0f);
+            outWorldRender[3] = origin;
+        }
         if (!m_Ctx.Tools || m_Ctx.Tools->PivotMode != GizmoPivotMode::Center || !m_Ctx.ActiveScene || !*m_Ctx.ActiveScene)
             return true;
 
@@ -1451,7 +1458,9 @@ namespace Nox
         glm::mat4 world{};
         if (m_Ctx.Tools->GizmoUsing)
         {
-            world = m_DragPrevWorldRender;
+            // While dragging the gizmo follows the entity: its own axes (Local, and Scale always), or the scene's (World).
+            const bool worldAxes = m_Ctx.Tools->Space == GizmoSpace::World && drawMode != ViewportGizmoMode::Scale;
+            world = worldAxes ? glm::mat4(1.0f) : m_DragPrevWorldRender;
             const glm::vec3 translateOffset = (drawMode == ViewportGizmoMode::Translate)
                 ? glm::vec3(m_DragPrevWorldRender[3] - m_DragInitialEntityWorldRender[3])
                 : glm::vec3(0.0f);
@@ -2559,7 +2568,10 @@ namespace Nox
                     const float probe = WorldUnits::FromMeters(0.01f);
                     for (int axis = 0; axis < 3; ++axis)
                     {
-                        const glm::vec3 dir = glm::length(glm::vec3(world[axis])) > 0.0f ? glm::normalize(glm::vec3(world[axis])) : glm::vec3(0.0f);
+                        const bool worldAxes = m_Ctx.Space && *m_Ctx.Space == GizmoSpace::World && *m_Ctx.GizmoMode != ViewportGizmoMode::Scale;
+                        glm::vec3 dir = glm::length(glm::vec3(world[axis])) > 0.0f ? glm::normalize(glm::vec3(world[axis])) : glm::vec3(0.0f);
+                        if (worldAxes)
+                            dir = glm::vec3(axis == 0 ? 1.0f : 0.0f, axis == 1 ? 1.0f : 0.0f, axis == 2 ? 1.0f : 0.0f);
                         glm::vec2 probeScr{};
                         if (!toScreen(centre + dir * probe, probeScr))
                             continue;
@@ -2576,73 +2588,179 @@ namespace Nox
             }
         }
 
-        // Corner status badge
-        std::string viewLabel = kViewModeNames[std::clamp(static_cast<int>(m_Ctx.Camera->GetViewMode()), 0, 6)];
-        const uint32_t flags = m_Ctx.ShowFlags ? *m_Ctx.ShowFlags : 0u;
-        const int res = m_Ctx.ResolutionIndex ? *m_Ctx.ResolutionIndex : 0;
-        const bool realtime = m_Ctx.Realtime ? *m_Ctx.Realtime : true;
-        if (flags & Renderer::ExtraViewUnlit)
-            viewLabel += " | Unlit";
-        if (flags & Renderer::ExtraViewWireframe)
-            viewLabel += " | Wireframe";
-        if (res > 0)
-            viewLabel += res == 1 ? " | 1/2 res" : " | 1/4 res";
-        if (!realtime)
-            viewLabel += " | Realtime off";
-
-        const NoxUI::UIVec2 textSize = NoxUI::UILabel::MeasureText(viewLabel, nullptr, 13.0f);
-        const glm::vec2 lMin(b.Min.x + 8.0f, b.Min.y + 8.0f);
-        drawList.AddRoundedRect(lMin, { lMin.x + textSize.x + 12.0f, lMin.y + textSize.y + 6.0f },
-                                NoxUI::ThemeColor("ViewportLabelBackground", { 0.0f, 0.0f, 0.0f, 0.63f }), glm::vec4(3.0f));
-        drawList.AddText(viewLabel, nullptr, { lMin.x + 6.0f, lMin.y + 3.0f }, 13.0f, NoxUI::ThemeColor("ViewportLabelText", { 0.90f, 0.90f, 0.90f, 1.0f }));
-
         drawList.PopClipRect();
     }
 
-    Ref<NoxUI::UIElement> ViewportOverlayToolbar::Build(Renderer* renderer, EditorCamera* camera,
-                                                     ViewportToolState* tools, Callbacks callbacks)
+    namespace
+    {
+        // A button of the tool strip or a viewport's bar: its look comes from the theme class (ToolButton, ViewportBarButton and
+        // their "on" variant), its size from the text, icon and the class's padding and height.
+        Ref<NoxUI::UIButton> MakeBarButton(const char* styleClass, const std::string& text, const char* icon, const std::string& tooltip,
+                                           bool iconOnly, bool chevron, std::function<void()> onClick = {})
+        {
+            Ref<NoxUI::UIButton> button(new NoxUI::UIButton(text, std::move(onClick)));
+            button->StyleClass = styleClass;
+            button->Icon = icon ? icon : "";
+            button->AutoIcon = false;
+            button->IconReplacesText = iconOnly;
+            button->Chevron = chevron;
+            button->Tooltip = tooltip;
+            button->WidthMode = NoxUI::UISizeMode::Auto;
+            button->HeightMode = NoxUI::UISizeMode::Auto;
+            button->VAlign = NoxUI::UIAlignment::Center;
+            return button;
+        }
+
+        // A rounded group of buttons (the theme class's fill, padding and gap); it takes the clicks between its buttons.
+        Ref<NoxUI::UIStackBox> MakeBarGroup(const char* styleClass, std::vector<Ref<NoxUI::UIElement>> children)
+        {
+            Ref<NoxUI::UIStackBox> group = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Horizontal, 2.0f);
+            for (Ref<NoxUI::UIElement>& child : children)
+                group->AddChild(std::move(child));
+            group->StyleClass = styleClass;
+            group->DrawBackground = true;
+            group->PaddingFromStyle = true;
+            group->WidthMode = NoxUI::UISizeMode::Auto;
+            group->HeightMode = NoxUI::UISizeMode::Auto;
+            group->VAlign = NoxUI::UIAlignment::Center;
+            group->HitTestMode = NoxUI::UIHitTestMode::Self;
+            return group;
+        }
+
+        Ref<NoxUI::UIElement> MakeFill()
+        {
+            auto fill = NoxUI::MakeUI<NoxUI::UIElement>();
+            fill->WidthMode = NoxUI::UISizeMode::Fill;
+            fill->HitTestMode = NoxUI::UIHitTestMode::None;
+            return fill;
+        }
+
+        // A menu under (or, alignRight, under and ending at the right of) the button that opens it.
+        void MenuUnder(const NoxUI::UIElement* anchor, std::vector<NoxUI::UIMenuItem> items, bool alignRight = false)
+        {
+            NoxUI::UIContext* context = NoxUI::UIContext::GetCurrent();
+            if (!context || !anchor)
+                return;
+            NoxUI::UIRect rect = anchor->GetBounds();
+            rect.Max.y += 3.0f;
+            NoxUI::UIMenuPopup::ShowPopupMenu(*context, rect, std::move(items), alignRight);
+        }
+
+        void SetTextIfChanged(NoxUI::UIButton* button, const std::string& text)
+        {
+            if (button && button->GetText() != text)
+                button->SetText(text);
+        }
+
+        void SetOn(NoxUI::UIButton* button, bool on)
+        {
+            if (button)
+                button->StyleVariant = on ? "on" : "";
+        }
+
+        constexpr const char* kDegree = "\xC2\xB0";
+
+        std::string FormatSnapStep(ViewportGizmoMode mode, const ViewportToolState& tools)
+        {
+            char text[32];
+            if (mode == ViewportGizmoMode::Rotate)
+                std::snprintf(text, sizeof(text), "%g%s", ViewportToolState::kRotationSnaps[std::clamp(tools.RotationSnapIndex, 0, static_cast<int>(std::size(ViewportToolState::kRotationSnaps)) - 1)], kDegree);
+            else if (mode == ViewportGizmoMode::Scale)
+                std::snprintf(text, sizeof(text), "%g", ViewportToolState::kScaleSnaps[std::clamp(tools.ScaleSnapIndex, 0, static_cast<int>(std::size(ViewportToolState::kScaleSnaps)) - 1)]);
+            else
+            {
+                const float cm = ViewportToolState::kLocationSnapsCm[std::clamp(tools.LocationSnapIndex, 0, static_cast<int>(std::size(ViewportToolState::kLocationSnapsCm)) - 1)];
+                if (cm >= 100.0f)
+                    std::snprintf(text, sizeof(text), "%g m", cm / 100.0f);
+                else
+                    std::snprintf(text, sizeof(text), "%g cm", cm);
+            }
+            return text;
+        }
+
+        std::string FormatSpeed(float worldUnitsPerSecond)
+        {
+            const float metres = WorldUnits::ToMeters(worldUnitsPerSecond);
+            char text[32];
+            std::snprintf(text, sizeof(text), metres < 10.0f ? "%.1f m/s" : "%.0f m/s", metres);
+            return text;
+        }
+    }
+
+    Ref<NoxUI::UIElement> ViewportToolStrip::Build(Renderer* renderer, ViewportToolState* tools, Callbacks callbacks)
     {
         m_Renderer = renderer;
-        m_Camera = camera;
         m_Tools = tools;
         m_Callbacks = std::move(callbacks);
 
-        auto sep = []() -> Ref<NoxUI::UIElement>
+        const auto setMode = [this](ViewportGizmoMode mode) { return [this, mode]() { m_Tools->GizmoMode = mode; Sync(); }; };
+        m_GizmoButtons[0] = MakeBarButton("ToolButton", "Select", "lucide:mouse-pointer-2", "Select Mode: click and box-select, no gizmo", true, false, setMode(ViewportGizmoMode::Select));
+        m_GizmoButtons[1] = MakeBarButton("ToolButton", "Move", "lucide:move", "Move Gizmo", true, false, setMode(ViewportGizmoMode::Translate));
+        m_GizmoButtons[2] = MakeBarButton("ToolButton", "Rotate", "lucide:rotate-cw", "Rotate Gizmo", true, false, setMode(ViewportGizmoMode::Rotate));
+        m_GizmoButtons[3] = MakeBarButton("ToolButton", "Scale", "lucide:scaling", "Scale Gizmo", true, false, setMode(ViewportGizmoMode::Scale));
+
+        m_SpaceBtn = MakeBarButton("ToolButton", "World", "lucide:globe",
+            "Gizmo axes (Ctrl+`): World moves and rotates along the scene's X / Y / Z, Local along the selected entity's own. "
+            "Scale always uses the entity's own axes.", false, false,
+            [this]() { m_Tools->Space = m_Tools->Space == GizmoSpace::World ? GizmoSpace::Local : GizmoSpace::World; Sync(); });
+
+        m_PivotBtn = MakeBarButton("ToolButton", "Center", "lucide:crosshair",
+            "Gizmo Pivot: where the gizmo sits -- the middle of the selection's bounds (Center) or the entity's origin (Pivot)", false, true);
+        NoxUI::UIButton* pivotPtr = m_PivotBtn.get();
+        m_PivotBtn->OnClick = [this, pivotPtr]()
         {
-            auto s = NoxUI::MakeUI<NoxUI::UIElement>();
-            s->WidthMode = NoxUI::UISizeMode::Fixed;
-            s->HeightMode = NoxUI::UISizeMode::Fixed;
-            s->FixedSize = { 1.0f, 18.0f };
-            s->Margin = NoxUI::UIThickness::Symmetric(2.0f, 0.0f);
-            s->VAlign = NoxUI::UIAlignment::Center;
-            s->DrawBackground = true;
-            s->StyleClass = "Border";
-            return s;
+            std::vector<NoxUI::UIMenuItem> items;
+            for (int i = 0; i < 2; ++i)
+                items.push_back({ kPivotModeNames[i], "", [this, i]() { m_Tools->PivotMode = static_cast<GizmoPivotMode>(i); Sync(); }, false, true,
+                                  static_cast<int>(m_Tools->PivotMode) == i });
+            MenuUnder(pivotPtr, std::move(items));
         };
 
-        m_GizmoButtons[0] = NoxUI::MakeUI<UIVectorIconButton>(EditorIconKind::SelectArrow, "Select Mode", [this]() { m_Tools->GizmoMode = ViewportGizmoMode::Select; Sync(); });
-        m_GizmoButtons[1] = NoxUI::MakeUI<UIVectorIconButton>(EditorIconKind::MoveArrows, "Move Gizmo", [this]() { m_Tools->GizmoMode = ViewportGizmoMode::Translate; Sync(); });
-        m_GizmoButtons[2] = NoxUI::MakeUI<UIVectorIconButton>(EditorIconKind::RotateRing, "Rotate Gizmo", [this]() { m_Tools->GizmoMode = ViewportGizmoMode::Rotate; Sync(); });
-        m_GizmoButtons[3] = NoxUI::MakeUI<UIVectorIconButton>(EditorIconKind::ScaleBox, "Scale Gizmo", [this]() { m_Tools->GizmoMode = ViewportGizmoMode::Scale; Sync(); });
-
-        m_SnapBtn = NoxUI::MakeUI<UIVectorIconButton>(
-            EditorIconKind::SnapMagnet,
-            "Toggle Snapping (hold Ctrl to invert temporarily)",
+        m_SnapBtn = MakeBarButton("ToolButton", "Snap", "lucide:magnet", "Toggle Snapping (hold Ctrl to invert temporarily)", true, false,
             [this]() { m_Tools->SnapEnabled = !m_Tools->SnapEnabled; Sync(); });
+        m_SnapStepBtn = MakeBarButton("ToolButton", "10 cm", nullptr, "Snap steps: Location, Rotation and Scale (the one of the tool in use is shown)", false, true);
+        NoxUI::UIButton* stepPtr = m_SnapStepBtn.get();
+        m_SnapStepBtn->OnClick = [this, stepPtr]()
+        {
+            std::vector<NoxUI::UIMenuItem> location;
+            for (int i = 0; i < static_cast<int>(std::size(ViewportToolState::kLocationSnapsCm)); ++i)
+            {
+                ViewportToolState probe = *m_Tools;
+                probe.LocationSnapIndex = i;
+                location.push_back({ FormatSnapStep(ViewportGizmoMode::Translate, probe), "", [this, i]() { m_Tools->LocationSnapIndex = i; Sync(); },
+                                     false, true, m_Tools->LocationSnapIndex == i });
+            }
+            std::vector<NoxUI::UIMenuItem> rotation;
+            for (int i = 0; i < static_cast<int>(std::size(ViewportToolState::kRotationSnaps)); ++i)
+            {
+                ViewportToolState probe = *m_Tools;
+                probe.RotationSnapIndex = i;
+                rotation.push_back({ FormatSnapStep(ViewportGizmoMode::Rotate, probe), "", [this, i]() { m_Tools->RotationSnapIndex = i; Sync(); },
+                                     false, true, m_Tools->RotationSnapIndex == i });
+            }
+            std::vector<NoxUI::UIMenuItem> scale;
+            for (int i = 0; i < static_cast<int>(std::size(ViewportToolState::kScaleSnaps)); ++i)
+            {
+                ViewportToolState probe = *m_Tools;
+                probe.ScaleSnapIndex = i;
+                scale.push_back({ FormatSnapStep(ViewportGizmoMode::Scale, probe), "", [this, i]() { m_Tools->ScaleSnapIndex = i; Sync(); },
+                                  false, true, m_Tools->ScaleSnapIndex == i });
+            }
+            std::vector<NoxUI::UIMenuItem> items = {
+                { "Snapping", "", [this]() { m_Tools->SnapEnabled = !m_Tools->SnapEnabled; Sync(); }, false, true, m_Tools->SnapEnabled, false,
+                  "On: the gizmos move, turn and scale in these steps (Ctrl held inverts it)." },
+                { "", "", {}, true },
+                { "Location Step", "", {}, false, true, false, false, "", std::move(location) },
+                { "Rotation Step", "", {}, false, true, false, false, "", std::move(rotation) },
+                { "Scale Step", "", {}, false, true, false, false, "", std::move(scale) }
+            };
+            MenuUnder(stepPtr, std::move(items));
+        };
 
-        auto toFloorBtn = NoxUI::MakeUI<UIVectorIconButton>(
-            EditorIconKind::ToFloor,
-            "Snap Selection to Floor (End)",
-            [this]() { if (m_Callbacks.SnapToFloor) m_Callbacks.SnapToFloor(); });
-
-        auto toGridBtn = NoxUI::MakeUI<UIVectorIconButton>(
-            EditorIconKind::ToGrid,
-            "Snap Selection to Grid",
+        auto toGridBtn = MakeBarButton("ToolButton", "Snap to Grid", "lucide:grid-2x2-check", "Snap Selection to Grid (the location step)", true, false,
             [this]() { if (m_Callbacks.SnapToGrid) m_Callbacks.SnapToGrid(); });
 
-        m_MeasureBtn = NoxUI::MakeUI<UIVectorIconButton>(
-            EditorIconKind::MeasureRuler,
-            "Measure Tool (M): click two points; Esc clears",
+        m_MeasureBtn = MakeBarButton("ToolButton", "Measure", "lucide:ruler", "Measure Tool (M): click two points; Esc clears", true, false,
             [this]()
             {
                 m_Tools->MeasureTool = !m_Tools->MeasureTool;
@@ -2653,200 +2771,300 @@ namespace Nox
                 Sync();
             });
 
-        m_GridBtn = NoxUI::MakeUI<UIVectorIconButton>(
-            EditorIconKind::GridMesh,
-            "Toggle World Grid",
-            [this]() { m_Tools->ShowGrid = !m_Tools->ShowGrid; Sync(); });
-
-        m_WireframeBtn = NoxUI::MakeUI<UIVectorIconButton>(
-            EditorIconKind::WireframeMesh,
-            "Toggle Wireframe Overlay",
+        m_UnfreezeBtn = MakeBarButton("ToolButton", "Unfreeze Culling", "lucide:snowflake", "Culling view is frozen; click to unfreeze", false, false,
             [this]()
             {
                 if (m_Renderer)
-                    m_Renderer->setWireframeOverlay(!m_Renderer->getWireframeOverlay());
+                    m_Renderer->setFrozen(false);
                 Sync();
             });
-
-        m_ViewModeBtn = NoxUI::MakeUI<NoxUI::UIButton>("Perspective v");
-        m_ViewModeBtn->Tooltip = "Camera View Mode (Numpad 7 / 1 / 3, 5 = Perspective)";
-        m_ViewModeBtn->Padding = NoxUI::UIThickness::Symmetric(8.0f, 3.0f);
-        m_ViewModeBtn->WidthMode = NoxUI::UISizeMode::Auto;
-        m_ViewModeBtn->HeightMode = NoxUI::UISizeMode::Auto;
-        m_ViewModeBtn->VAlign = NoxUI::UIAlignment::Center;
-        NoxUI::UIButton* vmPtr = m_ViewModeBtn.get();
-        m_ViewModeBtn->OnClick = [this, vmPtr]()
-        {
-            NoxUI::UIContext* ctx = NoxUI::UIContext::GetCurrent();
-            if (!ctx || !m_Camera)
-                return;
-            std::vector<NoxUI::UIMenuItem> items;
-            for (int i = 0; i < 7; ++i)
-            {
-                items.push_back({ kViewModeNames[i], "", [this, i]()
-                {
-                    if (m_Callbacks.SetViewMode)
-                        m_Callbacks.SetViewMode(static_cast<EditorViewMode>(i));
-                    Sync();
-                }, false, true, static_cast<int>(m_Camera->GetViewMode()) == i });
-            }
-            const NoxUI::UIRect& b = vmPtr->GetBounds();
-            NoxUI::UIMenuPopup::ShowContextMenu(*ctx, { b.Min.x, b.Max.y + 3.0f }, std::move(items));
-        };
-
-        m_SettingsCogBtn = NoxUI::MakeUI<UIVectorIconButton>(EditorIconKind::Cogwheel, "Viewport & Snap Settings");
-        UIVectorIconButton* cogPtr = m_SettingsCogBtn.get();
-        m_SettingsCogBtn->OnClick = [this, cogPtr]()
-        {
-            NoxUI::UIContext* ctx = NoxUI::UIContext::GetCurrent();
-            if (!ctx || !m_Tools)
-                return;
-
-            std::vector<NoxUI::UIMenuItem> locItems;
-            for (int i = 0; i < static_cast<int>(std::size(ViewportToolState::kLocationSnapsCm)); ++i)
-            {
-                char buf[32];
-                std::snprintf(buf, sizeof(buf), "%g cm", ViewportToolState::kLocationSnapsCm[i]);
-                locItems.push_back({ buf, "", [this, i]() { m_Tools->LocationSnapIndex = i; Sync(); }, false, true, m_Tools->LocationSnapIndex == i });
-            }
-
-            std::vector<NoxUI::UIMenuItem> rotItems;
-            for (int i = 0; i < static_cast<int>(std::size(ViewportToolState::kRotationSnaps)); ++i)
-            {
-                char buf[32];
-                std::snprintf(buf, sizeof(buf), "%g deg", ViewportToolState::kRotationSnaps[i]);
-                rotItems.push_back({ buf, "", [this, i]() { m_Tools->RotationSnapIndex = i; Sync(); }, false, true, m_Tools->RotationSnapIndex == i });
-            }
-
-            std::vector<NoxUI::UIMenuItem> sclItems;
-            for (int i = 0; i < static_cast<int>(std::size(ViewportToolState::kScaleSnaps)); ++i)
-            {
-                char buf[32];
-                std::snprintf(buf, sizeof(buf), "%g", ViewportToolState::kScaleSnaps[i]);
-                sclItems.push_back({ buf, "", [this, i]() { m_Tools->ScaleSnapIndex = i; Sync(); }, false, true, m_Tools->ScaleSnapIndex == i });
-            }
-
-            const int curFig = !m_Tools->ShowReferenceFigure ? 0 : m_Tools->ReferenceFigureAtCursor ? 2 : 1;
-            std::vector<NoxUI::UIMenuItem> figItems;
-            for (int i = 0; i < 3; ++i)
-            {
-                figItems.push_back({ kFigureNames[i], "", [this, i]()
-                {
-                    m_Tools->ShowReferenceFigure = (i != 0);
-                    m_Tools->ReferenceFigureAtCursor = (i == 2);
-                    Sync();
-                }, false, true, curFig == i });
-            }
-
-            const int curUnit = static_cast<int>(WorldUnits::GetDisplayUnit());
-            std::vector<NoxUI::UIMenuItem> unitItems;
-            for (int i = 0; i < 3; ++i)
-            {
-                unitItems.push_back({ kDisplayUnitNames[i], "", [this, i]()
-                {
-                    WorldUnits::SetDisplayUnit(static_cast<WorldUnits::DisplayUnit>(i));
-                    Sync();
-                }, false, true, curUnit == i });
-            }
-
-            const int curPivot = static_cast<int>(m_Tools->PivotMode);
-            std::vector<NoxUI::UIMenuItem> pivotItems;
-            for (int i = 0; i < 2; ++i)
-            {
-                pivotItems.push_back({ kPivotModeNames[i], "", [this, i]()
-                {
-                    m_Tools->PivotMode = static_cast<GizmoPivotMode>(i);
-                    Sync();
-                }, false, true, curPivot == i });
-            }
-
-            const bool showCamPos = m_Callbacks.GetShowCameraPosition ? m_Callbacks.GetShowCameraPosition() : false;
-            std::vector<NoxUI::UIMenuItem> items = {
-                {"Location Step", "", {}, false, true, false, false, "", std::move(locItems)},
-                {"Rotation Step", "", {}, false, true, false, false, "", std::move(rotItems)},
-                {"Scale Step", "", {}, false, true, false, false, "", std::move(sclItems)},
-                {"Gizmo Pivot", "", {}, false, true, false, false, "", std::move(pivotItems)},
-                {"", "", {}, true},
-                {"Reference Figure", "", {}, false, true, false, false, "", std::move(figItems)},
-                {"Display Units", "", {}, false, true, false, false, "", std::move(unitItems)},
-                {"", "", {}, true},
-                {"Show Physics Colliders", "", [this]() { m_Tools->ShowPhysicsColliders = !m_Tools->ShowPhysicsColliders; }, false, true, m_Tools->ShowPhysicsColliders},
-                {"Show Light & Camera Gizmos", "", [this]() { m_Tools->ShowLightGizmos = !m_Tools->ShowLightGizmos; }, false, true, m_Tools->ShowLightGizmos},
-                {"Show Splines", "", [this]() { m_Tools->ShowSplines = !m_Tools->ShowSplines; }, false, true, m_Tools->ShowSplines},
-                {"Show NavMesh", "", [this]() { m_Tools->ShowNavMesh = !m_Tools->ShowNavMesh; }, false, true, m_Tools->ShowNavMesh},
-                {"Show Camera Position", "", [this, showCamPos]()
-                {
-                    if (m_Callbacks.SetShowCameraPosition)
-                        m_Callbacks.SetShowCameraPosition(!showCamPos);
-                }, false, true, showCamPos}
-            };
-
-            const NoxUI::UIRect& b = cogPtr->GetBounds();
-            NoxUI::UIMenuPopup::ShowContextMenu(*ctx, { b.Min.x, b.Max.y + 3.0f }, std::move(items));
-        };
-
-        m_UnfreezeBtn = NoxUI::MakeUI<NoxUI::UIButton>("Unfreeze Culling", [this]()
-        {
-            if (m_Renderer)
-                m_Renderer->setFrozen(false);
-            Sync();
-        });
-        m_UnfreezeBtn->Tooltip = "Culling view is frozen; click to unfreeze";
-        m_UnfreezeBtn->StyleVariant = "primary";
-        m_UnfreezeBtn->Padding = NoxUI::UIThickness::Symmetric(8.0f, 3.0f);
-        m_UnfreezeBtn->WidthMode = NoxUI::UISizeMode::Auto;
-        m_UnfreezeBtn->HeightMode = NoxUI::UISizeMode::Auto;
-        m_UnfreezeBtn->VAlign = NoxUI::UIAlignment::Center;
         m_UnfreezeBtn->Visible = false;
 
-        auto bar = NoxUI::HStack(3.0f, {
+        m_LayoutBtn = MakeBarButton("ToolButton", "Layout", "lucide:layout-grid", "Viewport Layout: how many viewports, side by side or stacked", false, true);
+        NoxUI::UIButton* layoutPtr = m_LayoutBtn.get();
+        m_LayoutBtn->OnClick = [this, layoutPtr]()
+        {
+            const int open = m_Callbacks.OpenViewportCount ? m_Callbacks.OpenViewportCount() : 1;
+            const char* names[] = { "1 Viewport", "2 Side by Side", "2 Stacked", "3 Viewports", "4 Viewports (2 x 2)" };
+            const int counts[] = { 1, 2, 2, 3, 4 };
+            std::vector<NoxUI::UIMenuItem> items;
+            for (int i = 0; i < 5; ++i)
+                items.push_back({ names[i], "", [this, i]() { if (m_Callbacks.ApplyLayout) m_Callbacks.ApplyLayout(i); }, false, true,
+                                  counts[i] == open && open != 2 });
+            items.push_back({ "", "", {}, true });
+            items.push_back({ "Window > Viewports opens or closes one viewport", "", {}, false, false, false, true });
+            MenuUnder(layoutPtr, std::move(items), true);
+        };
+
+        auto sep = []()
+        {
+            auto line = NoxUI::MakeUI<NoxUI::UIElement>();
+            line->StyleClass = "ToolSeparator";
+            line->DrawBackground = true;
+            line->WidthMode = NoxUI::UISizeMode::Fixed;
+            line->HeightMode = NoxUI::UISizeMode::Fixed;
+            line->FixedSize = { 1.0f, 18.0f };
+            line->Margin = NoxUI::UIThickness::Symmetric(4.0f, 0.0f);
+            line->VAlign = NoxUI::UIAlignment::Center;
+            line->HitTestMode = NoxUI::UIHitTestMode::None;
+            return line;
+        };
+
+        auto toolGroup = MakeBarGroup("ToolGroup", {
             m_GizmoButtons[0], m_GizmoButtons[1], m_GizmoButtons[2], m_GizmoButtons[3],
             sep(),
-            m_SnapBtn, toFloorBtn, toGridBtn, m_MeasureBtn,
+            m_SpaceBtn, m_PivotBtn,
             sep(),
-            m_GridBtn, m_WireframeBtn,
-            sep(),
-            m_ViewModeBtn,
-            m_SettingsCogBtn,
-            m_UnfreezeBtn
-        }).Padding(6.0f, 3.0f).Style("Surface").Background(true).Get();
+            m_SnapBtn, m_SnapStepBtn, toGridBtn, m_MeasureBtn
+        });
+        auto right = MakeBarGroup("ToolGroup", { m_LayoutBtn });
 
-        bar->HitTestMode = NoxUI::UIHitTestMode::Self;
-        bar->WidthMode = NoxUI::UISizeMode::Auto;
-        bar->HeightMode = NoxUI::UISizeMode::Auto;
-        bar->AnchorMin = { 0.0f, 0.0f };
-        bar->AnchorMax = { 0.0f, 0.0f };
-        bar->AnchorOffsets = { 8.0f, 8.0f, 0.0f, 0.0f };
+        auto strip = NoxUI::HStack(6.0f, { toolGroup, m_UnfreezeBtn, MakeFill(), right }).Get();
+        strip->StyleClass = "ToolStrip";
+        strip->DrawBackground = true;
+        strip->PaddingFromStyle = true;
+        strip->WidthMode = NoxUI::UISizeMode::Fill;
+        strip->HeightMode = NoxUI::UISizeMode::Auto;
+        strip->ClipChildren = true;
 
         Sync();
-        return bar;
+        return strip;
     }
 
-    void ViewportOverlayToolbar::Sync()
+    void ViewportToolStrip::Sync()
     {
         if (!m_Tools)
             return;
-
         const int activeIdx = static_cast<int>(m_Tools->GizmoMode) + 1;
         for (int i = 0; i < 4; ++i)
+            SetOn(m_GizmoButtons[i].get(), i == activeIdx);
+        const bool world = m_Tools->Space == GizmoSpace::World;
+        if (m_SpaceBtn)
         {
-            if (m_GizmoButtons[i])
-                m_GizmoButtons[i]->Active = (i == activeIdx);
+            SetTextIfChanged(m_SpaceBtn.get(), world ? "World" : "Local");
+            m_SpaceBtn->Icon = world ? "lucide:globe" : "lucide:box";
         }
-        if (m_SnapBtn)
-            m_SnapBtn->Active = m_Tools->SnapEnabled;
-        if (m_MeasureBtn)
-            m_MeasureBtn->Active = m_Tools->MeasureTool;
-        if (m_GridBtn)
-            m_GridBtn->Active = m_Tools->ShowGrid;
-        if (m_WireframeBtn && m_Renderer)
-            m_WireframeBtn->Active = m_Renderer->getWireframeOverlay();
+        SetTextIfChanged(m_PivotBtn.get(), m_Tools->PivotMode == GizmoPivotMode::Center ? "Center" : "Pivot");
+        SetOn(m_SnapBtn.get(), m_Tools->SnapEnabled);
+        SetTextIfChanged(m_SnapStepBtn.get(), FormatSnapStep(m_Tools->GizmoMode, *m_Tools));
+        SetOn(m_MeasureBtn.get(), m_Tools->MeasureTool);
         if (m_UnfreezeBtn)
             m_UnfreezeBtn->Visible = (m_Renderer && m_Renderer->getFrozen());
-        if (m_ViewModeBtn && m_Camera)
+    }
+
+    Ref<NoxUI::UIElement> ViewportHeaderBar::Build(Hooks hooks)
+    {
+        m_Hooks = std::move(hooks);
+
+        m_ViewBtn = MakeBarButton("ViewportBarButton", "Perspective", nullptr, "Camera view (Numpad 7 / 1 / 3, 5 = Perspective; Ctrl for the other side)", false, true,
+            [this]() { ShowViewMenu(); });
+        m_ModeBtn = MakeBarButton("ViewportBarButton", "Lit", nullptr, "View mode: Lit, Unlit, Wireframe (and the debug views on the viewport in use)", false, true,
+            [this]() { ShowModeMenu(); });
+        m_ShowBtn = MakeBarButton("ViewportBarButton", "Show", "lucide:eye", "What this viewport shows: grid, sky, particles, outline, the editor's helpers", false, true,
+            [this]() { ShowShowMenu(); });
+        m_SpeedBtn = MakeBarButton("ViewportBarButton", "5.0 m/s", "lucide:camera", "Camera speed: how fast right-click flying moves (the wheel while flying changes it)", false, true,
+            [this]() { ShowSpeedMenu(); });
+        m_MoreBtn = MakeBarButton("ViewportBarButton", "More", "lucide:ellipsis-vertical", "Resolution and Realtime of this viewport", true, false,
+            [this]() { ShowMoreMenu(); });
+
+        auto left = MakeBarGroup("ViewportBar", { m_ViewBtn, m_ModeBtn, m_ShowBtn });
+        auto right = MakeBarGroup("ViewportBar", { m_SpeedBtn, m_MoreBtn });
+
+        // The row spans the viewport's top edge; only its two groups take clicks (the gap between them is the viewport's).
+        auto row = NoxUI::HStack(6.0f, { left, MakeFill(), right }).Get();
+        row->HitTestMode = NoxUI::UIHitTestMode::PassThrough;
+        row->StyleClass = "ViewportBarRow";
+        row->PaddingFromStyle = true;
+        row->WidthMode = NoxUI::UISizeMode::Fill;
+        row->HeightMode = NoxUI::UISizeMode::Auto;
+        row->ClipChildren = true;
+        row->AnchorMin = { 0.0f, 0.0f };
+        row->AnchorMax = { 1.0f, 0.0f };
+        row->AnchorOffsets = { 0.0f, 0.0f, 0.0f, 0.0f };
+
+        Sync();
+        return row;
+    }
+
+    std::string ViewportHeaderBar::ViewModeLabel() const
+    {
+        const bool active = m_Hooks.IsActive && m_Hooks.IsActive();
+        if (active && m_Hooks.Render)
         {
-            const int vm = std::clamp(static_cast<int>(m_Camera->GetViewMode()), 0, 6);
-            m_ViewModeBtn->SetText(std::string(kViewModeNames[vm]) + " v");
+            const uint32_t mode = m_Hooks.Render->getDebugMode();
+            if (mode == 0)
+                return "Lit";
+            if (mode == 1)
+                return "Unlit";
+            const std::vector<std::string>& names = RendererDebugViewNames();
+            return mode < names.size() ? names[mode] : std::string("Debug View");
         }
+        const uint32_t flags = m_Hooks.ShowFlags ? *m_Hooks.ShowFlags : 0u;
+        return (flags & Renderer::ExtraViewUnlit) ? "Unlit" : "Lit";
+    }
+
+    void ViewportHeaderBar::Sync()
+    {
+        EditorCamera* camera = m_Hooks.Camera ? m_Hooks.Camera() : nullptr;
+        if (!camera)
+            return;
+        SetTextIfChanged(m_ViewBtn.get(), kViewModeNames[std::clamp(static_cast<int>(camera->GetViewMode()), 0, 6)]);
+        const uint32_t flags = m_Hooks.ShowFlags ? *m_Hooks.ShowFlags : 0u;
+        std::string mode = ViewModeLabel();
+        if (flags & Renderer::ExtraViewWireframe)
+            mode += " + Wireframe";
+        SetTextIfChanged(m_ModeBtn.get(), mode);
+        SetTextIfChanged(m_SpeedBtn.get(), FormatSpeed(camera->GetFlySpeed()));
+        // (Only the perspective view flies: the ortho views pan.)
+        if (m_SpeedBtn)
+            m_SpeedBtn->Visible = !camera->IsOrthographic();
+    }
+
+    void ViewportHeaderBar::ShowViewMenu()
+    {
+        EditorCamera* camera = m_Hooks.Camera ? m_Hooks.Camera() : nullptr;
+        if (!camera)
+            return;
+        std::vector<NoxUI::UIMenuItem> items;
+        for (int i = 0; i < 7; ++i)
+        {
+            items.push_back({ kViewModeNames[i], "", [this, i]()
+            {
+                if (m_Hooks.SetViewMode)
+                    m_Hooks.SetViewMode(static_cast<EditorViewMode>(i));
+                Sync();
+            }, false, true, static_cast<int>(camera->GetViewMode()) == i });
+            if (i == 0)
+                items.push_back({ "", "", {}, true });
+        }
+        MenuUnder(m_ViewBtn.get(), std::move(items));
+    }
+
+    void ViewportHeaderBar::ShowModeMenu()
+    {
+        if (!m_Hooks.ShowFlags)
+            return;
+        uint32_t* flags = m_Hooks.ShowFlags;
+        const bool active = m_Hooks.IsActive && m_Hooks.IsActive();
+        Renderer* render = m_Hooks.Render;
+        const uint32_t debugMode = (active && render) ? render->getDebugMode() : 0u;
+        const bool unlit = active ? debugMode == 1 : (*flags & Renderer::ExtraViewUnlit) != 0;
+        const bool lit = active ? debugMode == 0 : !unlit;
+
+        std::vector<NoxUI::UIMenuItem> items = {
+            { "Lit", "", [this, flags, active, render]()
+            {
+                *flags &= ~Renderer::ExtraViewUnlit;
+                if (active && render)
+                    render->setDebugMode(0);
+                Sync();
+            }, false, true, lit, false, "The lit image." },
+            { "Unlit", "", [this, flags, active, render]()
+            {
+                *flags |= Renderer::ExtraViewUnlit;
+                if (active && render)
+                    render->setDebugMode(1);
+                Sync();
+            }, false, true, unlit, false, "Base colors without lighting or exposure." },
+            { "", "", {}, true },
+            { "Wireframe", "", [this, flags]() { *flags ^= Renderer::ExtraViewWireframe; Sync(); }, false, true,
+              (*flags & Renderer::ExtraViewWireframe) != 0, false, "The triangles' edges over the image." }
+        };
+        if (active && render)
+        {
+            // The renderer's other debug views (Renderer Settings > View > Debug View): only the viewport in use draws them.
+            std::vector<NoxUI::UIMenuItem> debug;
+            const std::vector<std::string>& names = RendererDebugViewNames();
+            for (uint32_t i = 2; i < names.size(); ++i)
+                debug.push_back({ names[i], "", [this, flags, render, i]() { *flags &= ~Renderer::ExtraViewUnlit; render->setDebugMode(i); Sync(); },
+                                  false, true, debugMode == i });
+            items.push_back({ "", "", {}, true });
+            items.push_back({ "Debug Views", "", {}, false, true, debugMode >= 2, false,
+                              "Buffers and passes of the renderer (as Renderer Settings > View > Debug View); only the viewport in use draws them.",
+                              std::move(debug) });
+        }
+        MenuUnder(m_ModeBtn.get(), std::move(items));
+    }
+
+    void ViewportHeaderBar::ShowShowMenu()
+    {
+        if (!m_Hooks.ShowFlags || !m_Hooks.Tools)
+            return;
+        uint32_t* flags = m_Hooks.ShowFlags;
+        ViewportToolState* tools = m_Hooks.Tools;
+        auto flag = [flags](uint32_t bit, bool inverted, const char* label, const char* tooltip) -> NoxUI::UIMenuItem
+        {
+            const bool shown = ((*flags & bit) != 0) != inverted;
+            return { label, "", [flags, bit]() { *flags ^= bit; }, false, true, shown, false, tooltip };
+        };
+        const int figure = !tools->ShowReferenceFigure ? 0 : tools->ReferenceFigureAtCursor ? 2 : 1;
+        std::vector<NoxUI::UIMenuItem> figures;
+        for (int i = 0; i < 3; ++i)
+            figures.push_back({ kFigureNames[i], "", [tools, i]() { tools->ShowReferenceFigure = (i != 0); tools->ReferenceFigureAtCursor = (i == 2); },
+                                false, true, figure == i });
+
+        bool* grid = m_Hooks.ShowGrid;
+        bool* cameraPosition = m_Hooks.ShowCameraPosition;
+        std::vector<NoxUI::UIMenuItem> items = {
+            { "This viewport", "", {}, false, false, false, true },
+            { "Grid", "", [grid]() { if (grid) *grid = !*grid; }, false, grid != nullptr, grid && *grid, false, "The world grid (its cells follow the location snap step)." },
+            flag(Renderer::ExtraViewNoSky, true, "Sky", "The sky behind the geometry (off: black)."),
+            flag(Renderer::ExtraViewNoParticles, true, "Particles", "The scene's particle systems."),
+            flag(Renderer::ExtraViewOutline, false, "Selection Outline", "The outline of the selected entities."),
+            { "Camera Position", "", [cameraPosition]() { if (cameraPosition) *cameraPosition = !*cameraPosition; }, false, cameraPosition != nullptr,
+              cameraPosition && *cameraPosition, false, "The camera's position next to the axis indicator." },
+            { "", "", {}, true },
+            { "Every viewport", "", {}, false, false, false, true },
+            { "Physics Colliders", "", [tools]() { tools->ShowPhysicsColliders = !tools->ShowPhysicsColliders; }, false, true, tools->ShowPhysicsColliders },
+            { "Light & Camera Gizmos", "", [tools]() { tools->ShowLightGizmos = !tools->ShowLightGizmos; }, false, true, tools->ShowLightGizmos },
+            { "Splines", "", [tools]() { tools->ShowSplines = !tools->ShowSplines; }, false, true, tools->ShowSplines },
+            { "NavMesh", "", [tools]() { tools->ShowNavMesh = !tools->ShowNavMesh; }, false, true, tools->ShowNavMesh },
+            { "Reference Figure", "", {}, false, true, false, false, "A 180 cm person for scale, at the origin or under the mouse.", std::move(figures) }
+        };
+        MenuUnder(m_ShowBtn.get(), std::move(items));
+    }
+
+    void ViewportHeaderBar::ShowSpeedMenu()
+    {
+        EditorCamera* camera = m_Hooks.Camera ? m_Hooks.Camera() : nullptr;
+        if (!camera)
+            return;
+        const float current = WorldUnits::ToMeters(camera->GetFlySpeed());
+        std::vector<NoxUI::UIMenuItem> items;
+        items.push_back({ "Right-click flying speed", "", {}, false, false, false, true });
+        for (float metres : kSpeedsMetersPerSecond)
+        {
+            items.push_back({ FormatSpeed(WorldUnits::FromMeters(metres)), "", [this, metres]()
+            {
+                if (EditorCamera* cam = m_Hooks.Camera ? m_Hooks.Camera() : nullptr)
+                    cam->SetFlySpeed(WorldUnits::FromMeters(metres));
+                Sync();
+            }, false, true, std::abs(current - metres) <= metres * 0.02f });
+        }
+        items.push_back({ "", "", {}, true });
+        items.push_back({ "The wheel while flying sets any speed between", "", {}, false, false, false, true });
+        items.push_back({ "0.1 and 1000 m/s", "", {}, false, false, false, true });
+        MenuUnder(m_SpeedBtn.get(), std::move(items), true);
+    }
+
+    void ViewportHeaderBar::ShowMoreMenu()
+    {
+        int* resolution = m_Hooks.ResolutionIndex;
+        bool* realtime = m_Hooks.Realtime;
+        if (!resolution || !realtime)
+            return;
+        std::vector<NoxUI::UIMenuItem> items = {
+            { "While it is not the viewport in use", "", {}, false, false, false, true },
+            { "Full Resolution", "", [resolution]() { *resolution = 0; }, false, true, *resolution == 0 },
+            { "Half Resolution", "", [resolution]() { *resolution = 1; }, false, true, *resolution == 1, false, "Drawn at half the width and height: faster." },
+            { "Quarter Resolution", "", [resolution]() { *resolution = 2; }, false, true, *resolution == 2, false, "Drawn at a quarter of the width and height." },
+            { "", "", {}, true },
+            { "Realtime", "", [realtime]() { *realtime = !*realtime; }, false, true, *realtime, false,
+              "Off: drawn again only when its camera, the scene or the selection change." },
+            { "", "", {}, true },
+            { "The viewport in use always draws every frame", "", {}, false, false, false, true },
+            { "at full resolution (Renderer Settings sets its upscaling).", "", {}, false, false, false, true }
+        };
+        MenuUnder(m_MoreBtn.get(), std::move(items), true);
     }
 }

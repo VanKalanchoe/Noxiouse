@@ -69,6 +69,13 @@ namespace Nox
         // update runs (see the comment in OnUpdate).
         bool ShouldHideCursor() const { return m_WasFlying && m_FlyHasMoved; }
 
+        // How fast right-click flying moves (world units per second; the wheel while flying changes it, a viewport's camera speed
+        // menu sets it): kept between MinFlySpeed and MaxFlySpeed.
+        float GetFlySpeed() const { return m_FlySpeed; }
+        void SetFlySpeed(float worldUnitsPerSecond);
+        static float MinFlySpeed();
+        static float MaxFlySpeed();
+
         EditorViewMode GetViewMode() const { return m_ViewMode; }
         bool IsOrthographic() const { return m_ViewMode != EditorViewMode::Perspective; }
         void SetViewMode(EditorViewMode mode);

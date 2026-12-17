@@ -92,7 +92,7 @@ namespace Nox
         // The alpha-blended particles that go into the OIT targets (addParticlePass), drawn far to near like there (no order needed).
         std::vector<ParticleBatch> particleBatches;
         const bool particleBuffer = m_particleBuffers.size() > frameIndex && m_particleBuffers[frameIndex];
-        if (m_particleOITPipeline)
+        if (m_particleOITPipeline && !(m_mainViewFlags & ExtraViewNoParticles))
         {
             for (const ParticleBatch& batch : m_particleBatches)
             {

@@ -162,16 +162,23 @@ namespace Nox
                     VoxelBrushTool::Get().Enabled = false; // one click tool at a time
                     m_InspectorPanel.MarkDirty();
                 }
-                m_ViewportToolbar.Sync();
+                SyncViewportBars();
             },
             editing, "Click two points in the viewport to measure the distance (Esc ends it).");
+        add("Viewport.ToggleGizmoSpace", "Gizmo Axes: World / Local", "Viewport", CommandScope::Viewport, Chord(SDL_SCANCODE_GRAVE, true),
+            [this]()
+            {
+                m_ViewportTools.Space = m_ViewportTools.Space == GizmoSpace::World ? GizmoSpace::Local : GizmoSpace::World;
+                SyncViewportBars();
+            },
+            {}, "Move and Rotate along the scene's X / Y / Z (World) or the selected entity's own axes (Local), as Unreal's Ctrl+`.");
         add("Viewport.VoxelBrush", "Voxel Brush", "Viewport", CommandScope::Viewport, Chord(SDL_SCANCODE_V),
             [this]()
             {
                 VoxelBrushTool::Get().Enabled = !VoxelBrushTool::Get().Enabled;
                 if (VoxelBrushTool::Get().Enabled)
                     m_ViewportTools.MeasureTool = false;
-                m_ViewportToolbar.Sync();
+                SyncViewportBars();
                 m_InspectorPanel.MarkDirty();
             },
             editing, "Dig, build or paint the voxel world with a left click in the viewport (settings on the Voxel World card; V again ends it).");
@@ -182,7 +189,7 @@ namespace Nox
                     m_ViewportTools.MeasureStage = 0;
                 else
                     m_ViewportTools.MeasureTool = false;
-                m_ViewportToolbar.Sync();
+                SyncViewportBars();
             },
             [this]() { return m_ViewportTools.MeasureTool; });
         struct ViewKey { const char* Id; const char* Label; int Key; bool Ctrl; EditorViewMode Mode; };

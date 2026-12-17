@@ -183,7 +183,11 @@ namespace Nox
         int OpenViewportCount() const;
         void SubmitExtraViewports(Timestep ts);
         void SyncCameraProxyMeshes();
-        std::vector<NoxUI::UIMenuItem> BuildViewportOptionsItems(int index);
+        // A viewport slot shows its picture (the renderer's own view while it is in use, else its extra view) with its bar on top.
+        void SetViewportSlotContent(int index, const Ref<NoxUI::UIElement>& host);
+        // The viewport in use's view mode and Show flags onto the renderer's own view (every frame).
+        void ApplyActiveViewportView();
+        void SyncViewportBars();
         void LoadViewportPrefs();
         void SaveViewportPrefs() const;
 
@@ -363,7 +367,10 @@ namespace Nox
         std::array<Ref<NoxUI::UIImage>, kMaxViewports> m_ExtraViewportImages;
         std::array<Ref<ExtraViewportCanvas>, kMaxViewports> m_ExtraViewportCanvases;
         ViewportToolState m_ViewportTools;
-        ViewportOverlayToolbar m_ViewportToolbar;
+        ViewportToolStrip m_ToolStrip;                                     // the tools above the viewports (all of them)
+        std::array<ViewportHeaderBar, kMaxViewports> m_ViewportBars;        // each viewport's own bar
+        std::array<Ref<NoxUI::UIElement>, kMaxViewports> m_ViewportBarRoots;
+        Ref<NoxUI::UIElement> m_ToolStripRoot;
         Entity m_HoveredEntity;
         AssetHandle m_CameraProxyMesh = 0;
         const Scene* m_CameraProxyScene = nullptr;
@@ -379,7 +386,7 @@ namespace Nox
         Ref<NoxUI::UIOverlayBox> m_WorkspaceHost;
         std::string m_LastSceneTabLabel;
 
-        Ref<NoxUI::UIStackBox> m_ToolBar;          // the play controls' pill, centred in the viewports' top row
+        Ref<NoxUI::UIStackBox> m_ToolBar;          // the play controls' pill, centred in the menu bar's row
         Ref<NoxUI::UIButton> m_PlayBtnWrap;
         Ref<NoxUI::UIButton> m_SimulateBtnWrap;
         Ref<NoxUI::UIButton> m_PauseBtnWrap;

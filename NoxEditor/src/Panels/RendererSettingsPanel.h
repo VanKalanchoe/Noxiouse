@@ -28,6 +28,10 @@ namespace Nox
     // its own. `changed` after each edit.
     void AddPostProcessSettingsRows(NoxUI::UIPropertyRows& rows, PostProcessSettings& post, std::function<void()> changed = {});
 
+    // The renderer's debug views by Renderer::setDebugMode number (Renderer Settings > View > Debug View, and the viewport's view
+    // mode menu): 0 "Lit", 1 "Base Color" (the viewport's "Unlit"), then the buffers and the passes.
+    const std::vector<std::string>& RendererDebugViewNames();
+
     // Window > Renderer Settings (a category list and one page per category, NoxUI::UISettingsView): how this session renders (debug views, exposure, anti-aliasing, DLSS, shadows, ray tracing, GI,
     // denoisers, streaming pools, the editor's post effects). Not saved: what a project keeps is in Project Settings (the render
     // quality preset and its overrides) and in the scene (a Post Process Volume). Every row reads the renderer each frame, so a

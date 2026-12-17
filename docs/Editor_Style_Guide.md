@@ -154,6 +154,11 @@ JetBrains Mono 15 on FieldFill.
 - 2026-12-17 (after the test): X / Y / Z in the gizmo's colours; selected text in Dear ImGui's blue (`TextSelection`), the one
   blue in the theme; no see-through fills anywhere (status tabs, log rows); thumbnails on a dark backdrop. Pending: Material Editor
   layout, toolbar / scene tabs, panel contrast (sheets `docs/ui-concepts/u10-*.png`).
+- 2026-12-17 (toolbar, sheet `3-toolbar-v2`, layout 1): the play pill in the menu row (not the tab row: many open tabs would run
+  into it); one tool strip under the tabs with only what every viewport shares, groups split by a thin line; what belongs to one
+  viewport (view, view mode, Show, camera speed, resolution) in a bar on that viewport. Icons for tools with one meaning, text plus
+  a chevron for buttons that open a menu. The Material Editor stays as it is for now. Panel contrast: option 2 (lifted panels with
+  gaps), next.
 
 ## 9. Theme classes the panels use
 
@@ -180,3 +185,5 @@ Panels name a class, never a size or a colour. The ones added for U9 (all in `De
 | EditorRoot, EditorSplit, `.EditorSidebar`, EditorSection, ToolbarGroupLabel, TimeReadout, CardList, FieldWrap | an asset editor: page colour, padding and gaps, a side column, a list's title, a toolbar group's label, a time readout, cards one under another, buttons that wrap |
 | `.FieldNarrow` / `.FieldMedium` / `.FieldWide` / `.FieldCheck`, TableHeader | short fields' widths (110 / 160 / 200 / 44); a table's column titles use the same width classes |
 | PopupForm, `.ClipPreview`, `.MaterialPreview`, ClipTimeline, `.VfxColorPicker`, `.VfxCurve` | a form in a pop-up; previews' and tall editors' sizes |
+| ToolStrip, ToolGroup, ToolButton (.on), ToolSeparator | the tool strip under the tabs: its padding, a rounded group of tools, a tool (`.on` = in use / switched on), the thin line between groups |
+| ViewportBarRow, ViewportBar, ViewportBarButton | the bar on each viewport: its row's padding, a rounded group, a button (text and chevron, or an icon) |
