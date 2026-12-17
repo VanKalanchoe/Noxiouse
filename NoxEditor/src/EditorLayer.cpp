@@ -415,7 +415,7 @@ namespace Nox
 
         // The Content Browser's pictures: meshes, prefabs and material spheres drawn by the renderer's thumbnail view.
         AssetPreviewRenderer::SetRenderer(m_Renderer);
-        AssetPreviewRenderer::Get().SetSphereProvider([this]() { return GetShapeAsset(PrimitiveShape::Sphere); });
+        AssetPreviewRenderer::Get().SetShapeProvider([this](PrimitiveShape shape) { return GetShapeAsset(shape); });
 
         if (!projectFile.empty())
             NOX_CORE_INFO("Loading project {}", projectFile.generic_string());
@@ -489,7 +489,7 @@ namespace Nox
         m_AssetEditors.CloseAll(); // (while the project's assets are still loaded; their windows are not saved in the layout)
         SaveLayoutFiles();
         AssetPreviewRenderer::Get().Clear();
-        AssetPreviewRenderer::Get().SetSphereProvider({}); // (it called into this layer)
+        AssetPreviewRenderer::Get().SetShapeProvider({}); // (it called into this layer)
         AssetPreviewRenderer::SetRenderer(nullptr);
         SetAssetFieldHooks({}); // (they reach this layer)
         if (Project::GetActive() && Project::GetActive()->GetEditorAssetManager())

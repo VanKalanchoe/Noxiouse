@@ -109,6 +109,8 @@ namespace Nox
         std::function<void(AssetHandle)> Open;
     };
     void SetAssetFieldHooks(AssetFieldHooks hooks);
+    // The asset shown and selected in the Content Drawer (the asset fields' Find in Content Drawer; the Material window's toolbar).
+    void RevealInContentDrawer(AssetHandle handle);
 
     // The small chevron that opens what is under a row (a material's properties under its slot): it flips its own state and
     // calls onToggle(expanded) -- the caller shows or hides the section, no rebuild of the panel. The three dots open a row's
@@ -139,6 +141,11 @@ namespace Nox
         Ref<NoxUI::UIStackBox> Body;
         std::function<void(bool)> OnMutate;
         NoxUI::UIContext* Context = nullptr;
+        // Lower-case text a row's label must contain to be added (the Material window's Filter properties field); empty: every
+        // row. While it is set the subheaders, separators and notes are left out too (they would stand alone).
+        std::string Filter;
+
+        bool Shows(const std::string& label) const;
 
         static constexpr float kLabelRatio = 0.39f;
 
@@ -184,6 +191,10 @@ namespace Nox
         // A line at the top, shown while the material is unsaved: Save / Revert (the Inspector's card; the Material window has
         // its own toolbar).
         bool InlineSave = false;
+        // The Material window: the rows go into its sections (Surface, Textures, Rendering, Transmission, Material Layers,
+        // UV Channels, Surface Graph / Shader, Physics & Audio), each asked for by its title. Unset (the Inspector): one list,
+        // with Material Layers and UV Channels as cards in it.
+        std::function<InspectorCardBuilder(const std::string& title)> Section;
     };
 
     // An edit of a material's values: drawn with them now, marked unsaved (MaterialEdits; nothing is written per change).

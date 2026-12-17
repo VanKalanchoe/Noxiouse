@@ -33,7 +33,7 @@ edges at rest, one tone step for hover and one for pressed; only the field being
 | PropertyLabel | #CAC8C1 | labels in front of controls |
 | TextMuted | #707A8C | secondary text, icons in buttons and rows (Ayu `descriptionForeground`) |
 | TextFaint | #484F5E | placeholders, column headings, hints |
-| Control | #2F3542 | every button, drop-down and key chip (hover ControlHover #3F4655, pressed ControlPressed #484F5E) |
+| Control | #242936 | every button and drop-down on a panel: the fields' colour (hover ControlHover #2C323F, pressed ControlPressed #2F3542); in a card FieldInset #1F2430 (`Button.inset`, `Button.pagecard`) |
 | ControlOn | #484F5E | a picked segment, a button that is on (hover #515868) |
 | FieldFill | #242936 | every field, number box, search box, segmented well (hover FieldHover #2C323F) |
 | FieldInset | #1F2430 | the same controls inside a card or an open row (hover #232835) |
@@ -81,7 +81,7 @@ pills: white text (Text) on the chip grey, never their own grey.
 | Slider field | fills the value column (at most 320 on a page) | fills the value column |
 | Gap between controls in a bar | 12 | 6-8 |
 | Gap between chips | 8 | 6 |
-| Radius | controls 10, chips 8, rows / cards 12, dialogs 14, pills 20 | the same |
+| Radius | controls, chips, rows 4 (Godot's editor default); check boxes 3; cards, popups, viewport bars 6; dialogs 8; pills 20 | the same |
 
 **Controls in one row always have the same height** (a field, the segmented box next to it and the button after it are all 40;
 key chips and the "+" after them are all 32). Heights are fixed values from this table, never "font height plus padding".
@@ -95,7 +95,7 @@ JetBrains Mono 15 on FieldFill.
 
 ## 5. One look per control
 
-- **Field / drop-down / number / search:** FieldFill, radius 10, no border at rest; under the mouse FieldHover; typing: a 1 px
+- **Field / drop-down / number / search:** FieldFill, radius 4, no border at rest; under the mouse FieldHover; typing: a 1 px
   FocusEdge edge.
 - **Asset field** (`UIPickerField`): a field with a 20 px tile at its left (the asset type's Lucide icon on PickerTile, or the
   colour), the name (a long one loses its middle) and a chevron at the right; a click opens the searchable list, whose first row
@@ -117,7 +117,7 @@ JetBrains Mono 15 on FieldFill.
 
 ### 5a. Cards (Inspector components, settings groups)
 
-- Card: CardFill, radius 12, no edge. Title row 40 high: the chevron (8 px), the component's 16 px icon (`ComponentCardIcon`, the
+- Card: CardFill, radius 6, no edge. Title row 40 high: the chevron (8 px), the component's 16 px icon (`ComponentCardIcon`, the
   same icons the Scene Hierarchy shows), the title in 16 SemiBold, the "..." button (28 x 28) at the right. Rows 12 px in from the
   sides, 10 below the last.
 - Rows in a card: the label column a third of the panel (96 to 150), the editor filling the rest. **An editor that would lose
@@ -178,6 +178,10 @@ JetBrains Mono 15 on FieldFill.
   stays in the panel colour for now. The Inspector has flat sections with full-width lines, not cards. A docked panel's tab can carry
   a muted count (Scene Hierarchy). Trees draw indent guides. No component chips under the Inspector's name (tried, removed: no
   other engine has them, they crowd the header). Nothing is rounded where panels meet: a clip only rounds where a background is drawn.
+- 2026-12-17 (U10 part 5, after the user's test): buttons and drop-downs take the fields' colour (#242936), never a brighter grey of
+  their own; small corners, 4 px on controls (Godot's editor default `interface/theme/corner_radius` 4), 6 on cards and popups, 8 on
+  dialogs. The Material window: toolbar, a large preview with a viewport-style bar (shape, Reset View), details in the Inspector's
+  flat sections with a filter (sheet `u10-5-material-editor.png`).
 
 ## 9. Theme classes the panels use
 
@@ -212,5 +216,7 @@ Panels name a class, never a size or a colour. The ones added for U9 (all in `De
 | EditorShell, `.NoDividerBefore` | the editor's root column: 1 px lines between menu row, workspace and status bar; a child that skips the line above it |
 | PlayControls | the Play / Pause / Stop group in the menu row (flat tool buttons, Play's icon in Success) |
 | InspectorSections, InspectorSection | the Inspector's components: one under the other with a full-width line between (divider), each flat (no fill, no rounding) |
+| MaterialEditorRoot, MaterialEditorBody, MaterialPreview, .MaterialDetails | the Material window: the page with a line under the toolbar; preview and details side by side with a line between (a horizontal stack's divider); the preview's backdrop; the details column's width (440) |
+| ViewportBarButton.on, ToolButton:disabled | the picked button of a viewport-style bar (the preview's shape); a tool that cannot be used now (Save with nothing to save) |
 | StatusIconButton, StatusSaveState (.unsaved) | the status bar's Profiler / Render Graph icons; "All saved" / "Unsaved" at its right end |
 | Popover, PopoverRow, PopoverLabel, PopoverValue, `.PopoverSlider`, `.PopoverSegments` | a small card under a bar button: rows of a label and a control |

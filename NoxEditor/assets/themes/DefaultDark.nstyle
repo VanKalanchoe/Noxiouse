@@ -48,16 +48,16 @@ tokens:
   # tone step for hover and one for pressed; only the field being typed in shows an edge.
   # Where each one goes: menu row, panels and status bar #1F2430 (Background = Surface0: one colour, 1 px lines between panels),
   # tab rows #181C26 (TabRow), the viewports' tab and tool strip #242936 (WorkArea), viewport bars / popups #282E3B (Surface1),
-  # fields on a panel #242936 (FieldFill), cards #242936 (CardFill) with their fields #1F2430 (FieldInset), buttons #2F3542 (Control),
+  # fields and buttons on a panel #242936 (FieldFill = Control), cards #242936 (CardFill) with their fields and buttons #1F2430 (FieldInset),
   # selected rows #2F3542, hover #282E3B.
   # Buttons, drop-downs, key chips.
-  Control: "#2F3542"
-  ControlHover: "#3F4655"
-  ControlPressed: "#484F5E"
-  ControlDisabled: "#232834"
+  Control: "#242936"
+  ControlHover: "#2C323F"
+  ControlPressed: "#2F3542"
+  ControlDisabled: "#212632"
   # A button that is on: a picked segment, Mute while muting (the pressed tone; under the mouse one step more).
-  ControlOn: "#484F5E"
-  ControlOnHover: "#515868"
+  ControlOn: "#343A48"
+  ControlOnHover: "#3F4655"
   # Fields and a segmented control's well; the field being typed in keeps its fill and shows FocusEdge.
   FieldFill: "#242936"
   FieldHover: "#2C323F"
@@ -100,7 +100,7 @@ tokens:
   LogRowHover: "#282E3B"
   LogRowSelected: "#2F3542"
   # The tile at the left of a picker field (an asset slot) under the asset type's icon, and when nothing is picked.
-  PickerTile: "#2F3542"
+  PickerTile: "#242936"
   # A selected row in a tree or list (Scene Hierarchy, Content Drawer, folder tree) and a selected tile's edge.
   RowSelected: "#2F3542"
   RowSelectedEdge: "#00000000"
@@ -169,7 +169,7 @@ styles:
     fill: "$Surface0"
     border_thickness: 0
     shadow_blur: 0
-    corner_radius: 10
+    corner_radius: 6
     padding: 12
     text_color: "$Text"
     font_size: 16
@@ -219,7 +219,7 @@ styles:
   SettingsCard:
     fill: "$CardFill"
     border_thickness: 0
-    corner_radius: 14
+    corner_radius: 6
     padding: [22, 4, 22, 10]
     text_color: "$Text"
     font_size: 16
@@ -279,7 +279,7 @@ styles:
   ChoiceRow:
     fill: "#00000000"
     border_thickness: 0
-    corner_radius: 12
+    corner_radius: 6
     padding: [14, 10]
     gap: 16
     text_color: "$Text"
@@ -287,7 +287,7 @@ styles:
     transition_ms: 80
 
   "ChoiceRow:hover":
-    fill: "$Control"
+    fill: "$Surface2"
 
   "ChoiceRow.on":
     fill: "$FieldInset"
@@ -298,7 +298,7 @@ styles:
   ChoiceThumb:
     fill: "$CardPill"
     border_thickness: 0
-    corner_radius: 8
+    corner_radius: 4
     width: 56
     height: 38
 
@@ -317,7 +317,7 @@ styles:
     fill: "$FieldInset"
     border_color: "$FieldInset"
     border_thickness: 1.0
-    corner_radius: 12
+    corner_radius: 6
     padding: [12, 12, 12, 14]
     text_color: "$Text"
     font_size: 15
@@ -338,7 +338,7 @@ styles:
   ChoicePicture:
     fill: "$Screen"
     border_thickness: 0
-    corner_radius: 8
+    corner_radius: 4
     height: 84
 
   # Description > Icon: the icon at the sizes the game is made with, and the taskbar it sits in.
@@ -383,7 +383,7 @@ styles:
   Card:
     fill: "$CardFill"
     border_thickness: 0
-    corner_radius: 12
+    corner_radius: 6
     padding: 12
     text_color: "$Text"
     font_size: 16
@@ -438,12 +438,12 @@ styles:
     width: 28
     height: 24
     padding: [4]
-    corner_radius: 6
+    corner_radius: 4
   Thumbnail:
     fill: "$FieldFill"
     border_color: "$FieldFill"
     border_thickness: 0
-    corner_radius: 8
+    corner_radius: 4
     width: 64
     height: 64
   "Thumbnail.inset":
@@ -487,7 +487,7 @@ styles:
     fill: "$FieldFill"
     border_color: "$FieldFill"
     border_thickness: 0
-    corner_radius: 10
+    corner_radius: 4
     height: 34
     font_size: 14
   ".ContentFolderTree":
@@ -499,7 +499,7 @@ styles:
   # the command suggestions sit under the command field (indent = the "Cmd" label and the gap).
   LogChip:
     fill: "$Control"
-    corner_radius: 17
+    corner_radius: 4
     height: 34
     font_size: 14
   LogSuggestions:
@@ -562,9 +562,28 @@ styles:
   ".ClipPreview":
     width: 256
     height: 256
-  ".MaterialPreview":
-    width: 160
-    height: 160
+  # The Material window (U10 part 5, sheet u10-5-material-editor.png): the toolbar (ToolStrip), a line under it; the preview and
+  # the details side by side with a line between (a horizontal stack's divider); the preview's backdrop in the work area's colour;
+  # the details column 440 wide (the Inspector's classes inside it).
+  MaterialEditorRoot:
+    fill: "$Surface0"
+    border_thickness: 0
+    corner_radius: 0
+    padding: 0
+    gap: 1
+    divider: "$Border"
+  MaterialEditorBody:
+    padding: 0
+    corner_radius: 0
+    gap: 1
+    divider: "$Border"
+  MaterialPreview:
+    fill: "$WorkArea"
+    border_thickness: 0
+    corner_radius: 0
+    padding: 0
+  ".MaterialDetails":
+    width: 440
   ClipTimeline:
     height: 40
 
@@ -656,7 +675,7 @@ styles:
     fill: "$Control"
     border_color: "$Control"
     border_thickness: 0
-    corner_radius: 10
+    corner_radius: 4
     padding: [18, 10]
     height: 40
     text_color: "$Text"
@@ -708,7 +727,7 @@ styles:
     fill: "$Control"
     border_color: "$Control"
     border_thickness: 0
-    corner_radius: 10
+    corner_radius: 4
     padding: [14, 10]
     height: 40
     text_color: "$Text"
@@ -762,11 +781,34 @@ styles:
     fill: "$ControlHover"
     border_color: "$ControlHover"
 
-  # A button in a card: the button tones, 34 high (flat: no lighter step of its own).
+  # A button in a card: the card's field colour (#1F2430), 34 high.
   "Button.inset":
+    fill: "$FieldInset"
+    border_color: "$FieldInset"
     padding: [14, 6]
     height: 34
     font_size: 15
+
+  "Button.inset:hover":
+    fill: "$FieldInsetHover"
+    border_color: "$FieldInsetHover"
+
+  "Button.inset:pressed":
+    fill: "$ControlHover"
+    border_color: "$ControlHover"
+
+  # A button on a settings page's card: the card's field colour too.
+  "Button.pagecard":
+    fill: "$FieldInset"
+    border_color: "$FieldInset"
+
+  "Button.pagecard:hover":
+    fill: "$FieldInsetHover"
+    border_color: "$FieldInsetHover"
+
+  "Button.pagecard:pressed":
+    fill: "$ControlHover"
+    border_color: "$ControlHover"
 
   # A segmented control's segments that are not picked: no fill of their own on the control's field (the picked one is "on").
   "Button.segment":
@@ -803,7 +845,7 @@ styles:
     fill: "$CheckBox"
     border_color: "$CheckBox"
     border_thickness: 1.0
-    corner_radius: 6
+    corner_radius: 3
     text_color: "$Text"
     font_size: 16
 
@@ -823,7 +865,7 @@ styles:
     fill: "$FieldFill"
     border_color: "$FieldEdge"
     border_thickness: 1.0
-    corner_radius: 10
+    corner_radius: 4
     padding: [12, 10]
     height: 40
     text_color: "$Text"
@@ -847,7 +889,7 @@ styles:
     fill: "$FieldFill"
     border_color: "$FieldEdge"
     border_thickness: 1.0
-    corner_radius: 10
+    corner_radius: 4
     padding: [12, 10]
     height: 40
     text_color: "$Text"
@@ -963,7 +1005,7 @@ styles:
   TreeView:
     fill: "$Surface0"
     border_thickness: 0
-    corner_radius: 8
+    corner_radius: 4
     text_color: "$Text"
     font_size: 16
 
@@ -972,7 +1014,7 @@ styles:
     fill: "$FieldFill"
     border_color: "$FieldFill"
     border_thickness: 0
-    corner_radius: 8
+    corner_radius: 4
     padding: [12, 8]
     text_color: "$Text"
     font_size: 16
@@ -1025,7 +1067,7 @@ styles:
   MenuTrigger:
     fill: "#00000000"
     border_thickness: 0
-    corner_radius: 8
+    corner_radius: 4
     padding: [12, 6]
     text_color: "$Text"
     font_size: 16
@@ -1057,7 +1099,7 @@ styles:
     fill: "#00000000"
     border_color: "#00000000"
     border_thickness: 0
-    corner_radius: 8
+    corner_radius: 4
     padding: [8, 0]
     height: 30
     font_size: 14
@@ -1083,6 +1125,12 @@ styles:
     fill: "$SurfaceOn"
     border_color: "$SurfaceOn"
 
+  # A tool that cannot be used now (Save and Revert with nothing to save).
+  "ToolButton:disabled":
+    fill: "#00000000"
+    border_color: "#00000000"
+    text_color: "$TextFaint"
+
   ToolSeparator:
     fill: "$Border"
     border_thickness: 0
@@ -1095,7 +1143,7 @@ styles:
   ViewportBar:
     fill: "$Surface1"
     border_thickness: 0
-    corner_radius: 9
+    corner_radius: 6
     padding: [3, 3]
     gap: 2
 
@@ -1103,7 +1151,7 @@ styles:
     fill: "#00000000"
     border_color: "#00000000"
     border_thickness: 0
-    corner_radius: 7
+    corner_radius: 4
     padding: [8, 0]
     height: 28
     font_size: 14
@@ -1118,6 +1166,15 @@ styles:
   "ViewportBarButton:pressed":
     fill: "$Surface3"
     border_color: "$Surface3"
+
+  # The picked one of a group (the Material window's preview shape).
+  "ViewportBarButton.on":
+    fill: "$Surface3"
+    border_color: "$Surface3"
+
+  "ViewportBarButton.on:hover":
+    fill: "$SurfaceOn"
+    border_color: "$SurfaceOn"
 
   # The scene's and the asset editors' tabs over the viewports, like the docked panels' tabs: a dark row (DocTabRow), each tab a
   # full-height cell; the open one ("on") in the work area's colour, joined to the tool strip under it, with the line under it.
@@ -1221,7 +1278,7 @@ styles:
     shadow_color: "#0000008C"
     shadow_offset: [0, 8]
     shadow_blur: 18
-    corner_radius: 10
+    corner_radius: 6
     padding: [6, 6]
     child_variant: inset
 
@@ -1234,7 +1291,7 @@ styles:
     shadow_color: "#0000008C"
     shadow_offset: [0, 8]
     shadow_blur: 18
-    corner_radius: 10
+    corner_radius: 6
     padding: [12, 10]
     gap: 10
     child_variant: inset
@@ -1262,13 +1319,13 @@ styles:
     shadow_color: "#0000008C"
     shadow_offset: [0, 10]
     shadow_blur: 24
-    corner_radius: 14
+    corner_radius: 8
     padding: 18
 
   MenuItem:
     fill: "#00000000"
     border_thickness: 0
-    corner_radius: 6
+    corner_radius: 4
     padding: [12, 7]
     text_color: "$Text"
     font_size: 16
@@ -1296,7 +1353,7 @@ styles:
   SidebarItem:
     fill: "#00000000"
     border_thickness: 0
-    corner_radius: 8
+    corner_radius: 4
     padding: [12, 9]
     text_color: "$TextMuted"
     font_size: 16
@@ -1318,7 +1375,7 @@ styles:
   KeyChip:
     fill: "$KeyChip"
     border_thickness: 0
-    corner_radius: 8
+    corner_radius: 4
     padding: [10, 6]
     height: 32
     text_color: "$Text"
@@ -1427,7 +1484,7 @@ styles:
   InputAction:
     fill: "$RowOpen"
     border_thickness: 0
-    corner_radius: 12
+    corner_radius: 6
     padding: 8
     gap: 6
 
@@ -1486,7 +1543,7 @@ styles:
 
   TreeRow:
     fill: "#00000000"
-    corner_radius: 6
+    corner_radius: 4
     text_color: "$Text"
     font: Regular
 
@@ -1501,7 +1558,7 @@ styles:
     shadow_color: "#0000008C"
     shadow_offset: [0, 6]
     shadow_blur: 14
-    corner_radius: 8
+    corner_radius: 4
     padding: [12, 8]
     text_color: "$Text"
     font_size: 15
@@ -1535,7 +1592,7 @@ styles:
     fill: "$FieldInset"
     border_color: "$FieldInset"
     border_thickness: 1.0
-    corner_radius: 12
+    corner_radius: 6
     padding: 8
     gap: 12
     text_color: "$Text"
@@ -1557,7 +1614,7 @@ styles:
   NPTemplatePicture:
     fill: "$Surface2"
     border_thickness: 0
-    corner_radius: 6
+    corner_radius: 4
     width: 96
     height: 54
 
@@ -1586,7 +1643,7 @@ styles:
   NPPreviewPicture:
     fill: "$Surface2"
     border_thickness: 0
-    corner_radius: 8
+    corner_radius: 4
     width: 240
     height: 135
 
@@ -1667,7 +1724,7 @@ styles:
   PMLogo:
     fill: "$Accent"
     border_thickness: 0
-    corner_radius: 9
+    corner_radius: 6
     width: 34
     height: 34
 
@@ -1754,7 +1811,7 @@ styles:
     fill: "$CardFill"
     border_color: "$CardFill"
     border_thickness: 0
-    corner_radius: 14
+    corner_radius: 6
     shadow_blur: 0
     padding: 0
     text_color: "$Text"
@@ -1771,7 +1828,7 @@ styles:
   ProjectPicture:
     fill: "$Surface2"
     border_thickness: 0
-    corner_radius: [14, 14, 0, 0]
+    corner_radius: [6, 6, 0, 0]
     height: 150
 
   ProjectPictureLetter:
@@ -1812,7 +1869,7 @@ styles:
     fill: "#00000000"
     border_color: "#00000000"
     border_thickness: 0
-    corner_radius: 8
+    corner_radius: 4
     padding: 0
     width: 30
     height: 30
@@ -1862,7 +1919,7 @@ styles:
   ProjectThumb:
     fill: "$Surface2"
     border_thickness: 0
-    corner_radius: 8
+    corner_radius: 4
     shadow_blur: 0
     padding: 0
 
@@ -1873,7 +1930,7 @@ styles:
   ViewportSlot:
     fill: "$Background"
     border_thickness: 0
-    corner_radius: 8
+    corner_radius: 4
 
   NodeGraph:
     fill: "$Background"
