@@ -31,24 +31,6 @@ namespace Nox
 {
     namespace
     {
-        // The sections of the properties, top to bottom, and the ones open the first time (Unreal's Material Instance Editor and
-        // Godot's material inspector group them the same way: the surface's values, its textures, how it is drawn).
-        struct SectionInfo
-        {
-            const char* Title;
-            bool OpenAtFirst;
-        };
-        constexpr SectionInfo kSections[] = {
-            { "Surface", true },
-            { "Textures", true },
-            { "Rendering", true },
-            { "Transmission", false },
-            { "Material Layers", false },
-            { "UV Channels", false },
-            { "Surface Graph / Shader", false },
-            { "Physics & Audio", false },
-        };
-
         constexpr float kDefaultPitch = 22.0f;
         constexpr float kDefaultYaw = -35.0f;
 
@@ -426,44 +408,20 @@ namespace Nox
         if (m_GraphButton)
             m_GraphButton->Visible = m_SurfaceGraph != 0;
 
-        // The sections, in their order; a section whose title matches the filter shows all its rows. While filtering, every
-        // section is open and the empty ones are left out.
+        // The sections, in their order (DetailsSections, shared with the Inspector); a section whose title matches the filter shows
+        // all its rows. While filtering, every section is open and the empty ones are left out.
         UILayer* uiLayer = Application::Get().GetUILayer();
         NoxUI::UIContext* context = uiLayer ? &uiLayer->GetContext() : nullptr;
-        std::unordered_map<std::string, std::pair<Ref<NoxUI::UIStackBox>, Ref<NoxUI::UIStackBox>>> made; // title -> card, body
-        for (const SectionInfo& info : kSections)
-        {
-            const std::string key = std::string("MatSection_") + info.Title;
-            if (!m_ExpandedSections.contains(key))
-                m_ExpandedSections[key] = info.OpenAtFirst;
-            const bool open = !m_Filter.empty() || m_ExpandedSections[key];
-            NoxUI::UICollapsibleCard card = NoxUI::UICollapsibleCard::Create(info.Title, open,
-                [this, key](bool next)
-                {
-                    if (m_Filter.empty())
-                        m_ExpandedSections[key] = next;
-                });
-            card.Card->StyleClass = "InspectorSection"; // (flat: lines between the sections, as in the Inspector)
-            m_Body->AddChild(card.Card);
-            made[info.Title] = { card.Card, card.Body };
-        }
+        DetailsSections sections(m_Body, context, m_ExpandedSections, "MatSection_", m_Filter);
+        for (const DetailsSections::Info& info : MaterialDetailsSections())
+            sections.Add(info);
 
         InspectorCardBuilder unused{ m_Body, {}, context };
         MaterialPropertiesCallbacks callbacks;
         callbacks.OpenAsset = [this](AssetHandle child) { if (OpenAsset) OpenAsset(child); };
         callbacks.RequestRebuild = [this]() { m_Rebuild = true; };
-        callbacks.Section = [this, &made, context](const std::string& title)
-        {
-            const auto found = made.find(title);
-            Ref<NoxUI::UIStackBox> target = found != made.end() ? found->second.second : m_Body;
-            const bool titleMatches = Lower(title).find(m_Filter) != std::string::npos;
-            return InspectorCardBuilder{ target, {}, context, titleMatches ? std::string() : m_Filter };
-        };
+        callbacks.Section = [&sections](const std::string& title) { return sections.Builder(title); };
         PopulateMaterialPropertiesUI(m_Handle, data, unused, m_ExpandedSections, callbacks);
-
-        // A section with no rows is not shown (Material Layers with Specular-Glossiness, Physics & Audio without a project, and
-        // what the filter left out).
-        for (auto& [title, parts] : made)
-            parts.first->Visible = !parts.second->GetChildren().empty();
+        sections.Finish();
     }
 }

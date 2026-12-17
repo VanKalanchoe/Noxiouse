@@ -1523,9 +1523,23 @@ namespace Nox
                                  {
                                      if (!body->GetChildren().empty())
                                          return;
-                                     InspectorCardBuilder inlineBuilder{ body, mutate, uiContext };
-                                     PopulateMaterialPropertiesUI(handle, slotMaterial->GetData(), inlineBuilder, m_AssetSections,
-                                         { m_OnOpenAsset, [this]() { m_Dirty = true; }, true });
+                                     // The unsaved line on top, then the material's sections (DetailsSections: the Material
+                                     // window's, flat with a line between them, as Unreal's Details panel shows a category's).
+                                     auto top = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Vertical, 6.0f);
+                                     top->WidthMode = NoxUI::UISizeMode::Fill;
+                                     auto sectionList = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Vertical, 0.0f);
+                                     sectionList->StyleClass = "InspectorSections";
+                                     sectionList->WidthMode = NoxUI::UISizeMode::Fill;
+                                     body->AddChild(top);
+                                     body->AddChild(sectionList);
+                                     DetailsSections sections(sectionList, uiContext, m_AssetSections, "MatInlineSection_", {}, mutate);
+                                     for (const DetailsSections::Info& info : MaterialDetailsSections())
+                                         sections.Add(info);
+                                     InspectorCardBuilder inlineBuilder{ top, mutate, uiContext };
+                                     MaterialPropertiesCallbacks callbacks{ m_OnOpenAsset, [this]() { m_Dirty = true; }, true };
+                                     callbacks.Section = [&sections](const std::string& title) { return sections.Builder(title); };
+                                     PopulateMaterialPropertiesUI(handle, slotMaterial->GetData(), inlineBuilder, m_AssetSections, callbacks);
+                                     sections.Finish();
                                  };
                                  Ref<NoxUI::UIElement> toggle = CreateExpandToggle(inlineOpen,
                                      [this, expandKey, body = inlineBody, fillInline](bool open)

@@ -714,6 +714,14 @@ namespace Nox
             lights[1] = { turn * glm::normalize(0.85f * right + 0.1f * up + 0.5f * back), glm::vec3(0.85f, 0.9f, 1.0f),
                           DefaultSkySunIntensity / 3.0f };
             lightCount = lights.size();
+
+            // Their ambient light and reflections: the sky of a new scene (its Sky and Sun at their defaults, EditorLayer's new
+            // scene), without clouds -- rendered once by the renderer, the same whatever scene is open.
+            SkyAtmosphereSettings sky;
+            sky.SunDirection = DefaultSkySunDirection();
+            sky.SunIlluminance = glm::vec3(DefaultSkySunIntensity);
+            sky.Clouds = false;
+            renderer->SetPreviewEnvironment(sky);
         }
         renderer->SetExtraViewLights(view, std::span<const Renderer::ExtraViewLight>(lights.data(), lightCount));
         renderer->SubmitExtraView(view, camera, nri::Extent2D{ width, height }, nullptr, true);

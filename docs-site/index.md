@@ -113,6 +113,7 @@ file-reference
 
 ## What's New (November 2026)
 
+- **Material preview environment and Inspector sections (2026-12-17):** with Preview Lights on, the previews and thumbnails also have their own sky for ambient light and reflections (a new scene's daytime sky), so a night scene no longer darkens them; the Inspector's material slot shows the Material window's sections.
 - **Material preview lights (2026-12-17):** the Material window's preview, the material pictures and the thumbnails are lit by two lights of their own (key and fill, turning with the preview) instead of the open scene's; **Preview Lights** (sun button) switches back to the scene's lights, hold **L** and drag to turn the lights, Reset View resets them.
 - **New editor look, part 17: flat controls and the Material window (2026-12-17):** buttons, drop-downs and fields in one colour with the text fields (no brighter grey), small 4 px corners like Godot; the Material window with a large preview (drag to turn, wheel to zoom, sphere / box / plane, Reset View), a toolbar (Save, Revert, Find in Content Drawer, Open Surface Graph), a property filter and flat sections.
 - **New editor look, part 16: Ayu Mirage part B (2026-12-17):** the menu row in the dark band colour, the Scene Hierarchy's entity count on its tab and lines under open folders, the Inspector in flat sections with full-width lines, the status bar with icons, the log counts beside Output Log, Profiler / Render Graph buttons and the save state; NoxUI tab badges and tree indent guides.

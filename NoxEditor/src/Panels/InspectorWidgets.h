@@ -3,6 +3,7 @@
 #include <functional>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <vector>
 
 #include <glm/glm.hpp>
@@ -191,11 +192,52 @@ namespace Nox
         // A line at the top, shown while the material is unsaved: Save / Revert (the Inspector's card; the Material window has
         // its own toolbar).
         bool InlineSave = false;
-        // The Material window: the rows go into its sections (Surface, Textures, Rendering, Transmission, Material Layers,
-        // UV Channels, Surface Graph / Shader, Physics & Audio), each asked for by its title. Unset (the Inspector): one list,
-        // with Material Layers and UV Channels as cards in it.
+        // The rows go into sections (MaterialDetailsSections: Surface, Textures, Rendering, Transmission, Material Layers,
+        // UV Channels, Surface Graph / Shader, Physics & Audio), each asked for by its title -- the Material window's and the
+        // Inspector's (DetailsSections). Unset: one list, with Material Layers and UV Channels as cards in it.
         std::function<InspectorCardBuilder(const std::string& title)> Section;
     };
+
+    // A Details panel's sections: collapsible, flat sections over the properties, as every Unreal asset editor shows them (its
+    // Material, Static Mesh and Skeletal Mesh editors: a toolbar, the preview viewport, Preview Scene Settings and a Details panel
+    // of categories -- dev.epicgames.com "Static Mesh Editor UI", "Skeletal Mesh Editor"). Made in order under a parent, each
+    // open or closed as last left (expanded[keyPrefix + title], else OpenAtFirst); a filter (lower case) opens them all and keeps
+    // the rows whose label contains it, all of a section whose title does. Builder(title) gives the rows' builder of a section
+    // (the parent for a title not made); Finish() hides the sections left empty. The Material window and the Inspector's
+    // material use it; meant for the mesh editors next.
+    class DetailsSections
+    {
+    public:
+        struct Info
+        {
+            std::string Title;
+            bool OpenAtFirst = false;
+        };
+
+        DetailsSections(Ref<NoxUI::UIStackBox> parent, NoxUI::UIContext* context, std::unordered_map<std::string, bool>& expanded,
+                        std::string keyPrefix, std::string filter = {}, std::function<void(bool)> onMutate = {});
+        void Add(const Info& info);
+        InspectorCardBuilder Builder(const std::string& title) const;
+        void Finish();
+
+    private:
+        struct Made
+        {
+            Ref<NoxUI::UIStackBox> Card;
+            Ref<NoxUI::UIStackBox> Body;
+        };
+        Ref<NoxUI::UIStackBox> m_Parent;
+        NoxUI::UIContext* m_Context = nullptr;
+        std::unordered_map<std::string, bool>* m_Expanded = nullptr;
+        std::string m_KeyPrefix;
+        std::string m_Filter;
+        std::function<void(bool)> m_OnMutate;
+        std::vector<std::pair<std::string, Made>> m_Sections; // (in their order)
+    };
+
+    // A material's sections, top to bottom, and the ones open the first time (Unreal's Material Instance Editor and Godot's
+    // material inspector group them the same way: the surface's values, its textures, how it is drawn).
+    const std::vector<DetailsSections::Info>& MaterialDetailsSections();
 
     // An edit of a material's values: drawn with them now, marked unsaved (MaterialEdits; nothing is written per change).
     void NotifyMaterialEdited(AssetHandle handle);

@@ -4049,8 +4049,9 @@ namespace Nox
         push.ozoneScale = glm::max(settings.OzoneScale, 0.0f);
         push.mieAnisotropy = glm::clamp(settings.MieAnisotropy, 0.0f, 0.99f);
         push.cameraAltitudeKm = glm::clamp(viewerAltitudeKm, 0.0f, 99.0f);
-        push.transmittanceTextureIndex = m_skyTransmittanceLut->GetDescriptorIndexSlot();
-        push.multiScatteringTextureIndex = m_skyMultiScatteringLut->GetDescriptorIndexSlot();
+        // (the scene sky's LUTs; the preview environment's pass puts its own in -- the scene may have no sky)
+        push.transmittanceTextureIndex = m_skyTransmittanceLut ? m_skyTransmittanceLut->GetDescriptorIndexSlot() : 0xFFFFFFFF;
+        push.multiScatteringTextureIndex = m_skyMultiScatteringLut ? m_skyMultiScatteringLut->GetDescriptorIndexSlot() : 0xFFFFFFFF;
         const bool clouds = settings.Clouds && m_skyCloudShape && settings.CloudCoverage > 0.0f && settings.CloudDensity > 0.0f;
         push.cloudShapeTextureIndex = clouds ? m_skyCloudShape->GetDescriptorIndexSlot() : 0xFFFFFFFF;
         push.cloudDetailTextureIndex = clouds ? m_skyCloudDetail->GetDescriptorIndexSlot() : 0xFFFFFFFF;
@@ -4074,6 +4075,166 @@ namespace Nox
         const float cameraY = static_cast<float>(m_renderOrigin.y + static_cast<double>(m_cameraPosition.y)); // (the world's height)
         const float cameraKm = glm::max(cameraY, 0.0f) * WorldUnits::ToMeters(1.0f) / 1000.0f;
         return glm::clamp(m_proceduralSky.AltitudeKm + cameraKm, 0.0f, 99.0f);
+    }
+
+    // The procedural sky's update (addProceduralSkyPass, addPreviewEnvironmentPass): the atmosphere LUTs, the environment cube's
+    // top mip (all faces or one slice), the horizon band, the other mips and the irradiance, the pre-filtered reflections.
+    struct SkyPassData
+    {
+        nri::Pipeline* transmittance;
+        nri::Pipeline* multiScattering;
+        nri::Pipeline* cubemap;
+        nri::Pipeline* downsample;
+        nri::Pipeline* irradiance;
+        nri::Pipeline* prefilter;
+        nri::Pipeline* horizonBand;
+        NriTexture transmittanceTex;
+        NriTexture multiScatteringTex;
+        NriTexture horizonBandTex;
+        NriTexture irradianceTex;
+        NriTexture prefilteredTex;
+        shaderio::PushConstantSkyAtmosphere push;
+        std::vector<uint32_t> storageSlots;
+        uint32_t environmentSlot;
+        uint32_t horizonBandSlot;
+        bool updateLuts;
+        int stage;
+    };
+
+    static void RecordSkyUpdate(nri::CommandBuffer& cmd, const SkyPassData& data)
+    {
+        const uint32_t environmentMips = MipCount(SkyEnvironmentSize);
+        const uint32_t irradianceMips = MipCount(SkyIrradianceSize);
+        const uint32_t prefilteredMips = MipCount(SkyPrefilteredSize);
+        const uint32_t* environmentStorage = data.storageSlots.data() + 2;
+        const uint32_t* irradianceStorage = environmentStorage + environmentMips;
+        const uint32_t* prefilteredStorage = irradianceStorage + irradianceMips;
+        const bool all = data.stage < 0;
+
+        // The previous frames still in flight read these textures: their reads finish before this rewrites them.
+        cmd.executionBarrier();
+
+        const auto transitionSkyTex = [&](NriTexture tex, bool toWrite)
+        {
+            if (!tex)
+                return;
+            const nri::ResourceState srvState{ .access = NRI_ACCESS_SHADER_READ, .stages = NRI_STAGE_COMPUTE | NRI_STAGE_FRAGMENT | NRI_STAGE_RAY_TRACING };
+            const nri::ResourceState uavState{ .access = NRI_ACCESS_SHADER_WRITE, .stages = NRI_STAGE_COMPUTE };
+            const nri::TextureBarrierDesc b{
+                .texture = tex,
+                .before = toWrite ? srvState : uavState,
+                .after = toWrite ? uavState : srvState
+            };
+            cmd.resourceBarriers(std::span(&b, 1), {});
+        };
+
+        shaderio::PushConstantSkyAtmosphere push = data.push;
+        if (all && data.updateLuts)
+        {
+            transitionSkyTex(data.transmittanceTex, true);
+            cmd.bindPipeline(NRI_PIPELINE_BIND_POINT_COMPUTE, *data.transmittance);
+            push.outputStorageIndex = data.storageSlots[0];
+            push.outputSize = SkyTransmittanceWidth;
+            push.outputHeight = SkyTransmittanceHeight;
+            cmd.pushData(&push, sizeof(push));
+            cmd.dispatch((SkyTransmittanceWidth + 7) / 8, (SkyTransmittanceHeight + 7) / 8, 1);
+            transitionSkyTex(data.transmittanceTex, false);
+            cmd.executionBarrier();
+
+            transitionSkyTex(data.multiScatteringTex, true);
+            cmd.bindPipeline(NRI_PIPELINE_BIND_POINT_COMPUTE, *data.multiScattering);
+            push.outputStorageIndex = data.storageSlots[1];
+            push.outputSize = SkyMultiScatteringSize;
+            push.outputHeight = SkyMultiScatteringSize;
+            cmd.pushData(&push, sizeof(push));
+            cmd.dispatch((SkyMultiScatteringSize + 7) / 8, (SkyMultiScatteringSize + 7) / 8, 1);
+            transitionSkyTex(data.multiScatteringTex, false);
+            cmd.executionBarrier();
+        }
+
+        // The top mip raymarched (sky and clouds): all six faces, or the one of this slice.
+        if (all || data.stage <= 5)
+        {
+            cmd.bindPipeline(NRI_PIPELINE_BIND_POINT_COMPUTE, *data.cubemap);
+            push.outputStorageIndex = environmentStorage[0];
+            push.outputSize = SkyEnvironmentSize;
+            push.outputHeight = SkyEnvironmentSize;
+            push.firstFace = all ? 0u : static_cast<uint32_t>(data.stage);
+            cmd.pushData(&push, sizeof(push));
+            cmd.dispatch((SkyEnvironmentSize + 15) / 16, (SkyEnvironmentSize + 15) / 16, all ? 6 : 1);
+            cmd.executionBarrier();
+            push.firstFace = 0;
+        }
+
+        // The horizon band (the skybox's far clouds): whole, or this stage's slice of its columns.
+        if (data.horizonBand && (all || data.stage < static_cast<int>(shaderio::SkyHorizonBandSlices)))
+        {
+            transitionSkyTex(data.horizonBandTex, true);
+            const uint32_t columns = all ? shaderio::SkyHorizonBandWidth : shaderio::SkyHorizonBandWidth / shaderio::SkyHorizonBandSlices;
+            cmd.bindPipeline(NRI_PIPELINE_BIND_POINT_COMPUTE, *data.horizonBand);
+            push.outputStorageIndex = data.horizonBandSlot;
+            push.outputSize = shaderio::SkyHorizonBandWidth;
+            push.outputHeight = shaderio::SkyHorizonBandHeight;
+            push.firstFace = all ? 0u : static_cast<uint32_t>(data.stage) * columns;
+            cmd.pushData(&push, sizeof(push));
+            cmd.dispatch((columns + 15) / 16, (shaderio::SkyHorizonBandHeight + 15) / 16, 1);
+            push.firstFace = 0;
+            transitionSkyTex(data.horizonBandTex, false);
+        }
+
+        // Every other mip averaged from the one above it, then the IBL filters, as for an HDR map (reading the mips).
+        if (all || data.stage == 6)
+        {
+            cmd.bindPipeline(NRI_PIPELINE_BIND_POINT_COMPUTE, *data.downsample);
+            for (uint32_t mip = 1; mip < environmentMips; ++mip)
+            {
+                const uint32_t size = std::max(SkyEnvironmentSize >> mip, 1u);
+                push.outputStorageIndex = environmentStorage[mip];
+                push.outputSize = size;
+                push.outputHeight = size;
+                push.sourceTextureIndex = data.environmentSlot;
+                push.sourceLod = static_cast<float>(mip - 1);
+                cmd.pushData(&push, sizeof(push));
+                cmd.dispatch((size + 15) / 16, (size + 15) / 16, 6);
+                cmd.executionBarrier();
+            }
+
+            transitionSkyTex(data.irradianceTex, true);
+            cmd.bindPipeline(NRI_PIPELINE_BIND_POINT_COMPUTE, *data.irradiance);
+            for (uint32_t mip = 0; mip < irradianceMips; ++mip)
+            {
+                shaderio::PushConstantEquirect filter{};
+                filter.hdrTextureIndex = data.environmentSlot;
+                filter.cubemapStorageIndex = irradianceStorage[mip];
+                filter.cubemapSize = std::max(SkyIrradianceSize >> mip, 1u);
+                cmd.pushData(&filter, sizeof(filter));
+                cmd.dispatch((filter.cubemapSize + 15) / 16, (filter.cubemapSize + 15) / 16, 6);
+            }
+            transitionSkyTex(data.irradianceTex, false);
+        }
+        if (all || data.stage == 7)
+        {
+            struct PrefilterPushConstants // PrefilterEnv.slang
+            {
+                uint32_t envTextureIndex;
+                uint32_t cubemapStorageIndex;
+                uint32_t cubemapSize;
+                float roughness;
+            };
+            transitionSkyTex(data.prefilteredTex, true);
+            cmd.bindPipeline(NRI_PIPELINE_BIND_POINT_COMPUTE, *data.prefilter);
+            for (uint32_t mip = 0; mip < prefilteredMips; ++mip)
+            {
+                PrefilterPushConstants filter{};
+                filter.envTextureIndex = data.environmentSlot;
+                filter.cubemapStorageIndex = prefilteredStorage[mip];
+                filter.cubemapSize = std::max(SkyPrefilteredSize >> mip, 1u);
+                filter.roughness = static_cast<float>(mip) / static_cast<float>(prefilteredMips - 1);
+                cmd.pushData(&filter, sizeof(filter));
+                cmd.dispatch((filter.cubemapSize + 15) / 16, (filter.cubemapSize + 15) / 16, 6);
+            }
+            transitionSkyTex(data.prefilteredTex, false);
+        }
     }
 
     void Renderer::addProceduralSkyPass()
@@ -4114,27 +4275,7 @@ namespace Nox
             m_skyRenderedAltitudeKm = viewerAltitudeKm;
         }
 
-        struct SkyPassData
-        {
-            nri::Pipeline* transmittance;
-            nri::Pipeline* multiScattering;
-            nri::Pipeline* cubemap;
-            nri::Pipeline* downsample;
-            nri::Pipeline* irradiance;
-            nri::Pipeline* prefilter;
-            nri::Pipeline* horizonBand;
-            NriTexture transmittanceTex;
-            NriTexture multiScatteringTex;
-            NriTexture horizonBandTex;
-            NriTexture irradianceTex;
-            NriTexture prefilteredTex;
-            shaderio::PushConstantSkyAtmosphere push;
-            std::vector<uint32_t> storageSlots;
-            uint32_t environmentSlot;
-            uint32_t horizonBandSlot;
-            bool updateLuts;
-            int stage;
-        } data{};
+        SkyPassData data{};
         data.transmittance = &m_skyTransmittancePipeline;
         data.multiScattering = &m_skyMultiScatteringPipeline;
         data.cubemap = &m_skyCubemapPipeline;
@@ -4166,139 +4307,7 @@ namespace Nox
             [data = std::move(data)](RGPassContext& context)
             {
                 nri::CommandBuffer& cmd = context.Cmd();
-                const uint32_t environmentMips = MipCount(SkyEnvironmentSize);
-                const uint32_t irradianceMips = MipCount(SkyIrradianceSize);
-                const uint32_t prefilteredMips = MipCount(SkyPrefilteredSize);
-                const uint32_t* environmentStorage = data.storageSlots.data() + 2;
-                const uint32_t* irradianceStorage = environmentStorage + environmentMips;
-                const uint32_t* prefilteredStorage = irradianceStorage + irradianceMips;
-                const bool all = data.stage < 0;
-
-                // The previous frames still in flight read these textures: their reads finish before this rewrites them.
-                cmd.executionBarrier();
-
-                const auto transitionSkyTex = [&](NriTexture tex, bool toWrite)
-                {
-                    if (!tex)
-                        return;
-                    const nri::ResourceState srvState{ .access = NRI_ACCESS_SHADER_READ, .stages = NRI_STAGE_COMPUTE | NRI_STAGE_FRAGMENT | NRI_STAGE_RAY_TRACING };
-                    const nri::ResourceState uavState{ .access = NRI_ACCESS_SHADER_WRITE, .stages = NRI_STAGE_COMPUTE };
-                    const nri::TextureBarrierDesc b{
-                        .texture = tex,
-                        .before = toWrite ? srvState : uavState,
-                        .after = toWrite ? uavState : srvState
-                    };
-                    cmd.resourceBarriers(std::span(&b, 1), {});
-                };
-
-                shaderio::PushConstantSkyAtmosphere push = data.push;
-                if (all && data.updateLuts)
-                {
-                    transitionSkyTex(data.transmittanceTex, true);
-                    cmd.bindPipeline(NRI_PIPELINE_BIND_POINT_COMPUTE, *data.transmittance);
-                    push.outputStorageIndex = data.storageSlots[0];
-                    push.outputSize = SkyTransmittanceWidth;
-                    push.outputHeight = SkyTransmittanceHeight;
-                    cmd.pushData(&push, sizeof(push));
-                    cmd.dispatch((SkyTransmittanceWidth + 7) / 8, (SkyTransmittanceHeight + 7) / 8, 1);
-                    transitionSkyTex(data.transmittanceTex, false);
-                    cmd.executionBarrier();
-
-                    transitionSkyTex(data.multiScatteringTex, true);
-                    cmd.bindPipeline(NRI_PIPELINE_BIND_POINT_COMPUTE, *data.multiScattering);
-                    push.outputStorageIndex = data.storageSlots[1];
-                    push.outputSize = SkyMultiScatteringSize;
-                    push.outputHeight = SkyMultiScatteringSize;
-                    cmd.pushData(&push, sizeof(push));
-                    cmd.dispatch((SkyMultiScatteringSize + 7) / 8, (SkyMultiScatteringSize + 7) / 8, 1);
-                    transitionSkyTex(data.multiScatteringTex, false);
-                    cmd.executionBarrier();
-                }
-
-                // The top mip raymarched (sky and clouds): all six faces, or the one of this slice.
-                if (all || data.stage <= 5)
-                {
-                    cmd.bindPipeline(NRI_PIPELINE_BIND_POINT_COMPUTE, *data.cubemap);
-                    push.outputStorageIndex = environmentStorage[0];
-                    push.outputSize = SkyEnvironmentSize;
-                    push.outputHeight = SkyEnvironmentSize;
-                    push.firstFace = all ? 0u : static_cast<uint32_t>(data.stage);
-                    cmd.pushData(&push, sizeof(push));
-                    cmd.dispatch((SkyEnvironmentSize + 15) / 16, (SkyEnvironmentSize + 15) / 16, all ? 6 : 1);
-                    cmd.executionBarrier();
-                    push.firstFace = 0;
-                }
-
-                // The horizon band (the skybox's far clouds): whole, or this stage's slice of its columns.
-                if (data.horizonBand && (all || data.stage < static_cast<int>(shaderio::SkyHorizonBandSlices)))
-                {
-                    transitionSkyTex(data.horizonBandTex, true);
-                    const uint32_t columns = all ? shaderio::SkyHorizonBandWidth : shaderio::SkyHorizonBandWidth / shaderio::SkyHorizonBandSlices;
-                    cmd.bindPipeline(NRI_PIPELINE_BIND_POINT_COMPUTE, *data.horizonBand);
-                    push.outputStorageIndex = data.horizonBandSlot;
-                    push.outputSize = shaderio::SkyHorizonBandWidth;
-                    push.outputHeight = shaderio::SkyHorizonBandHeight;
-                    push.firstFace = all ? 0u : static_cast<uint32_t>(data.stage) * columns;
-                    cmd.pushData(&push, sizeof(push));
-                    cmd.dispatch((columns + 15) / 16, (shaderio::SkyHorizonBandHeight + 15) / 16, 1);
-                    push.firstFace = 0;
-                    transitionSkyTex(data.horizonBandTex, false);
-                }
-
-                // Every other mip averaged from the one above it, then the IBL filters, as for an HDR map (reading the mips).
-                if (all || data.stage == 6)
-                {
-                    cmd.bindPipeline(NRI_PIPELINE_BIND_POINT_COMPUTE, *data.downsample);
-                    for (uint32_t mip = 1; mip < environmentMips; ++mip)
-                    {
-                        const uint32_t size = std::max(SkyEnvironmentSize >> mip, 1u);
-                        push.outputStorageIndex = environmentStorage[mip];
-                        push.outputSize = size;
-                        push.outputHeight = size;
-                        push.sourceTextureIndex = data.environmentSlot;
-                        push.sourceLod = static_cast<float>(mip - 1);
-                        cmd.pushData(&push, sizeof(push));
-                        cmd.dispatch((size + 15) / 16, (size + 15) / 16, 6);
-                        cmd.executionBarrier();
-                    }
-
-                    transitionSkyTex(data.irradianceTex, true);
-                    cmd.bindPipeline(NRI_PIPELINE_BIND_POINT_COMPUTE, *data.irradiance);
-                    for (uint32_t mip = 0; mip < irradianceMips; ++mip)
-                    {
-                        shaderio::PushConstantEquirect filter{};
-                        filter.hdrTextureIndex = data.environmentSlot;
-                        filter.cubemapStorageIndex = irradianceStorage[mip];
-                        filter.cubemapSize = std::max(SkyIrradianceSize >> mip, 1u);
-                        cmd.pushData(&filter, sizeof(filter));
-                        cmd.dispatch((filter.cubemapSize + 15) / 16, (filter.cubemapSize + 15) / 16, 6);
-                    }
-                    transitionSkyTex(data.irradianceTex, false);
-                }
-                if (all || data.stage == 7)
-                {
-                    struct PrefilterPushConstants // PrefilterEnv.slang
-                    {
-                        uint32_t envTextureIndex;
-                        uint32_t cubemapStorageIndex;
-                        uint32_t cubemapSize;
-                        float roughness;
-                    };
-                    transitionSkyTex(data.prefilteredTex, true);
-                    cmd.bindPipeline(NRI_PIPELINE_BIND_POINT_COMPUTE, *data.prefilter);
-                    for (uint32_t mip = 0; mip < prefilteredMips; ++mip)
-                    {
-                        PrefilterPushConstants filter{};
-                        filter.envTextureIndex = data.environmentSlot;
-                        filter.cubemapStorageIndex = prefilteredStorage[mip];
-                        filter.cubemapSize = std::max(SkyPrefilteredSize >> mip, 1u);
-                        filter.roughness = static_cast<float>(mip) / static_cast<float>(prefilteredMips - 1);
-                        cmd.pushData(&filter, sizeof(filter));
-                        cmd.dispatch((filter.cubemapSize + 15) / 16, (filter.cubemapSize + 15) / 16, 6);
-                    }
-                    transitionSkyTex(data.prefilteredTex, false);
-                }
-
+                RecordSkyUpdate(cmd, data);
                 // Everything after this in the frame (skybox, lighting, reflections, DDGI, path tracer) sees the new sky.
                 cmd.executionBarrier();
             });
@@ -4312,6 +4321,102 @@ namespace Nox
             m_renderGraph.ResetHistory("PT Environment Importance");
             m_renderGraph.ResetHistory("Path Tracer Accumulation");
         }
+    }
+
+    void Renderer::SetPreviewEnvironment(const SkyAtmosphereSettings& settings)
+    {
+        if (!m_isEditor)
+            return;
+        PreviewEnvironment& preview = m_previewEnvironment;
+        if (preview.Environment && settings == preview.Settings)
+            return;
+        preview.Settings = settings;
+        preview.Dirty = true;
+        if (preview.Environment)
+            return;
+
+        // Its textures, once, as createProceduralSkyResources makes the scene sky's (no clouds, no horizon band, no aerial
+        // perspective: a preview shows none of them). The pipelines and the BRDF LUT are shared with the scene's sky.
+        createProceduralSkyPipelines();
+        createBRDFLut();
+        auto createLut = [this](uint32_t width, uint32_t height)
+        {
+            Ref<Texture2D> lut = CreateRef<Texture2D>(m_device.createTexture(nri::TextureDesc{
+                .width = width,
+                .height = height,
+                .arrayLayers = 1,
+                .isCubeMap = false,
+                .mipLevels = 1,
+                .sampleCount = 1,
+                .usage = NRI_TEXTURE_USAGE_STORAGE,
+                .format = NRI_FORMAT_R16G16B16A16_SFLOAT
+            }));
+            m_resourceHeap.registerTexture(*lut, NRI_TEXTURE_USAGE_SHADER_RESOURCE);
+            return lut;
+        };
+        auto createCube = [this](uint32_t size, nri::ImageFormat format)
+        {
+            Ref<Texture2D> cube = createEnvironmentCube(size, format);
+            m_resourceHeap.registerTexture(*cube, NRI_TEXTURE_USAGE_SHADER_RESOURCE);
+            return cube;
+        };
+        preview.TransmittanceLut = createLut(SkyTransmittanceWidth, SkyTransmittanceHeight);
+        preview.MultiScatteringLut = createLut(SkyMultiScatteringSize, SkyMultiScatteringSize);
+        preview.Environment = createCube(SkyEnvironmentSize, NRI_FORMAT_R16G16B16A16_SFLOAT);
+        preview.Irradiance = createCube(SkyIrradianceSize, NRI_FORMAT_R32G32B32A32_SFLOAT);
+        preview.Prefiltered = createCube(SkyPrefilteredSize, NRI_FORMAT_R16G16B16A16_SFLOAT);
+        // [transmittance, multiple scattering, environment mips..., irradiance mips..., pre-filtered mips...] (RecordSkyUpdate)
+        preview.StorageSlots.push_back(m_resourceHeap.registerStorageTextureMip(*preview.TransmittanceLut, 0));
+        preview.StorageSlots.push_back(m_resourceHeap.registerStorageTextureMip(*preview.MultiScatteringLut, 0));
+        for (Texture2D* cube : { preview.Environment.get(), preview.Irradiance.get(), preview.Prefiltered.get() })
+            for (uint32_t mip = 0; mip < cube->getMipLevels(); ++mip)
+                preview.StorageSlots.push_back(m_resourceHeap.registerStorageTextureMip(*cube, mip));
+    }
+
+    void Renderer::addPreviewEnvironmentPass()
+    {
+        PreviewEnvironment& preview = m_previewEnvironment;
+        if (!preview.Dirty || !preview.Environment)
+            return;
+
+        // Everything at once, as the scene sky's pass does when its settings change.
+        SkyAtmosphereSettings settings = preview.Settings;
+        settings.Clouds = false;
+        SkyPassData data{};
+        data.transmittance = &m_skyTransmittancePipeline;
+        data.multiScattering = &m_skyMultiScatteringPipeline;
+        data.cubemap = &m_skyCubemapPipeline;
+        data.downsample = &m_skyDownsamplePipeline;
+        data.irradiance = &m_irradiancePipeline;
+        data.prefilter = &m_prefilterPipeline;
+        data.horizonBand = nullptr;
+        data.transmittanceTex = preview.TransmittanceLut->GetHandle();
+        data.multiScatteringTex = preview.MultiScatteringLut->GetHandle();
+        data.horizonBandTex = nullptr;
+        data.irradianceTex = preview.Irradiance->GetHandle();
+        data.prefilteredTex = preview.Prefiltered->GetHandle();
+        data.storageSlots = preview.StorageSlots;
+        data.environmentSlot = preview.Environment->GetDescriptorIndexSlot();
+        data.horizonBandSlot = ~0u;
+        data.updateLuts = true;
+        data.stage = -1;
+        data.push = makeSkyAtmospherePush(settings, settings.CloudOffsetKm, settings.AltitudeKm);
+        data.push.transmittanceTextureIndex = preview.TransmittanceLut->GetDescriptorIndexSlot();
+        data.push.multiScatteringTextureIndex = preview.MultiScatteringLut->GetDescriptorIndexSlot();
+
+        m_renderGraph.AddPass("Preview Environment", RGPassFlags::NeverCull,
+            [](RGBuilder&)
+            {
+                // The previews' own textures, read through their views' uniforms: ordered with full barriers, as the sky's.
+            },
+            [data = std::move(data)](RGPassContext& context)
+            {
+                nri::CommandBuffer& cmd = context.Cmd();
+                RecordSkyUpdate(cmd, data);
+                cmd.executionBarrier();
+            });
+        preview.Dirty = false;
+        preview.Ready = true;
     }
 
     void Renderer::addCloudShadowPass()
@@ -5857,6 +5962,7 @@ namespace Nox
 
             // Frame order (§5.4.8). Each add* contributes its feature's passes only when the feature runs.
             addProceduralSkyPass(); // before anything reads the environment
+            addPreviewEnvironmentPass(); // (the asset previews' own, before their views)
             addCloudShadowPass();
             addGpuSceneUpdatePass();
             addGeometryPagesUpdatePass();
@@ -8718,9 +8824,17 @@ namespace Nox
             if (view.Preview || (view.Flags & ExtraViewUnlit) != 0)
                 uniforms.exposure = 1.0f;
             // Its own lights in place of the scene's (SetExtraViewLights): no light of the scene is the sun any more (its cloud
-            // shadow, ShaderHelpers' cloud_shadow, keys on that index) and the sky shows no light's disc.
+            // shadow, ShaderHelpers' cloud_shadow, keys on that index) and the sky shows no light's disc. With them, the previews' own
+            // environment (SetPreviewEnvironment) for its ambient light and reflections, once it has been rendered.
             if (view.LightCount > 0 && frameIndex < view.LightBuffersMapped.size())
             {
+                if (m_previewEnvironment.Ready)
+                {
+                    uniforms.irradianceMapIndex = m_previewEnvironment.Irradiance->GetDescriptorIndexSlot();
+                    uniforms.prefilteredMapIndex = m_previewEnvironment.Prefiltered->GetDescriptorIndexSlot();
+                    uniforms.prefilteredCubeMipLevels = static_cast<float>(MipCount(SkyPrefilteredSize));
+                    uniforms.brdfLutIndex = m_brdfLUT ? m_brdfLUT->GetDescriptorIndexSlot() : ~0u;
+                }
                 memcpy(view.LightBuffersMapped[frameIndex], view.Lights.data(), sizeof(shaderio::LightData) * view.LightCount);
                 uniforms.lightDataReference = bufferReadRef(view.LightBuffers[frameIndex]);
                 uniforms.lightCount = view.LightCount;

@@ -822,6 +822,65 @@ namespace Nox
         MaterialEdits::MarkEdited(handle);
     }
 
+    DetailsSections::DetailsSections(Ref<NoxUI::UIStackBox> parent, NoxUI::UIContext* context, std::unordered_map<std::string, bool>& expanded,
+                                     std::string keyPrefix, std::string filter, std::function<void(bool)> onMutate)
+        : m_Parent(std::move(parent)), m_Context(context), m_Expanded(&expanded), m_KeyPrefix(std::move(keyPrefix)),
+          m_Filter(std::move(filter)), m_OnMutate(std::move(onMutate))
+    {
+    }
+
+    void DetailsSections::Add(const Info& info)
+    {
+        const std::string key = m_KeyPrefix + info.Title;
+        if (!m_Expanded->contains(key))
+            (*m_Expanded)[key] = info.OpenAtFirst;
+        const bool filtering = !m_Filter.empty();
+        NoxUI::UICollapsibleCard card = NoxUI::UICollapsibleCard::Create(info.Title, filtering || (*m_Expanded)[key],
+            [expanded = m_Expanded, key, filtering](bool next)
+            {
+                if (!filtering) // (opened by the filter: not remembered)
+                    (*expanded)[key] = next;
+            });
+        card.Card->StyleClass = "InspectorSection"; // (flat: a line between the sections, InspectorSections / DetailsSections)
+        m_Parent->AddChild(card.Card);
+        m_Sections.push_back({ info.Title, Made{ card.Card, card.Body } });
+    }
+
+    InspectorCardBuilder DetailsSections::Builder(const std::string& title) const
+    {
+        Ref<NoxUI::UIStackBox> target = m_Parent;
+        for (const auto& [made, parts] : m_Sections)
+            if (made == title)
+                target = parts.Body;
+        std::string lowerTitle = title;
+        std::transform(lowerTitle.begin(), lowerTitle.end(), lowerTitle.begin(), [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
+        const bool titleMatches = lowerTitle.find(m_Filter) != std::string::npos;
+        return InspectorCardBuilder{ target, m_OnMutate, m_Context, titleMatches ? std::string() : m_Filter };
+    }
+
+    void DetailsSections::Finish()
+    {
+        // A section with no rows is not shown (Material Layers with Specular-Glossiness, Physics & Audio without a project, and
+        // what the filter left out).
+        for (const auto& [title, parts] : m_Sections)
+            parts.Card->Visible = !parts.Body->GetChildren().empty();
+    }
+
+    const std::vector<DetailsSections::Info>& MaterialDetailsSections()
+    {
+        static const std::vector<DetailsSections::Info> sections = {
+            { "Surface", true },
+            { "Textures", true },
+            { "Rendering", true },
+            { "Transmission", false },
+            { "Material Layers", false },
+            { "UV Channels", false },
+            { "Surface Graph / Shader", false },
+            { "Physics & Audio", false },
+        };
+        return sections;
+    }
+
     void PopulateMaterialPropertiesUI(
         AssetHandle handle,
         MaterialData& data,
@@ -829,7 +888,7 @@ namespace Nox
         std::unordered_map<std::string, bool>& expandedSections,
         const MaterialPropertiesCallbacks& callbacks)
     {
-        // The Material window puts the rows into its sections (callbacks.Section); the Inspector keeps one list.
+        // The rows go into sections (callbacks.Section: the Material window's and the Inspector's, DetailsSections); else one list.
         const bool sections = static_cast<bool>(callbacks.Section);
         std::unordered_map<std::string, InspectorCardBuilder> sectionBuilders; // (nodes: the pointers stay valid)
         InspectorCardBuilder* cur = &c;
