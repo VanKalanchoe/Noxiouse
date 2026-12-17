@@ -145,6 +145,9 @@ namespace Nox
         // The Voxel Brush tool's click: the ray from the camera through the pointer into Scene::ApplyEditorVoxelBrush.
         void VoxelBrushClick();
         bool GizmoTakesMouse() const;
+        // Render pixels per UI unit in the window this viewport is in (display scale x the editor's UI scale; 1 at 100 %):
+        // the renderer, picking and the camera work in pixels, the UI in units. Read from its own context each update.
+        float PixelScale() const { return m_PixelScale; }
 
         bool OnPointerMove(const NoxUI::UIPointerEvent& e) override;
         bool OnPointerLeave(const NoxUI::UIPointerEvent& e) override;
@@ -156,6 +159,8 @@ namespace Nox
         void OnPaint(NoxUI::UIDrawList& drawList, const NoxUI::UITheme& theme) override;
 
     private:
+        float m_PixelScale = 1.0f;
+
         enum class GizmoPart : uint8_t
         {
             None = 0,
@@ -245,12 +250,16 @@ namespace Nox
 
         bool OnPointerDown(const NoxUI::UIPointerEvent& e) override;
         bool OnMouseWheel(const NoxUI::UIPointerEvent& e) override;
+        // Render pixels per UI unit in this viewport's window (as ViewportCanvas::PixelScale).
+        float PixelScale() const { return m_PixelScale; }
 
     protected:
+        void OnUpdate(float dt) override;
         void OnPaint(NoxUI::UIDrawList& drawList, const NoxUI::UITheme& theme) override;
 
     private:
         Context m_Ctx{};
+        float m_PixelScale = 1.0f;
     };
 
     class ViewportOverlayToolbar

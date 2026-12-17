@@ -2818,8 +2818,9 @@ namespace Nox
             m_ViewportSlotRoots[index]->ClearChildren();
             m_ViewportSlotRoots[index]->AddChild(m_ActiveViewportHost);
             const NoxUI::UIRect& b = m_ViewportSlotRoots[index]->GetBounds();
+            const float pixelScale = m_ViewportCanvas ? m_ViewportCanvas->PixelScale() : 1.0f; // (the camera works in render pixels)
             if (b.Width() > 1.0f && b.Height() > 1.0f)
-                m_EditorCamera.SetViewportSize(b.Width(), b.Height());
+                m_EditorCamera.SetViewportSize(std::floor(b.Width() * pixelScale), std::floor(b.Height() * pixelScale));
         }
 
         m_HoveredEntity = Entity();
@@ -4779,9 +4780,12 @@ namespace Nox
             m_CursorHidden = wantHideCursor;
         }
 
+        // The viewport renders at its size in pixels: UI units x the window's display scale x the editor's UI scale (a
+        // 1000-unit-wide viewport at 150 % renders 1500 pixels wide, drawn 1:1). Picking and the camera use the same pixels.
+        const float pixelScale = m_ViewportCanvas ? m_ViewportCanvas->PixelScale() : 1.0f;
         const NoxUI::UIRect& bounds = m_ViewportImage->GetBounds();
-        const uint32_t wantW = static_cast<uint32_t>(std::max(0.0f, std::floor(bounds.Width())));
-        const uint32_t wantH = static_cast<uint32_t>(std::max(0.0f, std::floor(bounds.Height())));
+        const uint32_t wantW = static_cast<uint32_t>(std::max(0.0f, std::floor(bounds.Width() * pixelScale)));
+        const uint32_t wantH = static_cast<uint32_t>(std::max(0.0f, std::floor(bounds.Height() * pixelScale)));
         if (wantW > 0 && wantH > 0)
         {
             m_ActiveScene->OnViewportResize(wantW, wantH);
@@ -4811,9 +4815,10 @@ namespace Nox
             if (slot.Open && m_ExtraViewportImages[index] && m_ExtraViewportCanvases[index])
             {
                 const NoxUI::UIRect& eb = m_ExtraViewportImages[index]->GetBounds();
+                const float extraScale = m_ExtraViewportCanvases[index]->PixelScale(); // (its own window's scale)
                 slot.Size = {
-                    static_cast<uint32_t>(std::max(0.0f, std::floor(eb.Width()))),
-                    static_cast<uint32_t>(std::max(0.0f, std::floor(eb.Height())))
+                    static_cast<uint32_t>(std::max(0.0f, std::floor(eb.Width() * extraScale))),
+                    static_cast<uint32_t>(std::max(0.0f, std::floor(eb.Height() * extraScale)))
                 };
                 slot.Hovered = NoxUI::HasState(m_ExtraViewportCanvases[index]->GetState(), NoxUI::UIState::Hovered);
             }
@@ -4873,10 +4878,11 @@ namespace Nox
             if (UILayer* uiLayer = Application::Get().GetUILayer())
                 mouse = uiLayer->GetContext().GetLastMousePos();
 
-            const int mouseX = static_cast<int>(mouse.x - vpBounds.Min.x);
-            const int mouseY = static_cast<int>(mouse.y - vpBounds.Min.y);
-            const int vpW = static_cast<int>(vpBounds.Width());
-            const int vpH = static_cast<int>(vpBounds.Height());
+            // (in render pixels, as the pick requests read them)
+            const int mouseX = static_cast<int>((mouse.x - vpBounds.Min.x) * pixelScale);
+            const int mouseY = static_cast<int>((mouse.y - vpBounds.Min.y) * pixelScale);
+            const int vpW = static_cast<int>(vpBounds.Width() * pixelScale);
+            const int vpH = static_cast<int>(vpBounds.Height() * pixelScale);
             if (mouseX >= 0 && mouseY >= 0 && mouseX < vpW && mouseY < vpH)
             {
                 const int32_t pixelData = m_Renderer->getPickedEntityID();
@@ -4889,14 +4895,12 @@ namespace Nox
                 }
                 else
                 {
-                    const glm::vec2 boxMin = {
+                    const glm::vec2 boxMin = glm::vec2(
                         std::min(m_ViewportTools.BoxSelectStart.x, m_ViewportTools.BoxSelectEnd.x) - vpBounds.Min.x,
-                        std::min(m_ViewportTools.BoxSelectStart.y, m_ViewportTools.BoxSelectEnd.y) - vpBounds.Min.y
-                    };
-                    const glm::vec2 boxMax = {
+                        std::min(m_ViewportTools.BoxSelectStart.y, m_ViewportTools.BoxSelectEnd.y) - vpBounds.Min.y) * pixelScale;
+                    const glm::vec2 boxMax = glm::vec2(
                         std::max(m_ViewportTools.BoxSelectStart.x, m_ViewportTools.BoxSelectEnd.x) - vpBounds.Min.x,
-                        std::max(m_ViewportTools.BoxSelectStart.y, m_ViewportTools.BoxSelectEnd.y) - vpBounds.Min.y
-                    };
+                        std::max(m_ViewportTools.BoxSelectStart.y, m_ViewportTools.BoxSelectEnd.y) - vpBounds.Min.y) * pixelScale;
                     const int startX = std::max(0, static_cast<int>(boxMin.x));
                     const int startY = std::max(0, static_cast<int>(boxMin.y));
                     const int width = std::max(1, static_cast<int>(boxMax.x - boxMin.x));
@@ -5776,13 +5780,13 @@ namespace Nox
                 {
                     if (!m_RendererSettings.GetRoot())
                         m_RendererSettings.BuildUI(&uiLayer->GetContext());
-                    OpenToolWindow("Renderer Settings", m_RendererSettings.GetRoot(), { 1000.0f, 720.0f });
+                    OpenToolWindow("Renderer Settings", m_RendererSettings.GetRoot(), { 1400.0f, 900.0f }, { 1100.0f, 700.0f });
                 }, false, true, false, false, "How this session renders: debug views, exposure, upscaling, shadows, ray tracing, GI, denoisers, streaming, post effects (not saved)."},
                 {"Project Settings", "", [this, uiLayer]()
                 {
                     if (!m_ProjectSettings.GetRoot())
                         m_ProjectSettings.BuildUI(&uiLayer->GetContext());
-                    OpenToolWindow("Project Settings", m_ProjectSettings.GetRoot(), { 980.0f, 700.0f });
+                    OpenToolWindow("Project Settings", m_ProjectSettings.GetRoot(), { 1400.0f, 900.0f }, { 1100.0f, 700.0f });
                 }, false, true, false, false, "What the project keeps: start scene, render quality and its saved settings, game window, physical surfaces."},
                 {"Render Graph", "", [this, uiLayer]()
                 {
@@ -6092,7 +6096,7 @@ namespace Nox
         }
     }
 
-    void EditorLayer::OpenToolWindow(const std::string& title, const Ref<NoxUI::UIElement>& root, NoxUI::UIVec2 size)
+    void EditorLayer::OpenToolWindow(const std::string& title, const Ref<NoxUI::UIElement>& root, NoxUI::UIVec2 size, NoxUI::UIVec2 minSize)
     {
         UILayer* uiLayer = Application::Get().GetUILayer();
         if (!uiLayer || !uiLayer->GetDockSpaceRef() || !root)
@@ -6111,7 +6115,13 @@ namespace Nox
         }
         if (dock->HasPanel(title))
             return; // (torn off into its own OS window)
-        dock->FloatPanel(title, root, { 260.0f, 90.0f }, size, false);
+        // Fitted inside the editor's window (a small screen or a large UI scale leaves less room than asked), centred in it.
+        const NoxUI::UIRect area = dock->GetBounds();
+        const NoxUI::UIVec2 room{ std::max(320.0f, area.Width() - 48.0f), std::max(240.0f, area.Height() - 48.0f) };
+        const NoxUI::UIVec2 fitted{ std::min(size.x, room.x), std::min(size.y, room.y) };
+        const NoxUI::UIVec2 pos{ std::floor((area.Width() - fitted.x) * 0.5f), std::floor((area.Height() - fitted.y) * 0.5f) };
+        if (const Ref<NoxUI::UIWindow> window = dock->FloatPanel(title, root, { std::max(0.0f, pos.x), std::max(0.0f, pos.y) }, fitted, false))
+            window->MinSize = { std::max(window->MinSize.x, std::min(minSize.x, room.x)), std::max(window->MinSize.y, std::min(minSize.y, room.y)) };
     }
 
     void EditorLayer::UpdateToolWindows()

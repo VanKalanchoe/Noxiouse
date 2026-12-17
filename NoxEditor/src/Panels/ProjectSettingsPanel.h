@@ -10,6 +10,7 @@
 
 #include "NoxCore/Core/Ref.h"
 #include "Panels/InputSettingsPage.h"
+#include <NoxUI/Widgets/UIPropertyRows.h>
 
 namespace NoxUI
 {
@@ -73,6 +74,8 @@ namespace Nox
 
         void StartMaterialAudit();
         void RebuildSurfaces();
+        // The project's icon as a texture (Description > Icon), loaded again when the file changes; invalid without one.
+        NoxUI::UITextureID LoadIconPreview();
         void CommitSurface(size_t index, const std::string& name);
 
         Hooks m_Hooks;
@@ -82,6 +85,9 @@ namespace Nox
         Ref<NoxUI::UISettingsView> m_View; // the category list and the pages (the pick and the search kept while the editor runs)
         Ref<NoxUI::UIStackBox> m_Surfaces;
         std::vector<Ref<NoxUI::UITextInput>> m_SurfaceFields; // index i: surface i (none for "Default")
+        NoxUI::UIPropertyRows::Style m_SurfaceStyle;             // the Surfaces card's rows' look (built again on their own)
+        NoxUI::UITextureID m_IconTexture = NoxUI::kInvalidTextureID;
+        std::string m_IconKey; // the icon file and its time the texture was made from
         std::future<MaterialAuditResult> m_AuditFuture;
         MaterialAuditResult m_AuditResult;
         bool m_AuditCompleted = false;

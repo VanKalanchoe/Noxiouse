@@ -17,38 +17,36 @@ Drawer, the Output Log, the asset editors and their dialogs.**
 
 ## 1. Colours (tokens in `NoxEditor/assets/themes/DefaultDark.nstyle`)
 
-(`Line`, `SegmentOn` and `Badge` are not theme tokens yet; U9 adds them. The others exist with these values.)
-
 All solid. The window is sRGB and the GPU blends in linear light, so see-through colours come out much lighter than in a browser;
-see-through is used only for shadows.
+see-through is used only for shadows. The look is **flat** (decided 2026-12-12, sheet `docs/ui-concepts/u9c-1-controls.png`): no
+edges at rest, one tone step for hover and one for pressed; only the field being typed in shows an edge.
 
 | Token | Value | Used for |
 |---|---|---|
 | Background | #111318 | the page (main area of a window, dialogs) |
 | Surface0 | #14161C | sidebars and docked panels |
-| Line | #22252E | the line under tabs, separators |
+| Border | #22252E | the line under tabs, separators |
 | Text | #EDEEF2 | all normal text, values, button text |
 | TextMuted | #9A9FAD | labels in front of controls, secondary text, icons in buttons and rows |
 | TextFaint | #6E7381 | placeholders, column headings, hints |
-| Control | #1E2129 | every button (hover #242833, pressed #2C313D) |
-| FieldFill | #1C1F27 | every field, drop-down, number box, asset slot, search box, segmented box |
-| FieldInset | #15171D | the same controls inside a filled block (section 5) |
-| Track | #2A2E39 | slider track, switch off |
-| SegmentOn | #343945 | the picked segment |
-| KeyChip | #23262F | key chips and the chip-sized "+" (inside an open row #2C313D) |
-| RowHover | #171A21 | a row under the mouse |
-| RowOpen / SidebarSelected | #1C1F27 | an open row, the selected sidebar item |
-| Accent | #EDEEF2 | what is on: slider fill, switch on, checkbox on, tab underline, the focus edge #8E94A3 |
-| Danger | #C9434C | only the confirm button of an "Are you sure?" question |
-| Badge | text #9A9FAD on #1E2129 | small pills ("At start", "Sample"); inside a card text #C4C8D2 on #2A2E38 |
+| Control | #1A1C22 | every button, drop-down and key chip (hover ControlHover #202329, pressed ControlPressed #25282F) |
+| ControlOn | #25282F | a picked segment, a button that is on (hover #2A2D35) |
+| FieldFill | #17191F | every field, number box, search box, segmented well (hover FieldHover #1A1C22) |
+| FieldInset | #111318 | the same controls inside a card or an open row (hover #15171C) |
+| FocusEdge | #5A5F6B | the 1 px edge of the field being typed in |
+| CardFill | #17191F | a card (settings group, Inspector component, project) |
+| RowHover / SidebarSelected | #15171C / #1B1E24 | a row under the mouse, the picked sidebar item |
+| RowOpen | #17191F | an open row (Input page) |
+| SliderFill | #262931 | the filled part of a slider field (hover #2C2F38) |
+| Track | #252830 | a switch's off track |
+| AxisBadge | #1E2127, text #9A9FAD | the X / Y / Z square inside a number field (hover #2A2D35) |
+| PickerTile | #22252C | the tile at the left of an asset field |
+| CardPill | #22252C | a pill on a card ("Sample"), white text |
+| Accent | #EDEEF2 | what is on: switch on, checkbox on, tab underline |
+| Success / Warning / Danger | #3CAD7B / #D99D39 / #C9434C | status lines; Danger also the confirm button of an "Are you sure?" question |
 
-No blue anywhere. Colours that say what something is (gizmo axes, graph pin types, asset kinds) keep their colours.
-**The user, 2026-12-12: the background, sidebar and text colours are right and stay. What is wrong is that the controls (buttons,
-fields, chips, the segmented box) and their hover and focus are too bright on it: they must be quieter.** The control rows of this
-table (Control, FieldFill, FieldInset, KeyChip, SegmentOn, RowOpen, the focus edge) change to the set the user picks on
-`docs/ui-concepts/u9b-1-controls.png`: S1 quiet fill (controls a few steps above the page, no edges) or S2 hairline (fields a touch
-darker than the panel with a thin edge, buttons and chips just above it with a thin edge, hover brightens the edge, focus a light
-edge and a soft ring). Badges and pills: white text (Text) on the chip grey, never their own grey.
+No blue anywhere. Colours that say what something is (gizmo axes, graph pin types, asset kinds) keep their colours. Badges and
+pills: white text (Text) on the chip grey, never their own grey.
 
 ## 2. Size, scaling and windows
 
@@ -71,8 +69,8 @@ edge and a soft ring). Badges and pills: white text (Text) on the chip grey, nev
 | Row (list row) | at least 58 | 30 (tree rows) |
 | Property row | at least 44 | at least 40 |
 | Label column | 230 (page rows), 170 (inside an open row) | 30 % of the panel, 100-150 |
-| Number box | 96 (beside a slider), 120 (alone) | 72 beside a slider, 84 alone |
-| Slider track | 190 | fills the space left, at least 40 |
+| Number field | fills the value column (at most 200 on a page) | fills the value column |
+| Slider field | fills the value column (at most 320 on a page) | fills the value column |
 | Gap between controls in a bar | 12 | 6-8 |
 | Gap between chips | 8 | 6 |
 | Radius | controls 10, chips 8, rows / cards 12, dialogs 14, pills 20 | the same |
@@ -89,17 +87,36 @@ JetBrains Mono 15 on FieldFill.
 
 ## 5. One look per control
 
-- **Field / drop-down / number / asset slot / search:** FieldFill, radius 10, no border at rest; under the mouse FieldEdgeHover;
-  typing: #15171D with a 1 px #8E94A3 edge. An asset slot is a field with a 24 px thumbnail, the name and a chevron.
-- **Slider:** track (Track) with a white fill and a white 18 px knob, then a number box. Every ranged value is drawn this way: never a
-  "fill bar inside a field" in one place and a track in another.
-- **Button:** Control, an icon (Lucide) and a word. Ghost buttons (no fill) only for icon-only "..." menus and chevrons.
-- **Segmented:** a FieldFill box; the picked segment SegmentOn with Text; the others TextMuted.
-- **Switch** (on: white track, dark knob) for settings; **checkbox** only in lists and tables.
+- **Field / drop-down / number / search:** FieldFill, radius 10, no border at rest; under the mouse FieldHover; typing: a 1 px
+  FocusEdge edge.
+- **Asset field** (`UIPickerField`): a field with a 20 px tile at its left (the asset type's Lucide icon on PickerTile, or the
+  colour), the name (a long one loses its middle) and a chevron at the right; a click opens the searchable list, whose first row
+  "None" clears it. No separate "x" button.
+- **Colour:** an asset-field look with the colour on the tile and its hex value (`B8B2A6`, `  50%` when see-through); a click opens
+  the colour picker.
+- **Number with an axis** (X / Y / Z): the letter in an 18 px AxisBadge square inside the field, 8 px from its left edge.
+- **Slider: one field that fills with the value** (slider B, decided 2026-12-12): SliderFill from the left up to the value, the
+  number in it; drag across it to change, click to type. Every ranged value is drawn this way.
+- **Button:** Control, an icon (Lucide) and a word, centred together. Ghost buttons (no fill) only for icon-only "..." menus and
+  chevrons. A square icon button in a row of controls is as high as the row (`.RowIcon`, 34 x 34 in panels).
+- **Segmented:** a FieldFill well; the picked segment ControlOn with Text; the others TextMuted.
+- **Switch** (on: white track, dark knob) for every on / off value in settings and the Inspector; **checkbox** only in lists and
+  tables (and an "override" tick in front of a value).
 - **Key chip:** KeyChip, text 15 SemiBold, centred; gamepad buttons as a neutral ring with the letter.
-- **Inset rule:** inside a filled block (an open row, a card, a menu) fields are FieldInset (darker) and buttons / chips one step
-  lighter, so they never disappear into the block.
+- **Inset rule:** inside a filled block (an open row, a card, a menu) fields are FieldInset (darker), so they never disappear into
+  the block.
 - A disabled group is drawn at 45 % opacity, never covered by a box.
+
+### 5a. Cards (Inspector components, settings groups)
+
+- Card: CardFill, radius 12, no edge. Title row 40 high: the chevron (8 px), the component's 16 px icon (`ComponentCardIcon`, the
+  same icons the Scene Hierarchy shows), the title in 16 SemiBold, the "..." button (28 x 28) at the right. Rows 12 px in from the
+  sides, 10 below the last.
+- Rows in a card: the label column a third of the panel (96 to 150), the editor filling the rest. **An editor that would lose
+  content beside its label goes under it at the full width** (three X / Y / Z fields in a 340 px Inspector, a material slot with
+  its Edit button); editors that shrink without losing anything (drop-downs, text fields, segmented controls) stay beside it.
+- Inspector header: the Active switch, the name field and Add (primary) in one 34 px row, 8 apart; the size line (14 TextMuted,
+  "Inactive" in Warning); the filter field. 8 around the panel and between the cards.
 
 ## 6. Layout that responds
 
@@ -126,5 +143,23 @@ JetBrains Mono 15 on FieldFill.
   fills the value column, so all left and right edges line up (no control hugs the left with empty space after it). A slider's dot
   stays inside its track (at 0 its left edge is the value column's edge). Labels that do not fit wrap to a second line, never "...".
   New parts accepted: taskbar preview, scenes as a list, window modes as pictures, resolution presets.
-- Open (sheets `docs/ui-concepts/u9c-*.png`): the flat control tones as drawn; slider A (track + number box) or B (one field that
-  fills with the value).
+- 2026-12-12 (third answer, sheets `docs/ui-concepts/u9c-*.png`): the flat control tones as drawn ("flat new looks ok"); slider
+  **B**, one field that fills with the value.
+
+## 9. Theme classes the panels use
+
+Panels name a class, never a size or a colour. The ones added for U9 (all in `DefaultDark.nstyle`):
+
+| Class | What |
+|---|---|
+| Card, CardHeaderRow, CardHeader, CardBody, `.CardMore` | a collapsible card: its fill, title row (40 high), title (icon_size / chevron_size metrics), rows' padding, the "..." button |
+| PropertyRow (metric stack_cramped) | a label and its editor; stack_cramped 1: the label above an editor whose least width (`UIElement::MinimumWidth`) does not fit beside it |
+| DragScalar (metrics prefix_badge, prefix_inset) | number fields; the axis letter as a badge of that size |
+| Dropdown (metrics tile_size, tile_gap, tile_radius, min_text) | drop-downs and asset fields (`UIPickerField`) |
+| FieldRow | controls side by side in one editor: 6 apart |
+| `.RowIcon` | a square icon button as high as the row's controls |
+| InspectorRoot, InspectorHeader, InspectorNameRow | the Inspector's padding and gaps |
+| InspectorMeta (.inactive), InspectorSelection, InspectorEmpty, InspectorEmptyTitle, InspectorEmptyHint | the Inspector's text lines |
+| InspectorNote (.good, .warning, .error, .prefab), InspectorReadonly | a line of text in a card; a read-only value |
+| Input* (InputTableLine, InputAction, InputKeys, InputAddRow, ...) | Project Settings > Input (its table columns are InputTableLine metrics) |
+| Tab.active (metrics underline_inset, underline_height) | the open tab's underline |

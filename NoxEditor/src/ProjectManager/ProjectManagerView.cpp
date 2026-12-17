@@ -7,7 +7,7 @@
 #include <NoxUI/Core/UIBuilder.h>
 #include <NoxUI/Core/UIContext.h>
 #include <NoxUI/Core/UITheme.h>
-#include <NoxUI/Layout/UIWrapBox.h>
+#include <NoxUI/Layout/UILayout.h>
 #include <NoxUI/Widgets/UIBadge.h>
 #include <NoxUI/Widgets/UIButton.h>
 #include <NoxUI/Widgets/UIImage.h>
@@ -25,18 +25,7 @@ namespace Nox
         using NoxUI::UIAlignment;
         using NoxUI::UISizeMode;
 
-        constexpr float kCardMinWidth = 260.0f; // the grid fits as many columns of at least this as the window has room for
-        constexpr float kCardGap = 20.0f;
-        constexpr float kScrollBarRoom = 14.0f;
-        constexpr float kCardRadius = 10.0f;
-        constexpr float kDialogWidth = 1000.0f;
-        constexpr float kTemplateColumn = 300.0f;
-        constexpr float kFormLabelWidth = 124.0f;
-
-        NoxUI::UIColor Accent() { return NoxUI::ThemeColor("Accent", { 0.26f, 0.53f, 0.96f, 1.0f }); }
-        NoxUI::UIColor Muted() { return NoxUI::ThemeColor("TextMuted", { 0.58f, 0.62f, 0.69f, 1.0f }); }
-        NoxUI::UIColor ErrorRed() { return NoxUI::ThemeColor("Danger", { 0.84f, 0.31f, 0.33f, 1.0f }); }
-        NoxUI::UIColor WarningAmber() { return NoxUI::ThemeColor("Warning", { 0.85f, 0.62f, 0.22f, 1.0f }); }
+        constexpr uint32_t kMaxCardColumns = 64; // (a cap only: the theme's PMGrid min_column_width decides how many fit)
 
         std::string ToLower(std::string text)
         {
@@ -44,73 +33,82 @@ namespace Nox
             return text;
         }
 
-        // Text in one colour; `wrap` false: one line, cut with "..." when it does not fit.
-        NoxUI::Ref<NoxUI::UILabel> Text(const std::string& text, float fontSize, const NoxUI::UIColor* color = nullptr, bool wrap = false)
+        // A label whose colour, size and font are its theme class's (the Project Manager's sizes all live in the theme).
+        NoxUI::Ref<NoxUI::UILabel> ClassLabel(const std::string& text, const char* styleClass, const char* variant = "")
         {
-            auto label = NoxUI::Label(text, fontSize).FillWidth();
-            label->WordWrap = wrap;
-            if (color)
-            {
-                label->UseColorOverride = true;
-                label->ColorOverride = *color;
-            }
+            auto label = NoxUI::MakeUI<NoxUI::UILabel>(text);
+            label->StyleClass = styleClass;
+            label->StyleVariant = variant;
             return label;
         }
 
-        NoxUI::Ref<NoxUI::UILabel> MutedText(const std::string& text, float fontSize, bool wrap = false)
+        // A stack whose gap (and, with `padded`, padding) come from its theme class.
+        NoxUI::Ref<NoxUI::UIStackBox> ClassStack(NoxUI::UIOrientation orientation, const char* styleClass, bool padded = false)
         {
-            const NoxUI::UIColor muted = Muted();
-            return Text(text, fontSize, &muted, wrap);
+            auto box = NoxUI::MakeUI<NoxUI::UIStackBox>(orientation, 0.0f);
+            box->StyleClass = styleClass;
+            box->PaddingFromStyle = padded;
+            return box;
         }
 
-        NoxUI::Ref<NoxUI::UILabel> ErrorText()
+        // `content` centred on both axes in a box of the theme class (its size, fill and corners).
+        NoxUI::Ref<NoxUI::UIStackBox> CentredIn(const char* styleClass, const char* variant, const NoxUI::Ref<NoxUI::UIElement>& content)
         {
-            const NoxUI::UIColor red = ErrorRed();
-            auto label = Text({}, 15.0f, &red, true);
-            label->Visible = false;
-            return label;
+            auto box = ClassStack(NoxUI::UIOrientation::Vertical, styleClass);
+            box->StyleVariant = variant;
+            box->DrawBackground = true;
+            content->HAlign = UIAlignment::Center;
+            content->WidthMode = UISizeMode::Auto;
+            // (spacers above and below: a stack puts its children from the top)
+            box->AddChild(NoxUI::Spacer());
+            box->AddChild(content);
+            box->AddChild(NoxUI::Spacer());
+            return box;
         }
 
-        NoxUI::Ref<NoxUI::UIElement> Badge(const std::string& text, const NoxUI::UIColor& color)
+        // The engine's mark: an "N" on a white square (theme classes PMLogo / PMLogoLetter; "large" on the empty list).
+        NoxUI::Ref<NoxUI::UIElement> LogoMark(const char* variant = "")
         {
-            auto badge = NoxUI::MakeUI<NoxUI::UIBadge>(text, color);
-            badge->VAlign = UIAlignment::Center;
-            return badge;
-        }
-
-        // The engine's mark: an "N" on an accent square.
-        NoxUI::Ref<NoxUI::UIElement> LogoMark(float size)
-        {
-            auto letter = Text("N", size * 0.58f);
-            letter->InlineStyle.TextToken = "OnAccent"; // (read when drawn: dark on the white accent)
-            letter->WidthMode = UISizeMode::Auto;
-            letter->HAlign = UIAlignment::Center;
-            auto mark = NoxUI::VStack(0.0f, { NoxUI::Spacer(), letter, NoxUI::Spacer() })
-                            .Bg("Accent")
-                            .Background(true)
-                            .Radius(size * 0.24f)
-                            .FixedSize(size, size);
+            auto mark = CentredIn("PMLogo", variant, ClassLabel("N", "PMLogoLetter", variant));
             mark->VAlign = UIAlignment::Center;
             return mark;
         }
 
-        // A picture (a texture slot), or the name's first letter on a tile of the same size when there is none.
-        NoxUI::Ref<NoxUI::UIElement> Picture(uint32_t slot, const std::string& name, float width, float height, const NoxUI::UICornerRadius& radius)
+        // A project's picture at the top of its card, or its first letter on a tile of the same size (theme class ProjectPicture:
+        // its height, fill and the card's top corners).
+        NoxUI::Ref<NoxUI::UIElement> CardPicture(uint32_t slot, const std::string& name)
         {
             if (slot != ProjectManagerView::kNoPicture)
             {
-                auto image = NoxUI::MakeUI<NoxUI::UIImage>(slot, NoxUI::UIVec2{ width, height });
-                image->CornerRadius = radius;
+                auto image = NoxUI::MakeUI<NoxUI::UIImage>(slot);
+                image->StyleClass = "ProjectPicture";
+                image->CornerRadiusFromStyle = true;
+                image->Stretch = NoxUI::UIImageStretch::UniformToFill;
+                image->WidthMode = UISizeMode::Fill;
                 return image;
             }
             const std::string initial(1, name.empty() ? '?' : static_cast<char>(std::toupper(static_cast<unsigned char>(name.front()))));
-            auto letter = Text(initial, std::max(14.0f, height * 0.40f));
-            letter->InlineStyle.TextToken = "ProjectInitial"; // (read when drawn; the text colour when the theme has no such token)
-            letter->WidthMode = UISizeMode::Auto;
-            letter->HAlign = UIAlignment::Center;
-            // (spacers above and below: a stack puts its children from the top)
-            auto tile = NoxUI::VStack(0.0f, { NoxUI::Spacer(), letter, NoxUI::Spacer() })
-                            .Style("ProjectThumb").Background(true).Radius(radius).FixedSize(width, height);
+            auto tile = CentredIn("ProjectPicture", "", ClassLabel(initial, "ProjectPictureLetter"));
+            tile->WidthMode = UISizeMode::Fill;
+            return tile;
+        }
+
+        // A template's picture, or its first letter on a tile, at the size of its theme class (NPTemplatePicture, NPPreviewPicture:
+        // width, height, corners); `letterVariant` the letter's size (NPPictureLetter, "large" on the big preview).
+        NoxUI::Ref<NoxUI::UIElement> TemplatePicture(uint32_t slot, const std::string& name, const char* styleClass, const char* letterVariant)
+        {
+            if (slot != ProjectManagerView::kNoPicture)
+            {
+                auto image = NoxUI::MakeUI<NoxUI::UIImage>(slot);
+                image->StyleClass = styleClass;
+                image->CornerRadiusFromStyle = true;
+                image->Stretch = NoxUI::UIImageStretch::UniformToFill;
+                image->VAlign = UIAlignment::Center;
+                return image;
+            }
+            const std::string initial(1, name.empty() ? '?' : static_cast<char>(std::toupper(static_cast<unsigned char>(name.front()))));
+            auto tile = CentredIn(styleClass, "", ClassLabel(initial, "NPPictureLetter", letterVariant));
+            tile->VAlign = UIAlignment::Center;
             return tile;
         }
 
@@ -137,19 +135,37 @@ namespace Nox
             };
         }
 
-        // A row of the New Project form: the name on the left, the field on the right.
+        // A row of the New Project form (NPFormRow): the name on the left (NPFormLabel: its width; "top" for a field with a note
+        // under it, the label at its control's middle), the field filling the rest.
         NoxUI::Ref<NoxUI::UIElement> FormRow(const std::string& label, const NoxUI::Ref<NoxUI::UIElement>& field, bool topAligned = false)
         {
-            auto name = NoxUI::Label(label, 16.0f);
-            name->WidthMode = UISizeMode::Fixed;
-            name->FixedSize.x = kFormLabelWidth;
+            auto name = ClassLabel(label, "NPFormLabel", topAligned ? "top" : "");
+            name->PaddingFromStyle = true;
             name->VAlign = topAligned ? UIAlignment::Start : UIAlignment::Center;
-            if (topAligned)
-                name->Margin = NoxUI::UIThickness{ 0.0f, 7.0f, 0.0f, 0.0f };
             field->WidthMode = UISizeMode::Fill;
-            auto row = NoxUI::HStack(12.0f, { name, field }).FillWidth();
+            auto row = ClassStack(NoxUI::UIOrientation::Horizontal, "NPFormRow");
+            row->WidthMode = UISizeMode::Fill;
             row->HeightMode = UISizeMode::Auto;
+            row->AddChild(name);
+            row->AddChild(field);
             return row;
+        }
+
+        // A note under a field, wrapped (NPNote).
+        NoxUI::Ref<NoxUI::UILabel> Note(const std::string& text = {})
+        {
+            auto label = ClassLabel(text, "NPNote");
+            label->WordWrap = true;
+            label->WidthMode = UISizeMode::Fill;
+            return label;
+        }
+
+        NoxUI::Ref<NoxUI::UIElement> Pill(const std::string& text)
+        {
+            auto pill = NoxUI::MakeUI<NoxUI::UIBadge>(text);
+            pill->StyleClass = "Pill";
+            pill->VAlign = UIAlignment::Center;
+            return pill;
         }
 
         const char* kUnitsNotes[] = {
@@ -198,11 +214,15 @@ namespace Nox
 
     void ProjectManagerView::BuildRoot()
     {
-        // Top bar: the engine's mark and name; the start-up choice and the version at the right.
-        auto brand = NoxUI::HStack(12.0f, {
-            LogoMark(36.0f),
-            NoxUI::VStack(0.0f, { NoxUI::Label("Nox", 22.0f), MutedText("Project Manager", 14.0f) }).VAlign(UIAlignment::Center)
-        }).VAlign(UIAlignment::Center);
+        // Top bar (theme PMTopBar): the engine's mark and name; the start-up choice and the version at the right; a line under it.
+        auto brandText = ClassStack(NoxUI::UIOrientation::Vertical, "PMBrandText");
+        brandText->AddChild(ClassLabel("Nox", "PMBrandName"));
+        brandText->AddChild(ClassLabel("Project Manager", "PMBrandSub"));
+        brandText->VAlign = UIAlignment::Center;
+        auto brand = ClassStack(NoxUI::UIOrientation::Horizontal, "PMBrand");
+        brand->AddChild(LogoMark());
+        brand->AddChild(brandText);
+        brand->VAlign = UIAlignment::Center;
         auto openLast = NoxUI::CheckBox("Reopen last project", m_OpenLast, [this](bool value)
         {
             m_OpenLast = value;
@@ -210,23 +230,29 @@ namespace Nox
                 m_Callbacks.SetOpenLast(value);
         }).Tooltip("Open the last project when the editor starts, without this window\n(the editor's File > Project Manager shows it again)")
           .VAlign(UIAlignment::Center);
-        auto version = MutedText("Nox " + m_Version, 14.0f);
-        version->WidthMode = UISizeMode::Auto;
+        auto version = ClassLabel(m_Version, "PMVersion");
         version->VAlign = UIAlignment::Center;
-        auto topBar = NoxUI::HStack(20.0f, { brand, NoxUI::Spacer(), openLast, version })
-                          .Style("PMTopBar")
-                          .Background(true)
-                          .Padding(28.0f, 14.0f)
-                          .FillWidth();
-        topBar->HeightMode = UISizeMode::Auto;
+        auto topBar = ClassStack(NoxUI::UIOrientation::Horizontal, "PMTopBar", true);
+        topBar->DrawBackground = true;
+        topBar->WidthMode = UISizeMode::Fill;
+        topBar->AddChild(brand);
+        topBar->AddChild(NoxUI::Spacer());
+        topBar->AddChild(openLast);
+        topBar->AddChild(version);
+        auto topBarEdge = NoxUI::MakeUI<NoxUI::UIElement>();
+        topBarEdge->StyleClass = "PMTopBarEdge";
+        topBarEdge->DrawBackground = true;
+        topBarEdge->WidthMode = UISizeMode::Fill;
 
-        // Header: the title and how many, then search, Open... and New Project.
-        m_CountLabel = MutedText({}, 15.0f);
-        auto title = NoxUI::VStack(2.0f, { NoxUI::Label("Projects", 28.0f), m_CountLabel }).FillWidth().VAlign(UIAlignment::Center);
+        // Header (PMHeader): the title and how many at the left; Search, Open and New Project at the right (PMActions), ending on
+        // the grid's right edge, under the title in a narrow window.
+        auto title = ClassStack(NoxUI::UIOrientation::Vertical, "PMTitleBlock");
+        title->AddChild(ClassLabel("Projects", "PMTitle"));
+        m_CountLabel = ClassLabel({}, "PMCount");
+        title->AddChild(m_CountLabel);
+        title->VAlign = UIAlignment::End;
         auto search = NoxUI::MakeUI<NoxUI::UISearchBar>("Search projects");
-        m_SearchBar = search.get();
-        search->WidthMode = UISizeMode::Fixed;
-        search->FixedSize.x = 280.0f;
+        search->WidthMode = UISizeMode::Fill;
         search->VAlign = UIAlignment::Center;
         search->OnSearchChanged = [this](const std::string& query)
         {
@@ -237,39 +263,44 @@ namespace Nox
         {
             if (m_Callbacks.OpenOther)
                 m_Callbacks.OpenOther();
-        }).Tooltip("Open a project (.nproj) that is not in the list").Padding(16.0f, 7.0f).VAlign(UIAlignment::Center);
+        }).Tooltip("Open a project (.nproj) that is not in the list").VAlign(UIAlignment::Center);
         auto newProject = NoxUI::Button("New Project", [this]() { OpenNewProjectDialog(); })
-                              .Primary()
                               .Tooltip("Make a project from a template")
-                              .Padding(18.0f, 7.0f)
                               .VAlign(UIAlignment::Center);
-        auto header = NoxUI::HStack(10.0f, { title, search, openOther, newProject }).FillWidth();
-        header->HeightMode = UISizeMode::Auto;
+        auto actions = ClassStack(NoxUI::UIOrientation::Horizontal, "PMActions");
+        actions->WidthMode = UISizeMode::Fill;
+        actions->FlexWeight = 1000.0f; // (takes the header's free room first, up to its max_width; the spacer before it the rest)
+        actions->VAlign = UIAlignment::End;
+        actions->AddChild(search);
+        actions->AddChild(openOther);
+        actions->AddChild(newProject);
+        auto header = ClassStack(NoxUI::UIOrientation::Horizontal, "PMHeader");
+        header->WidthMode = UISizeMode::Fill;
+        header->AddChild(title);
+        header->AddChild(NoxUI::Spacer());
+        header->AddChild(actions);
+        m_Actions = actions.get();
 
-        m_ErrorLabel = ErrorText();
+        m_ErrorLabel = ClassLabel({}, "PMError");
+        m_ErrorLabel->WordWrap = true;
+        m_ErrorLabel->WidthMode = UISizeMode::Fill;
+        m_ErrorLabel->Visible = false;
 
-        m_ProjectScroll = NoxUI::Scroll({}, 0.0f);
+        // The page (PMPage): a column of at most its max_width, centred, in a scroll view as wide as the window (its scroll bar at
+        // the window's edge). The projects go into m_ProjectArea.
+        m_ProjectArea = NoxUI::VStack(0.0f, {}).FillWidth();
+        m_ProjectArea->HeightMode = UISizeMode::Auto;
+        auto page = ClassStack(NoxUI::UIOrientation::Vertical, "PMPage", true);
+        page->WidthMode = UISizeMode::Fill;
+        page->HeightMode = UISizeMode::Auto;
+        page->AddChild(header);
+        page->AddChild(m_ErrorLabel);
+        page->AddChild(m_ProjectArea);
+        m_ProjectScroll = NoxUI::Scroll({ page }, 0.0f);
         m_ProjectScroll->WidthMode = UISizeMode::Fill;
         m_ProjectScroll->HeightMode = UISizeMode::Fill;
-        // Responsive: as many columns as fit, the cards stretched to fill the row (rebuilt when the window's width changes them).
-        NoxUI::AppendSync(*m_ProjectScroll, [this]()
-        {
-            const float width = m_ProjectScroll->GetBounds().Width() - kScrollBarRoom;
-            if (width < kCardMinWidth || std::fabs(width - m_LayoutWidth) < 1.0f)
-                return;
-            m_LayoutWidth = width;
-            const int columns = std::max(1, static_cast<int>((width + kCardGap) / (kCardMinWidth + kCardGap)));
-            const float cardWidth = std::floor((width - kCardGap * static_cast<float>(columns - 1)) / static_cast<float>(columns));
-            if (std::fabs(cardWidth - m_CardWidth) >= 1.0f)
-            {
-                m_CardWidth = cardWidth;
-                Defer([this]() { RebuildProjects(); });
-            }
-        });
 
-        auto body = NoxUI::VStack(18.0f, { header, m_ErrorLabel, m_ProjectScroll }).Fill().Padding(32.0f, 26.0f);
-
-        m_Root = NoxUI::VStack(0.0f, { topBar, body }).Fill().Style("Background").Background(true);
+        m_Root = NoxUI::VStack(0.0f, { topBar, topBarEdge, m_ProjectScroll }).Fill().Style("Background").Background(true);
         RebuildProjects();
     }
 
@@ -289,39 +320,47 @@ namespace Nox
 
     void ProjectManagerView::RebuildProjects()
     {
-        if (!m_ProjectScroll)
+        if (!m_ProjectArea)
             return;
-        m_ProjectScroll->ClearChildren();
-        if (m_SearchBar)
-            m_SearchBar->Visible = !m_Projects.empty(); // (nothing to search)
+        m_ProjectArea->ClearChildren();
+        if (m_Actions)
+            m_Actions->Visible = !m_Projects.empty(); // (no projects: the empty list's own Open and New Project)
         if (m_CountLabel)
             m_CountLabel->Text = m_Projects.empty() ? std::string("Make your first project from a template")
-                               : std::to_string(m_Projects.size()) + (m_Projects.size() == 1 ? " project" : " projects")
-                                 + "  -  click one to open it, right-click for more";
+                               : std::to_string(m_Projects.size()) + (m_Projects.size() == 1 ? " project" : " projects");
 
         if (m_Projects.empty())
         {
-            auto hint = MutedText("Pick a template, give it a name and the editor opens it. Or open a .nproj that is somewhere on disk.", 16.0f);
-            hint->WidthMode = UISizeMode::Auto;
-            hint->HAlign = UIAlignment::Center;
-            auto title = NoxUI::Label("No projects yet", 26.0f).HAlign(UIAlignment::Center);
-            auto icon = LogoMark(72.0f);
-            icon->HAlign = UIAlignment::Center;
-            auto buttons = NoxUI::HStack(10.0f, {
-                NoxUI::Button("Open", [this]() { if (m_Callbacks.OpenOther) m_Callbacks.OpenOther(); }).Padding(16.0f, 8.0f),
-                NoxUI::Button("New Project", [this]() { OpenNewProjectDialog(); }).Primary().Padding(20.0f, 8.0f)
-            }).HAlign(UIAlignment::Center).Margin(NoxUI::UIThickness{ 0.0f, 10.0f, 0.0f, 0.0f });
-            auto empty = NoxUI::VStack(10.0f, { icon, title, hint, buttons })
-                             .HAlign(UIAlignment::Center)
-                             .Margin(NoxUI::UIThickness{ 0.0f, 90.0f, 0.0f, 0.0f });
-            m_ProjectScroll->AddChild(empty);
+            // No projects yet (PMEmpty): the big mark, a title, one line and the two buttons, centred.
+            auto empty = ClassStack(NoxUI::UIOrientation::Vertical, "PMEmpty", true);
+            empty->HAlign = UIAlignment::Center;
+            empty->HeightMode = UISizeMode::Auto;
+            auto centred = [](NoxUI::Ref<NoxUI::UIElement> element)
+            {
+                element->HAlign = UIAlignment::Center;
+                return element;
+            };
+            empty->AddChild(centred(LogoMark("large")));
+            empty->AddChild(centred(ClassLabel("No projects yet", "PMEmptyTitle")));
+            empty->AddChild(centred(ClassLabel("Pick a template, give it a name and the editor opens it. Or open a .nproj that is somewhere on disk.",
+                                               "PMEmptyHint")));
+            auto buttons = ClassStack(NoxUI::UIOrientation::Horizontal, "PMEmptyButtons");
+            buttons->AddChild(NoxUI::Button("Open", [this]() { if (m_Callbacks.OpenOther) m_Callbacks.OpenOther(); }));
+            buttons->AddChild(NoxUI::Button("New Project", [this]() { OpenNewProjectDialog(); }));
+            empty->AddChild(centred(buttons));
+            m_ProjectArea->AddChild(empty);
             return;
         }
 
+        // The cards (PMGrid): as many columns as fit, each at least the theme's min_column_width, stretched to fill the row.
         const std::string needle = ToLower(m_Search);
-        auto grid = NoxUI::Wrap(kCardGap, kCardGap, {});
+        auto grid = NoxUI::MakeUI<NoxUI::UIGridBox>(kMaxCardColumns, 0.0f, 0.0f);
+        grid->StyleClass = "PMGrid";
         grid->WidthMode = UISizeMode::Fill;
         grid->HeightMode = UISizeMode::Auto;
+        grid->ClipChildren = false;
+        const float unavailableOpacity = m_Context.GetTheme()
+            ? m_Context.GetTheme()->Resolve("ProjectCard", "", NoxUI::UIState::Normal).Metric("unavailable_opacity", 1.0f) : 1.0f;
         int shown = 0;
         for (const ProjectCard& project : m_Projects)
         {
@@ -331,8 +370,11 @@ namespace Nox
             ++shown;
 
             const bool canOpen = project.Exists && project.Problem.empty();
-            auto name = NoxUI::Label(project.Name, 18.0f).FillWidth().VAlign(UIAlignment::Center);
-            auto more = NoxUI::Button("...", {}).Tooltip("More: Show in Folder, Remove from List").Padding(8.0f, 1.0f).VAlign(UIAlignment::Center);
+            auto name = ClassLabel(project.Name, "ProjectName");
+            name->WidthMode = UISizeMode::Fill;
+            name->VAlign = UIAlignment::Center;
+            auto more = NoxUI::Button("...", {}).Tooltip("Show in Folder, Remove from List").VAlign(UIAlignment::Center);
+            more->StyleClass = "ProjectMore";
             more->IconReplacesText = true;
             NoxUI::UIButton* moreRaw = more.Get().get();
             more->OnClick = [this, moreRaw, project]()
@@ -340,48 +382,49 @@ namespace Nox
                 const NoxUI::UIRect& b = moreRaw->GetBounds();
                 ShowProjectMenu(project, b.Min.x, b.Max.y + 4.0f);
             };
-            auto nameRow = NoxUI::HStack(6.0f, { name }).FillWidth();
+            auto nameRow = ClassStack(NoxUI::UIOrientation::Horizontal, "ProjectNameRow");
+            nameRow->WidthMode = UISizeMode::Fill;
+            nameRow->AddChild(name);
             if (project.Sample)
-                nameRow->AddChild(Badge("Sample", Accent()));
+                nameRow->AddChild(Pill("Sample"));
             nameRow->AddChild(more);
 
-            auto status = NoxUI::HStack(6.0f, {}).FillWidth();
+            auto folder = ClassLabel(project.Folder, "ProjectPath");
+            folder->WidthMode = UISizeMode::Fill;
+            NoxUI::Ref<NoxUI::UILabel> status;
             if (!project.Exists)
-            {
-                const NoxUI::UIColor red = ErrorRed();
-                status->AddChild(Text("Not found on disk", 14.0f, &red));
-            }
+                status = ClassLabel("Not found on disk", "ProjectEdited", "danger");
             else if (!project.Problem.empty())
-            {
-                const NoxUI::UIColor amber = WarningAmber();
-                status->AddChild(Text("Made with a newer Nox", 14.0f, &amber));
-            }
+                status = ClassLabel("Made with a newer Nox", "ProjectEdited", "warning");
             else
-                status->AddChild(MutedText(project.Edited.empty() ? std::string() : "Edited " + project.Edited, 14.0f));
+                status = ClassLabel(project.Edited.empty() ? std::string() : "Edited " + project.Edited, "ProjectEdited");
+            status->WidthMode = UISizeMode::Fill;
 
-            auto info = NoxUI::VStack(4.0f, { nameRow, MutedText(project.Folder, 14.0f), status }).FillWidth().Padding(14.0f, 12.0f);
+            auto info = ClassStack(NoxUI::UIOrientation::Vertical, "ProjectInfo", true);
+            info->WidthMode = UISizeMode::Fill;
             info->HeightMode = UISizeMode::Auto;
+            info->AddChild(nameRow);
+            info->AddChild(folder);
+            info->AddChild(status);
 
-            auto card = NoxUI::VStack(0.0f, {
-                Picture(project.Picture, project.Name, m_CardWidth, std::floor(m_CardWidth * 9.0f / 16.0f), { kCardRadius, kCardRadius, 0.0f, 0.0f }),
-                info
-            })
-            .Style("ProjectCard")
-            .Background(true)
-            .Opacity(canOpen ? 1.0f : 0.72f)
-            .Tooltip(canOpen ? project.Id : (project.Exists ? project.Problem : project.Id + "\nThe project file is gone (moved or deleted?)"))
-            .FixedSize(m_CardWidth, 0.0f);
+            auto card = ClassStack(NoxUI::UIOrientation::Vertical, "ProjectCard");
+            card->DrawBackground = true;
+            card->WidthMode = UISizeMode::Fill;
             card->HeightMode = UISizeMode::Auto;
-            MakeClickable(card.Get().get(),
+            card->Opacity = canOpen ? 1.0f : unavailableOpacity;
+            card->Tooltip = canOpen ? project.Id : (project.Exists ? project.Problem : project.Id + "\nThe project file is gone (moved or deleted?)");
+            card->AddChild(CardPicture(project.Picture, project.Name));
+            card->AddChild(info);
+            MakeClickable(card.get(),
                 [this, id = project.Id]() { if (m_Callbacks.Open) m_Callbacks.Open(id); },
                 [this, project](float x, float y) { ShowProjectMenu(project, x, y); });
             grid->AddChild(card);
         }
 
         if (shown == 0)
-            m_ProjectScroll->AddChild(MutedText("No project matches \"" + m_Search + "\".", 16.0f));
+            m_ProjectArea->AddChild(ClassLabel("No project matches \"" + m_Search + "\".", "PMEmptyHint"));
         else
-            m_ProjectScroll->AddChild(grid);
+            m_ProjectArea->AddChild(grid);
     }
 
     void ProjectManagerView::ShowProjectMenu(const ProjectCard& project, float x, float y)
@@ -457,18 +500,30 @@ namespace Nox
         for (int i = 0; i < static_cast<int>(m_Templates.size()); ++i)
         {
             const TemplateCard& info = m_Templates[i];
-            auto nameRow = NoxUI::HStack(6.0f, { NoxUI::Label(info.Name, 17.0f).FillWidth().VAlign(UIAlignment::Center) }).FillWidth();
+            auto name = ClassLabel(info.Name, "NPTemplateName");
+            name->WidthMode = UISizeMode::Fill;
+            name->VAlign = UIAlignment::Center;
+            auto nameRow = ClassStack(NoxUI::UIOrientation::Horizontal, "NPTemplateNameRow");
+            nameRow->WidthMode = UISizeMode::Fill;
+            nameRow->AddChild(name);
             if (info.User)
-                nameRow->AddChild(Badge("Yours", Accent()));
-            auto text = NoxUI::VStack(3.0f, { nameRow, MutedText(info.Summary, 14.0f) }).FillWidth().VAlign(UIAlignment::Center);
-            auto row = NoxUI::HStack(12.0f, { Picture(info.Picture, info.Name, 96.0f, 54.0f, NoxUI::UICornerRadius::All(6.0f)), text })
-                           .Style("TemplateCard", m_Form.Template == i ? "selected" : "")
-                           .Background(true)
-                           .Padding(8.0f)
-                           .FillWidth()
-                           .Tooltip(info.User ? "Your template (File > Save Project as Template)" : "Made by the engine");
+                nameRow->AddChild(Pill("Yours"));
+            auto summary = ClassLabel(info.Summary, "NPTemplateSummary");
+            summary->WidthMode = UISizeMode::Fill;
+            auto text = ClassStack(NoxUI::UIOrientation::Vertical, "NPTemplateText");
+            text->WidthMode = UISizeMode::Fill;
+            text->VAlign = UIAlignment::Center;
+            text->AddChild(nameRow);
+            text->AddChild(summary);
+            auto row = ClassStack(NoxUI::UIOrientation::Horizontal, "TemplateCard", true);
+            row->StyleVariant = m_Form.Template == i ? "selected" : "";
+            row->DrawBackground = true;
+            row->WidthMode = UISizeMode::Fill;
+            row->Tooltip = info.User ? "Your template (File > Save Project as Template)" : "Made by the engine";
+            row->AddChild(TemplatePicture(info.Picture, info.Name, "NPTemplatePicture", ""));
+            row->AddChild(text);
             row->HeightMode = UISizeMode::Auto;
-            NoxUI::UIElement* raw = row.Get().get();
+            NoxUI::UIElement* raw = row.get();
             MakeClickable(raw, [this, i]()
             {
                 if (m_Form.Template == i)
@@ -496,30 +551,33 @@ namespace Nox
         m_UnitsNote = nullptr;
         if (m_Templates.empty())
         {
-            m_TemplatePreview->AddChild(MutedText("No templates were found next to the editor (its templates folder).", 15.0f, true));
+            m_TemplatePreview->AddChild(Note("No templates were found next to the editor (its templates folder)."));
             return;
         }
         const int index = std::clamp(m_Form.Template, 0, static_cast<int>(m_Templates.size()) - 1);
         const TemplateCard& info = m_Templates[index];
 
-        auto text = NoxUI::VStack(6.0f, {
-            NoxUI::Label(info.Name, 22.0f),
-            MutedText(info.Description.empty() ? info.Summary : info.Description, 15.0f, true)
-        }).FillWidth();
+        auto description = ClassLabel(info.Description.empty() ? info.Summary : info.Description, "NPPreviewDescription");
+        description->WordWrap = true;
+        description->WidthMode = UISizeMode::Fill;
+        auto text = ClassStack(NoxUI::UIOrientation::Vertical, "NPPreviewText");
+        text->WidthMode = UISizeMode::Fill;
         text->HeightMode = UISizeMode::Auto;
+        text->AddChild(ClassLabel(info.Name, "NPPreviewName"));
+        text->AddChild(description);
         if (!info.Note.empty())
-            text->AddChild(MutedText(info.Note, 14.0f, true));
+            text->AddChild(Note(info.Note));
         if (info.User)
             text->AddChild(NoxUI::Button("Delete Template", [this, index]()
             {
                 Defer([this, index]() { if (m_Callbacks.DeleteTemplate) m_Callbacks.DeleteTemplate(index); });
             }).Tooltip("Deletes this template's folder; projects made from it are not touched").HAlign(UIAlignment::Start));
-        m_TemplatePreview->AddChild(Picture(info.Picture, info.Name, 240.0f, 135.0f, NoxUI::UICornerRadius::All(8.0f)));
+        m_TemplatePreview->AddChild(TemplatePicture(info.Picture, info.Name, "NPPreviewPicture", "large"));
         m_TemplatePreview->AddChild(text);
 
         // World Units: chosen here, or the user template's own.
         if (!info.FixedUnits.empty())
-            m_UnitsField->AddChild(MutedText(info.FixedUnits + " (saved with the template)", 15.0f));
+            m_UnitsField->AddChild(Note(info.FixedUnits + " (saved with the template)"));
         else
         {
             auto units = NoxUI::MakeUI<NoxUI::UISegmentedControl>(std::vector<std::string>{ "Centimeters", "Meters" }, m_Form.Units,
@@ -530,7 +588,7 @@ namespace Nox
                 });
             units->Tooltip = "What one unit of a position is. Imported models are scaled to it.";
             m_UnitsField->AddChild(units);
-            m_UnitsNote = MutedText({}, 14.0f, true);
+            m_UnitsNote = Note();
             m_UnitsField->AddChild(m_UnitsNote);
         }
     }
@@ -561,23 +619,25 @@ namespace Nox
         if (IsNewProjectDialogOpen())
             return;
 
-        // Left: the templates.
-        m_TemplateList = NoxUI::VStack(8.0f, {}).FillWidth();
+        // Left (NPTemplates): the templates, in a scroll of the theme's height.
+        m_TemplateList = ClassStack(NoxUI::UIOrientation::Vertical, "NPTemplateList");
+        m_TemplateList->WidthMode = UISizeMode::Fill;
         m_TemplateList->HeightMode = UISizeMode::Auto;
         RebuildTemplateList();
         auto listScroll = NoxUI::Scroll({ m_TemplateList }, 0.0f);
+        listScroll->StyleClass = "NPTemplateScroll";
         listScroll->WidthMode = UISizeMode::Fill;
-        listScroll->HeightMode = UISizeMode::Fixed;
-        listScroll->FixedSize.y = 440.0f;
-        auto left = NoxUI::VStack(8.0f, { MutedText("TEMPLATES", 13.0f), listScroll });
-        left->WidthMode = UISizeMode::Fixed;
-        left->FixedSize.x = kTemplateColumn;
+        auto left = ClassStack(NoxUI::UIOrientation::Vertical, "NPTemplates");
         left->HeightMode = UISizeMode::Auto;
+        left->AddChild(ClassLabel("TEMPLATES", "NPHeading"));
+        left->AddChild(listScroll);
 
-        // Right: the chosen template, then the project's name, folder and defaults.
-        m_TemplatePreview = NoxUI::HStack(18.0f, {}).FillWidth();
+        // Right (NPRight): the picked template, then the project's name, folder and defaults.
+        m_TemplatePreview = ClassStack(NoxUI::UIOrientation::Horizontal, "NPPreview");
+        m_TemplatePreview->WidthMode = UISizeMode::Fill;
         m_TemplatePreview->HeightMode = UISizeMode::Auto;
-        m_UnitsField = NoxUI::VStack(6.0f, {}).FillWidth();
+        m_UnitsField = ClassStack(NoxUI::UIOrientation::Vertical, "NPField");
+        m_UnitsField->WidthMode = UISizeMode::Fill;
         m_UnitsField->HeightMode = UISizeMode::Auto;
 
         m_NameInput = NoxUI::TextInput(m_Form.Name, "Project name").FillWidth();
@@ -609,7 +669,10 @@ namespace Nox
             if (m_Callbacks.BrowseLocation)
                 m_Callbacks.BrowseLocation();
         }).Tooltip("Pick the folder (and type the name): the project is made in <folder>/<name>/");
-        auto location = NoxUI::HStack(6.0f, { m_LocationInput, browse }).FillWidth();
+        auto location = ClassStack(NoxUI::UIOrientation::Horizontal, "NPLocation");
+        location->WidthMode = UISizeMode::Fill;
+        location->AddChild(m_LocationInput);
+        location->AddChild(browse);
 
         auto versioning = NoxUI::MakeUI<NoxUI::UISegmentedControl>(std::vector<std::string>{ "Git", "Git LFS", "None" }, m_Form.Versioning,
             [this](int value)
@@ -617,33 +680,41 @@ namespace Nox
                 m_Form.Versioning = value;
                 UpdateDialog();
             });
-        m_VersioningNote = MutedText({}, 14.0f, true);
-        auto versioningField = NoxUI::VStack(6.0f, { versioning, m_VersioningNote }).FillWidth();
+        m_VersioningNote = Note();
+        auto versioningField = ClassStack(NoxUI::UIOrientation::Vertical, "NPField");
+        versioningField->WidthMode = UISizeMode::Fill;
         versioningField->HeightMode = UISizeMode::Auto;
+        versioningField->AddChild(versioning);
+        versioningField->AddChild(m_VersioningNote);
 
-        m_CreatesLabel = MutedText({}, 14.0f);
-        m_DialogErrorLabel = ErrorText();
+        m_CreatesLabel = Note();
+        m_DialogErrorLabel = ClassLabel({}, "NPError");
+        m_DialogErrorLabel->WordWrap = true;
+        m_DialogErrorLabel->WidthMode = UISizeMode::Fill;
+        m_DialogErrorLabel->Visible = false;
 
-        auto form = NoxUI::VStack(14.0f, {
-            FormRow("Project Name", m_NameInput),
-            FormRow("Location", location),
-            FormRow("World Units", m_UnitsField, true),
-            FormRow("Version Control", versioningField, true)
-        }).FillWidth();
+        auto form = ClassStack(NoxUI::UIOrientation::Vertical, "NPForm");
+        form->WidthMode = UISizeMode::Fill;
         form->HeightMode = UISizeMode::Auto;
+        form->AddChild(FormRow("Project Name", m_NameInput));
+        form->AddChild(FormRow("Location", location));
+        form->AddChild(FormRow("World Units", m_UnitsField, true));
+        form->AddChild(FormRow("Version Control", versioningField, true));
 
-        auto right = NoxUI::VStack(16.0f, {
-            m_TemplatePreview,
-            NoxUI::Separator(),
-            form,
-            MutedText("Everything else (render quality, window mode, physics) is in Project Settings once the project is open.", 14.0f, true),
-            m_CreatesLabel,
-            m_DialogErrorLabel
-        }).FillWidth();
+        auto right = ClassStack(NoxUI::UIOrientation::Vertical, "NPRight");
+        right->WidthMode = UISizeMode::Fill;
         right->HeightMode = UISizeMode::Auto;
+        right->AddChild(m_TemplatePreview);
+        right->AddChild(NoxUI::Separator());
+        right->AddChild(form);
+        right->AddChild(m_CreatesLabel);
+        right->AddChild(m_DialogErrorLabel);
 
-        auto content = NoxUI::HStack(24.0f, { left, right }).FillWidth().Margin(NoxUI::UIThickness{ 0.0f, 8.0f, 0.0f, 8.0f });
+        auto content = ClassStack(NoxUI::UIOrientation::Horizontal, "NPContent", true);
+        content->WidthMode = UISizeMode::Fill;
         content->HeightMode = UISizeMode::Auto;
+        content->AddChild(left);
+        content->AddChild(right);
         m_Dialog = content;
 
         RebuildTemplatePreview();
@@ -657,7 +728,9 @@ namespace Nox
                 m_Callbacks.Create(m_Form);
         }, true, [this]() { return !m_Callbacks.Validate || m_Callbacks.Validate(m_Form).empty(); } });
         buttons.push_back({ "Cancel", {}, false, {} });
-        NoxUI::UIModal::ShowCustom(m_Context, "New Project", m_Dialog, std::move(buttons), kDialogWidth);
+        // (the dialog's width: the theme's NPDialog width)
+        const float width = m_Context.GetTheme() ? m_Context.GetTheme()->Resolve("NPDialog", "", NoxUI::UIState::Normal).Width : 0.0f;
+        NoxUI::UIModal::ShowCustom(m_Context, "New Project", m_Dialog, std::move(buttons), width > 0.0f ? width : 1000.0f);
         m_Context.SetFocus(m_NameInput.get());
     }
 }

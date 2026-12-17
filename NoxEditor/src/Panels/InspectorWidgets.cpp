@@ -5,6 +5,8 @@
 #include <cctype>
 #include <cmath>
 #include <filesystem>
+#include <string_view>
+#include <unordered_map>
 
 #include <SDL3/SDL_misc.h>
 
@@ -35,9 +37,11 @@
 #include <NoxUI/Widgets/UIDropdown.h>
 #include <NoxUI/Widgets/UILabel.h>
 #include <NoxUI/Widgets/UIMenu.h>
+#include <NoxUI/Widgets/UIPickerField.h>
 #include <NoxUI/Widgets/UIScrollView.h>
 #include <NoxUI/Widgets/UISlider.h>
 #include <NoxUI/Widgets/UITextInput.h>
+#include <NoxUI/Widgets/UIToggleSwitch.h>
 #include <NoxUI/Widgets/UIVectorEdit.h>
 
 namespace Nox
@@ -51,7 +55,9 @@ namespace Nox
             {
                 NoxUI::Icons::DrawMoreDots(drawList, b.Center(), 12.0f, color, true);
             }, std::move(tooltip)));
-            button->FixedSize = { 24.0f, 22.0f };
+            button->WidthMode = NoxUI::UISizeMode::Auto; // (its size is the theme's .CardMore, as a card's "..." button)
+            button->HeightMode = NoxUI::UISizeMode::Auto;
+            button->StyleClasses = { "CardMore" };
             button->OnClickAt = std::move(onOpen);
             return button;
         }
@@ -165,65 +171,6 @@ namespace Nox
                                  [onPick = std::move(onPick)](uint64_t id) { if (onPick) onPick(AssetHandle(id)); }, std::move(settings));
     }
 
-    EntityActiveSwitch::EntityActiveSwitch(bool active, std::function<void(bool)> onChanged)
-        : Checked(active), OnChanged(std::move(onChanged))
-    {
-        HitTestMode = NoxUI::UIHitTestMode::Self;
-        Focusable = true;
-    }
-
-    bool EntityActiveSwitch::OnPointerUp(const NoxUI::UIPointerEvent& e)
-    {
-        if (e.Button == 1 && IsEnabled() && GetBounds().Contains(e.Position))
-        {
-            Checked = !Checked;
-            if (OnChanged)
-                OnChanged(Checked);
-            return true;
-        }
-        return false;
-    }
-
-    NoxUI::UIVec2 EntityActiveSwitch::ComputeDesiredSize()
-    {
-        return { 36.0f, 20.0f };
-    }
-
-    void EntityActiveSwitch::OnPaint(NoxUI::UIDrawList& drawList, const NoxUI::UITheme& theme)
-    {
-        const NoxUI::UIRect& b = GetBounds();
-        const bool hovered = NoxUI::HasState(GetState(), NoxUI::UIState::Hovered);
-        const float trackW = 34.0f;
-        const float trackH = 18.0f;
-        const float x0 = b.Min.x + (b.Width() - trackW) * 0.5f;
-        const float y0 = b.Min.y + (b.Height() - trackH) * 0.5f;
-        const NoxUI::UIVec2 tMin{ x0, y0 };
-        const NoxUI::UIVec2 tMax{ x0 + trackW, y0 + trackH };
-        const float radius = trackH * 0.5f;
-
-        const NoxUI::UIColor accent = theme.GetToken("Success", { 0.235f, 0.678f, 0.482f, 1.0f });
-        const NoxUI::UIColor trackOff = theme.GetToken("Surface2", { 0.165f, 0.192f, 0.267f, 1.0f });
-        const NoxUI::UIColor borderCol = hovered
-            ? theme.GetToken("Accent", { 0.259f, 0.529f, 0.961f, 1.0f })
-            : (Checked ? accent : theme.GetToken("Border", { 0.20f, 0.24f, 0.32f, 1.0f }));
-        const NoxUI::UIColor trackFill = Checked ? NoxUI::UIColor{ accent.r, accent.g, accent.b, 0.92f } : trackOff;
-
-        drawList.AddRoundedRect(tMin, tMax, trackFill, glm::vec4(radius), 1.0f, borderCol);
-
-        const float knobSize = 12.0f;
-        const float knobY = y0 + (trackH - knobSize) * 0.5f;
-        const float knobX = Checked ? (tMax.x - knobSize - 3.0f) : (tMin.x + 3.0f);
-        const NoxUI::UIColor knobColor = Checked
-            ? NoxUI::ThemeColor("SwitchKnobOn", { 0.96f, 0.98f, 1.0f, 1.0f })
-            : NoxUI::ThemeColor("SwitchKnobOff", { 0.60f, 0.65f, 0.75f, 1.0f });
-        drawList.AddRoundedRect(
-            { knobX, knobY },
-            { knobX + knobSize, knobY + knobSize },
-            knobColor,
-            glm::vec4(knobSize * 0.5f)
-        );
-    }
-
     InspectorCardResult CreateCollapsibleCard(
         const std::string& title,
         bool expanded,
@@ -248,8 +195,87 @@ namespace Nox
                 }
                 return items;
             };
-        NoxUI::UICollapsibleCard card = NoxUI::UICollapsibleCard::Create(title, expanded, std::move(onExpandChanged), std::move(menu), "Component options");
+        NoxUI::UICollapsibleCard card = NoxUI::UICollapsibleCard::Create(title, expanded, std::move(onExpandChanged), std::move(menu),
+                                                                         "Component options", ComponentCardIcon(title));
         return { card.Card, card.Body };
+    }
+
+    const char* ComponentCardIcon(std::string_view title)
+    {
+        // (the display names of ComponentReflection.cpp and the Inspector's own cards; the Scene Hierarchy's EntityIcon picks the
+        // same icons)
+        static const std::unordered_map<std::string_view, const char*> kIcons = {
+            { "Transform", "lucide:axis-3d" },
+            { "Mesh", "lucide:box" },
+            { "Material", "lucide:palette" },
+            { "Model Instance", "lucide:boxes" },
+            { "Prefab Instance", "lucide:package" },
+            { "Prefab Node", "lucide:package" },
+            { "Camera", "lucide:camera" },
+            { "Script", "lucide:file-code" },
+            { "Animator", "lucide:person-standing" },
+            { "Bone Socket", "lucide:bone" },
+            { "Timeline Player", "lucide:clapperboard" },
+            { "Metadata", "lucide:tag" },
+            { "Directional Light", "lucide:sun" },
+            { "Point Light", "lucide:lightbulb" },
+            { "Spot Light", "lucide:flashlight" },
+            { "Rect Light", "lucide:rectangle-horizontal" },
+            { "Disc Light", "lucide:circle-dot" },
+            { "Environment Light", "lucide:cloud-sun" },
+            { "Reflection Probe", "lucide:globe" },
+            { "Irradiance Volume", "lucide:grid-3x3" },
+            { "Sprite Renderer", "lucide:image" },
+            { "Circle Renderer", "lucide:image" },
+            { "Trail Renderer", "lucide:spline" },
+            { "Beam Renderer", "lucide:spline" },
+            { "Text Renderer", "lucide:type" },
+            { "Projected Decal", "lucide:sticker" },
+            { "Screen-Space Distortion", "lucide:waves" },
+            { "Heterogeneous Volume", "lucide:cloud" },
+            { "Local Fog Volume", "lucide:cloud-fog" },
+            { "Post Process Volume", "lucide:aperture" },
+            { "Voxel World", "lucide:blocks" },
+            { "Particle Emitter", "lucide:sparkles" },
+            { "VFX System", "lucide:sparkles" },
+            { "UI Document", "lucide:app-window" },
+            { "Rigidbody 3D", "lucide:weight" },
+            { "Rigidbody 2D", "lucide:weight" },
+            { "Box Collider 3D", "lucide:square-dashed" },
+            { "Box Collider 2D", "lucide:square-dashed" },
+            { "Sphere Collider 3D", "lucide:circle-dashed" },
+            { "Circle Collider 2D", "lucide:circle-dashed" },
+            { "Capsule Collider 3D", "lucide:pill" },
+            { "Cylinder Collider 3D", "lucide:cylinder" },
+            { "Plane Collider 3D", "lucide:square-dashed-bottom" },
+            { "Mesh Collider 3D", "lucide:scan" },
+            { "Character Controller 3D", "lucide:footprints" },
+            { "Physics Joint 3D", "lucide:link" },
+            { "Collision Filter 3D", "lucide:filter" },
+            { "Audio Source", "lucide:volume-2" },
+            { "Audio Listener", "lucide:ear" },
+            { "Audio Volume", "lucide:audio-lines" },
+            { "Acoustic Probe Volume", "lucide:audio-lines" },
+            { "Impact Sound", "lucide:drum" },
+            { "World Partition", "lucide:layout-grid" },
+            { "World Streaming Source", "lucide:map-pin" },
+            { "Level Streaming Volume", "lucide:map" },
+            { "Network Identity", "lucide:network" },
+            { "Spline", "lucide:spline" },
+            { "Spline Graph", "lucide:waypoints" },
+            { "Spline Follower", "lucide:route" },
+            { "Spline Edge Ref", "lucide:git-fork" },
+            { "Spline Mesh", "lucide:spline" },
+            { "Spline Instancer", "lucide:copy-plus" },
+            { "Spline Collider 2D", "lucide:spline" },
+            { "NavMesh Bounds", "lucide:scan-line" },
+            { "NavMesh Modifier", "lucide:shield-alert" },
+            { "NavMesh Link", "lucide:link-2" },
+            { "NavMesh Obstacle", "lucide:octagon-alert" },
+            { "NavMesh Agent", "lucide:bot" },
+        };
+        const auto it = kIcons.find(title);
+        return it != kIcons.end() ? it->second : "lucide:puzzle";
     }
 
     Ref<NoxUI::UIElement> CreateExpandToggle(bool expanded, std::function<void(bool)> onToggle, const std::string& tooltip)
@@ -261,12 +287,28 @@ namespace Nox
         {
             NoxUI::Icons::DrawChevron(drawList, b.Center(), 8.0f, raw->Active, color, 1.7f);
         };
-        button->FixedSize = { 22.0f, 24.0f };
+        button->WidthMode = NoxUI::UISizeMode::Auto; // (a square of the row's height: the theme's .RowIcon)
+        button->HeightMode = NoxUI::UISizeMode::Auto;
+        button->StyleClasses = { "RowIcon" };
         button->Toggle = true;
         button->Active = expanded;
         button->ActiveStyle = NoxUI::UIIconButton::ActiveLook::Tint;
         button->OnToggled = std::move(onToggle);
         return button;
+    }
+
+    Ref<NoxUI::UIToggleSwitch> CreateSwitch(bool value, std::function<void(bool)> onChanged, std::function<bool()> current,
+                                            const std::string& label)
+    {
+        Ref<NoxUI::UIToggleSwitch> toggle(new NoxUI::UIToggleSwitch(label, value, std::move(onChanged)));
+        toggle->SnapAnimation();
+        if (current)
+            NoxUI::AppendSync(*toggle, [sw = toggle.get(), current = std::move(current)]()
+            {
+                if (!NoxUI::HasState(sw->GetState(), NoxUI::UIState::Pressed))
+                    sw->SetChecked(current());
+            });
+        return toggle;
     }
 
     Ref<NoxUI::UIElement> CreateMoreButton(std::function<void(const NoxUI::UIRect&)> onOpen, const std::string& tooltip)
@@ -289,29 +331,24 @@ namespace Nox
         NoxUI::UIPropertyRows(Body, Context).Separator();
     }
 
-    void InspectorCardBuilder::AddStatusNote(const std::string& text, const glm::vec4& color)
+    void InspectorCardBuilder::AddStatusNote(const std::string& text, const char* tone)
     {
         auto lbl = NoxUI::Label(text);
-        lbl->FontSizeOverride = 14.0f;
-        lbl->UseColorOverride = true;
-        lbl->ColorOverride = color;
+        lbl->StyleClass = "InspectorNote";
+        lbl->StyleVariant = tone ? tone : "";
+        lbl->WordWrap = true;
+        lbl->WidthMode = NoxUI::UISizeMode::Fill;
         Body->AddChild(lbl);
     }
 
     void InspectorCardBuilder::AddBool(const std::string& label, bool* target, std::function<void()> onChange, const std::string& tooltip)
     {
-        auto cb = NoxUI::CheckBox("", *target, [mutate = OnMutate, target, onChange](bool v)
+        AddRow(label, CreateSwitch(*target, [mutate = OnMutate, target, onChange](bool v)
         {
             *target = v;
             if (onChange) onChange();
             if (mutate) mutate(false);
-        });
-        AddRow(label, cb, tooltip);
-        NoxUI::AppendSync(*Raw(cb), [cb = Raw(cb), target]()
-        {
-            if (!NoxUI::HasState(cb->GetState(), NoxUI::UIState::Pressed))
-                cb->Checked = *target;
-        });
+        }, [target]() { return *target; }), tooltip);
     }
 
     void InspectorCardBuilder::AddFloat(const std::string& label, float* target, float speed, float minV, float maxV,
@@ -523,9 +560,7 @@ namespace Nox
     void InspectorCardBuilder::AddReadonly(const std::string& label, const std::string& value)
     {
         auto lbl = NoxUI::Label(value);
-        lbl->FontSizeOverride = 14.5f;
-        lbl->UseColorOverride = true;
-        lbl->ColorOverride = NoxUI::ThemeColor("InspectorReadonlyValue", { 0.64f, 0.70f, 0.80f, 1.0f });
+        lbl->StyleClass = "InspectorReadonly";
         AddRow(label, lbl);
     }
 
@@ -547,26 +582,21 @@ namespace Nox
                                             std::function<void(AssetHandle)> onAssign,
                                             const char* emptyText)
     {
-        auto slotRow = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Horizontal, 4.0f);
-        slotRow->WidthMode = NoxUI::UISizeMode::Fill;
-        slotRow->VAlign = NoxUI::UIAlignment::Center;
-
-        auto pickBtn = NoxUI::Button(AssetDisplayName(current, emptyText));
-        pickBtn->AutoIcon = false; // shows the asset, not an action
-        pickBtn->WidthMode = NoxUI::UISizeMode::Fill;
-        pickBtn->FlexWeight = 1.0f;
-        pickBtn->Padding = NoxUI::UIThickness::Symmetric(8.0f, 4.0f);
-        pickBtn->TextElide = NoxUI::UITextElide::Middle; // an asset's name keeps its start and its end
-        NoxUI::UIButton* btnPtr = pickBtn.Get().get();
+        // The picked asset in a picker field (sheet u9c-2-inspector.png): its type's icon on the tile, its name, a chevron; a click
+        // opens the searchable list, whose first row ("None") clears the slot.
+        const AssetType iconType = acceptedTypes.empty() ? AssetType::None : acceptedTypes.front();
         std::string emptyStr = emptyText ? emptyText : "None";
-        pickBtn->OnClick = [mutate = OnMutate, btnPtr, current, emptyStr, acceptedTypes = std::move(acceptedTypes), onAssign]()
+        Ref<NoxUI::UIPickerField> field(new NoxUI::UIPickerField(current != 0 ? AssetDisplayName(current, emptyText) : std::string()));
+        field->Placeholder = emptyStr;
+        field->Icon = current != 0 ? AssetTypeIcon(iconType) : std::string();
+        field->OnOpen = [mutate = OnMutate, current, emptyStr, acceptedTypes = std::move(acceptedTypes), onAssign](const NoxUI::UIRect& bounds)
         {
             NoxUI::UIContext* ctx = NoxUI::UIContext::GetCurrent();
             if (!ctx)
                 return;
             ShowSearchableAssetPicker(
                 *ctx,
-                btnPtr->GetBounds(),
+                bounds,
                 emptyStr,
                 current,
                 CollectAssetPickerOptions(acceptedTypes),
@@ -577,24 +607,39 @@ namespace Nox
                 },
                 false);
         };
-        slotRow->AddChild(pickBtn);
+        AddRow(label, field);
+    }
 
-        if (current != 0)
+    const char* AssetTypeIcon(AssetType type)
+    {
+        switch (type)
         {
-            auto clearBtn = NoxUI::Button("x", [mutate = OnMutate, onAssign]()
-            {
-                if (onAssign) onAssign(AssetHandle(0));
-                if (mutate) mutate(true);
-            }).Tooltip("Clear asset");
-            clearBtn->IconReplacesText = true;
-            clearBtn->WidthMode = NoxUI::UISizeMode::Fixed;
-            clearBtn->HeightMode = NoxUI::UISizeMode::Fixed;
-            clearBtn->FixedSize = { 24.0f, 24.0f };
-            clearBtn->Padding = NoxUI::UIThickness::All(0.0f);
-            slotRow->AddChild(clearBtn);
+            case AssetType::Scene: return "lucide:clapperboard";
+            case AssetType::Texture2D: return "lucide:image";
+            case AssetType::MeshSource:
+            case AssetType::Mesh:
+            case AssetType::StaticMesh: return "lucide:box";
+            case AssetType::SkeletalMesh: return "lucide:person-standing";
+            case AssetType::Material: return "lucide:palette";
+            case AssetType::MaterialGraph: return "lucide:workflow";
+            case AssetType::MaterialShader: return "lucide:file-code";
+            case AssetType::Skeleton: return "lucide:bone";
+            case AssetType::AnimationSequence: return "lucide:film";
+            case AssetType::AnimationGraph: return "lucide:workflow";
+            case AssetType::Prefab: return "lucide:package";
+            case AssetType::Timeline: return "lucide:clapperboard";
+            case AssetType::Font: return "lucide:type";
+            case AssetType::AudioClip: return "lucide:audio-lines";
+            case AssetType::AudioGraph: return "lucide:workflow";
+            case AssetType::AudioMixer: return "lucide:sliders-horizontal";
+            case AssetType::AcousticData: return "lucide:ear";
+            case AssetType::Volume: return "lucide:cloud";
+            case AssetType::Vfx: return "lucide:sparkles";
+            case AssetType::UIDocument: return "lucide:app-window";
+            case AssetType::InputAction: return "lucide:gamepad-2";
+            case AssetType::InputMappingContext: return "lucide:keyboard";
+            default: return "lucide:file";
         }
-
-        AddRow(label, slotRow);
     }
 
     void NotifyMaterialEdited(AssetHandle handle)
@@ -612,11 +657,12 @@ namespace Nox
     {
         if (callbacks.InlineSave)
         {
-            auto line = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Horizontal, 6.0f);
+            auto line = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Horizontal, 0.0f);
+            line->StyleClass = "FieldRow";
             line->WidthMode = NoxUI::UISizeMode::Fill;
-            auto label = NoxUI::Label("Unsaved changes", 13.0f);
-            label->UseColorOverride = true;
-            label->ColorOverride = NoxUI::ThemeColor("StatusWarning", { 0.95f, 0.65f, 0.3f, 1.0f });
+            auto label = NoxUI::Label("Unsaved changes");
+            label->StyleClass = "InspectorNote";
+            label->StyleVariant = "warning";
             label->VAlign = NoxUI::UIAlignment::Center;
             line->AddChild(label);
             auto save = NoxUI::Button("Save", [handle]() { MaterialEdits::Save(handle); });
@@ -701,24 +747,15 @@ namespace Nox
 
         auto addTextureSlot = [&](const std::string& label, std::string& texturePath, const std::string& tooltip = {})
         {
-            auto texRow = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Horizontal, 4.0f);
-            texRow->WidthMode = NoxUI::UISizeMode::Fill;
-            texRow->VAlign = NoxUI::UIAlignment::Center;
-
+            // A picker field (as AddAssetSlot): the texture's name with the image icon; the list's "None" row clears it.
             auto assets = Project::GetActive() ? Project::GetActive()->GetEditorAssetManager() : nullptr;
             const AssetHandle currentHandle = (assets && !texturePath.empty())
                 ? assets->FindHandleByPath(texturePath, AssetType::Texture2D)
                 : AssetHandle(0);
 
-            auto pickBtn = NoxUI::Button(TexturePathDisplayName(texturePath));
-            pickBtn->AutoIcon = false; // shows the file, not an action
-            pickBtn->WidthMode = NoxUI::UISizeMode::Fill;
-            pickBtn->FlexWeight = 1.0f;
-            pickBtn->Padding = NoxUI::UIThickness::Symmetric(8.0f, 4.0f);
-            pickBtn->TextElide = NoxUI::UITextElide::Middle;
-        pickBtn->TextElide = NoxUI::UITextElide::Middle; // an asset's name keeps its start and its end
-            NoxUI::UIButton* btnPtr = pickBtn.Get().get();
-            pickBtn->OnClick = [btnPtr, currentHandle, &texturePath, notifySavedRebuild]()
+            Ref<NoxUI::UIPickerField> field(new NoxUI::UIPickerField(texturePath.empty() ? std::string() : TexturePathDisplayName(texturePath)));
+            field->Icon = texturePath.empty() ? std::string() : AssetTypeIcon(AssetType::Texture2D);
+            field->OnOpen = [currentHandle, &texturePath, notifySavedRebuild](const NoxUI::UIRect& bounds)
             {
                 NoxUI::UIContext* ctx = NoxUI::UIContext::GetCurrent();
                 auto mgr = Project::GetActive() ? Project::GetActive()->GetEditorAssetManager() : nullptr;
@@ -726,7 +763,7 @@ namespace Nox
                     return;
                 ShowSearchableAssetPicker(
                     *ctx,
-                    btnPtr->GetBounds(),
+                    bounds,
                     "None",
                     currentHandle,
                     CollectAssetPickerOptions({ AssetType::Texture2D }),
@@ -745,23 +782,7 @@ namespace Nox
                     },
                     false);
             };
-            texRow->AddChild(pickBtn);
-
-            if (!texturePath.empty())
-            {
-                auto clearBtn = NoxUI::Button("x", [&texturePath, notifySavedRebuild]()
-                {
-                    texturePath.clear();
-                    notifySavedRebuild();
-                }).Tooltip("Clear texture");
-                clearBtn->IconReplacesText = true;
-                clearBtn->WidthMode = NoxUI::UISizeMode::Fixed;
-                clearBtn->HeightMode = NoxUI::UISizeMode::Fixed;
-                clearBtn->FixedSize = { 24.0f, 24.0f };
-                clearBtn->Padding = NoxUI::UIThickness::All(0.0f);
-                texRow->AddChild(clearBtn);
-            }
-            c.AddRow(label, texRow, tooltip);
+            c.AddRow(label, field, tooltip);
         };
 
         const bool specularGlossiness = (data.Workflow == 1.0f);
@@ -865,8 +886,7 @@ namespace Nox
             activeProj && activeProj->GetConfig().RenderingStyle != "Stylized" &&
             (data.ShadingModel == MaterialShadingModel::Toon || data.ShadingModel == MaterialShadingModel::CustomLit))
         {
-            c.AddStatusNote("Project Rendering Style is Physical (non-physical shading model; switch to Stylized in Project Settings if intentional).",
-                            NoxUI::ThemeColor("StatusWarning", { 0.95f, 0.75f, 0.25f, 1.0f }));
+            c.AddStatusNote("The project's Rendering Style is Physical: set it to Stylized in Project Settings to use this shading model.", "warning");
         }
 
         if (data.ShadingModel == MaterialShadingModel::Subsurface)
@@ -898,13 +918,13 @@ namespace Nox
                 ? assets->FindHandleByPath(data.CustomShader, AssetType::MaterialShader)
                 : AssetHandle(0);
 
-            auto shRow = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Horizontal, 4.0f);
+            auto shRow = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Horizontal, 0.0f);
+            shRow->StyleClass = "FieldRow";
             shRow->WidthMode = NoxUI::UISizeMode::Fill;
             auto pickBtn = NoxUI::Button(TexturePathDisplayName(data.CustomShader));
             pickBtn->AutoIcon = false; // shows the file, not an action
             pickBtn->WidthMode = NoxUI::UISizeMode::Fill;
             pickBtn->FlexWeight = 1.0f;
-            pickBtn->Padding = NoxUI::UIThickness::Symmetric(8.0f, 4.0f);
             pickBtn->TextElide = NoxUI::UITextElide::Middle;
         pickBtn->TextElide = NoxUI::UITextElide::Middle; // an asset's name keeps its start and its end
             NoxUI::UIButton* shBtnPtr = pickBtn.Get().get();
@@ -933,7 +953,6 @@ namespace Nox
                     const std::string url = "file:///" + std::filesystem::absolute(Project::GetActiveAssetDirectory() / rel).generic_string();
                     SDL_OpenURL(url.c_str());
                 }).Tooltip("Open .slang file in external code editor");
-                openExtBtn->Padding = NoxUI::UIThickness::Symmetric(8.0f, 4.0f);
                 shRow->AddChild(openExtBtn);
             }
             c.AddRow("Material Shader", shRow);
@@ -956,13 +975,13 @@ namespace Nox
                     currentGraph = assets->FindHandleByPath(data.SurfaceGraph, AssetType::MaterialShader);
             }
 
-            auto grRow = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Horizontal, 4.0f);
+            auto grRow = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Horizontal, 0.0f);
+            grRow->StyleClass = "FieldRow";
             grRow->WidthMode = NoxUI::UISizeMode::Fill;
             auto pickBtn = NoxUI::Button(TexturePathDisplayName(data.SurfaceGraph));
             pickBtn->AutoIcon = false; // shows the file, not an action
             pickBtn->WidthMode = NoxUI::UISizeMode::Fill;
             pickBtn->FlexWeight = 1.0f;
-            pickBtn->Padding = NoxUI::UIThickness::Symmetric(8.0f, 4.0f);
             pickBtn->TextElide = NoxUI::UITextElide::Middle;
             NoxUI::UIButton* grBtnPtr = pickBtn.Get().get();
             pickBtn->OnClick = [grBtnPtr, currentGraph, assets, &data, notifySavedRebuild]()
@@ -990,13 +1009,11 @@ namespace Nox
                     const std::string url = "file:///" + std::filesystem::absolute(Project::GetActiveAssetDirectory() / rel).generic_string();
                     SDL_OpenURL(url.c_str());
                 }).Tooltip("Open .slang file in external code editor");
-                openExtBtn->Padding = NoxUI::UIThickness::Symmetric(8.0f, 4.0f);
                 grRow->AddChild(openExtBtn);
             }
             else if (currentGraph != 0 && callbacks.OpenAsset)
             {
                 auto openBtn = NoxUI::Button("Open", [callbacks, currentGraph]() { callbacks.OpenAsset(currentGraph); });
-                openBtn->Padding = NoxUI::UIThickness::Symmetric(8.0f, 4.0f);
                 grRow->AddChild(openBtn);
             }
             if (!data.SurfaceGraph.empty())
@@ -1007,26 +1024,23 @@ namespace Nox
                     notifySavedRebuild();
                 }).Tooltip("Clear surface graph / shader");
                 clrBtn->IconReplacesText = true;
-                clrBtn->WidthMode = NoxUI::UISizeMode::Fixed;
-                clrBtn->HeightMode = NoxUI::UISizeMode::Fixed;
-                clrBtn->FixedSize = { 24.0f, 24.0f };
-                clrBtn->Padding = NoxUI::UIThickness::All(0.0f);
+                clrBtn->StyleClasses = { "RowIcon" }; // (a square button of the row's height)
                 grRow->AddChild(clrBtn);
             }
             c.AddRow("Surface Graph", grRow);
 
             if (!data.SurfaceGraph.empty() && currentGraph != 0 && isShaderAsset)
             {
-                c.AddStatusNote("Hand-written Slang surface() shader active.", NoxUI::ThemeColor("StatusGood", { 0.36f, 0.80f, 0.46f, 1.0f }));
+                c.AddStatusNote("Hand-written Slang surface() shader active.", "good");
             }
             else if (!data.SurfaceGraph.empty() && currentGraph != 0)
             {
                 const Ref<NodeGraphAsset> graphAsset = AssetManager::GetAsset<NodeGraphAsset>(currentGraph);
                 const MaterialGraphProgram program = graphAsset ? CompileMaterialGraph(graphAsset->Graph) : MaterialGraphProgram{};
                 if (!graphAsset)
-                    c.AddStatusNote("Graph asset not loaded in project Assets.", NoxUI::ThemeColor("StatusWarning", { 0.95f, 0.75f, 0.25f, 1.0f }));
+                    c.AddStatusNote("Graph asset not loaded in project Assets.", "warning");
                 else if (!program.Valid)
-                    c.AddStatusNote("Graph compile error: " + program.Error, NoxUI::ThemeColor("StatusError", { 0.95f, 0.35f, 0.30f, 1.0f }));
+                    c.AddStatusNote("Graph compile error: " + program.Error, "error");
                 else
                 {
                     for (const MaterialGraphParameter& param : program.Parameters)
@@ -1040,7 +1054,8 @@ namespace Nox
                         });
                         const bool overridden = (it != data.GraphParameters.end());
 
-                        auto paramRow = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Horizontal, 4.0f);
+                        auto paramRow = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Horizontal, 0.0f);
+                        paramRow->StyleClass = "FieldRow";
                         paramRow->WidthMode = NoxUI::UISizeMode::Fill;
                         paramRow->VAlign = NoxUI::UIAlignment::Center;
                         auto ovCb = NoxUI::CheckBox("", overridden, [assets, &data, param, isTex, notifySavedRebuild](bool next)
@@ -1076,7 +1091,6 @@ namespace Nox
                                 texBtn->AutoIcon = false; // shows the file, not an action
                                 texBtn->WidthMode = NoxUI::UISizeMode::Fill;
                                 texBtn->FlexWeight = 1.0f;
-                                texBtn->Padding = NoxUI::UIThickness::Symmetric(8.0f, 4.0f);
                                 NoxUI::UIButton* tbPtr = texBtn.Get().get();
                                 texBtn->OnClick = [tbPtr, texHandle, assets, &data, paramName = param.Name, notifySavedRebuild]()
                                 {
@@ -1102,9 +1116,7 @@ namespace Nox
                             else
                             {
                                 auto lbl = NoxUI::Label(AssetDisplayName(param.DefaultTexture) + " (default)");
-                                lbl->FontSizeOverride = 14.0f;
-                                lbl->UseColorOverride = true;
-                                lbl->ColorOverride = NoxUI::ThemeColor("TextMuted", { 0.56f, 0.62f, 0.72f, 1.0f });
+                                lbl->StyleClass = "InspectorNote";
                                 paramRow->AddChild(lbl);
                             }
                         }

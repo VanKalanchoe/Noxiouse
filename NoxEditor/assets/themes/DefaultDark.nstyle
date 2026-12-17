@@ -9,10 +9,10 @@ tokens:
   Surface2: "#242833"
   Surface3: "#2C313D"
   SurfaceOn: "#343945"
-  Field: "#15171D"
+  Field: "#17191F"
   Border: "#22252E"
   BorderHover: "#3A3F4B"
-  FocusEdge: "#8E94A3"
+  FocusEdge: "#5A5F6B"
   Accent: "#EDEEF2"
   AccentHover: "#FFFFFF"
   OnAccent: "#111318"
@@ -32,39 +32,71 @@ tokens:
   ClipRange: "#EDEEF233"
   ClipRangeEdge: "#EDEEF2"
   TimelineMuteBox: "#9A9FAD"
-  # Every colour below is solid and taken from concept F (docs/ui-concepts/style-F.png, scratchpad CSS skinD + skinF). The editor
-  # draws into an sRGB swapchain and the GPU blends see-through colours in linear light, so a see-through grey comes out much
-  # lighter than in the concept picture (Chromium blends in sRGB): the theme uses no see-through fills (plan step U8).
-  # Buttons (.btn in skinF): #1E2129, hover the concept's fillH, pressed one step up.
-  Control: "#1E2129"
-  ControlHover: "#242833"
-  ControlPressed: "#2C313D"
-  ControlDisabled: "#181A20"
-  # Fields, a segmented control's well, a closed section's row (--fill): #1C1F27 without an edge at rest.
-  FieldFill: "#1C1F27"
-  FieldEdge: "#1C1F27"
-  FieldEdgeHover: "#2C313D"
-  # A field or well inside a filled block (an open Input row): darker than the block (.det .field.num / .det .seg).
-  FieldInset: "#15171D"
-  FieldInsetHover: "#1A1D24"
-  # A row under the mouse (.r.hover) and a picked sidebar item (.item.sel).
-  RowHover: "#171A21"
-  SidebarSelected: "#1C1F27"
+  # Every colour below is solid. The editor draws into an sRGB swapchain and the GPU blends see-through colours in linear light, so a
+  # see-through grey comes out much lighter than in a concept picture: the theme uses no see-through fills (plan step U8).
+  # Flat controls (style guide section 1, sheet docs/ui-concepts/u9c-1-controls.png, decided by the user): no edges at rest, one
+  # tone step for hover and one for pressed; only the field being typed in shows an edge. The page (#111318) and side (#14161C)
+  # colours stay as they were.
+  # Buttons, drop-downs, key chips.
+  Control: "#1A1C22"
+  ControlHover: "#202329"
+  ControlPressed: "#25282F"
+  ControlDisabled: "#15171C"
+  # A button that is on: a picked segment, Mute while muting (the pressed tone; under the mouse one step more).
+  ControlOn: "#25282F"
+  ControlOnHover: "#2A2D35"
+  # Fields and a segmented control's well; the field being typed in keeps its fill and shows FocusEdge.
+  FieldFill: "#17191F"
+  FieldHover: "#1A1C22"
+  FieldEdge: "#17191F"
+  FieldEdgeHover: "#1A1C22"
+  # A field, well or drop-down inside a card: the page colour, darker than the card.
+  FieldInset: "#111318"
+  FieldInsetHover: "#15171C"
+  # A row under the mouse and a picked sidebar item.
+  RowHover: "#15171C"
+  SidebarSelected: "#1B1E24"
+  # A card (a settings group, an Inspector component, a project) and its rows' dividers; a card under the mouse.
+  CardFill: "#17191F"
+  CardHover: "#1B1E24"
+  RowDivider: "#1C1F25"
+  # A label on a card (the Project Manager's "Sample").
+  CardPill: "#22252C"
+  # A picked picture card (Packaged Game > Window Mode).
+  CardSelectedEdge: "#5C6270"
+  # The X / Y / Z letter of a vector field: a small square in the field (sheet u9c-2-inspector.png), under the mouse (click: reset).
+  AxisBadge: "#1E2127"
+  AxisBadgeHover: "#2A2D35"
+  AxisBadgeText: "#9A9FAD"
+  # The tile at the left of a picker field (an asset slot) under the asset type's icon, and when nothing is picked.
+  PickerTile: "#22252C"
   # A selected row in a tree or list (Scene Hierarchy, Content Drawer, folder tree) and a selected tile's edge.
   RowSelected: "#242833"
   RowSelectedEdge: "#00000000"
   TileSelectedEdge: "#9A9FAD"
-  # The filled part of a number field that is also a slider (UIDragScalar with a range).
-  SliderFill: "#2C313D"
-  SliderFillHover: "#343945"
-  # A slider's or an off switch's track (--track).
-  Track: "#2A2E39"
-  # An open row on Project Settings > Input (.r.open / .det: --fill).
-  RowOpen: "#1C1F27"
-  # Key chips (.key) and in an open row (.r.open .key); the chip listening for a key (.listen in skinF).
-  KeyChip: "#23262F"
-  KeyChipOpen: "#2C313D"
-  KeyListen: "#2A2E38"
+  # Slider fields (one field the value fills, drag to change, click to type): the filled part, and under the mouse.
+  SliderFill: "#262931"
+  SliderFillHover: "#2C2F38"
+  # No mark at the fill's end (see-through: none drawn).
+  SliderEdge: "#00000000"
+  # A switch's off track.
+  Track: "#252830"
+  # A check box (fill and edge).
+  CheckBox: "#23262D"
+  CheckBoxHover: "#2A2D35"
+  # An open row on Project Settings > Input.
+  RowOpen: "#17191F"
+  # Key chips; under the mouse; the chip listening for a key (FocusEdge around it).
+  KeyChip: "#1A1C22"
+  KeyChipOpen: "#202329"
+  KeyListen: "#25282F"
+  # Settings rows' labels (the value is what stands out), and a field's boxed note at its right (Version: "Windows 1.0.0.0").
+  PropertyLabel: "#9A9FAD"
+  SuffixEdge: "#23262D"
+  # A radio's ring when not picked (the picked one is Accent).
+  Radio: "#3A3F4B"
+  # A picture of a screen (Packaged Game > Window Mode, the taskbar under Description > Icon): darker than the page.
+  Screen: "#0B0C0F"
 
 # Switches the editor reads (UITheme::GetSetting).
 settings:
@@ -76,8 +108,12 @@ settings:
   disabled_opacity: 0.45
 
 styles:
-  # Shapes (plan section 1): rounded corners, no edges at rest (an edge marks the field being typed in or a selection), body text
-  # 16 px, buttons and fields 40 px high.
+  # Shapes (style guide sections 1 and 3): rounded corners, no edges at rest (an edge marks the field being typed in), body text 16.
+  # Heights come from the theme, one per place (variants pass down to everything inside):
+  #   pages, dialogs, the Project Manager (no variant): buttons, fields, drop-downs 40, key chips 32;
+  #   docked, floating and torn-off panels ("panel", from DockPanel): 34, text 15;
+  #   cards in panels ("inset", from Card): 34, text 15, fields in the page colour;
+  #   settings pages ("page", from SettingsView): 40; their cards ("pagecard", from SettingsCard): 40, fields in the page colour.
   Background:
     fill: "$Background"
     border_thickness: 0
@@ -107,16 +143,315 @@ styles:
     text_color: "$Text"
     font_size: 16
 
-  # A card (an Inspector component, a settings section) is a filled block: the controls in it take the "inset" look (concept F's
-  # open row: fields a step darker, buttons and key chips a step lighter), so they never vanish into the card's grey.
-  Card:
-    fill: "$Surface1"
+  # A docked, floating or torn-off panel (UIDockSpace, UIViewportManager): what is inside is sized for panels ("panel").
+  DockPanel:
+    fill: "$Surface0"
     border_thickness: 0
+    shadow_blur: 0
     corner_radius: 10
     padding: 12
     text_color: "$Text"
     font_size: 16
+    child_variant: panel
+
+  # A settings window (UISettingsView: Project Settings, Editor Preferences): a page, even inside a docked or floating panel.
+  SettingsView:
+    fill: "$Surface0"
+    border_thickness: 0
+    shadow_blur: 0
+    corner_radius: 0
+    padding: 0
+    text_color: "$Text"
+    font_size: 16
+    child_variant: page
+
+  # The page area of a settings window (the page colour; 40 at the sides, 32 above and below), its page column (960 at most,
+  # centred) and the space between its cards (sheet u9c-4-settings-pages.png).
+  SettingsMain:
+    fill: "$Background"
+    border_thickness: 0
+    corner_radius: 0
+    padding: [40, 32]
+
+  SettingsPage:
+    max_width: 960
+    align_self: center
+
+  # A page with a table (Project Settings > Input): wider.
+  "SettingsPage.wide":
+    max_width: 1120
+
+  SettingsPageBody:
+    gap: 16
+
+  # A group of settings on a page: a card with a title row and a divider between its rows (sheet u9c-4-settings-pages.png).
+  SettingsCard:
+    fill: "$CardFill"
+    border_thickness: 0
+    corner_radius: 14
+    padding: [22, 4, 22, 10]
+    text_color: "$Text"
+    font_size: 16
+    divider: "$RowDivider"
+    child_variant: pagecard
+
+  # A settings card's title row: an icon, the title, a note at the right.
+  SettingsCardTitle:
+    height: 52
+    gap: 10
+
+  # Rows in a box of a card's own (Physical Surfaces: built again on their own): the card's divider between them too.
+  SettingsCardRows:
+    divider: "$RowDivider"
+    gap: 0
+
+  # A setting's details, indented under it (UIPropertyRows::Group): the padding is the indent (the rows give it back from their
+  # label column, so every editor starts at one x); in a card no divider between the setting and them.
+  PropertyGroup:
+    padding: [14, 0, 0, 0]
+    metrics:
+      divider_before: 0
+
+  "PropertyGroup.page":
+    padding: [24, 0, 0, 0]
+    metrics:
+      divider_before: 0
+
+  "PropertyGroup.pagecard":
+    padding: [24, 0, 0, 0]
+    metrics:
+      divider_before: 0
+
+  # A status line or note between rows (UIPropertyRows::Text / Note; an empty status line takes no room). In a card it gets the
+  # rows' breathing room so the dividers above and below it do not touch the text.
+  PropertyNote:
+    padding: [0, 2]
+
+  "PropertyNote.pagecard":
+    padding: [0, 12]
+
+  # A row's value column: the space between editors side by side (Resolution: width x height).
+  PropertyValue:
+    gap: 6
+
+  "PropertyValue.page":
+    gap: 12
+
+  "PropertyValue.pagecard":
+    gap: 12
+
+  # Pick-one rows (UIOptionList: Project Settings > Maps): a picture tile, the title and a muted line, a radio; the picked row
+  # in the page colour.
+  ChoiceList:
+    gap: 4
+
+  ChoiceRow:
+    fill: "#00000000"
+    border_thickness: 0
+    corner_radius: 12
+    padding: [14, 10]
+    gap: 16
+    text_color: "$Text"
+    font_size: 16
+    transition_ms: 80
+
+  "ChoiceRow:hover":
+    fill: "$Control"
+
+  "ChoiceRow.on":
+    fill: "$FieldInset"
+
+  "ChoiceRow.on:hover":
+    fill: "$FieldInsetHover"
+
+  ChoiceThumb:
+    fill: "$CardPill"
+    border_thickness: 0
+    corner_radius: 8
+    width: 56
+    height: 38
+
+  ChoiceRadio:
+    width: 20
+    height: 20
+
+  # Picture cards (UIPictureChoice: Packaged Game > Window Mode): side by side, one under the other below 420; the picked one
+  # with an edge.
+  PictureChoice:
+    gap: 12
+    metrics:
+      stack_below: 420
+
+  ChoiceCard:
+    fill: "$FieldInset"
+    border_color: "$FieldInset"
+    border_thickness: 1.0
+    corner_radius: 12
+    padding: [12, 12, 12, 14]
+    text_color: "$Text"
+    font_size: 15
+    transition_ms: 80
+
+  "ChoiceCard:hover":
+    fill: "$FieldInsetHover"
+    border_color: "$FieldInsetHover"
+
+  "ChoiceCard.on":
+    fill: "$FieldInset"
+    border_color: "$CardSelectedEdge"
+
+  "ChoiceCard.on:hover":
+    fill: "$FieldInsetHover"
+    border_color: "$CardSelectedEdge"
+
+  ChoicePicture:
+    fill: "$Screen"
+    border_thickness: 0
+    corner_radius: 8
+    height: 84
+
+  # Description > Icon: the icon at the sizes the game is made with, and the taskbar it sits in.
+  IconPreview:
+    gap: 18
+
+  TaskbarPreview:
+    fill: "$Screen"
+    border_thickness: 0
+    corner_radius: 10
+    height: 52
+    gap: 6
+
+  TaskbarSlot:
+    fill: "#00000000"
+    border_thickness: 0
+    corner_radius: 8
+    width: 40
+    height: 40
+
+  "TaskbarSlot.on":
+    fill: "#1B1D22"
+
+  # A stand-in for another program's icon on the taskbar.
+  TaskbarApp:
+    fill: "$Control"
+    border_thickness: 0
+    corner_radius: 6
+    width: 24
+    height: 24
+
+  # The line under the running program's icon.
+  TaskbarMark:
+    fill: "$Accent"
+    border_thickness: 0
+    corner_radius: 2
+    width: 16
+    height: 3
+
+  # A card in a panel (an Inspector component, a node graph's preview): the fields in it take the page colour ("inset"), so they
+  # never vanish into the card's grey.
+  Card:
+    fill: "$CardFill"
+    border_thickness: 0
+    corner_radius: 12
+    padding: 12
+    text_color: "$Text"
+    font_size: 16
     child_variant: inset
+
+  # A collapsible card's title row (sheet u9c-2-inspector.png): 40 high; the title (chevron 15 px in, the component's icon, the
+  # title) and the "..." button; the rows under it 12 px in from the sides, 10 below the last.
+  CardHeaderRow:
+    fill: "#00000000"
+    border_thickness: 0
+    corner_radius: 0
+    padding: [8, 4, 8, 4]
+    gap: 4
+    min_height: 40
+
+  CardHeader:
+    padding: [7, 0, 8, 0]
+    gap: 10
+    text_color: "$Text"
+    font_size: 16
+    font: SemiBold
+    metrics:
+      chevron_size: 8
+      icon_size: 16
+
+  CardBody:
+    padding: [12, 0, 12, 10]
+    gap: 0
+
+  ".CardMore":
+    width: 28
+    height: 28
+
+  # A square icon button in a row of controls (remove, expand): the row's control height (34 in panels and cards).
+  ".RowIcon":
+    width: 34
+    height: 34
+
+  # Controls side by side in one editor (a picker and its Edit button, Play / Stop, key and value fields).
+  FieldRow:
+    gap: 6
+
+  # The Inspector (sheet u9c-2-inspector.png): 8 around and between the header and the cards; the header's lines 6 apart, the
+  # Active switch, the name and Add 8 apart.
+  InspectorRoot:
+    padding: 8
+    gap: 8
+
+  InspectorHeader:
+    gap: 6
+
+  InspectorNameRow:
+    gap: 8
+
+  # The line under the name (the entity's size; "Inactive" in the warning colour when the entity is off).
+  InspectorMeta:
+    font_size: 14
+    text_color: "$TextMuted"
+
+  "InspectorMeta.inactive":
+    text_color: "$Warning"
+
+  InspectorSelection:
+    font_size: 14
+    text_color: "$Text"
+
+  # Nothing selected: the title and the hint centred in the panel.
+  InspectorEmpty:
+    gap: 4
+
+  InspectorEmptyTitle:
+    font_size: 17
+    font: SemiBold
+    text_color: "$Text"
+
+  InspectorEmptyHint:
+    font_size: 14
+    text_color: "$TextMuted"
+
+  # A line of text in a card (AddStatusNote) and its tones; a read-only value in a row.
+  InspectorNote:
+    font_size: 14
+    text_color: "$TextMuted"
+
+  "InspectorNote.good":
+    text_color: "$Success"
+
+  "InspectorNote.warning":
+    text_color: "$Warning"
+
+  "InspectorNote.error":
+    text_color: "$Danger"
+
+  "InspectorNote.prefab":
+    text_color: "$Text"
+
+  InspectorReadonly:
+    font_size: 15
+    text_color: "$TextMuted"
 
   TopBar:
     fill: "$Surface0"
@@ -125,17 +460,24 @@ styles:
     corner_radius: 0
     padding: [12, 6]
 
-  # Buttons: SemiBold text on #1E2129 as in concept F (every button the same; dialogs sit on the darker page colour, so it reads).
+  # Buttons: SemiBold text, every button the same (no coloured "primary" button), text centred.
   Button:
     fill: "$Control"
     border_color: "$Control"
     border_thickness: 0
     corner_radius: 10
     padding: [18, 10]
+    height: 40
     text_color: "$Text"
     font_size: 16
     font: SemiBold
     transition_ms: 80
+
+  # In panels and cards in panels: 34 high, text 15.
+  "Button.panel":
+    padding: [14, 6]
+    height: 34
+    font_size: 15
 
   "Button:hover":
     fill: "$ControlHover"
@@ -176,7 +518,8 @@ styles:
     border_color: "$Control"
     border_thickness: 0
     corner_radius: 10
-    padding: [18, 10]
+    padding: [14, 10]
+    height: 40
     text_color: "$Text"
     font_size: 16
     font: Regular
@@ -195,10 +538,18 @@ styles:
     border_color: "$ControlDisabled"
     text_color: "$TextFaint"
 
-  # Inside a filled block a drop-down is a field: the darker inset grey.
+  "Dropdown.panel":
+    padding: [10, 6]
+    height: 34
+    font_size: 15
+
+  # Inside a card a drop-down is a field: the page colour.
   "Dropdown.inset":
     fill: "$FieldInset"
     border_color: "$FieldInset"
+    padding: [10, 6]
+    height: 34
+    font_size: 15
 
   "Dropdown.inset:hover":
     fill: "$FieldInsetHover"
@@ -208,23 +559,23 @@ styles:
     fill: "$ControlHover"
     border_color: "$ControlHover"
 
-  # A button inside a filled block (a card, an open Input row): a step lighter than the block, like concept F's key chips there.
+  "Dropdown.pagecard":
+    fill: "$FieldInset"
+    border_color: "$FieldInset"
+
+  "Dropdown.pagecard:hover":
+    fill: "$FieldInsetHover"
+    border_color: "$FieldInsetHover"
+
+  "Dropdown.pagecard:pressed":
+    fill: "$ControlHover"
+    border_color: "$ControlHover"
+
+  # A button in a card: the button tones, 34 high (flat: no lighter step of its own).
   "Button.inset":
-    fill: "$Surface3"
-    border_color: "$Surface3"
-
-  "Button.inset:hover":
-    fill: "$SurfaceOn"
-    border_color: "$SurfaceOn"
-
-  "Button.inset:pressed":
-    fill: "#3B414E"
-    border_color: "#3B414E"
-
-  "Button.inset:disabled":
-    fill: "$Surface2"
-    border_color: "$Surface2"
-    text_color: "$TextFaint"
+    padding: [14, 6]
+    height: 34
+    font_size: 15
 
   # A segmented control's segments that are not picked: no fill of their own on the control's field (the picked one is "on").
   "Button.segment":
@@ -233,23 +584,23 @@ styles:
     text_color: "$TextMuted"
 
   "Button.segment:hover":
-    fill: "$ControlHover"
-    border_color: "$ControlHover"
+    fill: "$FieldHover"
+    border_color: "$FieldHover"
     text_color: "$Text"
 
-  # A button that is on / selected (a mode that is picked, Mute while muting, Save while there is something to save).
+  # A button that is on / selected (a picked segment or mode, Mute while muting, Save while there is something to save).
   "Button.on":
-    fill: "$SurfaceOn"
-    border_color: "$SurfaceOn"
+    fill: "$ControlOn"
+    border_color: "$ControlOn"
     text_color: "$Text"
 
   "Button.on:hover":
-    fill: "#3B414E"
-    border_color: "#3B414E"
+    fill: "$ControlOnHover"
+    border_color: "$ControlOnHover"
 
   "Button.on:pressed":
-    fill: "#424857"
-    border_color: "#424857"
+    fill: "$ControlOnHover"
+    border_color: "$ControlOnHover"
 
   # The filled part of a progress bar (the scene loading banner).
   ProgressFill:
@@ -258,23 +609,16 @@ styles:
     corner_radius: 4
 
   CheckBox:
-    fill: "$FieldFill"
-    border_color: "$FieldEdgeHover"
+    fill: "$CheckBox"
+    border_color: "$CheckBox"
     border_thickness: 1.0
     corner_radius: 6
     text_color: "$Text"
     font_size: 16
 
   "CheckBox:hover":
-    border_color: "$BorderHover"
-
-  "CheckBox.inset":
-    fill: "$FieldInset"
-    border_color: "$FieldEdgeHover"
-
-  "CheckBox.inset:hover":
-    fill: "$FieldInset"
-    border_color: "$BorderHover"
+    fill: "$CheckBoxHover"
+    border_color: "$CheckBoxHover"
 
   Slider:
     fill: "$Track"
@@ -283,21 +627,26 @@ styles:
     text_color: "$TextMuted"
     font_size: 16
 
-  # Fields: #1C1F27 without an edge at rest (concept F's .field); a faint edge under the mouse, a light edge while typing.
+  # Fields (numbers, slider fields, text): no edge at rest, one step lighter under the mouse, an edge only while typing.
   DragScalar:
     fill: "$FieldFill"
     border_color: "$FieldEdge"
     border_thickness: 1.0
-    corner_radius: 8
-    padding: [10, 7]
+    corner_radius: 10
+    padding: [12, 10]
+    height: 40
     text_color: "$Text"
     font_size: 16
+    # (a vector's X / Y / Z: an 18 px badge 8 px in, the number 8 px after it)
+    metrics:
+      prefix_badge: 18
+      prefix_inset: 8
 
   "DragScalar:hover":
-    fill: "$FieldFill"
+    fill: "$FieldHover"
     border_color: "$FieldEdgeHover"
 
-  # The field being typed in: a light-grey edge.
+  # The field being typed in: its fill, and an edge.
   "DragScalar:focus":
     fill: "$Field"
     border_color: "$FocusEdge"
@@ -308,25 +657,39 @@ styles:
     border_thickness: 1.0
     corner_radius: 10
     padding: [12, 10]
+    height: 40
     text_color: "$Text"
     font_size: 16
 
   "TextInput:hover":
-    fill: "$FieldFill"
+    fill: "$FieldHover"
     border_color: "$FieldEdgeHover"
 
   "TextInput:focus":
     fill: "$Field"
     border_color: "$FocusEdge"
 
-  # A field or a segmented control's well inside a filled block (an open row on Project Settings > Input): darker than the block.
+  "TextInput.panel":
+    padding: [10, 6]
+    height: 34
+    font_size: 15
+
+  "DragScalar.panel":
+    padding: [10, 6]
+    height: 34
+    font_size: 15
+
+  # A field or a segmented control's well inside a card: the page colour.
   "TextInput.inset":
     fill: "$FieldInset"
     border_color: "$FieldInset"
+    padding: [10, 6]
+    height: 34
+    font_size: 15
 
   "TextInput.inset:hover":
-    fill: "$FieldInset"
-    border_color: "$FieldEdgeHover"
+    fill: "$FieldInsetHover"
+    border_color: "$FieldInsetHover"
 
   "TextInput.inset:focus":
     fill: "$FieldInset"
@@ -335,14 +698,75 @@ styles:
   "DragScalar.inset":
     fill: "$FieldInset"
     border_color: "$FieldInset"
+    padding: [10, 6]
+    height: 34
+    font_size: 15
 
   "DragScalar.inset:hover":
-    fill: "$FieldInset"
-    border_color: "$FieldEdgeHover"
+    fill: "$FieldInsetHover"
+    border_color: "$FieldInsetHover"
 
   "DragScalar.inset:focus":
     fill: "$FieldInset"
     border_color: "$FocusEdge"
+
+  # A settings card's fields: the page colour, 40 high.
+  "TextInput.pagecard":
+    fill: "$FieldInset"
+    border_color: "$FieldInset"
+
+  "TextInput.pagecard:hover":
+    fill: "$FieldInsetHover"
+    border_color: "$FieldInsetHover"
+
+  "TextInput.pagecard:focus":
+    fill: "$FieldInset"
+    border_color: "$FocusEdge"
+
+  "DragScalar.pagecard":
+    fill: "$FieldInset"
+    border_color: "$FieldInset"
+
+  "DragScalar.pagecard:hover":
+    fill: "$FieldInsetHover"
+    border_color: "$FieldInsetHover"
+
+  "DragScalar.pagecard:focus":
+    fill: "$FieldInset"
+    border_color: "$FocusEdge"
+
+  # Settings rows (UIPropertyRow): a label column and the editor filling the rest; a long label wraps.
+  # In panels: the label a third of the row, 96 to 150 (sheet u9c-2-inspector.png: 104 at 340 wide, 140 at 480).
+  PropertyRow:
+    gap: 12
+    min_height: 40
+    metrics:
+      label_ratio: 0.34
+      label_min: 96
+      label_max: 150
+      stack_gap: 6
+      pad_y: 3
+      # (the label above an editor that would lose content beside it: X / Y / Z number fields in a narrow Inspector, sheet u9c-2
+      # at 340; editors that shrink without losing anything -- drop-downs, text fields, segmented controls -- stay beside it)
+      stack_cramped: 1
+
+  # On settings pages: a 200 label column, 20 to the editor, rows 56 high, 8 above and below a taller editor (sheet
+  # u9c-4-settings-pages.png).
+  "PropertyRow.page":
+    gap: 20
+    min_height: 56
+    metrics:
+      label_min: 200
+      label_max: 200
+      pad_y: 8
+
+  "PropertyRow.pagecard":
+    gap: 20
+    min_height: 56
+    metrics:
+      label_min: 200
+      label_max: 200
+      pad_y: 8
 
   TreeView:
     fill: "$Surface0"
@@ -386,9 +810,13 @@ styles:
     fill: "#00000000"
     text_color: "$Text"
 
+  # The open tab: an Accent underline underline_height high, underline_inset in from its sides (Project Settings > Input).
   "Tab.active":
     fill: "#00000000"
     text_color: "$Text"
+    metrics:
+      underline_inset: 10
+      underline_height: 2
 
   MenuBar:
     fill: "$Surface0"
@@ -482,12 +910,13 @@ styles:
     fill: "$SidebarSelected"
     text_color: "$Text"
 
-  # A bound key, mouse button or gamepad input (UIKeyChip): 32 px high.
+  # A bound key, mouse button or gamepad input (UIKeyChip): 32 high, text centred.
   KeyChip:
     fill: "$KeyChip"
     border_thickness: 0
     corner_radius: 8
     padding: [10, 6]
+    height: 32
     text_color: "$Text"
     font_size: 15
     font: SemiBold
@@ -495,12 +924,6 @@ styles:
   "KeyChip:hover":
     fill: "$KeyChipOpen"
 
-  # A chip in an open row or a card (.r.open .key).
-  "KeyChip.inset":
-    fill: "$KeyChipOpen"
-
-  "KeyChip.inset:hover":
-    fill: "$SurfaceOn"
 
   # The chip listening for a key, button or stick (.listen in skinF): a light edge.
   "KeyChip.on":
@@ -513,6 +936,150 @@ styles:
     border_color: "$FocusEdge"
     border_thickness: 1.0
 
+  # ---- Project Settings > Input (concept F; InputSettingsPage). The tabs, the add-action row, then the table of actions.
+  InputPage:
+    gap: 10
+
+  # The context tabs and the line under them (the open tab's underline sits on it); 4 below before the page's gap.
+  InputTabStrip:
+    gap: 0
+    padding: [0, 0, 0, 4]
+
+  InputTabs:
+    gap: 2
+
+  ".InputTabLine":
+    height: 1
+
+  # Naming a new context in the tabs row.
+  ".InputContextName":
+    width: 240
+    height: 36
+
+  # Priority, its field and the context's menu at the right of the tabs.
+  InputPriority:
+    gap: 8
+
+  InputPriorityLabel:
+    font_size: 16
+    text_color: "$TextMuted"
+
+  ".InputPriorityField":
+    width: 64
+    height: 34
+
+  # The new action's name, its type and Add Action; one under the other below 720.
+  InputAddRow:
+    gap: 10
+    padding: [0, 4, 0, 6]
+    metrics:
+      stack_below: 720
+      stacked_gap: 8
+
+  InputAddType:
+    gap: 10
+
+  # The action's type (Button, Axis 1D, ...): never wider than this.
+  ".InputValueKind":
+    max_width: 340
+
+  InputMessage:
+    font_size: 15
+    text_color: "$Warning"
+
+  InputEmpty:
+    font_size: 15
+    text_color: "$TextMuted"
+
+  InputMissing:
+    gap: 10
+
+  # The table's columns (headings and rows): chevron, ACTION (name_ratio of the row, name_min to name_max), TYPE (shown from a
+  # row of type_from), BINDINGS to the right, the row's menu.
+  InputTableLine:
+    padding: 0
+    metrics:
+      chevron_width: 30
+      column_gap: 8
+      name_min: 110
+      name_max: 190
+      name_ratio: 0.24
+      type_width: 110
+      type_from: 600
+      menu_width: 30
+
+  "InputTableLine.headings":
+    padding: [8, 4, 8, 0]
+
+  InputColumnHeading:
+    font_size: 13
+    font: SemiBold
+    text_color: "$TextFaint"
+
+  InputActionList:
+    gap: 4
+
+  # One action: a row of the table; open, a rounded block with its settings under it (its controls in the inset look).
+  InputAction:
+    fill: "$RowOpen"
+    border_thickness: 0
+    corner_radius: 12
+    padding: 8
+    gap: 6
+
+  "InputAction.open":
+    padding: [8, 8, 8, 14]
+    child_variant: inset
+
+  InputActionName:
+    font_size: 17
+    font: SemiBold
+    text_color: "$Text"
+
+  InputActionType:
+    font_size: 15
+    text_color: "$TextMuted"
+
+  # A row's keys (chips wrap onto more lines); square clip, so the chips keep their own corners.
+  InputKeys:
+    corner_radius: 0
+    gap: 6
+
+  # The "+" after the keys: a key chip's size, square.
+  ".InputAddKey":
+    width: 32
+    height: 32
+
+  # The mouse buttons offered while listening for a key.
+  ".InputMousePick":
+    padding: [12, 6]
+
+  # Square icon buttons (Cancel) and the ones without a fill (chevron, menus, the tabs' +).
+  ".InputIconButton":
+    width: 34
+    height: 34
+
+  ".InputFlatIcon":
+    width: 30
+    height: 30
+
+  # An open action's settings: under the name column (left: chevron_width + column_gap), two columns 40 apart, one below 820;
+  # rows put the label above the control below row_stack_below.
+  InputActionDetails:
+    gap: 10
+    padding: [38, 6, 8, 0]
+    metrics:
+      row_stack_below: 380
+
+  InputActionColumns:
+    gap: 40
+    metrics:
+      stack_below: 820
+      stacked_gap: 8
+
+  InputActionColumn:
+    gap: 8
+
   TreeRow:
     fill: "#00000000"
     corner_radius: 6
@@ -522,9 +1089,11 @@ styles:
   "TreeRow:hover":
     fill: "$Surface1"
 
+  # Tooltips wrap at 320.
   Tooltip:
     fill: "$Surface2"
     border_thickness: 0
+    max_width: 320
     shadow_color: "#0000008C"
     shadow_offset: [0, 6]
     shadow_blur: 14
@@ -533,51 +1102,360 @@ styles:
     text_color: "$Text"
     font_size: 15
 
+  # The New Project dialog (ProjectManagerView::OpenNewProjectDialog): the templates at the left, the picked one with the form at
+  # the right. Its sizes all live here.
+  NPDialog:
+    width: 1000
+
+  NPContent:
+    padding: [0, 8]
+    gap: 24
+
+  NPTemplates:
+    width: 300
+    gap: 8
+
+  NPHeading:
+    text_color: "$TextFaint"
+    font_size: 13
+    font: SemiBold
+
+  NPTemplateScroll:
+    height: 440
+
+  NPTemplateList:
+    gap: 8
+
+  # A template in the list: the settings pages' picture-card tones; the picked one has the quiet edge (no white ring).
   TemplateCard:
-    fill: "$Surface1"
-    border_color: "$Surface1"
-    border_thickness: 2.0
-    corner_radius: 10
-    padding: 10
+    fill: "$FieldInset"
+    border_color: "$FieldInset"
+    border_thickness: 1.0
+    corner_radius: 12
+    padding: 8
+    gap: 12
     text_color: "$Text"
     font_size: 16
     transition_ms: 80
 
   "TemplateCard:hover":
-    fill: "$Surface2"
-    border_color: "$Surface2"
+    fill: "$FieldInsetHover"
+    border_color: "$FieldInsetHover"
 
   "TemplateCard.selected":
-    fill: "$Surface2"
-    border_color: "$Accent"
-    border_thickness: 2.0
+    fill: "$FieldInset"
+    border_color: "$CardSelectedEdge"
 
   "TemplateCard.selected:hover":
-    fill: "$Surface3"
-    border_color: "$Accent"
+    fill: "$FieldInsetHover"
+    border_color: "$CardSelectedEdge"
 
-  # Project Manager (NoxEditor/src/ProjectManager/ProjectManagerView.cpp)
+  NPTemplatePicture:
+    fill: "$Surface2"
+    border_thickness: 0
+    corner_radius: 6
+    width: 96
+    height: 54
+
+  NPTemplateText:
+    gap: 3
+
+  NPTemplateNameRow:
+    gap: 8
+
+  NPTemplateName:
+    text_color: "$Text"
+    font_size: 16
+    font: SemiBold
+
+  NPTemplateSummary:
+    text_color: "$TextMuted"
+    font_size: 14
+
+  # The picked template at the top right: its picture, name, description.
+  NPRight:
+    gap: 16
+
+  NPPreview:
+    gap: 18
+
+  NPPreviewPicture:
+    fill: "$Surface2"
+    border_thickness: 0
+    corner_radius: 8
+    width: 240
+    height: 135
+
+  NPPreviewText:
+    gap: 6
+
+  NPPreviewName:
+    text_color: "$Text"
+    font_size: 22
+    font: SemiBold
+
+  NPPreviewDescription:
+    text_color: "$TextMuted"
+    font_size: 15
+
+  # A template without a picture: its first letter on the tile.
+  NPPictureLetter:
+    text_color: "$ProjectInitial"
+    font_size: 22
+
+  "NPPictureLetter.large":
+    text_color: "$ProjectInitial"
+    font_size: 54
+
+  # The form: a label column, the fields filling the rest; a field with a note under it puts its label at the control's middle
+  # (padding "top": (40 - 16) / 2).
+  NPForm:
+    gap: 14
+
+  NPFormRow:
+    gap: 12
+
+  NPFormLabel:
+    text_color: "$Text"
+    font_size: 16
+    width: 124
+    padding: 0
+
+  "NPFormLabel.top":
+    text_color: "$Text"
+    font_size: 16
+    width: 124
+    padding: [0, 12, 0, 0]
+
+  NPField:
+    gap: 6
+
+  NPLocation:
+    gap: 6
+
+  NPNote:
+    text_color: "$TextMuted"
+    font_size: 14
+
+  NPError:
+    text_color: "$Danger"
+    font_size: 15
+
+  # Project Manager (NoxEditor/src/ProjectManager/ProjectManagerView.cpp; style guide, sheet docs/ui-concepts/u9c-3-project-manager.png).
+  # Every size of the window is here: the code names these classes only.
+  # The top bar: the engine's mark and name at the left, Reopen last project and the version at the right, a line under it.
   PMTopBar:
     fill: "$Surface0"
     border_thickness: 0
     corner_radius: 0
     shadow_blur: 0
+    padding: [24, 0]
+    height: 64
+    gap: 12
     text_color: "$Text"
     font_size: 16
 
-  ProjectCard:
-    fill: "$Surface1"
-    border_color: "$Surface1"
+  PMTopBarEdge:
+    fill: "$Border"
+    corner_radius: 0
+    height: 1
+
+  PMLogo:
+    fill: "$Accent"
     border_thickness: 0
-    corner_radius: 12
+    corner_radius: 9
+    width: 34
+    height: 34
+
+  PMLogoLetter:
+    text_color: "$OnAccent"
+    font_size: 17
+    font: Bold
+
+  # The empty list's big mark.
+  "PMLogo.large":
+    fill: "$Accent"
+    border_thickness: 0
+    corner_radius: 17
+    width: 72
+    height: 72
+
+  "PMLogoLetter.large":
+    text_color: "$OnAccent"
+    font_size: 36
+    font: Bold
+
+  PMBrand:
+    gap: 12
+
+  PMBrandText:
+    gap: 0
+
+  PMBrandName:
+    text_color: "$Text"
+    font_size: 16
+    font: SemiBold
+
+  PMBrandSub:
+    text_color: "$TextMuted"
+    font_size: 13
+
+  PMVersion:
+    text_color: "$TextFaint"
+    font_size: 14
+
+  # The page under the bar: a column of at most 1200, centred, with its margins.
+  PMPage:
+    max_width: 1200
+    align_self: center
+    padding: [40, 32]
+    gap: 20
+
+  # The title and count at the left, Search / Open / New Project at the right ending on the grid's right edge; narrower than
+  # stack_below the actions go under the title.
+  PMHeader:
+    gap: 24
+    metrics:
+      stack_below: 640
+      stacked_gap: 16
+      stacked_full_width: 1
+
+  PMTitleBlock:
+    gap: 6
+
+  PMTitle:
+    text_color: "$Text"
+    font_size: 28
+    font: SemiBold
+
+  PMCount:
+    text_color: "$TextMuted"
+    font_size: 16
+
+  # Search, Open and New Project: one height (the buttons' 40); the search field takes the room the buttons leave, the row at most
+  # max_width (the sheet's 580: a 300 search field).
+  PMActions:
+    gap: 10
+    max_width: 580
+
+  PMError:
+    text_color: "$Danger"
+    font_size: 15
+
+  # The projects: as many columns as fit, each at least min_column_width, the cards stretched to fill the row.
+  PMGrid:
+    gap: 18
+    metrics:
+      min_column_width: 260
+
+  ProjectCard:
+    fill: "$CardFill"
+    border_color: "$CardFill"
+    border_thickness: 0
+    corner_radius: 14
     shadow_blur: 0
+    padding: 0
     text_color: "$Text"
     font_size: 16
     transition_ms: 80
+    metrics:
+      unavailable_opacity: 0.72
 
   "ProjectCard:hover":
+    fill: "$CardHover"
+    border_color: "$CardHover"
+
+  # A project's picture (or its first letter on a tile) at the top of its card: the card's top corners.
+  ProjectPicture:
     fill: "$Surface2"
-    border_color: "$Surface2"
+    border_thickness: 0
+    corner_radius: [14, 14, 0, 0]
+    height: 150
+
+  ProjectPictureLetter:
+    text_color: "$ProjectInitial"
+    font_size: 56
+
+  ProjectInfo:
+    padding: [14, 12, 10, 14]
+    gap: 5
+
+  ProjectNameRow:
+    height: 30
+    gap: 8
+
+  ProjectName:
+    text_color: "$Text"
+    font_size: 16
+    font: SemiBold
+
+  ProjectPath:
+    text_color: "$TextMuted"
+    font_size: 13.5
+
+  ProjectEdited:
+    text_color: "$TextFaint"
+    font_size: 13
+
+  "ProjectEdited.danger":
+    text_color: "$Danger"
+    font_size: 13
+
+  "ProjectEdited.warning":
+    text_color: "$Warning"
+    font_size: 13
+
+  # The card's "..." (Show in Folder, Remove from List): no fill until the mouse is over it.
+  ProjectMore:
+    fill: "#00000000"
+    border_color: "#00000000"
+    border_thickness: 0
+    corner_radius: 8
+    padding: 0
+    width: 30
+    height: 30
+    text_color: "$TextMuted"
+    font_size: 15
+    transition_ms: 80
+
+  "ProjectMore:hover":
+    fill: "$ControlHover"
+    border_color: "$ControlHover"
+    text_color: "$Text"
+
+  "ProjectMore:pressed":
+    fill: "$ControlPressed"
+    border_color: "$ControlPressed"
+    text_color: "$Text"
+
+  # No projects yet: the big mark, a title, one line and the two buttons, centred.
+  PMEmpty:
+    padding: [0, 90, 0, 0]
+    gap: 12
+
+  PMEmptyTitle:
+    text_color: "$Text"
+    font_size: 26
+    font: SemiBold
+
+  PMEmptyHint:
+    text_color: "$TextMuted"
+    font_size: 16
+
+  PMEmptyButtons:
+    gap: 10
+
+  # A small solid chip with white text ("Sample" on a project, "Yours" on a template): one step lighter than the card.
+  Pill:
+    fill: "$CardPill"
+    border_color: "$CardPill"
+    border_thickness: 0
+    corner_radius: 12
+    padding: [10, 0]
+    height: 24
+    text_color: "$Text"
+    font_size: 12.5
+    font: SemiBold
 
   ProjectThumb:
     fill: "$Surface2"

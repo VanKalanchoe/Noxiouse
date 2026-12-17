@@ -442,7 +442,9 @@ namespace Nox
         Scope<HLODBuilder> m_HLODBuild;              // Build HLODs: a step a frame while it runs
         void StartHLODBuild();
         void CancelHLODBuild(const char* reason); // (the scene changes, Play / Simulate start)
-        void OpenToolWindow(const std::string& title, const Ref<NoxUI::UIElement>& root, NoxUI::UIVec2 size);
+        // A tool window floating over the editor, `size` by default and never smaller than `minSize` when the editor's window has
+        // room (both fitted inside it otherwise), centred.
+        void OpenToolWindow(const std::string& title, const Ref<NoxUI::UIElement>& root, NoxUI::UIVec2 size, NoxUI::UIVec2 minSize = { 0.0f, 0.0f });
         void UpdateToolWindows();
         void ApplyQualityPreset(int quality);
 
