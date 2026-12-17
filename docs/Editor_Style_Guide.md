@@ -175,8 +175,9 @@ JetBrains Mono 15 on FieldFill.
   cell in its content's colour with a full-width underline; inactive tabs are the band's colour. White text; no coloured buttons
   (only the Play icon is green). This replaces option 2's lifted panels and gaps.
 - 2026-12-17 (U10 part 4 B, after the user's test): the menu row takes the tab rows' dark colour (one dark frame); the status bar
-  stays in the panel colour for now. The Inspector has flat sections with full-width lines, not cards; a chip per component under
-  the name (click: go to it). A docked panel's tab can carry a muted count (Scene Hierarchy). Trees draw indent guides.
+  stays in the panel colour for now. The Inspector has flat sections with full-width lines, not cards. A docked panel's tab can carry
+  a muted count (Scene Hierarchy). Trees draw indent guides. No component chips under the Inspector's name (tried, removed: no
+  other engine has them, they crowd the header). Nothing is rounded where panels meet: a clip only rounds where a background is drawn.
 
 ## 9. Theme classes the panels use
 
@@ -211,6 +212,5 @@ Panels name a class, never a size or a colour. The ones added for U9 (all in `De
 | EditorShell, `.NoDividerBefore` | the editor's root column: 1 px lines between menu row, workspace and status bar; a child that skips the line above it |
 | PlayControls | the Play / Pause / Stop group in the menu row (flat tool buttons, Play's icon in Success) |
 | InspectorSections, InspectorSection | the Inspector's components: one under the other with a full-width line between (divider), each flat (no fill, no rounding) |
-| InspectorTags, InspectorTag, InspectorMeta | the chips under the Inspector's name: one per component (a button), the size chip (`.inactive` Warning) |
 | StatusIconButton, StatusSaveState (.unsaved) | the status bar's Profiler / Render Graph icons; "All saved" / "Unsaved" at its right end |
 | Popover, PopoverRow, PopoverLabel, PopoverValue, `.PopoverSlider`, `.PopoverSegments` | a small card under a bar button: rows of a label and a control |
