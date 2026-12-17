@@ -643,6 +643,18 @@ namespace Nox
                              uint32_t flags = 0);
         void SubmitExtraView(uint32_t index, const Camera& camera, const glm::dmat4& cameraWorldMatrix, nri::Extent2D size,
                              float nearClip, bool orthographic, uint32_t flags = ExtraViewNoOverlay);
+        // An asset preview's own lights (UE's Material Editor preview, Unity's PreviewRenderUtility, Godot's material preview all
+        // light the preview themselves): directional lights replacing the scene's for that view -- the scene's lights then neither
+        // reach the preview nor its sun's cloud shadow or sky disc; the environment (its ambient and reflections) stays the scene's.
+        // Kept until set again; none: the scene's lights. Direction: towards the light, world space. Main thread.
+        struct ExtraViewLight
+        {
+            glm::vec3 Direction{ 0.0f, 1.0f, 0.0f };
+            glm::vec3 Color{ 1.0f };
+            float Intensity = 1.0f;
+        };
+        static constexpr uint32_t MaxExtraViewLights = 4;
+        void SetExtraViewLights(uint32_t index, std::span<const ExtraViewLight> lights);
         // A ray against the scene's geometry (ray query on the TLAS: the real surface, not bounding boxes), answered a frame or two
         // later on the main thread: the distance to the first opaque surface, or a miss (also without ray tracing / a TLAS).
         // Up to shaderio::EDITOR_RAYCAST_MAX a frame; more wait for the next one.
@@ -3085,6 +3097,11 @@ namespace Nox
             std::vector<nri::Buffer> UniformBuffers; // per frame slot, persistently mapped
             std::vector<void*> UniformBuffersMapped;
             std::vector<nri::Buffer> CullViewBuffers;
+            // SetExtraViewLights: its own lights (LightCount 0: the scene's), copied each frame into its buffer of that frame slot.
+            std::array<shaderio::LightData, MaxExtraViewLights> Lights{};
+            uint32_t LightCount = 0;
+            std::vector<nri::Buffer> LightBuffers;
+            std::vector<void*> LightBuffersMapped;
         };
         std::array<ExtraView, MaxExtraViews> m_extraViews;
         // Images taken this frame (TakeExtraViewTexture): the present pass reads them once more, so the graph orders their last write

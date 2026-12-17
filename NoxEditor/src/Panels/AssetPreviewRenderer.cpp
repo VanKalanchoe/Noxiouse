@@ -9,6 +9,7 @@
 #include <unordered_set>
 
 #include <glm/gtc/matrix_transform.hpp>
+#include <glm/gtc/quaternion.hpp>
 
 #include "NoxCore/Animation/AnimPose.h"
 #include "NoxCore/Asset/AssetManager.h"
@@ -40,8 +41,9 @@ namespace Nox
         constexpr size_t MaxThumbnails = 512;
         // Cached thumbnails uploaded per frame (each a small synchronous upload).
         constexpr size_t DiskLoadsPerFrame = 4;
-        // NTH2: the supersampled thumbnails on the dark backdrop (NTH1 files, on the old grey one, are drawn again).
-        constexpr char CacheMagic[4] = { 'N', 'T', 'H', '2' };
+        // NTH3: lit by the preview's own lights (PreviewLighting), not the scene open when they were drawn (NTH2 files, and NTH1 ones on
+        // the old grey backdrop, are drawn again).
+        constexpr char CacheMagic[4] = { 'N', 'T', 'H', '3' };
 
         // The 8-bit texels are sRGB-encoded: averaged in linear light, so an edge between light and dark is not too dark.
         float SrgbToLinear(uint8_t value)
@@ -318,7 +320,7 @@ namespace Nox
             if (!Place(material, LiveStage(chosen), slot.Placed, true, options.Shape))
                 return GetThumbnail(material).get();
         }
-        Submit(view, slot.Placed, width, height, options.Zoom, options.Pitch, options.Yaw);
+        Submit(view, slot.Placed, width, height, options.Zoom, options.Pitch, options.Yaw, options.Lighting);
         return renderer->GetExtraViewTexture(view);
     }
 
@@ -679,7 +681,7 @@ namespace Nox
     }
 
     void AssetPreviewRenderer::Submit(uint32_t view, const Placement& placement, uint32_t width, uint32_t height, float framing, float pitch,
-                                      float yaw)
+                                      float yaw, const PreviewLighting& lighting)
     {
         Renderer* renderer = GetRenderer();
         if (!renderer)
@@ -696,6 +698,24 @@ namespace Nox
         camera.SetFocalPoint(placement.Center);
         camera.SetDistance(distance);
         camera.SetOrientation(glm::radians(pitch), glm::radians(yaw));
+
+        // The preview's own lights, set in the camera's frame so the side it looks at is always lit: the key from the upper left in
+        // front, the fill from the right: a third of the key's light, a little blue as Unity's PreviewRenderUtility's second light is
+        // (its colour (0.4, 0.4, 0.45) times 0.7).
+        std::array<Renderer::ExtraViewLight, 2> lights{};
+        size_t lightCount = 0;
+        if (!lighting.SceneLights)
+        {
+            const glm::vec3 right = camera.GetRightDirection();
+            const glm::vec3 up = camera.GetUpDirection();
+            const glm::vec3 back = -camera.GetForwardDirection();
+            const glm::quat turn = glm::angleAxis(glm::radians(lighting.LightYaw), up) * glm::angleAxis(glm::radians(lighting.LightPitch), right);
+            lights[0] = { turn * glm::normalize(-0.45f * right + 0.55f * up + 0.7f * back), glm::vec3(1.0f), DefaultSkySunIntensity };
+            lights[1] = { turn * glm::normalize(0.85f * right + 0.1f * up + 0.5f * back), glm::vec3(0.85f, 0.9f, 1.0f),
+                          DefaultSkySunIntensity / 3.0f };
+            lightCount = lights.size();
+        }
+        renderer->SetExtraViewLights(view, std::span<const Renderer::ExtraViewLight>(lights.data(), lightCount));
         renderer->SubmitExtraView(view, camera, nri::Extent2D{ width, height }, nullptr, true);
     }
 }

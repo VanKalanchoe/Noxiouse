@@ -45,6 +45,7 @@ namespace Nox
         std::string m_Name;
         void RebuildSections();
         void SetShape(PrimitiveShape shape);
+        void RefreshLightsButton(); // "on" while the preview has its own lights
 
         Ref<NoxUI::UIStackBox> m_Body; // the sections (InspectorSections)
         Ref<NoxUI::UIElement> m_SaveButton;
@@ -52,6 +53,7 @@ namespace Nox
         Ref<NoxUI::UIElement> m_GraphButton;
         Ref<NoxUI::UIElement> m_Preview;
         std::array<Ref<NoxUI::UIButton>, 3> m_ShapeButtons; // Sphere, Box (the Cube shape), Plane
+        Ref<NoxUI::UIButton> m_LightsButton;               // Preview Lights
         LivePreviewOptions m_View;
         AssetHandle m_SurfaceGraph = 0; // the material's graph (or Slang shader), for Open Surface Graph
         std::string m_Filter;           // lower case

@@ -7,6 +7,7 @@
 #include "NoxCore/Asset/EditorAssetManager.h"
 #include "NoxCore/Asset/Material.h"
 #include "NoxCore/Core/Application.h"
+#include "NoxCore/Core/Input.h"
 #include "NoxCore/UI/Core/UILayer.h"
 #include "NoxCore/Project/Project.h"
 #include <NoxUI/Core/UIBuilder.h>
@@ -23,6 +24,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cmath>
 #include <filesystem>
 
 namespace Nox
@@ -65,7 +67,7 @@ namespace Nox
             {
                 HitTestMode = NoxUI::UIHitTestMode::Self;
                 Stretch = NoxUI::UIImageStretch::Fill;
-                Tooltip = "Drag to turn, mouse wheel to zoom";
+                Tooltip = "Drag to turn, L + drag to turn the light, mouse wheel to zoom";
             }
 
             bool OnPointerDown(const NoxUI::UIPointerEvent& e) override
@@ -80,11 +82,21 @@ namespace Nox
             {
                 if (!m_Dragging)
                     return false;
+                const float dx = (e.Position.x - m_Last.x) * 0.4f;
+                const float dy = (e.Position.y - m_Last.y) * 0.4f;
+                m_Last = e.Position;
+                // L held: the preview's own lights turn instead (UE's Material Editor: "Hold down L and drag"), right / down
+                // taking the key light right / down.
+                if (Input::IsKeyDown(Key::L) && !m_View->Lighting.SceneLights)
+                {
+                    m_View->Lighting.LightYaw = std::fmod(m_View->Lighting.LightYaw + dx, 360.0f);
+                    m_View->Lighting.LightPitch = std::clamp(m_View->Lighting.LightPitch + dy, -89.0f, 89.0f);
+                    return true;
+                }
                 // (0.4 degree per pixel; the camera never goes over the top). Dragging right turns the shape to the right, its front
                 // following the mouse -- the camera goes the other way round (the user's test: the other way felt reversed).
-                m_View->Yaw += (e.Position.x - m_Last.x) * 0.4f;
-                m_View->Pitch = std::clamp(m_View->Pitch + (e.Position.y - m_Last.y) * 0.4f, -85.0f, 85.0f);
-                m_Last = e.Position;
+                m_View->Yaw += dx;
+                m_View->Pitch = std::clamp(m_View->Pitch + dy, -85.0f, 85.0f);
                 return true;
             }
             bool OnPointerUp(const NoxUI::UIPointerEvent& e) override
@@ -219,7 +231,7 @@ namespace Nox
         body->HeightMode = NoxUI::UISizeMode::Fill;
         root->AddChild(body);
 
-        // Left: the preview filling its side, its bars over it (the shape and Reset View), like a viewport's.
+        // Left: the preview filling its side, its bars over it (the shape; Preview Lights and Reset View), like a viewport's.
         auto stage = NoxUI::MakeUI<NoxUI::UIOverlayBox>();
         stage->StyleClass = "MaterialPreview";
         stage->DrawBackground = true;
@@ -241,11 +253,20 @@ namespace Nox
                 true, [this, shape = shapes[i]]() { SetShape(shape); });
             shapeButtons.push_back(m_ShapeButtons[i]);
         }
-        auto reset = MakeBarButton("ViewportBarButton", "Reset View", "lucide:rotate-ccw", "Reset View: the first angle and distance", true, [this]()
+        // The preview's own lights (on) or the open scene's (off): AssetPreviewRenderer's PreviewLighting.
+        m_LightsButton = MakeBarButton("ViewportBarButton", "Preview Lights", "lucide:sun",
+            "Preview Lights: lit by its own lights (L + drag turns them); off: by the open scene's lights", true, [this]()
+        {
+            m_View.Lighting.SceneLights = !m_View.Lighting.SceneLights;
+            RefreshLightsButton();
+        });
+        auto reset = MakeBarButton("ViewportBarButton", "Reset View", "lucide:rotate-ccw", "Reset View: the first angle, distance and light", true, [this]()
         {
             m_View.Pitch = kDefaultPitch;
             m_View.Yaw = kDefaultYaw;
             m_View.Zoom = 1.0f;
+            m_View.Lighting.LightYaw = 0.0f;
+            m_View.Lighting.LightPitch = 0.0f;
         });
         auto bars = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Horizontal, 0.0f);
         bars->StyleClass = "ViewportBarRow";
@@ -255,10 +276,11 @@ namespace Nox
         bars->VAlign = NoxUI::UIAlignment::Start;
         bars->AddChild(MakeBarGroup("ViewportBar", std::move(shapeButtons)));
         bars->AddChild(MakeFiller());
-        bars->AddChild(MakeBarGroup("ViewportBar", { reset }));
+        bars->AddChild(MakeBarGroup("ViewportBar", { m_LightsButton, reset }));
         stage->AddChild(bars);
         body->AddChild(stage);
         SetShape(m_View.Shape);
+        RefreshLightsButton();
 
         // Right: the filter and the sections, like the Inspector (its width from the theme, .MaterialDetails).
         auto details = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Vertical, 0.0f);
@@ -307,6 +329,12 @@ namespace Nox
         for (int i = 0; i < 3; ++i)
             if (m_ShapeButtons[i])
                 m_ShapeButtons[i]->StyleVariant = shapes[i] == shape ? "on" : "";
+    }
+
+    void MaterialEditor::RefreshLightsButton()
+    {
+        if (m_LightsButton)
+            m_LightsButton->StyleVariant = m_View.Lighting.SceneLights ? "" : "on";
     }
 
     bool MaterialEditor::IsDirty() const { return MaterialEdits::IsUnsaved(m_Handle); }

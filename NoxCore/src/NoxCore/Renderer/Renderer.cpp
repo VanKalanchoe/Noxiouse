@@ -8633,6 +8633,35 @@ namespace Nox
         view.Submitted = false;
     }
 
+    void Renderer::SetExtraViewLights(uint32_t index, std::span<const ExtraViewLight> lights)
+    {
+        if (!m_isEditor || index >= MaxExtraViews)
+            return;
+        ExtraView& view = m_extraViews[index];
+        const uint32_t count = static_cast<uint32_t>(std::min<size_t>(lights.size(), MaxExtraViewLights));
+        if (count > 0 && view.LightBuffers.empty())
+        {
+            constexpr uint64_t size = sizeof(shaderio::LightData) * MaxExtraViewLights;
+            for (uint32_t i = 0; i < MAX_FRAMES_IN_FLIGHT; ++i)
+            {
+                nri::Buffer buffer = m_device.createBuffer(nri::BufferDesc{ .size = size, .usage = NRI_BUFFER_USAGE_UNIFORM });
+                view.LightBuffersMapped.push_back(buffer.map(0, size));
+                view.LightBuffers.push_back(std::move(buffer));
+            }
+        }
+        for (uint32_t i = 0; i < count; ++i)
+        {
+            // As SubmitLight writes a Directional Light: no source size (a hard-edged sun), one shadow sample.
+            shaderio::LightData& light = view.Lights[i];
+            light = {};
+            light.position = glm::vec4(0.0f, 0.0f, 0.0f, static_cast<float>(shaderio::LightType::Directional));
+            light.direction = glm::vec4(glm::normalize(lights[i].Direction), 0.0f);
+            light.color = glm::vec4(lights[i].Color, lights[i].Intensity);
+            light.spotParams = glm::vec4(0.0f, 0.0f, 0.0f, 1.0f);
+        }
+        view.LightCount = count;
+    }
+
     void Renderer::updateExtraViewUniforms()
     {
         for (ExtraView& view : m_extraViews)
@@ -8688,6 +8717,16 @@ namespace Nox
             // as they are: neither takes the scene camera's exposure.
             if (view.Preview || (view.Flags & ExtraViewUnlit) != 0)
                 uniforms.exposure = 1.0f;
+            // Its own lights in place of the scene's (SetExtraViewLights): no light of the scene is the sun any more (its cloud
+            // shadow, ShaderHelpers' cloud_shadow, keys on that index) and the sky shows no light's disc.
+            if (view.LightCount > 0 && frameIndex < view.LightBuffersMapped.size())
+            {
+                memcpy(view.LightBuffersMapped[frameIndex], view.Lights.data(), sizeof(shaderio::LightData) * view.LightCount);
+                uniforms.lightDataReference = bufferReadRef(view.LightBuffers[frameIndex]);
+                uniforms.lightCount = view.LightCount;
+                uniforms.shadowMaskLightIndex = ~0u;
+                uniforms.skyDiscs = 0;
+            }
             memcpy(view.UniformBuffersMapped[frameIndex], &uniforms, sizeof(shaderio::UniformBufferObject));
         }
     }
