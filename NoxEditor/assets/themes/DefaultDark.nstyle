@@ -585,33 +585,9 @@ styles:
   InspectorNameRow:
     gap: 8
 
-  # Under the name: a chip per component (InspectorTag; a click goes to its section), then the size chip (InspectorMeta).
-  InspectorTags:
-    gap: 4
-
-  InspectorTag:
-    fill: "$Surface1"
-    border_thickness: 0
-    corner_radius: 6
-    padding: [8, 0]
-    height: 24
-    font_size: 13
-    text_color: "$TextMuted"
-
-  "InspectorTag:hover":
-    fill: "$Surface3"
-    text_color: "$Text"
-
-  "InspectorTag:pressed":
-    fill: "$SurfaceOn"
-    text_color: "$Text"
-
-  # The size chip ("Inactive" in the warning colour when the entity is off).
+  # The line under the name (the entity's size; "Inactive" in the warning colour when the entity is off).
   InspectorMeta:
-    fill: "$Surface1"
-    corner_radius: 6
-    padding: [8, 4]
-    font_size: 13
+    font_size: 14
     text_color: "$TextMuted"
 
   # A component's section: flat, the panel's colour (fields in it take the normal field colour); a 1 px line between sections.
@@ -1065,6 +1041,7 @@ styles:
   ToolStrip:
     fill: "$WorkArea"
     border_thickness: 0
+    corner_radius: 0
     padding: [6, 4]
     gap: 10
 
@@ -1180,9 +1157,10 @@ styles:
     gap: 1
   Workspace:
     padding: 0
-  # The editor's window: menu row, workspace, status bar one under another, a 1 px Border line between them.
+  # The editor's window: menu row, workspace, status bar one under another. Its fill is the dark band's, so the 1 px gap under the
+  # menu row joins the menu row and the tab rows (no line there); the divider draws the line over the status bar.
   EditorShell:
-    fill: "$Background"
+    fill: "$TabRow"
     border_thickness: 0
     corner_radius: 0
     padding: 0

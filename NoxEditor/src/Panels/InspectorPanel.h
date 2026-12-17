@@ -22,7 +22,6 @@ namespace NoxUI
         class UIStackBox;
         class UITextInput;
         class UIToggleSwitch;
-        class UIWrapBox;
     }
 
 namespace Nox
@@ -86,10 +85,6 @@ namespace Nox
         Ref<NoxUI::UIScrollView> m_ScrollView;
         // The components' sections, one under the other with a line between (theme class InspectorSections), in m_ScrollView.
         Ref<NoxUI::UIStackBox> m_Sections;
-        // Under the name: a chip per component (a click opens its section and scrolls to it), then the entity's size.
-        Ref<NoxUI::UIWrapBox> m_TagRow;
-        std::unordered_map<std::string, Ref<NoxUI::UIElement>> m_SectionByTitle; // this build's sections
-        std::string m_ScrollToSection; // a tag clicked: scrolled to once its section is laid out
         Ref<NoxUI::UIStackBox> m_EmptyState;
 
         EditorSectionState m_ExpandedCards{ "Inspector" }; // component cards by title (saved per project)
