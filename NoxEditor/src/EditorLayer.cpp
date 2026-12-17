@@ -4596,7 +4596,7 @@ namespace Nox
             return;
         if (!m_ProfilerPanel.GetRoot())
             m_ProfilerPanel.BuildUI(&uiLayer->GetContext());
-        OpenToolWindow("Profiler", m_ProfilerPanel.GetRoot(), { 1100.0f, 680.0f });
+        OpenToolWindow("Profiler", m_ProfilerPanel.GetRoot(), { 1440.0f, 860.0f }); // (the timeline with the scope table beside it)
     }
 
     void EditorLayer::OpenRenderGraphWindow()
@@ -4609,7 +4609,7 @@ namespace Nox
             m_RenderGraphPanel.SetRenderer(m_Renderer);
             m_RenderGraphPanel.BuildUI(&uiLayer->GetContext());
         }
-        OpenToolWindow("Render Graph", m_RenderGraphPanel.GetRoot(), { 1000.0f, 700.0f });
+        OpenToolWindow("Render Graph", m_RenderGraphPanel.GetRoot(), { 1440.0f, 860.0f }); // (the tool strip and the grid with its side pane)
     }
 
     void EditorLayer::RefreshStatusBar()

@@ -4,6 +4,7 @@
 #include <string>
 #include <vector>
 #include <functional>
+#include <unordered_map>
 
 #include "NoxCore/Core/Ref.h"
 #include "NoxCore/Profiling/Profiler.h"
@@ -18,10 +19,13 @@ namespace NoxUI
 namespace Nox
 {
 
-    // Window > Profiler (Unreal Insights / Tracy in the editor): the frame-time graph of the kept frames (click one to show it), VRAM
-    // and RAM under it, the picked frame's timeline (the GPU queues, the main thread, the other threads; wheel zooms, drag pans,
-    // click a scope to mark it, double-click zooms to it) and its scopes summed in a table (click a header to sort, a row to mark).
-    // Spikes: slow frames kept apart. Save / Load: .noxprof captures.
+    // Window > Profiler (concept A, the user's pick: Unreal Timing Insights -- lanes over time, the timers table beside them): a tool
+    // strip (Pause / Record, Follow, Clear, Save, Load; Recent Frames / Spikes and the spike threshold; Memory; the picked frame's
+    // times at its right), the frame-time graph of the kept frames (click one to show it), VRAM and RAM under it, the picked frame's
+    // timeline (the GPU queues, the main thread, the other threads, threads of a group -- Nox Worker, Nox Background, Nox IO -- under
+    // a header that folds them onto one row; wheel zooms, drag pans, click a scope to mark it, double-click zooms to it) and, at its
+    // right, its scopes summed in a table (click a header to sort, a row to mark). Spikes: slow frames kept apart. Save / Load:
+    // .noxprof captures.
     class ProfilerPanel
     {
     public:
@@ -44,6 +48,8 @@ namespace Nox
             double ViewDurationNs = 0.0;
             uint32_t HighlightScope = ~0u;
             std::string Filter;
+            // Thread groups (threads named "<prefix> <n>": Nox Worker, Nox Background, Nox IO) folded to one row by the user.
+            std::unordered_map<std::string, bool> FoldedGroups;
             std::unique_ptr<ProfileCapture> Capture; // a loaded .noxprof, shown instead of the live frames
             std::string CaptureName;
 

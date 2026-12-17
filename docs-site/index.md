@@ -113,6 +113,7 @@ file-reference
 
 ## What's New (November 2026)
 
+- **Render Graph grid and Profiler lanes (2026-12-17):** Window > Render Graph opens on a grid of passes by resources (writes, reads, lifetimes, filters, a side pane with Inspect) under one icon tool strip; Window > Profiler has an icon tool strip, flat lanes with foldable Nox Worker / Background / IO groups, theme scope colours and the scope table beside the timeline.
 - **Mesh window (2026-12-17):** a skeletal or static mesh opens in its own window (double-click it in the Content Drawer): Skeleton / Nodes / Materials outline, a preview with Lit / Unlit / Cluster LOD Level, Wireframe, bones, and its own LOD Error and Full Detail, and Details; material slots set on the mesh asset and sockets added on its skeleton (a Bone Socket component attaches by Socket Name).
 - **Smooth previews (2026-12-17):** the Material window's preview, the Inspector's material picture and the animation preview are drawn with 4 samples a pixel (supersampled), so their edges and highlights no longer show stair steps.
 - **Material preview environment and Inspector sections (2026-12-17):** with Preview Lights on, the previews and thumbnails also have their own sky for ambient light and reflections (a new scene's daytime sky), so a night scene no longer darkens them; the Inspector's material slot shows the Material window's sections.

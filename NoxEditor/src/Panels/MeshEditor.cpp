@@ -531,13 +531,16 @@ namespace Nox
         m_LodError->Max = 8.0f;
         m_LodError->Format = "{:.2f}";
         m_LodError->Suffix = "px";
-        m_LodError->Prefix = "LOD Error";
         m_LodError->Tooltip = "LOD Error (px): how far a simplified cluster may be from the original, in pixels of this preview (as the Render "
                               "Graph window's LOD Error (px), for this preview only). Higher: simpler sooner.";
         m_LodError->WidthMode = NoxUI::UISizeMode::Fixed;
         m_LodError->MinSize = { 150.0f, 0.0f };
         m_LodError->MaxSize = { 150.0f, 1e6f };
+        auto lodLabel = NoxUI::Label("LOD Error").Get();
+        lodLabel->StyleClass = "ViewportBarText";
+        lodLabel->Tooltip = m_LodError->Tooltip;
         Ref<NoxUI::UIElement> distanceRef = m_Distance;
+        Ref<NoxUI::UIElement> lodLabelRef = lodLabel;
         Ref<NoxUI::UIElement> lodRef = m_LodError;
         auto bottom = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Horizontal, 6.0f);
         bottom->StyleClass = "ViewportBarRow";
@@ -545,7 +548,7 @@ namespace Nox
         bottom->WidthMode = NoxUI::UISizeMode::Fill;
         bottom->HeightMode = NoxUI::UISizeMode::Auto;
         bottom->VAlign = NoxUI::UIAlignment::End;
-        bottom->AddChild(MakeBarGroup("ViewportBar", { distanceRef, lodRef }));
+        bottom->AddChild(MakeBarGroup("ViewportBar", { distanceRef, lodLabelRef, lodRef }));
         stage->AddChild(bottom);
         body->AddChild(stage);
         RefreshViewButtons();
