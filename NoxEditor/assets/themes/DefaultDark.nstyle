@@ -395,11 +395,154 @@ styles:
   FieldRow:
     gap: 6
 
+  # An asset field (Unreal's details panel): the asset's picture (Thumbnail, 64 square), beside it the picker and under that a row
+  # of small buttons (Use Selected, Find in Content Drawer, Edit, ...). Picker 34 + gap 6 + buttons 24 = the picture's 64.
+  AssetField:
+    gap: 8
+  AssetFieldColumn:
+    gap: 6
+  AssetFieldButtons:
+    gap: 4
+  ".AssetFieldButton":
+    width: 28
+    height: 24
+    padding: [4]
+    corner_radius: 6
+  Thumbnail:
+    fill: "$FieldFill"
+    border_color: "$FieldFill"
+    border_thickness: 0
+    corner_radius: 8
+    width: 64
+    height: 64
+  "Thumbnail.inset":
+    fill: "$FieldInset"
+    border_color: "$FieldInset"
+  "Thumbnail:hover":
+    border_color: "$FieldEdgeHover"
+    border_thickness: 1
+
+  # Docked panels (Scene Hierarchy, Content Drawer, Output Log): a bar of controls along the top or bottom, the body under it, a status
+  # line at the foot. Controls in them are the panel height (34) through the panels' "panel" child variant.
+  PanelRoot:
+    padding: 8
+    gap: 8
+  PanelToolbar:
+    padding: [8, 6]
+    gap: 6
+  PanelBody:
+    padding: [8, 0]
+    gap: 8
+  PanelColumn:
+    gap: 6
+  PanelFooter:
+    padding: [10, 4]
+    font_size: 13
+    text_color: "$TextMuted"
+  PanelStatus:
+    font_size: 14
+    text_color: "$TextMuted"
+  PanelLabel:
+    font_size: 14
+    text_color: "$TextMuted"
+  # The least width a docked panel keeps: the dock moves a divider no further (Inspector 320 is on InspectorRoot).
+  ".HierarchyPanel":
+    min_width: 240
+  ".ContentPanel":
+    min_width: 360
+
+  # Content Drawer: the folder path above the tiles (a field-coloured bar), the folder tree's width, the type filter's width.
+  PathBar:
+    fill: "$FieldFill"
+    border_color: "$FieldFill"
+    border_thickness: 0
+    corner_radius: 10
+    height: 34
+    font_size: 14
+  ".ContentFolderTree":
+    width: 210
+  ".ContentFilter":
+    width: 150
+
+  # Output Log: a level chip (Info 12, Warning 3, ...) is a pill in the control colour, tinted by its level while the level shows;
+  # the command suggestions sit under the command field (indent = the "Cmd" label and the gap).
+  LogChip:
+    fill: "$Control"
+    corner_radius: 17
+    height: 34
+    font_size: 14
+  LogSuggestions:
+    padding: [50, 4, 8, 0]
+    font_size: 14
+    text_color: "$TextMuted"
+
+  # Asset editors (VFX, Animation Clip, Timeline, Material, Input): the editor's padding and gaps, a side column, a list's title, a
+  # toolbar's group label, a time readout, cards one under another, buttons that wrap; editors' heights and widths that are not
+  # the row height (a colour picker, a curve, short fields).
+  EditorRoot:
+    fill: "$Surface0"
+    border_thickness: 0
+    corner_radius: 0
+    padding: 8
+    gap: 8
+  EditorSplit:
+    gap: 12
+  ".EditorSidebar":
+    width: 300
+  EditorSection:
+    font_size: 14
+    font: SemiBold
+    text_color: "$TextMuted"
+  ToolbarGroupLabel:
+    padding: [12, 0, 0, 0]
+    font_size: 14
+    text_color: "$TextMuted"
+  TimeReadout:
+    width: 64
+    font_size: 14
+    text_color: "$TextMuted"
+  CardList:
+    gap: 8
+  FieldWrap:
+    gap: 6
+  ".VfxColorPicker":
+    height: 110
+  ".VfxCurve":
+    height: 120
+  ".FieldNarrow":
+    width: 110
+  ".FieldMedium":
+    width: 160
+  ".FieldWide":
+    width: 200
+  ".FieldCheck":
+    width: 44
+  # A table's column titles (Animation Clip notifies): above fields with the same width classes.
+  TableHeader:
+    font_size: 13
+    font: SemiBold
+    text_color: "$TextMuted"
+  # A form in a pop-up (a notify's Play Sound settings).
+  PopupForm:
+    width: 460
+    padding: 12
+    gap: 6
+  # Previews: the animation clip's (256 square, its render size), the material's sphere; the clip's timeline strip.
+  ".ClipPreview":
+    width: 256
+    height: 256
+  ".MaterialPreview":
+    width: 160
+    height: 160
+  ClipTimeline:
+    height: 40
+
   # The Inspector (sheet u9c-2-inspector.png): 8 around and between the header and the cards; the header's lines 6 apart, the
   # Active switch, the name and Add 8 apart.
   InspectorRoot:
     padding: 8
     gap: 8
+    min_width: 320
 
   InspectorHeader:
     gap: 6

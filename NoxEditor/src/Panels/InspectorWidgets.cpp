@@ -38,6 +38,7 @@
 #include <NoxUI/Widgets/UILabel.h>
 #include <NoxUI/Widgets/UIMenu.h>
 #include <NoxUI/Widgets/UIPickerField.h>
+#include <NoxUI/Widgets/UIThumbnail.h>
 #include <NoxUI/Widgets/UIScrollView.h>
 #include <NoxUI/Widgets/UISlider.h>
 #include <NoxUI/Widgets/UITextInput.h>
@@ -582,32 +583,176 @@ namespace Nox
                                             std::function<void(AssetHandle)> onAssign,
                                             const char* emptyText)
     {
-        // The picked asset in a picker field (sheet u9c-2-inspector.png): its type's icon on the tile, its name, a chevron; a click
-        // opens the searchable list, whose first row ("None") clears the slot.
-        const AssetType iconType = acceptedTypes.empty() ? AssetType::None : acceptedTypes.front();
-        std::string emptyStr = emptyText ? emptyText : "None";
-        Ref<NoxUI::UIPickerField> field(new NoxUI::UIPickerField(current != 0 ? AssetDisplayName(current, emptyText) : std::string()));
-        field->Placeholder = emptyStr;
-        field->Icon = current != 0 ? AssetTypeIcon(iconType) : std::string();
-        field->OnOpen = [mutate = OnMutate, current, emptyStr, acceptedTypes = std::move(acceptedTypes), onAssign](const NoxUI::UIRect& bounds)
+        // An asset field (CreateAssetField): the picture, the picker whose list's first row clears the slot, Use Selected, Find.
+        AssetFieldDesc desc;
+        desc.Current = current;
+        desc.Types = std::move(acceptedTypes);
+        desc.Placeholder = desc.EmptyText = emptyText ? emptyText : "None";
+        desc.OnAssign = [mutate = OnMutate, onAssign = std::move(onAssign)](AssetHandle picked)
         {
-            NoxUI::UIContext* ctx = NoxUI::UIContext::GetCurrent();
-            if (!ctx)
-                return;
-            ShowSearchableAssetPicker(
-                *ctx,
-                bounds,
-                emptyStr,
-                current,
-                CollectAssetPickerOptions(acceptedTypes),
-                [mutate, onAssign](AssetHandle picked)
-                {
-                    if (onAssign) onAssign(picked);
-                    if (mutate) mutate(true);
-                },
-                false);
+            if (onAssign) onAssign(picked);
+            if (mutate) mutate(true);
         };
-        AddRow(label, field);
+        AddRow(label, CreateAssetField(std::move(desc)));
+    }
+
+    namespace
+    {
+        AssetFieldHooks& FieldHooks()
+        {
+            static AssetFieldHooks hooks;
+            return hooks;
+        }
+
+        bool AcceptsType(const std::vector<AssetType>& types, AssetHandle handle)
+        {
+            if (handle == 0 || !AssetManager::IsAssetHandleValid(handle))
+                return false;
+            const AssetType type = AssetManager::GetAssetType(handle);
+            return types.empty() || std::find(types.begin(), types.end(), type) != types.end();
+        }
+
+        // The asset's picture on the thumbnail, kept up to date while it is shown: a mesh's or material's rendered thumbnail (the
+        // Content Drawer's, drawn in the background on first request), a texture itself (its middle square, loaded in the
+        // background). Other assets, and ones whose picture is not there yet, show their type's icon.
+        void FollowAssetPicture(NoxUI::UIThumbnail& thumb, AssetHandle handle)
+        {
+            if (handle == 0 || !AssetManager::IsAssetHandleValid(handle))
+                return;
+            const AssetType type = AssetManager::GetAssetType(handle);
+            if (!AssetPreviewRenderer::CanRender(type) && type != AssetType::Texture2D)
+                return;
+            NoxUI::AppendSync(thumb, [t = &thumb, handle, type]()
+            {
+                NoxUI::UITextureID picture = NoxUI::kInvalidTextureID;
+                NoxUI::UIVec2 uv0{ 0.0f, 0.0f }, uv1{ 1.0f, 1.0f };
+                if (type == AssetType::Texture2D)
+                {
+                    if (AssetManager::RequestAsset(handle) == AssetState::Ready)
+                        if (const Texture2D* texture = AssetManager::FindLoadedAsset<Texture2D>(handle); texture && texture->GetDescriptorIndexSlot() != ~0u)
+                        {
+                            // The middle square; imported textures are stored bottom row first (flipped in v).
+                            const float w = static_cast<float>(std::max(texture->GetWidth(), 1u));
+                            const float h = static_cast<float>(std::max(texture->GetHeight(), 1u));
+                            const float cu = w > h ? (1.0f - h / w) * 0.5f : 0.0f;
+                            const float cv = h > w ? (1.0f - w / h) * 0.5f : 0.0f;
+                            picture = texture->GetDescriptorIndexSlot();
+                            uv0 = { cu, 1.0f - cv };
+                            uv1 = { 1.0f - cu, cv };
+                        }
+                }
+                else if (Ref<Texture2D> image = AssetPreviewRenderer::Get().GetThumbnail(handle); image && image->GetDescriptorIndexSlot() != ~0u)
+                {
+                    picture = image->GetDescriptorIndexSlot(); // (rendered previews are square and upright)
+                }
+                t->Picture = picture;
+                t->PictureUV0 = uv0;
+                t->PictureUV1 = uv1;
+            });
+        }
+    }
+
+    void SetAssetFieldHooks(AssetFieldHooks hooks)
+    {
+        FieldHooks() = std::move(hooks);
+    }
+
+    Ref<NoxUI::UIElement> MakeAssetFieldButton(const char* icon, const std::string& tooltip, std::function<void()> onClick)
+    {
+        auto button = NoxUI::Button("", std::move(onClick)).Tooltip(tooltip).Get();
+        button->Icon = icon;
+        button->IconReplacesText = true;
+        button->AutoIcon = false;
+        button->WidthMode = NoxUI::UISizeMode::Auto; // (the theme's .AssetFieldButton gives its size)
+        button->HeightMode = NoxUI::UISizeMode::Auto;
+        button->StyleClasses = { "AssetFieldButton" };
+        return button;
+    }
+
+    Ref<NoxUI::UIElement> CreateAssetField(AssetFieldDesc desc)
+    {
+        const bool valid = desc.Current != 0 && AssetManager::IsAssetHandleValid(desc.Current);
+        const AssetType iconType = valid ? AssetManager::GetAssetType(desc.Current)
+                                         : (desc.Types.empty() ? AssetType::None : desc.Types.front());
+        auto assign = std::make_shared<std::function<void(AssetHandle)>>(std::move(desc.OnAssign));
+
+        auto field = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Horizontal, 0.0f);
+        field->StyleClass = "AssetField";
+        field->WidthMode = NoxUI::UISizeMode::Fill;
+        field->VAlign = NoxUI::UIAlignment::Center;
+
+        // The picture (double click: the asset's editor).
+        Ref<NoxUI::UIThumbnail> thumb(new NoxUI::UIThumbnail());
+        thumb->Icon = AssetTypeIcon(iconType);
+        thumb->Empty = !valid;
+        thumb->Tooltip = valid ? "Double-click to open" : std::string();
+        if (valid)
+        {
+            FollowAssetPicture(*thumb, desc.Current);
+            thumb->OnActivate = [current = desc.Current]()
+            {
+                if (FieldHooks().Open)
+                    FieldHooks().Open(current);
+            };
+        }
+        field->AddChild(thumb);
+
+        auto column = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Vertical, 0.0f);
+        column->StyleClass = "AssetFieldColumn";
+        column->WidthMode = NoxUI::UISizeMode::Fill;
+        column->FlexWeight = 1.0f;
+
+        Ref<NoxUI::UIPickerField> picker(new NoxUI::UIPickerField(desc.Name.empty() && valid ? AssetDisplayName(desc.Current) : desc.Name));
+        picker->Placeholder = desc.Placeholder;
+        picker->ShowTile = false; // (the picture is beside it)
+        picker->Tooltip = desc.Tooltip;
+        if (desc.OnOpen)
+            picker->OnOpen = std::move(desc.OnOpen);
+        else
+            picker->OnOpen = [assign, current = desc.Current, types = desc.Types, empty = desc.EmptyText](const NoxUI::UIRect& bounds)
+            {
+                NoxUI::UIContext* ctx = NoxUI::UIContext::GetCurrent();
+                if (!ctx)
+                    return;
+                ShowSearchableAssetPicker(*ctx, bounds, empty, current, CollectAssetPickerOptions(types),
+                    [assign](AssetHandle picked) { if (*assign) (*assign)(picked); }, false);
+            };
+        column->AddChild(picker);
+
+        auto buttons = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Horizontal, 0.0f);
+        buttons->StyleClass = "AssetFieldButtons";
+        buttons->AddChild(MakeAssetFieldButton("lucide:arrow-left", "Use the asset selected in the Content Drawer",
+            [assign, types = desc.Types]()
+            {
+                const AssetHandle selected = FieldHooks().SelectedAsset ? FieldHooks().SelectedAsset() : AssetHandle(0);
+                if (AcceptsType(types, selected) && *assign)
+                    (*assign)(selected);
+            }));
+        if (valid)
+            buttons->AddChild(MakeAssetFieldButton("lucide:folder-search", "Find in Content Drawer", [current = desc.Current]()
+            {
+                if (FieldHooks().Reveal)
+                    FieldHooks().Reveal(current);
+            }));
+        for (auto& extra : desc.Buttons)
+            buttons->AddChild(extra);
+        column->AddChild(buttons);
+        field->AddChild(column);
+
+        // An asset dragged from the Content Drawer.
+        field->CanDrop = [types = desc.Types](const NoxUI::UIDragPayload& payload)
+        {
+            return payload.Type == "CONTENT_BROWSER_ITEM" && AcceptsType(types, AssetHandle(payload.UserId));
+        };
+        field->OnDrop = [assign, types = desc.Types](const NoxUI::UIDragPayload& payload)
+        {
+            const AssetHandle dropped(payload.UserId);
+            if (payload.Type != "CONTENT_BROWSER_ITEM" || !AcceptsType(types, dropped) || !*assign)
+                return false;
+            (*assign)(dropped);
+            return true;
+        };
+        return field;
     }
 
     const char* AssetTypeIcon(AssetType type)
@@ -747,42 +892,27 @@ namespace Nox
 
         auto addTextureSlot = [&](const std::string& label, std::string& texturePath, const std::string& tooltip = {})
         {
-            // A picker field (as AddAssetSlot): the texture's name with the image icon; the list's "None" row clears it.
+            // An asset field (CreateAssetField): the texture itself as the picture; the list's "None" row clears it.
             auto assets = Project::GetActive() ? Project::GetActive()->GetEditorAssetManager() : nullptr;
-            const AssetHandle currentHandle = (assets && !texturePath.empty())
-                ? assets->FindHandleByPath(texturePath, AssetType::Texture2D)
-                : AssetHandle(0);
-
-            Ref<NoxUI::UIPickerField> field(new NoxUI::UIPickerField(texturePath.empty() ? std::string() : TexturePathDisplayName(texturePath)));
-            field->Icon = texturePath.empty() ? std::string() : AssetTypeIcon(AssetType::Texture2D);
-            field->OnOpen = [currentHandle, &texturePath, notifySavedRebuild](const NoxUI::UIRect& bounds)
+            AssetFieldDesc desc;
+            desc.Current = (assets && !texturePath.empty()) ? assets->FindHandleByPath(texturePath, AssetType::Texture2D) : AssetHandle(0);
+            desc.Types = { AssetType::Texture2D };
+            desc.Name = texturePath.empty() ? std::string() : TexturePathDisplayName(texturePath);
+            desc.OnAssign = [&texturePath, notifySavedRebuild](AssetHandle picked)
             {
-                NoxUI::UIContext* ctx = NoxUI::UIContext::GetCurrent();
                 auto mgr = Project::GetActive() ? Project::GetActive()->GetEditorAssetManager() : nullptr;
-                if (!ctx || !mgr)
+                if (!mgr)
                     return;
-                ShowSearchableAssetPicker(
-                    *ctx,
-                    bounds,
-                    "None",
-                    currentHandle,
-                    CollectAssetPickerOptions({ AssetType::Texture2D }),
-                    [mgr, &texturePath, notifySavedRebuild](AssetHandle picked)
-                    {
-                        if (picked == 0)
-                            texturePath.clear();
-                        else
-                        {
-                            const auto& m = mgr->GetMetadata(picked);
-                            texturePath = m.SourceFilePath.empty()
-                                ? m.FilePath.generic_string()
-                                : m.SourceFilePath.generic_string();
-                        }
-                        notifySavedRebuild();
-                    },
-                    false);
+                if (picked == 0)
+                    texturePath.clear();
+                else
+                {
+                    const auto& m = mgr->GetMetadata(picked);
+                    texturePath = m.SourceFilePath.empty() ? m.FilePath.generic_string() : m.SourceFilePath.generic_string();
+                }
+                notifySavedRebuild();
             };
-            c.AddRow(label, field, tooltip);
+            c.AddRow(label, CreateAssetField(std::move(desc)), tooltip);
         };
 
         const bool specularGlossiness = (data.Workflow == 1.0f);

@@ -1928,22 +1928,49 @@ namespace Nox
         }
     }
 
+    void Scene::SetHiddenInEditor(Entity entity, bool hidden)
+    {
+        if (!entity || hidden == m_Registry.all_of<EditorHiddenComponent>(entity))
+            return;
+        if (hidden)
+            m_Registry.emplace<EditorHiddenComponent>(entity);
+        else
+            m_Registry.remove<EditorHiddenComponent>(entity);
+        RefreshActiveTree(entity);
+    }
+
     void Scene::RefreshActiveTree(entt::entity root)
     {
         // Inactive in the hierarchy: switched off itself, or its parent is. Every entity whose state changes is re-registered: its
         // meshes leave or rejoin the GPU scene, its body / character / collider is made again (or not, while inactive).
+        // Hidden in the editor (the Hierarchy's eye) goes down the same way; it only takes the meshes out.
         bool parentInactive = false;
+        bool parentHidden = false;
         if (const auto* relationship = m_Registry.try_get<RelationshipComponent>(root); relationship && relationship->Parent != 0)
         {
             if (auto parent = m_EntityMap.find(relationship->Parent); parent != m_EntityMap.end() && m_Registry.valid(parent->second))
+            {
                 parentInactive = m_Registry.all_of<InactiveInHierarchyComponent>(parent->second);
+                parentHidden = m_Registry.all_of<EditorHiddenInHierarchyComponent>(parent->second);
+            }
         }
-        std::vector<std::pair<entt::entity, bool>> pending{ { root, parentInactive } };
+        struct Pending { entt::entity Entity; bool AboveInactive; bool AboveHidden; };
+        std::vector<Pending> pending{ { root, parentInactive, parentHidden } };
         while (!pending.empty())
         {
-            const auto [entity, aboveInactive] = pending.back();
+            const auto [entity, aboveInactive, aboveHidden] = pending.back();
             pending.pop_back();
             const bool inactive = aboveInactive || m_Registry.all_of<InactiveComponent>(entity);
+            const bool hidden = aboveHidden || m_Registry.all_of<EditorHiddenComponent>(entity);
+            if (hidden != m_Registry.all_of<EditorHiddenInHierarchyComponent>(entity))
+            {
+                if (hidden)
+                    m_Registry.emplace<EditorHiddenInHierarchyComponent>(entity);
+                else
+                    m_Registry.remove<EditorHiddenInHierarchyComponent>(entity);
+                if (m_Registry.all_of<MeshComponent>(entity))
+                    m_PendingMeshEntities.push_back(entity);
+            }
             if (inactive != m_Registry.all_of<InactiveInHierarchyComponent>(entity))
             {
                 if (inactive)
@@ -1973,7 +2000,7 @@ namespace Nox
                 for (UUID child : relationship->Children)
                 {
                     if (auto found = m_EntityMap.find(child); found != m_EntityMap.end() && m_Registry.valid(found->second))
-                        pending.push_back({ found->second, inactive });
+                        pending.push_back({ found->second, inactive, hidden });
                 }
             }
         }
@@ -2048,9 +2075,11 @@ namespace Nox
         // built on worker threads, uploaded a few parts a frame, registered as the Voxel World entity's instances.
         {
             // (An endless world too, VX6 part 3: the chunk meshes follow its streaming -- UpdateVoxelStreaming hands them each step.)
-            const bool chunkMeshes = m_VoxelWorld && m_renderer->GetVoxelVisibility() == Renderer::VoxelVisibility::ChunkMeshes;
+            const bool voxelHidden = m_VoxelWorldEntity >= 0 && m_Registry.valid(static_cast<entt::entity>(m_VoxelWorldEntity)) &&
+                                     m_Registry.all_of<EditorHiddenInHierarchyComponent>(static_cast<entt::entity>(m_VoxelWorldEntity));
+            const bool chunkMeshes = m_VoxelWorld && !voxelHidden && m_renderer->GetVoxelVisibility() == Renderer::VoxelVisibility::ChunkMeshes;
             // VX7: Brick Boxes / Compute Rays draw the world, something ray traces the scene -- its chunk meshes in the TLAS only.
-            const bool rayTraced = m_VoxelWorld && !chunkMeshes && m_renderer->GetVoxelRayTracing() && m_renderer->IsSceneTlasUsed();
+            const bool rayTraced = m_VoxelWorld && !voxelHidden && !chunkMeshes && m_renderer->GetVoxelRayTracing() && m_renderer->IsSceneTlasUsed();
             if ((chunkMeshes || rayTraced) && !m_VoxelChunkMeshes)
                 m_VoxelChunkMeshes = std::make_shared<VoxelChunkMeshes>();
             bool inRayTracing = false;
@@ -2104,8 +2133,8 @@ namespace Nox
                     continue;
                 if (const HLODComponent* hlod = m_Registry.try_get<HLODComponent>(entity); hlod && hlod->Hidden)
                     continue; // its cell is in
-                if (m_Registry.all_of<InactiveInHierarchyComponent>(entity))
-                    continue; // switched off: re-registered when switched on (RefreshActiveTree)
+                if (m_Registry.any_of<InactiveInHierarchyComponent, EditorHiddenInHierarchyComponent>(entity))
+                    continue; // switched off or hidden by the Hierarchy's eye: re-registered when shown (RefreshActiveTree)
                 const WorldTransformComponent* world = m_Registry.try_get<WorldTransformComponent>(entity);
                 if (!world)
                 {
@@ -4518,7 +4547,10 @@ namespace Nox
             return;
         // (Every frame says which world, or none: the renderer keeps the last. None until the first build is ready.)
         Renderer::VoxelWorldSubmission submission;
-        if (m_VoxelWorldEntity >= 0)
+        // (Hidden by the Hierarchy's eye: none -- the renderer lets its buffers go and uploads them again when it is shown.)
+        const bool hidden = m_VoxelWorldEntity >= 0 && m_Registry.valid(static_cast<entt::entity>(m_VoxelWorldEntity)) &&
+                            m_Registry.all_of<EditorHiddenInHierarchyComponent>(static_cast<entt::entity>(m_VoxelWorldEntity));
+        if (m_VoxelWorldEntity >= 0 && !hidden)
         {
             submission.World = m_VoxelWorld;
             submission.VoxelSizeWorldUnits = m_VoxelWorld ? WorldUnits::FromMeters(m_VoxelWorld->Desc().VoxelSize) : 10.0f;
@@ -4558,7 +4590,7 @@ namespace Nox
     {
         std::vector<AssetHandle>& missingAssets = m_MissingAssets.Local();
         std::vector<shaderio::GpuParticle> particles;
-        auto view = m_Registry.view<ParticleEmitterComponent, WorldTransformComponent>(entt::exclude<InactiveInHierarchyComponent>);
+        auto view = m_Registry.view<ParticleEmitterComponent, WorldTransformComponent>(entt::exclude<InactiveInHierarchyComponent, EditorHiddenInHierarchyComponent>);
         for (auto entity : view)
         {
             auto [emitter, world] = view.get<ParticleEmitterComponent, WorldTransformComponent>(entity);
@@ -4746,7 +4778,7 @@ namespace Nox
         const glm::dvec3 renderOrigin = m_renderer->GetRenderOrigin();
         std::vector<shaderio::GpuVfxRibbonNode> ribbonNodes;
 
-        auto trailView = m_Registry.view<TrailRendererComponent, WorldTransformComponent>(entt::exclude<InactiveInHierarchyComponent>);
+        auto trailView = m_Registry.view<TrailRendererComponent, WorldTransformComponent>(entt::exclude<InactiveInHierarchyComponent, EditorHiddenInHierarchyComponent>);
         for (auto entity : trailView)
         {
             const auto& trail = trailView.get<TrailRendererComponent>(entity);
@@ -4789,7 +4821,7 @@ namespace Nox
         }
 
         // Step V3a: Submit BeamRendererComponent lightning bolts / lasers.
-        auto beamView = m_Registry.view<BeamRendererComponent, WorldTransformComponent>(entt::exclude<InactiveInHierarchyComponent>);
+        auto beamView = m_Registry.view<BeamRendererComponent, WorldTransformComponent>(entt::exclude<InactiveInHierarchyComponent, EditorHiddenInHierarchyComponent>);
         for (auto entity : beamView)
         {
             const auto [beam, world] = beamView.get<BeamRendererComponent, WorldTransformComponent>(entity);
@@ -4885,7 +4917,7 @@ namespace Nox
         }
 
         // Step V3a: Submit DecalComponent projected decals.
-        auto decalView = m_Registry.view<DecalComponent, WorldTransformComponent>(entt::exclude<InactiveInHierarchyComponent>);
+        auto decalView = m_Registry.view<DecalComponent, WorldTransformComponent>(entt::exclude<InactiveInHierarchyComponent, EditorHiddenInHierarchyComponent>);
         for (auto entity : decalView)
         {
             const auto [decal, world] = decalView.get<DecalComponent, WorldTransformComponent>(entity);
@@ -4914,7 +4946,7 @@ namespace Nox
         }
 
         // Step V3b: Submit DistortionComponent screen-space shockwaves / heat haze / portals.
-        auto distView = m_Registry.view<DistortionComponent, WorldTransformComponent>(entt::exclude<InactiveInHierarchyComponent>);
+        auto distView = m_Registry.view<DistortionComponent, WorldTransformComponent>(entt::exclude<InactiveInHierarchyComponent, EditorHiddenInHierarchyComponent>);
         for (auto entity : distView)
         {
             const auto [dist, world] = distView.get<DistortionComponent, WorldTransformComponent>(entity);
@@ -4944,7 +4976,7 @@ namespace Nox
         }
 
         // Step N2: Submit VolumeComponent heterogeneous volumes (.nvdb / .vdb or procedural fallback).
-        auto volView = m_Registry.view<VolumeComponent, WorldTransformComponent>(entt::exclude<InactiveInHierarchyComponent>);
+        auto volView = m_Registry.view<VolumeComponent, WorldTransformComponent>(entt::exclude<InactiveInHierarchyComponent, EditorHiddenInHierarchyComponent>);
         for (auto entity : volView)
         {
             const auto [vol, world] = volView.get<VolumeComponent, WorldTransformComponent>(entity);
@@ -5009,7 +5041,7 @@ namespace Nox
         }
 
         // Step N3: Submit LocalFogVolumeComponent for VolumetricFog.slang froxel injection.
-        auto localFogView = m_Registry.view<LocalFogVolumeComponent, WorldTransformComponent>(entt::exclude<InactiveInHierarchyComponent>);
+        auto localFogView = m_Registry.view<LocalFogVolumeComponent, WorldTransformComponent>(entt::exclude<InactiveInHierarchyComponent, EditorHiddenInHierarchyComponent>);
         for (auto entity : localFogView)
         {
             const auto [fog, world] = localFogView.get<LocalFogVolumeComponent, WorldTransformComponent>(entity);
@@ -5031,7 +5063,7 @@ namespace Nox
         }
 
         // Step V4: Submit unified multi-layer VfxComponent (.nvfx) layers.
-        auto vfxView = m_Registry.view<VfxComponent, WorldTransformComponent>(entt::exclude<InactiveInHierarchyComponent>);
+        auto vfxView = m_Registry.view<VfxComponent, WorldTransformComponent>(entt::exclude<InactiveInHierarchyComponent, EditorHiddenInHierarchyComponent>);
         for (auto entity : vfxView)
         {
             auto [vfx, world] = vfxView.get<VfxComponent, WorldTransformComponent>(entity);
@@ -7753,7 +7785,7 @@ namespace Nox
 
         // Sprites
         {
-            auto view = m_Registry.view<WorldTransformComponent, SpriteRendererComponent>(entt::exclude<InactiveInHierarchyComponent>);
+            auto view = m_Registry.view<WorldTransformComponent, SpriteRendererComponent>(entt::exclude<InactiveInHierarchyComponent, EditorHiddenInHierarchyComponent>);
             for (auto entity : view)
             {
                 auto [transform, sprite] = view.get<WorldTransformComponent, SpriteRendererComponent>(entity);
@@ -7778,7 +7810,7 @@ namespace Nox
 
         // Circles
         {
-            auto view = m_Registry.view<WorldTransformComponent, CircleRendererComponent>(entt::exclude<InactiveInHierarchyComponent>);
+            auto view = m_Registry.view<WorldTransformComponent, CircleRendererComponent>(entt::exclude<InactiveInHierarchyComponent, EditorHiddenInHierarchyComponent>);
             for (auto entity : view)
             {
                 auto [transform, circle] = view.get<WorldTransformComponent, CircleRendererComponent>(entity);
@@ -7788,7 +7820,7 @@ namespace Nox
 
         // Text
         {
-            auto view = m_Registry.view<WorldTransformComponent, TextComponent>(entt::exclude<InactiveInHierarchyComponent>);
+            auto view = m_Registry.view<WorldTransformComponent, TextComponent>(entt::exclude<InactiveInHierarchyComponent, EditorHiddenInHierarchyComponent>);
             for (auto entity : view)
             {
                 auto [transform, text] = view.get<WorldTransformComponent, TextComponent>(entity);

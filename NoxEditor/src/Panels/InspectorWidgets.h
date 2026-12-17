@@ -18,6 +18,7 @@ namespace NoxUI
 {
         class UIContext;
         class UIDragScalar;
+        class UIPickerField;
         class UIScrollView;
         class UIStackBox;
     }
@@ -78,6 +79,36 @@ namespace Nox
     const char* ComponentCardIcon(std::string_view title);
     // The Lucide icon of an asset type (on an asset field's tile).
     const char* AssetTypeIcon(AssetType type);
+    // An asset field as Unreal's details panel has it: the asset's picture at the left (theme class Thumbnail, 64 px; a double
+    // click opens the asset), at the right the picker (its name; a click opens the searchable list, whose "None" row clears it)
+    // and a row of small buttons (class .AssetFieldButton): Use Selected (the asset selected in the Content Drawer), Find in
+    // Content Drawer, then the caller's own (Edit, ...). An asset dragged from the Content Drawer onto it is taken when it is
+    // one of Types (the field lights up only then).
+    struct AssetFieldDesc
+    {
+        AssetHandle Current = 0;               // what the field shows (the picture, the name, Find)
+        std::vector<AssetType> Types;          // what it accepts (the list, drops, Use Selected); the first names its icon
+        std::string Name;                      // the name shown; empty: the asset's name
+        std::string Placeholder = "None";      // shown when Current is 0
+        std::string EmptyText = "None";        // the list's first row (picks 0)
+        std::string Tooltip;
+        std::function<void(AssetHandle)> OnAssign;              // a pick, a drop, Use Selected (0: cleared)
+        std::function<void(const NoxUI::UIRect&)> OnOpen;      // a list of its own instead of the default one
+        std::vector<Ref<NoxUI::UIElement>> Buttons;             // more small buttons after Find (MakeAssetFieldButton)
+    };
+    Ref<NoxUI::UIElement> CreateAssetField(AssetFieldDesc desc);
+    // A small icon button for an asset field's button row (class .AssetFieldButton).
+    Ref<NoxUI::UIElement> MakeAssetFieldButton(const char* icon, const std::string& tooltip, std::function<void()> onClick);
+
+    // What asset fields reach outside the Inspector (EditorLayer sets them): the Content Drawer's selected asset, showing an
+    // asset in it, opening an asset's editor.
+    struct AssetFieldHooks
+    {
+        std::function<AssetHandle()> SelectedAsset;
+        std::function<void(AssetHandle)> Reveal;
+        std::function<void(AssetHandle)> Open;
+    };
+    void SetAssetFieldHooks(AssetFieldHooks hooks);
 
     // The small chevron that opens what is under a row (a material's properties under its slot): it flips its own state and
     // calls onToggle(expanded) -- the caller shows or hides the section, no rebuild of the panel. The three dots open a row's

@@ -145,9 +145,7 @@ namespace Nox
     {
         auto addBtn = NoxUI::Button("+").Tooltip("Create entity or folder");
         addBtn->IconReplacesText = true;
-        addBtn->FixedSize = { 30.0f, 28.0f };
-        addBtn->WidthMode = NoxUI::UISizeMode::Fixed;
-        addBtn->HeightMode = NoxUI::UISizeMode::Fixed;
+        addBtn->StyleClasses = { "RowIcon" }; // (a square of the row's height)
         addBtn->VAlign = NoxUI::UIAlignment::Center;
         NoxUI::UIButton* addBtnPtr = addBtn.Get().get();
         addBtn->OnClick = [this, addBtnPtr]()
@@ -163,7 +161,8 @@ namespace Nox
             m_Dirty = true;
         };
 
-        auto topBar = NoxUI::HStack(6.0f, { m_SearchBar, addBtn }).FillWidth();
+        auto topBar = NoxUI::HStack(0.0f, { m_SearchBar, addBtn }).FillWidth();
+        topBar->StyleClass = "FieldRow";
         topBar->HeightMode = NoxUI::UISizeMode::Auto;
 
         m_TreeView = NoxUI::MakeUI<NoxUI::UITreeView>();
@@ -172,6 +171,10 @@ namespace Nox
         m_TreeView->RowHeight = 30.0f;
         m_TreeView->IndentWidth = 16.0f;
         m_TreeView->ShowTagDots = false;
+        // The eye (Unity's): on the row under the pointer, always on a hidden one.
+        m_TreeView->EyeOnHover = true;
+        m_TreeView->EyeTooltipShown = "Shown. Click to hide it in the editor's view (not saved; the game still shows it).";
+        m_TreeView->EyeTooltipHidden = "Hidden in the editor's view. Click to show it.";
         m_TreeView->EmptyText = "No matching entities or folders.";
 
         m_TreeView->OnRowClick = [this](uint64_t id, bool ctrl, bool shift)
@@ -237,26 +240,16 @@ namespace Nox
 
         m_TreeView->OnToggleVisibility = [this](uint64_t id, bool makeVisible)
         {
+            // The eye hides in the editor's view only (Unity's scene visibility): not a change of the scene (no undo step, nothing
+            // to save); the Inspector's switch is what switches an entity off.
             auto it = m_NodeMap.find(id);
-            if (it == m_NodeMap.end() || !m_Context)
+            if (it == m_NodeMap.end() || !m_Context || m_Context->IsRunning())
                 return;
-
             if (it->second.Kind == NodeKind::Folder)
-            {
-                SetFolderContentsActive(it->second.FolderPath, makeVisible);
-            }
+                SetFolderContentsHidden(it->second.FolderPath, !makeVisible);
             else if (Entity entity = m_Context->GetEntityByUUID(it->second.EntityId))
-            {
-                if (m_Context->IsEntityLocked(entity))
-                    return;
-                if (!makeVisible && !entity.HasComponent<InactiveComponent>())
-                    entity.AddComponent<InactiveComponent>();
-                else if (makeVisible && entity.HasComponent<InactiveComponent>())
-                    entity.RemoveComponent<InactiveComponent>();
-            }
+                SetHiddenInEditor(entity, !makeVisible);
             m_Dirty = true;
-            if (m_OnSceneMutated)
-                m_OnSceneMutated();
         };
 
         m_TreeView->OnContextMenu = [this](uint64_t id, const NoxUI::UIVec2& screenPos)
@@ -386,15 +379,17 @@ namespace Nox
         };
 
         m_CountLabel = NoxUI::Label("0 entities");
-        m_CountLabel->UseColorOverride = true;
-        m_CountLabel->ColorOverride = NoxUI::ThemeColor("TextMuted", { 0.58f, 0.62f, 0.69f, 1.0f });
+        m_CountLabel->StyleClass = "PanelStatus"; // (its size and colour)
 
-        auto footer = NoxUI::HStack(8.0f, { m_CountLabel }).FillWidth();
+        auto footer = NoxUI::HStack(0.0f, { m_CountLabel }).FillWidth();
         footer->HeightMode = NoxUI::UISizeMode::Auto;
 
-        m_Root = NoxUI::VStack(8.0f, { topBar, m_TreeView, footer })
-            .Padding(8.0f)
-            .Fill();
+        // The panel's padding and gaps from the theme (PanelRoot); panel sizes even outside a dock.
+        m_Root = NoxUI::VStack(0.0f, { topBar, m_TreeView, footer }).Fill();
+        m_Root->StyleClass = "PanelRoot";
+        m_Root->StyleClasses = { "HierarchyPanel" }; // (its least width when docked)
+        m_Root->PaddingFromStyle = true;
+        m_Root->ChildStyleVariant = "panel";
 
         RebuildTree();
         return m_Root;
@@ -628,18 +623,34 @@ namespace Nox
         return contents;
     }
 
-    void SceneHierarchyPanel::SetFolderContentsActive(const std::string& path, bool active)
+    void SceneHierarchyPanel::SetHiddenInEditor(Entity entity, bool hidden)
+    {
+        if (!m_Context || !entity || m_Context->IsRunning())
+            return;
+        m_Context->SetHiddenInEditor(entity, hidden);
+        if (hidden)
+            m_HiddenInEditor.insert(entity.GetUUID());
+        else
+            m_HiddenInEditor.erase(entity.GetUUID());
+    }
+
+    void SceneHierarchyPanel::SetFolderContentsHidden(const std::string& path, bool hidden)
     {
         if (!m_Context)
             return;
         for (Entity entity : CollectFolderContents(path))
+            SetHiddenInEditor(entity, hidden);
+    }
+
+    void SceneHierarchyPanel::ApplyHiddenInEditor()
+    {
+        // (A scene loaded from its text again -- undo, redo -- has none of it; Play's copy never gets it.)
+        if (!m_Context || m_Context->IsRunning())
+            return;
+        for (UUID id : m_HiddenInEditor)
         {
-            if (m_Context->IsEntityLocked(entity))
-                continue;
-            if (!active && !entity.HasComponent<InactiveComponent>())
-                entity.AddComponent<InactiveComponent>();
-            else if (active && entity.HasComponent<InactiveComponent>())
-                entity.RemoveComponent<InactiveComponent>();
+            if (Entity entity = m_Context->GetEntityByUUID(id); entity && !m_Context->IsHiddenInEditor(entity))
+                m_Context->SetHiddenInEditor(entity, true);
         }
     }
 
@@ -759,6 +770,7 @@ namespace Nox
             return;
         }
 
+        ApplyHiddenInEditor();
         Sel().Prune(); // (entities deleted since: not selected)
         if (!m_SelectionAnchor)
             m_SelectionAnchor = {};
@@ -781,16 +793,16 @@ namespace Nox
             const bool prefabRoot = entity.HasComponent<PrefabInstanceComponent>();
             const bool prefabNode = entity.HasComponent<PrefabNodeComponent>();
             const bool locked = m_Context->IsEntityLocked(entity);
-            const bool selfActive = !entity.HasComponent<InactiveComponent>();
             const bool activeInHierarchy = m_Context->IsActiveInHierarchy(entity);
 
             NoxUI::UITreeNode node;
             node.Id = nodeId;
             node.Label = tag;
             node.IsFolder = false;
-            node.HasVisibilityToggle = true;
-            node.IsVisible = selfActive;
-            node.IsVisibleInHierarchy = activeInHierarchy;
+            // The eye: hidden in the editor's view (by itself, or faint when one above is); none in Play.
+            node.HasVisibilityToggle = !m_Context->IsRunning();
+            node.IsVisible = !m_Context->IsHiddenInEditor(entity);
+            node.IsVisibleInHierarchy = !entity.HasComponent<EditorHiddenInHierarchyComponent>();
             node.IsDimmed = locked || !activeInHierarchy;
             node.Draggable = !prefabNode && !locked;
             // Names in the text colour with a grey icon of what the entity is; only prefabs (and what is inside one) keep their colour
@@ -866,13 +878,13 @@ namespace Nox
             const std::vector<Entity> contents = CollectFolderContents(path);
             bool anyVisible = false;
             for (Entity e : contents)
-                anyVisible |= !e.HasComponent<InactiveComponent>();
+                anyVisible |= !m_Context->IsHiddenInEditor(e);
 
             NoxUI::UITreeNode node;
             node.Id = nodeId;
             node.Label = FolderLeaf(path);
             node.IsFolder = true;
-            node.HasVisibilityToggle = true;
+            node.HasVisibilityToggle = !m_Context->IsRunning();
             node.IsVisible = anyVisible || contents.empty();
             node.IsVisibleInHierarchy = node.IsVisible;
             node.IsDimmed = contents.empty();
@@ -1004,17 +1016,13 @@ namespace Nox
             }});
             items.push_back({"Hide Contents", "", [this, path]()
             {
-                SetFolderContentsActive(path, false);
+                SetFolderContentsHidden(path, true);
                 m_Dirty = true;
-                if (m_OnSceneMutated)
-                    m_OnSceneMutated();
             }});
             items.push_back({"Show Contents", "", [this, path]()
             {
-                SetFolderContentsActive(path, true);
+                SetFolderContentsHidden(path, false);
                 m_Dirty = true;
-                if (m_OnSceneMutated)
-                    m_OnSceneMutated();
             }});
 
             if (m_CreateShape)
