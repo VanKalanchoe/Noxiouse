@@ -58,6 +58,8 @@ namespace Nox
         void SetCreateShapeCallback(std::function<void(PrimitiveShape, const std::string&)> callback) { m_CreateShape = std::move(callback); }
         void SetCreatePrefabCallback(std::function<void(UUID)> callback) { m_CreatePrefab = std::move(callback); }
         void SetSceneMutatedCallback(std::function<void()> callback) { m_OnSceneMutated = std::move(callback); }
+        // The scene's entity count changed (the editor shows it after the panel's tab title).
+        void SetEntityCountCallback(std::function<void(size_t)> callback) { m_OnEntityCount = std::move(callback); }
 
     private:
         enum class NodeKind : uint8_t { Entity, Folder };
@@ -119,5 +121,7 @@ namespace Nox
         std::function<void(PrimitiveShape, const std::string&)> m_CreateShape;
         std::function<void(UUID)> m_CreatePrefab;
         std::function<void()> m_OnSceneMutated;
+        std::function<void(size_t)> m_OnEntityCount;
+        size_t m_ReportedEntityCount = SIZE_MAX;
     };
 }

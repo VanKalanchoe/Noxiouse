@@ -90,6 +90,7 @@
 #include <NoxUI/Layout/UITabPanel.h>
 #include <NoxUI/Rendering/UIDrawList.h>
 #include <NoxUI/Rendering/UIIcons.h>
+#include <NoxUI/Rendering/UISvgIcons.h>
 #include <NoxUI/Widgets/UIButton.h>
 #include <NoxUI/Widgets/UICheckBox.h>
 #include <NoxUI/Widgets/UIImage.h>
@@ -160,8 +161,8 @@ namespace Nox
         class StatusTabButton final : public NoxUI::UIElement
         {
         public:
-            StatusTabButton(std::string label, std::function<void()> onClick)
-                : m_Label(std::move(label)), m_OnClick(std::move(onClick))
+            StatusTabButton(std::string label, std::string icon, std::function<void()> onClick)
+                : m_Label(std::move(label)), m_Icon(std::move(icon)), m_OnClick(std::move(onClick))
             {
                 HitTestMode = NoxUI::UIHitTestMode::Self;
                 VAlign = NoxUI::UIAlignment::Center;
@@ -183,7 +184,7 @@ namespace Nox
         protected:
             NoxUI::UIVec2 ComputeDesiredSize() override
             {
-                return { NoxUI::UILabel::MeasureText(m_Label, nullptr, kFont).x + 24.0f, kStatusBarHeight - 4.0f };
+                return { NoxUI::UILabel::MeasureText(m_Label, nullptr, kFont).x + 24.0f + (m_Icon.empty() ? 0.0f : kIcon + kIconGap), kStatusBarHeight - 4.0f };
             }
 
             void OnPaint(NoxUI::UIDrawList& d, const NoxUI::UITheme& theme) override
@@ -197,12 +198,24 @@ namespace Nox
                 const NoxUI::UIColor text = (Active || m_Hovered) ? theme.GetToken("Text", { 0.92f, 0.93f, 0.95f, 1.0f })
                                                                : theme.GetToken("TextMuted", { 0.58f, 0.62f, 0.69f, 1.0f });
                 const NoxUI::UIVec2 size = NoxUI::UILabel::MeasureText(m_Label, nullptr, kFont);
-                d.AddText(m_Label, nullptr, { b.Center().x - size.x * 0.5f, b.Center().y - size.y * 0.5f }, kFont, text);
+                // The icon left of the label, the pair centred.
+                const float total = size.x + (m_Icon.empty() ? 0.0f : kIcon + kIconGap);
+                float x = b.Center().x - total * 0.5f;
+                if (!m_Icon.empty())
+                {
+                    const NoxUI::UIVec2 iconMin{ x, b.Center().y - kIcon * 0.5f };
+                    NoxUI::UISvgIcons::Get().Draw(d, m_Icon, iconMin, iconMin + NoxUI::UIVec2{ kIcon, kIcon }, text, 2.0f);
+                    x += kIcon + kIconGap;
+                }
+                d.AddText(m_Label, nullptr, { x, b.Center().y - size.y * 0.5f }, kFont, text);
             }
 
         private:
             static constexpr float kFont = 14.0f;
+            static constexpr float kIcon = 14.0f;
+            static constexpr float kIconGap = 6.0f;
             std::string m_Label;
+            std::string m_Icon;
             std::function<void()> m_OnClick;
             bool m_Hovered = false;
         };
@@ -230,7 +243,14 @@ namespace Nox
             bool OnPointerLeave(const NoxUI::UIPointerEvent&) override { m_Hovered = false; return false; }
 
         protected:
-            NoxUI::UIVec2 ComputeDesiredSize() override { return { 150.0f, kStatusBarHeight - 4.0f }; }
+            // As wide as its two counts with their marks (drawn from the right edge in OnPaint), so it sits right after the Output
+            // Log tab.
+            NoxUI::UIVec2 ComputeDesiredSize() override
+            {
+                const float errorW = NoxUI::UILabel::MeasureText(std::to_string(m_Log.GetErrorCount()), nullptr, kFont).x;
+                const float warnW = NoxUI::UILabel::MeasureText(std::to_string(m_Log.GetWarningCount()), nullptr, kFont).x;
+                return { std::ceil(errorW + warnW + 64.0f), kStatusBarHeight - 4.0f };
+            }
 
             void OnPaint(NoxUI::UIDrawList& d, const NoxUI::UITheme& theme) override
             {
@@ -320,6 +340,13 @@ namespace Nox
         m_SceneHierarchyPanel.SetFocusEntityCallback([this](Entity entity) { FocusOnEntity(entity); });
         m_SceneHierarchyPanel.SetCreateShapeCallback([this](PrimitiveShape shape, const std::string& folder) { CreateShape(shape, folder); });
         m_SceneHierarchyPanel.SetSceneMutatedCallback([this]() { m_HistoryCheckRequested = true; });
+        // The entity count after the Scene Hierarchy's tab title (the dock space keeps it by title, so it stays when the panel moves).
+        m_SceneHierarchyPanel.SetEntityCountCallback([](size_t count)
+        {
+            if (UILayer* uiLayer = Application::Get().GetUILayer())
+                if (const auto& dock = uiLayer->GetDockSpaceRef())
+                    dock->SetPanelBadge("Scene Hierarchy", std::to_string(count));
+        });
         m_SceneHierarchyPanel.SetSelection(&m_Selection);
         m_InspectorPanel.SetSelection(&m_Selection);
 
@@ -4561,8 +4588,42 @@ namespace Nox
             m_SceneLoadProgressFill->FixedSize.x = std::clamp(m_SceneLoad->GetProgress(), 0.0f, 1.0f) * 300.0f;
     }
 
+    void EditorLayer::OpenProfilerWindow()
+    {
+        UILayer* uiLayer = Application::Get().GetUILayer();
+        if (!uiLayer)
+            return;
+        if (!m_ProfilerPanel.GetRoot())
+            m_ProfilerPanel.BuildUI(&uiLayer->GetContext());
+        OpenToolWindow("Profiler", m_ProfilerPanel.GetRoot(), { 1100.0f, 680.0f });
+    }
+
+    void EditorLayer::OpenRenderGraphWindow()
+    {
+        UILayer* uiLayer = Application::Get().GetUILayer();
+        if (!uiLayer)
+            return;
+        if (!m_RenderGraphPanel.GetRoot())
+        {
+            m_RenderGraphPanel.SetRenderer(m_Renderer);
+            m_RenderGraphPanel.BuildUI(&uiLayer->GetContext());
+        }
+        OpenToolWindow("Render Graph", m_RenderGraphPanel.GetRoot(), { 1000.0f, 700.0f });
+    }
+
     void EditorLayer::RefreshStatusBar()
     {
+        // The save state (right end): "All saved", or "Unsaved" with a dot while the scene, an asset editor or the mixer has changes.
+        if (m_StatusSaveState)
+        {
+            const bool unsaved = HasUnsavedChanges();
+            m_StatusSaveState->SetText(unsaved ? "Unsaved" : "All saved");
+            m_StatusSaveState->Icon = unsaved ? "lucide:circle-dot" : "lucide:check";
+            m_StatusSaveState->StyleVariant = unsaved ? "unsaved" : "";
+            m_StatusSaveState->Tooltip = unsaved ? "The scene, an asset editor or the mixer has unsaved changes. Click: Save All (File > Save All)."
+                                                 : "Nothing to save";
+        }
+
         auto* activity = static_cast<StatusActivityElement*>(m_StatusActivity.get());
         if (!activity || !m_Renderer || !Project::GetActive() || !Project::GetActive()->GetEditorAssetManager())
             return;
@@ -5594,11 +5655,12 @@ namespace Nox
         m_CenterArea->OnResized = [this](float fraction) { m_DrawerFraction = fraction; };
         m_DrawerPage = DrawerPage::None;
 
-        // Status bar: the drawer's tabs and what runs on the left, the log's warnings / errors on the right; toasts stack above it
+        // Status bar (sheet u10-4-ayu-mirage.png): the drawer's tabs, the log's warnings / errors beside the Output Log tab and what
+        // runs on the left; the Profiler and the Render Graph, and whether everything is saved, on the right. Toasts stack above it
         // at the right.
-        Ref<StatusTabButton> contentTab(new StatusTabButton("Content Drawer", [this]() { ToggleDrawer(DrawerPage::Content); }));
+        Ref<StatusTabButton> contentTab(new StatusTabButton("Content Drawer", "lucide:folder", [this]() { ToggleDrawer(DrawerPage::Content); }));
         contentTab->Tooltip = "The Content Browser (Ctrl+Space)";
-        Ref<StatusTabButton> logTab(new StatusTabButton("Output Log", [this]() { ToggleDrawer(DrawerPage::Log); }));
+        Ref<StatusTabButton> logTab(new StatusTabButton("Output Log", "lucide:square-terminal", [this]() { ToggleDrawer(DrawerPage::Log); }));
         logTab->Tooltip = "The Output Log and the console's Cmd line (the ` key)";
         m_ContentDrawerTab = contentTab;
         m_LogDrawerTab = logTab;
@@ -5607,7 +5669,32 @@ namespace Nox
         m_StatusActivity->Margin = NoxUI::UIThickness{ 8.0f, 0.0f, 0.0f, 0.0f };
         m_StatusActivity->Tooltip = "Imports, script builds, assets loading and textures streaming show here; Ready when nothing runs";
         m_StatusCounts = Ref<NoxUI::UIElement>(new StatusCountsElement(m_OutputLogPanel, [this]() { ShowOutputLog(); }));
-        m_StatusBar = NoxUI::HStack(4.0f, { contentTab, logTab, m_StatusActivity, m_StatusCounts }).Style("StatusBar").Background(true).Get();
+        auto statusIcon = [](const char* icon, const char* tooltip, std::function<void()> onClick)
+        {
+            auto button = NoxUI::Button(tooltip, std::move(onClick)).Tooltip(tooltip).Get();
+            button->StyleClass = "StatusIconButton";
+            button->Icon = icon;
+            button->IconReplacesText = true;
+            button->AutoIcon = false;
+            button->WidthMode = NoxUI::UISizeMode::Auto;
+            button->HeightMode = NoxUI::UISizeMode::Auto;
+            button->VAlign = NoxUI::UIAlignment::Center;
+            return button;
+        };
+        auto profilerButton = statusIcon("lucide:activity", "Profiler", [this]() { OpenProfilerWindow(); });
+        auto renderGraphButton = statusIcon("lucide:workflow", "Render Graph", [this]() { OpenRenderGraphWindow(); });
+        // Everything saved, or what is not (the scene, an asset editor, the mixer): a click saves all, as File > Save All.
+        auto saveState = NoxUI::Button("All saved", [this]() { if (HasUnsavedChanges()) m_Commands.Execute("File.SaveAll"); }).Get();
+        saveState->StyleClass = "StatusSaveState";
+        saveState->Icon = "lucide:check";
+        saveState->AutoIcon = false;
+        saveState->WidthMode = NoxUI::UISizeMode::Auto;
+        saveState->HeightMode = NoxUI::UISizeMode::Auto;
+        saveState->VAlign = NoxUI::UIAlignment::Center;
+        m_StatusSaveState = saveState;
+        m_StatusCounts->VAlign = NoxUI::UIAlignment::Center;
+        m_StatusBar = NoxUI::HStack(4.0f, { contentTab, logTab, m_StatusCounts, m_StatusActivity, profilerButton, renderGraphButton, saveState })
+                          .Style("StatusBar").Background(true).Get();
         m_StatusBar->PaddingFromStyle = true;
         m_StatusBar->WidthMode = NoxUI::UISizeMode::Fill;
         m_StatusBar->HeightMode = NoxUI::UISizeMode::Fixed;
@@ -5805,15 +5892,7 @@ namespace Nox
                         m_ProjectSettings.BuildUI(&uiLayer->GetContext());
                     OpenToolWindow("Project Settings", m_ProjectSettings.GetRoot(), { 1400.0f, 900.0f }, { 1100.0f, 700.0f });
                 }, false, true, false, false, "What the project keeps: start scene, render quality and its saved settings, game window, physical surfaces."},
-                {"Render Graph", "", [this, uiLayer]()
-                {
-                    if (!m_RenderGraphPanel.GetRoot())
-                    {
-                        m_RenderGraphPanel.SetRenderer(m_Renderer);
-                        m_RenderGraphPanel.BuildUI(&uiLayer->GetContext());
-                    }
-                    OpenToolWindow("Render Graph", m_RenderGraphPanel.GetRoot(), { 1000.0f, 700.0f });
-                }, false, true, false, false, "The frame's passes, resources, validation and a texture inspector; culling and LOD switches."},
+                {"Render Graph", "", [this]() { OpenRenderGraphWindow(); }, false, true, false, false, "The frame's passes, resources, validation and a texture inspector; culling and LOD switches."},
                 {"Content Browser", m_Commands.ShortcutText("Window.ContentDrawer"), [this]() { ShowPage(DrawerPage::Content); }, false, true, false, false,
                  "In the drawer over the viewport (or its tab, when it is docked in the layout)."},
                 {"Output Log", m_Commands.ShortcutText("Window.OutputLogCommand"), [this]() { ShowPage(DrawerPage::Log); }},
@@ -5821,12 +5900,7 @@ namespace Nox
                  [this]() { if (IsPanelDocked("Content Browser")) UndockPage(DrawerPage::Content); else DockPage(DrawerPage::Content); }},
                 {IsPanelDocked("Output Log") ? "Output Log: Back to Drawer" : "Output Log: Dock in Layout", "",
                  [this]() { if (IsPanelDocked("Output Log")) UndockPage(DrawerPage::Log); else DockPage(DrawerPage::Log); }},
-                {"Profiler", "", [this, uiLayer]()
-                {
-                    if (!m_ProfilerPanel.GetRoot())
-                        m_ProfilerPanel.BuildUI(&uiLayer->GetContext());
-                    OpenToolWindow("Profiler", m_ProfilerPanel.GetRoot(), { 1100.0f, 680.0f });
-                }, false, true, false, false, "Frame times, the frame's timeline per thread and GPU queue, scopes, spikes and captures."},
+                {"Profiler", "", [this]() { OpenProfilerWindow(); }, false, true, false, false, "Frame times, the frame's timeline per thread and GPU queue, scopes, spikes and captures."},
                 {"World Partition", "", [this, uiLayer]()
                 {
                     if (!m_WorldPartitionPanel.GetRoot())

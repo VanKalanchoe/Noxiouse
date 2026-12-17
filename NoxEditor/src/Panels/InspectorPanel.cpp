@@ -3,6 +3,7 @@
 #include "EditorSelection.h"
 #include "Panels/RendererSettingsPanel.h"
 #include <NoxUI/Widgets/UIPropertyRows.h>
+#include <NoxUI/Layout/UIWrapBox.h>
 #include "InspectorWidgets.h"
 #include "Panels/AssetPreviewRenderer.h"
 
@@ -663,8 +664,15 @@ namespace Nox
         nameRow->HeightMode = NoxUI::UISizeMode::Auto;
         nameRow->VAlign = NoxUI::UIAlignment::Center;
 
+        // The entity's size ("Inactive" in the warning colour when it is off): the last chip of the tag row.
         m_SubheaderLabel = NoxUI::Label("");
         m_SubheaderLabel->StyleClass = "InspectorMeta";
+        m_SubheaderLabel->PaddingFromStyle = true;
+        m_SubheaderLabel->DrawBackground = true;
+        m_TagRow = NoxUI::MakeUI<NoxUI::UIWrapBox>();
+        m_TagRow->StyleClass = "InspectorTags";
+        m_TagRow->WidthMode = NoxUI::UISizeMode::Fill;
+        m_TagRow->HeightMode = NoxUI::UISizeMode::Auto;
 
         m_SelectionBadge = NoxUI::Label("");
         m_SelectionBadge->StyleClass = "InspectorSelection";
@@ -678,15 +686,20 @@ namespace Nox
             m_Dirty = true;
         };
 
-        m_HeaderBox = NoxUI::VStack(0.0f, { nameRow, m_SubheaderLabel, m_SelectionBadge, m_FilterBar }).FillWidth();
+        m_HeaderBox = NoxUI::VStack(0.0f, { nameRow, m_TagRow, m_SelectionBadge, m_FilterBar }).FillWidth();
         m_HeaderBox->StyleClass = "InspectorHeader";
+        m_HeaderBox->PaddingFromStyle = true;
         m_HeaderBox->HeightMode = NoxUI::UISizeMode::Auto;
         m_HeaderBox->Visible = false;
 
         m_ScrollView = NoxUI::MakeUI<NoxUI::UIScrollView>();
         m_ScrollView->WidthMode = NoxUI::UISizeMode::Fill;
         m_ScrollView->HeightMode = NoxUI::UISizeMode::Fill;
-        m_ScrollView->ChildSpacing = 8.0f; // (the cards' gap: the theme's Card margin is 0, InspectorRoot's gap is 8)
+        m_ScrollView->ChildSpacing = 0.0f;
+        // The sections: flat (no card), a line between them, the full width of the panel (InspectorSections, InspectorSection).
+        m_Sections = NoxUI::VStack(0.0f, {}).FillWidth();
+        m_Sections->StyleClass = "InspectorSections";
+        m_Sections->HeightMode = NoxUI::UISizeMode::Auto;
 
         auto emptyTitle = NoxUI::Label("No Entity Selected");
         emptyTitle->StyleClass = "InspectorEmptyTitle";
@@ -879,6 +892,19 @@ namespace Nox
         {
             SyncLiveFields();
         }
+
+        // A tag was clicked: once its section has been laid out (a frame after the rebuild), put its top at the view's top.
+        if (!m_ScrollToSection.empty())
+        {
+            const auto it = m_SectionByTitle.find(m_ScrollToSection);
+            if (it == m_SectionByTitle.end())
+                m_ScrollToSection.clear();
+            else if (it->second->GetBounds().Height() > 0.5f)
+            {
+                m_ScrollView->ScrollOffsetY += it->second->GetBounds().Min.y - m_ScrollView->GetBounds().Min.y;
+                m_ScrollToSection.clear();
+            }
+        }
     }
 
     void InspectorPanel::SyncLiveFields()
@@ -904,6 +930,10 @@ namespace Nox
             return;
 
         m_ScrollView->ClearChildren();
+        m_Sections->ClearChildren();
+        m_ScrollView->AddChild(m_Sections);
+        m_SectionByTitle.clear();
+        std::vector<std::string> tagTitles; // (every component's section, also those the filter hides)
 
         if (!m_Primary || !m_Context)
         {
@@ -934,7 +964,7 @@ namespace Nox
             if (bounds.Valid)
             {
                 const glm::vec3 size = bounds.Size();
-                subText = "Size: " + WorldUnits::Format(size.x) + " x " + WorldUnits::Format(size.y) + " x " + WorldUnits::Format(size.z);
+                subText = "Size " + WorldUnits::Format(size.x) + " x " + WorldUnits::Format(size.y) + " x " + WorldUnits::Format(size.z);
             }
             if (inactive)
                 subText += subText.empty() ? "Inactive" : "  ·  Inactive";
@@ -966,6 +996,8 @@ namespace Nox
                             const std::function<void(CardBuilder&)>& populate,
                             bool bypassTitleFilter = false)
         {
+            if (title != "Transform")
+                tagTitles.push_back(title);
             if (!bypassTitleFilter && !MatchesFilter(filterLower, title))
                 return;
 
@@ -988,7 +1020,9 @@ namespace Nox
             };
             populate(builder);
 
-            m_ScrollView->AddChild(res.Card);
+            res.Card->StyleClass = "InspectorSection"; // (flat: the Inspector's sections, not cards)
+            m_SectionByTitle[title] = res.Card;
+            m_Sections->AddChild(res.Card);
         };
 
         EnsureCoreComponentReflectionRegistered();
@@ -1002,7 +1036,10 @@ namespace Nox
                 || MatchesFilter(filterLower, desc->Name);
             const bool fieldMatches = !titleMatches && AnyFieldMatchesFilter(filterLower, *desc, compPtr);
             if (!titleMatches && !fieldMatches)
+            {
+                tagTitles.push_back(desc->DisplayName); // (hidden by the filter; its tag still shows)
                 return;
+            }
 
             const std::string fieldFilter = titleMatches ? std::string() : filterLower;
             const bool removable = desc->HasFlag(TypeFlags::Removable);
@@ -3253,6 +3290,30 @@ namespace Nox
                          c.AddRow("", addBtn);
                      });
         }
+
+        // The tag row: a chip per component in the order of the sections (a click clears the filter, opens the section and
+        // scrolls to it), then the size chip.
+        m_TagRow->ClearChildren();
+        for (const std::string& title : tagTitles)
+        {
+            auto chip = NoxUI::Button(title, [this, title]()
+            {
+                if (m_FilterBar && !m_Filter.empty())
+                    m_FilterBar->SetQuery("", false);
+                m_Filter.clear();
+                m_ExpandedCards.Map[title] = true;
+                m_ScrollToSection = title;
+                m_Dirty = true;
+            }).Tooltip("Go to " + title).Get();
+            chip->StyleClass = "InspectorTag";
+            chip->AutoIcon = false;
+            chip->WidthMode = NoxUI::UISizeMode::Auto;
+            chip->HeightMode = NoxUI::UISizeMode::Auto;
+            m_TagRow->AddChild(chip);
+        }
+        if (m_SubheaderLabel)
+            m_TagRow->AddChild(m_SubheaderLabel);
+        m_TagRow->Visible = !tagTitles.empty() || (m_SubheaderLabel && m_SubheaderLabel->Visible);
     }
 
     void InspectorPanel::ShowAddComponentMenu(const NoxUI::UIRect& triggerBounds)

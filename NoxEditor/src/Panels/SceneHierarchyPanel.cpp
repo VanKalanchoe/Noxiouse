@@ -431,10 +431,15 @@ namespace Nox
         if (m_Filtering)
             std::snprintf(buf, sizeof(buf), "%zu / %zu matching", m_MatchedEntities, m_TotalEntities);
         else if (!Sel().IsEmpty())
-            std::snprintf(buf, sizeof(buf), "%zu entities  |  %zu selected", m_TotalEntities, Sel().Count());
+            std::snprintf(buf, sizeof(buf), "%zu entities  ·  %zu selected", m_TotalEntities, Sel().Count());
         else
             std::snprintf(buf, sizeof(buf), "%zu entities", m_TotalEntities);
         m_CountLabel->Text = buf;
+        if (m_OnEntityCount && m_ReportedEntityCount != m_TotalEntities)
+        {
+            m_ReportedEntityCount = m_TotalEntities;
+            m_OnEntityCount(m_TotalEntities);
+        }
     }
 
     uint64_t SceneHierarchyPanel::ComputeSceneSignature() const

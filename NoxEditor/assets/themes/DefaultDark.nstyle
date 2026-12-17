@@ -20,6 +20,7 @@ tokens:
   SurfaceOn: "#3F4655"
   Field: "#242936"
   Border: "#2F3542"
+  TreeGuide: "#2F3542"     # the Scene Hierarchy's and folder trees' indent guides (the lines' colour)
   BorderHover: "#3F4655"
   FocusEdge: "#707A8C"
   Accent: "#FEFAEC"
@@ -569,21 +570,62 @@ styles:
 
   # The Inspector (sheet u9c-2-inspector.png): 8 around and between the header and the cards; the header's lines 6 apart, the
   # Active switch, the name and Add 8 apart.
+  # The Inspector (U10 part 4 B, sheet u10-4-ayu-mirage.png): no padding at the sides, so the lines between its sections run the
+  # panel's full width; a line under the header (divider); the header has its own side padding.
   InspectorRoot:
-    padding: 8
+    padding: [0, 8, 0, 0]
     gap: 8
     min_width: 320
+    divider: "$Border"
 
   InspectorHeader:
+    padding: [8, 0]
     gap: 6
 
   InspectorNameRow:
     gap: 8
 
-  # The line under the name (the entity's size; "Inactive" in the warning colour when the entity is off).
-  InspectorMeta:
-    font_size: 14
+  # Under the name: a chip per component (InspectorTag; a click goes to its section), then the size chip (InspectorMeta).
+  InspectorTags:
+    gap: 4
+
+  InspectorTag:
+    fill: "$Surface1"
+    border_thickness: 0
+    corner_radius: 6
+    padding: [8, 0]
+    height: 24
+    font_size: 13
     text_color: "$TextMuted"
+
+  "InspectorTag:hover":
+    fill: "$Surface3"
+    text_color: "$Text"
+
+  "InspectorTag:pressed":
+    fill: "$SurfaceOn"
+    text_color: "$Text"
+
+  # The size chip ("Inactive" in the warning colour when the entity is off).
+  InspectorMeta:
+    fill: "$Surface1"
+    corner_radius: 6
+    padding: [8, 4]
+    font_size: 13
+    text_color: "$TextMuted"
+
+  # A component's section: flat, the panel's colour (fields in it take the normal field colour); a 1 px line between sections.
+  InspectorSections:
+    gap: 0
+    divider: "$Border"
+
+  InspectorSection:
+    fill: "#00000000"
+    border_thickness: 0
+    corner_radius: 0
+    padding: 0
+    text_color: "$Text"
+    font_size: 16
 
   "InspectorMeta.inactive":
     text_color: "$Warning"
@@ -995,10 +1037,11 @@ styles:
       underline_inset: 0
       underline_height: 2
 
-  # The menu row (menus, the play controls, VSync / FPS) and the status bar: the panels' colour, a 1 px line to the panels
-  # (EditorShell's divider).
+  # The menu row (menus, the play controls, VSync / FPS): the tab rows' darker band (Ayu's titleBar.activeBackground), so the menu
+  # row and the tab rows under it read as one frame around the panels (user's test 2026-12-17). The status bar keeps the panels'
+  # colour for now, with a 1 px line above it (EditorShell's divider).
   MenuBar:
-    fill: "$Background"
+    fill: "$TabRow"
     border_thickness: 0
     corner_radius: 0
     padding: [6, 2]
@@ -1155,6 +1198,35 @@ styles:
     corner_radius: 0
     padding: [4, 2]
     gap: 4
+  # The status bar's right end: the Profiler and Render Graph buttons (icons), and the save state ("All saved" / "Unsaved").
+  StatusIconButton:
+    fill: "#00000000"
+    border_thickness: 0
+    corner_radius: 4
+    padding: [6, 0]
+    height: 26
+    font_size: 14
+    text_color: "$TextMuted"
+
+  "StatusIconButton:hover":
+    fill: "$StatusTabHover"
+    text_color: "$Text"
+
+  StatusSaveState:
+    fill: "#00000000"
+    border_thickness: 0
+    corner_radius: 4
+    padding: [8, 0]
+    height: 26
+    font_size: 14
+    text_color: "$TextMuted"
+
+  "StatusSaveState:hover":
+    fill: "$StatusTabHover"
+
+  "StatusSaveState.unsaved":
+    text_color: "$Text"
+
   # Play / Players / Play Settings in the menu row: plain icon buttons, no pill behind them.
   PlayControls:
     fill: "#00000000"
