@@ -23,7 +23,8 @@ namespace Nox
     // How a preview is lit: by two lights of its own that turn with its camera, as Unity's and Godot's material previews are lit
     // (a white key light from the upper left in front, the brightness of a new scene's sun; a dimmer, slightly blue fill light from
     // the right), LightYaw / LightPitch turning them further (degrees, round the camera's up and right axes; UE's "L + drag"); or by
-    // the open scene's lights (SceneLights). The environment -- ambient light and reflections -- is the scene's either way.
+    // the open scene's lights (SceneLights). With their own lights they also have their own environment (ambient light and
+    // reflections: the sky of a new scene, without clouds, Renderer::SetPreviewEnvironment); with the scene's, the scene's.
     struct PreviewLighting
     {
         bool SceneLights = false;

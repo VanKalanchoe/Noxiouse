@@ -655,6 +655,10 @@ namespace Nox
         };
         static constexpr uint32_t MaxExtraViewLights = 4;
         void SetExtraViewLights(uint32_t index, std::span<const ExtraViewLight> lights);
+        // The asset previews' own environment, their ambient light and reflections while they have their own lights (Unity's
+        // PreviewRenderUtility and Godot's material preview do not use the open scene's either): a procedural sky (without clouds)
+        // rendered once into textures of its own, again only when the settings change. Main thread.
+        void SetPreviewEnvironment(const SkyAtmosphereSettings& settings);
         // A ray against the scene's geometry (ray query on the TLAS: the real surface, not bounding boxes), answered a frame or two
         // later on the main thread: the distance to the first opaque surface, or a miss (also without ray tracing / a TLAS).
         // Up to shaderio::EDITOR_RAYCAST_MAX a frame; more wait for the next one.
@@ -1338,6 +1342,7 @@ namespace Nox
         void createProceduralSkyPipelines();
         void createProceduralSkyResources();
         void addProceduralSkyPass();
+        void addPreviewEnvironmentPass();
         shaderio::PushConstantSkyAtmosphere makeSkyAtmospherePush(const SkyAtmosphereSettings& settings, const glm::vec2& cloudOffsetKm,
                                                                   float viewerAltitudeKm) const;
         // The height the sky is seen from (km): the settings' altitude of the world origin plus the camera's.
@@ -3528,6 +3533,20 @@ namespace Nox
         // Storage slots: [transmittance, multiple scattering, environment mips..., irradiance mips..., prefiltered mips...,
         // aerial perspective].
         std::vector<uint32_t> m_skyStorageSlots;
+        // SetPreviewEnvironment's sky: its LUTs and cubes, their storage slots (RecordSkyUpdate's order); Ready once rendered.
+        struct PreviewEnvironment
+        {
+            Ref<Texture2D> TransmittanceLut;
+            Ref<Texture2D> MultiScatteringLut;
+            Ref<Texture2D> Environment;
+            Ref<Texture2D> Irradiance;
+            Ref<Texture2D> Prefiltered;
+            std::vector<uint32_t> StorageSlots;
+            SkyAtmosphereSettings Settings;
+            bool Dirty = false;
+            bool Ready = false;
+        };
+        PreviewEnvironment m_previewEnvironment;
         HeightFogSettings m_heightFog;
         bool m_proceduralSkyActive = false;
         bool m_skyLutsDirty = false;

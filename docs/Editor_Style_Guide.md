@@ -216,6 +216,7 @@ Panels name a class, never a size or a colour. The ones added for U9 (all in `De
 | EditorShell, `.NoDividerBefore` | the editor's root column: 1 px lines between menu row, workspace and status bar; a child that skips the line above it |
 | PlayControls | the Play / Pause / Stop group in the menu row (flat tool buttons, Play's icon in Success) |
 | InspectorSections, InspectorSection | the Inspector's components: one under the other with a full-width line between (divider), each flat (no fill, no rounding) |
+| DetailsSections (code) | a Details panel's sections -- the Material window, the Inspector's material slot, the mesh editors next: `InspectorSection` cards in an `InspectorSections` stack, the same look as the Inspector's components |
 | MaterialEditorRoot, MaterialEditorBody, MaterialPreview, .MaterialDetails | the Material window: the page with a line under the toolbar; preview and details side by side with a line between (a horizontal stack's divider); the preview's backdrop; the details column's width (440) |
 | ViewportBarButton.on, ToolButton:disabled | the picked button of a viewport-style bar (the preview's shape); a tool that cannot be used now (Save with nothing to save) |
 | StatusIconButton, StatusSaveState (.unsaved) | the status bar's Profiler / Render Graph icons; "All saved" / "Unsaved" at its right end |
