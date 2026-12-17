@@ -1,0 +1,131 @@
+#pragma once
+
+#include <cstdint>
+#include <functional>
+#include <string>
+#include <unordered_map>
+#include <vector>
+
+#include "NoxCore/Asset/AssetMetadata.h"
+#include "NoxCore/Core/Ref.h"
+#include "Panels/AssetEditor.h"
+#include "Panels/AssetPreviewRenderer.h"
+
+namespace NoxUI
+{
+    class UIButton;
+    class UIDragScalar;
+    class UILabel;
+    class UISegmentedControl;
+    class UIStackBox;
+    class UITreeView;
+}
+
+namespace Nox
+{
+    class Scene;
+
+    // A mesh or a static mesh in its own window (sheet docs/ui-concepts/mesh-b.png, the user's pick): Unreal's Skeletal Mesh Editor
+    // layout (dev.epicgames.com "Skeletal Mesh Editor": Skeleton Tree | Viewport | Details) and Godot's Advanced Import Settings
+    // (trees | 3D preview | inspector). Left, what the mesh is made of in tabs -- Skeleton (bones and their sockets; skeletal meshes),
+    // Nodes (the model's nodes and their submeshes), Materials (its material slots); in the middle the live preview with its own view
+    // modes and its own cluster LOD settings (Renderer::SetExtraViewLod: they leave the scene's viewports alone), the bones drawn over
+    // it; right, the Details of what is picked. Material slots and sockets are the asset's (AssetMetadata::MaterialSlots /
+    // Sockets, kept in the registry): a change applies at once, to the preview and to every entity drawing the mesh.
+    class MeshEditor final : public AssetEditor
+    {
+    public:
+        struct Hooks
+        {
+            std::function<Ref<Scene>()> ActiveScene; // told to register the mesh's entities again when a slot changes
+        };
+
+        MeshEditor(AssetHandle mesh, Hooks hooks);
+
+        AssetHandle GetHandle() const override { return m_Handle; }
+        const std::string& GetName() const override { return m_Name; }
+        const char* GetKind() const override { return "mesh"; }
+        std::string GetWindowTitle() const override;
+        NoxUI::UIVec2 GetDefaultSize() const override { return { 1280.0f, 760.0f }; }
+
+        Ref<NoxUI::UIElement> BuildUI() override;
+        void Update() override;
+
+        // What is picked in the outline (and shown in Details), and what the preview draws over the picture.
+        enum class PickKind : uint8_t { Asset, Node, Submesh, Slot, Bone, Socket };
+        struct Pick
+        {
+            PickKind Kind = PickKind::Asset;
+            int32_t Index = -1; // node / submesh / slot / skeleton node / socket index
+        };
+        // A skeleton node's bind pose in the mesh's space (the inverse of its inverse bind matrix), for the bones over the preview.
+        struct Joint
+        {
+            int32_t Node = -1;
+            std::string Name; // the skeleton node's (sockets name their bone)
+            int32_t Parent = -1; // the nearest joint above it (an index into the joints), -1: none
+            glm::mat4 BindPose{ 1.0f };
+        };
+        // A material slot (one per material the mesh was imported with, as Unreal lists them): its submeshes.
+        struct Slot
+        {
+            AssetHandle Imported = 0;
+            std::string Name;
+            std::vector<uint32_t> Submeshes;
+        };
+
+    private:
+        enum class OutlineTab : uint8_t { Skeleton, Nodes, Materials };
+
+        bool LoadMesh();            // the mesh (and its skeleton) loaded: the slots, joints and sockets read; false while loading
+        void RebuildOutline();
+        void RebuildDetails();
+        void SetTab(OutlineTab tab);
+        void SetPick(const Pick& pick);
+        void RefreshViewButtons();
+        void ApplySlot(const Slot& slot, AssetHandle material);
+        void ApplySubmeshMaterial(uint32_t submesh, AssetHandle material);
+        void CommitSockets();       // the working copy into the skeleton's registry entry
+        std::string UniqueSocketName(const std::string& base) const;
+        void AddSocket(const std::string& bone);
+        AssetHandle SlotMaterial(uint32_t submesh) const; // what the asset's slots say for it now (0: the imported one)
+
+        AssetHandle m_Handle = 0;
+        std::string m_Name;
+        AssetType m_Type = AssetType::None;
+        Hooks m_Hooks;
+        bool m_Loaded = false;
+        AssetHandle m_Skeleton = 0;
+        std::vector<AssetHandle> m_Animations;
+        std::vector<Slot> m_Slots;
+        std::vector<Joint> m_Joints;
+        std::vector<SkeletonSocket> m_Sockets; // the skeleton's (working copy, written to its registry entry on every change)
+
+        OutlineTab m_Tab = OutlineTab::Nodes;
+        Pick m_Pick;
+        std::string m_Search; // lower case
+        std::unordered_map<std::string, bool> m_ExpandedSections;
+        std::unordered_map<uint64_t, bool> m_Collapsed; // tree rows closed by the user
+        bool m_RebuildOutline = true;
+        bool m_RebuildDetails = true;
+
+        LivePreviewOptions m_View;
+        bool m_ShowBones = true;
+        glm::vec3 m_SocketRotationDegrees{ 0.0f }; // the picked socket's rotation as the Details field shows it
+
+        Ref<NoxUI::UISegmentedControl> m_Tabs;
+        Ref<NoxUI::UITreeView> m_Tree;
+        Ref<NoxUI::UIStackBox> m_Details;
+        Ref<NoxUI::UIElement> m_Preview;
+        Ref<NoxUI::UIButton> m_LitButton;
+        Ref<NoxUI::UIButton> m_UnlitButton;
+        Ref<NoxUI::UIButton> m_LodColorsButton;
+        Ref<NoxUI::UIButton> m_WireButton;
+        Ref<NoxUI::UIButton> m_BonesButton;
+        Ref<NoxUI::UIButton> m_FullDetailButton;
+        Ref<NoxUI::UIButton> m_LightsButton;
+        Ref<NoxUI::UIDragScalar> m_LodError;
+        Ref<NoxUI::UILabel> m_Distance;
+        Ref<NoxUI::UIButton> m_AnimationButton;
+    };
+}

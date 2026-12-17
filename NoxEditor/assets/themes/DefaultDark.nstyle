@@ -128,6 +128,10 @@ tokens:
   Radio: "#484F5E"
   # A picture of a screen (Packaged Game > Window Mode, the taskbar under Description > Icon): darker than the page.
   Screen: "#181C26"
+  # The Mesh window's preview: the skeleton's bones, the picked bone or socket, and sockets.
+  PreviewBone: "#CAC8C1"
+  PreviewBoneSelected: "#FFCC66"
+  PreviewSocket: "#87D96C"
 
 # Switches the editor reads (UITheme::GetSetting).
 settings:
@@ -584,6 +588,9 @@ styles:
     padding: 0
   ".MaterialDetails":
     width: 440
+  # The Mesh window's outline column (Skeleton / Nodes / Materials).
+  ".MeshOutline":
+    width: 300
   ClipTimeline:
     height: 40
 
@@ -1175,6 +1182,12 @@ styles:
   "ViewportBarButton.on:hover":
     fill: "$SurfaceOn"
     border_color: "$SurfaceOn"
+
+  # A readout in a viewport bar (the Mesh window's camera distance).
+  ViewportBarText:
+    padding: [8, 0]
+    font_size: 13
+    text_color: "$TextMuted"
 
   # The scene's and the asset editors' tabs over the viewports, like the docked panels' tabs: a dark row (DocTabRow), each tab a
   # full-height cell; the open one ("on") in the work area's colour, joined to the tool strip under it, with the line under it.

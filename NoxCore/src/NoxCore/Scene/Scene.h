@@ -44,6 +44,8 @@ namespace Nox
     class Scene : public Asset
     {
     public:
+        // The entities drawing this mesh register their draws again (its material slots changed on the asset: the Mesh window).
+        void RefreshMeshEntities(AssetHandle mesh);
         Scene();
         ~Scene();
 

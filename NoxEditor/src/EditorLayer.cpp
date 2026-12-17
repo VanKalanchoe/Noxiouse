@@ -17,6 +17,7 @@
 #include "Panels/VfxEditor.h"
 #include "Panels/UIStudioEditor.h"
 #include "Panels/MaterialEditor.h"
+#include "Panels/MeshEditor.h"
 #include "Panels/InputAssetEditors.h"
 #include "Panels/MaterialEdits.h"
 
@@ -6034,7 +6035,7 @@ namespace Nox
         }
         if (!m_AssetEditors.HasEditorFor(type))
             Notify(NoxUI::UINotificationSeverity::Info, "No editor for " + AssetDisplayName(handle) + " yet",
-                   "NoxEditor opens scenes, prefabs, materials, graphs, animation clips and timelines so far; the old NoxEditor has the other editors.");
+                   "NoxEditor opens scenes, prefabs, materials, meshes, graphs, animation clips and timelines so far; the old NoxEditor has the other editors.");
     }
 
     void EditorLayer::RegisterAssetEditors()
@@ -6045,6 +6046,15 @@ namespace Nox
         registry.Register(AssetType::AudioGraph, graph);
         registry.Register(AssetType::MaterialGraph, graph);
         registry.Register(AssetType::Material, [](AssetHandle handle) -> std::unique_ptr<AssetEditor> { return std::make_unique<MaterialEditor>(handle); });
+        // Meshes (.nmesh skinned, .nsmesh static): the Mesh window -- outline, preview with its own LOD settings, details.
+        const auto mesh = [this](AssetHandle handle) -> std::unique_ptr<AssetEditor>
+        {
+            MeshEditor::Hooks hooks;
+            hooks.ActiveScene = [this]() { return m_ActiveScene; };
+            return std::make_unique<MeshEditor>(handle, std::move(hooks));
+        };
+        registry.Register(AssetType::Mesh, mesh);
+        registry.Register(AssetType::StaticMesh, mesh);
         registry.Register(AssetType::AnimationSequence, [](AssetHandle handle) -> std::unique_ptr<AssetEditor> { return std::make_unique<AnimationClipEditor>(handle); });
         registry.Register(AssetType::InputAction, [](AssetHandle handle) -> std::unique_ptr<AssetEditor> { return std::make_unique<InputActionEditor>(handle); });
         registry.Register(AssetType::InputMappingContext, [](AssetHandle handle) -> std::unique_ptr<AssetEditor> { return std::make_unique<InputMappingContextEditor>(handle); });

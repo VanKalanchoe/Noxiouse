@@ -320,8 +320,36 @@ namespace Nox
             if (!Place(material, LiveStage(chosen), slot.Placed, true, options.Shape))
                 return GetThumbnail(material).get();
         }
-        Submit(view, slot.Placed, width, height, options.Zoom, options.Pitch, options.Yaw, options.Lighting);
+        Submit(view, slot.Placed, width, height, options.Zoom, options.Pitch, options.Yaw, options.Lighting, &options, &slot.Camera);
         return renderer->GetExtraViewTexture(view);
+    }
+
+    void AssetPreviewRenderer::RefreshAsset(AssetHandle asset)
+    {
+        Renderer* renderer = GetRenderer();
+        for (uint32_t i = 0; i < MaxLiveSlots; ++i)
+        {
+            if (asset != 0 && m_LiveSlots[i].Placed.Asset == asset)
+            {
+                Remove(m_LiveSlots[i].Placed); // (GetLivePreview places it again, with the asset as it is now)
+                if (renderer)
+                    renderer->ReleaseExtraView(Renderer::LivePreviewView + i);
+            }
+        }
+        Invalidate(asset);
+    }
+
+    bool AssetPreviewRenderer::GetLivePreviewCamera(AssetHandle asset, LivePreviewCamera& out) const
+    {
+        for (const LiveSlot& slot : m_LiveSlots)
+        {
+            if (asset != 0 && slot.Placed.Asset == asset && slot.RequestedFrame + 1 >= m_Frame)
+            {
+                out = slot.Camera;
+                return true;
+            }
+        }
+        return false;
     }
 
     Texture2D* AssetPreviewRenderer::GetAnimationPreview(AssetHandle mesh, AssetHandle skeleton, AssetHandle clip, float time, uint32_t size)
@@ -668,6 +696,7 @@ namespace Nox
         placement.Assets.push_back(asset);
         placement.Assets.insert(placement.Assets.end(), missing.begin(), missing.end());
         placement.Center = origin + glm::dvec3((lowest + highest) * 0.5f);
+        placement.LocalCenter = (lowest + highest) * 0.5f;
         placement.Radius = std::max(glm::length(highest - lowest) * 0.5f, WorldUnits::FromMeters(0.001f));
         out = std::move(placement);
         return true;
@@ -681,7 +710,7 @@ namespace Nox
     }
 
     void AssetPreviewRenderer::Submit(uint32_t view, const Placement& placement, uint32_t width, uint32_t height, float framing, float pitch,
-                                      float yaw, const PreviewLighting& lighting)
+                                      float yaw, const PreviewLighting& lighting, const LivePreviewOptions* options, LivePreviewCamera* cameraOut)
     {
         Renderer* renderer = GetRenderer();
         if (!renderer)
@@ -726,7 +755,33 @@ namespace Nox
         renderer->SetExtraViewLights(view, std::span<const Renderer::ExtraViewLight>(lights.data(), lightCount));
         // The live previews are drawn supersampled (4 samples a pixel: smooth edges and highlights -- they have no TAA); a thumbnail
         // is already drawn at twice its size and averaged after the read-back (SaveCached).
-        const uint32_t flags = view == Renderer::ThumbnailView ? 0u : static_cast<uint32_t>(Renderer::ExtraViewSupersample);
+        uint32_t flags = view == Renderer::ThumbnailView ? 0u : static_cast<uint32_t>(Renderer::ExtraViewSupersample);
+        Renderer::ExtraViewLod lod;
+        if (options)
+        {
+            if (options->Unlit)
+                flags |= Renderer::ExtraViewUnlit;
+            if (options->Wireframe)
+                flags |= Renderer::ExtraViewWireframe;
+            if (options->ClusterLod)
+                flags |= Renderer::ExtraViewClusterLod;
+            lod.Own = options->Lod.Own;
+            lod.ErrorPixels = options->Lod.ErrorPixels;
+            lod.FullDetail = options->Lod.FullDetail;
+        }
+        renderer->SetExtraViewLod(view, lod);
         renderer->SubmitExtraView(view, camera, nri::Extent2D{ width, height }, nullptr, true, flags);
+
+        if (cameraOut)
+        {
+            // Around the asset's centre (float precision is enough there): the camera's view and a projection with y up.
+            const glm::vec3 eye = glm::vec3(camera.GetPosition() - placement.Center);
+            const glm::mat4 viewMatrix = glm::lookAt(eye, eye + camera.GetForwardDirection(), camera.GetUpDirection());
+            const glm::mat4 projection = glm::perspective(glm::radians(FieldOfView), aspect, nearClip, distance * 4.0f);
+            cameraOut->ViewProjection = projection * viewMatrix;
+            cameraOut->LocalCenter = placement.LocalCenter;
+            cameraOut->Distance = distance;
+            cameraOut->Radius = placement.Radius;
+        }
     }
 }

@@ -34,7 +34,18 @@ namespace Nox
             return index < m_Materials.size() ? m_Materials[index] : defaultMaterial;
         }
         const std::vector<AssetHandle>& GetMaterialAssets() const { return m_MaterialAssets; }
-        void SetMaterialAssets(std::vector<AssetHandle> assets) { m_MaterialAssets = std::move(assets); }
+        // `imported`: the .nmat each submesh was imported with, when slots set on the asset (AssetMetadata::MaterialSlots) replaced
+        // some (empty: the same as the material assets).
+        void SetMaterialAssets(std::vector<AssetHandle> assets, std::vector<AssetHandle> imported = {})
+        {
+            m_MaterialAssets = std::move(assets);
+            m_ImportedMaterialAssets = std::move(imported);
+        }
+        // The .nmat a submesh was imported with (what the slot goes back to), whatever the asset's slots say.
+        const std::vector<AssetHandle>& GetImportedMaterialAssets() const
+        {
+            return m_ImportedMaterialAssets.empty() ? m_MaterialAssets : m_ImportedMaterialAssets;
+        }
         // Material variants (KHR_materials_variants): per submesh its mappings (empty when the mesh has none), and the .nmat of each
         // mapping (same shape, linked by the asset manager like the materials).
         const std::vector<std::vector<MaterialVariantMapping>>& GetMaterialVariants() const { return m_MaterialVariants; }
@@ -73,6 +84,7 @@ namespace Nox
         std::vector<MeshHandle> m_SubMeshes;
         std::vector<MaterialData> m_Materials;
         std::vector<AssetHandle> m_MaterialAssets;
+        std::vector<AssetHandle> m_ImportedMaterialAssets;
         std::vector<std::vector<MaterialVariantMapping>> m_MaterialVariants;
         std::vector<std::vector<AssetHandle>> m_VariantMaterialAssets;
         AssetHandle m_SkeletonAsset = 0;
@@ -110,7 +122,18 @@ namespace Nox
             return index < m_Materials.size() ? m_Materials[index] : defaultMaterial;
         }
         const std::vector<AssetHandle>& GetMaterialAssets() const { return m_MaterialAssets; }
-        void SetMaterialAssets(std::vector<AssetHandle> assets) { m_MaterialAssets = std::move(assets); }
+        // `imported`: the .nmat each submesh was imported with, when slots set on the asset (AssetMetadata::MaterialSlots) replaced
+        // some (empty: the same as the material assets).
+        void SetMaterialAssets(std::vector<AssetHandle> assets, std::vector<AssetHandle> imported = {})
+        {
+            m_MaterialAssets = std::move(assets);
+            m_ImportedMaterialAssets = std::move(imported);
+        }
+        // The .nmat a submesh was imported with (what the slot goes back to), whatever the asset's slots say.
+        const std::vector<AssetHandle>& GetImportedMaterialAssets() const
+        {
+            return m_ImportedMaterialAssets.empty() ? m_MaterialAssets : m_ImportedMaterialAssets;
+        }
         // Material variants (KHR_materials_variants): per submesh its mappings (empty when the mesh has none), and the .nmat of each
         // mapping (same shape, linked by the asset manager like the materials).
         const std::vector<std::vector<MaterialVariantMapping>>& GetMaterialVariants() const { return m_MaterialVariants; }
@@ -143,6 +166,7 @@ namespace Nox
         std::vector<MeshHandle> m_SubMeshes;
         std::vector<MaterialData> m_Materials;
         std::vector<AssetHandle> m_MaterialAssets;
+        std::vector<AssetHandle> m_ImportedMaterialAssets;
         std::vector<std::vector<MaterialVariantMapping>> m_MaterialVariants;
         std::vector<std::vector<AssetHandle>> m_VariantMaterialAssets;
         AssetHandle m_SkeletonAsset = 0;

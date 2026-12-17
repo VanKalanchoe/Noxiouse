@@ -32,6 +32,16 @@ namespace Nox
         float LightPitch = 0.0f;
     };
 
+    // A preview's own cluster LOD settings (the Mesh window's; Renderer::SetExtraViewLod), so changing them leaves the scene's viewports
+    // as they are: the error a cluster may have in pixels (as the Render Graph window's LOD Error (px)) and Full Detail (only the
+    // original clusters). Own false: the renderer's settings.
+    struct PreviewLod
+    {
+        bool Own = false;
+        float ErrorPixels = 1.0f;
+        bool FullDetail = false;
+    };
+
     struct LivePreviewOptions
     {
         PrimitiveShape Shape = PrimitiveShape::Sphere;
@@ -39,6 +49,23 @@ namespace Nox
         float Yaw = -35.0f;
         float Zoom = 1.0f;
         PreviewLighting Lighting;
+        // The Mesh window's view modes: base colours without lighting, the triangles' edges over the image, each cluster in the
+        // colour of its LOD level (Renderer::ExtraViewUnlit / ExtraViewWireframe / ExtraViewClusterLod).
+        bool Unlit = false;
+        bool Wireframe = false;
+        bool ClusterLod = false;
+        PreviewLod Lod;
+    };
+
+    // Where a live preview's camera was last frame, for what the window draws over the picture (the Mesh window's bones): a point in
+    // the previewed asset's own space projects with ViewProjection * (point - LocalCenter, 1) (clip space, y up); Distance is from
+    // the camera to the asset's centre (world units).
+    struct LivePreviewCamera
+    {
+        glm::mat4 ViewProjection{ 1.0f };
+        glm::vec3 LocalCenter{ 0.0f };
+        float Distance = 0.0f;
+        float Radius = 0.0f; // the asset's bounding sphere (world units)
     };
 
     // Rendered previews of assets (docs/Editor_Features_Plan_2026-10.md B1 / B2), drawn by the renderer's extra views
@@ -72,7 +99,13 @@ namespace Nox
 
         // The material on a shape (options), `width` x `height` pixels, null until the first image is drawn. Call every frame it is
         // shown.
+        // A mesh or static mesh shows itself (options.Shape is not used).
         Texture2D* GetLivePreview(AssetHandle material, uint32_t width, uint32_t height, const LivePreviewOptions& options = {});
+        // The asset's draws changed (a mesh's material slots): its live previews place it again on their next frame, its thumbnail
+        // is drawn again.
+        void RefreshAsset(AssetHandle asset);
+        // The camera of the live preview showing this asset, false when none does.
+        bool GetLivePreviewCamera(AssetHandle asset, LivePreviewCamera& out) const;
         // A skeletal mesh posed by a clip at `time` seconds (the Animation Clip window), square at `size` pixels, null until the first
         // image is drawn. Call every frame it is shown.
         Texture2D* GetAnimationPreview(AssetHandle mesh, AssetHandle skeleton, AssetHandle clip, float time, uint32_t size);
@@ -92,6 +125,7 @@ namespace Nox
             std::vector<AssetHandle> Assets; // what it draws with (the asset, the sphere, materials)
             std::vector<uint32_t> Instances;
             glm::dvec3 Center{ 0.0 }; // world (double precision: large world coordinates)
+            glm::vec3 LocalCenter{ 0.0f }; // the same point in the asset's own space
             float Radius = 1.0f;
         };
         // Puts the asset (a mesh, or a material on the sphere) on the stage `stageOffset` from the render origin; false while its assets still load
@@ -102,8 +136,10 @@ namespace Nox
         void Remove(Placement& placement);
         // From the front right and a little above by default (pitch / yaw in degrees), the bounds' sphere filling the view times framing.
         // Lit by the preview's own lights unless lighting says the scene's (thumbnails and the animation preview: always its own).
+        // `options` (a live preview's): its view modes and LOD settings; `camera`: where its camera is, for GetLivePreviewCamera.
         void Submit(uint32_t view, const Placement& placement, uint32_t width, uint32_t height, float framing = 1.0f,
-                    float pitch = 22.0f, float yaw = -35.0f, const PreviewLighting& lighting = {});
+                    float pitch = 22.0f, float yaw = -35.0f, const PreviewLighting& lighting = {}, const LivePreviewOptions* options = nullptr,
+                    LivePreviewCamera* camera = nullptr);
 
         // The thumbnail cache on disk: <project>/Cache/Thumbnails/<handle>.nthumb (width, height, the image's 4-byte texels).
         static std::filesystem::path CachePath(AssetHandle handle);
@@ -129,6 +165,7 @@ namespace Nox
             Placement Placed;
             PrimitiveShape Shape = PrimitiveShape::Sphere;
             uint64_t RequestedFrame = 0;
+            LivePreviewCamera Camera;
         };
 
         static constexpr uint32_t MaxLiveSlots = 4;

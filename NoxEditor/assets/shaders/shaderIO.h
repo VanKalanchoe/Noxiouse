@@ -517,7 +517,7 @@ struct UniformBufferObject
     // plane for the error projection, 1 to draw only the original clusters; ClusterStats of the visibility passes.
     float lodErrorThreshold;
     float lodCameraNear;
-    uint32_t lodFullDetail;
+    uint32_t lodFullDetail; // LOD_FULL_DETAIL, LOD_SHOW_LEVELS
     uint64_t clusterStatsReference;
 
     // World units per meter (docs/Units_And_World_Tools_Plan_2026.md, U6): 1 while the project is in meters, 100 for a centimeter
@@ -1405,6 +1405,10 @@ struct ClusterStats
 };
 
 STATIC_CONST float ClusterTerminalError = 3.402823466e+38f; // a cluster with no coarser version (FLT_MAX)
+// UniformBufferObject::lodFullDetail's bits: only the original clusters (no LOD cut), and each cluster in the colour of its LOD level
+// (an asset preview's "Cluster LOD Level": Material_PBR_Mesh.slang's meshMain passes the colour, Material_Unlit_Mesh.slang draws it).
+STATIC_CONST uint32_t LOD_FULL_DETAIL = 1u;
+STATIC_CONST uint32_t LOD_SHOW_LEVELS = 2u;
 
 // Per cluster (meshlet), read by the task shader. Culling bounds, and the cluster LOD DAG (§5.7, meshoptimizer
 // clusterlod): a cluster is drawn when its parent (the coarser version of its group) is too coarse and the cluster

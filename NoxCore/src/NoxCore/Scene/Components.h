@@ -568,16 +568,26 @@ namespace Nox
     // A bone socket (UE's sockets, Unity's attaching to a bone): every frame this entity is placed on a bone of the nearest animator
     // above it -- a sword in a hand, a hat on a head -- with an offset in the bone's space. Works for every animator mode (single
     // clip, graph, a model's joint entities).
+    // Or on a socket of the skeleton (Socket: a name from the skeleton asset's sockets, added in the Mesh window -- Unreal's skeleton
+    // sockets): the socket's bone and offset, then Offset / RotationOffset / Scale in the socket's space. A Socket the skeleton does
+    // not have leaves the entity where it is.
     struct BoneSocketComponent
     {
+        std::string Socket;                      // a skeleton socket's name (empty: Bone)
         std::string Bone;                        // the skeleton node's name
-        glm::vec3 Offset{ 0.0f };                // in the bone's space (world units)
+        glm::vec3 Offset{ 0.0f };                // in the bone's (or socket's) space (world units)
         glm::vec3 RotationOffset{ 0.0f };        // radians
         glm::vec3 Scale{ 1.0f };
 
-        // Runtime only: the node index the name was found at, for the skeleton it was looked up in.
+        // Runtime only: the node index the name was found at, for the skeleton it was looked up in; the socket as last looked up
+        // (its bone and offset; SkeletonSocketsVersion() when it was).
         int32_t CachedIndex = -1;
         AssetHandle CachedSkeleton = 0;
+        std::string CachedSocket;
+        std::string SocketBone;
+        glm::mat4 SocketOffset{ 1.0f };
+        bool SocketFound = false;
+        uint32_t CachedSocketsVersion = 0;
     };
 
     // Plays a sequencer timeline (Animation/Timeline.h) on this entity and the entities below it: its tracks name their targets
