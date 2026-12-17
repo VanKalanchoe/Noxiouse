@@ -2847,6 +2847,7 @@ namespace Nox
     {
         if (!m_ViewportDockSpace)
             return;
+        m_LastViewportLayout = static_cast<int>(layout);
 
         const auto& dock = m_ViewportDockSpace;
         int count = 1;
@@ -4381,21 +4382,17 @@ namespace Nox
                                      + (m_SceneDirty ? " *" : "");
         m_LastSceneTabLabel = sceneLabel;
 
-        // 1. The tabs: flat, the shown one with the lighter "on" fill and white text, the others muted with no fill.
+        // 1. The tabs: flat like the docked panels' tabs (theme classes DocTab / DocTabLine): muted text, the shown one white with the
+        //    Accent line under it, no fill.
         m_DocumentTabsBox->ClearChildren();
 
         auto makeTabChip = [&](const std::string& label, const char* icon, bool active, std::function<void()> onSelect, std::function<void()> onClose)
         {
             auto chip = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Horizontal, 2.0f);
+            chip->StyleClass = "DocTab";
+            chip->PaddingFromStyle = true;
             chip->WidthMode = NoxUI::UISizeMode::Auto;
-            chip->HeightMode = NoxUI::UISizeMode::Fixed;
-            chip->FixedSize = { 0.0f, 34.0f };
-            chip->VAlign = NoxUI::UIAlignment::Center;
-            chip->Padding = NoxUI::UIThickness::Symmetric(4.0f, 0.0f);
-            chip->DrawBackground = active;
-            chip->InlineStyle.CornerRadius = NoxUI::UICornerRadius::All(8.0f);
-            chip->InlineStyle.FillToken = "SurfaceOn";
-            chip->InlineStyle.BorderThickness = 0.0f;
+            chip->HeightMode = NoxUI::UISizeMode::Auto;
 
             Ref<NoxUI::UIButton> selectBtn(new NoxUI::UIButton(label, std::move(onSelect)));
             selectBtn->AutoIcon = false;
@@ -4424,7 +4421,22 @@ namespace Nox
                 chip->AddChild(closeBtn);
             }
 
-            m_DocumentTabsBox->AddChild(chip);
+            auto line = NoxUI::MakeUI<NoxUI::UIElement>();
+            line->StyleClass = "DocTabLine";
+            line->DrawBackground = active;
+            line->WidthMode = NoxUI::UISizeMode::Fill;
+            line->HeightMode = NoxUI::UISizeMode::Fixed;
+            line->FixedSize = { 0.0f, 2.0f };
+            line->Margin = NoxUI::UIThickness::Symmetric(10.0f, 0.0f);
+            line->HitTestMode = NoxUI::UIHitTestMode::None;
+
+            auto tab = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Vertical, 0.0f);
+            tab->WidthMode = NoxUI::UISizeMode::Auto;
+            tab->HeightMode = NoxUI::UISizeMode::Auto;
+            tab->VAlign = NoxUI::UIAlignment::Center;
+            tab->AddChild(chip);
+            tab->AddChild(line);
+            m_DocumentTabsBox->AddChild(tab);
         };
 
         makeTabChip(sceneLabel, m_PrefabMode.Active ? "lucide:box" : "lucide:clapperboard", activeTab == 0,
@@ -5250,7 +5262,12 @@ namespace Nox
         m_ToolStripRoot = m_ToolStrip.Build(m_Renderer, &m_ViewportTools, {
             .SnapToGrid = [this]() { SnapSelectionToGrid(); },
             .ApplyLayout = [this](int layout) { ApplyViewportLayout(static_cast<ViewportLayout>(layout)); },
-            .OpenViewportCount = [this]() { return OpenViewportCount(); }
+            .OpenViewportCount = [this]() { return OpenViewportCount(); },
+            .CurrentLayout = [this]()
+            {
+                static constexpr int kCounts[] = { 1, 2, 2, 3, 4 };
+                return (m_LastViewportLayout >= 0 && kCounts[m_LastViewportLayout] == OpenViewportCount()) ? m_LastViewportLayout : -1;
+            }
         });
 
         // Floating scene load progress banner inside the bottom center of the viewport
@@ -5451,7 +5468,7 @@ namespace Nox
         m_ViewportTopRow->FixedSize = { 0.0f, 44.0f };
 
         // The tab row above an asset editor (shown only while one is shown: the scene's tabs are in the viewports' row).
-        m_AssetTabRow = NoxUI::HStack(0.0f, {}).Padding(6.0f, 4.0f).Style("Surface").Background(true).Get();
+        m_AssetTabRow = NoxUI::HStack(0.0f, {}).Padding(6.0f, 4.0f).Get(); // (on the page, like the menu row above it)
         m_AssetTabRow->WidthMode = NoxUI::UISizeMode::Fill;
         m_AssetTabRow->HeightMode = NoxUI::UISizeMode::Fixed;
         m_AssetTabRow->FixedSize = { 0.0f, 44.0f };
@@ -5562,6 +5579,8 @@ namespace Nox
         m_WorkspaceHost = NoxUI::MakeUI<NoxUI::UIOverlayBox>();
         m_WorkspaceHost->WidthMode = NoxUI::UISizeMode::Fill;
         m_WorkspaceHost->HeightMode = NoxUI::UISizeMode::Fill;
+        m_WorkspaceHost->StyleClass = "Workspace"; // (the room around the lifted panels: the page shows there)
+        m_WorkspaceHost->PaddingFromStyle = true;
         m_WorkspaceHost->AddChild(uiLayer->GetDockSpaceRef());
 
         m_CenterArea = Ref<NoxUI::UIDrawerHost>(new NoxUI::UIDrawerHost(m_WorkspaceHost));
@@ -5582,7 +5601,8 @@ namespace Nox
         m_StatusActivity->Margin = NoxUI::UIThickness{ 8.0f, 0.0f, 0.0f, 0.0f };
         m_StatusActivity->Tooltip = "Imports, script builds, assets loading and textures streaming show here; Ready when nothing runs";
         m_StatusCounts = Ref<NoxUI::UIElement>(new StatusCountsElement(m_OutputLogPanel, [this]() { ShowOutputLog(); }));
-        m_StatusBar = NoxUI::HStack(4.0f, { contentTab, logTab, m_StatusActivity, m_StatusCounts }).Padding(4.0f, 2.0f).Style("Surface").Background(true).Get();
+        m_StatusBar = NoxUI::HStack(4.0f, { contentTab, logTab, m_StatusActivity, m_StatusCounts }).Style("StatusBar").Background(true).Get();
+        m_StatusBar->PaddingFromStyle = true;
         m_StatusBar->WidthMode = NoxUI::UISizeMode::Fill;
         m_StatusBar->HeightMode = NoxUI::UISizeMode::Fixed;
         m_StatusBar->FixedSize = { 0.0f, kStatusBarHeight };
@@ -5650,11 +5670,6 @@ namespace Nox
         menuBar->AddDynamicMenu("Edit", [this]() -> std::vector<NoxUI::UIMenuItem>
         {
             const bool editing = m_SceneState == SceneState::Edit;
-            std::vector<NoxUI::UIMenuItem> displayUnitItems;
-            const char* unitNames[] = { "cm", "m", "auto" };
-            const int unit = static_cast<int>(WorldUnits::GetDisplayUnit());
-            for (int i = 0; i < 3; ++i)
-                displayUnitItems.push_back({unitNames[i], "", [i]() { WorldUnits::SetDisplayUnit(static_cast<WorldUnits::DisplayUnit>(i)); }, false, true, unit == i});
             const std::string undoLabel = m_History.CanUndo() ? "Undo " + m_History.GetUndoName() : std::string("Undo");
             const std::string redoLabel = m_History.CanRedo() ? "Redo " + m_History.GetRedoName() : std::string("Redo");
             char historyText[96];
@@ -5669,10 +5684,6 @@ namespace Nox
                 {"Delete", m_Commands.ShortcutText("Edit.Delete"), [this]() { m_Commands.Execute("Edit.Delete"); }, false, m_Commands.CanExecute("Edit.Delete")},
                 {"Snap Selection to Floor", m_Commands.ShortcutText("Edit.SnapToFloor"), [this]() { m_Commands.Execute("Edit.SnapToFloor"); }, false, m_Commands.CanExecute("Edit.SnapToFloor")},
                 {"", "", {}, true},
-                {"Display Units", "", {}, false, true, false, false,
-                 "How lengths are written in the size readouts (Inspector, Content Browser) and the Measure Tool: always cm, always m, or cm below one metre and m above.",
-                 displayUnitItems},
-                {"", "", {}, true},
                 {"Keyboard Shortcuts", "", [this]() { m_Commands.Execute("Edit.KeyboardShortcuts"); }, false, true, false, false,
                  "Every command and its keys; click a key to change it."},
                 {"", "", {}, true},
@@ -5680,41 +5691,22 @@ namespace Nox
             };
         });
 
-        menuBar->AddDynamicMenu("Create", [this]() -> std::vector<NoxUI::UIMenuItem>
+        // (No Create menu: entities and shapes are made with the Scene Hierarchy's + button or a right-click in it, as in Unreal and
+        // Godot. The editor's own tools are under Tools.)
+        menuBar->AddDynamicMenu("Tools", [this]() -> std::vector<NoxUI::UIMenuItem>
         {
-            std::vector<NoxUI::UIMenuItem> shapeItems;
-            for (uint8_t index = 0; index < static_cast<uint8_t>(PrimitiveShape::Count); ++index)
-            {
-                const PrimitiveShape shape = static_cast<PrimitiveShape>(index);
-                shapeItems.push_back({PrimitiveShapes::GetName(shape), "", [this, shape]() { CreateShape(shape); }});
-            }
-
-            return {
-                {"Empty Entity", "", [this]()
-                {
-                    if (m_ActiveScene)
-                    {
-                        Entity created = m_ActiveScene->CreateEntity("Empty Entity");
-                        m_Selection.Select(created);
-                        m_SceneHierarchyPanel.MarkDirty();
-                        m_HistoryCheckRequested = true;
-                    }
-                }},
-                {"Shapes", "", {}, false, true, false, false, "", std::move(shapeItems)},
-                {"", "", {}, true},
+            std::vector<NoxUI::UIMenuItem> items = {
                 {"Streaming Test World", "", [this]() { ShowStreamingTestWorldDialog(); }, false, !m_TestWorldGeneration && m_SceneState == SceneState::Edit, false, false,
                  "A world partition larger than RAM and VRAM (every cell its own terrain mesh and texture), to fly through and see streaming keep up."},
                 {"Cancel Streaming Test World", "", [this]() { CancelStreamingTestWorld(); }, false, m_TestWorldGeneration != nullptr, false, false,
                  "Stops the generation (what was written stays on disk, unregistered)."}
             };
-        });
-
 #if NOX_WITH_MCP
-        menuBar->AddDynamicMenu("Tools", [this]() -> std::vector<NoxUI::UIMenuItem>
-        {
-            return { {"MCP Server", "", {}, false, true, false, false, "", BuildMcpMenu()} };
-        });
+            items.push_back({"", "", {}, true});
+            items.push_back({"MCP Server", "", {}, false, true, false, false, "", BuildMcpMenu()});
 #endif
+            return items;
+        });
 
         menuBar->AddDynamicMenu("Window", [this, uiLayer]() -> std::vector<NoxUI::UIMenuItem>
         {

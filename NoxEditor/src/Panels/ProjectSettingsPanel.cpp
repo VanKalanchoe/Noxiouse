@@ -13,6 +13,7 @@
 #include "NoxCore/Core/Log.h"
 #include "NoxCore/Core/Version.h"
 #include "NoxCore/Core/Window.h"
+#include "NoxCore/Core/WorldUnits.h"
 #include "NoxCore/Project/Project.h"
 #include "NoxCore/Project/ProjectRendererSettings.h"
 #include "NoxCore/Renderer/Renderer.h"
@@ -70,6 +71,7 @@ namespace Nox
                 { "rendering", "Rendering", "lucide:sparkles", "Engine", "quality preset style", { 0.83f, 0.37f, 0.56f, 1.0f } },
                 { "input", "Input", "lucide:gamepad-2", "Engine", "keys mapping context action", { 0.61f, 0.75f, 0.23f, 1.0f } },
                 { "surfaces", "Physical Surfaces", "lucide:layers", "Engine", "physics footsteps", { 0.72f, 0.54f, 0.35f, 1.0f } },
+                { "editor", "Units", "lucide:ruler", "Editor", "display units cm m meters centimeters measure", { 0.55f, 0.60f, 0.70f, 1.0f } },
             };
             return items;
         }
@@ -588,6 +590,29 @@ namespace Nox
             m_SurfaceStyle = card.GetStyle();
             card.GetBody()->AddChild(m_Surfaces);
             RebuildSurfaces();
+        }
+
+        // ---- Editor > Units (Unreal: Editor Preferences > Units & Measurement) ----
+        {
+            NoxUI::UIPropertyRows units = BeginPage("editor", "Units", "How the editor writes lengths.",
+                "The size readouts (Inspector, Content Browser) and the Measure Tool. The world's own unit (1 unit = 1 cm here) does not change.");
+            NoxUI::UIPropertyRows card = units.Card("Display Units", "lucide:ruler");
+            card.Choice("Lengths", { "Centimeters (cm)", "Meters (m)", "Auto (cm below 1 m, m above)" },
+                []()
+                {
+                    const ProjectConfig* c = Config();
+                    return !c ? 0 : c->DisplayUnit == "m" ? 1 : c->DisplayUnit == "auto" ? 2 : 0;
+                },
+                [](int index)
+                {
+                    ProjectConfig* c = Config();
+                    if (!c)
+                        return;
+                    static constexpr const char* kUnits[] = { "cm", "m", "auto" };
+                    c->DisplayUnit = kUnits[std::clamp(index, 0, 2)];
+                    WorldUnits::SetDisplayUnit(static_cast<WorldUnits::DisplayUnit>(std::clamp(index, 0, 2)));
+                    Project::SaveActive();
+                });
         }
 
         m_View->Finish();

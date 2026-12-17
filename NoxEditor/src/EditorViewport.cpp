@@ -28,6 +28,10 @@
 #include <NoxUI/Widgets/UIButton.h>
 #include <NoxUI/Widgets/UILabel.h>
 #include <NoxUI/Widgets/UIMenu.h>
+#include <NoxUI/Widgets/UIPopup.h>
+#include <NoxUI/Widgets/UISegmentedControl.h>
+#include <NoxUI/Widgets/UISlider.h>
+#include <NoxUI/Widgets/UIToggleSwitch.h>
 #include "EditorSelection.h"
 #include "Panels/RendererSettingsPanel.h"
 
@@ -2646,6 +2650,58 @@ namespace Nox
             NoxUI::UIMenuPopup::ShowPopupMenu(*context, rect, std::move(items), alignRight);
         }
 
+        // A small card under the button that opens it (theme class Popover): rows of a label and a control, no explanations.
+        void PopoverUnder(const NoxUI::UIElement* anchor, const Ref<NoxUI::UIElement>& content, bool alignRight = false)
+        {
+            NoxUI::UIContext* context = NoxUI::UIContext::GetCurrent();
+            if (!context || !anchor)
+                return;
+            NoxUI::UIRect rect = anchor->GetBounds();
+            rect.Max.y += 3.0f;
+            NoxUI::UIPopup::Show(*context, rect, content, alignRight);
+        }
+
+        Ref<NoxUI::UIStackBox> MakePopover(std::vector<Ref<NoxUI::UIElement>> rows)
+        {
+            Ref<NoxUI::UIStackBox> card = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Vertical, 10.0f);
+            for (Ref<NoxUI::UIElement>& row : rows)
+                card->AddChild(std::move(row));
+            card->StyleClass = "Popover";
+            card->DrawBackground = true;
+            card->PaddingFromStyle = true;
+            card->WidthMode = NoxUI::UISizeMode::Auto;
+            card->HeightMode = NoxUI::UISizeMode::Auto;
+            return card;
+        }
+
+        Ref<NoxUI::UILabel> MakePopoverText(const std::string& text, const char* styleClass)
+        {
+            Ref<NoxUI::UILabel> label(new NoxUI::UILabel(text));
+            label->StyleClass = styleClass;
+            label->VAlign = NoxUI::UIAlignment::Center;
+            return label;
+        }
+
+        // A row: the label at the left, the control at the right.
+        Ref<NoxUI::UIStackBox> MakePopoverRow(const std::string& label, const Ref<NoxUI::UIElement>& control, const std::string& tooltip = {})
+        {
+            Ref<NoxUI::UILabel> text = MakePopoverText(label, "PopoverLabel");
+            text->Tooltip = tooltip;
+            Ref<NoxUI::UIStackBox> row = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Horizontal, 10.0f);
+            row->StyleClass = "PopoverRow";
+            row->WidthMode = NoxUI::UISizeMode::Fill;
+            row->HeightMode = NoxUI::UISizeMode::Auto;
+            row->AddChild(text);
+            row->AddChild(MakeFill());
+            control->VAlign = NoxUI::UIAlignment::Center;
+            row->AddChild(control);
+            return row;
+        }
+
+        // The viewport layouts as pictures of the windows (Lucide): one, two side by side, two stacked, one big and two, two by two.
+        constexpr const char* kLayoutIcons[] = { "lucide:square", "lucide:columns-2", "lucide:rows-2", "lucide:layout-panel-left", "lucide:grid-2x2" };
+        constexpr const char* kLayoutNames[] = { "1 Viewport", "2 Side by Side", "2 Stacked", "3 Viewports", "4 Viewports (2 x 2)" };
+
         void SetTextIfChanged(NoxUI::UIButton* button, const std::string& text)
         {
             if (button && button->GetText() != text)
@@ -2780,20 +2836,29 @@ namespace Nox
             });
         m_UnfreezeBtn->Visible = false;
 
-        m_LayoutBtn = MakeBarButton("ToolButton", "Layout", "lucide:layout-grid", "Viewport Layout: how many viewports, side by side or stacked", false, true);
+        m_LayoutBtn = MakeBarButton("ToolButton", "Layout", "lucide:layout-grid", "Viewport Layout (also Window > Viewports)", true, true);
         NoxUI::UIButton* layoutPtr = m_LayoutBtn.get();
         m_LayoutBtn->OnClick = [this, layoutPtr]()
         {
-            const int open = m_Callbacks.OpenViewportCount ? m_Callbacks.OpenViewportCount() : 1;
-            const char* names[] = { "1 Viewport", "2 Side by Side", "2 Stacked", "3 Viewports", "4 Viewports (2 x 2)" };
-            const int counts[] = { 1, 2, 2, 3, 4 };
-            std::vector<NoxUI::UIMenuItem> items;
+            // The layouts as pictures in one row; the one in use lit. Picking one closes the card.
+            const int current = m_Callbacks.CurrentLayout ? m_Callbacks.CurrentLayout() : -1;
+            std::vector<Ref<NoxUI::UIElement>> buttons;
             for (int i = 0; i < 5; ++i)
-                items.push_back({ names[i], "", [this, i]() { if (m_Callbacks.ApplyLayout) m_Callbacks.ApplyLayout(i); }, false, true,
-                                  counts[i] == open && open != 2 });
-            items.push_back({ "", "", {}, true });
-            items.push_back({ "Window > Viewports opens or closes one viewport", "", {}, false, false, false, true });
-            MenuUnder(layoutPtr, std::move(items), true);
+            {
+                Ref<NoxUI::UIButton> pick = MakeBarButton("ToolButton", kLayoutNames[i], kLayoutIcons[i], kLayoutNames[i], true, false, [this, i]()
+                {
+                    if (NoxUI::UIContext* context = NoxUI::UIContext::GetCurrent())
+                        context->PopOverlay();
+                    if (m_Callbacks.ApplyLayout)
+                        m_Callbacks.ApplyLayout(i);
+                    Sync();
+                });
+                SetOn(pick.get(), i == current);
+                buttons.push_back(pick);
+            }
+            Ref<NoxUI::UIStackBox> row = MakeBarGroup("ToolGroup", std::move(buttons));
+            row->DrawBackground = false;
+            PopoverUnder(layoutPtr, MakePopover({ row }), true);
         };
 
         auto sep = []()
@@ -2850,6 +2915,11 @@ namespace Nox
         SetOn(m_MeasureBtn.get(), m_Tools->MeasureTool);
         if (m_UnfreezeBtn)
             m_UnfreezeBtn->Visible = (m_Renderer && m_Renderer->getFrozen());
+        if (m_LayoutBtn)
+        {
+            const int layout = m_Callbacks.CurrentLayout ? m_Callbacks.CurrentLayout() : -1;
+            m_LayoutBtn->Icon = (layout >= 0 && layout < 5) ? kLayoutIcons[layout] : "lucide:layout-grid";
+        }
     }
 
     Ref<NoxUI::UIElement> ViewportHeaderBar::Build(Hooks hooks)
@@ -2862,9 +2932,9 @@ namespace Nox
             [this]() { ShowModeMenu(); });
         m_ShowBtn = MakeBarButton("ViewportBarButton", "Show", "lucide:eye", "What this viewport shows: grid, sky, particles, outline, the editor's helpers", false, true,
             [this]() { ShowShowMenu(); });
-        m_SpeedBtn = MakeBarButton("ViewportBarButton", "5.0 m/s", "lucide:camera", "Camera speed: how fast right-click flying moves (the wheel while flying changes it)", false, true,
+        m_SpeedBtn = MakeBarButton("ViewportBarButton", "5.0 m/s", "lucide:camera", "Camera speed: how fast right-click flying moves (the mouse wheel while flying changes it too)", false, true,
             [this]() { ShowSpeedMenu(); });
-        m_MoreBtn = MakeBarButton("ViewportBarButton", "More", "lucide:ellipsis-vertical", "Resolution and Realtime of this viewport", true, false,
+        m_MoreBtn = MakeBarButton("ViewportBarButton", "More", "lucide:ellipsis-vertical", "Viewport options: Realtime and resolution (while this is not the viewport in use)", true, false,
             [this]() { ShowMoreMenu(); });
 
         auto left = MakeBarGroup("ViewportBar", { m_ViewBtn, m_ModeBtn, m_ShowBtn });
@@ -3026,45 +3096,53 @@ namespace Nox
 
     void ViewportHeaderBar::ShowSpeedMenu()
     {
+        // Unreal's way: one slider over fixed speeds (the wheel while flying still sets any speed between them).
         EditorCamera* camera = m_Hooks.Camera ? m_Hooks.Camera() : nullptr;
         if (!camera)
             return;
-        const float current = WorldUnits::ToMeters(camera->GetFlySpeed());
-        std::vector<NoxUI::UIMenuItem> items;
-        items.push_back({ "Right-click flying speed", "", {}, false, false, false, true });
-        for (float metres : kSpeedsMetersPerSecond)
+        const float metres = WorldUnits::ToMeters(camera->GetFlySpeed());
+        int nearest = 0;
+        for (int i = 0; i < static_cast<int>(std::size(kSpeedsMetersPerSecond)); ++i)
+            if (std::abs(std::log(kSpeedsMetersPerSecond[i] / metres)) < std::abs(std::log(kSpeedsMetersPerSecond[nearest] / metres)))
+                nearest = i;
+
+        Ref<NoxUI::UILabel> value = MakePopoverText(FormatSpeed(camera->GetFlySpeed()), "PopoverValue");
+        NoxUI::UILabel* valuePtr = value.get();
+        Ref<NoxUI::UISlider> slider(new NoxUI::UISlider(static_cast<float>(nearest), 0.0f, static_cast<float>(std::size(kSpeedsMetersPerSecond) - 1)));
+        slider->Step = 1.0f;
+        slider->ShowValue = false;
+        slider->StyleClasses = { "PopoverSlider" };
+        slider->WidthMode = NoxUI::UISizeMode::Auto;
+        slider->OnChanged = [this, valuePtr](float v)
         {
-            items.push_back({ FormatSpeed(WorldUnits::FromMeters(metres)), "", [this, metres]()
+            const int index = std::clamp(static_cast<int>(std::lround(v)), 0, static_cast<int>(std::size(kSpeedsMetersPerSecond)) - 1);
+            if (EditorCamera* cam = m_Hooks.Camera ? m_Hooks.Camera() : nullptr)
             {
-                if (EditorCamera* cam = m_Hooks.Camera ? m_Hooks.Camera() : nullptr)
-                    cam->SetFlySpeed(WorldUnits::FromMeters(metres));
-                Sync();
-            }, false, true, std::abs(current - metres) <= metres * 0.02f });
-        }
-        items.push_back({ "", "", {}, true });
-        items.push_back({ "The wheel while flying sets any speed between", "", {}, false, false, false, true });
-        items.push_back({ "0.1 and 1000 m/s", "", {}, false, false, false, true });
-        MenuUnder(m_SpeedBtn.get(), std::move(items), true);
+                cam->SetFlySpeed(WorldUnits::FromMeters(kSpeedsMetersPerSecond[index]));
+                valuePtr->Text = FormatSpeed(cam->GetFlySpeed());
+            }
+            Sync();
+        };
+        Ref<NoxUI::UIStackBox> head = MakePopoverRow("Camera Speed", value);
+        PopoverUnder(m_SpeedBtn.get(), MakePopover({ head, slider }), true);
     }
 
     void ViewportHeaderBar::ShowMoreMenu()
     {
+        // Unreal's viewport options menu has Realtime and Screen Percentage; here the same two, as controls.
         int* resolution = m_Hooks.ResolutionIndex;
         bool* realtime = m_Hooks.Realtime;
         if (!resolution || !realtime)
             return;
-        std::vector<NoxUI::UIMenuItem> items = {
-            { "While it is not the viewport in use", "", {}, false, false, false, true },
-            { "Full Resolution", "", [resolution]() { *resolution = 0; }, false, true, *resolution == 0 },
-            { "Half Resolution", "", [resolution]() { *resolution = 1; }, false, true, *resolution == 1, false, "Drawn at half the width and height: faster." },
-            { "Quarter Resolution", "", [resolution]() { *resolution = 2; }, false, true, *resolution == 2, false, "Drawn at a quarter of the width and height." },
-            { "", "", {}, true },
-            { "Realtime", "", [realtime]() { *realtime = !*realtime; }, false, true, *realtime, false,
-              "Off: drawn again only when its camera, the scene or the selection change." },
-            { "", "", {}, true },
-            { "The viewport in use always draws every frame", "", {}, false, false, false, true },
-            { "at full resolution (Renderer Settings sets its upscaling).", "", {}, false, false, false, true }
-        };
-        MenuUnder(m_MoreBtn.get(), std::move(items), true);
+        Ref<NoxUI::UIToggleSwitch> live(new NoxUI::UIToggleSwitch({}, *realtime, [realtime](bool on) { *realtime = on; }));
+        Ref<NoxUI::UISegmentedControl> scale(new NoxUI::UISegmentedControl({ "100%", "50%", "25%" }, std::clamp(*resolution, 0, 2),
+            [resolution](int index) { *resolution = index; }));
+        scale->StyleClasses = { "PopoverSegments" };
+        scale->WidthMode = NoxUI::UISizeMode::Auto;
+        const char* note = "While this is not the viewport in use (that one draws every frame at full resolution).";
+        PopoverUnder(m_MoreBtn.get(), MakePopover({
+            MakePopoverRow("Realtime", live, std::string("Off: drawn again only when its camera, the scene or the selection change. ") + note),
+            MakePopoverRow("Resolution", scale, note)
+        }), true);
     }
 }

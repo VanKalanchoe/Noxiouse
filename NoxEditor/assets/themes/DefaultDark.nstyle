@@ -3,19 +3,19 @@
 # no blue; white marks what is on or selected (Accent), with dark marks on it (OnAccent). Red (Danger) only on the confirm button
 # of an "Are you sure?" question.
 tokens:
-  Background: "#111318"
-  Surface0: "#14161C"
-  Surface1: "#1C1F27"
-  Surface2: "#242833"
-  Surface3: "#2C313D"
-  SurfaceOn: "#343945"
-  Field: "#17191F"
-  Border: "#22252E"
+  Background: "#0B0C0F"
+  Surface0: "#17191F"
+  Surface1: "#1E2128"
+  Surface2: "#272A32"
+  Surface3: "#2C303B"
+  SurfaceOn: "#343845"
+  Field: "#14161B"
+  Border: "#262A33"
   BorderHover: "#3A3F4B"
   FocusEdge: "#5A5F6B"
   Accent: "#EDEEF2"
   AccentHover: "#FFFFFF"
-  OnAccent: "#111318"
+  OnAccent: "#0B0C0F"
   Success: "#3CAD7B"
   Warning: "#D99D39"
   Danger: "#C9434C"
@@ -27,7 +27,7 @@ tokens:
   # axes, pin types, asset and entity kinds) keep their colours.
   StatusInfo: "#C3C7D1"
   InspectorSelectionBadge: "#EDEEF2"
-  TableRowSelected: "#343945"
+  TableRowSelected: "#2C303B"
   TransitionHovered: "#FFFFFF"
   ClipRange: "#EDEEF233"
   ClipRangeEdge: "#EDEEF2"
@@ -35,38 +35,40 @@ tokens:
   # Every colour below is solid. The editor draws into an sRGB swapchain and the GPU blends see-through colours in linear light, so a
   # see-through grey comes out much lighter than in a concept picture: the theme uses no see-through fills (plan step U8).
   # Flat controls (style guide section 1, sheet docs/ui-concepts/u9c-1-controls.png, decided by the user): no edges at rest, one
-  # tone step for hover and one for pressed; only the field being typed in shows an edge. The page (#111318) and side (#14161C)
-  # colours stay as they were.
+  # tone step for hover and one for pressed; only the field being typed in shows an edge.
+  # One palette (sheet docs/ui-concepts/u10-3-panel-contrast.png, option 2, picked by the user, 2026-12-17): the page #0B0C0F (menu
+  # row, status bar, the gaps between panels), lifted panels #17191F (Surface0), cards / groups / popups #1E2128 (Surface1), search
+  # fields on a panel #22252B (FieldFill), fields in a card #14161B (FieldInset), buttons #272A32 (Control), selected #2C303B.
   # Buttons, drop-downs, key chips.
-  Control: "#1A1C22"
-  ControlHover: "#202329"
-  ControlPressed: "#25282F"
-  ControlDisabled: "#15171C"
+  Control: "#272A32"
+  ControlHover: "#2D3139"
+  ControlPressed: "#333740"
+  ControlDisabled: "#1B1D23"
   # A button that is on: a picked segment, Mute while muting (the pressed tone; under the mouse one step more).
-  ControlOn: "#25282F"
-  ControlOnHover: "#2A2D35"
+  ControlOn: "#333740"
+  ControlOnHover: "#393D47"
   # Fields and a segmented control's well; the field being typed in keeps its fill and shows FocusEdge.
-  FieldFill: "#17191F"
-  FieldHover: "#1A1C22"
-  FieldEdge: "#17191F"
-  FieldEdgeHover: "#1A1C22"
+  FieldFill: "#22252B"
+  FieldHover: "#272A31"
+  FieldEdge: "#22252B"
+  FieldEdgeHover: "#272A31"
   # A field, well or drop-down inside a card: the page colour, darker than the card.
-  FieldInset: "#111318"
-  FieldInsetHover: "#15171C"
+  FieldInset: "#14161B"
+  FieldInsetHover: "#181A20"
   # A row under the mouse and a picked sidebar item.
-  RowHover: "#15171C"
-  SidebarSelected: "#1B1E24"
+  RowHover: "#1E2128"
+  SidebarSelected: "#262932"
   # A card (a settings group, an Inspector component, a project) and its rows' dividers; a card under the mouse.
-  CardFill: "#17191F"
-  CardHover: "#1B1E24"
-  RowDivider: "#1C1F25"
+  CardFill: "#1E2128"
+  CardHover: "#22252D"
+  RowDivider: "#252830"
   # A label on a card (the Project Manager's "Sample").
-  CardPill: "#22252C"
+  CardPill: "#2A2D35"
   # A picked picture card (Packaged Game > Window Mode).
   CardSelectedEdge: "#5C6270"
   # The X / Y / Z letter of a vector field: a small square in the field (sheet u9c-2-inspector.png), under the mouse (click: reset).
-  AxisBadge: "#1E2127"
-  AxisBadgeHover: "#2A2D35"
+  AxisBadge: "#262930"
+  AxisBadgeHover: "#30333B"
   AxisBadgeText: "#9A9FAD"
   # The axis colours: the viewport gizmo's arrows (GizmoAxis*) and the X / Y / Z / W badges of vector fields (Axis*, mixed
   # prefix_badge_tint over AxisBadge, the letter in AxisBadgeTextOn), so a field and the gizmo arrow it moves share a colour.
@@ -82,39 +84,39 @@ tokens:
   # bright grey slab on the sRGB window).
   TextSelection: "#264F78"
   # The status bar's tabs (Content Drawer, Output Log) under the mouse; the open one has the Accent underline and no fill.
-  StatusTabHover: "#202329"
+  StatusTabHover: "#1E2128"
   # The Output Log's rows under the mouse and selected.
-  LogRowHover: "#1A1C22"
-  LogRowSelected: "#242833"
+  LogRowHover: "#1E2128"
+  LogRowSelected: "#2C303B"
   # The tile at the left of a picker field (an asset slot) under the asset type's icon, and when nothing is picked.
-  PickerTile: "#22252C"
+  PickerTile: "#2A2D35"
   # A selected row in a tree or list (Scene Hierarchy, Content Drawer, folder tree) and a selected tile's edge.
-  RowSelected: "#242833"
+  RowSelected: "#2C303B"
   RowSelectedEdge: "#00000000"
   TileSelectedEdge: "#9A9FAD"
   # Slider fields (one field the value fills, drag to change, click to type): the filled part, and under the mouse.
-  SliderFill: "#262931"
-  SliderFillHover: "#2C2F38"
+  SliderFill: "#2A2E37"
+  SliderFillHover: "#30343E"
   # No mark at the fill's end (see-through: none drawn).
   SliderEdge: "#00000000"
   # A switch's off track.
-  Track: "#252830"
+  Track: "#2C2F38"
   # A check box (fill and edge).
-  CheckBox: "#23262D"
-  CheckBoxHover: "#2A2D35"
+  CheckBox: "#2A2D35"
+  CheckBoxHover: "#32353E"
   # An open row on Project Settings > Input.
-  RowOpen: "#17191F"
+  RowOpen: "#1E2128"
   # Key chips; under the mouse; the chip listening for a key (FocusEdge around it).
-  KeyChip: "#1A1C22"
-  KeyChipOpen: "#202329"
-  KeyListen: "#25282F"
+  KeyChip: "#272A32"
+  KeyChipOpen: "#2D3139"
+  KeyListen: "#333740"
   # Settings rows' labels (the value is what stands out), and a field's boxed note at its right (Version: "Windows 1.0.0.0").
   PropertyLabel: "#9A9FAD"
-  SuffixEdge: "#23262D"
+  SuffixEdge: "#2A2D35"
   # A radio's ring when not picked (the picked one is Accent).
   Radio: "#3A3F4B"
   # A picture of a screen (Packaged Game > Window Mode, the taskbar under Description > Icon): darker than the page.
-  Screen: "#0B0C0F"
+  Screen: "#08090B"
 
 # Switches the editor reads (UITheme::GetSetting).
 settings:
@@ -500,7 +502,7 @@ styles:
   EditorRoot:
     fill: "$Surface0"
     border_thickness: 0
-    corner_radius: 0
+    corner_radius: 10
     padding: 8
     gap: 8
   EditorSplit:
@@ -954,7 +956,7 @@ styles:
 
   # Underline tabs: no boxes; the open tab has white text and a white line under it (UITabPanel draws the line).
   TabBar:
-    fill: "$Surface0"
+    fill: "#00000000"
     border_thickness: 0
     corner_radius: 0
     padding: [8, 2, 8, 0]
@@ -980,8 +982,9 @@ styles:
       underline_inset: 10
       underline_height: 2
 
+  # The menu row (menus, the play pill, VSync / FPS) and the status bar: on the page, the panels lifted below them.
   MenuBar:
-    fill: "$Surface0"
+    fill: "$Background"
     border_thickness: 0
     corner_radius: 0
     padding: [6, 2]
@@ -1002,7 +1005,7 @@ styles:
   # The tool strip under the tab row (one for every viewport: Select / Move / Rotate / Scale, World / Local, the pivot, snapping,
   # Measure, the viewport layout). On the page colour; its groups are pills like the play controls'.
   ToolStrip:
-    fill: "$Background"
+    fill: "#00000000"
     border_thickness: 0
     padding: [6, 0, 6, 6]
     gap: 6
@@ -1055,7 +1058,7 @@ styles:
     gap: 6
 
   ViewportBar:
-    fill: "$Surface0"
+    fill: "$Surface1"
     border_thickness: 0
     corner_radius: 9
     padding: [3, 3]
@@ -1081,6 +1084,30 @@ styles:
     fill: "$Surface3"
     border_color: "$Surface3"
 
+  # The scene's and the asset editors' tabs over the viewports: flat like the docked panels' tabs -- muted text, the open one white
+  # with the Accent line under it (DocTabLine), no fill.
+  DocTab:
+    fill: "#00000000"
+    border_thickness: 0
+    corner_radius: 8
+    padding: [4, 0]
+    height: 34
+  DocTabLine:
+    fill: "$Accent"
+    border_thickness: 0
+    corner_radius: 1
+  # The dock spaces' gap between panels (the page shows through it) and the room around the docked panels.
+  DockSpace:
+    gap: 4
+  Workspace:
+    padding: [4, 0, 4, 4]
+  StatusBar:
+    fill: "$Background"
+    border_thickness: 0
+    corner_radius: 0
+    padding: [4, 2]
+    gap: 4
+
   # Popups float: a soft shadow and a faint edge so they read against panels of the same grey.
   MenuPopup:
     fill: "$Surface1"
@@ -1092,6 +1119,34 @@ styles:
     corner_radius: 10
     padding: [6, 6]
     child_variant: inset
+
+  # A small floating card under a viewport bar's button (camera speed, the viewport's options, the layouts): no explanations in it,
+  # a label and its control per row; tooltips say more.
+  Popover:
+    fill: "$Surface1"
+    border_color: "$Surface2"
+    border_thickness: 1.0
+    shadow_color: "#0000008C"
+    shadow_offset: [0, 8]
+    shadow_blur: 18
+    corner_radius: 10
+    padding: [12, 10]
+    gap: 10
+    child_variant: inset
+  PopoverRow:
+    gap: 10
+  PopoverLabel:
+    text_color: "$TextMuted"
+    font_size: 14
+    font: Medium
+  PopoverValue:
+    text_color: "$Text"
+    font_size: 14
+    font: Medium
+  ".PopoverSlider":
+    width: 220
+  ".PopoverSegments":
+    width: 180
 
   # A dialog (UIModal, the New Project dialog): concept F's page colour, so its #1E2129 buttons and #1C1F27 fields read as on the
   # Input page; a faint edge and a shadow lift it off the dimmed window behind it.
