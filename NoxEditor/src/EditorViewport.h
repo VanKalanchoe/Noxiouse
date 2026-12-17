@@ -282,6 +282,7 @@ namespace Nox
             std::function<void()> SnapToGrid;
             std::function<void(int layout)> ApplyLayout; // 0 One, 1 Two Side by Side, 2 Two Stacked, 3 Three, 4 Four
             std::function<int()> OpenViewportCount;
+            std::function<int()> CurrentLayout; // the layout last picked (0..4) while the viewports still match it, else -1
         };
 
         Ref<NoxUI::UIElement> Build(Renderer* renderer, ViewportToolState* tools, Callbacks callbacks);

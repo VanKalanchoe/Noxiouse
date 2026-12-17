@@ -159,6 +159,11 @@ JetBrains Mono 15 on FieldFill.
   viewport (view, view mode, Show, camera speed, resolution) in a bar on that viewport. Icons for tools with one meaning, text plus
   a chevron for buttons that open a menu. The Material Editor stays as it is for now. Panel contrast: option 2 (lifted panels with
   gaps), next.
+- 2026-12-17 (after the toolbar test): one palette, option 2 -- page #0B0C0F (menu row, status bar, gaps), panels #17191F lifted
+  with 4 px gaps and rounded corners, cards / groups / popups #1E2128, fields on a panel #22252B, fields in a card #14161B, buttons
+  #272A32, selected #2C303B. Every tab is flat (white text and an underline when open). A button's menu that only picks a value is a
+  small card with a control (slider, switch, segments, pictures), not a list of text; explanations go in tooltips. No Create menu
+  (the Scene Hierarchy makes entities); settings that are not about the scene go to Project Settings.
 
 ## 9. Theme classes the panels use
 
@@ -187,3 +192,5 @@ Panels name a class, never a size or a colour. The ones added for U9 (all in `De
 | PopupForm, `.ClipPreview`, `.MaterialPreview`, ClipTimeline, `.VfxColorPicker`, `.VfxCurve` | a form in a pop-up; previews' and tall editors' sizes |
 | ToolStrip, ToolGroup, ToolButton (.on), ToolSeparator | the tool strip under the tabs: its padding, a rounded group of tools, a tool (`.on` = in use / switched on), the thin line between groups |
 | ViewportBarRow, ViewportBar, ViewportBarButton | the bar on each viewport: its row's padding, a rounded group, a button (text and chevron, or an icon) |
+| DockSpace (gap), Workspace, StatusBar, DocTab, DocTabLine | the gap between docked panels, the room around them, the status bar on the page, a document tab and its open line |
+| Popover, PopoverRow, PopoverLabel, PopoverValue, `.PopoverSlider`, `.PopoverSegments` | a small card under a bar button: rows of a label and a control |

@@ -43,6 +43,7 @@ namespace Nox
                 if (!config.Plugins.empty())
                     out << YAML::Key << "Plugins" << YAML::Value << YAML::Flow << config.Plugins;
                 out << YAML::Key << "WorldUnitsPerMeter" << YAML::Value << config.WorldUnitsPerMeter;
+                out << YAML::Key << "DisplayUnit" << YAML::Value << config.DisplayUnit;
                 out << YAML::Key << "RenderQuality" << YAML::Value << config.RenderQuality;
                 out << YAML::Key << "RenderingStyle" << YAML::Value << config.RenderingStyle;
                 out << YAML::Key << "WindowMode" << YAML::Value << config.WindowMode;
@@ -152,6 +153,8 @@ namespace Nox
         }
         if (projectNode["WorldUnitsPerMeter"])
             config.WorldUnitsPerMeter = projectNode["WorldUnitsPerMeter"].as<float>();
+        if (projectNode["DisplayUnit"])
+            config.DisplayUnit = projectNode["DisplayUnit"].as<std::string>();
         if (projectNode["RenderQuality"])
             config.RenderQuality = projectNode["RenderQuality"].as<std::string>();
         if (projectNode["RenderingStyle"])

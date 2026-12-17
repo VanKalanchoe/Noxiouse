@@ -175,6 +175,7 @@ namespace Nox
 
         enum class ViewportLayout { One = 0, TwoSideBySide, TwoStacked, Three, Four };
         void ApplyViewportLayout(ViewportLayout layout);
+        int m_LastViewportLayout = 0; // (the layout last picked; one viewport at start; the tool strip shows its picture while the viewports match it)
         void OpenViewport(int index);
         void CloseViewport(int index);
         void ActivateViewport(int index);
