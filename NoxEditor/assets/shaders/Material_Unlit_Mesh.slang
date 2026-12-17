@@ -93,6 +93,14 @@
         {
             baseColor = instance.baseColorFactor;
         }
+        // An asset preview's "Cluster LOD Level" (LOD_SHOW_LEVELS): the level's colour (meshMain passes it as the vertex colour) over the
+        // base colour's brightness, as the G-buffer's debug view 21; no fog.
+        if ((ubo.lodFullDetail & LOD_SHOW_LEVELS) != 0)
+        {
+            output.color = float4(vertIn.color.rgb * (0.35 + 0.65 * dot(baseColor.rgb, float3(0.2126, 0.7152, 0.0722))), 1.0);
+            output.entityID = vertIn.entityID;
+            return output;
+        }
         baseColor *= vertIn.color; // glTF COLOR_0 (white without)
 
         // The fog in front of it (aerial perspective, height fog). Blended (alpha mode 2: the transparent pass, premultiplied):

@@ -136,7 +136,8 @@ namespace Nox
             // An asset preview keeps its own brightness whatever the scene's exposure is doing; an unlit view shows base colors as
             // they are (no exposure).
             const uint32_t flags = view.Flags;
-            const bool unlit = (flags & ExtraViewUnlit) != 0;
+            // (the cluster LOD colours are drawn by the unlit pipeline: Material_Unlit_Mesh.slang, LOD_SHOW_LEVELS)
+            const bool unlit = (flags & (ExtraViewUnlit | ExtraViewClusterLod)) != 0;
             const bool autoExposure = cameraAutoExposure && !view.Preview && !unlit;
 
             // What this camera sees of the draw list: the frustum test only (no depth pyramid of its own).

@@ -6592,7 +6592,7 @@ namespace Nox
         uniformData.mipFeedbackFrame = static_cast<uint32_t>(m_sceneFrameCounter);
         uniformData.lodErrorThreshold = m_lodErrorPixels / static_cast<float>(std::max(m_renderSize.height, 1u));
         uniformData.lodCameraNear = m_cameraNear;
-        uniformData.lodFullDetail = (m_lodFullDetail || m_orthographic) ? 1u : 0u; // the LOD cut assumes a perspective camera
+        uniformData.lodFullDetail = (m_lodFullDetail || m_orthographic) ? shaderio::LOD_FULL_DETAIL : 0u; // the LOD cut assumes a perspective camera
         uniformData.clusterStatsReference = bufferWriteRef(m_clusterStatsBuffer);
         uniformData.unitsPerMeter = WorldUnits::PerMeter();
         {
@@ -8772,6 +8772,15 @@ namespace Nox
         view.LightCount = count;
     }
 
+    void Renderer::SetExtraViewLod(uint32_t index, const ExtraViewLod& lod)
+    {
+        if (!m_isEditor || index >= MaxExtraViews)
+            return;
+        ExtraViewLod& own = m_extraViews[index].Lod;
+        own = lod;
+        own.ErrorPixels = std::clamp(lod.ErrorPixels, 0.0f, 64.0f);
+    }
+
     void Renderer::updateExtraViewUniforms()
     {
         for (ExtraView& view : m_extraViews)
@@ -8791,9 +8800,14 @@ namespace Nox
             uniforms.prevJitterOffset = glm::vec2(0.0f);
             // (in the pixels it is drawn at: twice the height when supersampled)
             const uint32_t drawnHeight = view.Size.height * ((view.Flags & ExtraViewSupersample) != 0 && m_previewResolvePipeline ? 2u : 1u);
-            uniforms.lodErrorThreshold = m_lodErrorPixels / static_cast<float>(std::max(drawnHeight, 1u));
+            // (the view's own settings when it has them: SetExtraViewLod)
+            const float lodErrorPixels = view.Lod.Own ? view.Lod.ErrorPixels : m_lodErrorPixels;
+            const bool lodFullDetail = view.Lod.Own ? view.Lod.FullDetail : m_lodFullDetail;
+            uniforms.lodErrorThreshold = lodErrorPixels / static_cast<float>(std::max(drawnHeight, 1u));
             uniforms.lodCameraNear = view.NearClip;
-            uniforms.lodFullDetail = (m_lodFullDetail || view.Orthographic) ? 1u : 0u;
+            uniforms.lodFullDetail = (lodFullDetail || view.Orthographic) ? shaderio::LOD_FULL_DETAIL : 0u;
+            if ((view.Flags & ExtraViewClusterLod) != 0)
+                uniforms.lodFullDetail |= shaderio::LOD_SHOW_LEVELS;
             // Texture streaming feedback is shared (what a viewport or an asset preview shows is streamed in too); cluster statistics
             // are the camera's.
             uniforms.clusterStatsReference = 0;
@@ -8827,7 +8841,7 @@ namespace Nox
             }
             // An asset preview keeps its own brightness (the exposure its lighting was set up for), an unlit view shows base colors
             // as they are: neither takes the scene camera's exposure.
-            if (view.Preview || (view.Flags & ExtraViewUnlit) != 0)
+            if (view.Preview || (view.Flags & (ExtraViewUnlit | ExtraViewClusterLod)) != 0)
                 uniforms.exposure = 1.0f;
             // Its own lights in place of the scene's (SetExtraViewLights): no light of the scene is the sun any more (its cloud
             // shadow, ShaderHelpers' cloud_shadow, keys on that index) and the sky shows no light's disc. With them, the previews' own

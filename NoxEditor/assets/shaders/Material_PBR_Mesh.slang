@@ -117,6 +117,15 @@ void meshMain
         vertices[i].uv0 = v.uv0;
         vertices[i].uv1 = v.uv1;
         vertices[i].color = vertColor; // glTF COLOR_0 (or graph Vertex Color override)
+        // An asset preview's "Cluster LOD Level" (LOD_SHOW_LEVELS, drawn by the unlit pipeline): the colour of the cluster's LOD level,
+        // as the G-buffer's debug view 21 (original geometry green, then yellow, orange, red, magenta, blue).
+        if ((ubo.lodFullDetail & LOD_SHOW_LEVELS) != 0)
+        {
+            const MeshletBounds bounds = BufferRef<MeshletBounds>(ubo.geometryMeshletBoundsReference)[instance.boundsOffset + (globalMeshletIdx - instance.drawsOffset)];
+            const float3 levelColors[6] = { float3(0.2, 0.85, 0.2), float3(0.95, 0.9, 0.2), float3(1.0, 0.55, 0.1),
+                                            float3(0.95, 0.15, 0.1), float3(0.85, 0.2, 0.85), float3(0.25, 0.35, 1.0) };
+            vertices[i].color = float4(levelColors[min(bounds.lodLevel, 5u)], 1.0);
+        }
         vertices[i].entityID = instance.entityID;
         vertices[i].drawID = sharedPayload.drawID;
         // Along the surface: with the model matrix itself, not the normal matrix (as GBufferMaterial.slang).

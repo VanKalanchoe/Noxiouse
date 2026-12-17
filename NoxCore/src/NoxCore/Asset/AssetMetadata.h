@@ -5,6 +5,8 @@
 #include "Asset.h"
 #include <NoxAudio/AudioTypes.h>
 #include "NoxCore/Renderer/Texture2D.h"
+#include <glm/glm.hpp>
+#include <string>
 
 namespace Nox
 {
@@ -103,6 +105,23 @@ namespace Nox
         NoxAudio::AudioSoundSettings Sound;
     };
 
+    // A named attach point on a skeleton (Unreal's skeleton sockets: "Right-click on a Bone in the Skeleton Tree and select Add
+    // Socket"): a bone and an offset in its space. Saved with the skeleton asset's registry entry (kept through reimports, shipped
+    // with the game); a Bone Socket component attaches to it by Name.
+    struct SkeletonSocket
+    {
+        std::string Name;
+        std::string Bone;                  // the skeleton node's name
+        glm::vec3 Offset{ 0.0f };          // in the bone's space (world units)
+        glm::vec3 RotationOffset{ 0.0f };  // radians
+        glm::vec3 Scale{ 1.0f };
+    };
+
+    // Changes whenever a skeleton's sockets may have changed (EditorAssetManager::SetSkeletonSockets, a registry read): Bone Socket
+    // components look their socket up again then, not every frame.
+    uint32_t SkeletonSocketsVersion();
+    void BumpSkeletonSocketsVersion();
+
     struct AssetMetadata
     {
         AssetType Type = AssetType::None;
@@ -117,6 +136,12 @@ namespace Nox
         // Where the asset was before it was renamed or moved (EditorAssetManager::MoveAsset): still found by those paths, which
         // materials (their textures) and meshes (their materials, derived from the mesh's name) name it by.
         std::vector<std::filesystem::path> FormerPaths;
+        // Mesh / StaticMesh assets: the material each submesh uses in place of its imported .nmat (Unreal's material slots, set on the
+        // asset in its mesh editor), indexed by submesh; 0 or past the end: the imported one. An entity's Material component still
+        // overrides it. Saved in the registry (kept through reimports).
+        std::vector<AssetHandle> MaterialSlots;
+        // Skeleton assets: its sockets (SkeletonSocket).
+        std::vector<SkeletonSocket> Sockets;
 
         operator bool () const { return Type != AssetType::None; }
     };

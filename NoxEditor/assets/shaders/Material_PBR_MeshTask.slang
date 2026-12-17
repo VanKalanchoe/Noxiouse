@@ -88,7 +88,7 @@ void taskMain
         {
             visible = false;
         }
-        else if (ubo.lodFullDetail != 0)
+        else if ((ubo.lodFullDetail & LOD_FULL_DETAIL) != 0)
         {
             visible = meshletBounds.lodLevel == 0 || !finerResident;
         }

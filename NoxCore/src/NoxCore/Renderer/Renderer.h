@@ -641,6 +641,9 @@ namespace Nox
             // Drawn at twice the width and height, each 2 x 2 block averaged into a pixel (4 samples a pixel, in linear light:
             // the image is sRGB): smooth edges and highlights for the asset previews, which have no TAA (no history).
             ExtraViewSupersample = 1u << 6,
+            // Each cluster in the colour of its LOD level over its base colour's brightness, unlit (Renderer Settings' debug view
+            // "Cluster LOD Level" for this view alone): original geometry green, then yellow, orange, red, magenta, blue.
+            ExtraViewClusterLod = 1u << 7,
         };
         void SubmitExtraView(uint32_t index, const EditorCamera& camera, nri::Extent2D size, const shaderio::PushConstantGrid* grid, bool preview = false,
                              uint32_t flags = 0);
@@ -658,6 +661,16 @@ namespace Nox
         };
         static constexpr uint32_t MaxExtraViewLights = 4;
         void SetExtraViewLights(uint32_t index, std::span<const ExtraViewLight> lights);
+        // A view's own cluster LOD settings (an asset preview's, so they do not change the scene's viewports): the screen-space error
+        // a cluster may have, in pixels of the view's height (the renderer's LOD Error (px), 1 by default), and Full Detail (only the
+        // original clusters). Kept until set again; Own false: the renderer's settings (the Render Graph window's). Main thread.
+        struct ExtraViewLod
+        {
+            bool Own = false;
+            float ErrorPixels = 1.0f;
+            bool FullDetail = false;
+        };
+        void SetExtraViewLod(uint32_t index, const ExtraViewLod& lod);
         // The asset previews' own environment, their ambient light and reflections while they have their own lights (Unity's
         // PreviewRenderUtility and Godot's material preview do not use the open scene's either): a procedural sky (without clouds)
         // rendered once into textures of its own, again only when the settings change. Main thread.
@@ -3111,6 +3124,7 @@ namespace Nox
             uint32_t LightCount = 0;
             std::vector<nri::Buffer> LightBuffers;
             std::vector<void*> LightBuffersMapped;
+            ExtraViewLod Lod; // SetExtraViewLod
         };
         std::array<ExtraView, MaxExtraViews> m_extraViews;
         // Images taken this frame (TakeExtraViewTexture): the present pass reads them once more, so the graph orders their last write

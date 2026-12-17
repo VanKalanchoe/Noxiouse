@@ -61,6 +61,13 @@ namespace Nox
         void SetPhysicalSurface(AssetHandle handle, const std::string& surface);
         // A texture's Filter (Linear / Nearest): saved in the registry; the renderer re-packs the materials using it (no reimport).
         void SetTextureFilter(AssetHandle handle, TextureFilter filter);
+        // A mesh's material slots set on the asset (the Mesh window, AssetMetadata::MaterialSlots), all of them: per submesh the material
+        // it uses in place of its imported .nmat (0: the imported one). Kept in the registry (written within a second); a loaded mesh
+        // takes them at once (the scenes then register the entities drawing it again: Scene::RefreshMeshEntities).
+        void SetMeshMaterialSlots(AssetHandle handle, std::vector<AssetHandle> slots);
+        // A skeleton's sockets (AssetMetadata::Sockets), all of them; kept in the registry (written within a second). Bone Socket
+        // components find them by name.
+        void SetSkeletonSockets(AssetHandle handle, std::vector<SkeletonSocket> sockets);
         
         void ImportAsset(const std::filesystem::path& sourcePath, const std::filesystem::path& destPath, AssetType targetType = AssetType::None, const MeshImportSettings& meshSettings = {});
         // Registers an asset file that already exists (relative to the asset directory) and returns its handle.

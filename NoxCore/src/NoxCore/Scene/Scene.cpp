@@ -1903,6 +1903,16 @@ namespace Nox
         ApplySyncPoint();
     }
 
+    void Scene::RefreshMeshEntities(AssetHandle mesh)
+    {
+        // Registered again with the mesh's materials as they are now (OnMeshEntityChanged's path).
+        for (auto [entity, component] : m_Registry.view<MeshComponent>().each())
+        {
+            if (component.Mesh == mesh)
+                m_PendingMeshEntities.push_back(entity);
+        }
+    }
+
     void Scene::OnMeshEntityChanged(entt::registry&, entt::entity entity)
     {
         // Components change on the main thread only (directly or at a sync point).
@@ -6999,7 +7009,7 @@ namespace Nox
         for (auto socketEntity : sockets)
         {
             auto& socket = sockets.get<BoneSocketComponent>(socketEntity);
-            if (socket.Bone.empty())
+            if (socket.Bone.empty() && socket.Socket.empty())
                 continue;
 
             // The nearest animator above it.
@@ -7013,14 +7023,45 @@ namespace Nox
             if (!skeleton)
                 continue;
 
+            // A skeleton socket (the skeleton asset's registry entry, AssetMetadata::Sockets): its bone and offset, looked up again
+            // when the socket, the skeleton or any skeleton's sockets changed.
+            glm::mat4 socketOffset(1.0f);
+            if (!socket.Socket.empty())
+            {
+                const uint32_t version = SkeletonSocketsVersion();
+                if (socket.CachedSocket != socket.Socket || socket.CachedSkeleton != animator.Skeleton || socket.CachedSocketsVersion != version)
+                {
+                    socket.CachedSocket = socket.Socket;
+                    socket.CachedSocketsVersion = version;
+                    socket.SocketFound = false;
+                    socket.CachedIndex = -1;
+                    socket.CachedSkeleton = 0; // (the bone is looked up again below)
+                    const AssetMetadata skeletonMetadata = AssetManager::GetMetadata(animator.Skeleton);
+                    for (const SkeletonSocket& defined : skeletonMetadata.Sockets)
+                    {
+                        if (defined.Name != socket.Socket)
+                            continue;
+                        socket.SocketBone = defined.Bone;
+                        socket.SocketOffset = glm::translate(glm::mat4(1.0f), defined.Offset) * glm::toMat4(glm::quat(defined.RotationOffset)) *
+                                              glm::scale(glm::mat4(1.0f), defined.Scale);
+                        socket.SocketFound = true;
+                        break;
+                    }
+                }
+                if (!socket.SocketFound)
+                    continue;
+                socketOffset = socket.SocketOffset;
+            }
+            const std::string& boneName = socket.Socket.empty() ? socket.Bone : socket.SocketBone;
+
             if (socket.CachedSkeleton != animator.Skeleton || socket.CachedIndex < 0 || socket.CachedIndex >= static_cast<int32_t>(skeleton->AllNodes.size()) ||
-                !skeleton->AllNodes[socket.CachedIndex] || skeleton->AllNodes[socket.CachedIndex]->Name != socket.Bone)
+                !skeleton->AllNodes[socket.CachedIndex] || skeleton->AllNodes[socket.CachedIndex]->Name != boneName)
             {
                 socket.CachedIndex = -1;
                 socket.CachedSkeleton = animator.Skeleton;
                 for (const Node* node : skeleton->AllNodes)
                 {
-                    if (node && node->Name == socket.Bone)
+                    if (node && node->Name == boneName)
                     {
                         socket.CachedIndex = node->Index;
                         break;
@@ -7055,7 +7096,7 @@ namespace Nox
                 continue;
             const glm::mat4 offset = glm::translate(glm::mat4(1.0f), socket.Offset) * glm::toMat4(glm::quat(socket.RotationOffset)) *
                                      glm::scale(glm::mat4(1.0f), socket.Scale);
-            const glm::mat4 local = glm::inverse(parentToAnimator) * bone * offset;
+            const glm::mat4 local = glm::inverse(parentToAnimator) * bone * socketOffset * offset;
 
             auto& transform = sockets.get<TransformComponent>(socketEntity);
             glm::vec3 translation, rotation, scale;

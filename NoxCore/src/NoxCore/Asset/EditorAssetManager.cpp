@@ -11,6 +11,7 @@
 #include "AssetManager.h"
 
 #include <algorithm>
+#include <atomic>
 #include "AssetImporter.h"
 #include "MeshImporter.h"
 #include "MeshSerializer.h"
@@ -562,6 +563,45 @@ namespace Nox
         SerializeAssetRegistry();
     }
 
+    namespace
+    {
+        std::atomic<uint32_t> s_SkeletonSocketsVersion{ 1 };
+    }
+
+    uint32_t SkeletonSocketsVersion() { return s_SkeletonSocketsVersion.load(std::memory_order_relaxed); }
+    void BumpSkeletonSocketsVersion() { s_SkeletonSocketsVersion.fetch_add(1, std::memory_order_relaxed); }
+
+    void EditorAssetManager::SetMeshMaterialSlots(AssetHandle handle, std::vector<AssetHandle> slots)
+    {
+        const auto found = m_AssetRegistry.find(handle);
+        if (m_ReadOnly || found == m_AssetRegistry.end() || (found->second.Type != AssetType::Mesh && found->second.Type != AssetType::StaticMesh))
+            return;
+        for (AssetHandle& slot : slots)
+        {
+            if (slot != 0 && GetMetadata(slot).Type != AssetType::Material)
+                slot = 0;
+        }
+        while (!slots.empty() && slots.back() == 0)
+            slots.pop_back();
+        if (found->second.MaterialSlots == slots)
+            return;
+        found->second.MaterialSlots = std::move(slots);
+        m_RegistryDirty = true; // (written by Update, once a second at most)
+        // The loaded mesh takes the slots at once (the scenes then register the entities drawing it again: Scene::RefreshMeshEntities).
+        if (const auto loaded = m_LoadedAssets.find(handle); loaded != m_LoadedAssets.end() && loaded->second)
+            ImportMeshMaterials(loaded->second, found->second);
+    }
+
+    void EditorAssetManager::SetSkeletonSockets(AssetHandle handle, std::vector<SkeletonSocket> sockets)
+    {
+        const auto found = m_AssetRegistry.find(handle);
+        if (m_ReadOnly || found == m_AssetRegistry.end() || found->second.Type != AssetType::Skeleton)
+            return;
+        found->second.Sockets = std::move(sockets);
+        BumpSkeletonSocketsVersion();
+        m_RegistryDirty = true; // (written by Update, once a second at most: a socket's offset changes on every step of a drag)
+    }
+
     void EditorAssetManager::SetTextureFilter(AssetHandle handle, TextureFilter filter)
     {
         const auto found = m_AssetRegistry.find(handle);
@@ -1076,13 +1116,33 @@ namespace Nox
             return materialHandle;
         };
 
+        // The material slots set on the asset (the Mesh window, AssetMetadata::MaterialSlots) replace the imported .nmat of their submesh.
+        std::vector<AssetHandle> importedAssets;
+        importedAssets.reserve(materials->size());
+        bool slotsApplied = false;
         for (size_t index = 0; index < materials->size(); ++index)
         {
             const AssetHandle handle = resolve((*materials)[index], index);
             // Read-only keeps the slot (0: the embedded material); a material that could not be written leaves it out, as before.
             if (handle != 0 || m_ReadOnly)
-                materialAssets.push_back(handle);
+            {
+                importedAssets.push_back(handle);
+                AssetHandle chosen = handle;
+                if (index < meshMetadata.MaterialSlots.size() && meshMetadata.MaterialSlots[index] != 0)
+                {
+                    const auto slot = m_AssetRegistry.find(meshMetadata.MaterialSlots[index]);
+                    if (slot != m_AssetRegistry.end() && slot->second.Type == AssetType::Material)
+                    {
+                        chosen = slot->first;
+                        slotsApplied = true;
+                    }
+                }
+                materialAssets.push_back(chosen);
+            }
         }
+        // (Without a slot set the two lists are the same: the second is kept only when they differ.)
+        if (!slotsApplied)
+            importedAssets.clear();
 
         // The materials of the variants, per submesh and mapping (0 where none could be found: the slot keeps its own material).
         std::vector<std::vector<AssetHandle>> variantAssets(variants ? variants->size() : 0);
@@ -1097,12 +1157,12 @@ namespace Nox
 
         if (meshAsset->GetType() == AssetType::Mesh)
         {
-            static_cast<Mesh*>(meshAsset.get())->SetMaterialAssets(std::move(materialAssets));
+            static_cast<Mesh*>(meshAsset.get())->SetMaterialAssets(std::move(materialAssets), std::move(importedAssets));
             static_cast<Mesh*>(meshAsset.get())->SetVariantMaterialAssets(std::move(variantAssets));
         }
         else
         {
-            static_cast<StaticMesh*>(meshAsset.get())->SetMaterialAssets(std::move(materialAssets));
+            static_cast<StaticMesh*>(meshAsset.get())->SetMaterialAssets(std::move(materialAssets), std::move(importedAssets));
             static_cast<StaticMesh*>(meshAsset.get())->SetVariantMaterialAssets(std::move(variantAssets));
         }
     }
@@ -1867,6 +1927,9 @@ namespace Nox
                                   metadata.Type == AssetType::SkeletalMesh || metadata.Type == AssetType::MeshSource;
             if (!meshLike)
                 continue;
+            // The materials its slots were set to on the asset (the Mesh window).
+            for (AssetHandle slot : metadata.MaterialSlots)
+                add(slot);
             // The materials, skeleton and clips cooked from its model, which it owns by name.
             for (const auto& [owned, ownedMetadata] : ownable)
             {
@@ -2343,6 +2406,34 @@ namespace Nox
 
         if (metadata.Type == AssetType::Material && !metadata.PhysicalSurface.empty())
             out << YAML::Key << "PhysicalSurface" << YAML::Value << metadata.PhysicalSurface;
+        // A mesh's material slots set on the asset (the Mesh window); a skeleton's sockets.
+        if ((metadata.Type == AssetType::Mesh || metadata.Type == AssetType::StaticMesh) &&
+            std::any_of(metadata.MaterialSlots.begin(), metadata.MaterialSlots.end(), [](AssetHandle slot) { return slot != 0; }))
+        {
+            out << YAML::Key << "MaterialSlots" << YAML::Value << YAML::Flow << YAML::BeginSeq;
+            for (AssetHandle slot : metadata.MaterialSlots)
+                out << static_cast<uint64_t>(slot);
+            out << YAML::EndSeq;
+        }
+        if (metadata.Type == AssetType::Skeleton && !metadata.Sockets.empty())
+        {
+            auto vec3 = [&out](const char* key, const glm::vec3& value)
+            {
+                out << YAML::Key << key << YAML::Value << YAML::Flow << YAML::BeginSeq << value.x << value.y << value.z << YAML::EndSeq;
+            };
+            out << YAML::Key << "Sockets" << YAML::Value << YAML::BeginSeq;
+            for (const SkeletonSocket& socket : metadata.Sockets)
+            {
+                out << YAML::BeginMap;
+                out << YAML::Key << "Name" << YAML::Value << socket.Name;
+                out << YAML::Key << "Bone" << YAML::Value << socket.Bone;
+                vec3("Offset", socket.Offset);
+                vec3("RotationOffset", socket.RotationOffset);
+                vec3("Scale", socket.Scale);
+                out << YAML::EndMap;
+            }
+            out << YAML::EndSeq;
+        }
         if (metadata.Type == AssetType::Material && metadata.AudioSettings.Acoustic != NoxAudio::AcousticMaterial::Auto)
         {
             out << YAML::Key << "AudioSettings" << YAML::Value << YAML::BeginMap;
@@ -2702,6 +2793,33 @@ namespace Nox
 
             if (const YAML::Node surface = node["PhysicalSurface"])
                 metadata.PhysicalSurface = surface.as<std::string>();
+            if (const YAML::Node slots = node["MaterialSlots"]; slots && slots.IsSequence())
+            {
+                for (const YAML::Node& slot : slots)
+                    metadata.MaterialSlots.push_back(AssetHandle(slot.as<uint64_t>(0)));
+            }
+            if (const YAML::Node sockets = node["Sockets"]; sockets && sockets.IsSequence())
+            {
+                auto vec3 = [](const YAML::Node& value, glm::vec3 fallback)
+                {
+                    if (!value || !value.IsSequence() || value.size() != 3)
+                        return fallback;
+                    return glm::vec3(value[0].as<float>(fallback.x), value[1].as<float>(fallback.y), value[2].as<float>(fallback.z));
+                };
+                for (const YAML::Node& entry : sockets)
+                {
+                    SkeletonSocket socket;
+                    socket.Name = entry["Name"].as<std::string>("");
+                    socket.Bone = entry["Bone"].as<std::string>("");
+                    socket.Offset = vec3(entry["Offset"], socket.Offset);
+                    socket.RotationOffset = vec3(entry["RotationOffset"], socket.RotationOffset);
+                    socket.Scale = vec3(entry["Scale"], socket.Scale);
+                    if (!socket.Name.empty())
+                        metadata.Sockets.push_back(std::move(socket));
+                }
+            }
+            if (!metadata.Sockets.empty())
+                BumpSkeletonSocketsVersion();
             if (const YAML::Node audioNode = node["AudioSettings"])
             {
                 if (audioNode["LoadType"])

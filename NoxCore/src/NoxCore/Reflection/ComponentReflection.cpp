@@ -644,6 +644,8 @@ namespace Nox
 
             ReflectComponent<BoneSocketComponent>("BoneSocketComponent", "Bone Socket", "Animation")
                 .Flags(TypeFlags::Removable | TypeFlags::McpEditable)
+                .Field("Socket",         &BoneSocketComponent::Socket).DisplayName("Socket Name").Placeholder("(none: the bone below)")
+                    .Tooltip("A socket of the animator's skeleton (added in the Mesh window): its bone and offset, then the offsets below")
                 .Field("Bone",           &BoneSocketComponent::Bone).DisplayName("Bone Name").Placeholder("hand_r")
                 .Field("Offset",         &BoneSocketComponent::Offset).Unit(FieldUnit::Length)
                 .Field("RotationOffset", &BoneSocketComponent::RotationOffset).DisplayName("Rotation (rad)").Speed(0.02f)

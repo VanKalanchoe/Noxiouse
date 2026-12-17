@@ -52,7 +52,7 @@ void computeMain(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID, uniform 
 
             // Full detail (or an orthographic view, which the cut does not measure): every page, nearest first.
             float priority;
-            if (ubo.lodFullDetail != 0)
+            if ((ubo.lodFullDetail & LOD_FULL_DETAIL) != 0)
             {
                 const float3 center = mul(world, float4(page.lodCenter, 1.0)).xyz;
                 priority = 1.0 / max(length(center - cameraPosition), 1e-3);

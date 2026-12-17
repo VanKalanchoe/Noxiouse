@@ -726,7 +726,7 @@ float ambient_occlusion_radius(float4x4 invViewProj, float2 ndc, float depth, fl
 // (Unreal offsets its ray tracing against Nanite's fallback meshes the same way). minBias: the offset the caller needs anyway.
 float raster_surface_bias(UniformBufferObject ubo, float3 worldPos, float minBias)
 {
-    if (ubo.lodFullDetail != 0)
+    if ((ubo.lodFullDetail & LOD_FULL_DETAIL) != 0)
         return minBias;
     // The size of one render height on screen at worldPos: 2 tan(fovY / 2) x distance (perspective, proj[1][1] = 1 / tan(fovY / 2)),
     // 2 / proj[1][1] (orthographic: proj[3][3] = 1, no perspective).
