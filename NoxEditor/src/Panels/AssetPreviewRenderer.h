@@ -79,8 +79,11 @@ namespace Nox
         static std::filesystem::path CachePath(AssetHandle handle);
         // The cached image as a texture, when the file is there and newer than the asset's own file.
         bool LoadCached(AssetHandle handle);
-        // Written once the GPU has copied the image back (a few frames later), unless the asset changed meanwhile.
+        // Once the GPU has copied the image back (a few frames later), unless the asset changed meanwhile: the image drawn at twice
+        // the size is averaged down to the thumbnail's size (smooth edges), shown in place of the large one and written to the cache.
         void SaveCached(AssetHandle handle, Ref<Texture2D> image);
+        // An uploaded copy of read-back texels (the extra views' format), or null.
+        static Ref<Texture2D> UploadPixels(std::vector<uint8_t>& pixels, uint32_t width, uint32_t height);
 
         struct Job
         {

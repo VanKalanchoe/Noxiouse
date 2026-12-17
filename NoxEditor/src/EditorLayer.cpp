@@ -155,7 +155,8 @@ namespace Nox
             float m_Time = 0.0f;
         };
 
-        // A tab of the status bar's left end ("Content Drawer", "Output Log"): flat text, lit while its page is shown.
+        // A tab of the status bar's left end ("Content Drawer", "Output Log"): flat text; while its page is shown, the text lit and
+        // an Accent line under it (as the other underline tabs); under the mouse a solid StatusTabHover fill (no see-through fills).
         class StatusTabButton final : public NoxUI::UIElement
         {
         public:
@@ -189,8 +190,8 @@ namespace Nox
             {
                 const NoxUI::UIRect& b = GetBounds();
                 const NoxUI::UIColor accent = theme.GetToken("Accent", { 0.259f, 0.529f, 0.961f, 1.0f });
-                if (Active || m_Hovered)
-                    d.AddRoundedRect(b.Min, b.Max, Active ? NoxUI::UIColor{ accent.r, accent.g, accent.b, 0.22f } : NoxUI::ThemeColor("StatusTabFill", { 1.0f, 1.0f, 1.0f, 0.06f }), glm::vec4(4.0f));
+                if (m_Hovered)
+                    d.AddRoundedRect(b.Min, b.Max, theme.GetToken("StatusTabHover", theme.GetToken("ControlHover", { 0.13f, 0.14f, 0.16f, 1.0f })), glm::vec4(4.0f));
                 if (Active)
                     d.AddRoundedRect({ b.Min.x + 6.0f, b.Max.y - 2.0f }, { b.Max.x - 6.0f, b.Max.y }, accent, glm::vec4(1.0f));
                 const NoxUI::UIColor text = (Active || m_Hovered) ? theme.GetToken("Text", { 0.92f, 0.93f, 0.95f, 1.0f })

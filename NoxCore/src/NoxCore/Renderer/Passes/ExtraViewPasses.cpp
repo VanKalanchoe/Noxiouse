@@ -178,10 +178,12 @@ namespace Nox
             m_renderGraph.AddPass(kForwardNames[index], RGPassFlags::Raster,
                 [&](RGBuilder& builder)
                 {
-                    // An asset preview (thumbnails, the Material Editor) stands on a neutral grey instead of the scene's sky, so a
-                    // thumbnail looks the same by day and by night (the sky is not drawn for it below).
-                    const float backdrop = view.Preview ? 0.18f : 0.0f;
-                    builder.ColorTarget(hdr, NRI_LOAD_OP_CLEAR, NRI_STORE_OP_STORE, { backdrop, backdrop, backdrop * 1.08f, 1.0f });
+                    // An asset preview (thumbnails, the Material Editor) stands on a dark neutral backdrop instead of the scene's
+                    // sky, so a thumbnail looks the same by day and by night (the sky is not drawn for it below). Dark like the
+                    // editor's panels (about #1F2024 on screen), as Unreal's and Unity's thumbnails: a light grey drowned light
+                    // materials and stood out of the dark Content Drawer.
+                    const float backdrop = view.Preview ? 0.014f : 0.0f;
+                    builder.ColorTarget(hdr, NRI_LOAD_OP_CLEAR, NRI_STORE_OP_STORE, { backdrop, backdrop, backdrop * 1.12f, 1.0f });
                     builder.ColorTarget(entity, NRI_LOAD_OP_CLEAR, NRI_STORE_OP_STORE, { -1.0f, 0.0f, 0.0f, 0.0f }); // R32SINT
                     builder.DepthTarget(depth, NRI_LOAD_OP_CLEAR, NRI_STORE_OP_STORE, { 0.0f, 0 });                    // reverse Z
                     // Forward shading samples the DDGI atlases (through the uniforms) when DDGI ran this frame.

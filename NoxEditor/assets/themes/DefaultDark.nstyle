@@ -68,6 +68,24 @@ tokens:
   AxisBadge: "#1E2127"
   AxisBadgeHover: "#2A2D35"
   AxisBadgeText: "#9A9FAD"
+  # The axis colours: the viewport gizmo's arrows (GizmoAxis*) and the X / Y / Z / W badges of vector fields (Axis*, mixed
+  # prefix_badge_tint over AxisBadge, the letter in AxisBadgeTextOn), so a field and the gizmo arrow it moves share a colour.
+  AxisX: "#EB4747"
+  AxisY: "#6EC747"
+  AxisZ: "#478AF0"
+  AxisW: "#AD6BE0"
+  AxisBadgeTextOn: "#FFFFFF"
+  GizmoAxisX: "#EB4747"
+  GizmoAxisY: "#6EC747"
+  GizmoAxisZ: "#478AF0"
+  # Selected text while typing in a field (Dear ImGui's and the code editors' blue, solid: a see-through white came out as a
+  # bright grey slab on the sRGB window).
+  TextSelection: "#264F78"
+  # The status bar's tabs (Content Drawer, Output Log) under the mouse; the open one has the Accent underline and no fill.
+  StatusTabHover: "#202329"
+  # The Output Log's rows under the mouse and selected.
+  LogRowHover: "#1A1C22"
+  LogRowSelected: "#242833"
   # The tile at the left of a picker field (an asset slot) under the asset type's icon, and when nothing is picked.
   PickerTile: "#22252C"
   # A selected row in a tree or list (Scene Hierarchy, Content Drawer, folder tree) and a selected tile's edge.
@@ -783,6 +801,7 @@ styles:
     # (a vector's X / Y / Z: an 18 px badge 8 px in, the number 8 px after it)
     metrics:
       prefix_badge: 18
+      prefix_badge_tint: 0.8
       prefix_inset: 8
 
   "DragScalar:hover":
@@ -1447,10 +1466,8 @@ styles:
     text_color: "$TextFaint"
     font_size: 14
 
-  # The page under the bar: a column of at most 1200, centred, with its margins.
+  # The page under the bar: the whole window's width with its margins (the grid adds columns as the window grows).
   PMPage:
-    max_width: 1200
-    align_self: center
     padding: [40, 32]
     gap: 20
 
