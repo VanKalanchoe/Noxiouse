@@ -20,12 +20,24 @@ namespace Nox
 
     // How the Material window shows its material: on which shape, from where (degrees; the camera turns around the shape) and how
     // close (1 = the shape fills the view; smaller is closer).
+    // How a preview is lit: by two lights of its own that turn with its camera, as Unity's and Godot's material previews are lit
+    // (a white key light from the upper left in front, the brightness of a new scene's sun; a dimmer, slightly blue fill light from
+    // the right), LightYaw / LightPitch turning them further (degrees, round the camera's up and right axes; UE's "L + drag"); or by
+    // the open scene's lights (SceneLights). The environment -- ambient light and reflections -- is the scene's either way.
+    struct PreviewLighting
+    {
+        bool SceneLights = false;
+        float LightYaw = 0.0f;
+        float LightPitch = 0.0f;
+    };
+
     struct LivePreviewOptions
     {
         PrimitiveShape Shape = PrimitiveShape::Sphere;
         float Pitch = 22.0f;
         float Yaw = -35.0f;
         float Zoom = 1.0f;
+        PreviewLighting Lighting;
     };
 
     // Rendered previews of assets (docs/Editor_Features_Plan_2026-10.md B1 / B2), drawn by the renderer's extra views
@@ -88,8 +100,9 @@ namespace Nox
                    PrimitiveShape shape = PrimitiveShape::Sphere);
         void Remove(Placement& placement);
         // From the front right and a little above by default (pitch / yaw in degrees), the bounds' sphere filling the view times framing.
+        // Lit by the preview's own lights unless lighting says the scene's (thumbnails and the animation preview: always its own).
         void Submit(uint32_t view, const Placement& placement, uint32_t width, uint32_t height, float framing = 1.0f,
-                    float pitch = 22.0f, float yaw = -35.0f);
+                    float pitch = 22.0f, float yaw = -35.0f, const PreviewLighting& lighting = {});
 
         // The thumbnail cache on disk: <project>/Cache/Thumbnails/<handle>.nthumb (width, height, the image's 4-byte texels).
         static std::filesystem::path CachePath(AssetHandle handle);
