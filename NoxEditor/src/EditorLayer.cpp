@@ -4382,17 +4382,18 @@ namespace Nox
                                      + (m_SceneDirty ? " *" : "");
         m_LastSceneTabLabel = sceneLabel;
 
-        // 1. The tabs: flat like the docked panels' tabs (theme classes DocTab / DocTabLine): muted text, the shown one white with the
-        //    Accent line under it, no fill.
+        // 1. The tabs, like the docked panels' tabs (theme classes DocTab / DocTabLine): full-height cells on the dark row; the shown one
+        //    ("on") in the colour of what is under it -- the tool strip's over the scene, the panel's over an asset editor -- with
+        //    the line under it, its text white; the others muted.
         m_DocumentTabsBox->ClearChildren();
 
         auto makeTabChip = [&](const std::string& label, const char* icon, bool active, std::function<void()> onSelect, std::function<void()> onClose)
         {
             auto chip = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Horizontal, 2.0f);
-            chip->StyleClass = "DocTab";
+            chip->StyleClass = "DocTabContent";
             chip->PaddingFromStyle = true;
             chip->WidthMode = NoxUI::UISizeMode::Auto;
-            chip->HeightMode = NoxUI::UISizeMode::Auto;
+            chip->HeightMode = NoxUI::UISizeMode::Fill;
 
             Ref<NoxUI::UIButton> selectBtn(new NoxUI::UIButton(label, std::move(onSelect)));
             selectBtn->AutoIcon = false;
@@ -4427,13 +4428,15 @@ namespace Nox
             line->WidthMode = NoxUI::UISizeMode::Fill;
             line->HeightMode = NoxUI::UISizeMode::Fixed;
             line->FixedSize = { 0.0f, 2.0f };
-            line->Margin = NoxUI::UIThickness::Symmetric(10.0f, 0.0f);
             line->HitTestMode = NoxUI::UIHitTestMode::None;
 
             auto tab = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Vertical, 0.0f);
+            tab->StyleClass = "DocTab";
+            tab->StyleVariant = active ? (activeTab == 0 ? "on" : "onpanel") : "";
+            tab->DrawBackground = true;
+            tab->PaddingFromStyle = true;
             tab->WidthMode = NoxUI::UISizeMode::Auto;
-            tab->HeightMode = NoxUI::UISizeMode::Auto;
-            tab->VAlign = NoxUI::UIAlignment::Center;
+            tab->HeightMode = NoxUI::UISizeMode::Auto; // (DocTab's height)
             tab->AddChild(chip);
             tab->AddChild(line);
             m_DocumentTabsBox->AddChild(tab);
@@ -5381,7 +5384,7 @@ namespace Nox
             SetViewportSlotContent(index, index == m_ActiveViewport ? m_ActiveViewportHost : m_ExtraViewportHosts[index]);
         }
 
-        // Play / Simulate / Pause / Step / Play Settings: icon buttons (Lucide) in one pill, centred in the menu bar's row.
+        // Play / Simulate / Pause / Step / Play Settings: flat icon buttons (Lucide), centred in the menu bar's row.
         // The text is the tooltip's subject and what a program without the icon set shows.
         const auto makePlayButton = [](const std::string& text, const char* icon, const std::string& tip, std::function<void()> onClick)
         {
@@ -5395,7 +5398,7 @@ namespace Nox
             btn->FixedSize = { 36.0f, 30.0f };
             btn->Padding = NoxUI::UIThickness::All(0.0f);
             btn->VAlign = NoxUI::UIAlignment::Center;
-            btn->InlineStyle.CornerRadius = NoxUI::UICornerRadius::All(8.0f);
+            btn->StyleClass = "ToolButton"; // (flat like the tools: no fill at rest, one tone under the mouse, "on" while it runs)
             return btn;
         };
 
@@ -5406,6 +5409,7 @@ namespace Nox
             else
                 OnScenePlay();
         });
+        m_PlayBtnWrap->InlineStyle.TextToken = "Success"; // (Play in green, as in Unreal: the one coloured button)
 
         m_SimulateBtnWrap = makePlayButton("Simulate", "lucide:atom", "Simulate / Stop: physics and scripts run, you keep the editor camera", [this]()
         {
@@ -5442,7 +5446,8 @@ namespace Nox
             m_PauseBtnWrap,
             m_StepBtnWrap,
             m_PlaySettingsCogBtn
-        }).Padding(3.0f, 3.0f).Bg("Surface1").Radius(10.0f).Get();
+        }).Style("PlayControls").Get(); // (plain icon buttons on the menu row: no pill behind them, U10 part 4)
+        m_ToolBar->PaddingFromStyle = true;
         m_ToolBar->WidthMode = NoxUI::UISizeMode::Auto;
         m_ToolBar->HeightMode = NoxUI::UISizeMode::Auto;
         m_ToolBar->VAlign = NoxUI::UIAlignment::Center;
@@ -5451,10 +5456,10 @@ namespace Nox
 
         // The document tabs: the scene first, then each open asset editor (RefreshDocumentTabs fills it and moves it between the
         // viewports' top row and the asset editors' tab row).
-        m_DocumentTabsBox = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Horizontal, 2.0f);
+        m_DocumentTabsBox = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Horizontal, 0.0f);
         m_DocumentTabsBox->WidthMode = NoxUI::UISizeMode::Auto;
         m_DocumentTabsBox->HeightMode = NoxUI::UISizeMode::Auto;
-        m_DocumentTabsBox->VAlign = NoxUI::UIAlignment::Center;
+        m_DocumentTabsBox->VAlign = NoxUI::UIAlignment::Start;
 
         // The viewports' top row (only as wide as the viewports): the document tabs, the whole width (the play controls are in the
         // menu bar's row, so many open tabs never run into them). Long tab lists are clipped.
@@ -5462,16 +5467,17 @@ namespace Nox
         m_ViewportTabsSlot->WidthMode = NoxUI::UISizeMode::Fill;
         m_ViewportTabsSlot->HeightMode = NoxUI::UISizeMode::Fill;
         m_ViewportTabsSlot->ClipChildren = true;
-        m_ViewportTopRow = NoxUI::HStack(8.0f, { m_ViewportTabsSlot }).Padding(6.0f, 4.0f).Get();
+        m_ViewportTopRow = NoxUI::HStack(0.0f, { m_ViewportTabsSlot }).Style("DocTabRow").Background(true).Get(); // (the dark tab row)
+        m_ViewportTopRow->PaddingFromStyle = true;
         m_ViewportTopRow->WidthMode = NoxUI::UISizeMode::Fill;
-        m_ViewportTopRow->HeightMode = NoxUI::UISizeMode::Fixed;
-        m_ViewportTopRow->FixedSize = { 0.0f, 44.0f };
+        m_ViewportTopRow->HeightMode = NoxUI::UISizeMode::Auto;
 
         // The tab row above an asset editor (shown only while one is shown: the scene's tabs are in the viewports' row).
-        m_AssetTabRow = NoxUI::HStack(0.0f, {}).Padding(6.0f, 4.0f).Get(); // (on the page, like the menu row above it)
+        m_AssetTabRow = NoxUI::HStack(0.0f, {}).Style("DocTabRow").Background(true).Get(); // (the dark tab row, as over the viewports)
+        m_AssetTabRow->PaddingFromStyle = true;
+        m_AssetTabRow->StyleClasses = { "NoDividerBefore" }; // (the menu row above it is lighter: no line needed)
         m_AssetTabRow->WidthMode = NoxUI::UISizeMode::Fill;
-        m_AssetTabRow->HeightMode = NoxUI::UISizeMode::Fixed;
-        m_AssetTabRow->FixedSize = { 0.0f, 44.0f };
+        m_AssetTabRow->HeightMode = NoxUI::UISizeMode::Auto;
         m_AssetTabRow->ClipChildren = true;
         m_AssetTabRow->Visible = false;
 
@@ -5902,6 +5908,9 @@ namespace Nox
         menuRow->Padding = NoxUI::UIThickness::Symmetric(0.0f, 3.0f);
         menuRow->Margin = NoxUI::UIThickness::Symmetric(0.0f, 0.0f);
 
+        // The window: one colour, a 1 px line over the status bar (EditorShell's gap and divider); the menu row needs none, the dark
+        // tab rows under it already part it from the panels.
+        m_CenterArea->StyleClasses = { "NoDividerBefore" };
         uiLayer->SetRoot(
             NoxUI::VStack(0.0f, {
                            menuRow,
@@ -5910,7 +5919,7 @@ namespace Nox
                            m_StatusBar
                        })
             .Padding(0.0f)
-            .Style("Background")
+            .Style("EditorShell")
             .Background(true)
         );
         RefreshDocumentTabs();

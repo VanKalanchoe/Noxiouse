@@ -1,122 +1,132 @@
 # Nox::UI Theme (.nstyle) - Live hot-reloaded by NOXWatcher
-# The editor's look (docs/Editor_UI_Overhaul_Plan_2026-12.md, "Flat + Soft", concept docs/ui-concepts/style-F.png): neutral greys,
-# no blue; white marks what is on or selected (Accent), with dark marks on it (OnAccent). Red (Danger) only on the confirm button
-# of an "Are you sure?" question.
+# The editor's look (docs/Editor_UI_Overhaul_Plan_2026-12.md): flat, Ayu Mirage's cool blue-greys (U10 part 4); the warm white
+# Accent marks what is on or selected, with dark marks on it (OnAccent); no coloured buttons. Red (Danger) only on the confirm
+# button of an "Are you sure?" question.
 tokens:
-  Background: "#0B0C0F"
-  Surface0: "#17191F"
-  Surface1: "#1E2128"
-  Surface2: "#272A32"
-  Surface3: "#2C303B"
-  SurfaceOn: "#343845"
-  Field: "#14161B"
-  Border: "#262A33"
-  BorderHover: "#3A3F4B"
-  FocusEdge: "#5A5F6B"
-  Accent: "#EDEEF2"
+  # Ayu Mirage, flat (sheet docs/ui-concepts/u10-4-ayu-mirage.png, picked by the user, 2026-12-17). Every colour is a key of Ayu
+  # Mirage's VS Code theme (github.com/ayu-theme/vscode-ayu, ayu-mirage.json); its see-through ones are written as the solid colour
+  # they give on the panel (#1F2430, sideBar.background) or the work area (#242936, editor.background), so the window shows exactly
+  # these values: lines d3e3fc17 -> #2F3542, selected 63759926 -> #2F3542 (button.secondaryBackground; Ayu's list selection is
+  # nearly the hover colour), hover 69758c1f -> #282E3B, labels fefaecc4 -> #CAC8C1, muted d3e3fc73 -> #707A8C.
+  # Tab rows #181C26 (titleBar.activeBackground): darker; the open tab is a full-height cell in the colour of what is under it.
+  TabRow: "#181C26"
+  WorkArea: "#242936"
+  TabUnderline: "#CAC8C1"
+  Background: "#1F2430"
+  Surface0: "#1F2430"
+  Surface1: "#282E3B"
+  Surface2: "#2C3240"
+  Surface3: "#343A48"
+  SurfaceOn: "#3F4655"
+  Field: "#242936"
+  Border: "#2F3542"
+  BorderHover: "#3F4655"
+  FocusEdge: "#707A8C"
+  Accent: "#FEFAEC"
   AccentHover: "#FFFFFF"
-  OnAccent: "#0B0C0F"
-  Success: "#3CAD7B"
-  Warning: "#D99D39"
-  Danger: "#C9434C"
-  Text: "#EDEEF2"
-  TextMuted: "#9A9FAD"
-  TextFaint: "#6E7381"
-  ProjectInitial: "#9A9FAD"
+  OnAccent: "#1F2430"
+  Success: "#87D96C"
+  Warning: "#FFCC66"
+  Danger: "#FF6666"
+  Text: "#FEFAEC"
+  TextMuted: "#707A8C"
+  TextFaint: "#484F5E"
+  ProjectInitial: "#707A8C"
   # Editor panels' own marks for selection, hover and status (no blue, plan step U6). Colours that say what something is (gizmo
   # axes, pin types, asset and entity kinds) keep their colours.
-  StatusInfo: "#C3C7D1"
-  InspectorSelectionBadge: "#EDEEF2"
-  TableRowSelected: "#2C303B"
+  StatusInfo: "#CAC8C1"
+  InspectorSelectionBadge: "#FEFAEC"
+  TableRowSelected: "#2F3542"
   TransitionHovered: "#FFFFFF"
-  ClipRange: "#EDEEF233"
-  ClipRangeEdge: "#EDEEF2"
-  TimelineMuteBox: "#9A9FAD"
+  ClipRange: "#FEFAEC33"
+  ClipRangeEdge: "#FEFAEC"
+  TimelineMuteBox: "#707A8C"
   # Every colour below is solid. The editor draws into an sRGB swapchain and the GPU blends see-through colours in linear light, so a
   # see-through grey comes out much lighter than in a concept picture: the theme uses no see-through fills (plan step U8).
   # Flat controls (style guide section 1, sheet docs/ui-concepts/u9c-1-controls.png, decided by the user): no edges at rest, one
   # tone step for hover and one for pressed; only the field being typed in shows an edge.
-  # One palette (sheet docs/ui-concepts/u10-3-panel-contrast.png, option 2, picked by the user, 2026-12-17): the page #0B0C0F (menu
-  # row, status bar, the gaps between panels), lifted panels #17191F (Surface0), cards / groups / popups #1E2128 (Surface1), search
-  # fields on a panel #22252B (FieldFill), fields in a card #14161B (FieldInset), buttons #272A32 (Control), selected #2C303B.
+  # Where each one goes: menu row, panels and status bar #1F2430 (Background = Surface0: one colour, 1 px lines between panels),
+  # tab rows #181C26 (TabRow), the viewports' tab and tool strip #242936 (WorkArea), viewport bars / popups #282E3B (Surface1),
+  # fields on a panel #242936 (FieldFill), cards #242936 (CardFill) with their fields #1F2430 (FieldInset), buttons #2F3542 (Control),
+  # selected rows #2F3542, hover #282E3B.
   # Buttons, drop-downs, key chips.
-  Control: "#272A32"
-  ControlHover: "#2D3139"
-  ControlPressed: "#333740"
-  ControlDisabled: "#1B1D23"
+  Control: "#2F3542"
+  ControlHover: "#3F4655"
+  ControlPressed: "#484F5E"
+  ControlDisabled: "#232834"
   # A button that is on: a picked segment, Mute while muting (the pressed tone; under the mouse one step more).
-  ControlOn: "#333740"
-  ControlOnHover: "#393D47"
+  ControlOn: "#484F5E"
+  ControlOnHover: "#515868"
   # Fields and a segmented control's well; the field being typed in keeps its fill and shows FocusEdge.
-  FieldFill: "#22252B"
-  FieldHover: "#272A31"
-  FieldEdge: "#22252B"
-  FieldEdgeHover: "#272A31"
+  FieldFill: "#242936"
+  FieldHover: "#2C323F"
+  FieldEdge: "#242936"
+  FieldEdgeHover: "#2C323F"
   # A field, well or drop-down inside a card: the page colour, darker than the card.
-  FieldInset: "#14161B"
-  FieldInsetHover: "#181A20"
+  FieldInset: "#1F2430"
+  FieldInsetHover: "#232835"
   # A row under the mouse and a picked sidebar item.
-  RowHover: "#1E2128"
-  SidebarSelected: "#262932"
+  RowHover: "#282E3B"
+  SidebarSelected: "#2F3542"
   # A card (a settings group, an Inspector component, a project) and its rows' dividers; a card under the mouse.
-  CardFill: "#1E2128"
-  CardHover: "#22252D"
-  RowDivider: "#252830"
+  CardFill: "#242936"
+  CardHover: "#282E3B"
+  RowDivider: "#343A48"
   # A label on a card (the Project Manager's "Sample").
-  CardPill: "#2A2D35"
+  CardPill: "#343A48"
   # A picked picture card (Packaged Game > Window Mode).
-  CardSelectedEdge: "#5C6270"
+  CardSelectedEdge: "#707A8C"
   # The X / Y / Z letter of a vector field: a small square in the field (sheet u9c-2-inspector.png), under the mouse (click: reset).
-  AxisBadge: "#262930"
-  AxisBadgeHover: "#30333B"
-  AxisBadgeText: "#9A9FAD"
+  AxisBadge: "#2F3542"
+  AxisBadgeHover: "#3F4655"
+  AxisBadgeText: "#707A8C"
   # The axis colours: the viewport gizmo's arrows (GizmoAxis*) and the X / Y / Z / W badges of vector fields (Axis*, mixed
   # prefix_badge_tint over AxisBadge, the letter in AxisBadgeTextOn), so a field and the gizmo arrow it moves share a colour.
-  AxisX: "#EB4747"
-  AxisY: "#6EC747"
-  AxisZ: "#478AF0"
-  AxisW: "#AD6BE0"
-  AxisBadgeTextOn: "#FFFFFF"
-  GizmoAxisX: "#EB4747"
-  GizmoAxisY: "#6EC747"
-  GizmoAxisZ: "#478AF0"
+  AxisX: "#F28273"
+  AxisY: "#87D96C"
+  AxisZ: "#6ACDFF"
+  AxisW: "#D4BFFF"
+  AxisBadgeTextOn: "#1F2430"
+  GizmoAxisX: "#F28273"
+  GizmoAxisY: "#87D96C"
+  GizmoAxisZ: "#6ACDFF"
   # Selected text while typing in a field (Dear ImGui's and the code editors' blue, solid: a see-through white came out as a
   # bright grey slab on the sRGB window).
-  TextSelection: "#264F78"
+  TextSelection: "#2B4768"
   # The status bar's tabs (Content Drawer, Output Log) under the mouse; the open one has the Accent underline and no fill.
-  StatusTabHover: "#1E2128"
+  StatusTabHover: "#282E3B"
   # The Output Log's rows under the mouse and selected.
-  LogRowHover: "#1E2128"
-  LogRowSelected: "#2C303B"
+  LogRowHover: "#282E3B"
+  LogRowSelected: "#2F3542"
   # The tile at the left of a picker field (an asset slot) under the asset type's icon, and when nothing is picked.
-  PickerTile: "#2A2D35"
+  PickerTile: "#2F3542"
   # A selected row in a tree or list (Scene Hierarchy, Content Drawer, folder tree) and a selected tile's edge.
-  RowSelected: "#2C303B"
+  RowSelected: "#2F3542"
   RowSelectedEdge: "#00000000"
-  TileSelectedEdge: "#9A9FAD"
+  TileSelectedEdge: "#707A8C"
   # Slider fields (one field the value fills, drag to change, click to type): the filled part, and under the mouse.
-  SliderFill: "#2A2E37"
-  SliderFillHover: "#30343E"
+  SliderFill: "#343A48"
+  SliderFillHover: "#3F4655"
   # No mark at the fill's end (see-through: none drawn).
   SliderEdge: "#00000000"
   # A switch's off track.
-  Track: "#2C2F38"
+  Track: "#2F3542"
   # A check box (fill and edge).
-  CheckBox: "#2A2D35"
-  CheckBoxHover: "#32353E"
+  CheckBox: "#2F3542"
+  CheckBoxHover: "#3F4655"
   # An open row on Project Settings > Input.
-  RowOpen: "#1E2128"
+  RowOpen: "#242936"
   # Key chips; under the mouse; the chip listening for a key (FocusEdge around it).
-  KeyChip: "#272A32"
-  KeyChipOpen: "#2D3139"
-  KeyListen: "#333740"
+  KeyChip: "#2F3542"
+  KeyChipOpen: "#3F4655"
+  KeyListen: "#484F5E"
   # Settings rows' labels (the value is what stands out), and a field's boxed note at its right (Version: "Windows 1.0.0.0").
-  PropertyLabel: "#9A9FAD"
-  SuffixEdge: "#2A2D35"
+  PropertyLabel: "#CAC8C1"
+  SuffixEdge: "#2F3542"
   # A radio's ring when not picked (the picked one is Accent).
-  Radio: "#3A3F4B"
+  Radio: "#484F5E"
   # A picture of a screen (Packaged Game > Window Mode, the taskbar under Description > Icon): darker than the page.
-  Screen: "#08090B"
+  Screen: "#181C26"
 
 # Switches the editor reads (UITheme::GetSetting).
 settings:
@@ -168,7 +178,7 @@ styles:
     fill: "$Surface0"
     border_thickness: 0
     shadow_blur: 0
-    corner_radius: 10
+    corner_radius: 0
     padding: 12
     text_color: "$Text"
     font_size: 16
@@ -502,7 +512,7 @@ styles:
   EditorRoot:
     fill: "$Surface0"
     border_thickness: 0
-    corner_radius: 10
+    corner_radius: 0
     padding: 8
     gap: 8
   EditorSplit:
@@ -954,35 +964,39 @@ styles:
     fill: "$ControlHover"
     border_color: "$ControlHover"
 
-  # Underline tabs: no boxes; the open tab has white text and a white line under it (UITabPanel draws the line).
+  # Tab rows (U10 part 4): a darker band from edge to edge; the open tab is a full-height cell in the panel's colour with a line
+  # under it the whole width of the tab (UITabPanel draws it in TabUnderline); the other tabs stay on the dark band.
   TabBar:
-    fill: "#00000000"
+    fill: "$TabRow"
     border_thickness: 0
     corner_radius: 0
-    padding: [8, 2, 8, 0]
+    padding: 0
+    gap: 0
 
   Tab:
-    fill: "#00000000"
+    fill: "$TabRow"
     border_thickness: 0
     corner_radius: 0
-    padding: [14, 9]
+    padding: [16, 0]
+    height: 36
     text_color: "$TextMuted"
     font_size: 16
     font: Medium
 
   "Tab:hover":
-    fill: "#00000000"
+    fill: "$TabRow"
     text_color: "$Text"
 
-  # The open tab: an Accent underline underline_height high, underline_inset in from its sides (Project Settings > Input).
+  # The open tab: the panel's colour, a TabUnderline line underline_height high, underline_inset in from its sides.
   "Tab.active":
-    fill: "#00000000"
+    fill: "$Surface0"
     text_color: "$Text"
     metrics:
-      underline_inset: 10
+      underline_inset: 0
       underline_height: 2
 
-  # The menu row (menus, the play pill, VSync / FPS) and the status bar: on the page, the panels lifted below them.
+  # The menu row (menus, the play controls, VSync / FPS) and the status bar: the panels' colour, a 1 px line to the panels
+  # (EditorShell's divider).
   MenuBar:
     fill: "$Background"
     border_thickness: 0
@@ -1003,18 +1017,19 @@ styles:
     text_color: "$Text"
 
   # The tool strip under the tab row (one for every viewport: Select / Move / Rotate / Scale, World / Local, the pivot, snapping,
-  # Measure, the viewport layout). On the page colour; its groups are pills like the play controls'.
+  # Measure, the viewport layout): the work area's colour, joined to the open document tab above it; one row, its groups only
+  # spaced apart (no boxes).
   ToolStrip:
-    fill: "#00000000"
+    fill: "$WorkArea"
     border_thickness: 0
-    padding: [6, 0, 6, 6]
-    gap: 6
+    padding: [6, 4]
+    gap: 10
 
   ToolGroup:
-    fill: "$Surface1"
+    fill: "#00000000"
     border_thickness: 0
-    corner_radius: 10
-    padding: [3, 3]
+    corner_radius: 0
+    padding: 0
     gap: 2
 
   # A tool: no fill at rest, one tone step under the mouse; the tool in use ("on") the lifted tone with the text colour.
@@ -1084,29 +1099,69 @@ styles:
     fill: "$Surface3"
     border_color: "$Surface3"
 
-  # The scene's and the asset editors' tabs over the viewports: flat like the docked panels' tabs -- muted text, the open one white
-  # with the Accent line under it (DocTabLine), no fill.
+  # The scene's and the asset editors' tabs over the viewports, like the docked panels' tabs: a dark row (DocTabRow), each tab a
+  # full-height cell; the open one ("on") in the work area's colour, joined to the tool strip under it, with the line under it.
+  DocTabRow:
+    fill: "$TabRow"
+    border_thickness: 0
+    corner_radius: 0
+    padding: 0
+    gap: 0
   DocTab:
-    fill: "#00000000"
+    fill: "$TabRow"
     border_thickness: 0
-    corner_radius: 8
-    padding: [4, 0]
-    height: 34
+    corner_radius: 0
+    padding: 0
+    height: 36
+  # A tab's name and close button, inside the cell (the line under it spans the whole cell).
+  DocTabContent:
+    padding: [8, 0]
+    gap: 2
+  "DocTab:hover":
+    fill: "$TabRow"
+  "DocTab.on":
+    fill: "$WorkArea"
+  "DocTab.on:hover":
+    fill: "$WorkArea"
+  # The open tab over an asset editor: the panel's colour (the editor under it).
+  "DocTab.onpanel":
+    fill: "$Surface0"
+  "DocTab.onpanel:hover":
+    fill: "$Surface0"
   DocTabLine:
-    fill: "$Accent"
+    fill: "$TabUnderline"
     border_thickness: 0
-    corner_radius: 1
-  # The dock spaces' gap between panels (the page shows through it) and the room around the docked panels.
+    corner_radius: 0
+  # The dock spaces: panels edge to edge, a 1 px line between them (UIDockSpace draws a gap of 1 in Border); no room around them.
   DockSpace:
-    gap: 4
+    gap: 1
   Workspace:
-    padding: [4, 0, 4, 4]
+    padding: 0
+  # The editor's window: menu row, workspace, status bar one under another, a 1 px Border line between them.
+  EditorShell:
+    fill: "$Background"
+    border_thickness: 0
+    corner_radius: 0
+    padding: 0
+    gap: 1
+    divider: "$Border"
+  # A child of EditorShell with no line above it (the tab rows and the workspace: the dark tab rows part them from the menu row).
+  ".NoDividerBefore":
+    metrics:
+      divider_before: 0
   StatusBar:
     fill: "$Background"
     border_thickness: 0
     corner_radius: 0
     padding: [4, 2]
     gap: 4
+  # Play / Players / Play Settings in the menu row: plain icon buttons, no pill behind them.
+  PlayControls:
+    fill: "#00000000"
+    border_thickness: 0
+    corner_radius: 0
+    padding: 0
+    gap: 2
 
   # Popups float: a soft shadow and a faint edge so they read against panels of the same grey.
   MenuPopup:
