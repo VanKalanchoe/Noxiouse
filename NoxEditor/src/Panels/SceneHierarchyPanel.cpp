@@ -114,6 +114,14 @@ namespace Nox
                 return "lucide:map";
             if (entity.HasComponent<WorldStreamingSourceComponent>())
                 return "lucide:map-pin";
+            if (entity.HasComponent<NavAgentComponent>())
+                return "lucide:bot";
+            if (entity.HasComponent<NavBoundsComponent>())
+                return "lucide:scan-line";
+            if (entity.HasComponent<SplineGraphComponent>())
+                return "lucide:waypoints";
+            if (entity.HasComponent<SplineComponent>())
+                return "lucide:spline";
             if (entity.HasComponent<TrailRendererComponent>() || entity.HasComponent<BeamRendererComponent>())
                 return "lucide:spline";
             if (entity.HasComponent<TimelinePlayerComponent>())

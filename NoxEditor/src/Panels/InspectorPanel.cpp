@@ -2,6 +2,7 @@
 
 #include "EditorSelection.h"
 #include "Panels/RendererSettingsPanel.h"
+#include <NoxUI/Widgets/UIPickerField.h>
 #include <NoxUI/Widgets/UIPropertyRows.h>
 #include "InspectorWidgets.h"
 #include "Panels/AssetPreviewRenderer.h"
@@ -613,13 +614,13 @@ namespace Nox
 
     const Ref<NoxUI::UIElement>& InspectorPanel::BuildUI()
     {
-        m_ActiveSwitch = Ref<EntityActiveSwitch>(new EntityActiveSwitch(true, [this](bool active)
+        m_ActiveSwitch = CreateSwitch(true, [this](bool active)
         {
             if (!m_Primary || !m_Context)
                 return;
             if (m_Context->IsEntityLocked(m_Primary))
             {
-                m_ActiveSwitch->Checked = !m_Primary.HasComponent<InactiveComponent>();
+                m_ActiveSwitch->SetChecked(!m_Primary.HasComponent<InactiveComponent>());
                 return;
             }
             if (active && m_Primary.HasComponent<InactiveComponent>())
@@ -627,8 +628,8 @@ namespace Nox
             else if (!active && !m_Primary.HasComponent<InactiveComponent>())
                 m_Primary.AddComponent<InactiveComponent>();
             NotifyMutated(true);
-        }));
-        m_ActiveSwitch->Tooltip = "Entity Active state (Inactive disables rendering, physics, animation, and scripts).";
+        });
+        m_ActiveSwitch->Tooltip = "Active. Off: no rendering, physics, animation or scripts.";
         m_ActiveSwitch->VAlign = NoxUI::UIAlignment::Center;
 
         m_NameInput = NoxUI::MakeUI<NoxUI::UITextInput>("", "Entity Name");
@@ -647,7 +648,6 @@ namespace Nox
 
         auto addCompBtn = NoxUI::Button("Add").Tooltip("Add a component to this entity");
         addCompBtn->StyleVariant = "primary";
-        addCompBtn->Padding = NoxUI::UIThickness::Symmetric(10.0f, 5.0f);
         addCompBtn->WidthMode = NoxUI::UISizeMode::Auto;
         addCompBtn->HeightMode = NoxUI::UISizeMode::Auto;
         addCompBtn->VAlign = NoxUI::UIAlignment::Center;
@@ -657,19 +657,18 @@ namespace Nox
             ShowAddComponentMenu(addCompPtr->GetBounds());
         };
 
-        auto nameRow = NoxUI::HStack(8.0f, { m_ActiveSwitch, m_NameInput, addCompBtn }).FillWidth();
+        // The sizes and colours are the theme's: InspectorNameRow, InspectorHeader (gaps), InspectorMeta (the size line;
+        // ".inactive" when the entity is off), InspectorSelection, InspectorEmptyTitle / InspectorEmptyHint, InspectorRoot.
+        auto nameRow = NoxUI::HStack(0.0f, { m_ActiveSwitch, m_NameInput, addCompBtn }).FillWidth();
+        nameRow->StyleClass = "InspectorNameRow";
         nameRow->HeightMode = NoxUI::UISizeMode::Auto;
         nameRow->VAlign = NoxUI::UIAlignment::Center;
 
         m_SubheaderLabel = NoxUI::Label("");
-        m_SubheaderLabel->FontSizeOverride = 14.0f;
-        m_SubheaderLabel->UseColorOverride = true;
-        m_SubheaderLabel->ColorOverride = NoxUI::ThemeColor("TextMuted", { 0.58f, 0.64f, 0.74f, 1.0f });
+        m_SubheaderLabel->StyleClass = "InspectorMeta";
 
         m_SelectionBadge = NoxUI::Label("");
-        m_SelectionBadge->FontSizeOverride = 14.0f;
-        m_SelectionBadge->UseColorOverride = true;
-        m_SelectionBadge->ColorOverride = NoxUI::ThemeColor("InspectorSelectionBadge", { 0.45f, 0.72f, 0.98f, 1.0f });
+        m_SelectionBadge->StyleClass = "InspectorSelection";
         m_SelectionBadge->Visible = false;
 
         m_FilterBar = NoxUI::MakeUI<NoxUI::UISearchBar>("Filter components & properties");
@@ -680,34 +679,32 @@ namespace Nox
             m_Dirty = true;
         };
 
-        m_HeaderBox = NoxUI::VStack(5.0f, { nameRow, m_SubheaderLabel, m_SelectionBadge, m_FilterBar }).FillWidth();
+        m_HeaderBox = NoxUI::VStack(0.0f, { nameRow, m_SubheaderLabel, m_SelectionBadge, m_FilterBar }).FillWidth();
+        m_HeaderBox->StyleClass = "InspectorHeader";
         m_HeaderBox->HeightMode = NoxUI::UISizeMode::Auto;
         m_HeaderBox->Visible = false;
 
         m_ScrollView = NoxUI::MakeUI<NoxUI::UIScrollView>();
         m_ScrollView->WidthMode = NoxUI::UISizeMode::Fill;
         m_ScrollView->HeightMode = NoxUI::UISizeMode::Fill;
-        m_ScrollView->ChildSpacing = 8.0f;
+        m_ScrollView->ChildSpacing = 8.0f; // (the cards' gap: the theme's Card margin is 0, InspectorRoot's gap is 8)
 
         auto emptyTitle = NoxUI::Label("No Entity Selected");
-        emptyTitle->FontSizeOverride = 17.0f;
+        emptyTitle->StyleClass = "InspectorEmptyTitle";
         emptyTitle->HAlign = NoxUI::UIAlignment::Center;
-        emptyTitle->UseColorOverride = true;
-        emptyTitle->ColorOverride = NoxUI::ThemeColor("InspectorEmptyTitle", { 0.78f, 0.82f, 0.90f, 1.0f });
 
-        auto emptyHint = NoxUI::Label("Select an entity in Scene Hierarchy or the Viewport.");
-        emptyHint->FontSizeOverride = 14.0f;
+        auto emptyHint = NoxUI::Label("Select an entity in the Scene Hierarchy or the viewport.");
+        emptyHint->StyleClass = "InspectorEmptyHint";
         emptyHint->HAlign = NoxUI::UIAlignment::Center;
-        emptyHint->UseColorOverride = true;
-        emptyHint->ColorOverride = NoxUI::ThemeColor("TextMuted", { 0.54f, 0.59f, 0.68f, 1.0f });
 
-        m_EmptyState = NoxUI::VStack(4.0f, { emptyTitle, emptyHint }).Fill();
+        m_EmptyState = NoxUI::VStack(0.0f, { emptyTitle, emptyHint }).Fill();
+        m_EmptyState->StyleClass = "InspectorEmpty";
         m_EmptyState->VAlign = NoxUI::UIAlignment::Center;
         m_EmptyState->HAlign = NoxUI::UIAlignment::Center;
 
-        m_Root = NoxUI::VStack(8.0f, { m_HeaderBox, m_ScrollView, m_EmptyState })
-            .Padding(8.0f)
-            .Fill();
+        m_Root = NoxUI::VStack(0.0f, { m_HeaderBox, m_ScrollView, m_EmptyState }).Fill();
+        m_Root->StyleClass = "InspectorRoot";
+        m_Root->PaddingFromStyle = true;
 
         m_Dirty = true;
         RebuildContent();
@@ -891,7 +888,7 @@ namespace Nox
             return;
 
         if (m_ActiveSwitch && !NoxUI::HasState(m_ActiveSwitch->GetState(), NoxUI::UIState::Pressed))
-            m_ActiveSwitch->Checked = !m_Primary.HasComponent<InactiveComponent>();
+            m_ActiveSwitch->SetChecked(!m_Primary.HasComponent<InactiveComponent>());
 
         if (m_NameInput && !NoxUI::HasState(m_NameInput->GetState(), NoxUI::UIState::Focused) && m_Primary.HasComponent<TagComponent>())
         {
@@ -922,7 +919,10 @@ namespace Nox
         m_EmptyState->Visible = false;
 
         if (m_ActiveSwitch)
-            m_ActiveSwitch->Checked = !m_Primary.HasComponent<InactiveComponent>();
+        {
+            m_ActiveSwitch->SetChecked(!m_Primary.HasComponent<InactiveComponent>());
+            m_ActiveSwitch->SnapAnimation();
+        }
         if (m_NameInput && m_Primary.HasComponent<TagComponent>())
             m_NameInput->Text = m_Primary.GetComponent<TagComponent>().Tag;
 
@@ -930,32 +930,25 @@ namespace Nox
         {
             const bool inactive = m_Primary.HasComponent<InactiveComponent>();
             const WorldBounds bounds = ComputeWorldBounds(*m_Context, m_Primary);
+            // The entity's size (when it has bounds) and "Inactive" when it is off; nothing else.
             std::string subText;
             if (bounds.Valid)
             {
                 const glm::vec3 size = bounds.Size();
                 subText = "Size: " + WorldUnits::Format(size.x) + " x " + WorldUnits::Format(size.y) + " x " + WorldUnits::Format(size.z);
             }
-            else
-            {
-                char idBuf[48];
-                std::snprintf(idBuf, sizeof(idBuf), "UUID: %llu", static_cast<unsigned long long>(m_Primary.GetUUID()));
-                subText = idBuf;
-            }
             if (inactive)
-                subText += "   •   Inactive";
+                subText += subText.empty() ? "Inactive" : "  ·  Inactive";
             m_SubheaderLabel->Text = subText;
-            m_SubheaderLabel->ColorOverride = inactive
-                ? NoxUI::ThemeColor("InspectorInactive", { 0.86f, 0.56f, 0.42f, 1.0f })
-                : NoxUI::ThemeColor("TextMuted", { 0.58f, 0.64f, 0.74f, 1.0f });
-            m_SubheaderLabel->Visible = true;
+            m_SubheaderLabel->StyleVariant = inactive ? "inactive" : "";
+            m_SubheaderLabel->Visible = !subText.empty();
         }
 
         if (m_SelectionBadge)
         {
             if (m_Selection.size() > 1)
             {
-                m_SelectionBadge->Text = std::to_string(m_Selection.size()) + " entities selected (Transform & shared component edits apply to all)";
+                m_SelectionBadge->Text = std::to_string(m_Selection.size()) + " selected: Transform and shared components edit all";
                 m_SelectionBadge->Visible = true;
             }
             else
@@ -1042,13 +1035,13 @@ namespace Nox
                 if (const Prefab* prefabAsset = AssetManager::FindLoadedAsset<Prefab>(prefabHandle);
                     prefabAsset && prefabAsset->Base != 0 && AssetManager::IsAssetHandleValid(prefabAsset->Base))
                     c.AddReadonly("Variant of", AssetDisplayName(prefabAsset->Base));
-                auto actions = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Horizontal, 6.0f);
+                auto actions = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Horizontal, 0.0f);
+                actions->StyleClass = "FieldRow";
                 actions->WidthMode = NoxUI::UISizeMode::Fill;
                 if (m_OnOpenAsset && AssetManager::IsAssetHandleValid(prefabHandle))
                 {
                     auto openBtn = NoxUI::Button("Open", [this, prefabHandle]() { m_OnOpenAsset(prefabHandle); })
                         .Tooltip("Prefab Mode: the prefab on its own; Save there updates every instance.");
-                    openBtn->Padding = NoxUI::UIThickness::Symmetric(8.0f, 4.0f);
                     actions->AddChild(openBtn);
                 }
                 auto unpackBtn = NoxUI::Button("Unpack", [this, entity]()
@@ -1056,14 +1049,12 @@ namespace Nox
                     PrefabInstance::Unpack(*m_Context, entity);
                     NotifyMutated(true);
                 }).Tooltip("Turn this instance into ordinary entities (nested instances stay instances).");
-                unpackBtn->Padding = NoxUI::UIThickness::Symmetric(8.0f, 4.0f);
                 actions->AddChild(unpackBtn);
                 auto unpackAllBtn = NoxUI::Button("Unpack Completely", [this, entity]()
                 {
                     PrefabInstance::UnpackCompletely(*m_Context, entity);
                     NotifyMutated(true);
                 }).Tooltip("Ordinary entities all the way down: the instances inside it are unpacked too.");
-                unpackAllBtn->Padding = NoxUI::UIThickness::Symmetric(8.0f, 4.0f);
                 actions->AddChild(unpackAllBtn);
                 c.AddRow("Actions", actions);
 
@@ -1094,13 +1085,14 @@ namespace Nox
                     case Kind::AddedComponent: label = "+ Component: " + target + " / " + componentName(entry.Component); break;
                     case Kind::AddedEntity: label = "+ Entity: " + entry.Name + " (below " + target + ")"; break;
                     }
-                    auto row = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Horizontal, 4.0f);
+                    auto row = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Horizontal, 0.0f);
+                    row->StyleClass = "FieldRow";
                     row->WidthMode = NoxUI::UISizeMode::Fill;
-                    Ref<NoxUI::UILabel> text(new NoxUI::UILabel(label, 14.0f));
+                    Ref<NoxUI::UILabel> text(new NoxUI::UILabel(label));
+                    text->StyleClass = "InspectorNote";
+                    text->StyleVariant = "prefab";
                     text->WidthMode = NoxUI::UISizeMode::Fill;
                     text->VAlign = NoxUI::UIAlignment::Center;
-                    text->UseColorOverride = true;
-                    text->ColorOverride = NoxUI::ThemeColor("PrefabText", { 0.45f, 0.70f, 1.0f, 1.0f });
                     text->Tooltip = label;
                     row->AddChild(text);
                     // (the entry is copied into each button: the list is worked out again after any of them runs)
@@ -1109,7 +1101,6 @@ namespace Nox
                         PrefabInstance::RevertOverride(*m_Context, entity, &entry);
                         NotifyMutated(true);
                     }).Tooltip("Back to the prefab's value for this one.");
-                    revert->Padding = NoxUI::UIThickness::Symmetric(6.0f, 2.0f);
                     row->AddChild(revert);
                     auto apply = NoxUI::Button("Apply", [this, entity, entry]() mutable
                     {
@@ -1118,7 +1109,6 @@ namespace Nox
                             AssetPreviewRenderer::Get().Invalidate(applied);
                         NotifyMutated(true);
                     }).Tooltip("Writes this change into the prefab file now: every instance takes it.");
-                    apply->Padding = NoxUI::UIThickness::Symmetric(6.0f, 2.0f);
                     row->AddChild(apply);
                     if (nested)
                     {
@@ -1130,7 +1120,6 @@ namespace Nox
                                 AssetPreviewRenderer::Get().Invalidate(applied);
                             NotifyMutated(true);
                         }).Tooltip("Writes this change into the prefab this instance is part of (its own prefab stays as it is).");
-                        outer->Padding = NoxUI::UIThickness::Symmetric(6.0f, 2.0f);
                         row->AddChild(outer);
                     }
                     c.AddRow("", row);
@@ -1155,7 +1144,6 @@ namespace Nox
                         PrefabInstance::RevertOverride(*m_Context, entity, nullptr);
                         NotifyMutated(true);
                     });
-                    revertAll->Padding = NoxUI::UIThickness::Symmetric(8.0f, 4.0f);
                     c.AddRow("", revertAll);
                 }
             });
@@ -1170,7 +1158,6 @@ namespace Nox
                 if (instance && m_OnSelectEntity)
                 {
                     auto selBtn = NoxUI::Button("Select Instance Root", [this, instance]() { m_OnSelectEntity(instance); });
-                    selBtn->Padding = NoxUI::UIThickness::Symmetric(8.0f, 4.0f);
                     c.AddRow("Navigate", selBtn);
                 }
             });
@@ -1315,7 +1302,6 @@ namespace Nox
                          {
                              auto restoreBtn = NoxUI::Button("Restore Removed Nodes (" + std::to_string(comp.RemovedNodes.size()) + ")",
                                  [this, entity]() { ModelInstance::Respawn(*m_Context, entity); NotifyMutated(true); });
-                             restoreBtn->Padding = NoxUI::UIThickness::Symmetric(8.0f, 4.0f);
                              c.AddRow("Nodes", restoreBtn);
                          }
                          auto splitBtn = NoxUI::Button("Split Into Separate Entities", [this, entity]()
@@ -1323,7 +1309,6 @@ namespace Nox
                              m_PendingSplit = Entity(entity).GetUUID();
                          });
                          splitBtn->SetEnabled(comp.Spawned && !m_Context->IsRunning());
-                         splitBtn->Padding = NoxUI::UIThickness::Symmetric(8.0f, 4.0f);
                          c.AddRow("Convert", splitBtn);
                      });
         }
@@ -1377,7 +1362,6 @@ namespace Nox
                                      entity.GetComponent<MeshComponent>().MorphWeights.clear();
                                      NotifyMutated(true);
                                  });
-                                 resetMorphBtn->Padding = NoxUI::UIThickness::Symmetric(8.0f, 4.0f);
                                  c.AddRow("Morphs", resetMorphBtn);
                              }
                          }
@@ -1461,15 +1445,14 @@ namespace Nox
 
                          if (meshMaterials)
                          {
-                             auto rangeRow = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Horizontal, 6.0f);
+                             auto rangeRow = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Horizontal, 0.0f);
+                             rangeRow->StyleClass = "FieldRow";
                              rangeRow->WidthMode = NoxUI::UISizeMode::Fill;
                              rangeRow->VAlign = NoxUI::UIAlignment::Center;
                              auto rangeLbl = NoxUI::Label(slotEnd > firstSlot
                                  ? ("Slots " + std::to_string(firstSlot) + "-" + std::to_string(slotEnd - 1) + " of " + std::to_string(meshMaterials->size()))
                                  : ("No mesh slots (" + std::to_string(meshMaterials->size()) + " total)"));
-                             rangeLbl->FontSizeOverride = 14.0f;
-                             rangeLbl->UseColorOverride = true;
-                             rangeLbl->ColorOverride = NoxUI::ThemeColor("TextMuted", { 0.62f, 0.68f, 0.78f, 1.0f });
+                             rangeLbl->StyleClass = "InspectorNote";
                              rangeLbl->WidthMode = NoxUI::UISizeMode::Fill;
                              rangeLbl->FlexWeight = 1.0f;
                              rangeRow->AddChild(rangeLbl);
@@ -1479,7 +1462,6 @@ namespace Nox
                                  m_MaterialShowAll = !m_MaterialShowAll;
                                  m_Dirty = true;
                              });
-                             showAllBtn->Padding = NoxUI::UIThickness::Symmetric(8.0f, 3.0f);
                              rangeRow->AddChild(showAllBtn);
                              c.Body->AddChild(rangeRow);
                          }
@@ -1500,8 +1482,8 @@ namespace Nox
                              const bool validMat = (handle != 0 && AssetManager::IsAssetHandleValid(handle) &&
                                                     AssetManager::GetAssetType(handle) == AssetType::Material);
 
-                             std::string matLabel = validMat ? AssetDisplayName(handle) : (meshMaterials ? "Default Mesh Material" : "None");
-                             if (overridden)
+                             std::string matLabel = validMat ? AssetDisplayName(handle) : std::string();
+                             if (overridden && validMat)
                                  matLabel += " *";
 
                              // One row per slot:  [>] [ the material's name ] [Edit] [...]
@@ -1514,7 +1496,8 @@ namespace Nox
                              const std::string expandKey = "MatInline_" + std::to_string(slot) + "_" + std::to_string(static_cast<uint64_t>(handle));
                              const bool inlineOpen = slotMaterial && m_AssetSections.contains(expandKey) && m_AssetSections[expandKey];
 
-                             auto slotRow = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Horizontal, 4.0f);
+                             auto slotRow = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Horizontal, 0.0f);
+                             slotRow->StyleClass = "FieldRow";
                              slotRow->WidthMode = NoxUI::UISizeMode::Fill;
                              slotRow->VAlign = NoxUI::UIAlignment::Center;
 
@@ -1529,7 +1512,7 @@ namespace Nox
                                  inlineBody->WidthMode = NoxUI::UISizeMode::Fill;
                                  inlineBody->StyleClass = "Card";
                                  inlineBody->DrawBackground = true;
-                                 inlineBody->Padding = NoxUI::UIThickness::All(8.0f);
+                                 inlineBody->PaddingFromStyle = true;
                                  inlineBody->Visible = inlineOpen;
                                  fillInline = [this, handle, slotMaterial, body = inlineBody, mutate = c.OnMutate, uiContext = c.Context]()
                                  {
@@ -1550,24 +1533,22 @@ namespace Nox
                                      "Show or hide this material's properties here"));
                              }
 
-                             auto pickBtn = NoxUI::Button(matLabel).Tooltip(overridden
-                                 ? "Material overridden on this entity. Click to change."
-                                 : "Click to assign or override material asset.");
-                             pickBtn->AutoIcon = false; // shows the asset, not an action
-                             pickBtn->WidthMode = NoxUI::UISizeMode::Fill;
+                             // The material in a picker field (its icon, its name; "*" when this entity overrides the mesh's).
+                             Ref<NoxUI::UIPickerField> pickBtn(new NoxUI::UIPickerField(matLabel));
+                             pickBtn->Placeholder = meshMaterials ? "Default Mesh Material" : "None";
+                             pickBtn->Icon = validMat ? AssetTypeIcon(AssetType::Material) : std::string();
+                             pickBtn->Tooltip = overridden ? "Overridden on this entity. Click to pick another material."
+                                                           : "Click to pick a material for this slot.";
                              pickBtn->FlexWeight = 1.0f;
-                             pickBtn->Padding = NoxUI::UIThickness::Symmetric(8.0f, 4.0f);
-                             pickBtn->TextElide = NoxUI::UITextElide::Middle; // a long .nmat name keeps its start and its end
-                             NoxUI::UIButton* pickPtr = pickBtn.Get().get();
                              const char* emptyText = meshMaterials ? "Use Mesh Material" : "None";
-                             pickBtn->OnClick = [pickPtr, handle, overrideHandle, emptyText, slot, setOverride]() mutable
+                             pickBtn->OnOpen = [handle, overrideHandle, emptyText, slot, setOverride](const NoxUI::UIRect& bounds) mutable
                              {
                                  NoxUI::UIContext* curCtx = NoxUI::UIContext::GetCurrent();
                                  if (!curCtx)
                                      return;
                                  ShowSearchableAssetPicker(
                                      *curCtx,
-                                     pickPtr->GetBounds(),
+                                     bounds,
                                      emptyText,
                                      overrideHandle != 0 ? overrideHandle : handle,
                                      CollectAssetPickerOptions({ AssetType::Material }),
@@ -1580,7 +1561,6 @@ namespace Nox
                              {
                                  auto editBtn = NoxUI::Button("Edit", [this, handle]() { m_OnOpenAsset(handle); })
                                      .Tooltip("Open in the Material Editor");
-                                 editBtn->Padding = NoxUI::UIThickness::Symmetric(8.0f, 4.0f);
                                  slotRow->AddChild(editBtn);
                              }
 
@@ -1664,7 +1644,8 @@ namespace Nox
                                  c.AddFloat(pname, &param.Value.x, 0.01f, 0.0f,
                                      param.Name == MaterialParameter::EmissiveStrength ? 1000.0f : 1.0f);
 
-                             auto metaRow = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Horizontal, 4.0f);
+                             auto metaRow = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Horizontal, 0.0f);
+                             metaRow->StyleClass = "FieldRow";
                              metaRow->WidthMode = NoxUI::UISizeMode::Fill;
                              int32_t slotNum = param.Slot == UINT32_MAX ? -1 : static_cast<int32_t>(param.Slot);
                              auto slotDrag = NoxUI::MakeUI<NoxUI::UIDragScalar>(static_cast<float>(slotNum), 0.1f, [this, &comp, i](float v)
@@ -1693,10 +1674,7 @@ namespace Nox
                                  NotifyMutated(true);
                              });
                              rmBtn->IconReplacesText = true;
-                             rmBtn->WidthMode = NoxUI::UISizeMode::Fixed;
-                             rmBtn->HeightMode = NoxUI::UISizeMode::Fixed;
-                             rmBtn->FixedSize = { 24.0f, 24.0f };
-                             rmBtn->Padding = NoxUI::UIThickness::All(0.0f);
+                             rmBtn->StyleClasses = { "RowIcon" }; // (a square button of the row's height)
                              metaRow->AddChild(rmBtn);
                              c.AddRow("  Target Slot (-1=All)", metaRow);
                          }
@@ -1726,12 +1704,10 @@ namespace Nox
                                  entity.PatchComponent<MaterialComponent>();
                                  NotifyMutated(true);
                              });
-                             rmBtn->Padding = NoxUI::UIThickness::Symmetric(8.0f, 3.0f);
                              c.AddRow("", rmBtn);
                          }
 
                          auto addParamBtn = NoxUI::Button("Add Parameter");
-                         addParamBtn->Padding = NoxUI::UIThickness::Symmetric(8.0f, 4.0f);
                          NoxUI::UIButton* addParamPtr = addParamBtn.Get().get();
                          addParamBtn->OnClick = [this, addParamPtr, entity]() mutable
                          {
@@ -1773,7 +1749,6 @@ namespace Nox
                 if (entity && entity.HasComponent<ReflectionProbeComponent>())
                     ++entity.GetComponent<ReflectionProbeComponent>().Revision;
             });
-            recapBtn->Padding = NoxUI::UIThickness::Symmetric(8.0f, 4.0f);
             c.AddRow("Capture", recapBtn);
         });
         makeReflectedCard(TypeRegistry::Get().Find<IrradianceVolumeComponent>(), [entity](CardBuilder& c) mutable
@@ -1783,7 +1758,6 @@ namespace Nox
                 if (entity && entity.HasComponent<IrradianceVolumeComponent>())
                     ++entity.GetComponent<IrradianceVolumeComponent>().Revision;
             });
-            recapBtn->Padding = NoxUI::UIThickness::Symmetric(8.0f, 4.0f);
             c.AddRow("Capture", recapBtn);
         });
         makeReflectedCard(TypeRegistry::Get().Find<EnvironmentLightComponent>());
@@ -1869,7 +1843,8 @@ namespace Nox
                          auto& comp = entity.GetComponent<ScriptComponent>();
                          for (size_t idx = 0; idx < comp.ClassNames.size(); ++idx)
                          {
-                             auto classRow = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Horizontal, 4.0f);
+                             auto classRow = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Horizontal, 0.0f);
+                             classRow->StyleClass = "FieldRow";
                              classRow->WidthMode = NoxUI::UISizeMode::Fill;
                              auto classInput = NoxUI::MakeUI<NoxUI::UITextInput>(comp.ClassNames[idx], "Namespace.ClassName");
                              classInput->WidthMode = NoxUI::UISizeMode::Fill;
@@ -1893,10 +1868,7 @@ namespace Nox
                                  NotifyMutated(true);
                              }).Tooltip("Remove script class");
                              removeBtn->IconReplacesText = true;
-                             removeBtn->WidthMode = NoxUI::UISizeMode::Fixed;
-                             removeBtn->HeightMode = NoxUI::UISizeMode::Fixed;
-                             removeBtn->FixedSize = { 24.0f, 24.0f };
-                             removeBtn->Padding = NoxUI::UIThickness::All(0.0f);
+                             removeBtn->StyleClasses = { "RowIcon" }; // (a square button of the row's height)
                              classRow->AddChild(removeBtn);
                              c.AddRow("Class " + std::to_string(idx + 1), classRow);
 
@@ -1904,9 +1876,8 @@ namespace Nox
                              if (!className.empty() && !ScriptEngine::EntityClassExists(className))
                              {
                                  auto errLabel = NoxUI::Label("Class not found in loaded script assembly");
-                                 errLabel->FontSizeOverride = 14.0f;
-                                 errLabel->UseColorOverride = true;
-                                 errLabel->ColorOverride = NoxUI::ThemeColor("StatusError", { 0.90f, 0.34f, 0.38f, 1.0f });
+                                 errLabel->StyleClass = "InspectorNote";
+                                 errLabel->StyleVariant = "error";
                                  c.Body->AddChild(errLabel);
                                  continue;
                              }
@@ -1995,7 +1966,7 @@ namespace Nox
                                      case ScriptFieldType::Bool:
                                      {
                                          bool bv = std::get<bool>(currentVal);
-                                         auto cb = NoxUI::CheckBox("", bv, [this, &overrides, fieldName, pushLiveValue](bool next)
+                                         auto cb = CreateSwitch(bv, [this, &overrides, fieldName, pushLiveValue](bool next)
                                          {
                                              overrides[fieldName] = next;
                                              pushLiveValue(next);
@@ -2005,7 +1976,7 @@ namespace Nox
                                          c.AddRow(fieldName, cb, field.Tooltip);
                                          if (m_Context->IsRunning())
                                          {
-                                             NoxUI::AppendSync(*Raw(cb), [cb = Raw(cb), findLiveInstance, fieldName]()
+                                             NoxUI::AppendSync(*cb, [cb = cb.get(), findLiveInstance, fieldName]()
                                              {
                                                  if (NoxUI::HasState(cb->GetState(), NoxUI::UIState::Pressed))
                                                      return;
@@ -2013,7 +1984,7 @@ namespace Nox
                                                  {
                                                      ScriptValue v = ScriptEngine::GetBackend()->GetFieldValue(live, fieldName, ScriptFieldType::Bool);
                                                      if (const bool* b = std::get_if<bool>(&v))
-                                                         cb->Checked = *b;
+                                                         cb->SetChecked(*b);
                                                  }
                                              });
                                          }
@@ -2214,7 +2185,6 @@ namespace Nox
                                          bindings.emplace_back();
                                          NotifyMutated(true);
                                      });
-                                     addBindBtn->Padding = NoxUI::UIThickness::Symmetric(6.0f, 2.0f);
                                      c.AddRow(ev.Name + " ()", addBindBtn, ev.Tooltip);
 
                                      for (size_t bIdx = 0; bIdx < bindings.size(); ++bIdx)
@@ -2287,7 +2257,6 @@ namespace Nox
                                                  NotifyMutated(true);
                                              }
                                          });
-                                         removeBindBtn->Padding = NoxUI::UIThickness::Symmetric(6.0f, 2.0f);
                                          c.AddRow("", removeBindBtn);
                                      }
                                  }
@@ -2299,7 +2268,6 @@ namespace Nox
                              comp.ClassNames.emplace_back();
                              NotifyMutated(true);
                          });
-                         addScriptBtn->Padding = NoxUI::UIThickness::Symmetric(8.0f, 4.0f);
                          c.AddRow("", addScriptBtn);
                      });
         }
@@ -2314,7 +2282,6 @@ namespace Nox
                     NotifyMutated(true);
             });
             fitBtn->SetEnabled(ComputeLocalMeshBounds(entity, lo, hi));
-            fitBtn->Padding = NoxUI::UIThickness::Symmetric(8.0f, 4.0f);
             c.AddRow("Fit", fitBtn);
         };
 
@@ -2356,7 +2323,8 @@ namespace Nox
                          }
 
                          // Media Controls
-                         auto mediaRow = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Horizontal, 6.0f);
+                         auto mediaRow = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Horizontal, 0.0f);
+                         mediaRow->StyleClass = "FieldRow";
                          mediaRow->WidthMode = NoxUI::UISizeMode::Fill;
                          const bool isPlaying = comp.Animator.IsPlaying();
                          auto playPauseBtn = NoxUI::Button(isPlaying ? "Pause" : "Play", [this, entity]() mutable
@@ -2379,7 +2347,6 @@ namespace Nox
                          });
                          playPauseBtn->WidthMode = NoxUI::UISizeMode::Fill;
                          playPauseBtn->FlexWeight = 1.0f;
-                         playPauseBtn->Padding = NoxUI::UIThickness::Symmetric(8.0f, 4.0f);
                          if (isPlaying)
                              playPauseBtn->StyleVariant = "on";
                          mediaRow->AddChild(playPauseBtn);
@@ -2393,22 +2360,18 @@ namespace Nox
                          });
                          stopBtn->WidthMode = NoxUI::UISizeMode::Fill;
                          stopBtn->FlexWeight = 1.0f;
-                         stopBtn->Padding = NoxUI::UIThickness::Symmetric(8.0f, 4.0f);
                          mediaRow->AddChild(stopBtn);
                          c.AddRow("Playback", mediaRow);
 
                          bool looping = comp.Animator.IsLooping();
-                         auto loopCb = NoxUI::CheckBox("", looping, [this, entity](bool next) mutable
+                         c.AddRow("Looping", CreateSwitch(looping, [this, entity](bool next) mutable
                          {
                              entity.GetComponent<AnimatorComponent>().Animator.SetLooping(next);
                              NotifyMutated(false);
-                         });
-                         c.AddRow("Looping", loopCb);
-                         NoxUI::AppendSync(*Raw(loopCb), [loopCb = Raw(loopCb), entity]() mutable
+                         }, [entity, looping]() mutable
                          {
-                             if (entity && entity.HasComponent<AnimatorComponent>() && !NoxUI::HasState(loopCb->GetState(), NoxUI::UIState::Pressed))
-                                 loopCb->Checked = entity.GetComponent<AnimatorComponent>().Animator.IsLooping();
-                         });
+                             return entity && entity.HasComponent<AnimatorComponent>() ? entity.GetComponent<AnimatorComponent>().Animator.IsLooping() : looping;
+                         }));
 
                          float speed = comp.Animator.GetPlaybackSpeed();
                          auto speedDrag = NoxUI::MakeUI<NoxUI::UIDragScalar>(speed, 0.05f, [this, entity](float v) mutable
@@ -2428,25 +2391,20 @@ namespace Nox
                          });
 
                          // Single-Clip Animation Selector (skeleton-filtered by default)
-                         auto allClipsCb = NoxUI::CheckBox("Show clips from all skeletons", m_AllAnimClips, [this](bool next)
+                         auto allClipsCb = CreateSwitch(m_AllAnimClips, [this](bool next)
                          {
                              m_AllAnimClips = next;
                              m_Dirty = true;
-                         });
+                         }, {}, "Show clips from all skeletons");
                          if (comp.Skeleton != 0)
                              c.AddRow("Clip Filter", allClipsCb);
 
                          std::string clipLabel = currentAnim ? (currentAnim->Name.empty() ? AssetDisplayName(currentAnim->Handle) : currentAnim->Name)
-                                                             : AssetDisplayName(comp.Animation);
-                         auto clipRow = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Horizontal, 4.0f);
-                         clipRow->WidthMode = NoxUI::UISizeMode::Fill;
-                         auto clipBtn = NoxUI::Button(clipLabel);
-                         clipBtn->AutoIcon = false; // shows the asset, not an action
-                         clipBtn->WidthMode = NoxUI::UISizeMode::Fill;
-                         clipBtn->FlexWeight = 1.0f;
-                         clipBtn->Padding = NoxUI::UIThickness::Symmetric(8.0f, 4.0f);
-                         NoxUI::UIButton* clipPtr = clipBtn.Get().get();
-                         clipBtn->OnClick = [this, clipPtr, entity]() mutable
+                                                             : (comp.Animation != 0 ? AssetDisplayName(comp.Animation) : std::string());
+                         // The clip in a picker field; the list's "None" row clears it.
+                         Ref<NoxUI::UIPickerField> clipBtn(new NoxUI::UIPickerField(clipLabel));
+                         clipBtn->Icon = comp.Animation != 0 ? AssetTypeIcon(AssetType::AnimationSequence) : std::string();
+                         clipBtn->OnOpen = [this, entity](const NoxUI::UIRect& clipBounds) mutable
                          {
                              NoxUI::UIContext* curCtx = NoxUI::UIContext::GetCurrent();
                              auto mgr = Project::GetActive() ? Project::GetActive()->GetEditorAssetManager() : nullptr;
@@ -2473,7 +2431,7 @@ namespace Nox
                              {
                                  return ToLowerStr(a.Label) < ToLowerStr(b.Label);
                              });
-                             ShowSearchableAssetPicker(*curCtx, clipPtr->GetBounds(), "None", ac.Animation, std::move(opts),
+                             ShowSearchableAssetPicker(*curCtx, clipBounds, "None", ac.Animation, std::move(opts),
                                  [this, entity](AssetHandle picked) mutable
                                  {
                                      auto& animComp = entity.GetComponent<AnimatorComponent>();
@@ -2494,26 +2452,7 @@ namespace Nox
                                      NotifyMutated(true);
                                  });
                          };
-                         clipRow->AddChild(clipBtn);
-                         if (comp.Animation != 0)
-                         {
-                             auto clrClip = NoxUI::Button("x", [this, entity]() mutable
-                             {
-                                 auto& ac = entity.GetComponent<AnimatorComponent>();
-                                 ac.Animation = 0;
-                                 ac.Playing = false;
-                                 ac.Animator.Stop();
-                                 ac.Animator.PlayAnimation(nullptr);
-                                 NotifyMutated(true);
-                             });
-                             clrClip->IconReplacesText = true;
-                             clrClip->WidthMode = NoxUI::UISizeMode::Fixed;
-                             clrClip->HeightMode = NoxUI::UISizeMode::Fixed;
-                             clrClip->FixedSize = { 24.0f, 24.0f };
-                             clrClip->Padding = NoxUI::UIThickness::All(0.0f);
-                             clipRow->AddChild(clrClip);
-                         }
-                         c.AddRow("Animation Clip", clipRow);
+                         c.AddRow("Animation Clip", clipBtn);
 
                          const float maxDuration = currentAnim ? std::max(0.01f, currentAnim->Duration) : 100.0f;
                          auto timeSlider = NoxUI::MakeUI<NoxUI::UISlider>(comp.Animator.GetCurrentAnimationTime(), 0.0f, maxDuration,
@@ -2528,20 +2467,20 @@ namespace Nox
 
                          // Animation Graph Mode
                          c.AddSubheader("Animation Graph");
-                         auto graphRow = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Horizontal, 4.0f);
+                         auto graphRow = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Horizontal, 0.0f);
+                         graphRow->StyleClass = "FieldRow";
                          graphRow->WidthMode = NoxUI::UISizeMode::Fill;
-                         auto graphBtn = NoxUI::Button(AssetDisplayName(comp.Graph));
-                         graphBtn->AutoIcon = false; // shows the asset, not an action
-                         graphBtn->WidthMode = NoxUI::UISizeMode::Fill;
+                         graphRow->VAlign = NoxUI::UIAlignment::Center;
+                         // The graph in a picker field (the list's "None" row clears it), then Open.
+                         Ref<NoxUI::UIPickerField> graphBtn(new NoxUI::UIPickerField(comp.Graph != 0 ? AssetDisplayName(comp.Graph) : std::string()));
+                         graphBtn->Icon = comp.Graph != 0 ? AssetTypeIcon(AssetType::AnimationGraph) : std::string();
                          graphBtn->FlexWeight = 1.0f;
-                         graphBtn->Padding = NoxUI::UIThickness::Symmetric(8.0f, 4.0f);
-                         NoxUI::UIButton* graphPtr = graphBtn.Get().get();
-                         graphBtn->OnClick = [this, graphPtr, entity]() mutable
+                         graphBtn->OnOpen = [this, entity](const NoxUI::UIRect& graphBounds) mutable
                          {
                              NoxUI::UIContext* curCtx = NoxUI::UIContext::GetCurrent();
                              if (!curCtx)
                                  return;
-                             ShowSearchableAssetPicker(*curCtx, graphPtr->GetBounds(), "None",
+                             ShowSearchableAssetPicker(*curCtx, graphBounds, "None",
                                  entity.GetComponent<AnimatorComponent>().Graph,
                                  CollectAssetPickerOptions({ AssetType::AnimationGraph }),
                                  [this, entity](AssetHandle picked) mutable
@@ -2554,22 +2493,7 @@ namespace Nox
                          if (comp.Graph != 0 && m_OnOpenAsset)
                          {
                              auto openGr = NoxUI::Button("Open", [this, gh = comp.Graph]() { m_OnOpenAsset(gh); });
-                             openGr->Padding = NoxUI::UIThickness::Symmetric(8.0f, 4.0f);
                              graphRow->AddChild(openGr);
-                         }
-                         if (comp.Graph != 0)
-                         {
-                             auto clrGr = NoxUI::Button("x", [this, entity]() mutable
-                             {
-                                 entity.GetComponent<AnimatorComponent>().Graph = 0;
-                                 NotifyMutated(true);
-                             });
-                             clrGr->IconReplacesText = true;
-                             clrGr->WidthMode = NoxUI::UISizeMode::Fixed;
-                             clrGr->HeightMode = NoxUI::UISizeMode::Fixed;
-                             clrGr->FixedSize = { 24.0f, 24.0f };
-                             clrGr->Padding = NoxUI::UIThickness::All(0.0f);
-                             graphRow->AddChild(clrGr);
                          }
                          c.AddRow("Graph", graphRow);
 
@@ -2584,7 +2508,8 @@ namespace Nox
                                  c.AddSubheader("Graph Parameters");
                              for (auto& [pName, pVal] : graphInst.Parameters)
                              {
-                                 auto pRow = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Horizontal, 4.0f);
+                                 auto pRow = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Horizontal, 0.0f);
+                                 pRow->StyleClass = "FieldRow";
                                  pRow->WidthMode = NoxUI::UISizeMode::Fill;
                                  pRow->VAlign = NoxUI::UIAlignment::Center;
                                  if (float* f = std::get_if<float>(&pVal))
@@ -2601,13 +2526,12 @@ namespace Nox
                                  }
                                  else if (bool* b = std::get_if<bool>(&pVal))
                                  {
-                                     auto cb = NoxUI::CheckBox("", *b, [this, &graphInst, pName, b](bool v)
+                                     auto cb = CreateSwitch(*b, [this, &graphInst, pName, b](bool v)
                                      {
                                          *b = v;
                                          graphInst.Overrides[pName] = *b;
                                          NotifyMutated(false);
                                      });
-                                     cb->FlexWeight = 1.0f;
                                      pRow->AddChild(cb);
                                  }
                                  else if (int32_t* iv = std::get_if<int32_t>(&pVal))
@@ -2632,7 +2556,6 @@ namespace Nox
                                              graphInst.Parameters[pName] = *fb;
                                          NotifyMutated(true);
                                      });
-                                     rst->Padding = NoxUI::UIThickness::Symmetric(6.0f, 3.0f);
                                      pRow->AddChild(rst);
                                  }
                                  c.AddRow(pName, pRow);
@@ -2650,7 +2573,6 @@ namespace Nox
                 if (tl != 0 && m_OnOpenAsset)
                 {
                     auto openTl = NoxUI::Button("Open Timeline", [this, tl]() { m_OnOpenAsset(tl); });
-                    openTl->Padding = NoxUI::UIThickness::Symmetric(8.0f, 4.0f);
                     c.AddRow("", openTl);
                 }
             }
@@ -2671,7 +2593,6 @@ namespace Nox
                          if (isGraph && m_OnOpenAsset)
                          {
                              auto openAg = NoxUI::Button("Open Audio Graph", [this, h = comp.Sound]() { m_OnOpenAsset(h); });
-                             openAg->Padding = NoxUI::UIThickness::Symmetric(8.0f, 4.0f);
                              c.AddRow("", openAg);
                          }
                          c.AddSlider("Volume", &comp.Volume, 0.0f, 2.0f);
@@ -2786,7 +2707,8 @@ namespace Nox
             const double lenUnits = comp.Curve.GetTotalLength();
             c.AddReadonly("Length", std::format("{:.2f} m ({} knots)", WorldUnits::ToMeters(static_cast<float>(lenUnits)), comp.Curve.GetKnotCount()));
 
-            auto btnRow = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Horizontal, 6.0f);
+            auto btnRow = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Horizontal, 0.0f);
+            btnRow->StyleClass = "FieldRow";
             auto addBtn = NoxUI::Button("+ Add Knot", [this, entity]() mutable
             {
                 if (!entity.HasComponent<SplineComponent>())
@@ -2808,7 +2730,6 @@ namespace Nox
                 sc.Curve.AddKnot(next);
                 NotifyMutated(true);
             });
-            addBtn->Padding = NoxUI::UIThickness::Symmetric(8.0f, 4.0f);
             btnRow->AddChild(addBtn);
 
             if (comp.Curve.GetKnotCount() > 2)
@@ -2824,7 +2745,6 @@ namespace Nox
                         NotifyMutated(true);
                     }
                 });
-                remBtn->Padding = NoxUI::UIThickness::Symmetric(8.0f, 4.0f);
                 btnRow->AddChild(remBtn);
             }
             auto& splineTool = SplineEditTool::Get();
@@ -2859,7 +2779,6 @@ namespace Nox
                         NotifyMutated(true);
                     }
                 });
-                delSelBtn->Padding = NoxUI::UIThickness::Symmetric(8.0f, 4.0f);
                 btnRow->AddChild(delSelBtn);
             }
             c.Body->AddChild(btnRow);
@@ -2912,7 +2831,6 @@ namespace Nox
                     if (sg.Occupancy) sg.Occupancy->Clear();
                     NotifyMutated(true);
                 });
-                clearBtn->Padding = NoxUI::UIThickness::Symmetric(8.0f, 4.0f);
                 c.Body->AddChild(clearBtn);
             }
         });
@@ -2937,7 +2855,6 @@ namespace Nox
                 entity.GetComponent<SplineMeshComponent>().Dirty = true;
                 NotifyMutated(false);
             });
-            rebuildBtn->Padding = NoxUI::UIThickness::Symmetric(8.0f, 4.0f);
             c.Body->AddChild(rebuildBtn);
         });
         makeReflectedCard(TypeRegistry::Get().Find<SplineInstancerComponent>(), [this, entity](CardBuilder& c) mutable
@@ -2951,7 +2868,6 @@ namespace Nox
                 entity.GetComponent<SplineInstancerComponent>().Dirty = true;
                 NotifyMutated(false);
             });
-            rebuildBtn->Padding = NoxUI::UIThickness::Symmetric(8.0f, 4.0f);
             c.Body->AddChild(rebuildBtn);
         });
         makeReflectedCard(TypeRegistry::Get().Find<SplineCollider2DComponent>());
@@ -2966,7 +2882,8 @@ namespace Nox
             else
                 c.AddReadonly("Status", "Not baked");
 
-            auto row = NoxUI::HStack(6.0f);
+            auto row = NoxUI::HStack(0.0f);
+            row->StyleClass = "FieldRow";
             auto bakeBtn = NoxUI::Button("Bake NavMesh", [this]()
             {
                 if (m_Context)
@@ -2975,7 +2892,6 @@ namespace Nox
                     NotifyMutated(true);
                 }
             });
-            bakeBtn->Padding = NoxUI::UIThickness::Symmetric(8.0f, 4.0f);
             row->AddChild(bakeBtn);
 
             auto clearBtn = NoxUI::Button("Clear", [this]()
@@ -2986,7 +2902,6 @@ namespace Nox
                     NotifyMutated(true);
                 }
             });
-            clearBtn->Padding = NoxUI::UIThickness::Symmetric(8.0f, 4.0f);
             row->AddChild(clearBtn);
             c.Body->AddChild(row);
         });
@@ -3051,7 +2966,6 @@ namespace Nox
                     NotifyMutated(true);
                 }).Tooltip("Removes every edit made with the brush: the world is built again from the terrain and the stamp (Ctrl+Z brings "
                            "them back).");
-                clearBtn->Padding = NoxUI::UIThickness::Symmetric(8.0f, 4.0f);
                 c.AddRow("Actions", clearBtn);
             }
 
@@ -3103,7 +3017,6 @@ namespace Nox
                         NotifyMutated(true);
                     }
                 }).Tooltip("Removes this material's block textures (it shows its colour again).");
-                removeBtn->Padding = NoxUI::UIThickness::Symmetric(8.0f, 4.0f);
                 c.AddRow("", removeBtn);
             }
             auto addBtn = NoxUI::Button("Add Block Texture", [this, entity, materials]() mutable
@@ -3122,7 +3035,6 @@ namespace Nox
                 list.push_back(std::move(block));
                 NotifyMutated(true);
             }).Tooltip("Adds a row: pick the material, then click Top, Side and Bottom to pick a texture for each.");
-            addBtn->Padding = NoxUI::UIThickness::Symmetric(8.0f, 4.0f);
             c.AddRow("Block Textures", addBtn);
         });
 
@@ -3147,14 +3059,14 @@ namespace Nox
                          c.AddFloat("Scale", &comp.Scale, 0.05f, 0.01f, 100.0f);
                          c.AddColor4("Color Tint", &comp.ColorTint);
 
-                         auto ctrlRow = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Horizontal, 4.0f);
+                         auto ctrlRow = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Horizontal, 0.0f);
+                         ctrlRow->StyleClass = "FieldRow";
                          ctrlRow->WidthMode = NoxUI::UISizeMode::Fill;
                          auto restartBtn = NoxUI::Button("Restart", [&comp]()
                          {
                              comp.Playing = true;
                              comp.Runtime.NeedsRestart = true;
                          });
-                         restartBtn->Padding = NoxUI::UIThickness::Symmetric(8.0f, 4.0f);
                          ctrlRow->AddChild(restartBtn);
 
                          VfxAsset* asset = comp.Vfx != 0
@@ -3167,7 +3079,6 @@ namespace Nox
                                  if (m_OnOpenAsset)
                                      m_OnOpenAsset(handle);
                              });
-                             openBtn->Padding = NoxUI::UIThickness::Symmetric(8.0f, 4.0f);
                              ctrlRow->AddChild(openBtn);
 
                              auto saveBtn = NoxUI::Button("Save .nvfx", [asset, handle = comp.Vfx]()
@@ -3185,14 +3096,14 @@ namespace Nox
                                  if (!savePath.empty())
                                      asset->Save(savePath);
                              });
-                             saveBtn->Padding = NoxUI::UIThickness::Symmetric(8.0f, 4.0f);
                              ctrlRow->AddChild(saveBtn);
                          }
                          c.AddRow("Playback", ctrlRow);
 
                          if (asset)
                          {
-                             auto presetRow = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Horizontal, 4.0f);
+                             auto presetRow = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Horizontal, 0.0f);
+                             presetRow->StyleClass = "FieldRow";
                              presetRow->WidthMode = NoxUI::UISizeMode::Fill;
                              for (const char* presetName : { "Teleport", "Fireball", "Lightning" })
                              {
@@ -3204,7 +3115,6 @@ namespace Nox
                                      NotifyMutated(true);
                                  });
                                  btn->AutoIcon = false; // a preset name, not an action
-                                 btn->Padding = NoxUI::UIThickness::Symmetric(6.0f, 3.0f);
                                  presetRow->AddChild(btn);
                              }
                              c.AddRow("Load Preset", presetRow);
@@ -3215,9 +3125,11 @@ namespace Nox
                                  "Particles", "Trail", "Beam", "Decal", "Distortion", "Volume", "LocalFog", "PointLight"
                              };
 
-                             auto addLayerRow1 = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Horizontal, 3.0f);
+                             auto addLayerRow1 = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Horizontal, 0.0f);
+                             addLayerRow1->StyleClass = "FieldRow";
                              addLayerRow1->WidthMode = NoxUI::UISizeMode::Fill;
-                             auto addLayerRow2 = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Horizontal, 3.0f);
+                             auto addLayerRow2 = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Horizontal, 0.0f);
+                             addLayerRow2->StyleClass = "FieldRow";
                              addLayerRow2->WidthMode = NoxUI::UISizeMode::Fill;
                              for (int lt = 0; lt < 8; ++lt)
                              {
@@ -3232,7 +3144,6 @@ namespace Nox
                                      NotifyMutated(true);
                                  });
                                  addBtn->Icon = "lucide:plus";
-                                 addBtn->Padding = NoxUI::UIThickness::Symmetric(4.0f, 2.0f);
                                  (lt < 4 ? addLayerRow1 : addLayerRow2)->AddChild(addBtn);
                              }
                              c.AddRow("Add Layer", addLayerRow1);
@@ -3242,7 +3153,8 @@ namespace Nox
                              {
                                  VfxLayer& layer = asset->Layers[i];
                                  const int tIdx = std::clamp(static_cast<int>(layer.Type), 0, 7);
-                                 auto headerRow = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Horizontal, 4.0f);
+                                 auto headerRow = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Horizontal, 0.0f);
+                                 headerRow->StyleClass = "FieldRow";
                                  headerRow->WidthMode = NoxUI::UISizeMode::Fill;
 
                                  auto enBox = NoxUI::MakeUI<NoxUI::UICheckBox>("", layer.Enabled);
@@ -3262,10 +3174,7 @@ namespace Nox
                                      NotifyMutated(true);
                                  });
                                  delBtn->IconReplacesText = true;
-                                 delBtn->WidthMode = NoxUI::UISizeMode::Fixed;
-                                 delBtn->HeightMode = NoxUI::UISizeMode::Fixed;
-                                 delBtn->FixedSize = { 22.0f, 22.0f };
-                                 delBtn->Padding = NoxUI::UIThickness::All(0.0f);
+                                 delBtn->StyleClasses = { "RowIcon" }; // (a square button of the row's height)
                                  headerRow->AddChild(delBtn);
                                  c.Body->AddChild(headerRow);
 
@@ -3328,7 +3237,8 @@ namespace Nox
                          auto& comp = entity.GetComponent<MetadataComponent>();
                          for (size_t i = 0; i < comp.Values.size(); ++i)
                          {
-                             auto kvRow = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Horizontal, 4.0f);
+                             auto kvRow = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Horizontal, 0.0f);
+                             kvRow->StyleClass = "FieldRow";
                              kvRow->WidthMode = NoxUI::UISizeMode::Fill;
                              auto keyIn = NoxUI::MakeUI<NoxUI::UITextInput>(comp.Values[i].first, "Key");
                              keyIn->WidthMode = NoxUI::UISizeMode::Fill;
@@ -3345,10 +3255,7 @@ namespace Nox
                                  NotifyMutated(true);
                              });
                              delBtn->IconReplacesText = true;
-                             delBtn->WidthMode = NoxUI::UISizeMode::Fixed;
-                             delBtn->HeightMode = NoxUI::UISizeMode::Fixed;
-                             delBtn->FixedSize = { 24.0f, 24.0f };
-                             delBtn->Padding = NoxUI::UIThickness::All(0.0f);
+                             delBtn->StyleClasses = { "RowIcon" }; // (a square button of the row's height)
                              kvRow->AddChild(keyIn);
                              kvRow->AddChild(valIn);
                              kvRow->AddChild(delBtn);
@@ -3359,7 +3266,6 @@ namespace Nox
                              comp.Values.emplace_back("Key", "Value");
                              NotifyMutated(true);
                          });
-                         addBtn->Padding = NoxUI::UIThickness::Symmetric(8.0f, 4.0f);
                          c.AddRow("", addBtn);
                      });
         }

@@ -21,12 +21,12 @@ namespace NoxUI
         class UISearchBar;
         class UIStackBox;
         class UITextInput;
+        class UIToggleSwitch;
     }
 
 namespace Nox
 {
     class EditorSelection;
-    class EntityActiveSwitch;
 
 
     // Native Nox::UI entity properties / component inspector for NoxEditor.
@@ -77,7 +77,7 @@ namespace Nox
 
         Ref<NoxUI::UIElement> m_Root;
         Ref<NoxUI::UIStackBox> m_HeaderBox;
-        Ref<EntityActiveSwitch> m_ActiveSwitch;
+        Ref<NoxUI::UIToggleSwitch> m_ActiveSwitch;
         Ref<NoxUI::UITextInput> m_NameInput;
         Ref<NoxUI::UILabel> m_SubheaderLabel;
         Ref<NoxUI::UILabel> m_SelectionBadge;

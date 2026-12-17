@@ -2,6 +2,7 @@
 
 #include <functional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include <glm/glm.hpp>
@@ -11,6 +12,7 @@
 #include "NoxCore/Renderer/DataTypes.h"
 #include <NoxUI/Core/UIElement.h>
 #include <NoxUI/Layout/UILayout.h>
+#include <NoxUI/Widgets/UIToggleSwitch.h>
 
 namespace NoxUI
 {
@@ -54,21 +56,6 @@ namespace Nox
         std::function<void(AssetHandle)> onPick,
         bool alignRight = false);
 
-    // Sleek pill switch used in the entity header for InactiveComponent toggling.
-    class EntityActiveSwitch final : public NoxUI::UIElement
-    {
-    public:
-        explicit EntityActiveSwitch(bool active = true, std::function<void(bool)> onChanged = {});
-
-        bool Checked = true;
-        std::function<void(bool)> OnChanged;
-
-        bool OnPointerUp(const NoxUI::UIPointerEvent& e) override;
-
-    protected:
-        NoxUI::UIVec2 ComputeDesiredSize() override;
-        void OnPaint(NoxUI::UIDrawList& drawList, const NoxUI::UITheme& theme) override;
-    };
 
     struct InspectorCardResult
     {
@@ -76,7 +63,8 @@ namespace Nox
         Ref<NoxUI::UIStackBox> Body;
     };
 
-    // Builds a sleek collapsible component card with a vector chevron and right-aligned three-dots menu.
+    // A component card (UI::UICollapsibleCard, sheet u9c-2-inspector.png): the chevron, the component's icon (ComponentCardIcon
+    // of the title), the title and the "..." menu (Reset Component / Remove Component).
     InspectorCardResult CreateCollapsibleCard(
         const std::string& title,
         bool expanded,
@@ -85,11 +73,22 @@ namespace Nox
         std::function<void()> onReset,
         std::function<void()> onRemove);
 
+    // The Lucide icon of a component card, by its title (the component's display name; the Scene Hierarchy shows the same icons
+    // in front of entities): "lucide:puzzle" for one without its own.
+    const char* ComponentCardIcon(std::string_view title);
+    // The Lucide icon of an asset type (on an asset field's tile).
+    const char* AssetTypeIcon(AssetType type);
+
     // The small chevron that opens what is under a row (a material's properties under its slot): it flips its own state and
     // calls onToggle(expanded) -- the caller shows or hides the section, no rebuild of the panel. The three dots open a row's
     // menu (onOpen gets the button's bounds, to anchor the menu).
     Ref<NoxUI::UIElement> CreateExpandToggle(bool expanded, std::function<void(bool)> onToggle, const std::string& tooltip = {});
     Ref<NoxUI::UIElement> CreateMoreButton(std::function<void(const NoxUI::UIRect&)> onOpen, const std::string& tooltip = "Options");
+
+    // An on / off value as a switch (sheet u9c-2-inspector.png). With `current`, kept in step with it every frame while it is not
+    // being pressed (a value a script or the animation changes).
+    Ref<NoxUI::UIToggleSwitch> CreateSwitch(bool value, std::function<void(bool)> onChanged, std::function<bool()> current = {},
+                                            const std::string& label = {});
 
     // A 0..1 (or min..max) value as one field: its fill bar is the slider (drag across it), a click types the exact value.
     Ref<NoxUI::UIDragScalar> CreateSliderField(float value, float minV, float maxV, std::function<void(float)> onChanged);
@@ -115,7 +114,8 @@ namespace Nox
         void AddRow(const std::string& labelText, const Ref<NoxUI::UIElement>& editor, const std::string& tooltip = {});
         void AddSubheader(const std::string& title, const std::string& tooltip = {});
         void AddSeparator();
-        void AddStatusNote(const std::string& text, const glm::vec4& color = { 0.60f, 0.66f, 0.76f, 1.0f });
+        // A line of text across the card (theme class InspectorNote; tone "" muted, "good", "warning", "error").
+        void AddStatusNote(const std::string& text, const char* tone = "");
         void AddBool(const std::string& label, bool* target, std::function<void()> onChange = {}, const std::string& tooltip = {});
         void AddFloat(const std::string& label, float* target, float speed = 0.1f, float minV = 0.0f, float maxV = 0.0f,
                       const char* fmt = "{:.3f}", std::function<void()> onChange = {}, const std::string& tooltip = {});

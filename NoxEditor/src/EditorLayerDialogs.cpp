@@ -270,7 +270,7 @@ namespace Nox
                                        {
                                            if (!m_ProjectSettings.GetRoot())
                                                m_ProjectSettings.BuildUI(&uiLayer->GetContext());
-                                           OpenToolWindow("Project Settings", m_ProjectSettings.GetRoot(), { 980.0f, 700.0f });
+                                           OpenToolWindow("Project Settings", m_ProjectSettings.GetRoot(), { 1400.0f, 900.0f }, { 1100.0f, 700.0f });
                                        } },
                                      { "Close", {} } },
                                    640.0f);

@@ -597,10 +597,10 @@ namespace Nox
 
         const NoxUI::UIContext* ctx = NoxUI::UIContext::GetCurrent();
         const glm::vec2 mouse = ctx ? ctx->GetLastMousePos() : Input::GetMousePosition();
-        const glm::vec2 mousePixel(mouse.x - GetBounds().Min.x, mouse.y - GetBounds().Min.y);
+        const glm::vec2 mousePixel = glm::vec2(mouse.x - GetBounds().Min.x, mouse.y - GetBounds().Min.y) * m_PixelScale;
         // The depth read back belongs to the last pick request. When the pointer has moved away since (pick requests pause while
         // an asset is dragged over the viewport), it is not the surface under the pointer: the ground plane is used instead.
-        if (hasDepth && glm::length(glm::vec2(static_cast<float>(pickedX), static_cast<float>(pickedY)) - mousePixel) > 6.0f)
+        if (hasDepth && glm::length(glm::vec2(static_cast<float>(pickedX), static_cast<float>(pickedY)) - mousePixel) > 6.0f * m_PixelScale)
             hasDepth = false;
 
         glm::vec2 pixel = hasDepth ? glm::vec2(static_cast<float>(pickedX) + 0.5f, static_cast<float>(pickedY) + 0.5f) : mousePixel;
@@ -677,7 +677,7 @@ namespace Nox
             return;
         const NoxUI::UIContext* ctx = NoxUI::UIContext::GetCurrent();
         const glm::vec2 mouse = ctx ? ctx->GetLastMousePos() : Input::GetMousePosition();
-        const glm::vec2 pixel(mouse.x - GetBounds().Min.x, mouse.y - GetBounds().Min.y);
+        const glm::vec2 pixel = glm::vec2(mouse.x - GetBounds().Min.x, mouse.y - GetBounds().Min.y) * m_PixelScale;
         const glm::vec2 ndc((pixel.x / viewportSize.x) * 2.0f - 1.0f, 1.0f - (pixel.y / viewportSize.y) * 2.0f);
         const glm::mat4 invVP = glm::inverse(m_Ctx.Camera->GetGizmoProjection() * m_Ctx.Camera->GetGizmoView(m_Ctx.Render->GetRenderOrigin()));
         glm::vec4 nearPoint = invVP * glm::vec4(ndc, -1.0f, 1.0f);
@@ -976,6 +976,8 @@ namespace Nox
 
     void ViewportCanvas::OnUpdate(float dt)
     {
+        if (const NoxUI::UIContext* ui = NoxUI::UIContext::GetCurrent())
+            m_PixelScale = std::max(ui->GetEffectiveUIScale(), 0.25f);
         if (!m_Ctx.Tools || !m_Ctx.Camera)
             return;
 
@@ -993,7 +995,7 @@ namespace Nox
     bool ViewportCanvas::OnPointerMove(const NoxUI::UIPointerEvent& e)
     {
         if (m_Ctx.Camera)
-            m_Ctx.Camera->SetCursorPosition({ e.Position.x - GetBounds().Min.x, e.Position.y - GetBounds().Min.y });
+            m_Ctx.Camera->SetCursorPosition(glm::vec2(e.Position.x - GetBounds().Min.x, e.Position.y - GetBounds().Min.y) * m_PixelScale);
 
         if (!m_Ctx.Tools)
             return false;
@@ -2469,6 +2471,12 @@ namespace Nox
         if (m_Ctx.OnActivate)
             m_Ctx.OnActivate(m_Ctx.Index);
         return false;
+    }
+
+    void ExtraViewportCanvas::OnUpdate(float)
+    {
+        if (const NoxUI::UIContext* ui = NoxUI::UIContext::GetCurrent())
+            m_PixelScale = std::max(ui->GetEffectiveUIScale(), 0.25f);
     }
 
     void ExtraViewportCanvas::OnPaint(NoxUI::UIDrawList& drawList, const NoxUI::UITheme&)

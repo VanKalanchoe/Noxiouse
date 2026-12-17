@@ -472,9 +472,7 @@ namespace Nox
             });
             dupBtn->Icon = "lucide:copy"; // duplicates the layer
             dupBtn->IconReplacesText = true;
-            dupBtn->WidthMode = NoxUI::UISizeMode::Fixed;
-            dupBtn->FixedSize = { 22.0f, 22.0f };
-            dupBtn->Padding = NoxUI::UIThickness::All(0.0f);
+            dupBtn->StyleClasses = { "RowIcon" }; // (a square button of the row's height)
             row->AddChild(dupBtn);
 
             auto delBtn = NoxUI::Button("x", [this, asset, i]()
@@ -487,9 +485,7 @@ namespace Nox
                 RebuildDetailsPane();
             });
             delBtn->IconReplacesText = true;
-            delBtn->WidthMode = NoxUI::UISizeMode::Fixed;
-            delBtn->FixedSize = { 22.0f, 22.0f };
-            delBtn->Padding = NoxUI::UIThickness::All(0.0f);
+            delBtn->StyleClasses = { "RowIcon" }; // (a square button of the row's height)
             row->AddChild(delBtn);
 
             m_LayersBox->AddChild(row);
@@ -545,9 +541,7 @@ namespace Nox
                 RebuildLeftPane();
             });
             delBtn->IconReplacesText = true;
-            delBtn->WidthMode = NoxUI::UISizeMode::Fixed;
-            delBtn->FixedSize = { 22.0f, 22.0f };
-            delBtn->Padding = NoxUI::UIThickness::All(0.0f);
+            delBtn->StyleClasses = { "RowIcon" }; // (a square button of the row's height)
             row->AddChild(delBtn);
             m_ParamsBox->AddChild(row);
         }

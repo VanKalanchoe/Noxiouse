@@ -119,14 +119,13 @@ namespace Nox
         std::string m_Search;
         NewProjectForm m_Form;
         std::string m_DialogError;
-        float m_CardWidth = 272.0f;  // the project cards' width (fits the window: see BuildRoot)
-        float m_LayoutWidth = 0.0f;  // the list's width it was worked out for
 
         NoxUI::Ref<NoxUI::UIStackBox> m_Root;
         NoxUI::Ref<NoxUI::UILabel> m_CountLabel;
-        NoxUI::UIElement* m_SearchBar = nullptr;
+        NoxUI::UIElement* m_Actions = nullptr; // search, Open and New Project
         NoxUI::Ref<NoxUI::UILabel> m_ErrorLabel;
         NoxUI::Ref<NoxUI::UIScrollView> m_ProjectScroll;
+        NoxUI::Ref<NoxUI::UIStackBox> m_ProjectArea; // the cards (or the empty list's message), under the header in the page column
 
         // The New Project dialog (while it is open)
         NoxUI::Ref<NoxUI::UIElement> m_Dialog;

@@ -1,7 +1,11 @@
 #include "ProjectSettingsPanel.h"
 
 #include <algorithm>
+#include <array>
 #include <chrono>
+#include <format>
+
+#include <stb_image.h>
 
 #include <NoxUI/Widgets/UIPropertyRows.h>
 #include "NoxCore/Asset/EditorAssetManager.h"
@@ -19,6 +23,13 @@
 #include <NoxUI/Layout/UILayout.h>
 #include <NoxUI/Widgets/UIButton.h>
 #include <NoxUI/Widgets/UICategorySidebar.h>
+#include <NoxUI/Widgets/UIChoiceList.h>
+#include <NoxUI/Widgets/UIDragScalar.h>
+#include <NoxUI/Widgets/UIIcon.h>
+#include <NoxUI/Widgets/UIImage.h>
+#include <NoxUI/Widgets/UISegmentedControl.h>
+#include <NoxUI/Rendering/UIDrawList.h>
+#include <NoxUI/Core/UITheme.h>
 #include <NoxUI/Widgets/UISettingsView.h>
 #include <NoxUI/Widgets/UILabel.h>
 #include <NoxUI/Widgets/UIScrollView.h>
@@ -84,9 +95,6 @@ namespace Nox
         {
             m_View = NoxUI::MakeUI<NoxUI::UISettingsView>();
             m_View->RowStyle.Switches = true;
-            m_View->RowStyle.SliderWithField = true;
-            m_View->RowStyle.GroupIndent = 24.0f;
-            m_View->RowStyle.MaxLabelWidth = 230.0f; // (concept F: groups two deep still show names like "Distribution Exponent")
             m_View->TooltipFooter = kSavedNote;
             m_View->SetSelected("description");
         }
@@ -107,22 +115,32 @@ namespace Nox
                 "The packaged game's name, maker, version and icon: its window title, the executable's icon and Details tab (Windows), "
                 "the player's folder for settings and saves, and C# Game.DisplayName / Version / Company.");
             auto save = []() { Project::SaveActive(); };
-            description.String("Display Name", &config->DisplayName, config->Name, save,
-                               "The game's name players see: the window title, the executable's description. Empty: the project's name.");
-            description.String("Company", &config->Company, "Nox", save,
-                               "Who makes the game: the executable's company, and with the project's name the player's folder "
-                               "(%APPDATA%/<Company>/<Name> on Windows). Change it before you ship: players' settings and saves stay in the old folder.");
-            description.String("Version", &config->Version, "1.0.0", save,
-                               "major.minor[.patch[.build]] (a tag after - is kept as text: 1.2.0-beta). The executable's version, C# Game.Version.");
-            description.Text([]()
+            NoxUI::UIPropertyRows game = description.Card("Game", "lucide:gamepad-2");
+            game.String("Display Name", &config->DisplayName, config->Name, save,
+                        "The game's name players see: the window title, the executable's description. Empty: the project's name.");
+            game.String("Company", &config->Company, "Nox", save,
+                        "Who makes the game: the executable's company, and with the project's name the player's folder "
+                        "(%APPDATA%/<Company>/<Name> on Windows). Change it before you ship: players' settings and saves stay in the old folder.");
+            Ref<NoxUI::UIElement> version = game.String("Version", &config->Version, "1.0.0", save,
+                "major.minor[.patch[.build]] (a tag after - is kept as text: 1.2.0-beta): C# Game.Version. At the right: the version the "
+                "Windows executable gets (its Details tab), 0.0.0.0 when the text does not start with numbers.");
+            if (auto* field = NoxUI::UIPropertyRows::Find<NoxUI::UITextInput>(version.get()))
             {
-                const ProjectConfig* c = Config();
-                std::array<uint16_t, 4> numbers{};
-                if (!c || !ParseVersionNumbers(c->Version, numbers))
-                    return std::string("Version: not major.minor[.patch[.build]] numbers -- the executable gets 0.0.0.0");
-                return std::format("Executable version: {}.{}.{}.{}", numbers[0], numbers[1], numbers[2], numbers[3]);
-            });
-            description.String("Copyright", &config->Copyright, "(c) 2026 My Studio", save, "The executable's copyright line (Windows: Details tab).");
+                field->SuffixBoxed = true;
+                NoxUI::AppendSync(*field, [field]()
+                {
+                    const ProjectConfig* c = Config();
+                    std::array<uint16_t, 4> numbers{};
+                    const bool valid = c && ParseVersionNumbers(c->Version, numbers);
+                    std::string suffix = valid ? std::format("Windows {}.{}.{}.{}", numbers[0], numbers[1], numbers[2], numbers[3]) : "Windows 0.0.0.0";
+                    if (field->Suffix != suffix)
+                        field->Suffix = std::move(suffix);
+                });
+            }
+            game.String("Copyright", &config->Copyright, "(c) 2026 My Studio", save, "The executable's copyright line (Windows: Details tab).");
+
+            // The icon at the sizes the packaged game is made with, and on a taskbar.
+            NoxUI::UIPropertyRows icon = description.Card("Icon", "lucide:image");
             Ref<NoxUI::UIButton> chooseIcon(new NoxUI::UIButton("Choose Icon", [this]()
             {
                 Utility::OpenFileAsync("PNG image\0png\0", [this](std::string chosen)
@@ -151,9 +169,10 @@ namespace Nox
                     m_Rebuild = true;
                 });
             }));
+            chooseIcon->Icon = "lucide:image-plus";
             chooseIcon->Tooltip = "A PNG, square, 256 x 256 or larger (made into the sizes 16 to 256 when the game is packaged). One outside the "
                                   "project folder is copied into it as Icon.png.";
-            Ref<NoxUI::UIButton> clearIcon(new NoxUI::UIButton("Clear Icon", [this]()
+            Ref<NoxUI::UIButton> clearIcon(new NoxUI::UIButton("Clear", [this]()
             {
                 if (ProjectConfig* c = Config())
                 {
@@ -162,46 +181,134 @@ namespace Nox
                     m_Rebuild = true;
                 }
             }));
+            clearIcon->Icon = "lucide:x";
+            clearIcon->Tooltip = "The game goes back to NoxRuntime's own icon.";
             clearIcon->SetEnabled(!config->Icon.empty());
-            // One row: the icon's file (or "Default icon"), then Choose / Clear.
-            auto iconName = NoxUI::Label(config->Icon.empty() ? std::string("Default icon") : config->Icon.generic_string())
-                                .TextColor(config->Icon.empty() ? "TextMuted" : "Text").VAlign(NoxUI::UIAlignment::Center).Get();
-            iconName->WidthMode = NoxUI::UISizeMode::Fill;
-            auto iconRow = NoxUI::HStack(8.0f, { iconName, chooseIcon, clearIcon }).Get();
-            iconRow->WidthMode = NoxUI::UISizeMode::Fill;
-            description.Row("Icon", iconRow, "The executable's and the game window's icon.");
+
+            const NoxUI::UITextureID iconTexture = LoadIconPreview();
+            Ref<NoxUI::UIStackBox> sizes = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Horizontal, 18.0f);
+            sizes->StyleClass = "IconPreview";
+            sizes->WidthMode = NoxUI::UISizeMode::Fill;
+            if (iconTexture != NoxUI::kInvalidTextureID)
+            {
+                // (the sizes Windows shows an executable's icon at, from the ones the packager writes: 16 to 256)
+                for (const float size : { 64.0f, 48.0f, 32.0f, 16.0f })
+                {
+                    Ref<NoxUI::UIImage> image(new NoxUI::UIImage(iconTexture, { size, size }));
+                    image->CornerRadius = NoxUI::UICornerRadius::All(size * 0.22f);
+                    image->Stretch = NoxUI::UIImageStretch::Uniform;
+                    image->HAlign = NoxUI::UIAlignment::Center;
+                    auto caption = NoxUI::Label(std::format("{}", static_cast<int>(size)), 13.0f).TextColor("TextFaint").Get();
+                    caption->HAlign = NoxUI::UIAlignment::Center;
+                    auto column = NoxUI::VStack(6.0f, { image, caption }).Get();
+                    column->VAlign = NoxUI::UIAlignment::End;
+                    sizes->AddChild(column);
+                }
+            }
+            else
+            {
+                const std::string text = config->Icon.empty() ? "NoxRuntime's own icon" : config->Icon.generic_string() + " could not be read";
+                auto none = NoxUI::Label(text).TextColor(config->Icon.empty() ? "TextMuted" : "Warning").Get();
+                none->VAlign = NoxUI::UIAlignment::Center;
+                sizes->AddChild(none);
+            }
+            sizes->Tooltip = config->Icon.empty() ? std::string("No icon chosen: the game keeps NoxRuntime's.") : config->Icon.generic_string();
+            icon.Row("Image", std::vector<NoxUI::Ref<NoxUI::UIElement>>{ sizes, chooseIcon, clearIcon }, "The executable's and the game window's icon.");
+
+            // The taskbar: the start button, two other programs, the game (running: the line under it).
+            Ref<NoxUI::UIStackBox> taskbar = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Horizontal, 6.0f);
+            taskbar->StyleClass = "TaskbarPreview";
+            taskbar->DrawBackground = true;
+            taskbar->WidthMode = NoxUI::UISizeMode::Fill;
+            const auto slot = [](Ref<NoxUI::UIElement> content, bool running)
+            {
+                Ref<NoxUI::UIStackBox> box = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Vertical, 0.0f);
+                box->StyleClass = "TaskbarSlot";
+                box->StyleVariant = running ? "on" : "";
+                box->DrawBackground = true;
+                box->VAlign = NoxUI::UIAlignment::Center;
+                const auto spacer = []() { Ref<NoxUI::UIElement> e(new NoxUI::UIElement()); e->HeightMode = NoxUI::UISizeMode::Fill; return e; };
+                box->AddChild(spacer());
+                content->HAlign = NoxUI::UIAlignment::Center;
+                box->AddChild(content);
+                box->AddChild(spacer());
+                if (running)
+                {
+                    Ref<NoxUI::UIElement> mark(new NoxUI::UIElement());
+                    mark->StyleClass = "TaskbarMark";
+                    mark->DrawBackground = true;
+                    mark->HAlign = NoxUI::UIAlignment::Center;
+                    box->AddChild(mark);
+                }
+                return box;
+            };
+            const auto app = []()
+            {
+                Ref<NoxUI::UIElement> e(new NoxUI::UIElement());
+                e->StyleClass = "TaskbarApp";
+                e->DrawBackground = true;
+                return e;
+            };
+            const auto fill = []() { Ref<NoxUI::UIElement> e(new NoxUI::UIElement()); e->WidthMode = NoxUI::UISizeMode::Fill; return e; };
+            taskbar->AddChild(fill());
+            Ref<NoxUI::UIIcon> start(new NoxUI::UIIcon("lucide:layout-grid", 20.0f));
+            start->InlineStyle.TextToken = "TextMuted";
+            taskbar->AddChild(slot(start, false));
+            taskbar->AddChild(slot(app(), false));
+            taskbar->AddChild(slot(app(), false));
+            if (iconTexture != NoxUI::kInvalidTextureID)
+            {
+                Ref<NoxUI::UIImage> mine(new NoxUI::UIImage(iconTexture, { 24.0f, 24.0f }));
+                mine->CornerRadius = NoxUI::UICornerRadius::All(5.0f);
+                taskbar->AddChild(slot(mine, true));
+            }
+            else
+                taskbar->AddChild(slot(app(), true));
+            taskbar->AddChild(slot(app(), false));
+            taskbar->AddChild(fill());
+            taskbar->Tooltip = "How the game shows on the Windows taskbar while it runs (24 px at 100 % scale).";
+            icon.Row("Taskbar", taskbar);
         }
 
         // ---- Maps ----
         {
             NoxUI::UIPropertyRows maps = BeginPage("maps", "Maps", "The scene the editor and the game start in.");
-            // The list is read when the row is made; a scene saved later shows after the panel is opened again.
+            // The list is read when the page is built; a scene saved later shows after the window is opened again.
             const auto scenes = Scenes();
-            std::vector<std::string> names{ "(none: an empty scene)" };
-            for (const auto& scene : scenes)
-                names.push_back(scene.first);
-            maps.Choice("Start Scene", std::move(names),
-                [scenes]()
-                {
-                    const ProjectConfig* c = Config();
-                    if (!c || c->StartScene == 0)
-                        return 0;
-                    for (size_t i = 0; i < scenes.size(); ++i)
-                        if (scenes[i].second == c->StartScene)
-                            return static_cast<int>(i) + 1;
-                    return 0;
-                },
-                [scenes](int index)
-                {
-                    if (ProjectConfig* c = Config())
-                    {
-                        c->StartScene = index == 0 ? AssetHandle(0) : scenes[static_cast<size_t>(index - 1)].second;
-                        Project::SaveActive();
-                    }
-                },
+            const size_t sceneCount = scenes.size();
+            NoxUI::UIPropertyRows start = maps.Card("Start Scene", "lucide:map",
+                [sceneCount]() { return sceneCount == 1 ? std::string("1 scene") : std::format("{} scenes", sceneCount); },
                 "The scene the editor opens this project with, and the packaged game starts in (Unreal's Editor Startup Map / Game Default Map).");
+            std::vector<NoxUI::UIOptionList::Option> options{ { "None", "An empty scene", "lucide:square-dashed" } };
+            for (const auto& scene : scenes)
+                options.push_back({ std::filesystem::path(scene.first).stem().string(), scene.first, "lucide:map" });
+            const auto pickedIndex = [scenes]()
+            {
+                const ProjectConfig* c = Config();
+                if (!c || c->StartScene == 0)
+                    return 0;
+                for (size_t i = 0; i < scenes.size(); ++i)
+                    if (scenes[i].second == c->StartScene)
+                        return static_cast<int>(i) + 1;
+                return 0;
+            };
+            Ref<NoxUI::UIOptionList> list(new NoxUI::UIOptionList(std::move(options), pickedIndex(), [scenes](int index)
+            {
+                if (ProjectConfig* c = Config())
+                {
+                    c->StartScene = index == 0 ? AssetHandle(0) : scenes[static_cast<size_t>(index - 1)].second;
+                    Project::SaveActive();
+                }
+            }));
+            NoxUI::AppendSync(*list, [list = list.get(), pickedIndex]()
+            {
+                const int index = pickedIndex();
+                if (list->GetSelectedIndex() != index)
+                    list->SetSelectedIndex(index);
+            });
+            start.GetBody()->AddChild(list);
             if (scenes.empty())
-                maps.Note("No scenes yet: save one (File > Save Scene As).");
+                start.Note("No scenes yet: save one (File > Save Scene As).");
         }
 
         // ---- Rendering ----
@@ -214,7 +321,9 @@ namespace Nox
                 names.push_back(Renderer::GetQualityName(quality));
             names.push_back("Custom (keep the settings, no preset at start)");
             Hooks hooks = m_Hooks;
-            rendering.Choice("Render Quality", std::move(names),
+            NoxUI::UIPropertyRows quality = rendering.Card("Quality", "lucide:sparkles",
+                [r]() { return std::string("Now: ") + Renderer::GetQualityName(r->GetCurrentQuality()); });
+            quality.Choice("Render Quality", std::move(names),
                 []()
                 {
                     const ProjectConfig* c = Config();
@@ -256,10 +365,10 @@ namespace Nox
                 " Balanced. Ray Traced High: + RTAO, RT glass, " + r->getUpscalerName() + " Quality. Ray Traced Ultra: High with every light shadowed, " +
                 r->getUpscalerDenoiserToggleName() + ", Auto Exposure, OIT. The project opens with it; changing a setting in Renderer Settings makes it Custom for "
                 "this session.");
-            rendering.Text([r]() { return std::string("The renderer's settings now equal: ") + Renderer::GetQualityName(r->GetCurrentQuality()); });
 
             // Step 6: Rendering Style (Physical / Stylized) + async project audit of non-physical materials (Toon / Custom Lit).
-            rendering.Choice("Rendering Style",
+            NoxUI::UIPropertyRows style = rendering.Card("Style", "lucide:palette");
+            style.Choice("Rendering Style",
                 { "Physical (PBR - audit non-physical materials)", "Stylized (Toon / Custom Lit allowed)" },
                 []()
                 {
@@ -282,20 +391,20 @@ namespace Nox
 
             if (m_AuditRunning)
             {
-                rendering.Note("Non-physical materials: scanning project materials in background");
+                style.Note("Non-physical materials: scanning the project's materials.");
             }
             else if (m_AuditResult.NonPhysical.empty())
             {
-                rendering.Note("Non-physical materials: none (" + std::to_string(m_AuditResult.TotalMaterials) + " project materials checked).");
+                style.Note("Non-physical materials: none (" + std::to_string(m_AuditResult.TotalMaterials) + " materials checked).");
             }
             else
             {
                 const std::string header = "Non-physical materials (" + std::to_string(m_AuditResult.NonPhysical.size()) + " of " +
                                            std::to_string(m_AuditResult.TotalMaterials) +
                                            (config->RenderingStyle == "Stylized" ? " - allowed in Stylized style)" : " - flagged in Physical style)");
-                rendering.Header(header, "Materials using Toon or Custom Lit shading models.");
+                style.Note(header);
                 for (const std::string& entry : m_AuditResult.NonPhysical)
-                    rendering.Note("  - " + entry);
+                    style.Note(entry);
             }
             auto refreshBtn = NoxUI::Button(m_AuditRunning ? "Scanning" : "Rescan Materials", [this]()
             {
@@ -306,19 +415,20 @@ namespace Nox
                 }
             });
             refreshBtn->SetEnabled(!m_AuditRunning);
-            refreshBtn->Padding = NoxUI::UIThickness::Symmetric(10.0f, 3.0f);
             refreshBtn->Tooltip = "Scan all project .nmat files asynchronously for Toon / Custom Lit materials.";
-            rendering.GetBody()->AddChild(refreshBtn);
+            refreshBtn->HAlign = NoxUI::UIAlignment::Start;
+            style.Row("", refreshBtn);
 
-            rendering.Header("Saved on top of the preset", "The .nproj's Renderer settings: the editor and the packaged game start with them.");
+            NoxUI::UIPropertyRows savedRows = rendering.Card("Saved on top of the preset", "lucide:list-checks", {},
+                "The .nproj's Renderer settings: the editor and the packaged game start with them.");
             ProjectRendererSettings* saved = &config->Renderer;
-            const auto choice = [&rendering, saved, r](const std::string& label, int32_t ProjectRendererSettings::*field,
+            const auto choice = [&savedRows, saved, r](const std::string& label, int32_t ProjectRendererSettings::*field,
                                                       std::vector<std::pair<int32_t, const char*>> options)
             {
                 std::vector<std::string> names{ "Preset's" };
                 for (const auto& option : options)
                     names.push_back(option.second);
-                rendering.Choice(label, std::move(names),
+                savedRows.Choice(label, std::move(names),
                     [saved, field, options]()
                     {
                         for (size_t i = 0; i < options.size(); ++i)
@@ -365,27 +475,98 @@ namespace Nox
                 "Players' rebound keys: InputBindings.yaml in the player's folder (Play: <Project>/Saved/Player).");
             // The one-screen input map (InputSettingsPage): context tabs, actions with key chips, settings inline.
             input.GetBody()->AddChild(m_InputPage.GetRoot(context));
-            m_View->SetPageMaxWidth("input", 1100.0f); // (a table: concept F's page width, wider than the other pages)
+            m_View->SetPageVariant("input", "wide"); // (a table: the theme's wider page)
         }
 
         // ---- Packaged game ----
         {
-            NoxUI::UIPropertyRows game = BeginPage("game", "Packaged Game", "How the game's window opens.",
+            NoxUI::UIPropertyRows page = BeginPage("game", "Packaged Game", "How the game's window opens.",
                 "Players' own settings (window, resolution, v-sync, quality, volume, the game's values): Settings.yaml in the player's "
                 "folder (Play: <Project>/Saved/Player). Saves: SaveGames/ there.");
+            NoxUI::UIPropertyRows window = page.Card("Window", "lucide:app-window");
+
+            // The modes as pictures of a screen: a window on it, a window covering it, the display itself.
             static const char* modes[] = { "Windowed", "Borderless", "Fullscreen" };
-            game.Choice("Game Window", { modes[0], modes[1], modes[2] },
-                []() { const ProjectConfig* c = Config(); return c ? static_cast<int>(ParseWindowMode(c->WindowMode)) : 1; },
-                [](int index) { if (ProjectConfig* c = Config()) { c->WindowMode = modes[index]; Project::SaveActive(); } },
-                "How the packaged game opens (NoxRuntime): Borderless covers the screen at the desktop's resolution, Fullscreen switches "
-                "the display (exclusive). Alt+Enter toggles a window in the game. A player's choice (C# GameSettings.WindowMode) wins.");
-            game.Int("Default Resolution Width", []() { const ProjectConfig* c = Config(); return c ? static_cast<int>(c->ResolutionWidth) : 1920; },
-                [](int value) { if (ProjectConfig* c = Config()) { c->ResolutionWidth = static_cast<uint32_t>(value); Project::SaveActive(); } }, 320, 16384,
-                "The game window's width in pixels when it opens Windowed (fitted to the screen), until the player picks a resolution "
-                "(C# GameSettings.Resolution).", true);
-            game.Int("Default Resolution Height", []() { const ProjectConfig* c = Config(); return c ? static_cast<int>(c->ResolutionHeight) : 1080; },
-                [](int value) { if (ProjectConfig* c = Config()) { c->ResolutionHeight = static_cast<uint32_t>(value); Project::SaveActive(); } }, 240, 16384,
-                "The game window's height in pixels when it opens Windowed.", true);
+            const auto screen = [](float inset, bool titleBar, const char* token)
+            {
+                return [inset, titleBar, token](NoxUI::UIDrawList& drawList, const NoxUI::UIRect& rect, const NoxUI::UITheme& theme, bool)
+                {
+                    const float h = rect.Height();
+                    const glm::vec2 min{ rect.Min.x + rect.Width() * inset, rect.Min.y + h * inset * 0.8f };
+                    const glm::vec2 max{ rect.Max.x - rect.Width() * inset, rect.Max.y - h * inset * 0.8f };
+                    const float radius = h * 0.06f;
+                    drawList.AddRoundedRect(min, max, theme.GetToken(token), glm::vec4(radius));
+                    if (titleBar)
+                        drawList.AddRoundedRect(min, { max.x, min.y + h * 0.11f }, theme.GetToken("BorderHover"), glm::vec4(radius, radius, 0.0f, 0.0f));
+                };
+            };
+            Ref<NoxUI::UIPictureChoice> mode(new NoxUI::UIPictureChoice({
+                    { modes[0], "A window on the desktop", screen(0.2f, true, "Surface3"),
+                      "A window players can move and resize (Default Resolution, fitted to the screen)." },
+                    { modes[1], "Covers the screen", screen(0.06f, false, "Surface3"),
+                      "A window without edges covering the screen at the desktop's resolution: switching to other programs is quick." },
+                    { modes[2], "Switches the display", screen(0.0f, false, "SurfaceOn"),
+                      "Exclusive fullscreen: the display switches to the game's resolution." } },
+                [] { const ProjectConfig* c = Config(); return c ? static_cast<int>(ParseWindowMode(c->WindowMode)) : 1; }(),
+                [](int index) { if (ProjectConfig* c = Config()) { c->WindowMode = modes[index]; Project::SaveActive(); } }));
+            NoxUI::AppendSync(*mode, [mode = mode.get()]()
+            {
+                const ProjectConfig* c = Config();
+                const int index = c ? static_cast<int>(ParseWindowMode(c->WindowMode)) : 1;
+                if (mode->GetSelectedIndex() != index)
+                    mode->SetSelectedIndex(index);
+            });
+            window.Row("Mode", mode, "How the packaged game opens (NoxRuntime). Alt+Enter toggles a window in the game. A player's choice "
+                                     "(C# GameSettings.WindowMode) wins.");
+
+            // Width x height, each a number field with its unit at the right.
+            const auto setWidth = [](int value) { if (ProjectConfig* c = Config()) { c->ResolutionWidth = static_cast<uint32_t>(value); Project::SaveActive(); } };
+            const auto setHeight = [](int value) { if (ProjectConfig* c = Config()) { c->ResolutionHeight = static_cast<uint32_t>(value); Project::SaveActive(); } };
+            Ref<NoxUI::UIDragScalar> width = NoxUI::UIPropertyRows::IntField(
+                []() { const ProjectConfig* c = Config(); return c ? static_cast<int>(c->ResolutionWidth) : 1920; }, setWidth, 320, 16384, true);
+            Ref<NoxUI::UIDragScalar> height = NoxUI::UIPropertyRows::IntField(
+                []() { const ProjectConfig* c = Config(); return c ? static_cast<int>(c->ResolutionHeight) : 1080; }, setHeight, 240, 16384, true);
+            for (const auto& [field, unit] : { std::pair{ width, "width" }, std::pair{ height, "height" } })
+            {
+                field->ShowFill = false; // (a size, not a share of a range)
+                field->Suffix = unit;
+                field->WidthMode = NoxUI::UISizeMode::Fill;
+            }
+            auto times = NoxUI::Label("\xC3\x97").TextColor("TextFaint").Get(); // (x)
+            times->VAlign = NoxUI::UIAlignment::Center;
+            window.Row("Resolution", std::vector<NoxUI::Ref<NoxUI::UIElement>>{ width, times, height },
+                       "The game window's size in pixels when it opens Windowed (fitted to the screen), until the player picks a resolution "
+                       "(C# GameSettings.Resolution).");
+
+            // Common sizes in one click; none is picked while the size is another.
+            static constexpr std::array<std::pair<uint32_t, uint32_t>, 4> presets{ { { 1280, 720 }, { 1600, 900 }, { 1920, 1080 }, { 2560, 1440 } } };
+            const auto presetIndex = []()
+            {
+                const ProjectConfig* c = Config();
+                for (size_t i = 0; c && i < presets.size(); ++i)
+                    if (presets[i].first == c->ResolutionWidth && presets[i].second == c->ResolutionHeight)
+                        return static_cast<int>(i);
+                return -1;
+            };
+            std::vector<std::string> presetNames;
+            for (const auto& [w, h] : presets)
+                presetNames.push_back(std::format("{} \xC3\x97 {}", w, h));
+            Ref<NoxUI::UISegmentedControl> sizes(new NoxUI::UISegmentedControl(std::move(presetNames), presetIndex(), [](int index)
+            {
+                if (ProjectConfig* c = Config())
+                {
+                    c->ResolutionWidth = presets[static_cast<size_t>(index)].first;
+                    c->ResolutionHeight = presets[static_cast<size_t>(index)].second;
+                    Project::SaveActive();
+                }
+            }));
+            NoxUI::AppendSync(*sizes, [sizes = sizes.get(), presetIndex]()
+            {
+                const int index = presetIndex();
+                if (sizes->GetSelectedIndex() != index)
+                    sizes->SetSelectedIndex(index);
+            });
+            window.Row("Presets", sizes, "Sets the resolution above to a common size.");
         }
 
         // ---- Physics ----
@@ -394,9 +575,18 @@ namespace Nox
                 "Unreal's Physical Surface types: materials (Material editor) and bodies (Rigid Body 3D) pick one; footstep notifies play a "
                 "sound per surface. Rename a surface in its field (Enter or click away applies it); materials and the open scene's bodies "
                 "that use it follow.");
-            m_Surfaces = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Vertical, 3.0f);
+            NoxUI::UIPropertyRows card = physics.Card("Surfaces", "lucide:layers", []()
+            {
+                const ProjectConfig* c = Config();
+                const size_t count = c ? c->PhysicalSurfaces.size() : 0;
+                return count == 1 ? std::string("1 surface") : std::format("{} surfaces", count);
+            });
+            // The rows are built again on their own (a surface added or removed), in a box of the card's: dividers between them too.
+            m_Surfaces = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Vertical, 0.0f);
+            m_Surfaces->StyleClass = "SettingsCardRows";
             m_Surfaces->WidthMode = NoxUI::UISizeMode::Fill;
-            physics.GetBody()->AddChild(m_Surfaces);
+            m_SurfaceStyle = card.GetStyle();
+            card.GetBody()->AddChild(m_Surfaces);
             RebuildSurfaces();
         }
 
@@ -414,24 +604,23 @@ namespace Nox
         ProjectConfig* config = Config();
         if (!config)
             return;
+        NoxUI::UIPropertyRows rows(m_Surfaces, m_Context);
+        rows.SetStyle(m_SurfaceStyle);
         std::vector<std::string>& surfaces = config->PhysicalSurfaces;
         for (size_t i = 0; i < surfaces.size(); ++i)
         {
-            auto row = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Horizontal, 6.0f);
-            row->WidthMode = NoxUI::UISizeMode::Fill;
             if (i == 0)
             {
-                auto label = NoxUI::Label("Default  (a surface without one; always there)").TextColor("TextMuted");
-                row->AddChild(label);
+                auto label = NoxUI::Label(surfaces[0]).TextColor("TextMuted").Get();
+                label->VAlign = NoxUI::UIAlignment::Center;
+                rows.Row("Default", label, "A material or body without a surface has this one. It is always there.");
                 m_SurfaceFields.push_back(nullptr);
-                m_Surfaces->AddChild(row);
                 continue;
             }
             auto field = NoxUI::MakeUI<NoxUI::UITextInput>();
             field->Text = surfaces[i];
             field->WidthMode = NoxUI::UISizeMode::Fill;
             field->OnSubmit = [this, i](const std::string& text) { CommitSurface(i, text); };
-            row->AddChild(field);
             Ref<NoxUI::UIButton> remove(new NoxUI::UIButton("Remove", [this, i]()
             {
                 ProjectConfig* c = Config();
@@ -442,9 +631,8 @@ namespace Nox
                 m_SurfacesDirty = true; // (built again next frame, not inside this button's click)
             }));
             remove->Tooltip = "Materials and bodies that use it keep its name (they count as Default until it is added again).";
-            row->AddChild(remove);
+            rows.Row(std::format("Surface {}", i), std::vector<NoxUI::Ref<NoxUI::UIElement>>{ field, remove });
             m_SurfaceFields.push_back(field);
-            m_Surfaces->AddChild(row);
         }
         Ref<NoxUI::UIButton> add(new NoxUI::UIButton("Add Surface", [this]()
         {
@@ -458,8 +646,42 @@ namespace Nox
             Project::SaveActive();
             m_SurfacesDirty = true;
         }));
+        add->Icon = "lucide:plus";
         add->HAlign = NoxUI::UIAlignment::Start;
-        m_Surfaces->AddChild(add);
+        rows.Row("", add);
+    }
+
+    NoxUI::UITextureID ProjectSettingsPanel::LoadIconPreview()
+    {
+        // The project's icon as a texture for the Description page, read again when its file or its time changes (a new icon
+        // copied over Icon.png keeps the name).
+        const ProjectConfig* config = Config();
+        std::string key;
+        std::filesystem::path file;
+        if (config && !config->Icon.empty())
+        {
+            file = config->Icon.is_absolute() ? config->Icon : Project::GetProjectDirectory() / config->Icon;
+            std::error_code error;
+            const auto time = std::filesystem::last_write_time(file, error);
+            key = file.generic_string() + "|" + (error ? std::string("missing") : std::to_string(time.time_since_epoch().count()));
+        }
+        if (key == m_IconKey)
+            return m_IconTexture;
+        if (m_IconTexture != NoxUI::kInvalidTextureID)
+            NoxUI::UIImage::DestroyTexture(m_IconTexture);
+        m_IconTexture = NoxUI::kInvalidTextureID;
+        m_IconKey = key;
+        if (file.empty())
+            return m_IconTexture;
+        int width = 0, height = 0, channels = 0;
+        if (stbi_uc* pixels = stbi_load(file.string().c_str(), &width, &height, &channels, 4))
+        {
+            m_IconTexture = NoxUI::UIImage::UploadTextureRGBA8(static_cast<uint32_t>(width), static_cast<uint32_t>(height), pixels, true);
+            stbi_image_free(pixels);
+        }
+        else
+            NOX_CORE_WARN("Project Settings: the icon {} could not be read ({})", file.generic_string(), stbi_failure_reason());
+        return m_IconTexture;
     }
 
     void ProjectSettingsPanel::CommitSurface(size_t index, const std::string& typed)
