@@ -132,6 +132,46 @@ tokens:
   PreviewBone: "#CAC8C1"
   PreviewBoneSelected: "#FFCC66"
   PreviewSocket: "#87D96C"
+  # Window > Render Graph: the grid's write, read, a resource's lifetime bar and the picked pass's edge; the pass table's group rows
+  # and culled passes; the Resources view's lifetime bars (transient, kept).
+  RenderGraphWrite: "#FFCC66"
+  RenderGraphRead: "#6ACDFF"
+  RenderGraphLifetime: "#343A48"
+  RenderGraphColumnPicked: "#FEFAEC"
+  RenderGraphGroup: "#707A8C"
+  RenderGraphCulled: "#484F5E"
+  RenderGraphTransient: "#87D96C"
+  RenderGraphPersistent: "#FFCC66"
+  RenderGraphInspectText: "#FEFAEC"
+  # Window > Profiler: the panel, the lanes (flat, one tone), the frame graph's good / slow / bad bars, the GPU line, VRAM / RAM, the
+  # 60 / 30 fps lines and their labels, the picked frame and scope, the text on scopes; waits; the six scope colours (Success,
+  # Warning, Danger, AxisX, AxisZ, AxisW at 40 % on the work area).
+  ProfilerBackground: "#1F2430"
+  ProfilerCpuLane: "#242936"
+  ProfilerGpuLane: "#242936"
+  ProfilerComputeLane: "#242936"
+  ProfilerTransferLane: "#242936"
+  ProfilerFrameGood: "#87D96C"
+  ProfilerFrameSlow: "#FFCC66"
+  ProfilerFrameBad: "#FF6666"
+  ProfilerGpu: "#6ACDFF"
+  ProfilerVram: "#6ACDFF"
+  ProfilerRam: "#D4BFFF"
+  ProfilerFrameLine: "#2F3542"
+  ProfilerFrameLineText: "#707A8C"
+  ProfilerFrameSelection: "#FEFAEC"
+  ProfilerScopeSelected: "#FEFAEC"
+  ProfilerScopeText: "#FEFAEC"
+  ProfilerText: "#FEFAEC"
+  ProfilerTableText: "#FEFAEC"
+  ProfilerEmptyText: "#707A8C"
+  ProfilerWait: "#3F4655"
+  ProfilerScope1: "#4C6F4C"
+  ProfilerScope2: "#7C6A49"
+  ProfilerScope3: "#7C4149"
+  ProfilerScope4: "#764D4E"
+  ProfilerScope5: "#406B86"
+  ProfilerScope6: "#6A6586"
 
 # Switches the editor reads (UITheme::GetSetting).
 settings:
@@ -591,6 +631,22 @@ styles:
   # The Mesh window's outline column (Skeleton / Nodes / Materials).
   ".MeshOutline":
     width: 300
+  # Window > Render Graph: the grid's side pane and its title (the picked resource or pass).
+  ".RenderGraphSide":
+    width: 340
+  RenderGraphSideTitle:
+    font_size: 16
+    font: SemiBold
+    text_color: "$Text"
+  # Window > Profiler: the graphs' padding, the scope table's width, the picked frame's numbers in the tool strip.
+  ProfilerGraphs:
+    padding: [8, 6]
+  ".ProfilerTable":
+    width: 620
+  ProfilerValue:
+    font_size: 14
+    font: Medium
+    text_color: "$Text"
   ClipTimeline:
     height: 40
 

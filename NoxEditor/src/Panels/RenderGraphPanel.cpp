@@ -20,6 +20,11 @@
 #include <NoxUI/Widgets/UIImage.h>
 #include <NoxUI/Widgets/UILabel.h>
 #include <NoxUI/Widgets/UIScrollView.h>
+#include <NoxUI/Rendering/UIDrawList.h>
+#include <NoxUI/Widgets/UIButton.h>
+#include <NoxUI/Widgets/UIDragScalar.h>
+#include <NoxUI/Widgets/UISearchBar.h>
+#include <cctype>
 
 namespace Nox
 {
@@ -72,7 +77,7 @@ namespace Nox
         }
         constexpr NoxUI::UIThemeToken kCulled{ "RenderGraphCulled", { 0.5f, 0.5f, 0.5f, 1.0f } };
         constexpr NoxUI::UIThemeToken kGroup{ "RenderGraphGroup", { 0.55f, 0.75f, 1.0f, 1.0f } };
-        constexpr NoxUI::UIThemeToken kWarning{ "StatusWarning", { 1.0f, 0.7f, 0.3f, 1.0f } };
+        constexpr NoxUI::UIThemeToken kWarning{ "Warning", { 1.0f, 0.80f, 0.40f, 1.0f } };
     }
 
     void RenderGraphPanel::Update(bool shown)
@@ -90,81 +95,626 @@ namespace Nox
         m_WasShown = true;
     }
 
+    namespace
+    {
+        // Grid colours (theme tokens, DefaultDark.nstyle): a write, a read, the bar of a resource's lifetime, the picked column's edge.
+        constexpr NoxUI::UIThemeToken kWrite{ "RenderGraphWrite", { 1.0f, 0.80f, 0.40f, 1.0f } };
+        constexpr NoxUI::UIThemeToken kRead{ "RenderGraphRead", { 0.42f, 0.80f, 1.0f, 1.0f } };
+        constexpr NoxUI::UIThemeToken kLifetime{ "RenderGraphLifetime", { 0.20f, 0.23f, 0.28f, 1.0f } };
+        constexpr NoxUI::UIThemeToken kColumnPicked{ "RenderGraphColumnPicked", { 1.0f, 0.98f, 0.93f, 1.0f } };
+        constexpr NoxUI::UIThemeToken kGridText{ "Text", { 1.0f, 0.98f, 0.93f, 1.0f } };
+        constexpr NoxUI::UIThemeToken kGridMuted{ "TextMuted", { 0.44f, 0.48f, 0.55f, 1.0f } };
+        constexpr NoxUI::UIThemeToken kGridLine{ "Border", { 0.18f, 0.21f, 0.26f, 1.0f } };
+        constexpr NoxUI::UIThemeToken kGridHover{ "RowHover", { 0.16f, 0.18f, 0.23f, 1.0f } };
+        constexpr NoxUI::UIThemeToken kGridPicked{ "RowSelected", { 0.18f, 0.21f, 0.26f, 1.0f } };
+
+        std::string Lower(std::string_view text)
+        {
+            std::string out(text);
+            std::transform(out.begin(), out.end(), out.begin(), [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
+            return out;
+        }
+
+        // What the grid shows for this frame's report with the filters: the executed passes as columns (with their group), the
+        // resources they touch as rows, and what each pass does with each resource.
+        struct GridFilters
+        {
+            const std::string* PassFilter = nullptr;
+            const std::string* ResourceFilter = nullptr;
+            const bool* Textures = nullptr;
+            const bool* Buffers = nullptr;
+            const bool* Transient = nullptr;
+            const bool* History = nullptr;
+            const bool* Imported = nullptr;
+        };
+        struct GridModel
+        {
+            struct Row
+            {
+                uint64_t Id = 0; // textures 2i, buffers 2i + 1
+                const RGFrameReport::Resource* Resource = nullptr;
+                bool IsTexture = true;
+                int FirstColumn = -1, LastColumn = -1; // its lifetime over the shown columns
+            };
+            std::vector<uint32_t> Columns;      // pass indices, in execution order
+            std::vector<const char*> Groups;    // each column's group (nullptr: none)
+            std::vector<Row> Rows;
+            std::vector<uint8_t> Cells;         // Rows x Columns: 1 read, 2 write
+            uint32_t Culled = 0;
+            uint8_t Cell(size_t row, size_t column) const { return Cells[row * Columns.size() + column]; }
+        };
+
+        void BuildGridModel(const RGFrameReport& report, const GridFilters& filters, GridModel& model)
+        {
+            model = GridModel{};
+            // Each pass's group: the group row above it, one level up (the report's rows nest groups and passes by Depth).
+            std::vector<const char*> passGroup(report.Passes.size(), nullptr);
+            std::vector<const char*> groupAt;
+            for (const RGFrameReport::Row& row : report.Rows)
+            {
+                if (row.Pass == RGInvalidIndex)
+                {
+                    groupAt.resize(row.Depth + 1, nullptr);
+                    groupAt[row.Depth] = row.Name;
+                    continue;
+                }
+                if (row.Pass < passGroup.size() && row.Depth > 0 && row.Depth - 1 < groupAt.size())
+                    passGroup[row.Pass] = groupAt[row.Depth - 1];
+            }
+            const std::string passFilter = Lower(*filters.PassFilter);
+            for (uint32_t pass = 0; pass < report.Passes.size(); ++pass)
+            {
+                const RGFrameReport::Pass& info = report.Passes[pass];
+                if (info.Culled)
+                {
+                    ++model.Culled;
+                    continue;
+                }
+                if (!passFilter.empty() && Lower(info.Name ? info.Name : "").find(passFilter) == std::string::npos)
+                    continue;
+                model.Columns.push_back(pass);
+                model.Groups.push_back(passGroup[pass]);
+            }
+
+            const std::string resourceFilter = Lower(*filters.ResourceFilter);
+            std::unordered_map<uint64_t, size_t> rowOf;
+            const auto addRows = [&](const std::vector<RGFrameReport::Resource>& resources, bool textures)
+            {
+                if (!(textures ? *filters.Textures : *filters.Buffers))
+                    return;
+                for (uint32_t index = 0; index < resources.size(); ++index)
+                {
+                    const RGFrameReport::Resource& resource = resources[index];
+                    if (resource.FirstPass == RGInvalidIndex)
+                        continue;
+                    if ((resource.Kind == RGResourceKind::Transient && !*filters.Transient) || (resource.Kind == RGResourceKind::History && !*filters.History) ||
+                        (resource.Kind == RGResourceKind::Imported && !*filters.Imported))
+                        continue;
+                    if (!resourceFilter.empty() && Lower(resource.Name ? resource.Name : "").find(resourceFilter) == std::string::npos)
+                        continue;
+                    GridModel::Row row;
+                    row.Id = static_cast<uint64_t>(index) * 2 + (textures ? 0 : 1);
+                    row.Resource = &resource;
+                    row.IsTexture = textures;
+                    rowOf[row.Id] = model.Rows.size();
+                    model.Rows.push_back(row);
+                }
+            };
+            addRows(report.Textures, true);
+            addRows(report.Buffers, false);
+
+            model.Cells.assign(model.Rows.size() * model.Columns.size(), 0);
+            for (size_t column = 0; column < model.Columns.size(); ++column)
+            {
+                const RGFrameReport::Pass& pass = report.Passes[model.Columns[column]];
+                for (uint32_t index = pass.FirstAccess; index < pass.FirstAccess + pass.AccessCount && index < report.Accesses.size(); ++index)
+                {
+                    const RGFrameReport::Access& access = report.Accesses[index];
+                    const auto found = rowOf.find(static_cast<uint64_t>(access.Resource) * 2 + (access.IsTexture ? 0 : 1));
+                    if (found != rowOf.end())
+                        model.Cells[found->second * model.Columns.size() + column] |= access.IsWrite ? 2 : 1;
+                }
+            }
+            // Rows no shown pass touches go (a pass filter narrows the resources too); the rest get their lifetime in columns.
+            std::vector<GridModel::Row> kept;
+            std::vector<uint8_t> cells;
+            for (size_t row = 0; row < model.Rows.size(); ++row)
+            {
+                GridModel::Row line = model.Rows[row];
+                for (size_t column = 0; column < model.Columns.size(); ++column)
+                {
+                    if (model.Cell(row, column) == 0)
+                        continue;
+                    if (line.FirstColumn < 0)
+                        line.FirstColumn = static_cast<int>(column);
+                    line.LastColumn = static_cast<int>(column);
+                }
+                if (line.FirstColumn < 0)
+                    continue;
+                // Alive between its first and last use in the frame (passes the filter hides included).
+                const auto lower = std::lower_bound(model.Columns.begin(), model.Columns.end(), line.Resource->FirstPass);
+                const auto upper = std::upper_bound(model.Columns.begin(), model.Columns.end(), line.Resource->LastPass);
+                if (lower != model.Columns.end())
+                    line.FirstColumn = std::min(line.FirstColumn, static_cast<int>(lower - model.Columns.begin()));
+                if (upper != model.Columns.begin())
+                    line.LastColumn = std::max(line.LastColumn, static_cast<int>(upper - model.Columns.begin()) - 1);
+                kept.push_back(line);
+                cells.insert(cells.end(), model.Cells.begin() + row * model.Columns.size(), model.Cells.begin() + (row + 1) * model.Columns.size());
+            }
+            model.Rows = std::move(kept);
+            model.Cells = std::move(cells);
+        }
+
+        // Passes (columns, names turned 45 degrees, their group's bracket above) by resources (rows): a write in RenderGraphWrite, a
+        // read in RenderGraphRead, both split; the bar between a resource's first and last use. Wheel: up / down; Shift + wheel:
+        // sideways. Click a row: that resource; click a column's name: that pass; click a cell: both.
+        class RenderGraphGrid final : public NoxUI::UIElement
+        {
+        public:
+            RenderGraphGrid(RenderGraph* graph, GridFilters filters, uint32_t* pickedPass, uint64_t* pickedResource)
+                : m_Graph(graph), m_Filters(filters), m_PickedPass(pickedPass), m_PickedResource(pickedResource)
+            {
+                HitTestMode = NoxUI::UIHitTestMode::Self;
+                WidthMode = NoxUI::UISizeMode::Fill;
+                HeightMode = NoxUI::UISizeMode::Fill;
+                ClipChildren = true;
+            }
+
+            bool OnMouseWheel(const NoxUI::UIPointerEvent& e) override
+            {
+                const bool sideways = (e.Modifiers & NoxUI::UIMod::Shift) != 0;
+                m_ScrollX = std::max(0.0f, m_ScrollX - (sideways ? e.ScrollDelta.y : e.ScrollDelta.x) * 40.0f);
+                if (!sideways)
+                    m_ScrollY = std::max(0.0f, m_ScrollY - e.ScrollDelta.y * 40.0f);
+                return true;
+            }
+            bool OnPointerMove(const NoxUI::UIPointerEvent& e) override
+            {
+                m_Pointer = e.Position;
+                m_Inside = true;
+                return true;
+            }
+            bool OnPointerLeave(const NoxUI::UIPointerEvent&) override
+            {
+                m_Inside = false;
+                return false;
+            }
+            bool OnPointerDown(const NoxUI::UIPointerEvent& e) override { return e.Button == 1; }
+            bool OnPointerUp(const NoxUI::UIPointerEvent& e) override
+            {
+                if (e.Button != 1)
+                    return false;
+                int row = -1, column = -1;
+                bool header = false;
+                HitAt(e.Position, row, column, header);
+                if (header && column >= 0)
+                {
+                    *m_PickedPass = m_Model.Columns[column];
+                    *m_PickedResource = ~0ull;
+                }
+                else if (row >= 0)
+                {
+                    *m_PickedResource = m_Model.Rows[row].Id;
+                    if (column >= 0 && m_Model.Cell(row, column) != 0)
+                        *m_PickedPass = m_Model.Columns[column];
+                }
+                return true;
+            }
+
+        protected:
+            NoxUI::UIVec2 ComputeDesiredSize() override { return { 0.0f, 0.0f }; }
+
+            void OnPaint(NoxUI::UIDrawList& d, const NoxUI::UITheme&) override
+            {
+                const RGFrameReport& report = m_Graph->GetReport();
+                BuildGridModel(report, m_Filters, m_Model);
+                const NoxUI::UIRect b = GetBounds();
+                d.PushClipRect(b.Min, b.Max);
+                if (m_Model.Columns.empty() || m_Model.Rows.empty())
+                {
+                    d.AddText(report.Passes.empty() ? "No frame yet." : "Nothing matches the filters.", nullptr, { b.Min.x + 12.0f, b.Min.y + 12.0f }, kTextSize, kGridMuted.Get());
+                    d.PopClipRect();
+                    Tooltip.clear();
+                    return;
+                }
+
+                // The header's height: the longest pass name turned 45 degrees, and the group brackets above.
+                float longest = 0.0f;
+                for (uint32_t pass : m_Model.Columns)
+                    longest = std::max(longest, NoxUI::UILabel::MeasureText(report.Passes[pass].Name ? report.Passes[pass].Name : "", nullptr, kTextSize).x);
+                m_Header = std::min(longest * 0.7072f + kBracket + 16.0f, 260.0f);
+                ClampScroll();
+
+                const NoxUI::UIColor text = kGridText.Get(), muted = kGridMuted.Get(), line = kGridLine.Get();
+                const float left = b.Min.x + kNameWidth;
+                const float top = b.Min.y + m_Header;
+                const auto columnX = [&](size_t column) { return left + kColumn * (static_cast<float>(column) + 0.5f) - m_ScrollX; };
+                const auto rowY = [&](size_t row) { return top + kRow * static_cast<float>(row) - m_ScrollY; };
+
+                int hoverRow = -1, hoverColumn = -1;
+                bool hoverHeader = false;
+                if (m_Inside)
+                    HitAt(m_Pointer, hoverRow, hoverColumn, hoverHeader);
+                const int pickedColumn = PickedColumn();
+
+                // Rows: hover / picked fill, the name and its kind, the lifetime bar, the cells.
+                d.PushClipRect({ b.Min.x, top }, b.Max);
+                const size_t firstRow = static_cast<size_t>(std::max(0.0f, m_ScrollY / kRow));
+                for (size_t row = firstRow; row < m_Model.Rows.size(); ++row)
+                {
+                    const float y = rowY(row);
+                    if (y > b.Max.y)
+                        break;
+                    const GridModel::Row& info = m_Model.Rows[row];
+                    const bool picked = info.Id == *m_PickedResource;
+                    if (picked || static_cast<int>(row) == hoverRow)
+                        d.AddRoundedRect({ b.Min.x, y }, { b.Max.x, y + kRow }, picked ? kGridPicked.Get() : kGridHover.Get());
+                    d.AddText(info.Resource->Name ? info.Resource->Name : "", nullptr, { b.Min.x + 12.0f, y + 5.0f }, kTextSize, text);
+                    const char* kind = info.IsTexture ? "texture" : "buffer";
+                    d.AddText(kind, nullptr, { left - 12.0f - NoxUI::UILabel::MeasureText(kind, nullptr, kSmallSize).x, y + 7.0f }, kSmallSize, muted);
+                }
+                d.PopClipRect();
+
+                d.PushClipRect({ left, b.Min.y }, b.Max);
+                const size_t firstColumn = static_cast<size_t>(std::max(0.0f, m_ScrollX / kColumn));
+                const float bottom = std::min(b.Max.y, rowY(m_Model.Rows.size()));
+                for (size_t column = firstColumn; column < m_Model.Columns.size(); ++column)
+                {
+                    const float x = columnX(column);
+                    if (x - kColumn > b.Max.x)
+                        break;
+                    d.AddRoundedRect({ x - 0.5f, top }, { x + 0.5f, bottom }, line);
+                }
+                d.PushClipRect({ left, top }, b.Max);
+                for (size_t row = firstRow; row < m_Model.Rows.size(); ++row)
+                {
+                    const float y = rowY(row);
+                    if (y > b.Max.y)
+                        break;
+                    const GridModel::Row& info = m_Model.Rows[row];
+                    const float middle = y + kRow * 0.5f;
+                    d.AddRoundedRect({ columnX(info.FirstColumn), middle - 2.0f }, { columnX(info.LastColumn), middle + 2.0f }, kLifetime.Get(), glm::vec4(2.0f));
+                    for (size_t column = firstColumn; column < m_Model.Columns.size(); ++column)
+                    {
+                        const float x = columnX(column);
+                        if (x - kColumn > b.Max.x)
+                            break;
+                        const uint8_t cell = m_Model.Cell(row, column);
+                        if (cell == 0)
+                            continue;
+                        const glm::vec2 min{ x - kCell * 0.5f, middle - kCell * 0.5f }, max{ x + kCell * 0.5f, middle + kCell * 0.5f };
+                        if (cell == 3)
+                        {
+                            d.AddRoundedRect(min, { x, max.y }, kRead.Get(), glm::vec4(3.0f, 0.0f, 0.0f, 3.0f));
+                            d.AddRoundedRect({ x, min.y }, max, kWrite.Get(), glm::vec4(0.0f, 3.0f, 3.0f, 0.0f));
+                        }
+                        else
+                            d.AddRoundedRect(min, max, cell == 2 ? kWrite.Get() : kRead.Get(), glm::vec4(3.0f));
+                    }
+                }
+                d.PopClipRect();
+                if (pickedColumn >= 0)
+                {
+                    const float x = columnX(pickedColumn);
+                    d.AddRoundedRect({ x - kColumn * 0.5f + 1.0f, top - 4.0f }, { x + kColumn * 0.5f - 1.0f, bottom + 4.0f }, glm::vec4(0.0f), glm::vec4(4.0f), 1.5f,
+                                     kColumnPicked.Get());
+                }
+
+                // The header: group brackets, then each pass's name turned 45 degrees from the column's foot.
+                d.PushClipRect({ left, b.Min.y }, { b.Max.x, top });
+                for (size_t column = firstColumn; column < m_Model.Columns.size();)
+                {
+                    const char* group = m_Model.Groups[column];
+                    size_t end = column + 1;
+                    while (end < m_Model.Columns.size() && m_Model.Groups[end] == group)
+                        ++end;
+                    if (group && end - column > 1)
+                    {
+                        const float x0 = columnX(column) - kColumn * 0.4f, x1 = columnX(end - 1) + kColumn * 0.4f;
+                        d.AddText(group, nullptr, { x0, b.Min.y + 4.0f }, kSmallSize, muted);
+                        d.AddRoundedRect({ x0, b.Min.y + kBracket - 3.0f }, { x1, b.Min.y + kBracket - 2.0f }, muted);
+                    }
+                    if (columnX(column) > b.Max.x)
+                        break;
+                    column = end;
+                }
+                for (size_t column = firstColumn; column < m_Model.Columns.size(); ++column)
+                {
+                    const float x = columnX(column);
+                    if (x > b.Max.x + m_Header)
+                        break;
+                    const char* name = report.Passes[m_Model.Columns[column]].Name;
+                    const bool strong = static_cast<int>(column) == pickedColumn || static_cast<int>(column) == hoverColumn;
+                    const size_t firstPrimitive = d.GetPrimitives().size(), firstClip = d.GetClipRects().size();
+                    const glm::vec2 foot{ x - 4.0f, top - 8.0f };
+                    d.PushForceMSDF(); // (sharp when turned, as NoxUI draws a rotated element's text)
+                    d.AddText(name ? name : "", nullptr, { foot.x, foot.y - kTextSize * 0.6f }, kTextSize, strong ? text : muted);
+                    d.PopForceMSDF();
+                    d.TransformRange(firstPrimitive, firstClip, foot, glm::vec2(0.0f), glm::vec2(1.0f), 1.0f, -45.0f);
+                }
+                d.PopClipRect();
+                d.PopClipRect();
+                d.PopClipRect();
+
+                // What is under the pointer, as the tooltip.
+                std::string tip;
+                if (hoverRow >= 0 && hoverColumn >= 0 && !hoverHeader)
+                {
+                    const uint8_t cell = m_Model.Cell(hoverRow, hoverColumn);
+                    const char* pass = report.Passes[m_Model.Columns[hoverColumn]].Name;
+                    const char* resource = m_Model.Rows[hoverRow].Resource->Name;
+                    tip = cell == 0 ? std::string() : std::format("{} {} {}", pass ? pass : "", cell == 3 ? "reads and writes" : cell == 2 ? "writes" : "reads", resource ? resource : "");
+                }
+                if (Tooltip != tip)
+                    Tooltip = tip;
+            }
+
+        private:
+            static constexpr float kNameWidth = 240.0f;
+            static constexpr float kColumn = 30.0f;
+            static constexpr float kRow = 28.0f;
+            static constexpr float kCell = 14.0f;
+            static constexpr float kBracket = 24.0f;
+            static constexpr float kTextSize = 14.0f;
+            static constexpr float kSmallSize = 13.0f;
+
+            int PickedColumn() const
+            {
+                for (size_t column = 0; column < m_Model.Columns.size(); ++column)
+                    if (m_Model.Columns[column] == *m_PickedPass)
+                        return static_cast<int>(column);
+                return -1;
+            }
+            void ClampScroll()
+            {
+                const NoxUI::UIRect b = GetBounds();
+                const float width = kColumn * static_cast<float>(m_Model.Columns.size()) + kColumn;
+                const float height = kRow * static_cast<float>(m_Model.Rows.size()) + kRow;
+                m_ScrollX = std::clamp(m_ScrollX, 0.0f, std::max(0.0f, width - (b.Width() - kNameWidth)));
+                m_ScrollY = std::clamp(m_ScrollY, 0.0f, std::max(0.0f, height - (b.Height() - m_Header)));
+            }
+            void HitAt(NoxUI::UIVec2 point, int& row, int& column, bool& header) const
+            {
+                const NoxUI::UIRect b = GetBounds();
+                row = column = -1;
+                header = point.y < b.Min.y + m_Header;
+                if (!b.Contains(point))
+                    return;
+                if (point.x >= b.Min.x + kNameWidth)
+                {
+                    // In the header a name runs up and to the right from its column's foot: follow it back down to the foot.
+                    const float x = header ? point.x - (b.Min.y + m_Header - point.y) : point.x;
+                    const int index = static_cast<int>(std::floor((x - b.Min.x - kNameWidth + m_ScrollX) / kColumn));
+                    if (index >= 0 && index < static_cast<int>(m_Model.Columns.size()))
+                        column = index;
+                }
+                if (!header)
+                {
+                    const int index = static_cast<int>(std::floor((point.y - b.Min.y - m_Header + m_ScrollY) / kRow));
+                    if (index >= 0 && index < static_cast<int>(m_Model.Rows.size()))
+                        row = index;
+                }
+            }
+
+            RenderGraph* m_Graph = nullptr;
+            GridFilters m_Filters;
+            uint32_t* m_PickedPass = nullptr;
+            uint64_t* m_PickedResource = nullptr;
+            GridModel m_Model;
+            float m_Header = 120.0f;
+            float m_ScrollX = 0.0f, m_ScrollY = 0.0f;
+            NoxUI::UIVec2 m_Pointer{ 0.0f, 0.0f };
+            bool m_Inside = false;
+        };
+
+        // A tool strip button: icon (and text, or the icon alone), its tooltip.
+        Ref<NoxUI::UIButton> ToolButton(const std::string& text, const char* icon, const std::string& tooltip, bool iconOnly, std::function<void()> onClick)
+        {
+            Ref<NoxUI::UIButton> button(new NoxUI::UIButton(text, std::move(onClick)));
+            button->StyleClass = "ToolButton";
+            button->Icon = icon ? icon : "";
+            button->AutoIcon = false;
+            button->IconReplacesText = iconOnly;
+            button->Tooltip = tooltip;
+            button->WidthMode = NoxUI::UISizeMode::Auto;
+            button->HeightMode = NoxUI::UISizeMode::Auto;
+            button->VAlign = NoxUI::UIAlignment::Center;
+            return button;
+        }
+        // An on / off tool: "on" while `get` says so (kept in step once a frame).
+        Ref<NoxUI::UIButton> ToggleButton(const std::string& text, const char* icon, const std::string& tooltip, bool iconOnly,
+                                          std::function<bool()> get, std::function<void(bool)> set)
+        {
+            Ref<NoxUI::UIButton> button = ToolButton(text, icon, tooltip, iconOnly, [get, set]() { set(!get()); });
+            NoxUI::UIButton* raw = button.get();
+            NoxUI::AppendSync(*button, [raw, get]()
+            {
+                const char* variant = get() ? "on" : "";
+                if (raw->StyleVariant != variant)
+                    raw->StyleVariant = variant;
+            });
+            return button;
+        }
+        Ref<NoxUI::UIStackBox> ToolGroup(std::vector<Ref<NoxUI::UIElement>> children)
+        {
+            auto group = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Horizontal, 2.0f);
+            for (Ref<NoxUI::UIElement>& child : children)
+                group->AddChild(std::move(child));
+            group->StyleClass = "ToolGroup";
+            group->PaddingFromStyle = true;
+            group->WidthMode = NoxUI::UISizeMode::Auto;
+            group->HeightMode = NoxUI::UISizeMode::Auto;
+            group->VAlign = NoxUI::UIAlignment::Center;
+            return group;
+        }
+        Ref<NoxUI::UIElement> Filler()
+        {
+            auto filler = NoxUI::MakeUI<NoxUI::UIElement>();
+            filler->WidthMode = NoxUI::UISizeMode::Fill;
+            filler->HitTestMode = NoxUI::UIHitTestMode::None;
+            return filler;
+        }
+        Ref<NoxUI::UILabel> MutedLabel(const std::string& text)
+        {
+            Ref<NoxUI::UILabel> label = NoxUI::Label(text).Get();
+            label->StyleClass = "InspectorNote";
+            label->VAlign = NoxUI::UIAlignment::Center;
+            return label;
+        }
+    }
+
+    void RenderGraphPanel::SetView(int view)
+    {
+        m_View = std::clamp(view, 0, static_cast<int>(m_Pages.size()) - 1);
+        for (size_t page = 0; page < m_Pages.size(); ++page)
+            m_Pages[page]->Visible = static_cast<int>(page) == m_View;
+        if (m_RefreshViews)
+            m_RefreshViews();
+    }
+
     const Ref<NoxUI::UIElement>& RenderGraphPanel::BuildUI(NoxUI::UIContext* context)
     {
-        auto root = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Vertical, 6.0f);
+        // Theme classes: MaterialEditorRoot / MaterialEditorBody (a page with lines between its parts, as the asset windows),
+        // ToolStrip / ToolGroup / ToolButton, PanelToolbar (the grid's filters), .RenderGraphSide (the side pane), PanelFooter.
+        auto root = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Vertical, 0.0f);
         root->WidthMode = NoxUI::UISizeMode::Fill;
         root->HeightMode = NoxUI::UISizeMode::Fill;
-        root->StyleClass = "Surface";
+        root->StyleClass = "MaterialEditorRoot";
         root->DrawBackground = true;
-        root->Padding = NoxUI::UIThickness::All(8.0f);
+        root->PaddingFromStyle = true;
         m_Root = root;
         Renderer* r = m_Renderer;
         if (!r)
             return m_Root;
         RenderGraph* graph = &r->getRenderGraph();
 
-        // ---- Header: switches and the frame's counts ----
+        // ---- The tool strip: the graph's switches, culling, LOD; the views at the right ----
         {
-            NoxUI::UIPropertyRows rows(root, context);
-            NoxUI::UIPropertyRows header = rows.Section("Graph, Culling and LOD", true, nullptr);
-            header.Check("Validation", [graph]() { return graph->IsValidationEnabled(); }, [graph](bool v) { graph->SetValidationEnabled(v); });
-            header.Check("Parallel Recording", [r]() { return r->isParallelCommandRecording(); }, [r](bool v) { r->setParallelCommandRecording(v); });
-            header.Choice("Synchronization", { "Blanket", "Precise" }, [graph]() { return graph->GetSynchronization() == RGSynchronization::Precise ? 1 : 0; },
-                          [graph](int v) { graph->SetSynchronization(v == 1 ? RGSynchronization::Precise : RGSynchronization::Blanket); },
-                          "Blanket: one memory barrier after a pass whose writes a later pass uses. Precise: per-resource barriers before the consuming pass.");
-            header.Button("Export .dot", [graph]() { WriteRenderGraphDot(graph->GetReport(), "RenderGraph.dot"); }, "Writes RenderGraph.dot next to the editor (GraphViz)");
-            header.Check("Instance Culling", [r]() { return r->isInstanceCullingEnabled(); }, [r](bool v) { r->setInstanceCullingEnabled(v); });
-            header.Check("Occlusion Culling", [r]() { return r->isOcclusionCullingEnabled(); }, [r](bool v) { r->setOcclusionCullingEnabled(v); },
-                         "Hi-Z: instances hidden behind closer geometry, re-tested in phase 2 (off while the culling view is frozen)");
-            header.Check("Meshlet Frustum", [r]() { return (r->getMeshletCulling() & shaderio::MESHLET_CULL_FRUSTUM) != 0; },
-                         [r](bool v) { r->setMeshletCulling(v ? shaderio::MESHLET_CULL_FRUSTUM : 0u); },
-                         "Also tests each meshlet of a visible instance against the frustum");
-            header.Check("Freeze Culling View", [r]() { return r->getFrozen(); }, [r](bool v) { r->setFrozen(v); });
-            header.Slider("LOD Error (px)", [r]() { return r->getLodErrorPixels(); }, [r](float v) { r->setLodErrorPixels(v); }, 0.0f, 8.0f, "{:.2f}");
-            header.Check("Full Detail", [r]() { return r->getLodFullDetail(); }, [r](bool v) { r->setLodFullDetail(v); }, "Draws only the original clusters (no LOD), for comparison");
-            Ref<NoxUI::UIElement> statistics = header.Check("Pipeline Statistics", []() { return Profiler::Get().IsPipelineStatisticsEnabled(); },
-                [](bool v) { Profiler::Get().SetPipelineStatisticsEnabled(v); }, "Fragments and task / mesh shader invocations per raster pass (queries cost GPU time)");
-            header.EnableWhen(statistics, []() { return Profiler::Get().IsPipelineStatisticsSupported(); },
-                              []() { return std::string("needs pipeline statistics and mesh shader queries (and a profiling build)"); });
-            rows.Text([r, graph]()
+            auto strip = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Horizontal, 0.0f);
+            strip->StyleClass = "ToolStrip";
+            strip->DrawBackground = true;
+            strip->PaddingFromStyle = true;
+            strip->WidthMode = NoxUI::UISizeMode::Fill;
+            strip->HeightMode = NoxUI::UISizeMode::Auto;
+            strip->VAlign = NoxUI::UIAlignment::Center;
+
+            strip->AddChild(ToolGroup({
+                ToggleButton("Validation", "lucide:shield-check", "Validation: checks every pass's reads and writes (messages in the Validation view)", true,
+                             [graph]() { return graph->IsValidationEnabled(); }, [graph](bool v) { graph->SetValidationEnabled(v); }),
+                ToggleButton("Parallel Recording", "lucide:split", "Parallel Recording: command buffers recorded on several threads", true,
+                             [r]() { return r->isParallelCommandRecording(); }, [r](bool v) { r->setParallelCommandRecording(v); }) }));
+            strip->AddChild(ToolGroup({
+                ToggleButton("Blanket", nullptr, "Synchronization Blanket: one memory barrier after a pass whose writes a later pass uses", false,
+                             [graph]() { return graph->GetSynchronization() == RGSynchronization::Blanket; },
+                             [graph](bool) { graph->SetSynchronization(RGSynchronization::Blanket); }),
+                ToggleButton("Precise", nullptr, "Synchronization Precise: per-resource barriers before the consuming pass", false,
+                             [graph]() { return graph->GetSynchronization() == RGSynchronization::Precise; },
+                             [graph](bool) { graph->SetSynchronization(RGSynchronization::Precise); }) }));
+            Ref<NoxUI::UIButton> statistics = ToggleButton("Pipeline Statistics", "lucide:chart-column",
+                "Pipeline Statistics: fragments and task / mesh shader invocations per raster pass (Passes view; queries cost GPU time)", true,
+                []() { return Profiler::Get().IsPipelineStatisticsEnabled(); }, [](bool v) { Profiler::Get().SetPipelineStatisticsEnabled(v); });
+            NoxUI::UIButton* statisticsRaw = statistics.get();
+            NoxUI::AppendSync(*statistics, [statisticsRaw]()
             {
-                const RGFrameReport& report = graph->GetReport();
-                uint32_t executed = 0;
-                for (const RGFrameReport::Pass& pass : report.Passes)
-                    executed += pass.Culled ? 0 : 1;
-                std::string text = std::format("Frame {} | {} of {} passes executed | {} command buffer(s) | pool: textures {}, buffers {}\n"
-                                               "Visible {} (+{} of {} re-tested) / {} | drawn {} clusters, {} of {} triangles",
-                                               report.FrameNumber, executed, report.Passes.size(), report.CommandBuffers, FormatBytes(report.PoolTextureBytes),
-                                               FormatBytes(report.PoolBufferBytes), r->getVisibleInstanceCount(), r->getLateDrawnCount(), r->getLateCandidateCount(),
-                                               r->getDrawListSize(), r->getDrawnClusterCount(), r->getDrawnTriangleCount(), r->getVisibleTriangleCount());
-                if (const double frameMs = Profiler::Get().GetFrameTime().Avg; frameMs > 0.0)
-                {
-                    const double draws = static_cast<double>(r->getVisibleInstanceCount() + r->getLateDrawnCount());
-                    text += std::format(" | {} draws/s | {} tris/s", FormatRate(draws * 1000.0 / frameMs), FormatRate(static_cast<double>(r->getVisibleTriangleCount()) * 1000.0 / frameMs));
-                }
-                return text;
-            }, NoxUI::ThemeColor("RenderGraphStats", { 0.80f, 0.83f, 0.89f, 1.0f }));
-            rows.Text([graph]()
+                const bool supported = Profiler::Get().IsPipelineStatisticsSupported();
+                if (statisticsRaw->IsEnabled() != supported)
+                    statisticsRaw->SetEnabled(supported);
+            });
+            strip->AddChild(ToolGroup({
+                ToolButton(".dot", "lucide:file-down", "Export .dot: writes RenderGraph.dot next to the editor (GraphViz)", false,
+                           [graph]() { WriteRenderGraphDot(graph->GetReport(), "RenderGraph.dot"); }),
+                statistics }));
+            strip->AddChild(ToolGroup({
+                ToggleButton("Instance Culling", "lucide:boxes", "Instance Culling: instances outside the view are not drawn", true,
+                             [r]() { return r->isInstanceCullingEnabled(); }, [r](bool v) { r->setInstanceCullingEnabled(v); }),
+                ToggleButton("Occlusion Culling", "lucide:eye-off",
+                             "Occlusion Culling (Hi-Z): instances hidden behind closer geometry, re-tested in phase 2 (off while the culling view is frozen)", true,
+                             [r]() { return r->isOcclusionCullingEnabled(); }, [r](bool v) { r->setOcclusionCullingEnabled(v); }),
+                ToggleButton("Meshlet Frustum", "lucide:pyramid", "Meshlet Frustum: also tests each meshlet of a visible instance against the frustum", true,
+                             [r]() { return (r->getMeshletCulling() & shaderio::MESHLET_CULL_FRUSTUM) != 0; },
+                             [r](bool v) { r->setMeshletCulling(v ? shaderio::MESHLET_CULL_FRUSTUM : 0u); }),
+                ToggleButton("Freeze Culling View", "lucide:snowflake", "Freeze Culling View: culling keeps the camera of now while you fly around", true,
+                             [r]() { return r->getFrozen(); }, [r](bool v) { r->setFrozen(v); }) }));
+
+            Ref<NoxUI::UILabel> lodLabel = MutedLabel("LOD Error");
+            Ref<NoxUI::UIDragScalar> lodError(new NoxUI::UIDragScalar(r->getLodErrorPixels(), 0.02f, [r](float v) { r->setLodErrorPixels(v); }));
+            lodError->Min = 0.0f;
+            lodError->Max = 8.0f;
+            lodError->Format = "{:.2f}";
+            lodError->Suffix = "px";
+            lodError->Tooltip = "LOD Error (px): how far a simplified cluster may be from the original, in pixels on screen. Higher: simpler sooner.";
+            lodLabel->Tooltip = lodError->Tooltip;
+            lodError->WidthMode = NoxUI::UISizeMode::Fixed;
+            lodError->MinSize = { 110.0f, 0.0f };
+            lodError->MaxSize = { 110.0f, 1e6f };
+            lodError->VAlign = NoxUI::UIAlignment::Center;
+            NoxUI::UIDragScalar* lodRaw = lodError.get();
+            NoxUI::AppendSync(*lodError, [lodRaw, r]()
             {
-                const RGFrameReport& report = graph->GetReport();
-                if (!report.ResetAllHistory && report.ResetHistoryKeys.empty())
-                    return std::string();
-                std::string resets = report.ResetAllHistory ? "all" : "";
-                for (const std::string& key : report.ResetHistoryKeys)
-                    resets += (resets.empty() ? "" : ", ") + key;
-                return "History reset this frame: " + resets;
-            }, kWarning);
+                if (!lodRaw->IsInteracting())
+                    lodRaw->Value = r->getLodErrorPixels();
+            });
+            strip->AddChild(ToolGroup({ lodLabel, lodError,
+                ToggleButton("Full Detail", "lucide:gem", "Full Detail: draws only the original clusters (no LOD), for comparison", true,
+                             [r]() { return r->getLodFullDetail(); }, [r](bool v) { r->setLodFullDetail(v); }) }));
+            strip->AddChild(Filler());
+
+            // The views: one picked at a time.
+            static constexpr const char* kViewNames[5] = { "Passes", "Grid", "Resources", "Validation", "Inspector" };
+            static constexpr const char* kViewIcons[5] = { "lucide:list-tree", "lucide:grid-3x3", "lucide:layers", "lucide:shield-check", "lucide:scan-search" };
+            static constexpr const char* kViewTips[5] = {
+                "Passes: the pass table (groups, command buffer, CPU / GPU ms, mesh invocations, flags)",
+                "Grid: passes by resources -- who writes and reads what, and how long each resource lives",
+                "Resources: kind, size, format, memory, lifetime and the pooled GPU object of each texture and buffer",
+                "Validation: the graph's messages this frame",
+                "Inspector: a texture picked with Inspect" };
+            std::vector<Ref<NoxUI::UIElement>> viewButtons;
+            std::vector<NoxUI::UIButton*> viewRaw;
+            for (int view = 0; view < 5; ++view)
+            {
+                Ref<NoxUI::UIButton> button = ToolButton(kViewNames[view], kViewIcons[view], kViewTips[view], false, [this, view]() { SetView(view); });
+                viewRaw.push_back(button.get());
+                viewButtons.push_back(button);
+            }
+            strip->AddChild(ToolGroup(std::move(viewButtons)));
+            m_RefreshViews = [this, viewRaw]()
+            {
+                for (size_t view = 0; view < viewRaw.size(); ++view)
+                    viewRaw[view]->StyleVariant = static_cast<int>(view) == m_View ? "on" : "";
+            };
+            NoxUI::UIButton* validationButton = viewRaw[3];
+            NoxUI::AppendSync(*strip, [validationButton, graph]()
+            {
+                const size_t count = graph->GetReport().ValidationMessages.size();
+                const std::string text = count > 0 ? std::format("Validation ({})", count) : std::string("Validation");
+                if (validationButton->GetText() != text)
+                    validationButton->SetText(text);
+            });
+            root->AddChild(strip);
         }
 
-        Ref<NoxUI::UITabPanel> tabs(new NoxUI::UITabPanel());
-        tabs->WidthMode = NoxUI::UISizeMode::Fill;
-        tabs->HeightMode = NoxUI::UISizeMode::Fill;
-        root->AddChild(tabs);
+        auto pages = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Vertical, 0.0f);
+        pages->WidthMode = NoxUI::UISizeMode::Fill;
+        pages->HeightMode = NoxUI::UISizeMode::Fill;
+        root->AddChild(pages);
+        const auto addPage = [this, pages](const Ref<NoxUI::UIElement>& page)
+        {
+            page->WidthMode = NoxUI::UISizeMode::Fill;
+            page->HeightMode = NoxUI::UISizeMode::Fill;
+            pages->AddChild(page);
+            m_Pages.push_back(page);
+        };
+        // (The table and text pages sit 8 in from the edges; the grid runs to them.)
+        const auto paddedPage = [](float gap)
+        {
+            auto page = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Vertical, gap);
+            page->Padding = NoxUI::UIThickness::All(8.0f);
+            return page;
+        };
 
         // ---- Passes ----
         {
-            auto page = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Vertical, 4.0f);
+            auto page = paddedPage(4.0f);
             page->WidthMode = NoxUI::UISizeMode::Fill;
             page->HeightMode = NoxUI::UISizeMode::Fill;
             Ref<TableView> table(new TableView());
@@ -245,12 +795,249 @@ namespace Nox
                 }
                 accessesRef->Text = text;
             });
-            tabs->AddTab("Passes", page);
+            addPage(page);
         }
+
+        // ---- Grid: filters, the grid, the side pane ----
+        {
+            auto page = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Horizontal, 0.0f);
+            page->StyleClass = "MaterialEditorBody";
+            page->PaddingFromStyle = true;
+            auto main = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Vertical, 0.0f);
+            main->WidthMode = NoxUI::UISizeMode::Fill;
+            main->HeightMode = NoxUI::UISizeMode::Fill;
+
+            auto filters = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Horizontal, 6.0f);
+            filters->StyleClass = "PanelToolbar";
+            filters->PaddingFromStyle = true;
+            filters->WidthMode = NoxUI::UISizeMode::Fill;
+            filters->HeightMode = NoxUI::UISizeMode::Auto;
+            filters->VAlign = NoxUI::UIAlignment::Center;
+            auto passSearch = NoxUI::MakeUI<NoxUI::UISearchBar>("Filter passes");
+            passSearch->OnSearchChanged = [this](const std::string& text) { m_PassFilter = text; };
+            auto resourceSearch = NoxUI::MakeUI<NoxUI::UISearchBar>("Filter resources");
+            resourceSearch->OnSearchChanged = [this](const std::string& text) { m_ResourceFilter = text; };
+            for (auto& search : { passSearch, resourceSearch })
+            {
+                search->WidthMode = NoxUI::UISizeMode::Fixed;
+                search->MinSize = { 200.0f, 0.0f };
+                search->MaxSize = { 200.0f, 1e6f };
+                filters->AddChild(search);
+            }
+            const auto chip = [](const char* text, const char* icon, const char* tip, bool* value)
+            {
+                return ToggleButton(text, icon, tip, false, [value]() { return *value; }, [value](bool v) { *value = v; });
+            };
+            filters->AddChild(ToolGroup({ chip("Textures", "lucide:image", "Show textures", &m_ShowTextures),
+                                          chip("Buffers", "lucide:database", "Show buffers", &m_ShowBuffers) }));
+            filters->AddChild(ToolGroup({ chip("Transient", nullptr, "Show transient resources (made for this frame from the pool)", &m_ShowTransient),
+                                          chip("History", nullptr, "Show history resources (kept from frame to frame)", &m_ShowHistory),
+                                          chip("Imported", nullptr, "Show imported resources (made outside the graph: the swap chain, scene buffers)", &m_ShowImported) }));
+            filters->AddChild(Filler());
+            Ref<NoxUI::UILabel> culledLabel = MutedLabel("");
+            NoxUI::UILabel* culledRaw = culledLabel.get();
+            NoxUI::AppendSync(*culledLabel, [culledRaw, graph]()
+            {
+                uint32_t culled = 0;
+                for (const RGFrameReport::Pass& pass : graph->GetReport().Passes)
+                    culled += pass.Culled ? 1 : 0;
+                const std::string text = culled > 0 ? std::format("{} culled passes hidden", culled) : std::string();
+                if (culledRaw->Text != text)
+                    culledRaw->Text = text;
+            });
+            filters->AddChild(culledLabel);
+            main->AddChild(filters);
+
+            GridFilters bindings{ &m_PassFilter, &m_ResourceFilter, &m_ShowTextures, &m_ShowBuffers, &m_ShowTransient, &m_ShowHistory, &m_ShowImported };
+            main->AddChild(Ref<NoxUI::UIElement>(new RenderGraphGrid(graph, bindings, &m_SelectedPass, &m_PickedResource)));
+            page->AddChild(main);
+
+            // The side pane: the picked resource (its Resources columns, the passes using it, Inspect) or pass (its Passes columns,
+            // reads and writes). Rebuilt only when what it says changes.
+            auto side = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Vertical, 0.0f);
+            side->StyleClass = "InspectorRoot";
+            side->StyleClasses = { "RenderGraphSide" };
+            side->PaddingFromStyle = true;
+            side->WidthMode = NoxUI::UISizeMode::Auto;
+            side->HeightMode = NoxUI::UISizeMode::Fill;
+            auto scroll = NoxUI::MakeUI<NoxUI::UIScrollView>();
+            scroll->WidthMode = NoxUI::UISizeMode::Fill;
+            scroll->HeightMode = NoxUI::UISizeMode::Fill;
+            auto content = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Vertical, 6.0f);
+            content->Padding = NoxUI::UIThickness::All(12.0f);
+            content->WidthMode = NoxUI::UISizeMode::Fill;
+            content->HeightMode = NoxUI::UISizeMode::Auto;
+            scroll->AddChild(content);
+            side->AddChild(scroll);
+            page->AddChild(side);
+
+            struct Line
+            {
+                enum Kind { Title, Property, Heading, Use, Note, Inspect } Type;
+                std::string A, B;
+                int Tone = 0; // a use: 1 read, 2 write, 3 both
+            };
+            auto lastSignature = std::make_shared<std::string>("-");
+            NoxUI::UIStackBox* contentRaw = content.get();
+            NoxUI::AppendSync(*side, [this, graph, r, contentRaw, lastSignature]()
+            {
+                const RGFrameReport& report = graph->GetReport();
+                std::vector<Line> lines;
+                const auto passName = [&](uint32_t pass) { return pass < report.Passes.size() && report.Passes[pass].Name ? std::string(report.Passes[pass].Name) : std::string("-"); };
+                const bool isTexture = (m_PickedResource & 1) == 0;
+                const std::vector<RGFrameReport::Resource>& resources = isTexture ? report.Textures : report.Buffers;
+                const uint32_t index = static_cast<uint32_t>(m_PickedResource / 2);
+                if (m_PickedResource != ~0ull && index < resources.size())
+                {
+                    const RGFrameReport::Resource& resource = resources[index];
+                    lines.push_back({ Line::Title, resource.Name ? resource.Name : "" });
+                    lines.push_back({ Line::Property, "Kind", std::string(KindName(resource.Kind)) + (resource.ReadOnly ? " (read only)" : "") });
+                    if (isTexture)
+                    {
+                        lines.push_back({ Line::Property, "Size", resource.Texture.MipLevels > 1 ? std::format("{}x{} ({} mips)", resource.Texture.Width, resource.Texture.Height, resource.Texture.MipLevels)
+                                                                                               : std::format("{}x{}", resource.Texture.Width, resource.Texture.Height) });
+                        lines.push_back({ Line::Property, "Format", FormatName(resource.Texture.Format) });
+                    }
+                    else
+                        lines.push_back({ Line::Property, "Size", resource.Kind == RGResourceKind::Imported ? std::string("-") : FormatBytes(resource.Buffer.Size) });
+                    lines.push_back({ Line::Property, "Memory", resource.Bytes > 0 ? FormatBytes(resource.Bytes) : std::string("-") });
+                    if (resource.FirstPass != RGInvalidIndex)
+                        lines.push_back({ Line::Property, "Lifetime", passName(resource.FirstPass) + " .. " + passName(resource.LastPass) });
+                    if (resource.PhysicalId != RGInvalidIndex)
+                        lines.push_back({ Line::Property, "GPU Object", std::format("#{}", resource.PhysicalId) });
+                    lines.push_back({ Line::Heading, "Used by" });
+                    for (uint32_t pass = 0; pass < report.Passes.size(); ++pass)
+                    {
+                        const RGFrameReport::Pass& info = report.Passes[pass];
+                        int tone = 0;
+                        for (uint32_t access = info.FirstAccess; access < info.FirstAccess + info.AccessCount && access < report.Accesses.size(); ++access)
+                            if (report.Accesses[access].Resource == index && report.Accesses[access].IsTexture == isTexture)
+                                tone |= report.Accesses[access].IsWrite ? 2 : 1;
+                        if (tone != 0)
+                            lines.push_back({ Line::Use, tone == 3 ? "read + write" : tone == 2 ? "write" : "read", passName(pass) + (info.Culled ? " (culled)" : ""), tone });
+                    }
+                    if (isTexture)
+                        lines.push_back({ Line::Inspect, "Inspect" });
+                }
+                else if (m_SelectedPass < report.Passes.size())
+                {
+                    const RGFrameReport::Pass& pass = report.Passes[m_SelectedPass];
+                    lines.push_back({ Line::Title, pass.Name ? pass.Name : "" });
+                    lines.push_back({ Line::Property, "Command Buffer", pass.Culled ? std::string("culled") : std::to_string(pass.Chunk) });
+                    if (!pass.Culled)
+                        lines.push_back({ Line::Property, "CPU ms", std::format("{:.3f}", pass.RecordMs) });
+                    std::string flags;
+                    if (pass.Raster) flags += "Raster  ";
+                    if (pass.Presents) flags += "Present  ";
+                    if (pass.SynchronizeAfter) flags += "Sync  ";
+                    if (pass.Barriers > 0) flags += std::format("{} barrier(s)  ", pass.Barriers);
+                    for (uint32_t key = 0; key < report.ExclusiveKeys.size(); ++key)
+                        if ((pass.ExclusiveMask & (1u << key)) != 0)
+                            flags += std::format("[{}]  ", report.ExclusiveKeys[key]);
+                    if (!flags.empty())
+                        lines.push_back({ Line::Property, "Flags", flags });
+                    for (int writes = 0; writes < 2; ++writes)
+                    {
+                        lines.push_back({ Line::Heading, writes ? "Writes" : "Reads" });
+                        for (uint32_t access = pass.FirstAccess; access < pass.FirstAccess + pass.AccessCount && access < report.Accesses.size(); ++access)
+                        {
+                            const RGFrameReport::Access& info = report.Accesses[access];
+                            const std::vector<RGFrameReport::Resource>& list = info.IsTexture ? report.Textures : report.Buffers;
+                            if (info.IsWrite == (writes != 0) && info.Resource < list.size())
+                                lines.push_back({ Line::Use, info.IsTexture ? "texture" : "buffer", list[info.Resource].Name ? list[info.Resource].Name : "", writes ? 2 : 1 });
+                        }
+                    }
+                }
+                else
+                    lines.push_back({ Line::Note, "Click a resource (a row) or a pass (its name over the grid) to see it here." });
+
+                std::string signature;
+                for (const Line& line : lines)
+                    signature += std::format("{}|{}|{}|{};", static_cast<int>(line.Type), line.A, line.B, line.Tone);
+                if (signature == *lastSignature)
+                    return;
+                *lastSignature = signature;
+                contentRaw->ClearChildren();
+                for (const Line& line : lines)
+                {
+                    switch (line.Type)
+                    {
+                    case Line::Title:
+                    {
+                        Ref<NoxUI::UILabel> title = NoxUI::Label(line.A).Get();
+                        title->StyleClass = "RenderGraphSideTitle";
+                        contentRaw->AddChild(title);
+                        break;
+                    }
+                    case Line::Heading:
+                    {
+                        Ref<NoxUI::UILabel> heading = MutedLabel(line.A);
+                        heading->Margin = NoxUI::UIThickness{ 0.0f, 10.0f, 0.0f, 0.0f };
+                        contentRaw->AddChild(heading);
+                        break;
+                    }
+                    case Line::Note:
+                    {
+                        Ref<NoxUI::UILabel> note = MutedLabel(line.A);
+                        note->WordWrap = true;
+                        note->WidthMode = NoxUI::UISizeMode::Fill;
+                        contentRaw->AddChild(note);
+                        break;
+                    }
+                    case Line::Property:
+                    case Line::Use:
+                    {
+                        Ref<NoxUI::UILabel> name = MutedLabel(line.A);
+                        if (line.Type == Line::Use)
+                        {
+                            name->UseColorOverride = true;
+                            name->ColorOverride = line.Tone == 1 ? kRead.Get() : kWrite.Get();
+                        }
+                        name->WidthMode = NoxUI::UISizeMode::Fixed;
+                        name->MinSize = { 110.0f, 0.0f };
+                        name->MaxSize = { 110.0f, 1e6f };
+                        Ref<NoxUI::UILabel> value = NoxUI::Label(line.B).Get();
+                        value->WordWrap = true;
+                        value->WidthMode = NoxUI::UISizeMode::Fill;
+                        Ref<NoxUI::UIElement> nameRef = name, valueRef = value;
+                        contentRaw->AddChild(NoxUI::HStack(8.0f, { nameRef, valueRef }).FillWidth().Get());
+                        break;
+                    }
+                    case Line::Inspect:
+                    {
+                        Ref<NoxUI::UIButton> inspect = ToolButton("Inspect", "lucide:scan-search", "Show this texture in the Inspector view", false, [this, r, graph]()
+                        {
+                            const RGFrameReport& now = graph->GetReport();
+                            const uint32_t picked = static_cast<uint32_t>(m_PickedResource / 2);
+                            if ((m_PickedResource & 1) != 0 || picked >= now.Textures.size())
+                                return;
+                            // (Its occurrence: how many textures of the same name come before it, as the Resources view counts them.)
+                            uint32_t occurrence = 0;
+                            for (uint32_t other = 0; other < picked; ++other)
+                                occurrence += std::string_view(now.Textures[other].Name ? now.Textures[other].Name : "") == (now.Textures[picked].Name ? now.Textures[picked].Name : "") ? 1 : 0;
+                            Renderer::TextureInspection inspection = r->getTextureInspection();
+                            inspection.Name = now.Textures[picked].Name ? now.Textures[picked].Name : "";
+                            inspection.Occurrence = occurrence;
+                            inspection.Mip = 0;
+                            r->setTextureInspection(inspection);
+                            SetView(4);
+                        });
+                        inspect->StyleClass = "Button";
+                        inspect->HAlign = NoxUI::UIAlignment::Start;
+                        inspect->Margin = NoxUI::UIThickness{ 0.0f, 10.0f, 0.0f, 0.0f };
+                        contentRaw->AddChild(inspect);
+                        break;
+                    }
+                    }
+                }
+            });
+            addPage(page);
+        }
+
 
         // ---- Resources ----
         {
-            auto page = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Vertical, 4.0f);
+            auto page = paddedPage(4.0f);
             page->WidthMode = NoxUI::UISizeMode::Fill;
             page->HeightMode = NoxUI::UISizeMode::Fill;
             NoxUI::UIPropertyRows rows(page, context);
@@ -307,7 +1094,7 @@ namespace Nox
                 rowsOf(report.Textures, true);
                 rowsOf(report.Buffers, false);
             };
-            table->OnRowClick = [r, names, tabs](const TableView::Row& row, int column)
+            table->OnRowClick = [this, r, names](const TableView::Row& row, int column)
             {
                 const auto found = names->find(row.Id);
                 if (column != 7 || found == names->end())
@@ -317,10 +1104,10 @@ namespace Nox
                 inspection.Occurrence = found->second.second;
                 inspection.Mip = 0;
                 r->setTextureInspection(inspection);
-                tabs->SetActiveTab(3); // (the Inspector)
+                SetView(4); // (the Inspector)
             };
             page->AddChild(table);
-            tabs->AddTab("Resources", page);
+            addPage(page);
         }
 
         // ---- Validation ----
@@ -351,12 +1138,14 @@ namespace Nox
                 }
                 labelRef->Text = text;
             });
-            tabs->AddTab("Validation", scroll);
+            auto page = paddedPage(0.0f);
+            page->AddChild(scroll);
+            addPage(page);
         }
 
         // ---- Inspector ----
         {
-            auto page = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Vertical, 4.0f);
+            auto page = paddedPage(4.0f);
             page->WidthMode = NoxUI::UISizeMode::Fill;
             page->HeightMode = NoxUI::UISizeMode::Fill;
             NoxUI::UIPropertyRows rows(page, context);
@@ -436,14 +1225,108 @@ namespace Nox
             image->HitTestMode = NoxUI::UIHitTestMode::Self;
             page->AddChild(image);
             rows.Text([r, inspecting]() { return inspecting() && !r->getInspectionImage() ? std::string("Not available this frame (culled or not produced by the current pipeline).") : std::string(); }, kWarning);
-            tabs->AddTab("Inspector", page);
+            addPage(page);
         }
-        NoxUI::AppendSync(*root, [tabs, graph]()
+        // ---- Footer: the grid's legend; the frame's counts (more in its tooltip); a history reset in Warning ----
         {
-            const std::string title = std::format("Validation ({})", graph->GetReport().ValidationMessages.size());
-            if (tabs->GetTabCount() > 2 && tabs->GetTabTitle(2) != title)
-                tabs->SetTabTitle(2, title);
-        });
+            auto footer = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Horizontal, 12.0f);
+            footer->StyleClass = "PanelFooter";
+            footer->PaddingFromStyle = true;
+            footer->WidthMode = NoxUI::UISizeMode::Fill;
+            footer->HeightMode = NoxUI::UISizeMode::Auto;
+            footer->VAlign = NoxUI::UIAlignment::Center;
+
+            // The legend: a swatch drawn in the token's colour and its word.
+            class Swatch final : public NoxUI::UIElement
+            {
+            public:
+                Swatch(const NoxUI::UIThemeToken* left, const NoxUI::UIThemeToken* right) : m_Left(left), m_Right(right)
+                {
+                    FixedSize = { 12.0f, 12.0f };
+                    VAlign = NoxUI::UIAlignment::Center;
+                    HitTestMode = NoxUI::UIHitTestMode::None;
+                }
+            protected:
+                void OnPaint(NoxUI::UIDrawList& d, const NoxUI::UITheme&) override
+                {
+                    const NoxUI::UIRect b = GetBounds();
+                    if (m_Left == m_Right)
+                    {
+                        d.AddRoundedRect(b.Min, b.Max, m_Left->Get(), glm::vec4(3.0f));
+                        return;
+                    }
+                    const float middle = (b.Min.x + b.Max.x) * 0.5f;
+                    d.AddRoundedRect(b.Min, { middle, b.Max.y }, m_Left->Get(), glm::vec4(3.0f, 0.0f, 0.0f, 3.0f));
+                    d.AddRoundedRect({ middle, b.Min.y }, b.Max, m_Right->Get(), glm::vec4(0.0f, 3.0f, 3.0f, 0.0f));
+                }
+            private:
+                const NoxUI::UIThemeToken* m_Left;
+                const NoxUI::UIThemeToken* m_Right;
+            };
+            auto legend = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Horizontal, 6.0f);
+            legend->WidthMode = NoxUI::UISizeMode::Auto;
+            legend->VAlign = NoxUI::UIAlignment::Center;
+            const std::pair<const char*, std::pair<const NoxUI::UIThemeToken*, const NoxUI::UIThemeToken*>> entries[4] = {
+                { "write", { &kWrite, &kWrite } }, { "read", { &kRead, &kRead } }, { "read + write", { &kRead, &kWrite } }, { "alive", { &kLifetime, &kLifetime } } };
+            for (const auto& [word, colours] : entries)
+            {
+                legend->AddChild(Ref<NoxUI::UIElement>(new Swatch(colours.first, colours.second)));
+                Ref<NoxUI::UILabel> label = MutedLabel(word);
+                label->Margin = NoxUI::UIThickness{ 0.0f, 0.0f, 8.0f, 0.0f };
+                legend->AddChild(label);
+            }
+            NoxUI::UIStackBox* legendRaw = legend.get();
+            NoxUI::AppendSync(*legend, [this, legendRaw]() { legendRaw->Visible = m_View == 1; });
+            footer->AddChild(legend);
+
+            Ref<NoxUI::UILabel> reset = MutedLabel("");
+            reset->UseColorOverride = true;
+            reset->ColorOverride = kWarning.Get();
+            NoxUI::UILabel* resetRaw = reset.get();
+            NoxUI::AppendSync(*reset, [resetRaw, graph]()
+            {
+                const RGFrameReport& report = graph->GetReport();
+                std::string text;
+                if (report.ResetAllHistory || !report.ResetHistoryKeys.empty())
+                {
+                    text = "History reset this frame: " + std::string(report.ResetAllHistory ? "all" : "");
+                    for (size_t key = 0; key < report.ResetHistoryKeys.size(); ++key)
+                        text += (key > 0 || report.ResetAllHistory ? ", " : "") + report.ResetHistoryKeys[key];
+                }
+                if (resetRaw->Text != text)
+                    resetRaw->Text = text;
+                resetRaw->ColorOverride = kWarning.Get();
+            });
+            footer->AddChild(reset);
+            footer->AddChild(Filler());
+
+            Ref<NoxUI::UILabel> counts = MutedLabel("");
+            NoxUI::UILabel* countsRaw = counts.get();
+            NoxUI::AppendSync(*counts, [countsRaw, r, graph]()
+            {
+                const RGFrameReport& report = graph->GetReport();
+                uint32_t executed = 0;
+                for (const RGFrameReport::Pass& pass : report.Passes)
+                    executed += pass.Culled ? 0 : 1;
+                const std::string text = std::format("{} of {} passes executed  ·  {} command buffer(s)  ·  pool: textures {}, buffers {}", executed, report.Passes.size(),
+                                                     report.CommandBuffers, FormatBytes(report.PoolTextureBytes), FormatBytes(report.PoolBufferBytes));
+                std::string tip = std::format("Frame {}\nVisible {} (+{} of {} re-tested) / {} instances\nDrawn {} clusters, {} of {} triangles", report.FrameNumber,
+                                              r->getVisibleInstanceCount(), r->getLateDrawnCount(), r->getLateCandidateCount(), r->getDrawListSize(),
+                                              r->getDrawnClusterCount(), r->getDrawnTriangleCount(), r->getVisibleTriangleCount());
+                if (const double frameMs = Profiler::Get().GetFrameTime().Avg; frameMs > 0.0)
+                {
+                    const double draws = static_cast<double>(r->getVisibleInstanceCount() + r->getLateDrawnCount());
+                    tip += std::format("\n{} draws/s, {} triangles/s", FormatRate(draws * 1000.0 / frameMs), FormatRate(static_cast<double>(r->getVisibleTriangleCount()) * 1000.0 / frameMs));
+                }
+                if (countsRaw->Text != text)
+                    countsRaw->Text = text;
+                countsRaw->Tooltip = tip;
+            });
+            counts->HitTestMode = NoxUI::UIHitTestMode::Self;
+            footer->AddChild(counts);
+            root->AddChild(footer);
+        }
+        SetView(m_View);
         return m_Root;
     }
 }

@@ -8,6 +8,7 @@
 #include <filesystem>
 #include <format>
 #include <string_view>
+#include <tuple>
 #include <unordered_map>
 
 #include <SDL3/SDL_keyboard.h>
@@ -18,6 +19,7 @@
 #include <NoxUI/Core/UITheme.h>
 #include <NoxUI/Layout/UILayout.h>
 #include <NoxUI/Rendering/UIDrawList.h>
+#include <NoxUI/Rendering/UISvgIcons.h>
 #include <NoxUI/Widgets/UIButton.h>
 #include <NoxUI/Widgets/UICheckBox.h>
 #include <NoxUI/Widgets/UIDragScalar.h>
@@ -36,9 +38,10 @@ namespace Nox
         constexpr double kMinViewNs = 10'000.0;
         constexpr double kMaxViewNs = 2'000'000'000.0;
         constexpr int64_t kGpuSpillNs = 200'000'000; // a frame's GPU work is looked for this far past its end
-        constexpr float kLaneLabelWidth = 130.0f;
-        constexpr float kRow = 18.0f;
+        constexpr float kLaneLabelWidth = 170.0f;
+        constexpr float kRow = 20.0f;
         constexpr float kText = 13.0f;
+        constexpr float kTableRow = 24.0f;
 
         glm::vec4 Token(const NoxUI::UITheme& theme, const char* name, const NoxUI::UIColor& fallback)
         {
@@ -46,21 +49,18 @@ namespace Nox
             return { c.r, c.g, c.b, c.a };
         }
 
-        glm::vec4 Hsv(float h, float s, float v)
-        {
-            const float c = v * s, x = c * (1.0f - std::abs(std::fmod(h * 6.0f, 2.0f) - 1.0f)), m = v - c;
-            glm::vec3 rgb = h < 1.0f / 6 ? glm::vec3(c, x, 0) : h < 2.0f / 6 ? glm::vec3(x, c, 0) : h < 3.0f / 6 ? glm::vec3(0, c, x)
-                          : h < 4.0f / 6 ? glm::vec3(0, x, c) : h < 5.0f / 6 ? glm::vec3(x, 0, c) : glm::vec3(c, 0, x);
-            return { rgb + m, 1.0f };
-        }
-
-        // A stable colour per scope (Tracy and Insights colour by name the same way); waits are grey.
-        glm::vec4 ScopeColor(uint32_t scopeId, bool isWait, bool gpu)
+        // A stable colour per scope (Tracy and Insights colour by name the same way), one of six of the theme's (ProfilerScope1..6:
+        // Success, Warning, Danger, AxisX, AxisZ, AxisW at 40 % on the work area); waits are ProfilerWait.
+        glm::vec4 ScopeColor(uint32_t scopeId, bool isWait)
         {
             if (isWait)
-                return NoxUI::ThemeColor("ProfilerWait", { 0.43f, 0.43f, 0.43f, 1.0f });
+                return NoxUI::ThemeColor("ProfilerWait", { 0.25f, 0.27f, 0.33f, 1.0f });
+            static constexpr NoxUI::UIThemeToken kScopes[6] = {
+                { "ProfilerScope1", { 0.36f, 0.51f, 0.34f, 1.0f } }, { "ProfilerScope2", { 0.54f, 0.48f, 0.34f, 1.0f } },
+                { "ProfilerScope3", { 0.54f, 0.30f, 0.33f, 1.0f } }, { "ProfilerScope4", { 0.54f, 0.35f, 0.36f, 1.0f } },
+                { "ProfilerScope5", { 0.30f, 0.46f, 0.55f, 1.0f } }, { "ProfilerScope6", { 0.43f, 0.42f, 0.55f, 1.0f } } };
             const uint32_t hash = (scopeId + 1u) * 2654435761u;
-            return Hsv(static_cast<float>(hash % 360u) / 360.0f, gpu ? 0.45f : 0.55f, gpu ? 0.85f : 0.75f);
+            return kScopes[(hash >> 7) % 6u].Get();
         }
 
         double NiceStep(double minimum)
@@ -155,7 +155,7 @@ namespace Nox
             void OnPaint(NoxUI::UIDrawList& d, const NoxUI::UITheme& theme) override
             {
                 const NoxUI::UIRect b = GetBounds();
-                d.AddRoundedRect({ b.Min.x, b.Min.y }, { b.Max.x, b.Max.y }, Token(theme, "ProfilerBackground", { 0.10f, 0.10f, 0.11f, 1.0f }));
+                d.AddRoundedRect({ b.Min.x, b.Min.y }, { b.Max.x, b.Max.y }, Token(theme, "ProfilerBackground", { 0.12f, 0.14f, 0.19f, 1.0f }));
                 const uint32_t count = m_State->FrameCount();
                 const float slot = b.Width() / static_cast<float>(m_State->FrameSlots());
                 d.PushClipRect({ b.Min.x, b.Min.y }, { b.Max.x, b.Max.y });
@@ -191,13 +191,13 @@ namespace Nox
                 for (double reference : { 1000.0 / 60.0, 1000.0 / 30.0 })
                 {
                     const float y = toY(reference);
-                    d.AddRoundedRect({ b.Min.x, y }, { b.Max.x, y + 1.0f }, NoxUI::ThemeColor("ProfilerFrameLine", { 1.0f, 1.0f, 1.0f, 0.16f }));
-                    d.AddText(reference < 20.0 ? "60 fps" : "30 fps", nullptr, { b.Min.x + 2.0f, y - 14.0f }, kText, NoxUI::ThemeColor("ProfilerFrameLineText", { 1.0f, 1.0f, 1.0f, 0.35f }));
+                    d.AddRoundedRect({ b.Min.x, y }, { b.Max.x, y + 1.0f }, NoxUI::ThemeColor("ProfilerFrameLine", { 0.18f, 0.21f, 0.26f, 1.0f }));
+                    d.AddText(reference < 20.0 ? "60 fps" : "30 fps", nullptr, { b.Min.x + 4.0f, y - 15.0f }, kText, NoxUI::ThemeColor("ProfilerFrameLineText", { 0.44f, 0.48f, 0.55f, 1.0f }));
                 }
-                const glm::vec4 good = Token(theme, "ProfilerFrameGood", { 0.35f, 0.75f, 0.39f, 1.0f });
-                const glm::vec4 slow = Token(theme, "ProfilerFrameSlow", { 0.86f, 0.75f, 0.27f, 1.0f });
-                const glm::vec4 bad = Token(theme, "ProfilerFrameBad", { 0.86f, 0.31f, 0.27f, 1.0f });
-                const glm::vec4 gpu = Token(theme, "ProfilerGpu", { 0.43f, 0.67f, 1.0f, 1.0f });
+                const glm::vec4 good = Token(theme, "ProfilerFrameGood", { 0.53f, 0.85f, 0.42f, 1.0f });
+                const glm::vec4 slow = Token(theme, "ProfilerFrameSlow", { 1.0f, 0.80f, 0.40f, 1.0f });
+                const glm::vec4 bad = Token(theme, "ProfilerFrameBad", { 1.0f, 0.40f, 0.40f, 1.0f });
+                const glm::vec4 gpu = Token(theme, "ProfilerGpu", { 0.42f, 0.80f, 1.0f, 1.0f });
                 const int32_t selected = m_State->HasSelection ? m_State->FindFrame(m_State->SelectedFrame) : -1;
                 for (uint32_t i = 0; i < count; ++i)
                 {
@@ -212,7 +212,7 @@ namespace Nox
                         d.AddRoundedRect({ x0, y - 1.0f }, { x1 + 1.0f, y + 1.0f }, gpu);
                     }
                     if (static_cast<int32_t>(i) == selected)
-                        d.AddRoundedRect({ x0 - 1.0f, b.Min.y }, { x1 + 1.0f, b.Max.y }, glm::vec4(0.0f), glm::vec4(0.0f), 1.0f, NoxUI::ThemeColor("ProfilerFrameSelection", { 1.0f, 1.0f, 1.0f, 0.86f }));
+                        d.AddRoundedRect({ x0 - 1.0f, b.Min.y }, { x1 + 1.0f, b.Max.y }, glm::vec4(0.0f), glm::vec4(0.0f), 1.0f, NoxUI::ThemeColor("ProfilerFrameSelection", { 1.0f, 0.98f, 0.93f, 1.0f }));
                 }
             }
 
@@ -223,11 +223,11 @@ namespace Nox
                     maxMB = std::max({ maxMB, m_State->Frame(i).VramMB, m_State->Frame(i).RamMB });
                 if (maxMB <= 0.0f)
                 {
-                    d.AddText("No memory figures yet", nullptr, { b.Min.x + 4.0f, b.Min.y + 4.0f }, kText, NoxUI::ThemeColor("ProfilerEmptyText", { 1.0f, 1.0f, 1.0f, 0.4f }));
+                    d.AddText("No memory figures yet", nullptr, { b.Min.x + 4.0f, b.Min.y + 4.0f }, kText, NoxUI::ThemeColor("ProfilerEmptyText", { 0.44f, 0.48f, 0.55f, 1.0f }));
                     return;
                 }
                 maxMB *= 1.1f;
-                const glm::vec4 colors[2] = { Token(theme, "ProfilerVram", { 0.43f, 0.67f, 1.0f, 1.0f }), Token(theme, "ProfilerRam", { 0.92f, 0.63f, 0.31f, 1.0f }) };
+                const glm::vec4 colors[2] = { Token(theme, "ProfilerVram", { 0.42f, 0.80f, 1.0f, 1.0f }), Token(theme, "ProfilerRam", { 0.83f, 0.75f, 1.0f, 1.0f }) };
                 for (int series = 0; series < 2; ++series)
                     for (uint32_t i = 0; i < count; ++i)
                     {
@@ -238,9 +238,10 @@ namespace Nox
                         const float y = b.Max.y - std::min(mb / maxMB, 1.0f) * (b.Height() - 2.0f);
                         d.AddRoundedRect({ x - std::max(slot * 0.5f, 0.75f), y - 1.0f }, { x + std::max(slot * 0.5f, 0.75f), y + 1.0f }, colors[series]);
                     }
-                d.AddText(std::format("{:.0f} MB", maxMB), nullptr, { b.Min.x + 2.0f, b.Min.y }, kText, NoxUI::ThemeColor("ProfilerFrameLineText", { 1.0f, 1.0f, 1.0f, 0.35f }));
-                d.AddText("VRAM", nullptr, { b.Min.x + 2.0f, b.Max.y - 14.0f }, kText, colors[0]);
-                d.AddText("RAM", nullptr, { b.Min.x + 40.0f, b.Max.y - 14.0f }, kText, colors[1]);
+                d.AddText(std::format("{:.0f} MB", maxMB), nullptr, { b.Min.x + 4.0f, b.Min.y + 1.0f }, kText, NoxUI::ThemeColor("ProfilerFrameLineText", { 0.44f, 0.48f, 0.55f, 1.0f }));
+                const float ramWidth = NoxUI::UILabel::MeasureText("RAM", nullptr, kText).x;
+                d.AddText("RAM", nullptr, { b.Max.x - 6.0f - ramWidth, b.Min.y + 1.0f }, kText, colors[1]);
+                d.AddText("VRAM", nullptr, { b.Max.x - 14.0f - ramWidth - NoxUI::UILabel::MeasureText("VRAM", nullptr, kText).x, b.Min.y + 1.0f }, kText, colors[0]);
             }
 
             std::shared_ptr<State> m_State;
@@ -307,6 +308,17 @@ namespace Nox
             {
                 const bool click = m_Dragging && !m_Moved && e.Button == 1 && m_PressButton == 1;
                 m_Dragging = false;
+                if (click)
+                {
+                    // A group's header row: fold or open the group.
+                    for (const auto& [y0, y1, group] : m_HeaderRows)
+                        if (e.Position.y >= y0 && e.Position.y < y1)
+                        {
+                            bool& folded = m_State->FoldedGroups[group];
+                            folded = !folded;
+                            return true;
+                        }
+                }
                 if (!click || !m_Hovered.Valid)
                     return true;
                 const auto now = std::chrono::steady_clock::now();
@@ -364,23 +376,39 @@ namespace Nox
             NoxUI::UIVec2 m_Last{ 0.0f }, m_Pointer{ -1.0f };
             float m_ScrollY = 0.0f;
             Hovered m_Hovered;
+            std::vector<std::tuple<float, float, std::string>> m_HeaderRows; // (top, bottom, group) of last paint's group headers
             std::chrono::steady_clock::time_point m_LastClick{};
         };
+
+        // A thread's group: its name without the " <n>" the job system numbers its workers with ("Nox Worker 3" -> "Nox Worker").
+        std::string ThreadGroup(const std::string& name)
+        {
+            const size_t space = name.find_last_of(' ');
+            if (space == std::string::npos || space + 1 >= name.size())
+                return std::string();
+            for (size_t i = space + 1; i < name.size(); ++i)
+                if (!std::isdigit(static_cast<unsigned char>(name[i])))
+                    return std::string();
+            return name.substr(0, space);
+        }
 
         void Timeline::OnPaint(NoxUI::UIDrawList& d, const NoxUI::UITheme& theme)
         {
             const NoxUI::UIRect b = GetBounds();
             State& s = *m_State;
-            d.AddRoundedRect({ b.Min.x, b.Min.y }, { b.Max.x, b.Max.y }, Token(theme, "ProfilerBackground", { 0.10f, 0.10f, 0.11f, 1.0f }));
-            const glm::vec4 text = NoxUI::ThemeColor("ProfilerText", { 0.88f, 0.89f, 0.92f, 1.0f });
-            const glm::vec4 dim = NoxUI::ThemeColor("TextMuted", { 0.55f, 0.57f, 0.62f, 1.0f });
+            d.AddRoundedRect({ b.Min.x, b.Min.y }, { b.Max.x, b.Max.y }, Token(theme, "ProfilerBackground", { 0.12f, 0.14f, 0.19f, 1.0f }));
+            const glm::vec4 text = NoxUI::ThemeColor("ProfilerText", { 1.0f, 0.98f, 0.93f, 1.0f });
+            const glm::vec4 dim = NoxUI::ThemeColor("TextMuted", { 0.44f, 0.48f, 0.55f, 1.0f });
+            const glm::vec4 faint = NoxUI::ThemeColor("TextFaint", { 0.28f, 0.31f, 0.37f, 1.0f });
+            const glm::vec4 line = NoxUI::ThemeColor("Border", { 0.18f, 0.21f, 0.26f, 1.0f });
             const uint32_t frameCount = s.FrameCount();
             const int32_t selected = s.HasSelection ? s.FindFrame(s.SelectedFrame) : -1;
             m_Hovered.Valid = false;
+            m_HeaderRows.clear();
             if (frameCount == 0 || selected < 0 || s.ViewDurationNs <= 0.0)
             {
                 d.AddText(s.Capture ? "The capture has no frames here." : s.Source == ProfilerPanel::FrameSource::Spikes ? "No frame above the spike threshold yet."
-                          : s.Paused ? "Paused with no frame kept." : "Waiting for frames", nullptr, { b.Min.x + 8.0f, b.Min.y + 8.0f }, 13.0f, dim);
+                          : s.Paused ? "Paused with no frame kept." : "Waiting for frames", nullptr, { b.Min.x + 12.0f, b.Min.y + 12.0f }, 13.0f, dim);
                 return;
             }
             const TimelineFrame& selectedFrame = s.Frame(static_cast<uint32_t>(selected));
@@ -412,90 +440,155 @@ namespace Nox
                     hasGpu[gpuTrack(scope)] = true;
                 }
             }
-            std::vector<uint32_t> laneOrder;
+
+            // The tracks top to bottom: the GPU queues, the main thread, threads of no group, then each group (Unity's CPU Timeline
+            // groups its job threads the same way): its header, then its threads -- or, folded, one row with their outer scopes.
+            struct Track
+            {
+                std::string Name;
+                int Gpu = -1;                 // a GPU queue
+                std::vector<uint32_t> Lanes;  // the thread (or a folded group's threads)
+                uint32_t Rows = 1;
+                bool Header = false, Folded = false, Indented = false;
+                std::string Group;
+                float Top = 0.0f;
+            };
+            std::vector<Track> tracks;
+            for (uint32_t track = 0; track < kGpuTracks; ++track)
+                if (hasGpu[track])
+                    tracks.push_back({ kGpuTrackNames[track], static_cast<int>(track), {}, gpuDepth[track] + 1 });
+            std::vector<uint32_t> loose;
+            std::vector<std::pair<std::string, std::vector<uint32_t>>> groups;
             for (uint32_t lane = 0; lane < threadCount; ++lane)
             {
-                if (s.ThreadName(lane) == "Main Thread")
-                    laneOrder.insert(laneOrder.begin(), lane);
+                const std::string& name = s.ThreadName(lane);
+                if (name == "Main Thread")
+                {
+                    tracks.push_back({ name, -1, { lane }, laneDepth[lane] + 1 });
+                    continue;
+                }
+                const std::string group = ThreadGroup(name);
+                auto found = std::find_if(groups.begin(), groups.end(), [&](const auto& entry) { return entry.first == group; });
+                if (group.empty())
+                    loose.push_back(lane);
+                else if (found == groups.end())
+                    groups.push_back({ group, { lane } });
                 else
-                    laneOrder.push_back(lane);
+                    found->second.push_back(lane);
             }
-            constexpr float kGap = 6.0f;
-            std::vector<float> laneTop(threadCount, 0.0f);
-            float y = kRow + kGap;
-            float gpuTop[kGpuTracks] = {};
-            for (uint32_t track = 0; track < kGpuTracks; ++track)
+            for (auto it = groups.begin(); it != groups.end();)
             {
-                gpuTop[track] = y;
-                if (hasGpu[track])
-                    y += static_cast<float>(gpuDepth[track] + 1) * kRow + kGap;
+                if (it->second.size() < 2) // (one thread of its name is not a group)
+                {
+                    loose.push_back(it->second.front());
+                    it = groups.erase(it);
+                }
+                else
+                    ++it;
             }
-            for (uint32_t lane : laneOrder)
+            for (uint32_t lane : loose)
+                tracks.push_back({ s.ThreadName(lane), -1, { lane }, laneDepth[lane] + 1 });
+            for (const auto& [group, lanes] : groups)
             {
-                laneTop[lane] = y;
-                y += static_cast<float>(laneDepth[lane] + 1) * kRow + kGap;
+                const bool folded = s.FoldedGroups[group];
+                Track header{ group, -1, lanes, 1, true, folded };
+                header.Group = group;
+                tracks.push_back(header);
+                if (!folded)
+                    for (uint32_t lane : lanes)
+                    {
+                        Track thread{ s.ThreadName(lane), -1, { lane }, laneDepth[lane] + 1 };
+                        thread.Indented = true;
+                        tracks.push_back(thread);
+                    }
+            }
+
+            constexpr float kPad = 4.0f;
+            float y = kRow + kPad; // (under the ruler)
+            for (Track& track : tracks)
+            {
+                track.Top = y;
+                y += static_cast<float>(track.Rows) * kRow + kPad * 2.0f;
             }
             m_ScrollY = std::clamp(m_ScrollY, 0.0f, std::max(0.0f, y - b.Height()));
             const float top = b.Min.y - m_ScrollY;
             const float trackX = TrackX(), trackWidth = TrackWidth();
 
             d.PushClipRect({ b.Min.x, b.Min.y }, { b.Max.x, b.Max.y });
-            const glm::vec4 gpuBackgrounds[kGpuTracks] = { Token(theme, "ProfilerGpuLane", { 0.16f, 0.19f, 0.25f, 1.0f }),
-                                                           Token(theme, "ProfilerComputeLane", { 0.20f, 0.17f, 0.25f, 1.0f }),
-                                                           Token(theme, "ProfilerTransferLane", { 0.16f, 0.22f, 0.20f, 1.0f }) };
-            const glm::vec4 cpuBackground = Token(theme, "ProfilerCpuLane", { 0.14f, 0.14f, 0.16f, 1.0f });
-            const auto drawLane = [&](float laneTopY, uint32_t depth, const std::string& name, const glm::vec4& background)
+            const glm::vec4 laneFill = Token(theme, "ProfilerCpuLane", { 0.14f, 0.16f, 0.21f, 1.0f });
+            const glm::vec4 gpuFills[kGpuTracks] = { Token(theme, "ProfilerGpuLane", { 0.14f, 0.16f, 0.21f, 1.0f }),
+                                                     Token(theme, "ProfilerComputeLane", { 0.14f, 0.16f, 0.21f, 1.0f }),
+                                                     Token(theme, "ProfilerTransferLane", { 0.14f, 0.16f, 0.21f, 1.0f }) };
+            // The lanes: flat fills with a line between tracks; the names in the column at the left (a group's with its chevron and count).
+            d.PushClipRect({ b.Min.x, b.Min.y + kRow }, { b.Max.x, b.Max.y });
+            for (const Track& track : tracks)
             {
-                const float y0 = top + laneTopY, y1 = y0 + static_cast<float>(depth + 1) * kRow;
-                d.AddRoundedRect({ b.Min.x, y0 }, { b.Max.x, y1 }, background);
+                const float y0 = top + track.Top - kPad, y1 = y0 + static_cast<float>(track.Rows) * kRow + kPad * 2.0f;
+                if (y1 < b.Min.y || y0 > b.Max.y)
+                    continue;
+                d.AddRoundedRect({ trackX, y0 }, { b.Max.x, y1 }, track.Gpu >= 0 ? gpuFills[track.Gpu] : laneFill);
+                d.AddRoundedRect({ b.Min.x, y1 - 1.0f }, { b.Max.x, y1 }, line);
                 d.PushClipRect({ b.Min.x, y0 }, { trackX - 4.0f, y1 });
-                d.AddText(name, nullptr, { b.Min.x + 4.0f, y0 + 2.0f }, kText, text);
+                const float textY = y0 + kPad + 3.0f;
+                if (track.Header)
+                {
+                    NoxUI::UISvgIcons::Get().Draw(d, track.Folded ? "lucide:chevron-right" : "lucide:chevron-down", { b.Min.x + 8.0f, textY }, { b.Min.x + 22.0f, textY + 14.0f }, dim);
+                    d.AddText(track.Name, nullptr, { b.Min.x + 26.0f, textY }, kText, text);
+                    d.AddText(std::to_string(track.Lanes.size()), nullptr, { b.Min.x + 32.0f + NoxUI::UILabel::MeasureText(track.Name, nullptr, kText).x, textY }, kText, dim);
+                    m_HeaderRows.emplace_back(y0, y1, track.Group);
+                }
+                else
+                    d.AddText(track.Name, nullptr, { b.Min.x + (track.Indented ? 26.0f : 12.0f), textY }, kText, dim);
                 d.PopClipRect();
-            };
-            for (uint32_t track = 0; track < kGpuTracks; ++track)
-                if (hasGpu[track])
-                    drawLane(gpuTop[track], gpuDepth[track], kGpuTrackNames[track], gpuBackgrounds[track]);
-            for (uint32_t lane : laneOrder)
-                drawLane(laneTop[lane], laneDepth[lane], s.ThreadName(lane), cpuBackground);
+            }
+            d.PopClipRect();
+            d.AddRoundedRect({ trackX - 1.0f, b.Min.y }, { trackX, b.Max.y }, line);
 
             d.PushClipRect({ trackX, b.Min.y }, { trackX + trackWidth, b.Max.y });
-            // Ruler: time from the picked frame's start.
+            // Ruler: time from the picked frame's start; each kept frame's start as a line with its number.
             const double step = NiceStep(s.ViewDurationNs * 90.0 / std::max(trackWidth, 1.0f));
             const double origin = static_cast<double>(selectedFrame.StartNs);
             for (double tick = std::ceil((s.ViewStartNs - origin) / step) * step; origin + tick <= viewEnd; tick += step)
             {
                 const float x = ToX(origin + tick);
-                d.AddRoundedRect({ x, b.Min.y }, { x + 1.0f, b.Min.y + kRow * 0.6f }, dim);
-                d.AddText(FormatDuration(tick), nullptr, { x + 3.0f, b.Min.y }, kText, dim);
+                d.AddRoundedRect({ x, b.Min.y + kRow - 5.0f }, { x + 1.0f, b.Min.y + kRow }, faint);
+                d.AddText(FormatDuration(tick), nullptr, { x + 3.0f, b.Min.y + 2.0f }, kText, dim);
             }
+            d.AddRoundedRect({ trackX, b.Min.y + kRow - 1.0f }, { trackX + trackWidth, b.Min.y + kRow }, line);
+            d.PushClipRect({ trackX, b.Min.y + kRow }, { trackX + trackWidth, b.Max.y });
             for (const TimelineFrame* f : frames)
             {
                 const float x = ToX(static_cast<double>(f->StartNs));
                 const bool isSelected = f == &selectedFrame;
-                d.AddRoundedRect({ x, b.Min.y + kRow }, { x + 1.0f, b.Max.y }, { 1.0f, 1.0f, 1.0f, isSelected ? 0.47f : 0.18f });
-                d.AddText(std::format("Frame {}", f->Number), nullptr, { x + 3.0f, b.Min.y + kRow * 0.55f }, kText, isSelected ? text : dim);
+                d.AddRoundedRect({ x, b.Min.y + kRow }, { x + 1.0f, b.Max.y }, isSelected ? dim : line);
+                d.AddText(std::format("Frame {}", f->Number), nullptr, { x + 4.0f, b.Min.y + kRow + 1.0f }, kText, isSelected ? text : dim);
             }
 
             const bool pointerIn = b.Contains(m_Pointer);
-            const auto drawScope = [&](const TimelineScope& scope, const TimelineFrame& frame, float laneY, bool gpu)
+            const glm::vec4 scopeText = NoxUI::ThemeColor("ProfilerScopeText", { 1.0f, 0.98f, 0.93f, 1.0f });
+            const glm::vec4 waitText = dim;
+            const auto drawScope = [&](const TimelineScope& scope, const TimelineFrame& frame, float laneY, uint32_t row, bool gpu)
             {
                 if (static_cast<double>(scope.EndNs) < s.ViewStartNs || static_cast<double>(scope.StartNs) > viewEnd)
                     return;
                 float x0 = ToX(static_cast<double>(scope.StartNs));
                 float x1 = std::max(ToX(static_cast<double>(scope.EndNs)), x0 + 1.0f);
-                const float y0 = top + laneY + static_cast<float>(gpu ? gpuRow(scope) : scope.Depth) * kRow;
-                const float y1 = y0 + kRow - 1.0f;
+                const float y0 = top + laneY + static_cast<float>(row) * kRow;
+                const float y1 = y0 + kRow - 2.0f;
+                if (y1 < b.Min.y + kRow || y0 > b.Max.y)
+                    return;
                 const State::ScopeDetails details = s.Scope(scope.ScopeId);
-                d.AddRoundedRect({ x0, y0 }, { x1, y1 }, ScopeColor(scope.ScopeId, !gpu && details.IsWait, gpu));
+                const bool wait = !gpu && details.IsWait;
+                d.AddRoundedRect({ x0, y0 }, { x1 - 1.0f, y1 }, ScopeColor(scope.ScopeId, wait), glm::vec4(std::min(3.0f, (x1 - x0) * 0.5f)));
                 if (scope.ScopeId == s.HighlightScope)
-                    d.AddRoundedRect({ x0, y0 }, { x1, y1 }, glm::vec4(0.0f), glm::vec4(0.0f), 2.0f, NoxUI::ThemeColor("ProfilerScopeSelected", { 1.0f, 1.0f, 1.0f, 1.0f }));
+                    d.AddRoundedRect({ x0, y0 }, { x1 - 1.0f, y1 }, glm::vec4(0.0f), glm::vec4(3.0f), 1.5f, NoxUI::ThemeColor("ProfilerScopeSelected", { 1.0f, 0.98f, 0.93f, 1.0f }));
                 x0 = std::max(x0, trackX);
                 x1 = std::min(x1, trackX + trackWidth);
                 if (x1 - x0 > 24.0f)
                 {
-                    d.PushClipRect({ x0, y0 }, { x1, y1 });
-                    d.AddText(std::string(details.Name) + " " + FormatDuration(static_cast<double>(scope.EndNs - scope.StartNs)), nullptr, { x0 + 3.0f, y0 + 2.0f },
-                              kText, NoxUI::ThemeColor("ProfilerScopeText", { 0.06f, 0.06f, 0.06f, 1.0f }));
+                    d.PushClipRect({ x0, y0 }, { x1 - 2.0f, y1 });
+                    d.AddText(std::string(details.Name) + " " + FormatDuration(static_cast<double>(scope.EndNs - scope.StartNs)), nullptr, { x0 + 5.0f, y0 + 2.0f },
+                              kText, wait ? waitText : scopeText);
                     d.PopClipRect();
                 }
                 if (pointerIn && m_Pointer.x >= x0 && m_Pointer.x < x1 && m_Pointer.y >= y0 && m_Pointer.y < y1)
@@ -504,14 +597,33 @@ namespace Nox
                                   gpu ? std::string(GpuQueueName(scope.Lane)) : (scope.Lane < threadCount ? s.ThreadName(scope.Lane) : std::string("?")) };
                 }
             };
+            // Where each thread's scopes go: its own track, or its folded group's single row (outer scopes only).
+            std::vector<int> laneTrack(threadCount, -1);
+            for (size_t index = 0; index < tracks.size(); ++index)
+                if (tracks[index].Gpu < 0 && (!tracks[index].Header || tracks[index].Folded))
+                    for (uint32_t lane : tracks[index].Lanes)
+                        if (lane < threadCount && (tracks[index].Header || laneTrack[lane] < 0))
+                            laneTrack[lane] = static_cast<int>(index);
+            int gpuTrackIndex[kGpuTracks] = { -1, -1, -1 };
+            for (size_t index = 0; index < tracks.size(); ++index)
+                if (tracks[index].Gpu >= 0)
+                    gpuTrackIndex[tracks[index].Gpu] = static_cast<int>(index);
             for (const TimelineFrame* f : frames)
             {
                 for (const TimelineScope& scope : f->Gpu)
-                    drawScope(scope, *f, gpuTop[gpuTrack(scope)], true);
+                    if (const int index = gpuTrackIndex[gpuTrack(scope)]; index >= 0)
+                        drawScope(scope, *f, tracks[index].Top, gpuRow(scope), true);
                 for (const TimelineScope& scope : f->Cpu)
-                    if (scope.Lane < threadCount)
-                        drawScope(scope, *f, laneTop[scope.Lane], false);
+                {
+                    if (scope.Lane >= threadCount || laneTrack[scope.Lane] < 0)
+                        continue;
+                    const Track& track = tracks[laneTrack[scope.Lane]];
+                    if (track.Header && scope.Depth > 0)
+                        continue;
+                    drawScope(scope, *f, track.Top, track.Header ? 0u : scope.Depth, false);
+                }
             }
+            d.PopClipRect();
             d.PopClipRect();
             d.PopClipRect();
             UpdateHover();
@@ -525,12 +637,11 @@ namespace Nox
             {
                 HitTestMode = NoxUI::UIHitTestMode::Self;
                 WidthMode = NoxUI::UISizeMode::Fill;
-                HeightMode = NoxUI::UISizeMode::Fixed;
-                FixedSize = { 0.0f, 210.0f };
+                HeightMode = NoxUI::UISizeMode::Fill;
             }
             bool OnMouseWheel(const NoxUI::UIPointerEvent& e) override
             {
-                m_Scroll = std::max(0.0f, m_Scroll - e.ScrollDelta.y * 3.0f * kRow);
+                m_Scroll = std::max(0.0f, m_Scroll - e.ScrollDelta.y * 3.0f * kTableRow);
                 return true;
             }
             bool OnPointerUp(const NoxUI::UIPointerEvent& e) override
@@ -538,7 +649,7 @@ namespace Nox
                 if (e.Button != 1)
                     return false;
                 const NoxUI::UIRect b = GetBounds();
-                if (e.Position.y < b.Min.y + kRow)
+                if (e.Position.y < b.Min.y + kTableRow)
                 {
                     const int column = ColumnAt(e.Position.x);
                     if (column == m_SortColumn)
@@ -550,7 +661,7 @@ namespace Nox
                     }
                     return true;
                 }
-                const int row = static_cast<int>((e.Position.y - b.Min.y - kRow + m_Scroll) / kRow);
+                const int row = static_cast<int>((e.Position.y - b.Min.y - kTableRow + m_Scroll) / kTableRow);
                 if (row >= 0 && row < static_cast<int>(m_Rows.size()))
                     m_State->HighlightScope = m_Rows[static_cast<size_t>(row)].ScopeId == m_State->HighlightScope ? ~0u : m_Rows[static_cast<size_t>(row)].ScopeId;
                 return true;
@@ -561,7 +672,7 @@ namespace Nox
             {
                 const NoxUI::UIRect b = GetBounds();
                 State& s = *m_State;
-                d.AddRoundedRect({ b.Min.x, b.Min.y }, { b.Max.x, b.Max.y }, Token(theme, "ProfilerBackground", { 0.10f, 0.10f, 0.11f, 1.0f }));
+                d.AddRoundedRect({ b.Min.x, b.Min.y }, { b.Max.x, b.Max.y }, Token(theme, "ProfilerBackground", { 0.12f, 0.14f, 0.19f, 1.0f }));
                 const int32_t selected = s.HasSelection ? s.FindFrame(s.SelectedFrame) : -1;
                 m_Rows.clear();
                 if (selected < 0)
@@ -601,31 +712,33 @@ namespace Nox
                     return m_Descending ? less(c, a) : less(a, c);
                 });
                 const double frameMs = static_cast<double>(frame.EndNs - frame.StartNs) / kNsPerMs;
-                m_Scroll = std::clamp(m_Scroll, 0.0f, std::max(0.0f, static_cast<float>(m_Rows.size()) * kRow - (b.Height() - kRow)));
+                m_Scroll = std::clamp(m_Scroll, 0.0f, std::max(0.0f, static_cast<float>(m_Rows.size()) * kTableRow - (b.Height() - kTableRow)));
 
-                static constexpr const char* kHeaders[6] = { "Scope", "Track", "Calls", "Total (ms)", "Max (ms)", "% of frame" };
-                const glm::vec4 text = NoxUI::ThemeColor("ProfilerTableText", { 0.86f, 0.88f, 0.92f, 1.0f });
-                const glm::vec4 dim = NoxUI::ThemeColor("TextMuted", { 0.55f, 0.57f, 0.62f, 1.0f });
+                static constexpr const char* kHeaders[6] = { "SCOPE", "TRACK", "CALLS", "TOTAL (MS)", "MAX (MS)", "% OF FRAME" };
+                const glm::vec4 text = NoxUI::ThemeColor("ProfilerTableText", { 1.0f, 0.98f, 0.93f, 1.0f });
+                const glm::vec4 dim = NoxUI::ThemeColor("TextMuted", { 0.44f, 0.48f, 0.55f, 1.0f });
                 d.PushClipRect({ b.Min.x, b.Min.y }, { b.Max.x, b.Max.y });
-                d.AddRoundedRect({ b.Min.x, b.Min.y }, { b.Max.x, b.Min.y + kRow }, NoxUI::ThemeColor("TableHeader", { 1.0f, 1.0f, 1.0f, 0.05f }));
+                d.AddRoundedRect({ b.Min.x, b.Min.y + kTableRow - 1.0f }, { b.Max.x, b.Min.y + kTableRow }, NoxUI::ThemeColor("Border", { 0.18f, 0.21f, 0.26f, 1.0f }));
                 for (int column = 0; column < 6; ++column)
                 {
+                    // (The sorted column in the text colour with its arrow; numbers right-aligned under their heading.)
                     std::string header = kHeaders[column];
                     if (column == m_SortColumn)
-                        header += m_Descending ? "  v" : "  ^";
-                    d.AddText(header, nullptr, { ColumnX(column) + 4.0f, b.Min.y + 2.0f }, kText, dim);
+                        header += m_Descending ? " \xE2\x86\x93" : " \xE2\x86\x91";
+                    d.AddText(header, nullptr, { CellX(column, header), b.Min.y + 4.0f }, 12.0f, column == m_SortColumn ? text : dim);
                 }
-                d.PushClipRect({ b.Min.x, b.Min.y + kRow }, { b.Max.x, b.Max.y });
-                float y = b.Min.y + kRow - m_Scroll;
-                for (size_t i = 0; i < m_Rows.size(); ++i, y += kRow)
+                d.PushClipRect({ b.Min.x, b.Min.y + kTableRow }, { b.Max.x, b.Max.y });
+                float y = b.Min.y + kTableRow - m_Scroll;
+                for (size_t i = 0; i < m_Rows.size(); ++i, y += kTableRow)
                 {
-                    if (y + kRow < b.Min.y + kRow || y > b.Max.y)
+                    if (y + kTableRow < b.Min.y + kTableRow || y > b.Max.y)
                         continue;
                     const Row& row = m_Rows[i];
                     if (row.ScopeId == s.HighlightScope)
-                        d.AddRoundedRect({ b.Min.x, y }, { b.Max.x, y + kRow }, NoxUI::ThemeColor("TableRowSelected", { 0.30f, 0.45f, 0.75f, 0.45f }));
-                    else if (i % 2)
-                        d.AddRoundedRect({ b.Min.x, y }, { b.Max.x, y + kRow }, NoxUI::ThemeColor("TableRowAlternate", { 1.0f, 1.0f, 1.0f, 0.03f }));
+                        d.AddRoundedRect({ b.Min.x, y }, { b.Max.x, y + kTableRow }, NoxUI::ThemeColor("RowSelected", { 0.18f, 0.21f, 0.26f, 1.0f }));
+                    // The scope's colour in the timeline, as a small square before its name.
+                    d.AddRoundedRect({ b.Min.x + 10.0f, y + kTableRow * 0.5f - 4.0f }, { b.Min.x + 18.0f, y + kTableRow * 0.5f + 4.0f },
+                                     ScopeColor(row.ScopeId, row.Track == 0 && s.Scope(row.ScopeId).IsWait), glm::vec4(2.0f));
                     const double reference = row.Track != 0 ? frame.GpuMs : frameMs;
                     const std::string cells[6] = {
                         s.Scope(row.ScopeId).Name,
@@ -634,8 +747,9 @@ namespace Nox
                         reference > 0.0 ? std::format("{:.1f} %", row.TotalMs / reference * 100.0) : std::string("-") };
                     for (int column = 0; column < 6; ++column)
                     {
-                        d.PushClipRect({ ColumnX(column), y }, { ColumnX(column + 1) - 4.0f, y + kRow });
-                        d.AddText(cells[column], nullptr, { ColumnX(column) + 4.0f, y + 2.0f }, kText, text);
+                        d.PushClipRect({ ColumnX(column), y }, { ColumnX(column + 1) - 4.0f, y + kTableRow });
+                        d.AddText(cells[column], nullptr, { column == 0 ? ColumnX(0) + 26.0f : CellX(column, cells[column]), y + 4.0f }, kText,
+                                  column == 1 ? dim : text);
                         d.PopClipRect();
                     }
                 }
@@ -647,9 +761,16 @@ namespace Nox
             struct Row { uint32_t ScopeId; uint32_t Track; uint32_t Calls = 0; double TotalMs = 0.0; double MaxMs = 0.0; };
             float ColumnX(int column) const
             {
-                static constexpr float kWeights[7] = { 0.0f, 0.38f, 0.52f, 0.62f, 0.74f, 0.86f, 1.0f };
+                static constexpr float kWeights[7] = { 0.0f, 0.36f, 0.54f, 0.63f, 0.76f, 0.88f, 1.0f };
                 const NoxUI::UIRect b = GetBounds();
                 return b.Min.x + b.Width() * kWeights[std::clamp(column, 0, 6)];
+            }
+            // Where a cell's text starts: names from the left (the scope after its colour square), numbers right-aligned.
+            float CellX(int column, const std::string& cell) const
+            {
+                if (column <= 1)
+                    return ColumnX(column) + (column == 0 ? 26.0f : 4.0f);
+                return ColumnX(column + 1) - 10.0f - NoxUI::UILabel::MeasureText(cell, nullptr, kText).x;
             }
             int ColumnAt(float x) const
             {
@@ -750,125 +871,245 @@ namespace Nox
 
     // ---- Panel ----
 
+    namespace
+    {
+        // A tool strip button: icon (and text, or the icon alone) and its tooltip.
+        Ref<NoxUI::UIButton> StripButton(const std::string& text, const char* icon, const std::string& tooltip, bool iconOnly, std::function<void()> onClick)
+        {
+            Ref<NoxUI::UIButton> button(new NoxUI::UIButton(text, std::move(onClick)));
+            button->StyleClass = "ToolButton";
+            button->Icon = icon ? icon : "";
+            button->AutoIcon = false;
+            button->IconReplacesText = iconOnly;
+            button->Tooltip = tooltip;
+            button->WidthMode = NoxUI::UISizeMode::Auto;
+            button->HeightMode = NoxUI::UISizeMode::Auto;
+            button->VAlign = NoxUI::UIAlignment::Center;
+            return button;
+        }
+        Ref<NoxUI::UIStackBox> StripGroup(std::vector<Ref<NoxUI::UIElement>> children, float gap = 2.0f)
+        {
+            auto group = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Horizontal, gap);
+            for (Ref<NoxUI::UIElement>& child : children)
+                group->AddChild(std::move(child));
+            group->StyleClass = "ToolGroup";
+            group->PaddingFromStyle = true;
+            group->WidthMode = NoxUI::UISizeMode::Auto;
+            group->HeightMode = NoxUI::UISizeMode::Auto;
+            group->VAlign = NoxUI::UIAlignment::Center;
+            return group;
+        }
+        Ref<NoxUI::UILabel> StripLabel(const std::string& text, bool value)
+        {
+            Ref<NoxUI::UILabel> label = NoxUI::Label(text).Get();
+            label->StyleClass = value ? "ProfilerValue" : "InspectorNote";
+            label->VAlign = NoxUI::UIAlignment::Center;
+            return label;
+        }
+    }
+
     const Ref<NoxUI::UIElement>& ProfilerPanel::BuildUI(NoxUI::UIContext* context)
     {
         m_Context = context;
-        auto root = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Vertical, 6.0f);
+        // Theme classes: MaterialEditorRoot / MaterialEditorBody (a page with lines between its parts), ToolStrip / ToolGroup /
+        // ToolButton, ProfilerGraphs (the graphs' padding), PanelToolbar (the table's filter row), .ProfilerTable (its width),
+        // ProfilerValue (the picked frame's numbers).
+        auto root = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Vertical, 0.0f);
         root->WidthMode = NoxUI::UISizeMode::Fill;
         root->HeightMode = NoxUI::UISizeMode::Fill;
-        root->StyleClass = "Surface";
+        root->StyleClass = "MaterialEditorRoot";
         root->DrawBackground = true;
-        root->Padding = NoxUI::UIThickness::All(8.0f);
+        root->PaddingFromStyle = true;
         m_Root = root;
         std::shared_ptr<State> s = m_State;
 
 #if NOX_PROFILE_STATS
-        auto bar = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Horizontal, 6.0f);
-        bar->WidthMode = NoxUI::UISizeMode::Fill;
-        Ref<NoxUI::UIButton> closeCapture(new NoxUI::UIButton("Close Capture", [s]() { s->Capture.reset(); s->HasSelection = false; s->Follow = true; }));
-        closeCapture->Tooltip = "Back to the live frames";
-        Ref<NoxUI::UIButton> pause(new NoxUI::UIButton("Pause", [s]() { s->Paused = !s->Paused; }));
-        Ref<NoxUI::UICheckBox> follow(new NoxUI::UICheckBox("Follow", s->Follow, [s](bool v) { s->Follow = v; }));
-        follow->Tooltip = "Shows the newest frame (zooming, panning or picking a frame turns this off)";
-        Ref<NoxUI::UIButton> clear(new NoxUI::UIButton("Clear", [s]() { Profiler::Get().ClearTimeline(); s->HasSelection = false; }));
-        clear->Tooltip = "Drops the kept frames and spikes";
-        Ref<NoxUI::UIButton> save(new NoxUI::UIButton("Save", [this]() { SaveCapture(); }));
-        save->Tooltip = "Writes the kept frames and spikes to a .noxprof file";
-        Ref<NoxUI::UIButton> load(new NoxUI::UIButton("Load", [this]() { LoadCapture(); }));
-        load->Tooltip = "Opens a .noxprof file (shown instead of the live frames until closed)";
-        auto source = NoxUI::MakeUI<NoxUI::UIDropdown>(context, std::vector<std::string>{ "Recent Frames", "Spikes" }, 0, [s](int index)
+        // ---- The tool strip ----
+        auto strip = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Horizontal, 0.0f);
+        strip->StyleClass = "ToolStrip";
+        strip->DrawBackground = true;
+        strip->PaddingFromStyle = true;
+        strip->WidthMode = NoxUI::UISizeMode::Fill;
+        strip->HeightMode = NoxUI::UISizeMode::Auto;
+        strip->VAlign = NoxUI::UIAlignment::Center;
+
+        Ref<NoxUI::UIButton> closeCapture = StripButton("Close Capture", "lucide:x", "Back to the live frames", false,
+            [s]() { s->Capture.reset(); s->HasSelection = false; s->Follow = true; });
+        Ref<NoxUI::UIButton> pause = StripButton("Pause", "lucide:pause", "Pause: stop keeping frames, to look at the ones kept", true, [s]() { s->Paused = !s->Paused; });
+        Ref<NoxUI::UIButton> follow = StripButton("Follow", "lucide:locate-fixed",
+            "Follow: shows the newest frame (zooming, panning or picking a frame turns this off)", false, [s]() { s->Follow = !s->Follow; });
+        Ref<NoxUI::UIButton> clear = StripButton("Clear", "lucide:trash-2", "Clear: drops the kept frames and spikes", true,
+            [s]() { Profiler::Get().ClearTimeline(); s->HasSelection = false; });
+        strip->AddChild(StripGroup({ closeCapture, pause, follow, clear }));
+        Ref<NoxUI::UIButton> save = StripButton("Save", "lucide:save", "Save: writes the kept frames and spikes to a .noxprof file", true, [this]() { SaveCapture(); });
+        Ref<NoxUI::UIButton> load = StripButton("Load", "lucide:folder-open", "Load: opens a .noxprof file (shown instead of the live frames until Close Capture)", true,
+            [this]() { LoadCapture(); });
+        strip->AddChild(StripGroup({ save, load }));
+        Ref<NoxUI::UIButton> recent = StripButton("Recent Frames", nullptr, "Recent Frames: the last frames kept", false, [s]()
         {
-            s->Source = index == 1 ? FrameSource::Spikes : FrameSource::Recent;
+            s->Source = FrameSource::Recent;
             s->HasSelection = false;
         });
-        source->WidthMode = NoxUI::UISizeMode::Fixed;
-        source->FixedSize = { 150.0f, 24.0f };
-        source->Tooltip = "Spikes: the last " + std::to_string(Profiler::MaxSpikeFrames) + " frames whose frame or GPU time went above the threshold, kept "
-                          "after they scrolled out of the recent frames";
+        Ref<NoxUI::UIButton> spikes = StripButton("Spikes", nullptr, "Spikes: the last " + std::to_string(Profiler::MaxSpikeFrames) +
+            " frames whose frame or GPU time went above the threshold, kept after they scrolled out of the recent frames", false, [s]()
+        {
+            s->Source = FrameSource::Spikes;
+            s->HasSelection = false;
+        });
+        Ref<NoxUI::UILabel> spikeLabel = StripLabel("Spike >", false);
         auto threshold = NoxUI::MakeUI<NoxUI::UIDragScalar>(Profiler::Get().GetSpikeThresholdMs(), 0.1f, [](float v) { Profiler::Get().SetSpikeThresholdMs(std::clamp(v, 1.0f, 1000.0f)); });
         threshold->Min = 1.0f;
         threshold->Max = 1000.0f;
-        threshold->Prefix = "Spike > ";
-        threshold->Format = "{:.1f} ms";
+        threshold->Format = "{:.1f}";
+        threshold->Suffix = "ms";
         threshold->WidthMode = NoxUI::UISizeMode::Fixed;
-        threshold->FixedSize = { 130.0f, 24.0f };
+        threshold->MinSize = { 100.0f, 0.0f };
+        threshold->MaxSize = { 100.0f, 1e6f };
+        threshold->VAlign = NoxUI::UIAlignment::Center;
         threshold->Tooltip = "A frame slower than this (frame or GPU time) is kept as a spike";
-        Ref<NoxUI::UICheckBox> memory(new NoxUI::UICheckBox("Memory", s->ShowMemory, [s](bool v) { s->ShowMemory = v; }));
-        memory->Tooltip = "VRAM (device-local heaps) and process RAM under the frame graph";
-        auto message = NoxUI::Label("", 13.0f);
-        Ref<NoxUI::UILabel> messageRef = message;
-        for (const Ref<NoxUI::UIElement>& element : std::initializer_list<Ref<NoxUI::UIElement>>{ closeCapture, pause, follow, clear, save, load, source, threshold, memory, messageRef })
-            bar->AddChild(element);
-        root->AddChild(bar);
+        spikeLabel->Tooltip = threshold->Tooltip;
+        strip->AddChild(StripGroup({ recent, spikes }));
+        strip->AddChild(StripGroup({ spikeLabel, threshold }, 6.0f));
+        Ref<NoxUI::UIButton> memory = StripButton("Memory", "lucide:memory-stick", "Memory: VRAM (device-local heaps) and process RAM under the frame graph", true,
+            [s]() { s->ShowMemory = !s->ShowMemory; });
+        strip->AddChild(StripGroup({ memory }));
+        auto filler = NoxUI::MakeUI<NoxUI::UIElement>();
+        filler->WidthMode = NoxUI::UISizeMode::Fill;
+        filler->HitTestMode = NoxUI::UIHitTestMode::None;
+        strip->AddChild(filler);
+        Ref<NoxUI::UILabel> messageRef = StripLabel("", false);
+        strip->AddChild(messageRef);
+        // The picked frame's line as name / value pairs (its notes -- scopes not kept, GPU not on the CPU clock -- in its tooltip and
+        // in Warning when there are any).
+        static constexpr const char* kInfoNames[6] = { "Frame", "", "CPU", "GPU", "VRAM", "RAM" };
+        std::vector<Ref<NoxUI::UIElement>> infoItems;
+        std::vector<NoxUI::UILabel*> infoNames, infoValues;
+        for (int item = 0; item < 6; ++item)
+        {
+            Ref<NoxUI::UILabel> name = StripLabel(kInfoNames[item], false);
+            Ref<NoxUI::UILabel> value = StripLabel("", true);
+            infoNames.push_back(name.get());
+            infoValues.push_back(value.get());
+            infoItems.push_back(name);
+            infoItems.push_back(value);
+        }
+        auto info = StripGroup(std::move(infoItems), 6.0f);
+        info->HitTestMode = NoxUI::UIHitTestMode::Self;
+        info->Tooltip = "Graph: click a frame to show it. Timeline: wheel zooms, drag pans, Shift+wheel scrolls the lanes, click a scope to mark it in the "
+                        "timeline and the table, double-click zooms to it, click a group's name to fold it. On the GPU tracks a pass sits where the GPU ran "
+                        "it: usually after the CPU frame that recorded it.";
+        strip->AddChild(info);
+        root->AddChild(strip);
 
-        auto info = NoxUI::Label("", 13.5f);
-        Ref<NoxUI::UILabel> infoRef = info;
-        infoRef->WordWrap = true;
-        infoRef->WidthMode = NoxUI::UISizeMode::Fill;
-        infoRef->Tooltip = "Graph: click a frame to show it. Timeline: wheel zooms, drag pans, Shift+wheel scrolls the lanes, click a scope to "
-                           "mark it in the timeline and the table, double-click zooms to it. On the GPU tracks a pass sits where the GPU ran it: "
-                           "usually after the CPU frame that recorded it.";
-        root->AddChild(infoRef);
-
+        // ---- The graphs ----
+        auto graphs = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Vertical, 4.0f);
+        graphs->StyleClass = "ProfilerGraphs";
+        graphs->PaddingFromStyle = true;
+        graphs->WidthMode = NoxUI::UISizeMode::Fill;
+        graphs->HeightMode = NoxUI::UISizeMode::Auto;
         Ref<FrameGraph> graph(new FrameGraph(s, false));
         Ref<FrameGraph> memoryGraph(new FrameGraph(s, true));
-        root->AddChild(graph);
-        root->AddChild(memoryGraph);
-        root->AddChild(Ref<Timeline>(new Timeline(s)));
+        graphs->AddChild(graph);
+        graphs->AddChild(memoryGraph);
+        root->AddChild(graphs);
 
+        // ---- The timeline, and the scope table at its right (Unreal's Timing and Timers panels side by side) ----
+        auto body = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Horizontal, 0.0f);
+        body->StyleClass = "MaterialEditorBody";
+        body->PaddingFromStyle = true;
+        body->WidthMode = NoxUI::UISizeMode::Fill;
+        body->HeightMode = NoxUI::UISizeMode::Fill;
+        body->AddChild(Ref<Timeline>(new Timeline(s)));
+        auto tableColumn = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Vertical, 0.0f);
+        tableColumn->StyleClasses = { "ProfilerTable" };
+        tableColumn->WidthMode = NoxUI::UISizeMode::Auto;
+        tableColumn->HeightMode = NoxUI::UISizeMode::Fill;
         auto tableBar = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Horizontal, 6.0f);
+        tableBar->StyleClass = "PanelToolbar";
+        tableBar->PaddingFromStyle = true;
         tableBar->WidthMode = NoxUI::UISizeMode::Fill;
-        auto filter = NoxUI::MakeUI<NoxUI::UISearchBar>();
-        filter->WidthMode = NoxUI::UISizeMode::Fixed;
-        filter->FixedSize = { 220.0f, 24.0f };
+        tableBar->HeightMode = NoxUI::UISizeMode::Auto;
+        tableBar->VAlign = NoxUI::UIAlignment::Center;
+        auto filter = NoxUI::MakeUI<NoxUI::UISearchBar>("Filter scopes");
+        filter->WidthMode = NoxUI::UISizeMode::Fill;
         filter->OnSearchChanged = [s](const std::string& text) { s->Filter = text; };
         tableBar->AddChild(filter);
-        auto marked = NoxUI::Label("", 13.0f);
-        Ref<NoxUI::UILabel> markedRef = marked;
-        tableBar->AddChild(markedRef);
-        Ref<NoxUI::UIButton> unmark(new NoxUI::UIButton("Unmark", [s]() { s->HighlightScope = ~0u; }));
-        tableBar->AddChild(unmark);
-        root->AddChild(tableBar);
-        root->AddChild(Ref<ScopeTable>(new ScopeTable(s)));
+        // The marked scope as one chip; its x unmarks it.
+        Ref<NoxUI::UIButton> marked = StripButton("", "lucide:x", "Unmark", false, [s]() { s->HighlightScope = ~0u; });
+        marked->StyleVariant = "on";
+        tableBar->AddChild(marked);
+        tableColumn->AddChild(tableBar);
+        tableColumn->AddChild(Ref<ScopeTable>(new ScopeTable(s)));
+        body->AddChild(tableColumn);
+        root->AddChild(body);
 
-        NoxUI::AppendSync(*root, [this, s, closeCapture, pause, follow, clear, save, threshold, source, memoryGraph, messageRef, infoRef, markedRef, unmark]()
+        NoxUI::AppendSync(*root, [this, s, closeCapture, pause, follow, clear, save, threshold, recent, spikes, memory, memoryGraph, messageRef, info,
+                                  infoNames, infoValues, marked]()
         {
             const bool capture = s->Capture != nullptr;
             closeCapture->Visible = capture;
             pause->Visible = clear->Visible = save->Visible = follow->Visible = !capture;
-            pause->SetText(s->Paused ? "Record" : "Pause");
-            pause->Tooltip = s->Paused ? "Keep the frames again" : "Stop keeping frames, to look at the ones kept";
-            follow->Checked = s->Follow;
+            pause->Icon = s->Paused ? "lucide:circle-dot" : "lucide:pause";
+            pause->Tooltip = s->Paused ? "Record: keep the frames again" : "Pause: stop keeping frames, to look at the ones kept";
+            const auto on = [](NoxUI::UIButton& button, bool state)
+            {
+                const char* variant = state ? "on" : "";
+                if (button.StyleVariant != variant)
+                    button.StyleVariant = variant;
+            };
+            on(*follow, s->Follow);
+            on(*memory, s->ShowMemory);
+            on(*recent, s->Source == FrameSource::Recent);
+            on(*spikes, s->Source == FrameSource::Spikes);
             threshold->SetEnabled(!capture);
             if (!threshold->IsInteracting())
                 threshold->Value = capture ? s->Capture->SpikeThresholdMs : Profiler::Get().GetSpikeThresholdMs();
-            const uint32_t spikes = capture ? static_cast<uint32_t>(s->Capture->Spikes.size()) : Profiler::Get().GetSpikeFrameCount();
-            const std::vector<std::string> items{ "Recent Frames", "Spikes (" + std::to_string(spikes) + ")" };
-            if (source->GetItems() != items)
-            {
-                source->SetItems(items);
-                source->SetSelectedIndex(s->Source == FrameSource::Spikes ? 1 : 0, false);
-            }
+            const uint32_t spikeCount = capture ? static_cast<uint32_t>(s->Capture->Spikes.size()) : Profiler::Get().GetSpikeFrameCount();
+            const std::string spikesText = spikeCount > 0 ? "Spikes (" + std::to_string(spikeCount) + ")" : std::string("Spikes");
+            if (spikes->GetText() != spikesText)
+                spikes->SetText(spikesText);
             memoryGraph->Visible = s->ShowMemory;
-            messageRef->Text = capture ? "Capture: " + s->CaptureName + (m_Message.empty() ? "" : "  |  " + m_Message) : m_Message;
+            messageRef->Text = capture ? "Capture: " + s->CaptureName + (m_Message.empty() ? "" : "  ·  " + m_Message) : m_Message;
+
             const int32_t selected = s->HasSelection ? s->FindFrame(s->SelectedFrame) : -1;
-            std::string text = "No frame picked";
+            std::string values[6];
+            std::string notes;
             if (selected >= 0)
             {
                 const TimelineFrame& f = s->Frame(static_cast<uint32_t>(selected));
-                const double ms = static_cast<double>(f.EndNs - f.StartNs) / kNsPerMs;
-                text = f.GpuMs >= 0.0 ? std::format("Frame {}: {:.2f} ms (CPU {:.2f} ms, GPU {:.2f} ms)", f.Number, ms, f.CpuMs, f.GpuMs)
-                                      : std::format("Frame {}: {:.2f} ms (CPU {:.2f} ms)", f.Number, ms, f.CpuMs);
-                if (f.VramMB >= 0.0f)
-                    text += std::format("  |  VRAM {:.0f} MB, RAM {:.0f} MB", f.VramMB, f.RamMB);
+                values[0] = std::to_string(f.Number);
+                values[1] = std::format("{:.2f} ms", static_cast<double>(f.EndNs - f.StartNs) / kNsPerMs);
+                values[2] = std::format("{:.2f}", f.CpuMs);
+                values[3] = f.GpuMs >= 0.0 ? std::format("{:.2f}", f.GpuMs) : std::string();
+                values[4] = f.VramMB >= 0.0f ? std::format("{:.0f} MB", f.VramMB) : std::string();
+                values[5] = f.VramMB >= 0.0f ? std::format("{:.0f} MB", f.RamMB) : std::string();
                 if (f.DroppedScopes > 0)
-                    text += std::format("  |  {} scopes not kept", f.DroppedScopes);
+                    notes += std::format("\n{} scopes not kept", f.DroppedScopes);
                 if (!f.Gpu.empty() && !f.GpuCalibrated)
-                    text += "  |  GPU not on the CPU clock (no calibrated timestamps: the GPU track is drawn from the frame's start)";
+                    notes += "\nGPU not on the CPU clock (no calibrated timestamps: the GPU track is drawn from the frame's start)";
             }
-            infoRef->Text = text;
-            markedRef->Text = s->HighlightScope != ~0u ? std::string("Marked: ") + s->Scope(s->HighlightScope).Name : std::string();
-            unmark->Visible = s->HighlightScope != ~0u;
+            else
+                values[0] = "none picked";
+            const NoxUI::UIColor warning = NoxUI::ThemeColor("Warning", { 1.0f, 0.80f, 0.40f, 1.0f });
+            for (size_t item = 0; item < 6; ++item)
+            {
+                const bool shown = !values[item].empty();
+                infoNames[item]->Visible = shown && kInfoNames[item][0] != '\0';
+                infoValues[item]->Visible = shown;
+                if (infoValues[item]->Text != values[item])
+                    infoValues[item]->Text = values[item];
+                infoValues[item]->UseColorOverride = !notes.empty() && item == 0;
+                infoValues[item]->ColorOverride = warning;
+            }
+            const std::string help = "Graph: click a frame to show it. Timeline: wheel zooms, drag pans, Shift+wheel scrolls the lanes, click a scope to mark it in the "
+                                     "timeline and the table, double-click zooms to it, click a group's name to fold it. On the GPU tracks a pass sits where the GPU "
+                                     "ran it: usually after the CPU frame that recorded it.";
+            info->Tooltip = notes.empty() ? help : notes.substr(1) + "\n\n" + help;
+            const bool hasMark = s->HighlightScope != ~0u;
+            marked->Visible = hasMark;
+            const std::string markText = hasMark ? std::string("Marked: ") + s->Scope(s->HighlightScope).Name : std::string();
+            if (marked->GetText() != markText)
+                marked->SetText(markText);
         });
 #else
         root->AddChild(NoxUI::Label("This build has no profiler data (NOX_PROFILE_STATS is off).", 14.0f));
