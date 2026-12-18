@@ -132,6 +132,9 @@ tokens:
   PreviewBone: "#CAC8C1"
   PreviewBoneSelected: "#FFCC66"
   PreviewSocket: "#87D96C"
+  # The Mesh window's Bounds (box and sphere) and Collision (the nodes' colliders) overlays.
+  PreviewBounds: "#FFAD66"
+  PreviewCollision: "#95E6CB"
   # Window > Render Graph: the grid's write, read, a resource's lifetime bar and the picked pass's edge; the pass table's group rows
   # and culled passes; the Resources view's lifetime bars (transient, kept).
   RenderGraphWrite: "#FFCC66"
@@ -152,6 +155,7 @@ tokens:
   RenderGraphFence: "#D4BFFF"
   RenderGraphScope: "#2B3B52"
   RenderGraphResource: "#6ACDFF38"
+  RenderGraphFrame: "#6ACDFF8C"
   # Window > Profiler: the panel, the lanes (flat, one tone), the frame graph's good / slow / bad bars, the GPU line, VRAM / RAM, the
   # 60 / 30 fps lines and their labels, the picked frame and scope, the text on scopes; waits; the six scope colours (Success,
   # Warning, Danger, AxisX, AxisZ, AxisW at 40 % on the work area).

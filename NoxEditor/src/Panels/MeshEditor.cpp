@@ -1,12 +1,16 @@
 #include "MeshEditor.h"
 
 #include "Panels/InspectorWidgets.h"
+#include "NoxCore/Animation/AnimPose.h"
+#include "NoxCore/Animation/AnimationSequence.h"
 #include "NoxCore/Animation/Skeleton.h"
 #include "NoxCore/Asset/AssetManager.h"
 #include "NoxCore/Asset/EditorAssetManager.h"
 #include "NoxCore/Core/Application.h"
 #include "NoxCore/Core/Input.h"
 #include "NoxCore/Core/WorldUnits.h"
+#include "NoxCore/Physics/MeshColliderGeometry.h"
+#include "NoxCore/Scene/Components.h"
 #include "NoxCore/Project/Project.h"
 #include "NoxCore/Renderer/Mesh.h"
 #include "NoxCore/Scene/Scene.h"
@@ -23,6 +27,7 @@
 #include <NoxUI/Widgets/UIMenu.h>
 #include <NoxUI/Widgets/UIScrollView.h>
 #include <NoxUI/Widgets/UISearchBar.h>
+#include <NoxUI/Widgets/UISlider.h>
 #include <NoxUI/Widgets/UITreeView.h>
 #include <NoxUI/Widgets/UIVectorEdit.h>
 
@@ -32,6 +37,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <chrono>
 #include <cmath>
 #include <format>
 #include <unordered_set>
@@ -69,6 +75,9 @@ namespace Nox
         constexpr NoxUI::UIThemeToken kBone{ "PreviewBone", { 0.79f, 0.78f, 0.76f, 1.0f } };
         constexpr NoxUI::UIThemeToken kBonePicked{ "PreviewBoneSelected", { 1.0f, 0.80f, 0.40f, 1.0f } };
         constexpr NoxUI::UIThemeToken kSocket{ "PreviewSocket", { 0.53f, 0.85f, 0.42f, 1.0f } };
+        // The Bounds (box and sphere) and Collision (the nodes' colliders) overlays.
+        constexpr NoxUI::UIThemeToken kBounds{ "PreviewBounds", { 1.0f, 0.68f, 0.40f, 1.0f } };
+        constexpr NoxUI::UIThemeToken kCollision{ "PreviewCollision", { 0.58f, 0.90f, 0.80f, 1.0f } };
 
         // A button of the toolbar (ToolButton) or of the preview's bars (ViewportBarButton): icon and text, or the icon alone.
         Ref<NoxUI::UIButton> MakeBarButton(const char* styleClass, const std::string& text, const char* icon, const std::string& tooltip,
@@ -136,9 +145,12 @@ namespace Nox
         {
         public:
             MeshPreviewImage(LivePreviewOptions* view, AssetHandle mesh, const std::vector<MeshEditor::Joint>* joints,
-                             const std::vector<SkeletonSocket>* sockets, const bool* showBones, const MeshEditor::Pick* pick)
-                : NoxUI::UIImage(~0u, { 64.0f, 64.0f }), m_View(view), m_Mesh(mesh), m_Joints(joints), m_Sockets(sockets),
-                  m_ShowBones(showBones), m_Pick(pick)
+                             const std::vector<glm::mat4>* posedJoints, const std::vector<SkeletonSocket>* sockets, const bool* showBones,
+                             const MeshEditor::Pick* pick, const std::vector<MeshEditor::OverlayLine>* overlay, const bool* showBounds,
+                             const bool* showCollision)
+                : NoxUI::UIImage(~0u, { 64.0f, 64.0f }), m_View(view), m_Mesh(mesh), m_Joints(joints), m_PosedJoints(posedJoints),
+                  m_Sockets(sockets), m_ShowBones(showBones), m_Pick(pick), m_Overlay(overlay), m_ShowBounds(showBounds),
+                  m_ShowCollision(showCollision)
             {
                 HitTestMode = NoxUI::UIHitTestMode::Self;
                 Stretch = NoxUI::UIImageStretch::Fill;
@@ -192,7 +204,9 @@ namespace Nox
             {
                 NoxUI::UIImage::OnPaint(drawList, theme);
                 LivePreviewCamera camera;
-                if (!*m_ShowBones || m_Joints->empty() || TextureId == ~0u || !AssetPreviewRenderer::Get().GetLivePreviewCamera(m_Mesh, camera))
+                const bool bones = *m_ShowBones && !m_Joints->empty();
+                const bool overlay = (*m_ShowBounds || *m_ShowCollision) && !m_Overlay->empty();
+                if ((!bones && !overlay) || TextureId == ~0u || !AssetPreviewRenderer::Get().GetLivePreviewCamera(m_Mesh, camera))
                     return;
                 const NoxUI::UIRect bounds = GetBounds();
                 auto project = [&](const glm::vec3& point, glm::vec2& out)
@@ -214,19 +228,42 @@ namespace Nox
                 };
 
                 drawList.PushClipRect(bounds.Min, bounds.Max);
+                // Bounds and colliders first (under the bones): each line clipped to the part in front of the camera.
+                if (overlay)
+                {
+                    const NoxUI::UIColor boundsColor = kBounds.Get();
+                    const NoxUI::UIColor collisionColor = kCollision.Get();
+                    for (const MeshEditor::OverlayLine& segment : *m_Overlay)
+                    {
+                        if (segment.Collision ? !*m_ShowCollision : !*m_ShowBounds)
+                            continue;
+                        glm::vec2 a, b;
+                        if (project(segment.From, a) && project(segment.To, b))
+                            line(a, b, 1.25f, segment.Collision ? collisionColor : boundsColor);
+                    }
+                }
+                if (!bones)
+                {
+                    drawList.PopClipRect();
+                    return;
+                }
+                // The joints as the animation bar poses them (model space), else their bind pose.
+                const bool posed = m_PosedJoints->size() == m_Joints->size();
+                auto jointMatrix = [&](size_t index) -> const glm::mat4& { return posed ? (*m_PosedJoints)[index] : (*m_Joints)[index].BindPose; };
                 const NoxUI::UIColor bone = kBone.Get();
                 const NoxUI::UIColor picked = kBonePicked.Get();
                 const int32_t pickedNode = m_Pick->Kind == MeshEditor::PickKind::Bone ? m_Pick->Index : -1;
-                for (const MeshEditor::Joint& joint : *m_Joints)
+                for (size_t index = 0; index < m_Joints->size(); ++index)
                 {
+                    const MeshEditor::Joint& joint = (*m_Joints)[index];
                     glm::vec2 at;
-                    if (!project(glm::vec3(joint.BindPose[3]), at))
+                    if (!project(glm::vec3(jointMatrix(index)[3]), at))
                         continue;
                     const bool isPicked = joint.Node == pickedNode;
                     if (joint.Parent >= 0)
                     {
                         glm::vec2 parent;
-                        if (project(glm::vec3((*m_Joints)[joint.Parent].BindPose[3]), parent))
+                        if (project(glm::vec3(jointMatrix(static_cast<size_t>(joint.Parent))[3]), parent))
                             line(parent, at, isPicked ? 2.5f : 1.5f, isPicked ? picked : bone);
                     }
                     dot(at, isPicked ? 4.0f : 2.5f, isPicked ? picked : bone);
@@ -236,11 +273,11 @@ namespace Nox
                 for (size_t index = 0; index < m_Sockets->size(); ++index)
                 {
                     const SkeletonSocket& socket = (*m_Sockets)[index];
-                    for (const MeshEditor::Joint& joint : *m_Joints)
+                    for (size_t jointIndex = 0; jointIndex < m_Joints->size(); ++jointIndex)
                     {
-                        if (joint.Name != socket.Bone)
+                        if ((*m_Joints)[jointIndex].Name != socket.Bone)
                             continue;
-                        const glm::vec3 position = glm::vec3(joint.BindPose * glm::vec4(socket.Offset, 1.0f));
+                        const glm::vec3 position = glm::vec3(jointMatrix(jointIndex) * glm::vec4(socket.Offset, 1.0f));
                         glm::vec2 at;
                         if (project(position, at))
                         {
@@ -257,9 +294,13 @@ namespace Nox
             LivePreviewOptions* m_View = nullptr;
             AssetHandle m_Mesh = 0;
             const std::vector<MeshEditor::Joint>* m_Joints = nullptr;
+            const std::vector<glm::mat4>* m_PosedJoints = nullptr;
             const std::vector<SkeletonSocket>* m_Sockets = nullptr;
             const bool* m_ShowBones = nullptr;
             const MeshEditor::Pick* m_Pick = nullptr;
+            const std::vector<MeshEditor::OverlayLine>* m_Overlay = nullptr;
+            const bool* m_ShowBounds = nullptr;
+            const bool* m_ShowCollision = nullptr;
             bool m_Dragging = false;
             NoxUI::UIVec2 m_Last{ 0.0f, 0.0f };
         };
@@ -449,6 +490,80 @@ namespace Nox
         m_Tab = m_Type == AssetType::Mesh ? OutlineTab::Skeleton : OutlineTab::Nodes;
     }
 
+    MeshEditor::~MeshEditor()
+    {
+        // Closed with nothing unsaved: the hold ends (closed with unsaved edits, the manager asked first: Save or Revert ran).
+        if (const auto assets = Project::GetActive() ? Project::GetActive()->GetEditorAssetManager() : nullptr)
+        {
+            for (AssetHandle asset : { m_Handle, m_Skeleton })
+            {
+                if (asset == 0)
+                    continue;
+                if (assets->HasUnsavedEdits(asset))
+                    assets->RevertHeldEdits(asset);
+                else
+                    assets->SaveHeldEdits(asset); // (nothing to write: the hold just ends)
+            }
+        }
+    }
+
+    void MeshEditor::HoldEdits()
+    {
+        if (const auto assets = Project::GetActive() ? Project::GetActive()->GetEditorAssetManager() : nullptr)
+        {
+            assets->HoldSavedEdits(m_Handle);
+            if (m_Skeleton != 0)
+                assets->HoldSavedEdits(m_Skeleton);
+        }
+    }
+
+    bool MeshEditor::IsDirty() const
+    {
+        const auto assets = Project::GetActive() ? Project::GetActive()->GetEditorAssetManager() : nullptr;
+        return assets && (assets->HasUnsavedEdits(m_Handle) || (m_Skeleton != 0 && assets->HasUnsavedEdits(m_Skeleton)));
+    }
+
+    void MeshEditor::Save()
+    {
+        const auto assets = Project::GetActive() ? Project::GetActive()->GetEditorAssetManager() : nullptr;
+        if (!assets || !IsDirty())
+            return;
+        assets->SaveHeldEdits(m_Handle);
+        if (m_Skeleton != 0)
+            assets->SaveHeldEdits(m_Skeleton);
+        HoldEdits(); // (the next edit is unsaved again)
+        if (Notify)
+            Notify({ NoxUI::UINotificationSeverity::Success, "Mesh saved", m_Name + ": material slots and sockets written to the asset registry" });
+    }
+
+    bool MeshEditor::RevertToDisk()
+    {
+        const auto assets = Project::GetActive() ? Project::GetActive()->GetEditorAssetManager() : nullptr;
+        if (!assets)
+            return false;
+        if (!IsDirty())
+            return true;
+        const bool slotsChanged = assets->HasUnsavedEdits(m_Handle);
+        assets->RevertHeldEdits(m_Handle);
+        if (m_Skeleton != 0)
+        {
+            assets->RevertHeldEdits(m_Skeleton);
+            m_Sockets = AssetManager::GetMetadata(m_Skeleton).Sockets;
+        }
+        if (slotsChanged)
+        {
+            if (m_Hooks.ActiveScene)
+                if (Ref<Scene> scene = m_Hooks.ActiveScene())
+                    scene->RefreshMeshEntities(m_Handle);
+            AssetPreviewRenderer::Get().RefreshAsset(m_Handle);
+        }
+        HoldEdits();
+        if (m_Pick.Kind == PickKind::Socket && m_Pick.Index >= static_cast<int32_t>(m_Sockets.size()))
+            m_Pick = Pick{};
+        m_RebuildOutline = m_RebuildDetails = true;
+        return true;
+    }
+
     std::string MeshEditor::GetWindowTitle() const
     {
         return (m_Type == AssetType::Mesh ? "Skeletal Mesh: " : "Static Mesh: ") + m_Name;
@@ -467,8 +582,11 @@ namespace Nox
         root->PaddingFromStyle = true;
         root->ChildStyleVariant = "panel";
 
-        // Toolbar: Find in Content Drawer, Reimport; Open Animation at the right (a skeletal mesh with clips). Slots and sockets are
-        // kept as they change (the asset's registry entry), so there is no Save.
+        // Toolbar: Save (lit while there are unsaved slot or socket edits), Revert; Find in Content Drawer, Reimport; Open Animation at
+        // the right (a skeletal mesh with clips).
+        m_SaveButton = MakeBarButton("ToolButton", "Save", "lucide:save", "Save", false, [this]() { Save(); });
+        m_RevertButton = MakeBarButton("ToolButton", "Revert", "lucide:undo-2",
+            "Drop the unsaved changes: the material slots and sockets as they were last saved", false, [this]() { RevertToDisk(); });
         auto find = MakeBarButton("ToolButton", "Find in Content Drawer", "lucide:folder-search", "Show this mesh in the Content Drawer", false,
             [this]() { RevealInContentDrawer(m_Handle); });
         auto reimport = MakeBarButton("ToolButton", "Reimport", "lucide:refresh-cw", "Cook the mesh again from its source file (its slots and sockets stay)", false,
@@ -496,6 +614,7 @@ namespace Nox
         toolbar->WidthMode = NoxUI::UISizeMode::Fill;
         toolbar->HeightMode = NoxUI::UISizeMode::Auto;
         toolbar->VAlign = NoxUI::UIAlignment::Center;
+        toolbar->AddChild(MakeBarGroup("ToolGroup", { m_SaveButton, m_RevertButton }));
         toolbar->AddChild(MakeBarGroup("ToolGroup", { find, reimport }));
         toolbar->AddChild(MakeFiller());
         toolbar->AddChild(MakeBarGroup("ToolGroup", { m_AnimationButton }));
@@ -573,7 +692,8 @@ namespace Nox
         stage->DrawBackground = true;
         stage->WidthMode = NoxUI::UISizeMode::Fill;
         stage->HeightMode = NoxUI::UISizeMode::Fill;
-        Ref<MeshPreviewImage> preview(new MeshPreviewImage(&m_View, m_Handle, &m_Joints, &m_Sockets, &m_ShowBones, &m_Pick));
+        Ref<MeshPreviewImage> preview(new MeshPreviewImage(&m_View, m_Handle, &m_Joints, &m_PosedJoints, &m_Sockets, &m_ShowBones, &m_Pick,
+                                                           &m_OverlayLines, &m_ShowBounds, &m_ShowCollision));
         preview->WidthMode = NoxUI::UISizeMode::Fill;
         preview->HeightMode = NoxUI::UISizeMode::Fill;
         m_Preview = preview;
@@ -585,6 +705,17 @@ namespace Nox
         m_LodButton = MakeBarButton("ViewportBarButton", "LOD Auto", "", "LOD: Auto (the clusters this distance needs) or LOD 0 (the original "
             "triangles only); the preview's own LOD Error", false, [this]() { ShowLodMenu(); });
         m_LodButton->Chevron = true;
+        m_BoundsButton = MakeBarButton("ViewportBarButton", "Bounds", "lucide:scan",
+            "Bounds: the mesh's bounding box and sphere (what culling and the shadows' range use)", true, [this]()
+        {
+            m_ShowBounds = !m_ShowBounds;
+            RefreshViewButtons();
+        });
+        m_CollisionButton = MakeBarButton("ViewportBarButton", "Collision", "lucide:shield", "Collision: the colliders its nodes carry", true, [this]()
+        {
+            m_ShowCollision = !m_ShowCollision;
+            RefreshViewButtons();
+        });
         m_BonesButton = MakeBarButton("ViewportBarButton", "Skeleton", "lucide:bone", "Skeleton: the bones and sockets over the preview", true, [this]()
         {
             m_ShowBones = !m_ShowBones;
@@ -612,7 +743,9 @@ namespace Nox
         bars->AddChild(MakeBarGroup("ViewportBar", { m_ViewModeButton }));
         bars->AddChild(MakeBarGroup("ViewportBar", { m_LodButton }));
         if (m_Type == AssetType::Mesh)
-            bars->AddChild(MakeBarGroup("ViewportBar", { m_BonesButton }));
+            bars->AddChild(MakeBarGroup("ViewportBar", { m_BoundsButton, m_CollisionButton, m_BonesButton }));
+        else
+            bars->AddChild(MakeBarGroup("ViewportBar", { m_BoundsButton, m_CollisionButton }));
         bars->AddChild(MakeFiller());
         bars->AddChild(MakeBarGroup("ViewportBar", { m_LightsButton, reset }));
         m_Stats = Ref<NoxUI::UIElement>(new PreviewStats());
@@ -623,6 +756,68 @@ namespace Nox
         top->AddChild(bars);
         top->AddChild(m_Stats);
         stage->AddChild(top);
+
+        // The animation bar at the preview's bottom (a skeletal mesh): the clip posing it (Reference Pose: none), Play / Pause, Loop,
+        // the play rate, the scrubber and the time -- Unreal's Skeletal Mesh Editor preview (Preview Scene Settings > Animation,
+        // the viewport's transport bar).
+        if (m_Type == AssetType::Mesh)
+        {
+            m_ClipButton = MakeBarButton("ViewportBarButton", "Reference Pose", "lucide:film", "The clip posing the preview (Reference Pose: the bind pose)",
+                false, [this]() { ShowClipMenu(); });
+            m_ClipButton->Chevron = true;
+            m_PlayButton = MakeBarButton("ViewportBarButton", "Play", "lucide:play", "Play / Pause", true, [this]()
+            {
+                if (m_PreviewClip == 0)
+                    return;
+                if (!m_Playing && !m_Looping && m_ClipTime >= m_ClipLength)
+                    m_ClipTime = 0.0f;
+                m_Playing = !m_Playing;
+                m_LastTick = 0;
+                RefreshAnimationBar();
+            });
+            m_LoopButton = MakeBarButton("ViewportBarButton", "Loop", "lucide:repeat", "Loop: start again at the end", true, [this]()
+            {
+                m_Looping = !m_Looping;
+                RefreshAnimationBar();
+            });
+            m_RateButton = MakeBarButton("ViewportBarButton", "1.0×", "", "Play rate", false, [this]() { ShowRateMenu(); });
+            m_Scrubber = Ref<NoxUI::UISlider>(new NoxUI::UISlider(0.0f, 0.0f, 1.0f, [this](float value)
+            {
+                m_ClipTime = value;
+                m_Playing = false; // (scrubbing, as Unreal's timeline)
+                RefreshAnimationBar();
+            }));
+            m_Scrubber->ShowValue = false;
+            m_Scrubber->WidthMode = NoxUI::UISizeMode::Fill;
+            m_Scrubber->VAlign = NoxUI::UIAlignment::Center;
+            m_Scrubber->Tooltip = "Drag to scrub the clip";
+            m_TimeLabel = NoxUI::MakeUI<NoxUI::UILabel>("");
+            m_TimeLabel->StyleClass = "ViewportBarText";
+            m_TimeLabel->VAlign = NoxUI::UIAlignment::Center;
+            m_TimeLabel->Margin = NoxUI::UIThickness{ 8.0f, 0.0f, 4.0f, 0.0f };
+            auto transport = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Horizontal, 6.0f);
+            transport->WidthMode = NoxUI::UISizeMode::Fill;
+            transport->HeightMode = NoxUI::UISizeMode::Auto;
+            transport->VAlign = NoxUI::UIAlignment::Center;
+            transport->AddChild(m_ClipButton);
+            transport->AddChild(m_PlayButton);
+            transport->AddChild(m_LoopButton);
+            transport->AddChild(m_RateButton);
+            transport->AddChild(m_Scrubber);
+            transport->AddChild(m_TimeLabel);
+            auto bar = MakeBarGroup("ViewportBar", { transport });
+            bar->WidthMode = NoxUI::UISizeMode::Fill;
+            auto bottom = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Vertical, 0.0f);
+            bottom->StyleClass = "ViewportBarRow";
+            bottom->PaddingFromStyle = true;
+            bottom->WidthMode = NoxUI::UISizeMode::Fill;
+            bottom->HeightMode = NoxUI::UISizeMode::Auto;
+            bottom->VAlign = NoxUI::UIAlignment::End;
+            bottom->AddChild(bar);
+            m_AnimationBar = bottom;
+            stage->AddChild(bottom);
+            RefreshAnimationBar();
+        }
         body->AddChild(stage);
         RefreshViewButtons();
 
@@ -633,27 +828,13 @@ namespace Nox
         details->PaddingFromStyle = true;
         details->WidthMode = NoxUI::UISizeMode::Auto;
         details->HeightMode = NoxUI::UISizeMode::Fill;
-        {
-            auto tabRow = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Horizontal, 2.0f);
-            tabRow->WidthMode = NoxUI::UISizeMode::Fill;
-            tabRow->HeightMode = NoxUI::UISizeMode::Auto;
-            tabRow->AddChild(Ref<NoxUI::UIElement>(new OutlineTabButton("Details", "lucide:sliders-horizontal", true, {})));
-            auto filter = NoxUI::MakeUI<NoxUI::UISearchBar>("Filter properties");
-            filter->WidthMode = NoxUI::UISizeMode::Fill;
-            filter->OnSearchChanged = [this](const std::string& text)
-            {
-                m_Filter = text;
-                m_RebuildDetails = true;
-            };
-            auto header = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Vertical, 6.0f);
-            header->StyleClass = "InspectorHeader";
-            header->PaddingFromStyle = true;
-            header->WidthMode = NoxUI::UISizeMode::Fill;
-            header->HeightMode = NoxUI::UISizeMode::Auto;
-            header->AddChild(tabRow);
-            header->AddChild(filter);
-            details->AddChild(header);
-        }
+        m_DetailsHeader = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Vertical, 6.0f);
+        m_DetailsHeader->StyleClass = "InspectorHeader";
+        m_DetailsHeader->PaddingFromStyle = true;
+        m_DetailsHeader->WidthMode = NoxUI::UISizeMode::Fill;
+        m_DetailsHeader->HeightMode = NoxUI::UISizeMode::Auto;
+        details->AddChild(m_DetailsHeader);
+        RebuildDetailsHeader();
         auto scroll = NoxUI::MakeUI<NoxUI::UIScrollView>();
         scroll->WidthMode = NoxUI::UISizeMode::Fill;
         scroll->HeightMode = NoxUI::UISizeMode::Fill;
@@ -681,6 +862,14 @@ namespace Nox
             m_LodButton->SetText(m_View.Lod.FullDetail ? "LOD 0" : "LOD Auto");
         if (m_BonesButton)
             m_BonesButton->StyleVariant = m_ShowBones ? "on" : "";
+        if (m_BoundsButton)
+            m_BoundsButton->StyleVariant = m_ShowBounds ? "on" : "";
+        if (m_CollisionButton)
+        {
+            m_CollisionButton->StyleVariant = m_ShowCollision ? "on" : "";
+            m_CollisionButton->Tooltip = m_ColliderCount == 0 ? "Collision: this mesh's nodes carry no colliders (nothing to show)"
+                : std::format("Collision: the colliders its nodes carry ({})", m_ColliderCount);
+        }
         if (m_LightsButton)
             m_LightsButton->StyleVariant = !m_View.Lighting.SceneLights ? "on" : "";
     }
@@ -833,7 +1022,34 @@ namespace Nox
             m_AnimationButton->Visible = !m_Animations.empty();
         if (m_Tree)
             m_Tree->EmptyText = "Nothing here";
+
+        // Clips cooked from the same model file (the Animation Clip window finds its preview mesh the same way) join the mesh's own.
+        if (const auto assets = Project::GetActive() ? Project::GetActive()->GetEditorAssetManager() : nullptr)
+        {
+            const AssetMetadata& own = assets->GetMetadata(m_Handle);
+            if (!own.SourceFilePath.empty())
+            {
+                std::vector<AssetHandle> sameSource;
+                for (const auto& [handle, metadata] : assets->GetAssetRegistry())
+                    if (metadata.Type == AssetType::AnimationSequence && metadata.SourceFilePath == own.SourceFilePath &&
+                        std::find(m_Animations.begin(), m_Animations.end(), handle) == m_Animations.end())
+                        sameSource.push_back(handle);
+                std::sort(sameSource.begin(), sameSource.end(), [](AssetHandle a, AssetHandle b) { return AssetLabel(a) < AssetLabel(b); });
+                m_Animations.insert(m_Animations.end(), sameSource.begin(), sameSource.end());
+            }
+        }
+        // The morph targets (the Morph Targets tab), at their defaults.
+        m_MorphTargets = GetMeshMorphTargets(m_Handle);
+        m_MorphWeights.clear();
+        for (const auto& [name, weight] : m_MorphTargets)
+            m_MorphWeights[name] = weight;
+
         m_Loaded = true;
+        HoldEdits();
+        BuildOverlayLines();
+        RefreshViewButtons();
+        RefreshAnimationBar();
+        m_RebuildDetailsHeader = true;
         return true;
     }
 
@@ -846,11 +1062,25 @@ namespace Nox
             m_RebuildHeader = false;
             RebuildOutlineHeader();
         }
+        if (m_RebuildDetailsHeader)
+        {
+            m_RebuildDetailsHeader = false;
+            RebuildDetailsHeader();
+        }
         const bool loaded = LoadMesh();
         if (loaded && m_RebuildOutline)
             RebuildOutline();
         if (loaded && m_RebuildDetails)
             RebuildDetails();
+
+        const bool dirty = IsDirty();
+        if (m_SaveButton)
+            RefreshSaveButton(*m_SaveButton, dirty, m_Handle, "Writes the material slots and the skeleton's sockets to the asset registry");
+        if (m_RevertButton && m_RevertButton->IsEnabled() != dirty)
+            m_RevertButton->SetEnabled(dirty);
+        if (loaded)
+            UpdateAnimation();
+        m_View.MorphWeights = m_MorphWeights;
 
         if (auto* preview = static_cast<NoxUI::UIImage*>(m_Preview.get()))
         {
@@ -1166,6 +1396,11 @@ namespace Nox
     void MeshEditor::RebuildDetails()
     {
         m_RebuildDetails = false;
+        if (m_DetailsTab == DetailsTab::MorphTargets)
+        {
+            RebuildMorphTargets();
+            return;
+        }
         m_Details->ClearChildren();
         const MeshView mesh = ViewOf(m_Handle);
         if (!mesh)
@@ -1368,5 +1603,339 @@ namespace Nox
         }
         }
         sections.Finish();
+    }
+    void MeshEditor::RebuildDetailsHeader()
+    {
+        if (!m_DetailsHeader)
+            return;
+        m_DetailsHeader->ClearChildren();
+        // Details and, on a skeletal mesh, Morph Targets (Unreal's Details / Morph Target Previewer tab pair); the filter under them.
+        auto tabRow = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Horizontal, 2.0f);
+        tabRow->WidthMode = NoxUI::UISizeMode::Fill;
+        tabRow->HeightMode = NoxUI::UISizeMode::Auto;
+        auto addTab = [&](DetailsTab tab, const std::string& text, const char* icon, const char* tooltip)
+        {
+            Ref<OutlineTabButton> button(new OutlineTabButton(text, icon, m_DetailsTab == tab, [this, tab]()
+            {
+                if (m_DetailsTab == tab)
+                    return;
+                m_DetailsTab = tab;
+                m_RebuildDetails = true;
+                m_RebuildDetailsHeader = true; // (in Update: the tab clicked is inside the header)
+            }));
+            button->Tooltip = tooltip;
+            tabRow->AddChild(button);
+        };
+        addTab(DetailsTab::Details, "Details", "lucide:sliders-horizontal", "The picked bone, socket, node, submesh or slot (the mesh when nothing is picked)");
+        if (m_Type == AssetType::Mesh)
+            addTab(DetailsTab::MorphTargets, m_MorphTargets.empty() ? std::string("Morph Targets") : std::format("Morph Targets ({})", m_MorphTargets.size()),
+                   "lucide:smile", "Morph Targets: weights for the preview only (an entity's weights are set in its Mesh component)");
+        m_DetailsHeader->AddChild(tabRow);
+        auto filter = NoxUI::MakeUI<NoxUI::UISearchBar>(m_DetailsTab == DetailsTab::Details ? "Filter properties" : "Search morph targets");
+        filter->WidthMode = NoxUI::UISizeMode::Fill;
+        filter->OnSearchChanged = [this](const std::string& text)
+        {
+            m_Filter = text;
+            m_RebuildDetails = true;
+        };
+        m_Filter.clear();
+        m_DetailsHeader->AddChild(filter);
+    }
+
+    void MeshEditor::RebuildMorphTargets()
+    {
+        m_Details->ClearChildren();
+        UILayer* uiLayer = Application::Get().GetUILayer();
+        NoxUI::UIContext* context = uiLayer ? &uiLayer->GetContext() : nullptr;
+        DetailsSections sections(m_Details, context, m_ExpandedSections, "MeshMorph_", {});
+        sections.Add({ "Morph Targets", true });
+        InspectorCardBuilder rows = sections.Builder("Morph Targets");
+        if (m_MorphTargets.empty())
+        {
+            rows.AddStatusNote("This mesh has no morph targets (blend shapes were not in its file).");
+            sections.Finish();
+            return;
+        }
+        rows.AddStatusNote("Preview only, not saved. Entities: Mesh component > Morph rows.");
+        const std::string filter = Lower(m_Filter);
+        int shown = 0;
+        for (const auto& [name, defaultWeight] : m_MorphTargets)
+        {
+            if (!filter.empty() && Lower(name).find(filter) == std::string::npos)
+                continue;
+            rows.AddSlider(name, &m_MorphWeights[name], 0.0f, 1.0f, {}, std::format("Morph target {} (default {})", name, FormatNumber(defaultWeight, 2)));
+            ++shown;
+        }
+        if (shown == 0)
+            rows.AddStatusNote("No morph target matches the search.");
+        auto reset = MakeBarButton("Button", "Reset Morphs to Defaults", "lucide:rotate-ccw", "Every weight back to the mesh's default", false, [this]()
+        {
+            for (const auto& [name, weight] : m_MorphTargets)
+                m_MorphWeights[name] = weight;
+            m_RebuildDetails = true; // (the sliders show the defaults)
+        });
+        rows.Body->AddChild(reset);
+        sections.Finish();
+    }
+
+    void MeshEditor::BuildOverlayLines()
+    {
+        m_OverlayLines.clear();
+        m_ColliderCount = 0;
+        const MeshView mesh = ViewOf(m_Handle);
+        if (!mesh)
+            return;
+        auto add = [this](const glm::vec3& a, const glm::vec3& b, bool collision) { m_OverlayLines.push_back({ a, b, collision }); };
+        auto box = [&](const glm::mat4& frame, const glm::vec3& lo, const glm::vec3& hi, bool collision)
+        {
+            auto corner = [&](int bits) { return glm::vec3(frame * glm::vec4((bits & 1) ? hi.x : lo.x, (bits & 2) ? hi.y : lo.y, (bits & 4) ? hi.z : lo.z, 1.0f)); };
+            for (int edge = 0; edge < 12; ++edge)
+            {
+                // The 12 edges: along x (bit 0), y (bit 1), z (bit 2) from the 4 corners without that bit.
+                const int axis = edge / 4, rest = edge % 4;
+                const int low = axis == 0 ? (rest << 1) : axis == 1 ? ((rest & 1) | ((rest & 2) << 1)) : rest;
+                add(corner(low), corner(low | (1 << axis)), collision);
+            }
+        };
+        // A circle of `radius` around `center` in the plane of axes u and v (frame space), as 32 segments.
+        auto circle = [&](const glm::mat4& frame, const glm::vec3& center, const glm::vec3& u, const glm::vec3& v, float radius, bool collision,
+                          float fromTurn = 0.0f, float toTurn = 1.0f)
+        {
+            constexpr int kSegments = 32;
+            const int segments = std::max(2, static_cast<int>(kSegments * (toTurn - fromTurn)));
+            glm::vec3 previous{ 0.0f };
+            for (int i = 0; i <= segments; ++i)
+            {
+                const float angle = glm::two_pi<float>() * (fromTurn + (toTurn - fromTurn) * static_cast<float>(i) / static_cast<float>(segments));
+                const glm::vec3 point = glm::vec3(frame * glm::vec4(center + radius * (std::cos(angle) * u + std::sin(angle) * v), 1.0f));
+                if (i > 0)
+                    add(previous, point, collision);
+                previous = point;
+            }
+        };
+        const glm::vec3 X(1, 0, 0), Y(0, 1, 0), Z(0, 0, 1);
+
+        // Bounds: the submeshes' box and the sphere around it (Unreal's Show > Bounds: box and sphere).
+        glm::vec3 lowest(FLT_MAX), highest(-FLT_MAX);
+        for (size_t i = 0; i < mesh.SubmeshCount(); ++i)
+        {
+            const MeshHandle& submesh = mesh.Submesh(i);
+            if (!submesh.hasBounds)
+                continue;
+            lowest = glm::min(lowest, submesh.boundsMin);
+            highest = glm::max(highest, submesh.boundsMax);
+        }
+        if (lowest.x <= highest.x)
+        {
+            box(glm::mat4(1.0f), lowest, highest, false);
+            const glm::vec3 center = (lowest + highest) * 0.5f;
+            const float radius = glm::length(highest - lowest) * 0.5f;
+            circle(glm::mat4(1.0f), center, X, Y, radius, false);
+            circle(glm::mat4(1.0f), center, X, Z, radius, false);
+            circle(glm::mat4(1.0f), center, Y, Z, radius, false);
+        }
+
+        // Collision: each node's collider (NodePhysics, what a placed model's node entity gets as its collider component), in the
+        // space of the node whose geometry it belongs to -- the preview draws every node's submeshes in the asset's own space, so a
+        // collider on a node without geometry is placed relative to the nearest node above it that has some.
+        const std::vector<MeshNodeData>& nodes = mesh.Nodes();
+        auto localOf = [](const MeshNodeData& node)
+        {
+            return glm::translate(glm::mat4(1.0f), node.Translation) * glm::mat4_cast(node.Rotation) * glm::scale(glm::mat4(1.0f), node.Scale);
+        };
+        auto parentOf = [&](int32_t index) { const int32_t parent = nodes[index].Parent; return parent >= 0 && parent < static_cast<int32_t>(nodes.size()) && parent != index ? parent : -1; };
+        for (int32_t index = 0; index < static_cast<int32_t>(nodes.size()); ++index)
+        {
+            const MeshNodeData& node = nodes[index];
+            const NodePhysics& physics = node.Physics;
+            if (physics.Shape == NodePhysics::ShapeType::None || node.Parent == MeshNodeData::OutsideScene)
+                continue;
+            // The collider's frame: its node's transform relative to the nearest node (itself included) that draws geometry.
+            glm::mat4 frame(1.0f);
+            for (int32_t at = index, steps = 0; at >= 0 && steps < 256; at = parentOf(at), ++steps)
+            {
+                if (nodes[at].FirstSubmesh != UINT32_MAX && nodes[at].SubmeshCount > 0)
+                    break;
+                frame = localOf(nodes[at]) * frame;
+            }
+            ++m_ColliderCount;
+            const glm::vec3 size = physics.Size;
+            switch (physics.Shape)
+            {
+            case NodePhysics::ShapeType::Box:
+                box(frame, -size, size, true);
+                break;
+            case NodePhysics::ShapeType::Sphere:
+                circle(frame, glm::vec3(0.0f), X, Y, size.x, true);
+                circle(frame, glm::vec3(0.0f), X, Z, size.x, true);
+                circle(frame, glm::vec3(0.0f), Y, Z, size.x, true);
+                break;
+            case NodePhysics::ShapeType::Capsule:
+            case NodePhysics::ShapeType::Cylinder:
+            {
+                // Along y: top radius x, half height y, bottom radius z (0: the same as the top).
+                const float top = size.x, bottom = size.z > 0.0f ? size.z : size.x, half = size.y;
+                const glm::vec3 up(0.0f, half, 0.0f);
+                circle(frame, up, X, Z, top, true);
+                circle(frame, -up, X, Z, bottom, true);
+                for (const glm::vec3& side : { X, -X, Z, -Z })
+                    add(glm::vec3(frame * glm::vec4(up + side * top, 1.0f)), glm::vec3(frame * glm::vec4(-up + side * bottom, 1.0f)), true);
+                if (physics.Shape == NodePhysics::ShapeType::Capsule)
+                {
+                    // The two half spheres: arcs over the top and under the bottom in both upright planes.
+                    circle(frame, up, X, Y, top, true, 0.0f, 0.5f);
+                    circle(frame, up, Z, Y, top, true, 0.0f, 0.5f);
+                    circle(frame, -up, X, Y, bottom, true, 0.5f, 1.0f);
+                    circle(frame, -up, Z, Y, bottom, true, 0.5f, 1.0f);
+                }
+                break;
+            }
+            case NodePhysics::ShapeType::Plane:
+            {
+                // Half sizes in x and z; 0 (unbounded): drawn as large as the mesh's bounds.
+                const float reach = lowest.x <= highest.x ? glm::length(highest - lowest) : WorldUnits::FromMeters(1.0f);
+                const float hx = size.x > 0.0f ? size.x : reach, hz = size.z > 0.0f ? size.z : reach;
+                box(frame, glm::vec3(-hx, 0.0f, -hz), glm::vec3(hx, 0.0f, hz), true);
+                break;
+            }
+            case NodePhysics::ShapeType::Mesh:
+            {
+                // The triangles (or with Convex the hull) physics builds, the same wireframe the scene's collision view draws.
+                if (physics.ColliderSubmeshCount == 0)
+                    break;
+                MeshCollider3DComponent collider;
+                collider.Mesh = m_Handle;
+                collider.SubmeshIndex = physics.ColliderFirstSubmesh;
+                collider.SubmeshCount = physics.ColliderSubmeshCount;
+                collider.Convex = physics.Convex;
+                const std::vector<glm::vec3>& segments = MeshColliderWireframe(collider, physics.Convex);
+                for (size_t i = 0; i + 1 < segments.size(); i += 2)
+                    add(glm::vec3(frame * glm::vec4(segments[i], 1.0f)), glm::vec3(frame * glm::vec4(segments[i + 1], 1.0f)), true);
+                break;
+            }
+            default:
+                break;
+            }
+        }
+    }
+
+    void MeshEditor::SetPreviewClip(AssetHandle clip)
+    {
+        m_PreviewClip = clip;
+        m_ClipTime = 0.0f;
+        m_ClipLength = 0.0f;
+        m_Playing = clip != 0; // (picking a clip plays it, as Unreal's preview animation)
+        m_LastTick = 0;
+        if (clip == 0)
+            m_PosedJoints.clear();
+        RefreshAnimationBar();
+    }
+
+    void MeshEditor::ShowClipMenu()
+    {
+        NoxUI::UIContext* ctx = NoxUI::UIContext::GetCurrent();
+        if (!ctx || !m_ClipButton)
+            return;
+        std::vector<NoxUI::UIMenuItem> items;
+        items.push_back({ "Reference Pose", "", [this]() { SetPreviewClip(0); }, false, true, m_PreviewClip == 0, false,
+                          "The bind pose (no animation)" });
+        if (!m_Animations.empty())
+            items.push_back({ "", "", {}, true });
+        for (AssetHandle clip : m_Animations)
+            items.push_back({ AssetLabel(clip), "", [this, clip]() { SetPreviewClip(clip); }, false, true, m_PreviewClip == clip });
+        if (m_Animations.empty())
+        {
+            NoxUI::UIMenuItem none{ "No clips were imported with this mesh" };
+            none.IsInfo = true;
+            items.push_back(std::move(none));
+        }
+        NoxUI::UIMenuPopup::ShowPopupMenu(*ctx, m_ClipButton->GetBounds(), std::move(items));
+    }
+
+    void MeshEditor::ShowRateMenu()
+    {
+        NoxUI::UIContext* ctx = NoxUI::UIContext::GetCurrent();
+        if (!ctx || !m_RateButton)
+            return;
+        std::vector<NoxUI::UIMenuItem> items;
+        for (float rate : { 0.1f, 0.25f, 0.5f, 1.0f, 1.5f, 2.0f })
+            items.push_back({ FormatNumber(rate, 2) + "×", "", [this, rate]() { m_PlayRate = rate; RefreshAnimationBar(); }, false, true,
+                              std::abs(m_PlayRate - rate) < 1e-3f });
+        NoxUI::UIMenuPopup::ShowPopupMenu(*ctx, m_RateButton->GetBounds(), std::move(items));
+    }
+
+    void MeshEditor::UpdateAnimation()
+    {
+        // The clip's pose at its time, skinned as an Animator without joint entities does (the Animation Clip window's preview).
+        m_View.Bones.clear();
+        if (m_PreviewClip == 0 || m_Skeleton == 0)
+            return;
+        const Skeleton* skeleton = AssetManager::FindLoadedAsset<Skeleton>(m_Skeleton);
+        const AnimationSequence* clip = AssetManager::RequestAsset(m_PreviewClip) == AssetState::Ready
+            ? AssetManager::FindLoadedAsset<AnimationSequence>(m_PreviewClip) : nullptr;
+        if (!skeleton || !clip || skeleton->AllNodes.empty())
+            return;
+        if (m_ClipLength != clip->Duration)
+        {
+            m_ClipLength = clip->Duration;
+            RefreshAnimationBar();
+        }
+
+        const uint64_t now = static_cast<uint64_t>(std::chrono::steady_clock::now().time_since_epoch().count());
+        const float dt = m_LastTick == 0 ? 0.0f
+            : std::min(std::chrono::duration<float>(std::chrono::steady_clock::duration(static_cast<std::chrono::steady_clock::rep>(now - m_LastTick))).count(), 0.1f);
+        m_LastTick = now;
+        const float length = std::max(m_ClipLength, 1e-3f);
+        if (m_Playing && !(m_Scrubber && m_Scrubber->IsInteracting()))
+        {
+            m_ClipTime += dt * m_PlayRate;
+            if (m_ClipTime > length)
+            {
+                if (m_Looping)
+                    m_ClipTime = std::fmod(m_ClipTime, length);
+                else
+                {
+                    m_ClipTime = length;
+                    m_Playing = false;
+                }
+            }
+            RefreshAnimationBar();
+        }
+
+        AnimPose pose;
+        SampleClipPose(*clip, m_ClipTime, *skeleton, pose);
+        std::vector<glm::mat4> globals;
+        ApplyPoseToSkeleton(pose, *skeleton, m_View.Bones, &globals);
+        // The bones over the picture follow: each joint's model-space matrix (global = skinning * bind pose).
+        m_PosedJoints.resize(m_Joints.size());
+        for (size_t i = 0; i < m_Joints.size(); ++i)
+        {
+            const int32_t node = m_Joints[i].Node;
+            m_PosedJoints[i] = node >= 0 && node < static_cast<int32_t>(globals.size()) ? globals[node] : m_Joints[i].BindPose;
+        }
+    }
+
+    void MeshEditor::RefreshAnimationBar()
+    {
+        if (!m_ClipButton)
+            return;
+        const bool hasClip = m_PreviewClip != 0;
+        const std::string clipName = hasClip ? AssetLabel(m_PreviewClip) : std::string("Reference Pose");
+        if (m_ClipButton->GetText() != clipName)
+            m_ClipButton->SetText(clipName);
+        m_PlayButton->Icon = m_Playing ? "lucide:pause" : "lucide:play";
+        m_PlayButton->Tooltip = !hasClip ? "Pick a clip to play (the menu at the left)" : m_Playing ? "Pause" : "Play";
+        m_PlayButton->SetEnabled(hasClip);
+        m_LoopButton->StyleVariant = m_Looping ? "on" : "";
+        const std::string rate = FormatNumber(m_PlayRate, 2) + "×";
+        if (m_RateButton->GetText() != rate)
+            m_RateButton->SetText(rate);
+        m_Scrubber->Max = std::max(m_ClipLength, 1e-3f);
+        if (!m_Scrubber->IsInteracting())
+            m_Scrubber->Value = std::clamp(m_ClipTime, 0.0f, m_Scrubber->Max);
+        m_Scrubber->SetEnabled(hasClip);
+        const std::string time = hasClip ? std::format("{:.2f} / {:.2f} s", m_ClipTime, m_ClipLength) : std::string("Bind pose");
+        if (m_TimeLabel->Text != time)
+            m_TimeLabel->Text = time;
     }
 }

@@ -320,6 +320,11 @@ namespace Nox
             if (!Place(material, LiveStage(chosen), slot.Placed, true, options.Shape))
                 return GetThumbnail(material).get();
         }
+        // Its pose and morph weights, every frame it is shown (the renderer collects both again each frame; no bones: the rest
+        // pose, no weights: the targets' defaults).
+        renderer->SetMeshInstancesBones(slot.Placed.Instances, options.Bones);
+        if (!options.MorphWeights.empty())
+            renderer->SetMeshInstancesMorphWeights(slot.Placed.Instances, options.MorphWeights);
         Submit(view, slot.Placed, width, height, options.Zoom, options.Pitch, options.Yaw, options.Lighting, &options, &slot.Camera);
         return renderer->GetExtraViewTexture(view);
     }
@@ -446,6 +451,8 @@ namespace Nox
                 Remove(slot.Placed);
                 renderer->ReleaseExtraView(Renderer::LivePreviewView + i);
             }
+            else if (slot.Placed.Asset != 0)
+                renderer->SetMeshInstancesBones(slot.Placed.Instances, {}); // (rest pose until GetLivePreview sets this frame's pose)
         }
         // The animation preview likewise. It goes before this frame's renderer update reads its bone matrices: they are set
         // again every frame it is shown, and a skinned instance must not keep last frame's offset into them.

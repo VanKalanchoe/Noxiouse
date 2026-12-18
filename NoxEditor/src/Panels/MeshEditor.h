@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -17,6 +18,7 @@ namespace NoxUI
     class UIDragScalar;
     class UILabel;
     class UISegmentedControl;
+    class UISlider;
     class UIStackBox;
     class UITreeView;
 }
@@ -30,8 +32,10 @@ namespace Nox
     // (trees | 3D preview | inspector). Left, what the mesh is made of in tabs -- Skeleton (bones and their sockets; skeletal meshes),
     // Nodes (the model's nodes and their submeshes), Materials (its material slots); in the middle the live preview with its own view
     // modes and its own cluster LOD settings (Renderer::SetExtraViewLod: they leave the scene's viewports alone), the bones drawn over
-    // it; right, the Details of what is picked. Material slots and sockets are the asset's (AssetMetadata::MaterialSlots /
-    // Sockets, kept in the registry): a change applies at once, to the preview and to every entity drawing the mesh.
+    // it, the animation bar under it (a clip posing the preview); right, the Details of what is picked and the Morph Targets tab
+    // (weights for the preview, Unreal's Morph Target Previewer). Material slots and sockets are the asset's (AssetMetadata::
+    // MaterialSlots / Sockets): a change applies at once, to the preview and to every entity drawing the mesh, and is unsaved until
+    // Save (Unreal's dirty package: EditorAssetManager::HoldSavedEdits keeps the registry file as it was; Revert puts it back).
     class MeshEditor final : public AssetEditor
     {
     public:
@@ -41,6 +45,7 @@ namespace Nox
         };
 
         MeshEditor(AssetHandle mesh, Hooks hooks);
+        ~MeshEditor() override;
 
         AssetHandle GetHandle() const override { return m_Handle; }
         const std::string& GetName() const override { return m_Name; }
@@ -50,6 +55,9 @@ namespace Nox
 
         Ref<NoxUI::UIElement> BuildUI() override;
         void Update() override;
+        bool IsDirty() const override;
+        void Save() override;
+        bool RevertToDisk() override;
 
         // What is picked in the outline (and shown in Details), and what the preview draws over the picture.
         enum class PickKind : uint8_t { Asset, Node, Submesh, Slot, Bone, Socket };
@@ -66,6 +74,13 @@ namespace Nox
             int32_t Parent = -1; // the nearest joint above it (an index into the joints), -1: none
             glm::mat4 BindPose{ 1.0f };
         };
+        // A line the preview draws over the picture (the Bounds and Collision overlays), in the mesh's space.
+        struct OverlayLine
+        {
+            glm::vec3 From{ 0.0f };
+            glm::vec3 To{ 0.0f };
+            bool Collision = false; // false: bounds
+        };
         // A material slot (one per material the mesh was imported with, as Unreal lists them): its submeshes.
         struct Slot
         {
@@ -76,6 +91,7 @@ namespace Nox
 
     private:
         enum class OutlineTab : uint8_t { Skeleton, Nodes, Materials };
+        enum class DetailsTab : uint8_t { Details, MorphTargets };
 
         bool LoadMesh();            // the mesh (and its skeleton) loaded: the slots, joints and sockets read; false while loading
         void RebuildOutline();
@@ -93,6 +109,15 @@ namespace Nox
         std::string UniqueSocketName(const std::string& base) const;
         void AddSocket(const std::string& bone);
         AssetHandle SlotMaterial(uint32_t submesh) const; // what the asset's slots say for it now (0: the imported one)
+        void HoldEdits();            // the registry keeps the saved slots / sockets until Save (EditorAssetManager::HoldSavedEdits)
+        void RebuildDetailsHeader(); // the Details / Morph Targets tabs and the filter
+        void RebuildMorphTargets();  // the Morph Targets tab's rows
+        void BuildOverlayLines();    // the Bounds box and sphere, the nodes' colliders
+        void SetPreviewClip(AssetHandle clip); // 0: Reference Pose
+        void ShowClipMenu();
+        void ShowRateMenu();
+        void UpdateAnimation();      // advances the clip and poses the preview (every frame)
+        void RefreshAnimationBar();
 
         AssetHandle m_Handle = 0;
         std::string m_Name;
@@ -118,6 +143,25 @@ namespace Nox
 
         LivePreviewOptions m_View;
         bool m_ShowBones = true;
+        bool m_ShowBounds = false;
+        bool m_ShowCollision = false;
+        std::vector<OverlayLine> m_OverlayLines;
+        uint32_t m_ColliderCount = 0; // nodes with a collider (the Collision button's tooltip)
+        // The animation bar: the clip posing the preview (0: Reference Pose), its time, play / loop / rate; the joints as posed
+        // (model space, one per m_Joints entry; empty: the bind pose) for the bones over the picture.
+        AssetHandle m_PreviewClip = 0;
+        float m_ClipTime = 0.0f;
+        float m_ClipLength = 0.0f;
+        float m_PlayRate = 1.0f;
+        bool m_Playing = false;
+        bool m_Looping = true;
+        uint64_t m_LastTick = 0;
+        std::vector<glm::mat4> m_PosedJoints;
+        // The Morph Targets tab: the preview's weights by target (starting at the targets' defaults).
+        std::vector<std::pair<std::string, float>> m_MorphTargets;
+        std::map<std::string, float> m_MorphWeights;
+        DetailsTab m_DetailsTab = DetailsTab::Details;
+        bool m_RebuildDetailsHeader = false;
         glm::vec3 m_SocketRotationDegrees{ 0.0f }; // the picked socket's rotation as the Details field shows it
 
         Ref<NoxUI::UIStackBox> m_OutlineHeader;
@@ -130,5 +174,18 @@ namespace Nox
         Ref<NoxUI::UIButton> m_LightsButton;
         Ref<NoxUI::UIElement> m_Stats;
         Ref<NoxUI::UIButton> m_AnimationButton;
+        Ref<NoxUI::UIButton> m_SaveButton;
+        Ref<NoxUI::UIButton> m_RevertButton;
+        Ref<NoxUI::UIButton> m_BoundsButton;
+        Ref<NoxUI::UIButton> m_CollisionButton;
+        Ref<NoxUI::UIStackBox> m_DetailsHeader;
+        Ref<NoxUI::UIElement> m_AnimationBar;
+        Ref<NoxUI::UIButton> m_ClipButton;
+        Ref<NoxUI::UIButton> m_PlayButton;
+        Ref<NoxUI::UIButton> m_LoopButton;
+        Ref<NoxUI::UIButton> m_RateButton;
+        Ref<NoxUI::UISlider> m_Scrubber;
+        Ref<NoxUI::UILabel> m_TimeLabel;
+        bool m_Scrubbing = false;
     };
 }

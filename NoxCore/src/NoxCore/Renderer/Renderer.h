@@ -350,6 +350,9 @@ namespace Nox
         // Render graph tooling (editor panel): report, validation, synchronization strategy.
         RenderGraph& getRenderGraph() { return m_renderGraph; }
         const RenderGraph& getRenderGraph() const { return m_renderGraph; }
+        // The Profiler frame (TimelineFrame::Number) the render graph's current report was built in: its GPU scopes are that
+        // frame's (both are recorded in the same RenderGraph::Execute). 0 without NOX_PROFILE_STATS.
+        uint64_t getRenderGraphReportProfilerFrame() const { return m_renderGraphReportProfilerFrame; }
 
         // Texture inspection: while Name is set, that render graph texture is converted to a displayable image every frame
         // (RenderGraph::InspectTexture) and the raw value of the probe texel is read back.
@@ -2854,6 +2857,7 @@ namespace Nox
             bool inspectionProbe = false;
         };
         RenderGraph m_renderGraph;
+        uint64_t m_renderGraphReportProfilerFrame = 0;
         FrameGraphState m_frame;
 
         // History keys: histories that live outside the graph (NRD, DLSS/NGX) are reset through the same keys.
