@@ -11,7 +11,7 @@ Everything that makes sound lives in NoxAudio, so the engine and the studio use 
 
 | Step | What | Status |
 |---|---|---|
-| S1 | Flute node (STK physical model), sample-exact `FireParameter`, built-in instruments as audio graphs (Flute, Square Lead, Pulse 25, Triangle Bass, chip drums), `RenderSong`, MIDI import / export (TinyMidiLoader), WAV, demo songs, NoxSongRender tool, music tests | **Built 2026-12-18** (NoxAudio `fa5e07c`): music tests pass on Linux (GCC), files compile with Clang, demos render. Not tested: Windows build, NoxAudioTest as a whole (needs Steam Audio), the Flute node in NoxEditor |
+| S1 | Flute node (STK physical model), sample-exact `FireParameter`, built-in instruments as audio graphs (Flute, Square Lead, Pulse 25, Triangle Bass, chip drums), `RenderSong`, MIDI import / export (TinyMidiLoader), WAV, demo songs, NoxSongRender tool, music tests; then Soft Pad and Glass Bell instruments and the original Nox Boot start-up sound | **Built 2026-12-18** (NoxAudio `fa5e07c`): music tests pass on Linux (GCC), files compile with Clang, demos render. Not tested: Windows build, NoxAudioTest as a whole (needs Steam Audio), the Flute node in NoxEditor |
 | S2 | SoundFont instrument (TinySoundFont `tsf.h`, MIT): piano and the General MIDI set from an `.sf2` / `.sf3` the user picks | Not started |
 | S3 | Note Clip (a piano roll as a node), Step Sequencer and Drum Kit nodes; Mixer node with dB faders and Mute / Solo per input | Not started |
 | S4 | More STK instruments: Clarinet, Saxofony, Brass, Bowed, StifKarp (plucked string / guitar), Sitar, Mandolin, ModalBar, FM (Rhodey, Wurley, BeeThree, TubeBell) | Not started |
