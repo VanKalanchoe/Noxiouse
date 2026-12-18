@@ -20,7 +20,7 @@
 | `NoxRuntime` | executable | The standalone player: the engine without the editor, the scene drawn straight to the window. Built with `-DNOX_BUILD_RUNTIME=ON`. |
 | `NoxScriptCore` | C# project (`net10.0`) | `Nox.ScriptCore.dll`, the C# API game scripts use. |
 
-The sample project is `Facerun/` (`Facerun.nproj`, C# scripts in `Facerun/Assets/Scripts`). The world unit is a project
+The sample project is `Facerun/` (`Facerun.nproj`, C# scripts in `Facerun/Scripts`). The world unit is a project
 setting, `WorldUnitsPerMeter` (`Project/Project.h`), default **100: one unit is one centimeter**, like Unreal
 (`Core/WorldUnits.h`, `docs/Units_And_World_Tools_Plan_2026.md`).
 

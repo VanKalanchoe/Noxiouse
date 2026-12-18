@@ -76,7 +76,7 @@ NoxScriptCore/                       the managed engine API (Nox.ScriptCore.dll)
     Scene.cs  Input.cs  Log.cs  Time.cs  WorldUnits.cs  Vector2.cs  Vector3.cs
     ExposeAttribute.cs  DisallowSelfAttribute.cs  ScriptApi.cs  InternalCalls.cs
 
-<Project>/Assets/Scripts/            a project's game scripts (Facerun: Facerun.csproj, Source/*.cs)
+<Project>/Scripts/                   a project's game scripts (Facerun: Facerun.csproj, Source/*.cs); Assets/Scripts before 2026-12-18
 ```
 
 ## Runtime ownership and lifetime
@@ -245,15 +245,15 @@ from a job are refused (logged), and reload / shutdown wait for running jobs.
 ## The project's assembly
 
 The game assembly is the project's: its name is the file name of the project's
-`ScriptModulePath` (`Scripts/Binaries/Facerun.dll` -> `Facerun`), else the project's
-name, and its C# project is the `.csproj` under the project's `Assets/Scripts` (the one
+`ScriptModulePath` (`Binaries/Scripts/Facerun.dll` -> `Facerun`), else the project's
+name, and its C# project is the `.csproj` under the project's scripts folder (`ScriptsDirectory`, `Scripts/`; the one
 named like the assembly, else the first). `ScriptEngine::LoadProjectAssembly` loads the
 newest of:
 
 - `Scripts/<Name>/<Name>.dll` next to the executable (the editor's CMake build of the
   sample project; a packaged game);
 - the project's `ScriptModulePath` (relative to the asset directory);
-- the project's own build, `Assets/Scripts/bin/<Configuration>/<Name>.dll`.
+- the project's own build, `Binaries/Scripts/<Name>.dll` (`bin/<Configuration>/` beside a `.csproj` not moved yet).
 
 `Nox.ScriptCore.dll` comes from `Scripts/Core` next to the executable or the engine
 checkout's `NoxScriptCore/bin`, whichever is newer. Opening another project loads its
@@ -341,7 +341,7 @@ equivalent metadata table. Do not return to VanK's fixed 16-byte field buffer.
 ## Creating a script
 
 The Content Browser has a **New C# Script** button. Enter a valid C# class name
-and Nox creates `Assets/Scripts/Source/<Name>.cs` in the current project. The
+and Nox creates `<Name>.cs` in the project's scripts folder (the open folder when that is inside it; its `Source/` when it has one). The
 existing SDK-style `.csproj` includes it automatically; Nox does not create a
 project per script or rewrite the solution.
 
@@ -349,7 +349,7 @@ The shipped template is
 `NoxEditor/assets/Templates/CSharpBehaviour.cs.template`. It is an ordinary
 editable text file and supports `{{NAMESPACE}}` and `{{CLASS_NAME}}`
 placeholders. A project can override it by adding
-`Assets/Scripts/Templates/CSharpBehaviour.cs.template`; the project template
+`<scripts folder>/Templates/CSharpBehaviour.cs.template`; the project template
 takes priority over the editor default. This lets projects add comments,
 fields, or additional lifecycle methods without changing or rebuilding C++.
 
@@ -380,16 +380,16 @@ request.
 
 ### WASD movement
 
-Run `Facerun/Assets/Scripts/config/config-win.bat`, then open the generated
-`Facerun/Assets/Scripts/build/win/Facerun.sln` in Visual Studio or Rider. This
+Run `Facerun/Scripts/config/config-win.bat`, then open the generated
+`Facerun/Scripts/build/win/Facerun.sln` in Visual Studio or Rider. This
 follows Coral's managed example: normal SDK-style C# projects are checked in,
 and CMake invokes `dotnet build` from the engine build. Only the solution is
 generated locally. It explicitly includes both `Facerun.csproj` and
 `Nox.ScriptCore.csproj`, so both `Source` folders appear in Solution Explorer.
 Run the config script after cloning or when project structure changes. VS Code can open
 the repository folder and use the C# Dev Kit. Source belongs under
-`Assets/Scripts/Source`; generated DLL/PDB/obj output belongs under
-`Assets/Scripts/build` or `Assets/Scripts/Binaries` and must not be imported as
+`Scripts/Source`; generated DLL/PDB/obj output goes to the project's
+`Intermediate/Scripts/` and `Binaries/Scripts/` (since 2026-12-18) and must not be imported as
 a game asset.
 
 1. Add a Script component to an entity with a Transform.

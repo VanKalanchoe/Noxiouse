@@ -459,6 +459,7 @@ namespace Nox
         void OpenToolWindow(const std::string& title, const Ref<NoxUI::UIElement>& root, NoxUI::UIVec2 size, NoxUI::UIVec2 minSize = { 0.0f, 0.0f });
         // Window > Mixer, and a double-click on the project's .nmixer in the Content Drawer.
         void OpenMixerWindow();
+        bool CanCloseMixerWindow(); // unsaved: asks Save / Don't Save first (false: kept open, the answer closes it)
         void UpdateToolWindows();
         void ApplyQualityPreset(int quality);
 

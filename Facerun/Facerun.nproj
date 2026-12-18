@@ -5,7 +5,8 @@ Project:
   StartScene: 2705503397852889058
   AssetDirectory: assets
   AssetRegistryPath: AssetRegistry.nxr
-  ScriptModulePath: Scripts/Binaries/Facerun.dll
+  ScriptsDirectory: Scripts
+  ScriptModulePath: Binaries/Scripts/Facerun.dll
   WorldUnitsPerMeter: 100
   RenderQuality: Ray Traced Ultra
   RenderingStyle: Physical

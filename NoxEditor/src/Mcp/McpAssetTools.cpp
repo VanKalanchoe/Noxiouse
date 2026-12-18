@@ -226,7 +226,7 @@ namespace Nox::Mcp
                 const ScriptBuildInfo before = context.ScriptBuild();
                 if (!before.HasProject)
                 {
-                    done(ToolResult::Error("the project has no C# scripts project (Assets/Scripts/*.csproj)"));
+                    done(ToolResult::Error("the project has no C# scripts project (a .csproj in its scripts folder, Scripts/ by default)"));
                     return;
                 }
                 // A build already running is the one to wait for; else a new one. (A running build started before a file the caller

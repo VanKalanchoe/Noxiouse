@@ -573,6 +573,8 @@ namespace Nox
                 const int index = ctx ? TileAt(ctx->GetLastMousePos()) : -1;
                 const ContentEntry* target = (index >= 0) ? &m_Panel.m_Entries[static_cast<size_t>(index)] : nullptr;
                 const std::filesystem::path folder = (target && target->IsDirectory) ? target->Path : m_Panel.m_CurrentDirectory;
+                if (m_Panel.InScriptsFolder())
+                    return false; // (assets and prefabs go into Assets; the scripts folder holds C# code only)
                 if (payload.Type == "CONTENT_BROWSER_ITEM" || payload.Type == "CONTENT_BROWSER_ITEMS")
                 {
                     if (!target || !target->IsDirectory)
@@ -1185,7 +1187,8 @@ namespace Nox
         if (Project::GetActive())
         {
             m_BaseDirectory = Project::GetActiveAssetDirectory();
-            if (m_CurrentDirectory.empty() || !IsInside(m_CurrentDirectory, m_BaseDirectory) && m_CurrentDirectory != m_BaseDirectory)
+            UpdateScriptsDirectory();
+            if (m_CurrentDirectory.empty() || (!IsInside(m_CurrentDirectory, m_BaseDirectory) && !InScriptsFolder()))
                 m_CurrentDirectory = m_BaseDirectory;
         }
 
@@ -1228,8 +1231,8 @@ namespace Nox
         m_PathBar = Ref<ContentPathBar>(new ContentPathBar());
         m_PathBar->OnNavigate = [this](int segment)
         {
-            std::filesystem::path target = m_BaseDirectory;
-            const std::filesystem::path relative = m_CurrentDirectory.lexically_relative(m_BaseDirectory);
+            std::filesystem::path target = RootOf(m_CurrentDirectory);
+            const std::filesystem::path relative = m_CurrentDirectory.lexically_relative(target);
             int index = 0;
             for (const auto& part : relative)
             {
@@ -1363,6 +1366,8 @@ namespace Nox
 
     std::filesystem::path ContentBrowserPanel::CurrentFolder() const
     {
+        if (InScriptsFolder())
+            return {};
         const std::filesystem::path relative = m_CurrentDirectory.lexically_relative(m_BaseDirectory);
         return relative == "." ? std::filesystem::path() : relative;
     }
@@ -1421,6 +1426,7 @@ namespace Nox
             m_CurrentDirectory = m_BaseDirectory;
             m_Back.clear();
             m_Forward.clear();
+            UpdateScriptsDirectory();
             Refresh();
         }
 
@@ -1431,6 +1437,7 @@ namespace Nox
         if (m_RescanTimer > 0.5f)
         {
             m_RescanTimer = 0.0f;
+            UpdateScriptsDirectory(); // (Project Settings can move it; it can be made or deleted outside the editor)
             std::error_code error;
             const auto stamp = std::filesystem::last_write_time(m_CurrentDirectory, error);
             if ((!error && stamp != m_FolderStamp) || assets->GetAssetRegistry().size() != m_RegistrySize)
@@ -1517,6 +1524,8 @@ namespace Nox
         std::vector<NoxUI::UITreeNode> nodes;
         nodes.push_back(build(m_BaseDirectory, "Assets", 0));
         nodes.front().Expanded = true;
+        if (!m_ScriptsDirectory.empty())
+            nodes.push_back(build(m_ScriptsDirectory, RootLabel(m_ScriptsDirectory), 0)); // (C# code: Unreal's C++ Classes root)
         // The same folders, opened the same way: the tree keeps its rows (and its scroll position, its hover).
         size_t signature = 0;
         std::function<void(const NoxUI::UITreeNode&)> hash = [&](const NoxUI::UITreeNode& node)
@@ -1525,7 +1534,8 @@ namespace Nox
             for (const NoxUI::UITreeNode& child : node.Children)
                 hash(child);
         };
-        hash(nodes.front());
+        for (const NoxUI::UITreeNode& node : nodes)
+            hash(node);
         if (signature != m_TreeSignature)
         {
             m_TreeSignature = signature;
@@ -1599,6 +1609,25 @@ namespace Nox
                     continue;
                 m_Entries.push_back({ absolute, metadata.FilePath.stem().string(), metadata.FilePath.extension().string(), handle, metadata.Type });
             }
+            // In the scripts folder: its C# files (not in the registry).
+            if (InScriptsFolder() && PassesFilter(AssetType::None, true))
+            {
+                for (auto it = std::filesystem::recursive_directory_iterator(m_CurrentDirectory, error);
+                     !error && it != std::filesystem::recursive_directory_iterator(); it.increment(error))
+                {
+                    if (it->path().filename().string().rfind('.', 0) == 0)
+                    {
+                        it.disable_recursion_pending();
+                        continue;
+                    }
+                    if (it->path().extension() != ".cs")
+                        continue;
+                    const std::string name = ToLower(it->path().filename().string());
+                    if (std::all_of(words.begin(), words.end(), [&name](const std::string& w) { return name.find(w) != std::string::npos; }))
+                        m_Entries.push_back({ it->path(), it->path().stem().string(), ".cs", 0, AssetType::None, false, true });
+                }
+                error.clear();
+            }
             std::sort(m_Entries.begin(), m_Entries.end(), [](const ContentEntry& a, const ContentEntry& b) { return ToLower(a.Name) < ToLower(b.Name); });
             if (m_Tiles)
                 m_Tiles->ResetForNewEntries(newListing);
@@ -1653,8 +1682,9 @@ namespace Nox
     {
         if (m_PathBar)
         {
-            std::vector<std::string> segments = { "Assets" };
-            const std::filesystem::path relative = m_CurrentDirectory.lexically_relative(m_BaseDirectory);
+            const std::filesystem::path root = RootOf(m_CurrentDirectory);
+            std::vector<std::string> segments = { RootLabel(root) };
+            const std::filesystem::path relative = m_CurrentDirectory.lexically_relative(root);
             for (const auto& part : relative)
             {
                 if (part != "." && !part.empty())
@@ -1727,8 +1757,49 @@ namespace Nox
 
     void ContentBrowserPanel::GoUp()
     {
-        if (m_CurrentDirectory.lexically_normal() != m_BaseDirectory.lexically_normal())
+        if (m_CurrentDirectory.lexically_normal() != RootOf(m_CurrentDirectory).lexically_normal())
             NavigateTo(m_CurrentDirectory.parent_path());
+    }
+
+    bool ContentBrowserPanel::InScriptsFolder() const
+    {
+        return !m_ScriptsDirectory.empty() && IsInside(m_CurrentDirectory, m_ScriptsDirectory);
+    }
+
+    std::filesystem::path ContentBrowserPanel::RootOf(const std::filesystem::path& folder) const
+    {
+        return !m_ScriptsDirectory.empty() && IsInside(folder, m_ScriptsDirectory) ? m_ScriptsDirectory : m_BaseDirectory;
+    }
+
+    std::string ContentBrowserPanel::RootLabel(const std::filesystem::path& root) const
+    {
+        if (root != m_ScriptsDirectory || !Project::GetActive())
+            return "Assets";
+        const std::filesystem::path relative = root.lexically_relative(Project::GetActiveProjectDirectory().lexically_normal());
+        return relative.empty() ? root.filename().string() : relative.generic_string();
+    }
+
+    void ContentBrowserPanel::UpdateScriptsDirectory()
+    {
+        std::filesystem::path scripts;
+        if (Project::GetActive())
+        {
+            std::error_code error;
+            scripts = Project::GetActiveScriptsDirectory().lexically_normal();
+            if (IsInside(scripts, m_BaseDirectory.lexically_normal()) || !std::filesystem::is_directory(scripts, error))
+                scripts.clear();
+        }
+        if (scripts == m_ScriptsDirectory)
+            return;
+        const bool wasInside = InScriptsFolder();
+        m_ScriptsDirectory = scripts;
+        if (wasInside && !InScriptsFolder())
+        {
+            m_CurrentDirectory = m_BaseDirectory; // (the folder moved or went away)
+            m_Back.clear();
+            m_Forward.clear();
+        }
+        Refresh();
     }
 
     void ContentBrowserPanel::Activate(const ContentEntry& entry)
@@ -2178,7 +2249,8 @@ namespace Nox
         NoxUI::UIContext* ctx = NoxUI::UIContext::GetCurrent();
         if (!ctx)
             return;
-        NoxUI::UIModal::ShowPrompt(*ctx, "New Folder", "Name of the folder, in " + (CurrentFolder().empty() ? std::string("Assets") : CurrentFolder().generic_string()),
+        NoxUI::UIModal::ShowPrompt(*ctx, "New Folder", "Name of the folder, in " + RootLabel(RootOf(m_CurrentDirectory)) +
+            (m_CurrentDirectory == RootOf(m_CurrentDirectory) ? std::string() : "/" + m_CurrentDirectory.lexically_relative(RootOf(m_CurrentDirectory)).generic_string()),
             "New Folder", "Folder name", [this](const std::string& name)
             {
                 if (name.empty() || name.find_first_of("\\/:*?\"<>|") != std::string::npos)
@@ -2307,8 +2379,18 @@ namespace Nox
         NoxUI::UIContext* ctx = NoxUI::UIContext::GetCurrent();
         if (!ctx || !Project::GetActive())
             return;
-        NoxUI::UIModal::ShowPrompt(*ctx, "New C# Script", "Class name (letters, digits and _). The file goes to Scripts/Source and opens in your code editor.",
-            "NewBehaviour", "ClassName", [this](const std::string& className)
+        // Where it goes: the open folder when that is in the scripts folder, else the scripts folder itself (its Source/ in a project
+        // that keeps one, as projects made before 2026-12-18 do).
+        const std::filesystem::path scripts = Project::GetActiveScriptsDirectory().lexically_normal();
+        std::error_code folderError;
+        const std::filesystem::path sourceDirectory = IsInside(m_CurrentDirectory, scripts) ? m_CurrentDirectory
+            : std::filesystem::is_directory(scripts / "Source", folderError) ? scripts / "Source" : scripts;
+        std::filesystem::path shownFolder = sourceDirectory.lexically_relative(Project::GetActiveProjectDirectory().lexically_normal());
+        if (shownFolder.empty() || *shownFolder.begin() == "..")
+            shownFolder = sourceDirectory;
+        NoxUI::UIModal::ShowPrompt(*ctx, "New C# Script", "Class name (letters, digits and _). The file goes to " + shownFolder.generic_string() +
+            " and opens in your code editor.",
+            "NewBehaviour", "ClassName", [this, scripts, sourceDirectory, shownFolder](const std::string& className)
             {
                 const bool valid = !className.empty() && (std::isalpha(static_cast<unsigned char>(className[0])) || className[0] == '_') &&
                     std::all_of(className.begin() + 1, className.end(), [](unsigned char ch) { return std::isalnum(ch) || ch == '_'; });
@@ -2324,14 +2406,13 @@ namespace Nox
                 if (std::isdigit(static_cast<unsigned char>(scriptNamespace.front())))
                     scriptNamespace.insert(scriptNamespace.begin(), '_');
 
-                const std::filesystem::path sourceDirectory = m_BaseDirectory / "Scripts/Source";
                 const std::filesystem::path scriptPath = sourceDirectory / (className + ".cs");
                 if (std::filesystem::exists(scriptPath))
                 {
-                    Notify(NoxUI::UINotificationSeverity::Error, "Script not created", "Scripts/Source/" + className + ".cs already exists.");
+                    Notify(NoxUI::UINotificationSeverity::Error, "Script not created", (shownFolder / (className + ".cs")).generic_string() + " already exists.");
                     return;
                 }
-                const std::filesystem::path projectTemplate = m_BaseDirectory / "Scripts/Templates/CSharpBehaviour.cs.template";
+                const std::filesystem::path projectTemplate = scripts / "Templates/CSharpBehaviour.cs.template";
                 const std::filesystem::path editorTemplate = std::filesystem::path(Application::GetExecutableRootPath()) / "assets/Templates/CSharpBehaviour.cs.template";
                 const std::filesystem::path templatePath = std::filesystem::exists(projectTemplate) ? projectTemplate
                     : std::filesystem::exists(editorTemplate) ? editorTemplate : std::filesystem::path("assets/Templates/CSharpBehaviour.cs.template");
@@ -2358,7 +2439,7 @@ namespace Nox
                     return;
                 }
                 output.close();
-                Notify(NoxUI::UINotificationSeverity::Success, "C# script created", "Scripts/Source/" + className + ".cs");
+                Notify(NoxUI::UINotificationSeverity::Success, "C# script created", (shownFolder / (className + ".cs")).generic_string());
                 NavigateTo(sourceDirectory);
                 const std::string url = "file:///" + scriptPath.generic_string();
                 SDL_OpenURL(url.c_str());
@@ -2434,6 +2515,28 @@ namespace Nox
         const std::filesystem::path relativeToRoot = source.lexically_relative(assetRoot);
         const bool insideProject = !relativeToRoot.empty() && relativeToRoot != "." && relativeToRoot.generic_string().rfind("..", 0) != 0;
         const std::string extension = ToLower(path.extension().string());
+
+        // The scripts folder takes C# files only (copied in; the next script build compiles them); assets go into Assets.
+        if (InScriptsFolder())
+        {
+            if (extension != ".cs")
+            {
+                Notify(NoxUI::UINotificationSeverity::Warning, "Not imported",
+                       path.filename().string() + ": the scripts folder holds C# code only. Open a folder under Assets to import it.");
+                return;
+            }
+            const std::filesystem::path destination = m_CurrentDirectory / path.filename();
+            if (std::filesystem::exists(destination, error))
+            {
+                Notify(NoxUI::UINotificationSeverity::Error, "Not copied", destination.filename().string() + " is already in this folder.");
+                return;
+            }
+            std::filesystem::copy_file(source, destination, error);
+            if (error)
+                Notify(NoxUI::UINotificationSeverity::Error, "Not copied", error.message());
+            Refresh();
+            return;
+        }
 
         // A model (glTF, MagicaVoxel .vox): the import dialog (the files are copied only when it is confirmed, so Cancel leaves nothing behind).
         if (extension == ".gltf" || extension == ".glb" || extension == ".vox")
@@ -2814,6 +2917,13 @@ namespace Nox
         std::vector<NoxUI::UIMenuItem> items;
         items.push_back({ "New Folder", "", [this]() { NewFolder(); } });
         items.push_back({ "", "", {}, true });
+        if (InScriptsFolder())
+        {
+            // The scripts folder holds C# code only (assets go into Assets, as Unreal's C++ Classes hold no assets).
+            items.push_back({ "C# Script", "", [this]() { CreateScript(); }, false, true, false, false,
+                              "A behaviour class from the template, in this folder." });
+            return items;
+        }
         items.push_back({ "Material", "", [this]() { CreateMaterial(); }, false, true, false, false,
                           "A surface: base color, metallic, roughness, textures. Double-click it to edit it." });
         items.push_back({ "Material Graph", "", [this]() { CreateGraph(2); }, false, true, false, false,
@@ -2838,7 +2948,7 @@ namespace Nox
                           "Keys, mouse and gamepad bound to Input Actions; turned on with a priority (Project Settings > Input, or a script)." });
         items.push_back({ "", "", {}, true });
         items.push_back({ "C# Script", "", [this]() { CreateScript(); }, false, true, false, false,
-                          "A behaviour class from the template, in Scripts/Source." });
+                          "A behaviour class from the template, in the project's scripts folder." });
         return items;
     }
 
@@ -2846,7 +2956,8 @@ namespace Nox
     {
         std::vector<NoxUI::UIMenuItem> items = BuildAddMenu();
         items.push_back({ "", "", {}, true });
-        items.push_back({ "Import", "", [this]() { PickAndImport(); } });
+        if (!InScriptsFolder())
+            items.push_back({ "Import", "", [this]() { PickAndImport(); } });
         items.push_back({ "Show in Explorer", "", [this]() { ShowInExplorer(m_CurrentDirectory); } });
         return items;
     }

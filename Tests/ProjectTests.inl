@@ -61,25 +61,40 @@ static void TestProjectLibrary()
     CHECK(Contains(nproj, "Name: MyGame") && Contains(nproj, "FormatVersion: " + std::to_string(kProjectFormatVersion)) &&
           Contains(nproj, std::string("EngineVersion: ") + kEngineVersion) && Contains(nproj, "RenderQuality: Auto"),
           "the .nproj has the name, the format and engine version, Render Quality Auto");
-    const std::string csproj = ReadAll(directory / "Assets/Scripts/MyGame.csproj");
+    const std::string csproj = ReadAll(directory / "Scripts/MyGame.csproj");
+    CHECK(Contains(nproj, "ScriptsDirectory: \"Scripts\"") && Contains(nproj, "Binaries/Scripts/MyGame.dll") && !std::filesystem::exists(directory / "Assets/Scripts", error),
+          "the C# scripts live in Scripts/ beside Assets (the .nproj says so), the dll in Binaries/Scripts/; Assets holds content only");
     CHECK(Contains(csproj, "<AssemblyName>MyGame</AssemblyName>") && Contains(csproj, "<RootNamespace>MyGame</RootNamespace>") &&
           Contains(csproj, "<Compile Remove=\"Editor/**\" />"),
           "the scripts project is always made, named after the project, and excludes Editor/**");
-    CHECK(Contains(csproj, "$(MSBuildThisFileDirectory)../../Intermediate/Nox.Engine.props") && Contains(csproj, "$(NoxScriptCoreDll)") &&
+    CHECK(Contains(csproj, "<OutputPath>$(NoxProjectDir)Binaries/Scripts/</OutputPath>") &&
+          Contains(csproj, "<BaseIntermediateOutputPath>$(NoxProjectDir)Intermediate/Scripts/$(MSBuildProjectName)/</BaseIntermediateOutputPath>") &&
+          Contains(csproj, "<Import Project=\"Sdk.props\" Sdk=\"Microsoft.NET.Sdk\" />") && Contains(csproj, "<Import Project=\"Sdk.targets\" Sdk=\"Microsoft.NET.Sdk\" />"),
+          "the scripts project builds into Intermediate/Scripts/ and Binaries/Scripts/, not beside the sources");
+    {
+        bool clean = true; // (an XML comment cannot hold "--": MSBuild refuses the project)
+        for (size_t at = csproj.find("<!--"); at != std::string::npos; at = csproj.find("<!--", at + 4))
+        {
+            const size_t end = csproj.find("-->", at + 4);
+            clean = clean && end != std::string::npos && csproj.substr(at + 4, end - at - 4).find("--") == std::string::npos;
+        }
+        CHECK(clean, "the scripts project's comments hold no --");
+    }
+    CHECK(Contains(csproj, "$(MSBuildThisFileDirectory)../Intermediate/Nox.Engine.props") && Contains(csproj, "$(NoxScriptCoreDll)") &&
           Contains(csproj, "$(NoxScriptCoreProject)"), "the scripts project finds the engine through Intermediate/Nox.Engine.props");
     CHECK(!Contains(csproj, ":/") && !Contains(csproj, "<HintPath>/") && !Contains(csproj, "Include=\"/"), "the scripts project holds no absolute path");
     const std::string props = ReadAll(directory / "Intermediate/Nox.Engine.props");
     CHECK(Contains(props, "<NoxScriptCoreDll>") && Contains(props, "<NoxScriptCoreProject>") && Contains(props, kEngineVersion),
           "Intermediate/Nox.Engine.props is written with this computer's engine");
-    const std::string flyCamera = ReadAll(directory / "Assets/Scripts/Source/FlyCamera.cs");
-    CHECK(Contains(ReadAll(directory / "Assets/Scripts/Source/Rotator.cs"), "namespace MyGame;") &&
+    const std::string flyCamera = ReadAll(directory / "Scripts/FlyCamera.cs");
+    CHECK(Contains(ReadAll(directory / "Scripts/Rotator.cs"), "namespace MyGame;") &&
           Contains(flyCamera, "namespace MyGame;") && Contains(flyCamera, "public sealed class FlyCamera : EntityBehaviour") &&
-          !std::filesystem::exists(directory / "Assets/Scripts/Source/FreeCamera.cs"),
+          !std::filesystem::exists(directory / "Scripts/FreeCamera.cs") && !std::filesystem::exists(directory / "Scripts/Source"),
           "the example behaviours Rotator and FlyCamera are written in the project's namespace");
 #ifdef NOX_TESTS_SOURCE_DIR
     {
         // The template's FlyCamera is the sample project's, word for word but the namespace (the user's camera: the editor's feel).
-        std::string sample = ReadAll(std::filesystem::path(NOX_TESTS_SOURCE_DIR) / "Facerun/Assets/Scripts/Source/FlyCamera.cs");
+        std::string sample = ReadAll(std::filesystem::path(NOX_TESTS_SOURCE_DIR) / "Facerun/Scripts/Source/FlyCamera.cs");
         sample.erase(std::remove(sample.begin(), sample.end(), '\r'), sample.end());
         std::string generated = flyCamera;
         generated.erase(std::remove(generated.begin(), generated.end(), '\r'), generated.end());
@@ -89,8 +104,8 @@ static void TestProjectLibrary()
     }
 #endif
     const std::string gitignore = ReadAll(directory / ".gitignore");
-    CHECK(Contains(gitignore, ".nox/") && Contains(gitignore, "Intermediate/") && Contains(gitignore, "Saved/") && Contains(gitignore, "Assets/Scripts/obj/"),
-          "the .gitignore leaves out .nox/ (the MCP token), Intermediate/, Saved/ and the scripts' build output");
+    CHECK(Contains(gitignore, ".nox/") && Contains(gitignore, "Intermediate/") && Contains(gitignore, "Saved/") && Contains(gitignore, "Binaries/"),
+          "the .gitignore leaves out .nox/ (the MCP token), Intermediate/, Saved/ and Binaries/ (the scripts' build output)");
     const std::string attributes = ReadAll(directory / ".gitattributes");
     CHECK(Contains(attributes, "* text=auto") && Contains(attributes, "*.png binary") && Contains(attributes, "*.nsmesh binary") && !Contains(attributes, "lfs"),
           "the .gitattributes normalises text and marks pictures and cooked assets binary (no LFS)");
@@ -133,10 +148,11 @@ static void TestProjectLibrary()
     CHECK(!sourceFile.empty(), "the template's source project is made ({})", createError);
     const std::filesystem::path source = sourceFile.parent_path();
     WriteAll(source / "Assets/Scenes/Main.nox", "Scene: Main\nEntities:\n  - Entity: 1\n    ScriptComponent:\n      Classes:\n        - TplSource.FreeCamera\n        - Other.Thing\n");
-    WriteAll(source / "Assets/Scripts/Source/Helper.cs", "namespace TplSource;\nclass TplSourceHelper { string s = \"TplSource.Rotator\"; }\n");
+    WriteAll(source / "Scripts/Helper.cs", "namespace TplSource;\nclass TplSourceHelper { string s = \"TplSource.Rotator\"; }\n");
     WriteAll(source / ".nox/mcp-token", "secret");
-    WriteAll(source / "Assets/Scripts/bin/Release/TplSource.dll", "x");
-    WriteAll(source / "Assets/Scripts/obj/x.json", "x");
+    WriteAll(source / "Binaries/Scripts/TplSource.dll", "x");
+    WriteAll(source / "Intermediate/Scripts/TplSource/x.json", "x");
+    WriteAll(source / "Scripts/bin/Release/TplSource.dll", "x"); // (an older build's output beside the sources)
     WriteAll(source / "Saved/Thumbnail.png", "png");
     std::string templateError;
     const std::filesystem::path templateFolder = ProjectLibrary::SaveProjectAsTemplate(sourceFile, "My Base", "A base for my games\nsecond line", templateError);
@@ -144,9 +160,9 @@ static void TestProjectLibrary()
     CHECK(std::filesystem::exists(templateFolder / "Template.yaml", error) && std::filesystem::exists(templateFolder / "Project/TplSource.nproj", error) &&
           std::filesystem::exists(templateFolder / "Template.png", error), "the template has Template.yaml, Template.png and the project's files");
     CHECK(!std::filesystem::exists(templateFolder / "Project/.nox", error) && !std::filesystem::exists(templateFolder / "Project/Intermediate", error) &&
-          !std::filesystem::exists(templateFolder / "Project/Saved", error) && !std::filesystem::exists(templateFolder / "Project/Assets/Scripts/bin", error) &&
-          !std::filesystem::exists(templateFolder / "Project/Assets/Scripts/obj", error),
-          "the template leaves out .nox/ (the token), Intermediate/, Saved/ and the scripts' bin/ obj/");
+          !std::filesystem::exists(templateFolder / "Project/Saved", error) && !std::filesystem::exists(templateFolder / "Project/Binaries", error) &&
+          !std::filesystem::exists(templateFolder / "Project/Scripts/bin", error) && std::filesystem::exists(templateFolder / "Project/Scripts/Helper.cs", error),
+          "the template keeps Scripts/ and leaves out .nox/ (the token), Intermediate/, Saved/, Binaries/ and an old bin/");
     CHECK(ProjectLibrary::SaveProjectAsTemplate(sourceFile, "bad/name", "", templateError).empty(), "a template name with / is refused");
 
     templates = ProjectLibrary::ListTemplates();
@@ -163,12 +179,12 @@ static void TestProjectLibrary()
         const std::string factoryProject = ReadAll(factory / "Factory.nproj");
         CHECK(Contains(factoryProject, "Name: Factory") && Contains(factoryProject, "Factory.dll") && !Contains(factoryProject, "TplSource"),
               "its .nproj is Factory.nproj, Name and script module renamed");
-        CHECK(!std::filesystem::exists(factory / "TplSource.nproj", error) && !std::filesystem::exists(factory / "Assets/Scripts/TplSource.csproj", error),
+        CHECK(!std::filesystem::exists(factory / "TplSource.nproj", error) && !std::filesystem::exists(factory / "Scripts/TplSource.csproj", error),
               "the template's names are gone");
-        const std::string factoryCsproj = ReadAll(factory / "Assets/Scripts/Factory.csproj");
+        const std::string factoryCsproj = ReadAll(factory / "Scripts/Factory.csproj");
         CHECK(Contains(factoryCsproj, "<AssemblyName>Factory</AssemblyName>") && Contains(factoryCsproj, "<RootNamespace>Factory</RootNamespace>"),
               "its scripts project is Factory.csproj");
-        const std::string helper = ReadAll(factory / "Assets/Scripts/Source/Helper.cs");
+        const std::string helper = ReadAll(factory / "Scripts/Helper.cs");
         CHECK(Contains(helper, "namespace Factory;") && Contains(helper, "TplSourceHelper") && Contains(helper, "\"Factory.Rotator\""),
               "C# sources: namespace and qualified names renamed, other identifiers kept ({})", helper);
         const std::string scene = ReadAll(factory / "Assets/Scenes/Main.nox");
@@ -203,6 +219,66 @@ static void TestProjectLibrary()
     const std::string relativeText = "<Project Sdk=\"Microsoft.NET.Sdk\">\n  <ItemGroup>\n    <ProjectReference Include=\"../../../NoxScriptCore/Nox.ScriptCore.csproj\" />\n  </ItemGroup>\n</Project>\n";
     WriteAll(relative, relativeText);
     CHECK(!ProjectLibrary::UpgradeScriptsProject(relative, root / "Sample") && ReadAll(relative) == relativeText, "a relative engine reference is left as it is");
+
+    // A project made before 2026-12-18 (scripts in Assets/Scripts, bin/ obj/ beside them) has its scripts moved to Scripts/ when it opens.
+    {
+        const std::filesystem::path O = root / "Layout/OldGame";
+        WriteAll(O / "Assets/Scripts/OldGame.csproj",
+                 "<Project Sdk=\"Microsoft.NET.Sdk\">\n  <PropertyGroup>\n    <AssemblyName>OldGame</AssemblyName>\n  </PropertyGroup>\n"
+                 "  <Import Project=\"$(MSBuildThisFileDirectory)../../Intermediate/Nox.Engine.props\" />\n"
+                 "  <ItemGroup>\n    <ProjectReference Include=\"..\\..\\..\\Shared\\Shared.csproj\" />\n  </ItemGroup>\n</Project>\n");
+        WriteAll(O / "Assets/Scripts/Source/Mover.cs", "namespace OldGame; public class Mover {}\n");
+        WriteAll(O / "Assets/Scripts/bin/Release/OldGame.dll", "old");
+        WriteAll(O / "Assets/Scripts/obj/OldGame.AssemblyInfo.cs", "dup");
+        WriteAll(O / "Assets/Scenes/Main.nox", "Scene: x");
+        WriteAll(O / ".gitignore", "Intermediate/\nSaved/\n");
+        ProjectConfig config;
+        config.Name = "OldGame";
+        config.AssetDirectory = "Assets";
+        config.ScriptModulePath = "Scripts/Binaries/OldGame.dll";
+        config.EditorScriptModulePath = "Scripts/Editor/bin/Debug/OldGame.Editor.dll";
+        WriteAll(O / "Scripts/notes.txt", "mine");
+        bool changed = true;
+        std::string why = ProjectLibrary::MigrateScriptsLayout(O, O / "Assets", config, changed);
+        CHECK(!changed && !why.empty() && std::filesystem::exists(O / "Assets/Scripts/OldGame.csproj", error) && ReadAll(O / "Scripts/notes.txt") == "mine" &&
+              config.ScriptsDirectory.empty(), "layout: a Scripts/ that holds files blocks the move and nothing changes ({})", why);
+        std::filesystem::remove_all(O / "Scripts", error);
+        why = ProjectLibrary::MigrateScriptsLayout(O, O / "Assets", config, changed);
+        CHECK(changed && why.empty() && !std::filesystem::exists(O / "Assets/Scripts", error) && std::filesystem::exists(O / "Scripts/Source/Mover.cs", error) &&
+              std::filesystem::exists(O / "Assets/Scenes/Main.nox", error), "layout: Assets/Scripts moved to Scripts/, the assets untouched ({})", why);
+        CHECK(!std::filesystem::exists(O / "Scripts/bin", error) && !std::filesystem::exists(O / "Scripts/obj", error), "layout: the old bin/ and obj/ are gone");
+        CHECK(config.ScriptsDirectory == "Scripts" && config.ScriptModulePath == std::filesystem::path("Binaries/Scripts/OldGame.dll") &&
+              config.EditorScriptModulePath.empty(), "layout: the .nproj fields say Scripts and Binaries/Scripts/OldGame.dll");
+        const std::string moved = ReadAll(O / "Scripts/OldGame.csproj");
+        CHECK(Contains(moved, "$(MSBuildThisFileDirectory)../Intermediate/Nox.Engine.props") && Contains(moved, "../../Shared/Shared.csproj") &&
+              Contains(moved, "<NoxProjectDir>") && Contains(moved, "Sdk.targets"), "layout: relative paths follow the move, the output is redirected");
+        CHECK(Contains(ReadAll(O / ".gitignore"), "Binaries/"), "layout: the .gitignore gets Binaries/");
+        CHECK(ProjectLibrary::MigrateScriptsLayout(O, O / "Assets", config, changed).empty() && !changed, "layout: opening again changes nothing");
+        WriteAll(O / "Assets/Scripts/obj/x.json", "x");
+        ProjectLibrary::MigrateScriptsLayout(O, O / "Assets", config, changed);
+        CHECK(!std::filesystem::exists(O / "Assets/Scripts", error), "layout: an Assets/Scripts that git left with only build output is removed");
+        WriteAll(O / "Assets/Scripts/Keep.cs", "// mine");
+        why = ProjectLibrary::MigrateScriptsLayout(O, O / "Assets", config, changed);
+        CHECK(std::filesystem::exists(O / "Assets/Scripts/Keep.cs", error) && Contains(why, "Keep.cs"),
+              "layout: a C# file left in Assets/Scripts stays, and the user is told it is not built ({})", why);
+        std::filesystem::remove_all(O / "Assets/Scripts", error);
+        std::string moveError;
+        CHECK(!ProjectLibrary::MoveScriptsFolder(O, O / "Assets", config, "../Outside", moveError), "layout: a scripts folder outside the project is refused");
+        CHECK(!ProjectLibrary::MoveScriptsFolder(O, O / "Assets", config, "Binaries/Scripts", moveError), "layout: Binaries/ is refused");
+        CHECK(!ProjectLibrary::MoveScriptsFolder(O, O / "Assets", config, "Assets", moveError), "layout: the Assets folder is refused");
+        moveError.clear();
+        CHECK(ProjectLibrary::MoveScriptsFolder(O, O / "Assets", config, "Code/Game", moveError) && moveError.empty(), "layout: moved to Code/Game ({})", moveError);
+        const std::string deeper = ReadAll(O / "Code/Game/OldGame.csproj");
+        CHECK(config.ScriptsDirectory == "Code/Game" && Contains(deeper, "'../..'") && Contains(deeper, "$(MSBuildThisFileDirectory)../../Intermediate/Nox.Engine.props") &&
+              Contains(deeper, "../../../Shared/Shared.csproj"), "layout: its paths and NoxProjectDir follow");
+        const std::string plain = "<Project Sdk=\"Microsoft.NET.Sdk\">\n</Project>\n";
+        const auto redirected = ProjectLibrary::RedirectedScriptsProject(plain, O, O / "Scripts");
+        const auto deeperProject = redirected ? ProjectLibrary::RedirectedScriptsProject(*redirected, O, O / "Code/Game") : std::nullopt;
+        CHECK(redirected && Contains(*redirected, "'..'))</NoxProjectDir>") && deeperProject && Contains(*deeperProject, "'../..'))</NoxProjectDir>") &&
+              deeperProject->find("<NoxProjectDir>") == deeperProject->rfind("<NoxProjectDir>") &&
+              !ProjectLibrary::RedirectedScriptsProject("<Project Sdk=\"Godot.NET.Sdk/4.3.0\">\n</Project>\n", O, O / "Scripts"),
+              "layout: a plain SDK project is redirected (again only NoxProjectDir changes); another SDK is left alone");
+    }
 
     // GS0: .nproj Modules, Plugins, and EditorScriptModulePath round-trip + IsModuleEnabled semantics.
     {

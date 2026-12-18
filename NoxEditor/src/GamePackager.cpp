@@ -361,21 +361,40 @@ namespace Nox
         }
         const std::filesystem::path& assetDirectory = plan->AssetDirectory;
         std::vector<std::filesystem::path> scripts;
-        for (auto it = std::filesystem::recursive_directory_iterator(assetDirectory, error); !error && it != std::filesystem::recursive_directory_iterator(); it.increment(error))
+        // The C# sources name assets too: the scripts folder (Scripts/ beside Assets since 2026-12-18, Assets/Scripts before) and any
+        // .cs among the assets. GS0: editor-only scripts (<scripts>/Editor/) are left out of packaged dependency scans.
+        const std::filesystem::path scriptsDirectory = Project::GetActiveScriptsDirectory().lexically_normal();
+        std::vector<std::filesystem::path> scanned = { assetDirectory };
+        if (!scriptsDirectory.empty())
         {
-            // GS0: exclude editor-only scripts (Assets/Scripts/Editor/) from packaged dependency scans.
-            if (it->is_directory(error))
+            const std::filesystem::path inside = scriptsDirectory.lexically_relative(assetDirectory.lexically_normal());
+            if (inside.empty() || *inside.begin() == "..")
+                scanned.push_back(scriptsDirectory);
+        }
+        for (const std::filesystem::path& root : scanned)
+        {
+            for (auto it = std::filesystem::recursive_directory_iterator(root, error); !error && it != std::filesystem::recursive_directory_iterator();
+                 it.increment(error))
             {
-                const std::string folder = Lower(it->path().filename().string());
-                const std::string parent = Lower(it->path().parent_path().filename().string());
-                if (folder == "editor" && parent == "scripts")
+                if (it->is_directory(error))
                 {
-                    it.disable_recursion_pending();
-                    continue;
+                    const std::string folder = Lower(it->path().filename().string());
+                    const std::string parent = Lower(it->path().parent_path().filename().string());
+                    if (folder == "editor" && (parent == "scripts" || it->path().parent_path().lexically_normal() == scriptsDirectory))
+                    {
+                        it.disable_recursion_pending();
+                        continue;
+                    }
+                    if (folder == "bin" || folder == "obj")
+                    {
+                        it.disable_recursion_pending();
+                        continue;
+                    }
                 }
+                if (it->is_regular_file(error) && it->path().extension() == ".cs")
+                    scripts.push_back(it->path());
             }
-            if (it->is_regular_file(error) && it->path().extension() == ".cs")
-                scripts.push_back(it->path());
+            error.clear();
         }
         std::unordered_set<AssetHandle> assets = assetManager->CollectDependencies(roots, scripts);
         for (size_t found = 0;;)

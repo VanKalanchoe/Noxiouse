@@ -25,13 +25,13 @@ namespace Nox
         static void UnloadProjectAssembly();
         // The active project's script assembly (and Nox.ScriptCore): the newest of the one next to the executable
         // (Scripts/<Name>/<Name>.dll: the editor's CMake build, a packaged game), the project's ScriptModulePath, and the
-        // project's own build (Assets/Scripts/bin/<config>/<Name>.dll).
+        // project's own build (Binaries/Scripts/<Name>.dll; bin/<config>/ beside a .csproj made before 2026-12-18).
         static bool LoadProjectAssembly();
         // The project's script assembly name: the file name of ProjectConfig::ScriptModulePath, else the project's name.
         static std::string GetProjectAssemblyName();
-        // The project's C# project: the .csproj under Assets/Scripts (excluding Assets/Scripts/Editor; named like the assembly, else the first).
+        // The project's C# project: the .csproj in the scripts folder (Project::GetActiveScriptsDirectory, not its Editor/; named like the assembly, else the first).
         static std::filesystem::path GetProjectScriptsProject();
-        // Optional editor-only C# project under Assets/Scripts/Editor (GS0: loaded only by NoxEditor, stripped by GamePackager).
+        // Optional editor-only C# project in the scripts folder's Editor/ (GS0: loaded only by NoxEditor, stripped by GamePackager).
         static std::filesystem::path GetProjectEditorScriptsProject();
         // Where LoadProjectAssembly would load Nox.ScriptCore and the game assembly from (built files, not staged copies).
         static bool FindAssemblies(std::filesystem::path& coreAssembly, std::filesystem::path& gameAssembly);

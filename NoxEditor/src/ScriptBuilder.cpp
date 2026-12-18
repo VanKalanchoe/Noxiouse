@@ -6,6 +6,7 @@
 #include <iterator>
 
 #include "NoxCore/Core/Log.h"
+#include "NoxCore/Project/Project.h"
 #include "NoxCore/Scripting/ScriptEngine.h"
 #include "NoxCore/Utils/NOXWatcher.h"
 
@@ -64,7 +65,7 @@ namespace Nox
     {
         if (m_Project.empty())
         {
-            m_Status = "No C# project in the project's Assets/Scripts";
+            m_Status = "No C# project in the project's scripts folder (" + Project::GetActiveScriptsDirectory().generic_string() + ")";
             NOX_CORE_WARN("Scripts: {}", m_Status);
             return;
         }
@@ -90,7 +91,7 @@ namespace Nox
             }
         }
 #endif
-        // Refresh editor project discovery in case Assets/Scripts/Editor/*.csproj was added while the editor was open.
+        // Refresh editor project discovery in case <scripts folder>/Editor/*.csproj was added while the editor was open.
         if (m_EditorProject.empty() || !std::filesystem::exists(m_EditorProject, ignored))
             m_EditorProject = ScriptEngine::GetProjectEditorScriptsProject();
 

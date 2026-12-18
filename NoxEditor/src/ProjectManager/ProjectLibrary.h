@@ -1,8 +1,11 @@
 #pragma once
 
 #include <filesystem>
+#include <optional>
 #include <string>
 #include <vector>
+
+#include "NoxCore/Project/Project.h"
 
 // What the Project Manager and the editor share about projects on this computer: the recent list and the manager's settings (kept in
 // the user's settings folder, not in any project), reading a project's name, and making a new project's files. Like Unreal's Project
@@ -113,10 +116,33 @@ namespace Nox::ProjectLibrary
     void ClearPendingBasicScene(const std::filesystem::path& projectDirectory);
 
     // ------------------------------------------------------------------------------------------------------------------ scripts
-    // A C# scripts project for an existing project that has none (Assets/Scripts/<Name>.csproj + the example behaviours Rotator and
-    // FlyCamera), referencing the engine through the project's Intermediate/Nox.Engine.props (WriteEngineProps).
-    bool CreateScriptsProject(const std::filesystem::path& projectDirectory, const std::filesystem::path& assetDirectory, const std::string& name,
+    // A C# scripts project in `scriptsDirectory` (the project's Scripts/: <Name>.csproj + the example behaviours Rotator.cs and
+    // FlyCamera.cs straight in it), referencing the engine through the project's Intermediate/Nox.Engine.props (WriteEngineProps), its
+    // build output in Intermediate/Scripts/ and Binaries/Scripts/ (RedirectedScriptsProject).
+    bool CreateScriptsProject(const std::filesystem::path& projectDirectory, const std::filesystem::path& scriptsDirectory, const std::string& name,
                               std::string& error);
+    // A plain SDK .csproj (<Project Sdk="Microsoft.NET.Sdk">) with its build output moved out of its folder, Unreal's Binaries /
+    // Intermediate: explicit Sdk.props / Sdk.targets imports so BaseIntermediateOutputPath (obj) can be set before the SDK reads it;
+    // NoxProjectDir = the project folder relative to the .csproj; obj in Intermediate/Scripts/<csproj name>/, the dll in Binaries/Scripts/.
+    // One already redirected gets its NoxProjectDir updated. nullopt: not the plain SDK form (left to the user).
+    std::optional<std::string> RedirectedScriptsProject(const std::string& text, const std::filesystem::path& projectDirectory,
+                                                        const std::filesystem::path& scriptsDirectory);
+    // Why `relative` cannot be the scripts folder (empty: it can): a folder inside the project, not Intermediate/ Binaries/ Saved/ .nox/
+    // Build/ (the editor's), not the asset folder itself.
+    std::string ValidateScriptsFolder(const std::filesystem::path& projectDirectory, const std::filesystem::path& assetDirectory,
+                                      const std::filesystem::path& relative);
+    // Moves the scripts folder to `newRelative` (Project Settings > Scripts, and the move out of Assets/): the old build output (bin/,
+    // obj/, Binaries/) removed, the folder renamed, every .csproj in it with its relative paths made right and its output redirected,
+    // `config` updated (ScriptsDirectory; from the old layout also ScriptModulePath = Binaries/Scripts/<Name>.dll and the .gitignore).
+    // Refused, with nothing changed, when the target exists and is not empty. The caller saves the .nproj. On success `error` can
+    // still hold warnings for the user (the old folder not removed fully, a .csproj that could not be redirected).
+    bool MoveScriptsFolder(const std::filesystem::path& projectDirectory, const std::filesystem::path& assetDirectory, ProjectConfig& config,
+                           const std::filesystem::path& newRelative, std::string& error);
+    // On opening: a project made before 2026-12-18 (no ScriptsDirectory, a .csproj in Assets/Scripts) gets its scripts moved to Scripts/
+    // (`changed`: save the .nproj); a project whose scripts moved already loses an Assets/Scripts that holds only old build output. Returns
+    // why the scripts could not move, the move's warnings, or C# files left in Assets/Scripts that are no longer built (empty: all fine).
+    std::string MigrateScriptsLayout(const std::filesystem::path& projectDirectory, const std::filesystem::path& assetDirectory, ProjectConfig& config,
+                                     bool& changed);
     // Where this computer's engine is, for the scripts project: Intermediate/Nox.Engine.props with NoxScriptCoreDll (the
     // Nox.ScriptCore.dll next to this editor) or NoxScriptCoreProject (the repository's Nox.ScriptCore.csproj). Not in version control:
     // the editor writes it whenever the project opens (as Unity regenerates its .csproj files), so the project moves between folders and

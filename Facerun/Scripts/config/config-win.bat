@@ -8,7 +8,7 @@ if errorlevel 1 exit /b %errorlevel%
 
 dotnet sln "%SCRIPTS_DIR%\build\win\Facerun.sln" add ^
     "%SCRIPTS_DIR%\Facerun.csproj" ^
-    "%SCRIPTS_DIR%\..\..\..\NoxScriptCore\Nox.ScriptCore.csproj" >nul
+    "%SCRIPTS_DIR%\..\..\NoxScriptCore\Nox.ScriptCore.csproj" >nul
 if errorlevel 1 exit /b %errorlevel%
 
 echo.

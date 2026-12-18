@@ -35,8 +35,14 @@ namespace Nox
 
         std::filesystem::path AssetDirectory;
         std::filesystem::path AssetRegistryPath; // Relative to AssetDirectory
+        // The C# scripts' folder, relative to the project folder (Unreal's Source/ beside Content/): its .csproj and .cs files, never
+        // build output (obj goes to Intermediate/Scripts/, the dll to Binaries/Scripts/). Empty: a project made before 2026-12-18,
+        // whose scripts are still in Assets/Scripts (NoxEditor moves them when it opens the project).
+        std::filesystem::path ScriptsDirectory;
+        // The game's script assembly. Its file name names the assembly; the path is relative to the project folder when
+        // ScriptsDirectory is set (Binaries/Scripts/<Name>.dll), else to the asset folder (the old Scripts/Binaries/<Name>.dll).
         std::filesystem::path ScriptModulePath;
-        // Optional editor-only script assembly (GS0: Assets/Scripts/Editor/); empty auto-discovers <AssemblyName>.Editor.dll.
+        // Optional editor-only script assembly (GS0: <Scripts>/Editor/; relative like ScriptModulePath); empty auto-discovers <AssemblyName>.Editor.dll.
         std::filesystem::path EditorScriptModulePath;
         // Optional engine modules enabled for this project (GS0: e.g. Navigation, Spline, PlacementGrid, DistributionGraph, Voxel).
         // Empty means all built-in optional modules are available (backward-compatible default; subsystems stay lazy-initialized).
@@ -141,6 +147,20 @@ namespace Nox
         {
             NOX_CORE_ASSERT(s_ActiveProject);
             return s_ActiveProject->GetAssetRegistryPath();
+        }
+
+        // The C# scripts' folder (ProjectConfig::ScriptsDirectory; the old Assets/Scripts for a project not moved yet).
+        static std::filesystem::path GetActiveScriptsDirectory()
+        {
+            NOX_CORE_ASSERT(s_ActiveProject);
+            const std::filesystem::path& scripts = s_ActiveProject->m_Config.ScriptsDirectory;
+            return scripts.empty() ? GetAssetDirectory() / "Scripts" : GetProjectDirectory() / scripts;
+        }
+        // What ScriptModulePath / EditorScriptModulePath are relative to: the project folder in the 2026-12-18 layout, else the asset folder.
+        static std::filesystem::path GetActiveScriptModuleBase()
+        {
+            NOX_CORE_ASSERT(s_ActiveProject);
+            return s_ActiveProject->m_Config.ScriptsDirectory.empty() ? GetAssetDirectory() : GetProjectDirectory();
         }
 
         // TODO(Yan): move to asset manager when we have one

@@ -4,6 +4,7 @@
 #include <array>
 #include <cctype>
 #include <fstream>
+#include <optional>
 #include <regex>
 #include <sstream>
 
@@ -246,7 +247,7 @@ namespace Nox::ProjectLibrary
                    "}\n";
         }
 
-        // The sample project's FlyCamera (Facerun/Assets/Scripts/Source/FlyCamera.cs), word for word but the namespace: the editor
+        // The sample project's FlyCamera (Facerun/Scripts/Source/FlyCamera.cs), word for word but the namespace: the editor
         // camera's fly mode in Play (right mouse button looks, WASD / E / Q, Shift, the wheel changes the speed), the same feel as the
         // viewport. Keep the two the same.
         std::string FlyCameraSource(const std::string& name)
@@ -435,6 +436,80 @@ public sealed class FlyCamera : EntityBehaviour
                    "</Project>\n";
         }
 
+        // The csproj's own folder to the project folder, as MSBuild reads it ($(NoxProjectDir), ending in a slash).
+        std::string NoxProjectDirValue(const std::filesystem::path& projectDirectory, const std::filesystem::path& scriptsDirectory)
+        {
+            std::error_code error;
+            std::string relative = std::filesystem::relative(projectDirectory, scriptsDirectory, error).generic_string();
+            if (error || relative.empty())
+                relative = ".";
+            return "$([MSBuild]::NormalizeDirectory('$(MSBuildThisFileDirectory)', '" + relative + "'))";
+        }
+
+        // Paths written relative to a .csproj ("../../Intermediate/Nox.Engine.props", "../../../NoxScriptCore/Nox.ScriptCore.csproj")
+        // made right again after the .csproj moved from `from` to `to`.
+        std::string RelocatedRelativePaths(const std::string& text, const std::filesystem::path& from, const std::filesystem::path& to)
+        {
+            static const std::regex kRelative(R"(((?:\.\.[/\\])+)([^"'<>;\s)]*))");
+            std::string out;
+            auto last = text.cbegin();
+            for (auto it = std::sregex_iterator(text.begin(), text.end(), kRelative); it != std::sregex_iterator(); ++it)
+            {
+                const std::smatch& match = *it;
+                std::string written = match.str(0);
+                std::replace(written.begin(), written.end(), '\\', '/');
+                const std::filesystem::path target = (from / written).lexically_normal();
+                std::string moved = target.lexically_relative(to).generic_string();
+                if (moved.empty())
+                    moved = ".";
+                if (written.back() == '/' && moved.back() != '/')
+                    moved += '/';
+                out.append(last, match[0].first);
+                out += moved;
+                last = match[0].second;
+            }
+            out.append(last, text.cend());
+            return out;
+        }
+    }
+
+    std::optional<std::string> RedirectedScriptsProject(const std::string& text, const std::filesystem::path& projectDirectory,
+                                                        const std::filesystem::path& scriptsDirectory)
+    {
+        const std::string projectDir = NoxProjectDirValue(projectDirectory, scriptsDirectory);
+        static const std::regex kProjectDir("<NoxProjectDir>[^<]*</NoxProjectDir>");
+        if (std::regex_search(text, kProjectDir)) // (already redirected: only where the project folder is changes)
+            return std::regex_replace(text, kProjectDir, "<NoxProjectDir>" + projectDir + "</NoxProjectDir>", std::regex_constants::format_first_only);
+        static const std::regex kSdkProject(R"(<Project\s+Sdk\s*=\s*"Microsoft\.NET\.Sdk"\s*>)");
+        std::smatch header;
+        const size_t close = text.rfind("</Project>");
+        if (!std::regex_search(text, header, kSdkProject) || close == std::string::npos || close < static_cast<size_t>(header.position(0)))
+            return std::nullopt; // (not the plain SDK form: left as it is)
+        const std::string top =
+            "<Project>\n"
+            "  <!-- NoxEditor: the build output stays out of the scripts folder (Unreal's Binaries and Intermediate): obj goes to the\n"
+            "       project's Intermediate/Scripts/, the dll to Binaries/Scripts/. NoxProjectDir is the project folder, relative to this file. -->\n"
+            "  <PropertyGroup>\n"
+            "    <NoxProjectDir>" + projectDir + "</NoxProjectDir>\n"
+            "    <BaseIntermediateOutputPath>$(NoxProjectDir)Intermediate/Scripts/$(MSBuildProjectName)/</BaseIntermediateOutputPath>\n"
+            "  </PropertyGroup>\n"
+            "  <Import Project=\"Sdk.props\" Sdk=\"Microsoft.NET.Sdk\" />\n"
+            "  <PropertyGroup>\n"
+            "    <OutputPath>$(NoxProjectDir)Binaries/Scripts/</OutputPath>\n"
+            "  </PropertyGroup>\n"
+            "  <ItemGroup>\n"
+            "    <!-- (build output an older layout left here) -->\n"
+            "    <Compile Remove=\"bin/**;obj/**\" />\n"
+            "  </ItemGroup>";
+        const size_t start = static_cast<size_t>(header.position(0));
+        const size_t headerEnd = start + static_cast<size_t>(header.length(0));
+        return text.substr(0, start) + top + text.substr(headerEnd, close - headerEnd) + "  <Import Project=\"Sdk.targets\" Sdk=\"Microsoft.NET.Sdk\" />\n" +
+               text.substr(close);
+    }
+
+    namespace
+    {
+
         bool IsCSharpKeyword(const std::string& name)
         {
             static const std::array<const char*, 77> kKeywords = {
@@ -508,20 +583,24 @@ public sealed class FlyCamera : EntityBehaviour
             if (!WriteText(newProject, RenamedProjectFile(text, oldName, newName), error))
                 return false;
 
-            // The asset folder, as the .nproj says.
+            // The asset and scripts folders, as the .nproj says (no ScriptsDirectory: a template made before 2026-12-18, Assets/Scripts).
             std::filesystem::path assetDirectory = directory / "Assets";
+            std::filesystem::path scripts;
             try
             {
                 const YAML::Node data = YAML::LoadFile(newProject.string());
                 if (data["Project"]["AssetDirectory"])
                     assetDirectory = directory / data["Project"]["AssetDirectory"].as<std::string>();
+                if (data["Project"]["ScriptsDirectory"])
+                    scripts = directory / data["Project"]["ScriptsDirectory"].as<std::string>();
             }
             catch (const std::exception&)
             {
             }
+            if (scripts.empty())
+                scripts = assetDirectory / "Scripts";
 
             // The scripts project and the sources, scenes and prefabs that name its classes.
-            const std::filesystem::path scripts = assetDirectory / "Scripts";
             if (std::filesystem::exists(scripts / (oldName + ".csproj"), fileError))
             {
                 std::string csproj;
@@ -835,15 +914,13 @@ public sealed class FlyCamera : EntityBehaviour
     std::string GitIgnoreText()
     {
         return "# Made again by the editor on any computer: caches, builds, this computer's settings.\n"
+               "# (Intermediate/ also holds the scripts' obj, Binaries/ their dll.)\n"
                "Intermediate/\n"
+               "Binaries/\n"
                "Saved/\n"
                "Build/\n"
                "# The editor's MCP token (a secret) and screenshots.\n"
                ".nox/\n"
-               "# The scripts' build output.\n"
-               "Assets/Scripts/bin/\n"
-               "Assets/Scripts/obj/\n"
-               "Assets/Scripts/Binaries/\n"
                "# IDEs.\n"
                ".vs/\n"
                ".idea/\n"
@@ -964,8 +1041,6 @@ public sealed class FlyCamera : EntityBehaviour
         else
         {
             std::filesystem::create_directories(assets / "Scenes", fileError);
-            if (!fileError)
-                std::filesystem::create_directories(assets / "Scripts", fileError);
             if (fileError)
                 return fail("cannot create the folders in " + directory.generic_string() + ": " + fileError.message());
             if (!WriteText(assets / "AssetRegistry.nxr", "AssetRegistry: []\n", error))
@@ -982,12 +1057,13 @@ public sealed class FlyCamera : EntityBehaviour
                 "  StartScene: 0\n"
                 "  AssetDirectory: \"Assets\"\n"
                 "  AssetRegistryPath: \"AssetRegistry.nxr\"\n"
-                "  ScriptModulePath: \"Scripts/Binaries/" + name + ".dll\"\n"
+                "  ScriptsDirectory: \"Scripts\"\n"
+                "  ScriptModulePath: \"Binaries/Scripts/" + name + ".dll\"\n"
                 "  WorldUnitsPerMeter: " + units + "\n"
                 "  RenderQuality: Auto\n";
             if (!WriteText(projectFile, project, error))
                 return fail(error);
-            if (!CreateScriptsProject(directory, assets, name, error))
+            if (!CreateScriptsProject(directory, directory / "Scripts", name, error))
                 return fail(error);
 
             // The template's picture stands for the project in the Project Manager until the editor takes its screenshot (a missing
@@ -1101,26 +1177,301 @@ public sealed class FlyCamera : EntityBehaviour
         return true;
     }
 
-    bool CreateScriptsProject(const std::filesystem::path& projectDirectory, const std::filesystem::path& assetDirectory, const std::string& name,
+    bool CreateScriptsProject(const std::filesystem::path& projectDirectory, const std::filesystem::path& scriptsDirectory, const std::string& name,
                               std::string& error)
     {
-        const std::filesystem::path scripts = assetDirectory / "Scripts";
         std::error_code fileError;
-        std::filesystem::create_directories(scripts / "Source", fileError);
+        std::filesystem::create_directories(scriptsDirectory, fileError);
         if (fileError)
         {
-            error = "cannot create " + (scripts / "Source").generic_string() + ": " + fileError.message();
+            error = "cannot create " + scriptsDirectory.generic_string() + ": " + fileError.message();
             return false;
         }
-        // The same settings as the sample project's: a library the engine loads at run time, its output in bin/<Configuration>/
-        // (where the editor's script build and loader look).
-        if (!WriteText(scripts / (name + ".csproj"), ScriptsProjectText(name, EngineReferenceText(projectDirectory, scripts)), error))
+        // The same settings as the sample project's: a library the engine loads at run time; obj in Intermediate/Scripts/ and the dll in
+        // Binaries/Scripts/ (RedirectedScriptsProject), where the editor's script build and loader look. The scripts are the folder's
+        // own .cs files (any subfolders), no Source/ folder.
+        const std::optional<std::string> csproj =
+            RedirectedScriptsProject(ScriptsProjectText(name, EngineReferenceText(projectDirectory, scriptsDirectory)), projectDirectory, scriptsDirectory);
+        if (!csproj || !WriteText(scriptsDirectory / (name + ".csproj"), *csproj, error))
             return false;
-        if (!std::filesystem::exists(scripts / "Source/Rotator.cs", fileError) && !WriteText(scripts / "Source/Rotator.cs", RotatorSource(name), error))
+        if (!std::filesystem::exists(scriptsDirectory / "Rotator.cs", fileError) && !WriteText(scriptsDirectory / "Rotator.cs", RotatorSource(name), error))
             return false;
-        if (!std::filesystem::exists(scripts / "Source/FlyCamera.cs", fileError) &&
-            !WriteText(scripts / "Source/FlyCamera.cs", FlyCameraSource(name), error))
+        if (!std::filesystem::exists(scriptsDirectory / "FlyCamera.cs", fileError) &&
+            !WriteText(scriptsDirectory / "FlyCamera.cs", FlyCameraSource(name), error))
             return false;
         return WriteEngineProps(projectDirectory, error);
+    }
+
+    std::string ValidateScriptsFolder(const std::filesystem::path& projectDirectory, const std::filesystem::path& assetDirectory,
+                                      const std::filesystem::path& relative)
+    {
+        const std::filesystem::path normal = relative.lexically_normal();
+        if (relative.empty() || normal.empty() || normal == ".")
+            return "Type a folder name, e.g. Scripts.";
+        if (relative.is_absolute() || relative.has_root_name() || relative.has_root_directory())
+            return "The scripts folder is a folder inside the project, written relative to it (e.g. Scripts or Code/Game).";
+        for (const std::filesystem::path& part : normal)
+            if (part == "..")
+                return "The scripts folder must be inside the project folder.";
+        static const std::array<const char*, 5> kReserved = { "Intermediate", "Binaries", "Saved", ".nox", "Build" };
+        const std::string first = normal.begin()->string();
+        for (const char* reserved : kReserved)
+            if (first == reserved)
+                return first + "/ is the editor's own folder (made again on every computer); pick another one.";
+        const std::filesystem::path inProject = (projectDirectory / normal).lexically_normal();
+        const std::filesystem::path assets = assetDirectory.lexically_normal();
+        if (inProject == assets)
+            return "That is the asset folder itself.";
+        return {};
+    }
+
+    namespace
+    {
+        // Build output of the layout before 2026-12-18 (bin/, obj/ beside a .csproj, the old Binaries/): made again by any build.
+        bool IsOldBuildOutputFolder(const std::string& name) { return name == "bin" || name == "obj" || name == "Binaries"; }
+
+        void RemoveOldBuildOutput(const std::filesystem::path& scripts)
+        {
+            std::error_code error;
+            std::vector<std::filesystem::path> folders;
+            for (auto it = std::filesystem::recursive_directory_iterator(scripts, error); !error && it != std::filesystem::recursive_directory_iterator(); it.increment(error))
+            {
+                if (it->is_directory() && IsOldBuildOutputFolder(it->path().filename().string()))
+                {
+                    folders.push_back(it->path());
+                    it.disable_recursion_pending();
+                }
+            }
+            for (const std::filesystem::path& folder : folders)
+            {
+                std::error_code removeError;
+                std::filesystem::remove_all(folder, removeError);
+                if (removeError)
+                    NOX_CORE_WARN("Scripts: could not remove the old build output {}: {}", folder.generic_string(), removeError.message());
+                else
+                    NOX_CORE_INFO("Scripts: removed the old build output {}", folder.generic_string());
+            }
+        }
+
+        // True when the folder holds nothing but old build output (an Assets/Scripts that git left behind after the scripts moved).
+        bool OnlyOldBuildOutput(const std::filesystem::path& folder)
+        {
+            std::error_code error;
+            for (auto it = std::filesystem::recursive_directory_iterator(folder, error); !error && it != std::filesystem::recursive_directory_iterator(); it.increment(error))
+            {
+                if (it->is_directory())
+                {
+                    if (IsOldBuildOutputFolder(it->path().filename().string()))
+                        it.disable_recursion_pending();
+                    continue;
+                }
+                return false;
+            }
+            return !error;
+        }
+
+        // A project's .gitignore keeps the 2026-12-18 build folders out (only a file the project already has; nothing else in it changes).
+        void IgnoreBuildFolders(const std::filesystem::path& projectDirectory)
+        {
+            const std::filesystem::path file = projectDirectory / ".gitignore";
+            std::string text;
+            if (!ReadText(file, text))
+                return;
+            std::string added;
+            for (const char* line : { "Intermediate/", "Binaries/" })
+            {
+                const std::regex present("(^|\\n)/?" + std::string(line) + "\\r?(\\n|$)");
+                if (!std::regex_search(text, present))
+                    added += std::string(line) + "\n";
+            }
+            if (added.empty())
+                return;
+            if (!text.empty() && text.back() != '\n')
+                text += '\n';
+            text += "# The scripts' build output (obj and the dll, NoxEditor 2026-12-18).\n" + added;
+            std::string error;
+            if (!WriteText(file, text, error))
+                NOX_CORE_WARN("Scripts: {}", error);
+        }
+
+        // Moves a folder: a rename, or (another drive) a copy and then the old one removed.
+        bool MoveFolder(const std::filesystem::path& from, const std::filesystem::path& to, std::string& error)
+        {
+            std::error_code fileError;
+            std::filesystem::create_directories(to.parent_path(), fileError);
+            if (std::filesystem::exists(to, fileError) && std::filesystem::is_empty(to, fileError))
+                std::filesystem::remove(to, fileError);
+            fileError.clear();
+            std::filesystem::rename(from, to, fileError);
+            if (!fileError)
+                return true;
+            std::error_code copyError;
+            std::filesystem::copy(from, to, std::filesystem::copy_options::recursive, copyError);
+            if (copyError)
+            {
+                std::error_code ignored;
+                std::filesystem::remove_all(to, ignored);
+                error = "cannot move " + from.generic_string() + " to " + to.generic_string() + ": " + copyError.message();
+                return false;
+            }
+            std::filesystem::remove_all(from, fileError);
+            if (fileError)
+            {
+                // Everything is in the new place; only the old copy could not go (a code editor holding a file open, say).
+                error = "The scripts were copied to " + to.generic_string() + ", but the old folder could not be removed fully (" + fileError.message() +
+                        "; a code editor may hold it open): delete " + from.generic_string() + " yourself.";
+                NOX_CORE_WARN("Scripts: {}", error);
+            }
+            return true;
+        }
+
+        void AddWarning(std::string& warnings, const std::string& warning)
+        {
+            warnings += (warnings.empty() ? "" : " ") + warning;
+        }
+    }
+
+    bool MoveScriptsFolder(const std::filesystem::path& projectDirectory, const std::filesystem::path& assetDirectory, ProjectConfig& config,
+                           const std::filesystem::path& newRelative, std::string& error)
+    {
+        if (const std::string invalid = ValidateScriptsFolder(projectDirectory, assetDirectory, newRelative); !invalid.empty())
+        {
+            error = invalid;
+            return false;
+        }
+        const bool oldLayout = config.ScriptsDirectory.empty();
+        const std::filesystem::path from = (oldLayout ? assetDirectory / "Scripts" : projectDirectory / config.ScriptsDirectory).lexically_normal();
+        const std::filesystem::path relative = newRelative.lexically_normal();
+        const std::filesystem::path to = (projectDirectory / relative).lexically_normal();
+        std::error_code fileError;
+        if (from == to)
+        {
+            config.ScriptsDirectory = relative;
+            return true;
+        }
+        const std::string toText = to.lexically_relative(projectDirectory).generic_string();
+        if (std::filesystem::exists(to, fileError) && !std::filesystem::is_empty(to, fileError))
+        {
+            error = toText + "/ already exists and is not empty; the scripts were not moved (pick another folder, or empty that one first).";
+            return false;
+        }
+        if (!to.lexically_relative(from).empty() && *to.lexically_relative(from).begin() != "..")
+        {
+            error = "The new scripts folder cannot be inside the old one.";
+            return false;
+        }
+
+        if (std::filesystem::is_directory(from, fileError))
+        {
+            RemoveOldBuildOutput(from); // (made again by the next build, now in Intermediate/ and Binaries/)
+            if (!MoveFolder(from, to, error))
+                return false;
+            // Every .csproj in it: its relative paths made right for the new place, its output sent to Intermediate/ and Binaries/.
+            std::vector<std::filesystem::path> projects;
+            for (auto it = std::filesystem::recursive_directory_iterator(to, fileError); !fileError && it != std::filesystem::recursive_directory_iterator(); it.increment(fileError))
+                if (it->is_regular_file() && it->path().extension() == ".csproj")
+                    projects.push_back(it->path());
+            for (const std::filesystem::path& csproj : projects)
+            {
+                std::string text;
+                if (!ReadText(csproj, text))
+                    continue;
+                const std::filesystem::path oldFolder = from / csproj.parent_path().lexically_relative(to);
+                const std::string relocated = RelocatedRelativePaths(text, oldFolder, csproj.parent_path());
+                const std::optional<std::string> redirected = RedirectedScriptsProject(relocated, projectDirectory, csproj.parent_path());
+                if (!redirected)
+                {
+                    const std::string warning = csproj.filename().string() + " is not a plain SDK project (<Project Sdk=\"Microsoft.NET.Sdk\">): its build "
+                                                "output stays beside it.";
+                    NOX_CORE_WARN("Scripts: {}", warning);
+                    AddWarning(error, warning);
+                }
+                const std::string& updated = redirected ? *redirected : relocated;
+                std::string writeError;
+                if (updated != text && !WriteText(csproj, updated, writeError))
+                {
+                    NOX_CORE_WARN("Scripts: {}", writeError);
+                    AddWarning(error, writeError);
+                }
+            }
+        }
+        else
+        {
+            std::filesystem::create_directories(to, fileError);
+        }
+
+        config.ScriptsDirectory = relative;
+        if (oldLayout)
+        {
+            // The module paths were relative to the asset folder; now to the project folder (the editor's build puts them in Binaries/Scripts/).
+            const std::string assembly = config.ScriptModulePath.empty() ? config.Name : config.ScriptModulePath.stem().string();
+            config.ScriptModulePath = std::filesystem::path("Binaries") / "Scripts" / (assembly + ".dll");
+            config.EditorScriptModulePath.clear(); // (found in Binaries/Scripts/ by its name)
+            IgnoreBuildFolders(projectDirectory);
+        }
+        NOX_CORE_INFO("Scripts: moved {} to {}", from.generic_string(), to.generic_string());
+        return true;
+    }
+
+    std::string MigrateScriptsLayout(const std::filesystem::path& projectDirectory, const std::filesystem::path& assetDirectory, ProjectConfig& config,
+                                     bool& changed)
+    {
+        changed = false;
+        std::error_code error;
+        const std::filesystem::path old = assetDirectory / "Scripts";
+        if (!config.ScriptsDirectory.empty())
+        {
+            // The scripts moved already (another computer, or git moved them): an Assets/Scripts left with only build output goes.
+            if (std::filesystem::is_directory(old, error) && (projectDirectory / config.ScriptsDirectory).lexically_normal() != old.lexically_normal() &&
+                OnlyOldBuildOutput(old))
+            {
+                std::filesystem::remove_all(old, error);
+                if (!error)
+                    NOX_CORE_INFO("Scripts: removed {} (only old build output was left in it)", old.generic_string());
+                return {};
+            }
+            // C# files still in Assets/Scripts (say, ones git did not move because they were never committed) are not built any more:
+            // say so instead of leaving them silently out of the build. Nothing is moved or deleted here.
+            if (std::filesystem::is_directory(old, error) && (projectDirectory / config.ScriptsDirectory).lexically_normal() != old.lexically_normal())
+            {
+                for (auto it = std::filesystem::recursive_directory_iterator(old, error);
+                     !error && it != std::filesystem::recursive_directory_iterator(); it.increment(error))
+                {
+                    if (it->is_directory() && IsOldBuildOutputFolder(it->path().filename().string()))
+                    {
+                        it.disable_recursion_pending();
+                        continue;
+                    }
+                    if (it->path().extension() == ".cs" || it->path().extension() == ".csproj")
+                        return "Assets/Scripts still holds " + it->path().lexically_relative(old).generic_string() +
+                               ", which is not built any more: the scripts are built from " + config.ScriptsDirectory.generic_string() +
+                               "/. Move the file there.";
+                }
+            }
+            return {};
+        }
+        if (!std::filesystem::is_directory(old, error))
+            return {};
+        bool hasProject = false;
+        for (auto it = std::filesystem::recursive_directory_iterator(old, error); !error && it != std::filesystem::recursive_directory_iterator(); it.increment(error))
+        {
+            if (it->is_directory() && IsOldBuildOutputFolder(it->path().filename().string()))
+            {
+                it.disable_recursion_pending();
+                continue;
+            }
+            if (it->path().extension() == ".csproj")
+            {
+                hasProject = true;
+                break;
+            }
+        }
+        if (!hasProject)
+            return {};
+        std::string moveError;
+        if (!MoveScriptsFolder(projectDirectory, assetDirectory, config, "Scripts", moveError))
+            return "The C# scripts stay in Assets/Scripts: " + moveError;
+        changed = true;
+        return moveError; // (warnings of a move that happened)
     }
 }

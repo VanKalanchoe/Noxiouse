@@ -18,6 +18,7 @@
 #include "NoxCore/Project/ProjectRendererSettings.h"
 #include "NoxCore/Renderer/Renderer.h"
 #include "NoxCore/Utils/Utils.h"
+#include <SDL3/SDL_misc.h>
 #include "Panels/InspectorWidgets.h"
 #include "Panels/InputSettingsPage.h"
 #include <NoxUI/Core/UIBuilder.h>
@@ -68,6 +69,7 @@ namespace Nox
                 { "description", "Description", "lucide:info", "Project", "name company version copyright icon", { 0.85f, 0.62f, 0.22f, 1.0f } },
                 { "maps", "Maps", "lucide:map", "Project", "start scene level", { 0.24f, 0.68f, 0.48f, 1.0f } },
                 { "game", "Packaged Game", "lucide:package", "Project", "window resolution fullscreen borderless", { 0.85f, 0.47f, 0.23f, 1.0f } },
+                { "scripts", "C# Scripts", "lucide:file-code", "Project", "scripts folder csharp code source build binaries intermediate", { 0.45f, 0.62f, 0.86f, 1.0f } },
                 { "rendering", "Rendering", "lucide:sparkles", "Engine", "quality preset style", { 0.83f, 0.37f, 0.56f, 1.0f } },
                 { "input", "Input", "lucide:gamepad-2", "Engine", "keys mapping context action", { 0.61f, 0.75f, 0.23f, 1.0f } },
                 { "surfaces", "Physical Surfaces", "lucide:layers", "Engine", "physics footsteps", { 0.72f, 0.54f, 0.35f, 1.0f } },
@@ -311,6 +313,51 @@ namespace Nox
             start.GetBody()->AddChild(list);
             if (scenes.empty())
                 start.Note("No scenes yet: save one (File > Save Scene As).");
+        }
+
+        // ---- C# Scripts: where the code lives (Unreal's Source/ beside Content/) ----
+        {
+            NoxUI::UIPropertyRows page = BeginPage("scripts", "C# Scripts", "Where the project's C# code lives.",
+                "The scripts folder holds the .csproj and the .cs files, beside Assets (Unreal keeps Source/ beside Content/). Its build "
+                "goes to Intermediate/Scripts/ (obj) and Binaries/Scripts/ (the dll), which version control leaves out.");
+            NoxUI::UIPropertyRows card = page.Card("Scripts Folder", "lucide:folder-open");
+            card.Text([]()
+            {
+                const std::filesystem::path scripts = Project::GetActiveScriptsDirectory();
+                const std::filesystem::path relative = scripts.lexically_relative(Project::GetActiveProjectDirectory());
+                return (relative.empty() ? scripts : relative).generic_string() + "/";
+            });
+            Ref<NoxUI::UIButton> choose(new NoxUI::UIButton("Choose Folder", [this]()
+            {
+                const std::string start = Project::GetActiveProjectDirectory().string();
+                Utility::OpenFolderAsync(start.c_str(), [this](std::string chosen)
+                {
+                    if (chosen.empty() || !Project::GetActive() || !m_Hooks.MoveScriptsFolder)
+                        return;
+                    std::error_code error;
+                    const std::filesystem::path project = std::filesystem::weakly_canonical(Project::GetActiveProjectDirectory(), error);
+                    const std::filesystem::path picked = std::filesystem::weakly_canonical(chosen, error);
+                    const std::filesystem::path relative = picked.lexically_relative(project);
+                    bool moved = false;
+                    m_ScriptsFolderMessage = (relative.empty() || *relative.begin() == "..")
+                        ? std::string("Pick a folder inside the project folder (") + project.generic_string() + ").": m_Hooks.MoveScriptsFolder(relative, moved);
+                    m_Rebuild = true;
+                });
+            }));
+            choose->Icon = "lucide:folder-open";
+            choose->Tooltip = "Moves the scripts folder (with its .csproj and .cs files) to a folder inside the project: an empty one, or a new one "
+                              "made in the dialog. Paths in the .csproj follow; the next script build compiles from there.";
+            Ref<NoxUI::UIButton> open(new NoxUI::UIButton("Show in Explorer", []()
+            {
+                const std::string url = "file:///" + Project::GetActiveScriptsDirectory().generic_string();
+                SDL_OpenURL(url.c_str());
+            }));
+            open->Icon = "lucide:external-link";
+            card.Row("Folder", std::vector<NoxUI::Ref<NoxUI::UIElement>>{ choose, open });
+            if (!m_ScriptsFolderMessage.empty())
+                card.Note(m_ScriptsFolderMessage);
+            card.Note("Not allowed: the Assets folder, Intermediate/, Binaries/, Saved/, Build/, .nox/, a folder outside the project, or one "
+                      "that already holds files.");
         }
 
         // ---- Rendering ----
