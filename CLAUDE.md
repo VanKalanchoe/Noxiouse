@@ -11,6 +11,12 @@
   before writing it** (node type names, pin names, property labels, menu items) -- and that the thing is really reachable in the UI.
   Say what each node / setting does in a few words.
 - The user writes English (sometimes German); answer in English.
+- **UI work is polish, not debug UI** (the user: "we are trying to polish not debug, fast ugly ui"): every window looks finished
+  -- numbers formatted for people (no `6.44e-06`: fixed decimals, near-zero shown as 0, units), text never cut mid-word (ellipsis
+  or room), panels with real detail (sections, icons, aligned columns), and a window modelled on another engine (Unreal first,
+  when the user says so) follows that engine's layout closely, from its official screenshots. Check every render for unformatted
+  text before showing it. The user likely types on a German QWERTZ keyboard: shortcuts named by a letter use the key's letter
+  (SDL keycode), not its position (scancode).
 - **Every new feature also goes into the docs site** in the same commit (the user asked for this always): the user manual
   `docs-site/assets/manual-pages.js` (how to use it, step by step, naming the program), the technical pages
   `docs-site/assets/docs-pages.js` with their Sphinx mirrors `docs-site/*.md` + `docs-site/index.md` (toctree, What's New), and new

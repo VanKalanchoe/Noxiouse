@@ -1385,6 +1385,30 @@ styles:
       underline_inset: 0
       underline_height: 2
 
+  # Tabs inside a panel (the Mesh window's Skeleton / Nodes / Materials and its Details tab; concept mesh-b): flat on the panel, icon
+  # and name, the shown one in Text with an Accent line under it (MeshEditor's OutlineTabButton draws the line).
+  PanelTab:
+    fill: "#00000000"
+    border_color: "#00000000"
+    border_thickness: 0
+    corner_radius: 0
+    padding: [8, 0]
+    height: 32
+    font_size: 14
+    font: Medium
+    text_color: "$TextMuted"
+
+  "PanelTab:hover":
+    fill: "#00000000"
+    text_color: "$Text"
+
+  "PanelTab.active":
+    fill: "#00000000"
+    text_color: "$Text"
+    metrics:
+      underline_inset: 4
+      underline_height: 2
+
   # The menu row (menus, the play controls, VSync / FPS): the tab rows' darker band (Ayu's titleBar.activeBackground), so the menu
   # row and the tab rows under it read as one frame around the panels (user's test 2026-12-17). The status bar keeps the panels'
   # colour for now, with a 1 px line above it (EditorShell's divider).
