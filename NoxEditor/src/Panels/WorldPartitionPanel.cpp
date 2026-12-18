@@ -22,6 +22,9 @@
 #include <NoxUI/Widgets/UICheckBox.h>
 #include <NoxUI/Widgets/UILabel.h>
 #include <NoxUI/Widgets/UIScrollView.h>
+#include <NoxUI/Widgets/UIMenu.h>
+
+#include "PanelChrome.h"
 
 namespace Nox
 {
@@ -58,10 +61,44 @@ namespace Nox
             const NoxUI::UIColor c = theme.GetToken(name, fallback);
             return { c.r, c.g, c.b, c.a };
         }
+
+        // The cell states' colours (DefaultDark.nstyle WorldCell*: the palette's Surface2, Warning, AxisZ, Success; the last three at
+        // 30 % on the map's WorkArea). The map and its key read the same tokens.
+        const NoxUI::UIThemeToken kCellUnloaded{ "WorldCellUnloaded", { 0.173f, 0.196f, 0.251f, 1.0f } };
+        const NoxUI::UIThemeToken kCellLoading{ "WorldCellLoading", { 1.0f, 0.8f, 0.4f, 0.3f } };
+        const NoxUI::UIThemeToken kCellLoaded{ "WorldCellLoaded", { 0.416f, 0.804f, 1.0f, 0.3f } };
+        const NoxUI::UIThemeToken kCellActivated{ "WorldCellActivated", { 0.529f, 0.851f, 0.424f, 0.3f } };
+
+        // A rectangle's edge in dashes (a cell's content bounds), only where it is on screen.
+        void DashedRect(NoxUI::UIDrawList& d, const NoxUI::UIRect& clip, NoxUI::UIVec2 a, NoxUI::UIVec2 c, const glm::vec4& color)
+        {
+            constexpr float dash = 4.0f, gap = 3.0f;
+            const auto horizontal = [&](float y)
+            {
+                if (y < clip.Min.y || y > clip.Max.y)
+                    return;
+                const float from = std::max(a.x, clip.Min.x - dash), to = std::min(c.x, clip.Max.x);
+                for (float x = a.x + std::floor((from - a.x) / (dash + gap)) * (dash + gap); x < to; x += dash + gap)
+                    d.AddRoundedRect({ std::max(x, a.x), y }, { std::min(x + dash, c.x), y + 1.0f }, color);
+            };
+            const auto vertical = [&](float x)
+            {
+                if (x < clip.Min.x || x > clip.Max.x)
+                    return;
+                const float from = std::max(a.y, clip.Min.y - dash), to = std::min(c.y, clip.Max.y);
+                for (float y = a.y + std::floor((from - a.y) / (dash + gap)) * (dash + gap); y < to; y += dash + gap)
+                    d.AddRoundedRect({ x, std::max(y, a.y) }, { x + 1.0f, std::min(y + dash, c.y) }, color);
+            };
+            horizontal(a.y);
+            horizontal(c.y - 1.0f);
+            vertical(a.x);
+            vertical(c.x - 1.0f);
+        }
     }
 
     // The top-down map of a world's cells: pan with the right or middle button, zoom with the wheel, click a cell (Ctrl adds), drag
-    // a box, double-click loads the cell under the pointer. Colours are theme tokens (WorldCell*), with these defaults.
+    // a box, double-click loads the cell under the pointer; a right click that does not move opens the panel's menu (Unreal: select
+    // the region, right-click, load it). Colours are theme tokens (WorldMap*, WorldCell*), with the palette's values as defaults.
     class WorldPartitionMap final : public NoxUI::UIElement
     {
     public:
@@ -70,6 +107,7 @@ namespace Nox
         std::function<bool()> Editing;
         bool* FollowCamera = nullptr;
         std::set<WorldCellCoord>* Selection = nullptr;
+        std::function<void(const NoxUI::UIVec2& position)> OnContextMenu; // a right click that did not pan (the selection set first)
 
         WorldPartitionMap()
         {
@@ -105,6 +143,8 @@ namespace Nox
             if (e.Button == 2 || e.Button == 3)
             {
                 m_Panning = true;
+                m_PanStart = e.Position;
+                m_PanMoved = false;
                 return true;
             }
             return UIElement::OnPointerDown(e);
@@ -112,10 +152,16 @@ namespace Nox
 
         bool OnPointerMove(const NoxUI::UIPointerEvent& e) override
         {
-            const NoxUI::UIVec2 delta = e.Position - m_Pointer;
+            NoxUI::UIVec2 delta = e.Position - m_Pointer;
             m_Pointer = e.Position;
             if (m_Panning)
             {
+                const NoxUI::UIVec2 moved = e.Position - m_PanStart;
+                if (!m_PanMoved && moved.x * moved.x + moved.y * moved.y < 9.0f)
+                    return true; // (a right click that has not moved yet: the menu, not a pan)
+                if (!m_PanMoved)
+                    delta = moved;
+                m_PanMoved = true;
                 m_View.Pan += delta;
                 if (FollowCamera)
                     *FollowCamera = false;
@@ -129,6 +175,17 @@ namespace Nox
             if (e.Button == 2 || e.Button == 3)
             {
                 m_Panning = false;
+                // A right click that did not pan: the cell under it joins the selection if it is not in it (only it then, as a left
+                // click), and the menu opens.
+                if (e.Button == 3 && !m_PanMoved && OnContextMenu && Editing && Editing() && Selection)
+                {
+                    if (const WorldCellCoord* cell = CellAt(e.Position); cell && !Selection->contains(*cell))
+                    {
+                        Selection->clear();
+                        Selection->insert(*cell);
+                    }
+                    OnContextMenu(e.Position);
+                }
                 return true;
             }
             if (e.Button != 1 || !m_Boxing || !Selection)
@@ -175,7 +232,7 @@ namespace Nox
         void OnPaint(NoxUI::UIDrawList& d, const NoxUI::UITheme& theme) override
         {
             const NoxUI::UIRect b = GetBounds();
-            d.AddRoundedRect({ b.Min.x, b.Min.y }, { b.Max.x, b.Max.y }, Token(theme, "WorldMapBackground", { 0.094f, 0.094f, 0.11f, 1.0f }));
+            d.AddRoundedRect({ b.Min.x, b.Min.y }, { b.Max.x, b.Max.y }, Token(theme, "WorldMapBackground", { 0.141f, 0.161f, 0.212f, 1.0f }));
             Ref<Scene> scene = GetScene ? GetScene() : nullptr;
             if (!scene || b.Width() < 8.0f || b.Height() < 8.0f)
                 return;
@@ -204,7 +261,7 @@ namespace Nox
                 m_View.CenterOn(b, { static_cast<float>(camera.x), static_cast<float>(camera.z) });
 
             d.PushClipRect({ b.Min.x, b.Min.y }, { b.Max.x, b.Max.y });
-            const glm::vec4 gridColor = Token(theme, "WorldMapGrid", { 0.19f, 0.19f, 0.22f, 1.0f });
+            const glm::vec4 gridColor = Token(theme, "WorldMapGrid", { 0.184f, 0.208f, 0.259f, 1.0f });
             if (cellSize * m_View.Zoom >= 12.0f)
             {
                 const glm::vec2 low = ToWorld(b.Min), high = ToWorld(b.Max);
@@ -220,13 +277,15 @@ namespace Nox
                 }
             }
 
-            const glm::vec4 unloaded = Token(theme, "WorldCellUnloaded", { 0.27f, 0.27f, 0.30f, 0.43f });
-            const glm::vec4 loading = Token(theme, "WorldCellLoading", { 0.90f, 0.67f, 0.16f, 0.59f });
-            const glm::vec4 activated = Token(theme, "WorldCellActivated", { 0.24f, 0.67f, 0.35f, 0.55f });
-            const glm::vec4 staged = Token(theme, "WorldCellLoaded", { 0.27f, 0.51f, 0.82f, 0.55f });
-            const glm::vec4 border = Token(theme, "WorldCellBorder", { 0.59f, 0.59f, 0.63f, 0.78f });
-            const glm::vec4 selected = Token(theme, "WorldCellSelected", { 1.0f, 1.0f, 1.0f, 1.0f });
-            const glm::vec4 bounds = Token(theme, "WorldCellBounds", { 0.47f, 0.78f, 1.0f, 0.63f });
+            const glm::vec4 unloaded = kCellUnloaded.Get();
+            const glm::vec4 loading = kCellLoading.Get();
+            const glm::vec4 activated = kCellActivated.Get();
+            const glm::vec4 staged = kCellLoaded.Get();
+            const glm::vec4 border = Token(theme, "WorldCellBorder", { 0.184f, 0.208f, 0.259f, 1.0f });
+            const glm::vec4 selected = Token(theme, "WorldCellSelected", { 0.996f, 0.98f, 0.925f, 1.0f });
+            const glm::vec4 bounds = Token(theme, "WorldCellBounds", { 0.439f, 0.478f, 0.549f, 1.0f });
+            const glm::vec4 nameColor = Token(theme, "WorldCellName", { 0.996f, 0.98f, 0.925f, 1.0f });
+            const glm::vec4 countColor = Token(theme, "WorldCellCount", { 0.439f, 0.478f, 0.549f, 1.0f });
             for (const WorldCellCoord& cell : cells)
             {
                 glm::vec2 rectMin, rectMax;
@@ -238,22 +297,24 @@ namespace Nox
                                                                                  : loading;
                 const NoxUI::UIVec2 a = ToScreen(rectMin), c = ToScreen(rectMax);
                 const bool isSelected = Selection && Selection->contains(cell);
-                d.AddRoundedRect({ a.x, a.y }, { c.x, c.y }, fill, glm::vec4(0.0f), isSelected ? 2.0f : 1.0f, isSelected ? selected : border);
+                d.AddRoundedRect({ a.x, a.y }, { c.x, c.y }, fill, glm::vec4(0.0f), 1.0f, border);
                 if (auto info = world.Cells.find(cell); info != world.Cells.end())
                 {
                     const NoxUI::UIVec2 ba = ToScreen({ static_cast<float>(info->second.BoundsMin.x), static_cast<float>(info->second.BoundsMin.z) });
                     const NoxUI::UIVec2 bb = ToScreen({ static_cast<float>(info->second.BoundsMax.x), static_cast<float>(info->second.BoundsMax.z) });
-                    d.AddRoundedRect({ ba.x, ba.y }, { std::max(bb.x, ba.x + 1.0f), std::max(bb.y, ba.y + 1.0f) }, glm::vec4(0.0f), glm::vec4(0.0f), 1.0f, bounds);
+                    DashedRect(d, b, ba, { std::max(bb.x, ba.x + 1.0f), std::max(bb.y, ba.y + 1.0f) }, bounds);
                     if (c.x - a.x > 70.0f && c.y - a.y > 34.0f)
                     {
-                        d.AddText(WorldGrid::CellName(cell), nullptr, { a.x + 4.0f, a.y + 3.0f }, 13.5f, NoxUI::ThemeColor("WorldCellName", { 0.9f, 0.9f, 0.92f, 0.86f }));
-                        d.AddText(std::to_string(info->second.Entities) + " entities", nullptr, { a.x + 4.0f, a.y + 18.0f }, 13.0f, NoxUI::ThemeColor("WorldCellCount", { 0.9f, 0.9f, 0.92f, 0.7f }));
+                        d.AddText(WorldGrid::CellName(cell), nullptr, { a.x + 6.0f, a.y + 4.0f }, 13.5f, nameColor);
+                        d.AddText(std::to_string(info->second.Entities) + " entities", nullptr, { a.x + 6.0f, a.y + 20.0f }, 13.0f, countColor);
                     }
                 }
+                if (isSelected) // (over the fill and the bounds: 2 px inside the cell)
+                    d.AddRoundedRect({ a.x + 1.0f, a.y + 1.0f }, { c.x - 1.0f, c.y - 1.0f }, glm::vec4(0.0f), glm::vec4(0.0f), 2.0f, selected);
             }
 
             // The camera and its loading range (a circle: a rounded rect as round as it is wide).
-            const glm::vec4 cameraColor = Token(theme, "WorldMapCamera", { 1.0f, 0.43f, 0.24f, 1.0f });
+            const glm::vec4 cameraColor = Token(theme, "WorldMapCamera", { 0.949f, 0.51f, 0.451f, 1.0f });
             const NoxUI::UIVec2 cam = ToScreen({ static_cast<float>(camera.x), static_cast<float>(camera.z) });
             const float radius = range * m_View.Zoom;
             d.AddRoundedRect({ cam.x - radius, cam.y - radius }, { cam.x + radius, cam.y + radius }, glm::vec4(0.0f), glm::vec4(radius), 1.5f, cameraColor);
@@ -263,7 +324,7 @@ namespace Nox
             {
                 const NoxUI::UIVec2 a = ToScreen(m_BoxStart);
                 d.AddRoundedRect({ std::min(a.x, m_Pointer.x), std::min(a.y, m_Pointer.y) }, { std::max(a.x, m_Pointer.x), std::max(a.y, m_Pointer.y) },
-                                 NoxUI::ThemeColor("WorldMapBoxFill", { 1.0f, 1.0f, 1.0f, 0.06f }), glm::vec4(0.0f), 1.0f, NoxUI::ThemeColor("WorldMapBoxBorder", { 1.0f, 1.0f, 1.0f, 0.7f }));
+                                 NoxUI::ThemeColor("WorldMapBoxFill", { 0.996f, 0.98f, 0.925f, 0.06f }), glm::vec4(0.0f), 1.0f, NoxUI::ThemeColor("WorldMapBoxBorder", { 0.996f, 0.98f, 0.925f, 1.0f }));
             }
             d.PopClipRect();
         }
@@ -299,7 +360,7 @@ namespace Nox
             const WorldCellCoord* cell = m_Boxing ? nullptr : CellAt(m_Pointer);
             if (!scene || !cell)
             {
-                Tooltip = "Right / middle drag: pan. Wheel: zoom. Click a cell (Ctrl adds), drag a box; double-click: load.";
+                Tooltip.clear(); // (the map's help is the footer's hint)
                 return;
             }
             std::string text = WorldGrid::CellName(*cell) + "\n" + StageName(scene->GetWorldCellStage(*cell));
@@ -312,13 +373,15 @@ namespace Nox
             else
                 text += "\nNo file yet";
             if (Editing && Editing())
-                text += "\nDouble-click: load";
+                text += "\nDouble-click: load. Right-click: Load Selected / Unload Selected";
             Tooltip = std::move(text);
         }
 
         NoxUI::UIPanZoom m_View{ {}, 1.0f, 1e-7f, 1e3f }; // pixels per world unit within 1e-7 .. 1000 (the wheel: 1/0.85 a notch)
         bool m_NeedsFit = true;                         // fitted to the cells and the camera on the next paint
         bool m_Panning = false;
+        bool m_PanMoved = false;      // the right / middle button moved past 3 px since it went down (a pan, not a click)
+        NoxUI::UIVec2 m_PanStart{ 0.0f };
         bool m_Boxing = false;
         glm::vec2 m_BoxStart{ 0.0f };
         NoxUI::UIVec2 m_Pointer{ 0.0f };
@@ -334,15 +397,206 @@ namespace Nox
 
     const Ref<NoxUI::UIElement>& WorldPartitionPanel::BuildUI(NoxUI::UIContext* context)
     {
+        // Theme classes: MaterialEditorRoot (a page with lines between its parts), ToolStrip / ToolGroup / ToolButton, WorldPartitionBody
+        // (map | details; one under the other below its stack_below), MaterialPreview (the map's area), ViewportBarRow / ViewportBar /
+        // ViewportBarButton / ViewportBarText (Follow Camera, Show in Viewport, the map key), InspectorRoot + .WorldPartitionDetails /
+        // InspectorSections (the details column), PanelFooter (the summary), WorldPartitionConvert (the page of a scene not a world).
+        using namespace PanelChrome;
         m_Context = context;
         auto root = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Vertical, 0.0f);
         root->WidthMode = NoxUI::UISizeMode::Fill;
         root->HeightMode = NoxUI::UISizeMode::Fill;
-        root->StyleClass = "Surface";
+        root->StyleClass = "MaterialEditorRoot";
         root->DrawBackground = true;
-        root->Padding = NoxUI::UIThickness::All(8.0f);
-        m_Body = root;
+        root->PaddingFromStyle = true;
         m_Root = root;
+        std::function<Ref<Scene>()> getScene = m_Hooks.ActiveScene;
+        std::function<glm::dvec3()> camera = m_Hooks.StreamingSource;
+
+        // ---- The tool strip: load / unload around the camera or all; the picked cells ----
+        {
+            auto strip = Row("ToolStrip");
+            strip->AddChild(ToolGroup({
+                ToolButton("Load Around Camera", "lucide:locate", "Load Around Camera: the cells within the loading range of the editor camera", false, [getScene, camera]()
+                {
+                    if (Ref<Scene> s = getScene ? getScene() : nullptr)
+                        s->LoadWorldCells(s->WorldCellsAround(camera ? camera() : glm::dvec3(0.0), WorldUnits::FromMeters(s->GetWorldPartition().Settings.LoadingRange)));
+                }),
+                ToolButton("Load All", "lucide:download", "Load All: every cell of the world", false, [getScene]()
+                {
+                    Ref<Scene> s = getScene ? getScene() : nullptr;
+                    if (!s)
+                        return;
+                    std::vector<WorldCellCoord> all;
+                    for (const auto& [cell, info] : s->GetWorldPartition().Cells)
+                        if (cell.Grid == WorldGrid::WorldGridIndex)
+                            all.push_back(cell);
+                    s->LoadWorldCells(all);
+                }),
+                ToolButton("Unload All", "lucide:upload", "Unload All: every loaded cell (asks to save first when one has unsaved changes)", false, [this, getScene]()
+                {
+                    if (Ref<Scene> s = getScene ? getScene() : nullptr)
+                        RequestUnload(s->GetLoadedWorldCells(true));
+                }) }));
+            Ref<NoxUI::UIButton> loadSelected = ToolButton("Load Selected", "lucide:square-check", "Load Selected: the cells picked on the map", false, [this, getScene]()
+            {
+                if (Ref<Scene> s = getScene ? getScene() : nullptr)
+                    s->LoadWorldCells(std::vector<WorldCellCoord>(m_Selection.begin(), m_Selection.end()));
+            });
+            Ref<NoxUI::UIButton> unloadSelected = ToolButton("Unload Selected", "lucide:square-x", "Unload Selected: the cells picked on the map", false, [this]()
+            {
+                RequestUnload(std::vector<WorldCellCoord>(m_Selection.begin(), m_Selection.end()));
+            });
+            NoxUI::AppendSync(*loadSelected, [this, raw = loadSelected.get()]() { raw->SetEnabled(!m_Selection.empty()); });
+            NoxUI::AppendSync(*unloadSelected, [this, raw = unloadSelected.get()]() { raw->SetEnabled(!m_Selection.empty()); });
+            strip->AddChild(ToolGroup({ loadSelected, unloadSelected }));
+            strip->VeilWhenDisabled = true; // (Play / Simulate: the strip greyed out; set in Rebuild)
+            m_Strip = strip;
+            root->AddChild(strip);
+        }
+
+        // ---- The map with its bars | the details column ----
+        auto body = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Horizontal, 0.0f);
+        body->StyleClass = "WorldPartitionBody";
+        body->WidthMode = NoxUI::UISizeMode::Fill;
+        body->HeightMode = NoxUI::UISizeMode::Fill;
+        {
+            auto stage = NoxUI::MakeUI<NoxUI::UIOverlayBox>();
+            stage->StyleClass = "MaterialPreview";
+            stage->DrawBackground = true;
+            stage->WidthMode = NoxUI::UISizeMode::Fill;
+            stage->HeightMode = NoxUI::UISizeMode::Fill;
+            Ref<WorldPartitionMap> map(new WorldPartitionMap());
+            map->GetScene = getScene;
+            map->GetCamera = camera;
+            map->Editing = m_Hooks.Editing;
+            map->FollowCamera = &m_FollowCamera;
+            map->Selection = &m_Selection;
+            map->OnContextMenu = [this](const NoxUI::UIVec2& position)
+            {
+                if (!m_Context || m_Selection.empty())
+                    return;
+                std::function<Ref<Scene>()> get = m_Hooks.ActiveScene;
+                std::vector<NoxUI::UIMenuItem> items;
+                items.push_back({ "Load Selected", "", [this, get]()
+                {
+                    if (Ref<Scene> s = get ? get() : nullptr)
+                        s->LoadWorldCells(std::vector<WorldCellCoord>(m_Selection.begin(), m_Selection.end()));
+                } });
+                items.push_back({ "Unload Selected", "", [this]() { RequestUnload(std::vector<WorldCellCoord>(m_Selection.begin(), m_Selection.end())); } });
+                NoxUI::UIMenuPopup::ShowContextMenu(*m_Context, position, std::move(items));
+            };
+            m_Map = map;
+            stage->AddChild(map);
+
+            auto top = Row("ViewportBarRow", 6.0f, false);
+            top->VAlign = NoxUI::UIAlignment::Start;
+            top->AddChild(Filler());
+            top->AddChild(Group("ViewportBar", {
+                ToggleButton("ViewportBarButton", "Follow Camera", "lucide:locate-fixed", "Follow Camera: the map stays centred on the editor camera (panning or zooming the map turns it off)", false,
+                             [this]() { return m_FollowCamera; }, [this](bool v) { m_FollowCamera = v; }),
+                ToggleButton("ViewportBarButton", "Show in Viewport", "lucide:box", "Show in Viewport: the loaded cells' content bounds, in green, in the viewports", false,
+                             [this]() { return m_ShowInViewport; }, [this](bool v) { m_ShowInViewport = v; }) }));
+            stage->AddChild(top);
+
+            // The map key: the cell states in the code's own words (StageName).
+            auto bottom = Row("ViewportBarRow", 6.0f, false);
+            bottom->VAlign = NoxUI::UIAlignment::End;
+            bottom->AddChild(Group("ViewportBar", { Legend({ { kCellUnloaded, StageName(Scene::WorldCellStage::Unloaded) },
+                                                             { kCellLoading, StageName(Scene::WorldCellStage::Loading) },
+                                                             { kCellLoaded, StageName(Scene::WorldCellStage::Loaded) },
+                                                             { kCellActivated, StageName(Scene::WorldCellStage::Activated) } }, "ViewportBarText") }));
+            bottom->AddChild(Filler());
+            stage->AddChild(bottom);
+            body->AddChild(stage);
+        }
+        {
+            auto details = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Vertical, 0.0f);
+            details->StyleClass = "InspectorRoot";
+            details->StyleClasses = { "WorldPartitionDetails" };
+            details->PaddingFromStyle = true;
+            details->WidthMode = NoxUI::UISizeMode::Auto;
+            details->HeightMode = NoxUI::UISizeMode::Fill;
+            auto scroll = NoxUI::MakeUI<NoxUI::UIScrollView>();
+            scroll->WidthMode = NoxUI::UISizeMode::Fill;
+            scroll->HeightMode = NoxUI::UISizeMode::Fill;
+            scroll->ChildSpacing = 0.0f;
+            details->AddChild(scroll);
+            m_Details = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Vertical, 0.0f);
+            m_Details->StyleClass = "InspectorSections";
+            m_Details->WidthMode = NoxUI::UISizeMode::Fill;
+            m_Details->HeightMode = NoxUI::UISizeMode::Auto;
+            scroll->AddChild(m_Details);
+            body->AddChild(details);
+        }
+        m_WorldBody = body;
+        root->AddChild(body);
+
+        // ---- The footer: the cells' summary; the map's help (Play / Simulate: what streams) ----
+        {
+            auto footer = Row("PanelFooter", 12.0f, false);
+            Ref<NoxUI::UILabel> summary = MutedLabel("");
+            NoxUI::AppendSync(*summary, [getScene, raw = summary.get()]()
+            {
+                Ref<Scene> s = getScene ? getScene() : nullptr;
+                if (!s)
+                    return;
+                size_t cells = 0, activated = 0, loaded = 0, loading = 0, entities = 0;
+                for (const WorldCellCoord& cell : s->GetLoadedWorldCells(true))
+                {
+                    const Scene::WorldCellStage stage = s->GetWorldCellStage(cell);
+                    if (stage == Scene::WorldCellStage::Activated)
+                        ++activated;
+                    else if (stage == Scene::WorldCellStage::Loaded)
+                        ++loaded;
+                    else
+                        ++loading;
+                }
+                for (const auto& [cell, info] : s->GetWorldPartition().Cells)
+                    if (cell.Grid == WorldGrid::WorldGridIndex)
+                    {
+                        ++cells;
+                        entities += info.Entities;
+                    }
+                char text[200];
+                if (loaded > 0)
+                    std::snprintf(text, sizeof(text), "%zu cells: %zu activated, %zu loaded (not in the world), %zu loading; %zu entities in cells", cells, activated, loaded, loading, entities);
+                else
+                    std::snprintf(text, sizeof(text), "%zu cells, %zu loaded, %zu loading, %zu entities in cells", cells, activated, loading, entities);
+                if (raw->Text != text)
+                    raw->Text = text;
+            });
+            footer->AddChild(summary);
+            footer->AddChild(Filler());
+            Ref<NoxUI::UILabel> hint = MutedLabel("");
+            std::function<bool()> editing = m_Hooks.Editing;
+            NoxUI::AppendSync(*hint, [editing, raw = hint.get()]()
+            {
+                const char* text = editing && editing() ? "Right / middle drag: pan \xC2\xB7 Wheel: zoom \xC2\xB7 Drag: box \xC2\xB7 Right-click: load / unload"
+                                                        : "Play / Simulate: cells stream around the camera and streaming sources.";
+                if (raw->Text != text)
+                    raw->Text = text;
+            });
+            footer->AddChild(hint);
+            m_Footer = footer;
+            root->AddChild(footer);
+        }
+
+        // ---- A scene that is not a world: Convert to World Partition ----
+        {
+            auto scroll = NoxUI::MakeUI<NoxUI::UIScrollView>();
+            scroll->WidthMode = NoxUI::UISizeMode::Fill;
+            scroll->HeightMode = NoxUI::UISizeMode::Fill;
+            m_ConvertPage = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Vertical, 0.0f);
+            m_ConvertPage->StyleClass = "WorldPartitionConvert";
+            m_ConvertPage->PaddingFromStyle = true;
+            m_ConvertPage->WidthMode = NoxUI::UISizeMode::Fill;
+            m_ConvertPage->HeightMode = NoxUI::UISizeMode::Auto;
+            scroll->AddChild(m_ConvertPage);
+            m_ConvertScroll = scroll;
+            root->AddChild(scroll);
+        }
+
         m_Rebuild = true;
         Update();
         return m_Root;
@@ -361,7 +615,7 @@ namespace Nox
 
     void WorldPartitionPanel::Update()
     {
-        if (!m_Body)
+        if (!m_Details)
             return;
         const uint64_t signature = Signature();
         if (m_Rebuild || signature != m_Signature)
@@ -374,13 +628,19 @@ namespace Nox
 
     void WorldPartitionPanel::Rebuild()
     {
-        m_Body->ClearChildren();
-        m_Map = nullptr;
+        m_Details->ClearChildren();
+        m_ConvertPage->ClearChildren();
         const Ref<Scene> scene = m_Hooks.ActiveScene ? m_Hooks.ActiveScene() : nullptr;
-        NoxUI::UIPropertyRows rows(m_Body, m_Context);
+        const bool world = scene && scene->IsWorldPartitioned();
+        m_Strip->Visible = world;
+        m_WorldBody->Visible = world;
+        m_Footer->Visible = world;
+        m_ConvertScroll->Visible = !world;
+        const bool editing = m_Hooks.Editing && m_Hooks.Editing();
+        m_Strip->SetEnabled(editing);
         if (!scene)
         {
-            rows.Note("No scene");
+            NoxUI::UIPropertyRows(m_ConvertPage, m_Context).Note("No scene");
             return;
         }
         // Another scene: its settings in the fields, the selection dropped.
@@ -389,13 +649,15 @@ namespace Nox
             m_SettingsScene = scene.get();
             m_NewSettings = scene->GetWorldPartition().Settings.Enabled ? scene->GetWorldPartition().Settings : WorldPartitionSettings();
             m_Selection.clear();
+            if (m_Map)
+                static_cast<WorldPartitionMap*>(m_Map.get())->FitNextPaint();
         }
-        const bool editing = m_Hooks.Editing && m_Hooks.Editing();
         std::function<Ref<Scene>()> getScene = m_Hooks.ActiveScene;
         WorldPartitionSettings* fields = &m_NewSettings;
 
-        if (!scene->IsWorldPartitioned())
+        if (!world)
         {
+            NoxUI::UIPropertyRows rows(m_ConvertPage, m_Context);
             rows.Note("This scene is not a world. Converted, its entities with something in the world (meshes, models, prefabs, local "
                       "lights, bodies ...) are kept in grid cells, each in its own file next to the scene, and streamed in and out around "
                       "the camera in Play. Sky, sun, cameras, the player and logic stay in the scene file. The cell files are written on the "
@@ -412,12 +674,15 @@ namespace Nox
                     s->EnableWorldPartition(*fields);
                     Changed();
                     m_Rebuild = true;
+                    if (m_Map)
+                        static_cast<WorldPartitionMap*>(m_Map.get())->FitNextPaint();
                 }
             });
             rows.EnableWhen(convert.GetBody(), [editing]() { return editing; }, []() { return std::string("Play / Simulate"); });
             return;
         }
 
+        NoxUI::UIPropertyRows rows(m_Details, m_Context);
         // ---- Settings ----
         {
             NoxUI::UIPropertyRows settings = rows.Section("Settings", false, m_Expanded.Get());
@@ -481,7 +746,7 @@ namespace Nox
                 char text[256];
                 std::snprintf(text, sizeof(text), "Building HLODs: %.0f %%  %s", build->GetProgress() * 100.0f, build->GetStage().c_str());
                 return std::string(text);
-            }, NoxUI::ThemeColor("StatusInfo", { 0.45f, 0.78f, 1.0f, 1.0f }));
+            }, NoxUI::ThemeColor("AxisZ", { 0.416f, 0.804f, 1.0f, 1.0f }));
         }
         else
         {
@@ -490,19 +755,30 @@ namespace Nox
             hlod.Check("Show HLODs", [getScene]() { Ref<Scene> s = getScene(); return s && s->GetShowHLODs(); },
                        [getScene](bool v) { if (Ref<Scene> s = getScene()) s->SetShowHLODs(v); },
                        "While editing, the HLODs stream around the editor camera: the cells not loaded show as their HLODs.");
-            hlod.Text([getScene]()
+            // The count at the section header's right ("No HLODs built yet" / "N HLODs in M HLOD cells").
             {
-                Ref<Scene> s = getScene();
-                size_t cells = 0, hlods = 0;
-                if (s)
-                    for (const auto& [cell, info] : s->GetWorldPartition().Cells)
-                        if (cell.Grid == WorldGrid::HLODGridIndex)
-                        {
-                            ++cells;
-                            hlods += info.Entities;
-                        }
-                return hlods ? std::to_string(hlods) + " HLODs in " + std::to_string(cells) + " HLOD cells" : std::string("No HLODs built yet");
-            });
+                Ref<NoxUI::UILabel> count = PanelChrome::MutedLabel("");
+                NoxUI::AppendSync(*count, [getScene, raw = count.get()]()
+                {
+                    Ref<Scene> s = getScene();
+                    size_t cells = 0, hlods = 0;
+                    if (s)
+                        for (const auto& [cell, info] : s->GetWorldPartition().Cells)
+                            if (cell.Grid == WorldGrid::HLODGridIndex)
+                            {
+                                ++cells;
+                                hlods += info.Entities;
+                            }
+                    const std::string text = hlods ? std::to_string(hlods) + " HLODs in " + std::to_string(cells) + " HLOD cells" : std::string("No HLODs built yet");
+                    if (raw->Text != text)
+                        raw->Text = text;
+                });
+                const Ref<NoxUI::UIElement> card = hlod.GetCard();
+                if (!card->GetChildren().empty()) // (the card's first child is its header row: chevron and title)
+                    card->GetChildren().front()->AddChild(count);
+                else
+                    hlod.GetBody()->AddChild(count);
+            }
             NoxUI::UIPropertyRows build = hlod.Group();
             const auto settingRow = [&build, getScene, this](const std::string& label, float WorldPartitionSettings::*field, float speed, float min, float max,
                                                             const char* format, const std::string& tooltip)
@@ -529,98 +805,6 @@ namespace Nox
             hlod.EnableWhen(build.GetBody(), [editing]() { return editing; }, []() { return std::string("Play / Simulate"); });
         }
 
-        // ---- Cells ----
-        rows.Text([getScene]()
-        {
-            Ref<Scene> s = getScene();
-            if (!s)
-                return std::string();
-            size_t cells = 0, activated = 0, loaded = 0, loading = 0, entities = 0;
-            for (const WorldCellCoord& cell : s->GetLoadedWorldCells(true))
-            {
-                const Scene::WorldCellStage stage = s->GetWorldCellStage(cell);
-                if (stage == Scene::WorldCellStage::Activated)
-                    ++activated;
-                else if (stage == Scene::WorldCellStage::Loaded)
-                    ++loaded;
-                else
-                    ++loading;
-            }
-            for (const auto& [cell, info] : s->GetWorldPartition().Cells)
-                if (cell.Grid == WorldGrid::WorldGridIndex)
-                {
-                    ++cells;
-                    entities += info.Entities;
-                }
-            char text[200];
-            if (loaded > 0)
-                std::snprintf(text, sizeof(text), "%zu cells: %zu activated, %zu loaded (not in the world), %zu loading; %zu entities in cells", cells, activated, loaded, loading, entities);
-            else
-                std::snprintf(text, sizeof(text), "%zu cells, %zu loaded, %zu loading, %zu entities in cells", cells, activated, loading, entities);
-            return std::string(text);
-        }, NoxUI::ThemeColor("WorldPartitionSummary", { 0.85f, 0.88f, 0.94f, 1.0f }));
-        if (!editing)
-            rows.Note("Play / Simulate: cells stream around the camera and streaming sources.");
-
-        auto toolbar = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Horizontal, 6.0f);
-        toolbar->WidthMode = NoxUI::UISizeMode::Fill;
-        std::function<glm::dvec3()> camera = m_Hooks.StreamingSource;
-        const auto addButton = [&toolbar](const char* label, std::function<void()> click, const std::string& tooltip = {})
-        {
-            Ref<NoxUI::UIButton> button(new NoxUI::UIButton(label, std::move(click)));
-            button->Tooltip = tooltip;
-            toolbar->AddChild(button);
-            return button;
-        };
-        addButton("Load Around Camera", [getScene, camera]()
-        {
-            if (Ref<Scene> s = getScene())
-                s->LoadWorldCells(s->WorldCellsAround(camera ? camera() : glm::dvec3(0.0), WorldUnits::FromMeters(s->GetWorldPartition().Settings.LoadingRange)));
-        });
-        addButton("Load All", [getScene]()
-        {
-            Ref<Scene> s = getScene();
-            if (!s)
-                return;
-            std::vector<WorldCellCoord> all;
-            for (const auto& [cell, info] : s->GetWorldPartition().Cells)
-                if (cell.Grid == WorldGrid::WorldGridIndex)
-                    all.push_back(cell);
-            s->LoadWorldCells(all);
-        });
-        addButton("Unload All", [this, getScene]() { if (Ref<Scene> s = getScene()) RequestUnload(s->GetLoadedWorldCells(true)); });
-        Ref<NoxUI::UIButton> loadSelected = addButton("Load Selected", [this, getScene]()
-        {
-            if (Ref<Scene> s = getScene())
-                s->LoadWorldCells(std::vector<WorldCellCoord>(m_Selection.begin(), m_Selection.end()));
-        });
-        Ref<NoxUI::UIButton> unloadSelected = addButton("Unload Selected", [this]() { RequestUnload(std::vector<WorldCellCoord>(m_Selection.begin(), m_Selection.end())); });
-        NoxUI::AppendSync(*toolbar, [this, loadSelected, unloadSelected]() // (on their row: it holds them anyway)
-        {
-            loadSelected->SetEnabled(!m_Selection.empty());
-            unloadSelected->SetEnabled(!m_Selection.empty());
-        });
-        toolbar->VeilWhenDisabled = true;
-        toolbar->SetEnabled(editing);
-        m_Body->AddChild(toolbar);
-
-        auto options = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Horizontal, 12.0f);
-        Ref<NoxUI::UICheckBox> follow(new NoxUI::UICheckBox("Follow Camera", m_FollowCamera, [this](bool v) { m_FollowCamera = v; }));
-        Ref<NoxUI::UICheckBox> show(new NoxUI::UICheckBox("Show in Viewport", m_ShowInViewport, [this](bool v) { m_ShowInViewport = v; }));
-        show->Tooltip = "The loaded cells' content bounds, in green, in the viewports.";
-        options->AddChild(follow);
-        options->AddChild(show);
-        m_Body->AddChild(options);
-        NoxUI::AppendSync(*options, [this, follow]() { follow->Checked = m_FollowCamera; }); // (panning the map turns it off)
-
-        Ref<WorldPartitionMap> map(new WorldPartitionMap());
-        map->GetScene = getScene;
-        map->GetCamera = camera;
-        map->Editing = m_Hooks.Editing;
-        map->FollowCamera = &m_FollowCamera;
-        map->Selection = &m_Selection;
-        m_Map = map;
-        m_Body->AddChild(m_Map);
     }
 
     void WorldPartitionPanel::RequestUnload(std::vector<WorldCellCoord> cells)

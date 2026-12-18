@@ -33,6 +33,12 @@ namespace Nox
         GraphNode* GetMachine() const { return m_Machine; }
         void FrameAll();
 
+        // For the editor's zoom bar and minimap: the view (pan and zoom), whether the view draws its own zoom label (off: the
+        // editor's zoom bar shows it), and every box in graph space.
+        NoxUI::UIPanZoom& GetView() { return m_View; }
+        bool ShowZoomLabel = true;
+        void CollectBoxes(std::vector<std::pair<NoxUI::UIVec2, NoxUI::UIVec2>>& out) const;
+
         uint32_t SelectedState = 0;   // NodeSubGraph::Id, 0: none
         int SelectedTransition = -1;  // index into Transitions, -1: none
         void Select(uint32_t state, int transition);

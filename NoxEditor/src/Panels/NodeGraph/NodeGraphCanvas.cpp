@@ -49,29 +49,29 @@ namespace Nox
             return NoxUI::ThemeColor("PinDefault", { 0.75f, 0.75f, 0.78f, 1.0f });
         }
 
-        // A node's header by its category; categories without a colour of their own get a steady one from their name.
+        // A node's header by its category: the theme's NodeCategory<name without spaces> (DefaultDark.nstyle, Ayu-tuned), any other
+        // category NodeCategoryOther -- one colour per category the graphs use, no colours made up from a name's hash.
         UIColor CategoryColor(const std::string& category)
         {
-            auto rgb = [](int r, int g, int b) { return UIColor{ r / 255.0f, g / 255.0f, b / 255.0f, 1.0f }; };
-            if (category == "Sources")        return rgb(60, 95, 165);
-            if (category == "Blending")       return rgb(170, 110, 40);
-            if (category == "Sinks")          return rgb(55, 135, 90);
-            if (category == "Inputs")         return rgb(130, 75, 150);
-            if (category == "State Machines") return rgb(150, 60, 60);
-            if (category == "Triggers")       return rgb(120, 120, 128);
-            if (category == "Math")           return rgb(60, 130, 70);
-            if (category == "Envelopes")      return rgb(150, 120, 40);
-            if (category == "Mixing")         return rgb(40, 120, 150);
-            if (category == "Filters")        return rgb(120, 70, 140);
-            if (category == "Constants")      return rgb(70, 110, 70);
-            if (category == "Parameters")     return rgb(130, 75, 150);
-            if (category == "Textures")       return rgb(150, 80, 60);
-            if (category == "Output")         return rgb(55, 135, 90);
-            const size_t hash = std::hash<std::string>{}(category);
-            const float hue = static_cast<float>(hash % 360) / 360.0f;
-            const glm::vec3 k = glm::abs(glm::fract(glm::vec3(hue) + glm::vec3(1.0f, 2.0f / 3.0f, 1.0f / 3.0f)) * 6.0f - 3.0f);
-            const glm::vec3 c = glm::mix(glm::vec3(1.0f), glm::clamp(k - 1.0f, 0.0f, 1.0f), 0.55f) * 0.55f;
-            return { c.r, c.g, c.b, 1.0f };
+            struct Entry { const char* Category; const char* Token; UIColor Fallback; };
+            auto hex = [](uint32_t v) { return UIColor{ ((v >> 16) & 0xFF) / 255.0f, ((v >> 8) & 0xFF) / 255.0f, (v & 0xFF) / 255.0f, 1.0f }; };
+            static const Entry entries[] = {
+                { "Sources", "NodeCategorySources", hex(0x3F6AA8) },       { "Blending", "NodeCategoryBlending", hex(0xA8702E) },
+                { "State Machines", "NodeCategoryStateMachines", hex(0x9A4A4A) }, { "Sinks", "NodeCategorySinks", hex(0x3F8A5C) },
+                { "Output", "NodeCategorySinks", hex(0x3F8A5C) },          { "Inputs", "NodeCategoryInputs", hex(0x7E5296) },
+                { "Parameters", "NodeCategoryParameters", hex(0x7E5296) }, { "IK", "NodeCategoryIK", hex(0x3E8288) },
+                { "Montages", "NodeCategoryMontages", hex(0x8A6A9E) },     { "Math", "NodeCategoryMath", hex(0x3F824A) },
+                { "Constants", "NodeCategoryConstants", hex(0x4A6E4A) },   { "Textures", "NodeCategoryTextures", hex(0x965040) },
+                { "Utility", "NodeCategoryUtility", hex(0x5A6E8C) },       { "Vector", "NodeCategoryVector", hex(0x4E7896) },
+                { "Lighting", "NodeCategoryLighting", hex(0xA08A3A) },     { "VFX", "NodeCategoryVfx", hex(0x8E5A7A) },
+                { "Vfx", "NodeCategoryVfx", hex(0x8E5A7A) },               { "Triggers", "NodeCategoryTriggers", hex(0x78787F) },
+                { "Envelopes", "NodeCategoryEnvelopes", hex(0x96782A) },   { "Mixing", "NodeCategoryMixing", hex(0x2E7896) },
+                { "Filters", "NodeCategoryFilters", hex(0x784690) },
+            };
+            for (const Entry& entry : entries)
+                if (category == entry.Category)
+                    return NoxUI::ThemeColor(entry.Token, entry.Fallback);
+            return NoxUI::ThemeColor("NodeCategoryOther", hex(0x4E5566));
         }
 
         bool ReadsParameter(const NodeTypeDesc& type)
@@ -143,12 +143,40 @@ namespace Nox
         ClipChildren = true;
         WidthMode = NoxUI::UISizeMode::Fill;
         HeightMode = NoxUI::UISizeMode::Fill;
-        AcceptedDropType = kParameterDragType;
+        // A parameter dragged from the window's list (a node reading it), or a node type from the Palette (that node).
+        CanDrop = [](const NoxUI::UIDragPayload& payload) { return payload.Type == kParameterDragType || payload.Type == kNodeTypeDragType; };
         OnDrop = [this](const NoxUI::UIDragPayload& payload)
         {
             NoxUI::UIContext* ctx = NoxUI::UIContext::GetCurrent();
-            return ctx && AddParameterReader(payload.Text, ctx->GetLastMousePos()) != 0;
+            if (!ctx)
+                return false;
+            if (payload.Type == kNodeTypeDragType)
+            {
+                const uint32_t id = AddNodeAt(payload.Text, ctx->GetLastMousePos());
+                if (id != 0)
+                    Edited(true);
+                return id != 0;
+            }
+            return AddParameterReader(payload.Text, ctx->GetLastMousePos()) != 0;
         };
+    }
+
+    std::vector<const NodeTypeDesc*> NodeGraphCanvas::PaletteTypes(const std::string& domain)
+    {
+        std::vector<const NodeTypeDesc*> types;
+        for (const NodeTypeDesc& type : NodeTypeRegistry::All())
+            if (type.Domain == domain && !ReadsParameter(type) && type.Category != "Output")
+                types.push_back(&type);
+        std::sort(types.begin(), types.end(), [](const NodeTypeDesc* a, const NodeTypeDesc* b)
+        {
+            return a->Category != b->Category ? a->Category < b->Category : a->TypeName < b->TypeName;
+        });
+        return types;
+    }
+
+    UIColor NodeGraphCanvas::CategoryColorOf(const std::string& category)
+    {
+        return CategoryColor(category);
     }
 
     uint32_t NodeGraphCanvas::AddParameterReader(const std::string& parameterName, const UIVec2& screen)
@@ -272,7 +300,7 @@ namespace Nox
             {
                 layout.Known = false;
                 layout.Title = node.TypeName + " (unknown)";
-                layout.Header = NoxUI::ThemeColor("NodeHeaderError", { 0.5f, 0.2f, 0.2f, 1.0f });
+                layout.Header = NoxUI::ThemeColor("NodeHeaderError", { 0.604f, 0.227f, 0.227f, 1.0f });
                 layout.Size = { std::max(kMinWidth, NoxUI::UILabel::MeasureText(layout.Title, nullptr, kTitleFont).x + 24.0f), kHeader + kRow + kBottom };
                 m_Layouts.emplace(node.Id, std::move(layout));
                 continue;
@@ -284,7 +312,7 @@ namespace Nox
             if (const auto found = node.Properties.find(kParameterReferenceProperty); found != node.Properties.end())
                 if (const auto* name = std::get_if<std::string>(&found->second); name && !name->empty())
                     layout.Title = node.TypeName + ": " + *name;
-            layout.Header = node.Id == m_Graph->OutputNode ? NoxUI::ThemeColor("NodeHeaderOutput", { 0.22f, 0.53f, 0.35f, 1.0f }) : CategoryColor(type->Category);
+            layout.Header = node.Id == m_Graph->OutputNode ? NoxUI::ThemeColor("NodeHeaderOutput", { 0.247f, 0.541f, 0.361f, 1.0f }) : CategoryColor(type->Category);
 
             float inputWidth = 0.0f, outputWidth = 0.0f;
             for (const NodePinDesc& pin : layout.Inputs)
@@ -306,6 +334,16 @@ namespace Nox
 
     UIVec2 NodeGraphCanvas::GraphToScreen(const UIVec2& p) const { return m_View.ToScreen(GetBounds(), p); }
     UIVec2 NodeGraphCanvas::ScreenToGraph(const UIVec2& p) const { return m_View.ToGraph(GetBounds(), p); }
+
+    void NodeGraphCanvas::CollectBoxes(std::vector<std::pair<UIVec2, UIVec2>>& out) const
+    {
+        out.clear();
+        if (!m_Graph)
+            return;
+        for (const GraphNode& node : m_Graph->Nodes)
+            if (const NodeLayout* layout = LayoutOf(node.Id))
+                out.emplace_back(node.EditorPosition, node.EditorPosition + layout->Size);
+    }
 
     UIVec2 NodeGraphCanvas::PinPosition(const GraphNode& node, const NodeLayout& layout, uint32_t pin, bool output) const
     {
@@ -1293,7 +1331,6 @@ namespace Nox
     void NodeGraphCanvas::OnPaint(NoxUI::UIDrawList& d, const NoxUI::UITheme& theme)
     {
         const NoxUI::UIRect& b = GetBounds();
-        const UIColor accent = theme.GetToken("Accent", { 0.259f, 0.529f, 0.961f, 1.0f });
         const UIColor border = theme.GetToken("Border", { 0.20f, 0.235f, 0.32f, 1.0f });
         const UIColor muted = theme.GetToken("TextMuted", { 0.58f, 0.62f, 0.69f, 1.0f });
         d.AddRoundedRect(b.Min, b.Max, theme.GetToken("Background", { 0.063f, 0.075f, 0.106f, 1.0f }));
@@ -1390,14 +1427,18 @@ namespace Nox
                 const std::string type = layout->Outputs.front().Type;
                 const UIVec2 center = (min + max) * 0.5f;
                 if (isSelected)
-                    d.AddRoundedRect(center - UIVec2{ 9.0f * m_View.Zoom }, center + UIVec2{ 9.0f * m_View.Zoom }, { accent.r, accent.g, accent.b, 0.35f }, glm::vec4(9.0f * m_View.Zoom));
+                    d.AddRoundedRect(center - UIVec2{ 9.0f * m_View.Zoom }, center + UIVec2{ 9.0f * m_View.Zoom }, glm::vec4(0.0f), glm::vec4(9.0f * m_View.Zoom), 1.5f,
+                                     NoxUI::ThemeColor("NodeSelected", { 0.996f, 0.98f, 0.925f, 1.0f }));
                 drawPin(center, type, true, isHovered);
                 continue;
             }
 
             const float radius = 8.0f * m_View.Zoom;
-            d.AddRoundedRect(min, max, NoxUI::ThemeColor("NodeBody", { 0.11f, 0.13f, 0.18f, 0.97f }), glm::vec4(radius), isSelected ? 2.0f : 1.0f,
-                             isSelected ? accent : (isHovered ? UIColor{ border.r + 0.12f, border.g + 0.12f, border.b + 0.14f, 1.0f } : border),
+            // Body WorkArea, edge Border (hovered SurfaceOn), the selected node a 1.5 px Text edge (NodeBody / NodeBorder /
+            // NodeBorderHovered / NodeSelected).
+            d.AddRoundedRect(min, max, NoxUI::ThemeColor("NodeBody", { 0.141f, 0.161f, 0.212f, 1.0f }), glm::vec4(radius), isSelected ? 1.5f : 1.0f,
+                             isSelected ? NoxUI::ThemeColor("NodeSelected", { 0.996f, 0.98f, 0.925f, 1.0f })
+                                        : isHovered ? NoxUI::ThemeColor("NodeBorderHovered", { 0.247f, 0.275f, 0.333f, 1.0f }) : NoxUI::ThemeColor("NodeBorder", border),
                              NoxUI::ThemeColor("NodeShadow", { 0.0f, 0.0f, 0.0f, 0.45f }), { 0.0f, 4.0f * m_View.Zoom }, 12.0f * m_View.Zoom);
             d.AddRoundedRect(min, { max.x, min.y + kHeader * m_View.Zoom }, layout->Header, { radius, radius, 0.0f, 0.0f });
             if (showText)
@@ -1405,7 +1446,7 @@ namespace Nox
                 const float titleSize = kTitleFont * m_View.Zoom;
                 const UIVec2 titleExtent = NoxUI::UILabel::MeasureText(layout->Title, nullptr, titleSize);
                 d.PushClipRect(min, { max.x - 6.0f * m_View.Zoom, min.y + kHeader * m_View.Zoom });
-                d.AddText(layout->Title, nullptr, { min.x + 10.0f * m_View.Zoom, min.y + (kHeader * m_View.Zoom - titleExtent.y) * 0.5f }, titleSize, NoxUI::ThemeColor("NodeTitle", { 1.0f, 1.0f, 1.0f, 0.96f }));
+                d.AddText(layout->Title, nullptr, { min.x + 10.0f * m_View.Zoom, min.y + (kHeader * m_View.Zoom - titleExtent.y) * 0.5f }, titleSize, NoxUI::ThemeColor("NodeTitle", { 0.996f, 0.98f, 0.925f, 1.0f }));
                 d.PopClipRect();
             }
 
@@ -1481,11 +1522,13 @@ namespace Nox
         if (m_Drag == Drag::Box && m_DragMoved)
         {
             const UIVec2 min = glm::min(m_DragStart, m_DragLast), max = glm::max(m_DragStart, m_DragLast);
-            d.AddRoundedRect(min, max, { accent.r, accent.g, accent.b, 0.12f }, glm::vec4(2.0f), 1.0f, accent);
+            d.AddRoundedRect(min, max, NoxUI::ThemeColor("GraphBoxFill", { 0.996f, 0.98f, 0.925f, 0.06f }), glm::vec4(2.0f), 1.0f,
+                             NoxUI::ThemeColor("GraphBoxBorder", { 0.996f, 0.98f, 0.925f, 1.0f }));
         }
 
-        // Where the view is.
-        m_View.PaintZoomLabel(d, b, theme);
+        // Where the view is (unless the editor's zoom bar shows it).
+        if (ShowZoomLabel)
+            m_View.PaintZoomLabel(d, b, theme);
         d.PopClipRect();
     }
 }

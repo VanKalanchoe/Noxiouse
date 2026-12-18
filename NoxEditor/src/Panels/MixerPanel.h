@@ -22,9 +22,11 @@ namespace NoxUI
 namespace Nox
 {
 
-    // Window > Mixer: the project's audio mixer (.nmixer) -- a strip per bus (name, where it plays into, meter, fader, the live gain
-    // reduction, mute / solo / bypass, its effects), the selected bus's details (name, Output To, volume, effects with their
-    // parameters, sends, ducking), snapshots, the voice budget, headphones and the acoustics (Steam Audio reflections, baked reverb).
+    // Window > Mixer (the editor UI plan's concept B): the project's audio mixer (.nmixer) -- a strip per bus (name, where it plays
+    // into, meter with the live gain reduction hatched on it, fader, dB, mute / solo / bypass, then its slots in signal order: effects
+    // with a bypass switch and their key value, sends with their level, the ducking; "+" adds an effect or a send); the pane at the
+    // right shows the clicked slot (an effect's parameters, a send's level, the ducking) with the bus's own rows folded under it, or
+    // the bus (name, Output To, volume, Duck When); snapshots, the voice budget, headphones and the acoustics (Steam Audio).
     // Values a snapshot being edited overrides are marked (orange dot); right-click a value: Reset, Remove from Snapshot. Its own
     // history (the whole mixer per finished change, 100 steps): Ctrl+Z / Ctrl+Y while the window has the keyboard.
     class MixerPanel
@@ -42,6 +44,13 @@ namespace Nox
         void BuildSnapshots(NoxUI::UIStackBox& into);
         void BuildStrips(NoxUI::UIStackBox& into);
         void BuildDetails(NoxUI::UIStackBox& into);
+        // The pane's title row: "<bus> ›" muted, the slot's name, its actions (icons).
+        Ref<NoxUI::UIElement> PaneHeader(const std::string& bus, const std::string& title, std::vector<Ref<NoxUI::UIElement>> actions);
+        // The bus's own rows as a section ("Bus"): open when the bus itself is picked, folded under a slot's settings.
+        void BuildBusSection(NoxUI::UIStackBox& into, bool open);
+        Ref<NoxUI::UIElement> DuckSourceButton(uint64_t bus);
+        // A strip's "+": Add Effect / Add Send.
+        void ShowAddMenu(uint64_t bus, const NoxUI::UIRect& anchor);
         void ShowAcoustics(const NoxUI::UIRect& anchor);
         // A value a snapshot can override: a field with the override dot, right-click Reset / Remove from Snapshot.
         Ref<NoxUI::UIElement> ValueRow(const std::string& label, const AudioMixerValueKey& key, float min, float max, const char* format, float resetValue,
@@ -56,6 +65,14 @@ namespace Nox
         NoxUI::UIContext* m_Context = nullptr;
         Ref<NoxUI::UIElement> m_Root;
         Ref<NoxUI::UIStackBox> m_Body;
+        Ref<NoxUI::UIStackBox> m_Snapshots; // the snapshot row and its status line
+        Ref<NoxUI::UIStackBox> m_Strips;    // the strips (a StripRow)
+        Ref<NoxUI::UIStackBox> m_Details;   // the pane: the clicked slot, or the bus
+        // What the pane shows: the bus (None) or one of its slots -- an effect (its id), a send (its target bus), the ducking.
+        enum class SlotKind : uint8_t { None, Effect, Send, Duck };
+        SlotKind m_SlotKind = SlotKind::None;
+        uint64_t m_SlotId = 0;
+        std::unordered_map<std::string, bool> m_BusSection; // (the Bus section's open state for its card)
         uint64_t m_Signature = 0;
         bool m_Rebuild = true;
         uint64_t m_SelectedBus = NoxAudio::kAudioBusMaster;

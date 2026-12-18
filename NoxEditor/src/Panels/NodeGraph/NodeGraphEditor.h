@@ -14,6 +14,7 @@
 #include <NoxUI/Core/UITypes.h>
 #include <glm/glm.hpp>
 #include "Panels/AssetEditor.h"
+#include "Panels/AssetPreviewRenderer.h"
 
 namespace NoxUI
 {
@@ -22,6 +23,7 @@ namespace NoxUI
         class UIElement;
         class UILabel;
         class UIStackBox;
+        struct UIPanZoom;
     }
 
 namespace Nox
@@ -96,6 +98,23 @@ namespace Nox
         // canvas / states view and the breadcrumb follow. Run every frame and after the graph is replaced (undo, revert, reload).
         void ResolvePath();
         void RebuildBreadcrumb();
+        // The view (pan / zoom) and bounds of what the middle shows (the canvas, or the states view): for the zoom bar and minimap.
+        NoxUI::UIPanZoom* ShownView();
+        NoxUI::UIRect ShownViewBounds() const;
+        // Frame: the selection (or the graph) on the canvas, every state in the states view.
+        void FrameShown();
+        // The selected parameter's rows in Details (Name, Type, Default, Delete).
+        void BuildParameterDetails(size_t index);
+        void DeleteParameter(size_t index);
+        // A material graph's window (Unreal's Material Editor layout): the preview above Details (the graph on a shape, through a
+        // material in memory that uses it), the Palette of node types, the Stats pane under the graph.
+        Ref<NoxUI::UIElement> BuildMaterialPreview();
+        void UpdateMaterialPreview();
+        // The preview material's blend mode and shading model follow what the graph sets (`outputs`: MaterialGraphOutput bits).
+        void SyncPreviewMaterial(uint32_t outputs);
+        void RebuildPalette();
+        void FillStats(const NoxUI::UIColor& stateColor, const std::string& state, const std::string& sets, const std::string& parameters,
+                       const std::string& warning);
         void BuildMachineDetails(GraphNode& machine);
         // The graph the canvas shows (a state's graph when one is open, else the asset's).
         NodeGraph& ShownGraph();
@@ -164,5 +183,15 @@ namespace Nox
         bool m_PreviewSearched = false;
         bool m_DetailsDirty = true;
         bool m_ParametersDirty = true;
+        bool m_ShowMinimap = false;
+        int m_SelectedParameter = -1; // the parameter shown in Details (-1: the canvas selection)
+        AssetHandle m_PreviewMaterial = 0;  // a material graph's preview material (in memory only)
+        LivePreviewOptions m_MaterialView;
+        Ref<NoxUI::UIElement> m_MaterialPreview;
+        Ref<NoxUI::UIStackBox> m_Palette;
+        std::string m_PaletteFilter;
+        std::unordered_map<std::string, bool> m_PaletteOpen;
+        bool m_PaletteDirty = false;
+        Ref<NoxUI::UIStackBox> m_Stats;
     };
 }
