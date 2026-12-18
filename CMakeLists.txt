@@ -90,8 +90,6 @@ add_subdirectory(NoxCore/vendors/NoxNet)
 
 # Standalone NoxAudio library (NoxCore/vendors/NoxAudio), reusing NoxCore/vendors/{miniaudio,steamaudio}.
 set(NOXAUDIO_BUILD_TESTS OFF CACHE BOOL "" FORCE)
-# NoxSongRender (renders the demo songs or a .mid file to a WAV with the built-in instruments).
-set(NOXAUDIO_BUILD_TOOLS ON CACHE BOOL "" FORCE)
 set(NOXAUDIO_MINIAUDIO_DIR "${CMAKE_SOURCE_DIR}/NoxCore/vendors/miniaudio" CACHE PATH "" FORCE)
 set(NOXAUDIO_STEAMAUDIO_DIR "${CMAKE_SOURCE_DIR}/NoxCore/vendors/steamaudio" CACHE PATH "" FORCE)
 add_subdirectory(NoxCore/vendors/NoxAudio)
