@@ -64,6 +64,7 @@ namespace Nox
                 gn.Id = n.Id;
                 gn.TypeName = n.TypeName;
                 gn.EditorPosition = n.EditorPosition;
+                gn.TypeVersion = n.TypeVersion;
                 for (const auto& [k, v] : n.Properties)
                     gn.Properties.emplace(k, ToNoxAudioValue(v));
                 for (const NodeSubGraph& sg : n.SubGraphs)
@@ -103,6 +104,7 @@ namespace Nox
                 gn.Id = n.Id;
                 gn.TypeName = n.TypeName;
                 gn.EditorPosition = n.EditorPosition;
+                gn.TypeVersion = n.TypeVersion;
                 for (const auto& [k, v] : n.Properties)
                     gn.Properties.emplace(k, FromNoxAudioValue(v));
                 dst.Nodes.push_back(std::move(gn));
@@ -337,6 +339,8 @@ namespace Nox
             dst.MinVariableInputs = src.MinVariableInputs;
             dst.ParameterType = src.ParameterType;
             dst.PropertyEnums = src.PropertyEnums;
+            dst.Version = src.Version;
+            dst.OlderVariableInputs = src.OlderVariableInputs;
             if (src.NodePins)
             {
                 auto fn = src.NodePins;

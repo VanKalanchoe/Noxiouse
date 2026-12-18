@@ -66,6 +66,10 @@ namespace Nox
         // result) and the transitions between them. Empty for ordinary nodes. Sub graphs share the root graph's parameters.
         std::vector<NodeSubGraph> SubGraphs;
         std::vector<NodeTransition> Transitions;
+
+        // The version of its type the node was saved with (NodeTypeDesc::Version); 0 = the current one (a node made in code or in
+        // the editor). A file that names no version holds version 1. UpgradeGraphNodes brings older ones up to date.
+        uint32_t TypeVersion = 0;
     };
 
     // One connection: FromNode's FromPin-th output feeds ToNode's ToPin-th input. Pin indices are 0-based in

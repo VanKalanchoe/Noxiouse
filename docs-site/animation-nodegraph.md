@@ -111,3 +111,31 @@ The first step of the music studio (Nox Studio) is built inside the NoxAudio lib
 
 - **Tested:** the music tests above pass (built and run on Linux with GCC; every changed file also compiles cleanly with Clang); the three demo songs render (Korobeiniki 27.5 s, 394 voices, -2.0 dBFS; Ode to Joy 34.5 s, -5.7 dBFS; Nox Chip Groove 30.1 s, -0.8 dBFS; Nox Boot 8.2 s, -2.1 dBFS, a smooth reverb tail with no cut); a hand-made format 1 MIDI file with a tempo change, running status and velocity-0 note offs imports with the right timing.
 - **Not tested:** the whole NoxAudioTest program (it needs Steam Audio), the Windows build, and the Flute node in NoxEditor's audio graph window.
+
+---
+
+## Mixer node: Volume, Mute and Solo per input; node type versions (NoxAudio, December 2026)
+
+The audio graph's **Mixer** (mono) and **Stereo Mixer** repeat a group of input pins per input (Add Pin). Since NoxAudio `2004bc7` the group is a mixing desk's channel strip:
+
+| Pin | Type | Default | What it does |
+| :--- | :--- | :--- | :--- |
+| **In** (Stereo Mixer: **In Left**, **In Right**) | Audio | not connected | The input's sound |
+| **Gain** | Float | 1 | Linear gain, as MetaSounds' Mixer (1 = as it comes); for wiring an envelope or an LFO in |
+| **Volume** | Float | 0 | The fader in dB, slider -80 .. +12; at or below -80 dB (`AudioDSP::kSilenceDb`, the bus mixer's silence too) the input is silent. Multiplies with Gain |
+| **Mute** | Bool | false | Silences this input |
+| **Solo** | Bool | false | While any input is soloed only the soloed inputs play; several can be soloed; a muted input stays silent soloed or not |
+
+- **How mixers do it (the sources followed):** a dB fader whose bottom is silence (JUCE's `Decibels::decibelsToGain` treats -100 dB and below as 0; NoxAudio's own bus mixer uses -80 dB), and solo as Tracktion Engine's `Track::isTrackAudible`: audible = not muted and (nothing soloed or this one soloed). LMMS's mixer allows only one soloed channel at a time; NoxAudio allows several, as Tracktion. Unreal MetaSounds' Mixer nodes have a linear gain per input and no mute or solo, which is why **Gain** stays next to **Volume**.
+- **No clicks:** the input's total gain (Gain x Volume x mute / solo) glides from its last value over the 256-frame block, like every gain in the audio graph; the block after a change is exact again.
+- **Code:** `Mixer<Channels>` in `NoxCore/vendors/NoxAudio/src/AudioGraphNodes.cpp`; pin `i * (Channels + 4) + k` (k: the In pins, Gain, Volume, Mute, Solo).
+
+### Node type versions (old graphs keep their wires)
+
+A wire names the pin it goes into by its index, so new pins inside the repeated group would move every later pin. As MetaSounds versions its node classes, a node type now has a version:
+
+- `NodeTypeDesc::Version` (default 1) and `NodeTypeDesc::OlderVariableInputs` (each older version's group pin names; Mixer version 1: In, Gain; Stereo Mixer: In Left, In Right, Gain) -- in NoxAudio's `NodeType.h` and the engine's `NoxCore/NodeGraph/NodeType.h` (copied by `RegisterAudioGraphNodeTypes`).
+- `GraphNode::TypeVersion`: the version the node was saved with; 0 = current (a node made in code, by MCP or in the editor). `NodeGraphSerializer` writes `Version: N` under a node's `Type` only from version 2 on, and a node with no `Version` reads as version 1, so files of every other node type stay byte for byte the same.
+- `UpgradeGraphNodes(graph)` (NoxAudio and NoxCore, sub graphs too): for a node older than its type, each wire into it goes to the pin of the same name in the current layout (`In 1` stays `In 1`), and the node becomes current. `NodeGraphSerializer::Deserialize` runs it on every graph it reads and logs *NodeGraphSerializer: N node(s) in <file> upgraded to their type's current version*; the file changes when it is saved next. An upgraded version 1 Mixer sounds bit-identical (Volume 0 dB = exactly 1, unmuted, unsoloed).
+- **Tests:** `NoxCore/vendors/NoxAudio/tests/NoxAudioTest/MixerTests.inl` (two oscillators into a Mixer, every sample checked: 0 dB equals the plain sum exactly, -6.02 dB is half and +6.02 dB double, Gain x Volume, -80 dB silent, Mute, Solo, two solos, mute beats solo, a mute switched by a graph parameter while playing ramps over one block then is silent, the Stereo Mixer, a version 1 graph with a wired Gain upgraded to pins 0 / 1 / 5 and 6 / 7 with the same samples).
+- **Tested:** NoxAudioTest passes on Linux (GCC); the engine's `NodeGraphSerializer` + `UpgradeGraphNodes` read a version 1 Mixer file, move its wires, write `Version: 2` and read it back unchanged (a test harness on Linux). **Not tested:** the running NoxEditor (the Mixer node's new pins on the canvas, Add Pin), Windows.
