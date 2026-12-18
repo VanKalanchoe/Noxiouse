@@ -12,7 +12,7 @@ static void TestModelNodeWorldTransforms()
     auto local = [](const Nox::MeshNodeData& node)
     { return glm::translate(glm::mat4(1.0f), node.Translation) * glm::mat4_cast(node.Rotation) * glm::scale(glm::mat4(1.0f), node.Scale); };
     // (5e-2: the scene keeps Euler angles, so a 90 degree turn goes through the same quaternion -> Euler round trip here)
-    auto near = [](const glm::mat4& a, const glm::mat4& b)
+    auto matricesClose = [](const glm::mat4& a, const glm::mat4& b)
     {
         for (int column = 0; column < 4; ++column)
             for (int row = 0; row < 4; ++row)
@@ -38,15 +38,15 @@ static void TestModelNodeWorldTransforms()
 
     const std::vector<glm::mat4> world = Nox::ModelInstance::NodeWorldTransforms(nodes);
     CHECK(world.size() == nodes.size(), "one matrix per node (got {})", world.size());
-    CHECK(near(world[0], local(nodes[0])), "a root keeps its local transform");
-    CHECK(near(world[2], local(nodes[0]) * local(nodes[2])), "a child = its parent's world * its local");
-    CHECK(near(world[1], local(nodes[0]) * local(nodes[2]) * local(nodes[1])), "a grandchild listed before its parent still gets the whole chain");
+    CHECK(matricesClose(world[0], local(nodes[0])), "a root keeps its local transform");
+    CHECK(matricesClose(world[2], local(nodes[0]) * local(nodes[2])), "a child = its parent's world * its local");
+    CHECK(matricesClose(world[1], local(nodes[0]) * local(nodes[2]) * local(nodes[1])), "a grandchild listed before its parent still gets the whole chain");
     const glm::vec3 origin = glm::vec3(world[1] * glm::vec4(0.0f, 0.0f, 0.0f, 1.0f));
     CHECK(glm::length(origin - glm::vec3(100.0f, 50.0f, -20.0f)) < 5e-2f, "the grandchild's origin is at (100, 50, -20) (got {:.2f}, {:.2f}, {:.2f})",
           origin.x, origin.y, origin.z);
-    CHECK(near(world[3], local(nodes[3])), "a node outside the glTF scene keeps its local transform");
-    CHECK(near(world[4], local(nodes[4])), "a file-layout node keeps its (world) transform");
-    CHECK(near(world[5], local(nodes[5])), "a node that is its own parent is cut loose");
+    CHECK(matricesClose(world[3], local(nodes[3])), "a node outside the glTF scene keeps its local transform");
+    CHECK(matricesClose(world[4], local(nodes[4])), "a file-layout node keeps its (world) transform");
+    CHECK(matricesClose(world[5], local(nodes[5])), "a node that is its own parent is cut loose");
 
     std::vector<Nox::MeshNodeData> loop(2);
     loop[0].Parent = 1;
