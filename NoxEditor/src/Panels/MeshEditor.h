@@ -81,8 +81,12 @@ namespace Nox
         void RebuildOutline();
         void RebuildDetails();
         void SetTab(OutlineTab tab);
+        void RebuildOutlineHeader(); // the outline's tabs and its search row (the search names what the tab lists)
         void SetPick(const Pick& pick);
         void RefreshViewButtons();
+        void ShowViewModeMenu();     // "Lit" menu: Lit / Unlit / Cluster LOD Level, Wireframe
+        void ShowLodMenu();          // "LOD Auto" menu: LOD Auto / LOD 0 (Full Detail), LOD Error
+        void UpdateStats();          // the text at the preview's top left (Unreal's viewport stats)
         void ApplySlot(const Slot& slot, AssetHandle material);
         void ApplySubmeshMaterial(uint32_t submesh, AssetHandle material);
         void CommitSockets();       // the working copy into the skeleton's registry entry
@@ -105,27 +109,26 @@ namespace Nox
         Pick m_Pick;
         std::string m_Search; // lower case
         std::unordered_map<std::string, bool> m_ExpandedSections;
-        std::unordered_map<uint64_t, bool> m_Collapsed; // tree rows closed by the user
+        std::unordered_map<uint64_t, bool> m_Collapsed; // tree rows opened / closed by the user (true: closed)
+        bool m_ExpandByDefault = true; // rows the user has not touched (Collapse All: closed)
+        std::string m_Filter; // the Details' filter
         bool m_RebuildOutline = true;
         bool m_RebuildDetails = true;
+        bool m_RebuildHeader = false;
 
         LivePreviewOptions m_View;
         bool m_ShowBones = true;
         glm::vec3 m_SocketRotationDegrees{ 0.0f }; // the picked socket's rotation as the Details field shows it
 
-        Ref<NoxUI::UISegmentedControl> m_Tabs;
+        Ref<NoxUI::UIStackBox> m_OutlineHeader;
         Ref<NoxUI::UITreeView> m_Tree;
         Ref<NoxUI::UIStackBox> m_Details;
         Ref<NoxUI::UIElement> m_Preview;
-        Ref<NoxUI::UIButton> m_LitButton;
-        Ref<NoxUI::UIButton> m_UnlitButton;
-        Ref<NoxUI::UIButton> m_LodColorsButton;
-        Ref<NoxUI::UIButton> m_WireButton;
+        Ref<NoxUI::UIButton> m_ViewModeButton;
+        Ref<NoxUI::UIButton> m_LodButton;
         Ref<NoxUI::UIButton> m_BonesButton;
-        Ref<NoxUI::UIButton> m_FullDetailButton;
         Ref<NoxUI::UIButton> m_LightsButton;
-        Ref<NoxUI::UIDragScalar> m_LodError;
-        Ref<NoxUI::UILabel> m_Distance;
+        Ref<NoxUI::UIElement> m_Stats;
         Ref<NoxUI::UIButton> m_AnimationButton;
     };
 }
