@@ -184,6 +184,8 @@ Built items many of which the user has not tested yet (marked "untested"); the p
 
 ## Done (recent)
 
+- 2026-12-18 (fix after the user's test, waiting for their re-test): **Mixer double-click** -- double-clicking `Mixer.nmixer` in the
+  Content Drawer said "No editor for Mixer yet"; it opens the Mixer window now (another `.nmixer`: a note naming the project's mixer).
 - 2026-12-18 (waiting for the user's test): **NoxStudio step 2a** -- Piano Roll note editing (move, resize, draw, delete, box select,
   velocity lane, grid, scroll / zoom, keys), undo / redo for every change, File > New Song, Song > Add / Delete Track (NoxStudio
   `6f428be`). NoxStudioTests and headless renders with simulated input pass on Linux.
