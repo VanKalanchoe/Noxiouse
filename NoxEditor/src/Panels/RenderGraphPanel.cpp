@@ -108,14 +108,50 @@ namespace Nox
             return;
         }
         m_TimelineEmptyText = "Waiting for the GPU times (they arrive a few frames after the frame).";
-        if (!m_TimelineLive && m_Timed.Valid())
+
+        // Keep the graph's report of each frame, keyed by the Profiler frame it was built in.
+        const uint64_t built = m_Renderer->getRenderGraphReportProfilerFrame();
+        if (built != 0 && (m_KeptReports.empty() || m_KeptReports.back().ProfilerFrame != built))
+        {
+            if (m_KeptReports.size() >= kKeptReports)
+            {
+                KeptReport recycled = std::move(m_KeptReports.front()); // (reuses the vectors' memory)
+                m_KeptReports.pop_front();
+                recycled.ProfilerFrame = built;
+                recycled.Report = m_Renderer->getRenderGraph().GetReport();
+                m_KeptReports.push_back(std::move(recycled));
+            }
+            else
+                m_KeptReports.push_back({ built, m_Renderer->getRenderGraph().GetReport() });
+        }
+        const auto keptReport = [this](uint64_t frame) -> const nri::RGFrameReport*
+        {
+            for (auto it = m_KeptReports.rbegin(); it != m_KeptReports.rend(); ++it)
+                if (it->ProfilerFrame == frame)
+                    return &it->Report;
+            return nullptr;
+        };
+
+        // The Frames strip: the timed frames (GPU times read back) whose report is kept, oldest first.
+        m_FrameEntries.clear();
+        for (uint32_t index = 0; index < profiler.GetTimelineFrameCount(); ++index)
+        {
+            const TimelineFrame& frame = profiler.GetTimelineFrame(index);
+            if (!frame.Gpu.empty() && frame.GpuMs >= 0.0 && keptReport(frame.Number))
+                m_FrameEntries.push_back({ frame.Number, frame.GpuMs });
+        }
+
+        // Which frame to show: Live, the newest; otherwise the picked one (kept as it is once it leaves the Profiler's history).
+        uint64_t wanted = m_TimelineLive ? (m_FrameEntries.empty() ? 0 : m_FrameEntries.back().Number) : m_PickedFrame;
+        if (wanted == 0 || (wanted == m_Timed.Number && m_Timed.Valid()))
             return;
         for (uint32_t index = profiler.GetTimelineFrameCount(); index-- > 0;)
         {
             const TimelineFrame& frame = profiler.GetTimelineFrame(index);
-            if (frame.Gpu.empty() || frame.GpuMs < 0.0)
+            if (frame.Number != wanted)
                 continue;
-            if (frame.Number == m_Timed.Number && m_Timed.Valid())
+            const nri::RGFrameReport* report = keptReport(frame.Number);
+            if (frame.Gpu.empty() || frame.GpuMs < 0.0 || !report)
                 break;
             int64_t origin = frame.Gpu.front().StartNs;
             for (const TimelineScope& scope : frame.Gpu)
@@ -129,8 +165,7 @@ namespace Nox
                 m_Timed.Scopes.push_back({ info && info->Name ? info->Name : "", scope.Lane, scope.Depth,
                                            static_cast<double>(scope.StartNs - origin) / 1e6, static_cast<double>(scope.EndNs - origin) / 1e6 });
             }
-            // (The report of the frame being recorded now: its passes and resources, matched to the timed scopes by name.)
-            m_TimedReport = m_Renderer->getRenderGraph().GetReport();
+            m_TimedReport = *report; // that frame's own passes and resources
             break;
         }
 #else
@@ -1055,8 +1090,8 @@ namespace Nox
             bar->HeightMode = NoxUI::UISizeMode::Auto;
             bar->VAlign = NoxUI::UIAlignment::Center;
             bar->AddChild(ToolGroup({
-                ToggleButton("Live", "lucide:radio", "Live: the newest timed frame, every frame; off: keep this frame to look at it", false,
-                             [this]() { return m_TimelineLive; }, [this](bool v) { m_TimelineLive = v; }),
+                ToggleButton("Live", "lucide:radio", "Live: the newest timed frame, every frame; off: keep the shown frame (or pick one in Frames)", false,
+                             [this]() { return m_TimelineLive; }, [this](bool v) { m_TimelineLive = v; if (!v) m_PickedFrame = m_Timed.Number; }),
                 ToolButton("Fit", "lucide:maximize-2", "Fit: the whole frame in the width again", false, [timelineRaw]() { timelineRaw->Fit(); }) }));
             bar->AddChild(Filler());
             Ref<NoxUI::UILabel> frameLabel = MutedLabel("");
@@ -1076,10 +1111,15 @@ namespace Nox
                     frameRaw->Text = text;
             });
             bar->AddChild(frameLabel);
-            Ref<NoxUI::UILabel> hint = MutedLabel("Wheel: zoom  ·  Drag: pan  ·  Click a pass: its reads and writes");
+            Ref<NoxUI::UILabel> hint = MutedLabel("Frames: click a bar  ·  Wheel: zoom  ·  Drag: pan  ·  Click a pass: its reads and writes");
             hint->Margin = NoxUI::UIThickness{ 16.0f, 0.0f, 4.0f, 0.0f };
             bar->AddChild(hint);
             main->AddChild(bar);
+            main->AddChild(Ref<RenderGraphFrameStrip>(new RenderGraphFrameStrip(&m_FrameEntries, &m_Timed.Number, [this](uint64_t frame)
+            {
+                m_TimelineLive = false;
+                m_PickedFrame = frame;
+            })));
             main->AddChild(timeline);
             page->AddChild(main);
             page->AddChild(makeSide());

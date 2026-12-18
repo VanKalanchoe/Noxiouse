@@ -602,6 +602,79 @@ namespace Nox
         m_RegistryDirty = true; // (written by Update, once a second at most: a socket's offset changes on every step of a drag)
     }
 
+    namespace
+    {
+        bool SameSockets(const std::vector<SkeletonSocket>& a, const std::vector<SkeletonSocket>& b)
+        {
+            if (a.size() != b.size())
+                return false;
+            for (size_t i = 0; i < a.size(); ++i)
+            {
+                if (a[i].Name != b[i].Name || a[i].Bone != b[i].Bone || a[i].Offset != b[i].Offset || a[i].RotationOffset != b[i].RotationOffset ||
+                    a[i].Scale != b[i].Scale)
+                    return false;
+            }
+            return true;
+        }
+    }
+
+    void EditorAssetManager::HoldSavedEdits(AssetHandle handle)
+    {
+        const auto found = m_AssetRegistry.find(handle);
+        if (m_ReadOnly || found == m_AssetRegistry.end() || m_SavedEdits.contains(handle))
+            return;
+        m_SavedEdits[handle] = { found->second.MaterialSlots, found->second.Sockets };
+    }
+
+    bool EditorAssetManager::HasUnsavedEdits(AssetHandle handle) const
+    {
+        const auto held = m_SavedEdits.find(handle);
+        const auto found = m_AssetRegistry.find(handle);
+        if (held == m_SavedEdits.end() || found == m_AssetRegistry.end())
+            return false;
+        return held->second.MaterialSlots != found->second.MaterialSlots || !SameSockets(held->second.Sockets, found->second.Sockets);
+    }
+
+    void EditorAssetManager::SaveHeldEdits(AssetHandle handle)
+    {
+        const bool changed = HasUnsavedEdits(handle);
+        if (m_SavedEdits.erase(handle) == 0 || !changed)
+            return; // (nothing to write: the hold just ends)
+        SerializeAssetRegistry(); // (now: Save writes at once, as a saved file is on disk when the toast says so)
+        m_RegistryDirty = false;
+        m_RegistryWritten = std::chrono::steady_clock::now();
+    }
+
+    void EditorAssetManager::RevertHeldEdits(AssetHandle handle)
+    {
+        const auto held = m_SavedEdits.find(handle);
+        if (held == m_SavedEdits.end())
+            return;
+        SavedEdits saved = std::move(held->second);
+        m_SavedEdits.erase(held);
+        const auto found = m_AssetRegistry.find(handle);
+        if (found == m_AssetRegistry.end())
+            return;
+        if (found->second.Type == AssetType::Skeleton)
+        {
+            if (!SameSockets(found->second.Sockets, saved.Sockets))
+                SetSkeletonSockets(handle, std::move(saved.Sockets));
+        }
+        else
+            SetMeshMaterialSlots(handle, std::move(saved.MaterialSlots));
+    }
+
+    AssetMetadata EditorAssetManager::EntryToWrite(AssetHandle handle, const AssetMetadata& metadata) const
+    {
+        AssetMetadata written = metadata;
+        if (const auto held = m_SavedEdits.find(handle); held != m_SavedEdits.end())
+        {
+            written.MaterialSlots = held->second.MaterialSlots;
+            written.Sockets = held->second.Sockets;
+        }
+        return written;
+    }
+
     void EditorAssetManager::SetTextureFilter(AssetHandle handle, TextureFilter filter)
     {
         const auto found = m_AssetRegistry.find(handle);
@@ -2529,7 +2602,7 @@ namespace Nox
         for (const auto& [handle, metadata] : m_AssetRegistry)
         {
             if (handles.contains(handle))
-                EmitRegistryEntry(out, handle, metadata);
+                EmitRegistryEntry(out, handle, m_SavedEdits.contains(handle) ? EntryToWrite(handle, metadata) : metadata);
         }
         out << YAML::EndSeq;
         out << YAML::EndMap; // Root
@@ -2541,6 +2614,9 @@ namespace Nox
         // A copy of the entries here (a few ms for tens of thousands); the YAML and the file on a worker. Written on the main thread,
         // a large registry stalled the frame: the 6c test world's 20k entries took ~400 ms, every second cells registered assets.
         std::vector<std::pair<AssetHandle, AssetMetadata>> entries(m_AssetRegistry.begin(), m_AssetRegistry.end());
+        for (auto& [handle, metadata] : entries) // (unsaved slot / socket edits: the saved values)
+            if (m_SavedEdits.contains(handle))
+                metadata = EntryToWrite(handle, metadata);
         m_RegistryWrite = NoxTasks::JobSystem::Get().Async("Write Asset Registry", NoxTasks::JobPriority::Background,
                                                  [entries = std::move(entries), path = Project::GetActiveAssetRegistryPath()](const NoxTasks::CancellationToken&)
         {

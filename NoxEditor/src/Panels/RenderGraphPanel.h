@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <deque>
 #include <functional>
 #include <string>
 #include <vector>
@@ -51,7 +52,18 @@ namespace Nox
         bool m_ShowHistory = true;
         bool m_ShowImported = true;
         int m_View = 1; // Passes, Timeline, Grid, Resources, Validation, Inspector
-        // The Timeline view's frame (the newest with GPU times) and the graph's report taken with it.
+        // The Timeline view's frame (Live: the newest with GPU times; otherwise the one picked in the Frames strip) and the graph's
+        // report of that same frame. Reports are kept per Profiler frame (Renderer::getRenderGraphReportProfilerFrame) while the
+        // Timeline is shown, so a frame's timed scopes are matched with its own passes.
+        struct KeptReport
+        {
+            uint64_t ProfilerFrame = 0;
+            nri::RGFrameReport Report;
+        };
+        static constexpr size_t kKeptReports = 120;
+        std::deque<KeptReport> m_KeptReports;
+        std::vector<RenderGraphFrameEntry> m_FrameEntries; // the Frames strip: timed frames with a kept report, oldest first
+        uint64_t m_PickedFrame = 0;                        // (Live off) the frame picked in the strip
         RenderGraphTimedFrame m_Timed;
         nri::RGFrameReport m_TimedReport;
         const nri::RGFrameReport* m_TimedReportView = &m_TimedReport;
