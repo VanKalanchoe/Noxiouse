@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstdint>
 #include <format>
+#include <functional>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -42,8 +43,8 @@ namespace Nox
     //   Scopes    -- the GPU scopes that are not passes (the graph's groups: DDGI, ReSTIR DI ...), nested by depth, named inside;
     //   Graphics / Async Compute / Transfer -- one lane per queue, each executed pass a block as wide as its GPU time (named inside
     //               when it fits); a pass with barriers has a Warning-coloured tick at its left edge, an async compute pass an AxisZ
-    //               edge; a line joins an async pass to the graphics pass whose output it reads (fork) and to the first graphics pass
-    //               that reads its output (join) -- found from the report's reads and writes;
+    //               edge; a lilac line is each cross-queue wait the render graph submitted (RGFrameReport::QueueWaits: fork =
+    //               graphics -> async compute, join = async compute -> graphics), a dot at the waiting end;
     //   Resources -- one row per texture / buffer ordered by first use, a bar from its first pass's start to its last pass's end
     //               with its name inside (RDG Insights' resource lifetimes); the picked pass's reads and writes in Read / Write colours.
     // Wheel zooms around the pointer, drag pans (both ways), a click picks a pass or a resource (the side pane shows it).
@@ -373,46 +374,39 @@ namespace Nox
                 min = { xOf(block.Start), yOf(lanesTop + kLane * block.Lane + 8.0f) };
                 max = { std::max(xOf(block.End), min.x + 2.0f), min.y + kLane - 16.0f };
             };
-            // Cross-queue lines first (under the blocks): fork from the graphics pass whose output an async pass reads, join to the
-            // first graphics pass reading the async pass's output.
-            for (const Block& block : blocks)
+            // Cross-queue waits first (under the blocks): the timeline-semaphore waits the render graph really submitted
+            // (RGFrameReport::QueueWaits). A fork runs from the end of the graphics pass whose submission signals to the start of the
+            // async pass that waits; a join from the end of the async pass to the start of the graphics pass that waits. A dot marks
+            // the waiting end; hovering a line names both passes.
+            const auto distanceToBezier = [](glm::vec2 p, glm::vec2 a, glm::vec2 b1, glm::vec2 b2, glm::vec2 c)
             {
-                if (block.Lane != 1)
-                    continue;
-                const nri::RGFrameReport::Pass& pass = report->Passes[block.Pass];
-                uint32_t forkFrom = UINT32_MAX, joinTo = UINT32_MAX;
-                for (uint32_t access = pass.FirstAccess; access < pass.FirstAccess + pass.AccessCount && access < report->Accesses.size(); ++access)
+                float best = 1e9f;
+                for (int i = 0; i <= 24; ++i)
                 {
-                    const nri::RGFrameReport::Access& mine = report->Accesses[access];
-                    for (uint32_t other = 0; other < report->Passes.size(); ++other)
-                    {
-                        if (passLane[other] != 0)
-                            continue;
-                        const nri::RGFrameReport::Pass& them = report->Passes[other];
-                        for (uint32_t a = them.FirstAccess; a < them.FirstAccess + them.AccessCount && a < report->Accesses.size(); ++a)
-                        {
-                            const nri::RGFrameReport::Access& theirs = report->Accesses[a];
-                            if (theirs.Resource != mine.Resource || theirs.IsTexture != mine.IsTexture)
-                                continue;
-                            if (!mine.IsWrite && theirs.IsWrite && other < block.Pass && (forkFrom == UINT32_MAX || other > forkFrom))
-                                forkFrom = other;
-                            if (mine.IsWrite && !theirs.IsWrite && other > block.Pass && (joinTo == UINT32_MAX || other < joinTo))
-                                joinTo = other;
-                        }
-                    }
+                    const float t = static_cast<float>(i) / 24.0f, u = 1.0f - t;
+                    const glm::vec2 q = u * u * u * a + 3.0f * u * u * t * b1 + 3.0f * u * t * t * b2 + t * t * t * c;
+                    best = std::min(best, glm::length(q - p));
                 }
-                NoxUI::UIVec2 min, max;
-                laneBox(block, min, max);
-                const float graphicsBottom = yOf(lanesTop + kLane - 8.0f);
-                if (forkFrom != UINT32_MAX)
+                return best;
+            };
+            for (const nri::RGFrameReport::QueueWait& wait : report->QueueWaits)
+            {
+                if (wait.SignalPass >= passEnd.size() || wait.WaitPass >= passStart.size() || passEnd[wait.SignalPass] < 0.0 ||
+                    passStart[wait.WaitPass] < 0.0)
+                    continue; // a pass without a timed scope this frame
+                const float graphicsBottom = yOf(lanesTop + kLane - 8.0f), asyncTop = yOf(lanesTop + kLane + 8.0f);
+                const glm::vec2 a{ xOf(passEnd[wait.SignalPass]), wait.Join ? asyncTop : graphicsBottom };
+                const glm::vec2 c{ xOf(passStart[wait.WaitPass]), wait.Join ? graphicsBottom : asyncTop };
+                const glm::vec2 b1{ a.x, (a.y + c.y) * 0.5f }, b2{ c.x, (a.y + c.y) * 0.5f };
+                const bool hovered = m_Inside && distanceToBezier({ m_Pointer.x, m_Pointer.y }, a, b1, b2, c) < 5.0f;
+                d.AddBezier(a, b1, b2, c, hovered ? 2.5f : 1.5f, fence);
+                d.AddRoundedRect({ c.x - 3.0f, c.y - 3.0f }, { c.x + 3.0f, c.y + 3.0f }, fence, glm::vec4(3.0f));
+                if (hovered)
                 {
-                    const glm::vec2 a{ xOf(passEnd[forkFrom]), graphicsBottom }, c{ min.x, min.y };
-                    d.AddBezier(a, { a.x, (a.y + c.y) * 0.5f }, { c.x, (a.y + c.y) * 0.5f }, c, 1.5f, fence);
-                }
-                if (joinTo != UINT32_MAX)
-                {
-                    const glm::vec2 a{ max.x, min.y }, c{ xOf(passStart[joinTo]), graphicsBottom };
-                    d.AddBezier(a, { a.x, (a.y + c.y) * 0.5f }, { c.x, (a.y + c.y) * 0.5f }, c, 1.5f, fence);
+                    const char* signalName = report->Passes[wait.SignalPass].Name ? report->Passes[wait.SignalPass].Name : "(unnamed)";
+                    const char* waitName = report->Passes[wait.WaitPass].Name ? report->Passes[wait.WaitPass].Name : "(unnamed)";
+                    tip = wait.Join ? std::format("Join: {} (Graphics) waits for {} (Async Compute)", waitName, signalName)
+                                    : std::format("Fork: {} (Async Compute) waits for {} (Graphics)", waitName, signalName);
                 }
             }
             for (const Block& block : blocks)
@@ -518,6 +512,133 @@ namespace Nox
         bool m_Inside = false;
         NoxUI::UIVec2 m_PressAt{ 0.0f, 0.0f };
         NoxUI::UIVec2 m_Last{ 0.0f, 0.0f };
+        NoxUI::UIVec2 m_Pointer{ 0.0f, 0.0f };
+    };
+
+    // One frame the Timeline can show: the Profiler kept its GPU scopes and the panel kept the render graph's report of it.
+    struct RenderGraphFrameEntry
+    {
+        uint64_t Number = 0;
+        double GpuMs = 0.0;
+    };
+
+    // The Timeline's frame picker (Unreal's Timing Insights Frames track): one bar per recent frame, as tall as its GPU time, the
+    // newest at the right; the shown frame is highlighted, hovering names a frame, a click shows it (and turns Live off).
+    class RenderGraphFrameStrip final : public NoxUI::UIElement
+    {
+    public:
+        RenderGraphFrameStrip(const std::vector<RenderGraphFrameEntry>* frames, const uint64_t* shown, std::function<void(uint64_t)> onPick)
+            : m_Frames(frames), m_Shown(shown), m_OnPick(std::move(onPick))
+        {
+            HitTestMode = NoxUI::UIHitTestMode::Self;
+            WidthMode = NoxUI::UISizeMode::Fill;
+            HeightMode = NoxUI::UISizeMode::Fixed;
+            FixedSize = { 0.0f, kHeight };
+        }
+
+        bool OnPointerMove(const NoxUI::UIPointerEvent& e) override
+        {
+            m_Pointer = e.Position;
+            m_Inside = true;
+            return true;
+        }
+        bool OnPointerLeave(const NoxUI::UIPointerEvent&) override
+        {
+            m_Inside = false;
+            return false;
+        }
+        bool OnPointerDown(const NoxUI::UIPointerEvent& e) override
+        {
+            if (e.Button != 1)
+                return false;
+            const size_t index = FrameAt(e.Position.x);
+            if (index < m_Frames->size() && m_OnPick)
+                m_OnPick((*m_Frames)[index].Number);
+            return true;
+        }
+
+    protected:
+        NoxUI::UIVec2 ComputeDesiredSize() override { return { 0.0f, kHeight }; }
+
+        void OnPaint(NoxUI::UIDrawList& d, const NoxUI::UITheme& theme) override
+        {
+            const NoxUI::UIRect b = GetBounds();
+            const auto token = [&](const char* name, NoxUI::UIColor fallback) { return theme.GetToken(name, fallback); };
+            const NoxUI::UIColor text = token("Text", { 1.0f, 0.98f, 0.93f, 1.0f });
+            const NoxUI::UIColor muted = token("TextMuted", { 0.44f, 0.48f, 0.55f, 1.0f });
+            const NoxUI::UIColor line = token("Border", { 0.18f, 0.21f, 0.26f, 1.0f });
+            const NoxUI::UIColor bar = token("RenderGraphFrame", { 0.42f, 0.80f, 1.0f, 0.55f });
+            const NoxUI::UIColor shownColour = token("RenderGraphPassPicked", { 1.0f, 0.98f, 0.93f, 1.0f });
+            const NoxUI::UIColor hoverColour = token("RenderGraphAsync", { 0.42f, 0.80f, 1.0f, 1.0f });
+
+            d.PushClipRect(b.Min, b.Max);
+            d.AddRoundedRect({ b.Min.x, b.Max.y - 1.0f }, b.Max, line);
+            const float labelHeight = NoxUI::UILabel::MeasureText("Frames", nullptr, kTextSize).y;
+            d.AddText("Frames", nullptr, { b.Min.x + 16.0f, b.Min.y + 10.0f }, kTextSize, text);
+            std::string tip;
+            if (m_Frames->empty())
+            {
+                d.AddText("No timed frames yet", nullptr, { b.Min.x + kLabelWidth, b.Min.y + (kHeight - labelHeight) * 0.5f }, kSmallSize, muted);
+            }
+            else
+            {
+                double maxMs = 0.0;
+                for (const RenderGraphFrameEntry& frame : *m_Frames)
+                    maxMs = std::max(maxMs, frame.GpuMs);
+                maxMs = std::max(maxMs, 0.001);
+                d.AddText(std::format("max {:.2f} ms", maxMs), nullptr, { b.Min.x + 16.0f, b.Min.y + 12.0f + labelHeight }, kSmallSize, muted);
+                const float top = b.Min.y + 8.0f, bottom = b.Max.y - 6.0f;
+                const size_t hovered = m_Inside ? FrameAt(m_Pointer.x) : SIZE_MAX;
+                for (size_t index = 0; index < m_Frames->size(); ++index)
+                {
+                    const RenderGraphFrameEntry& frame = (*m_Frames)[index];
+                    const float right = BarRight(index);
+                    if (right < b.Min.x + kLabelWidth)
+                        break;
+                    const float height = std::max(2.0f, static_cast<float>(frame.GpuMs / maxMs) * (bottom - top));
+                    const bool isShown = frame.Number == *m_Shown;
+                    d.AddRoundedRect({ right - kBar, bottom - height }, { right, bottom },
+                                     isShown ? shownColour : index == hovered ? hoverColour : bar, glm::vec4(1.0f));
+                    if (index == hovered)
+                        tip = std::format("Frame {}  ·  GPU {:.2f} ms{}", frame.Number, frame.GpuMs, isShown ? "  (shown)" : "  ·  click to show it");
+                }
+            }
+            d.PopClipRect();
+            if (Tooltip != tip)
+                Tooltip = tip;
+        }
+
+    private:
+        static constexpr float kHeight = 56.0f;
+        static constexpr float kLabelWidth = 150.0f; // the Timeline's label column
+        static constexpr float kBar = 6.0f;
+        static constexpr float kGap = 2.0f;
+        static constexpr float kTextSize = 14.0f;
+        static constexpr float kSmallSize = 13.0f;
+
+        // Frames are listed oldest first; the newest bar ends at the right edge.
+        float BarRight(size_t index) const
+        {
+            const size_t fromNewest = m_Frames->size() - 1 - index;
+            return GetBounds().Max.x - 12.0f - static_cast<float>(fromNewest) * (kBar + kGap);
+        }
+        size_t FrameAt(float x) const
+        {
+            for (size_t index = 0; index < m_Frames->size(); ++index)
+            {
+                const float right = BarRight(index);
+                if (right < GetBounds().Min.x + kLabelWidth)
+                    continue;
+                if (x >= right - kBar - kGap * 0.5f && x <= right + kGap * 0.5f)
+                    return index;
+            }
+            return SIZE_MAX;
+        }
+
+        const std::vector<RenderGraphFrameEntry>* m_Frames;
+        const uint64_t* m_Shown;
+        std::function<void(uint64_t)> m_OnPick;
+        bool m_Inside = false;
         NoxUI::UIVec2 m_Pointer{ 0.0f, 0.0f };
     };
 }
