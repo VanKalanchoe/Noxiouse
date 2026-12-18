@@ -294,8 +294,8 @@ namespace Nox
         auto content = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Vertical, 6.0f);
         content->WidthMode = NoxUI::UISizeMode::Fill;
         NoxUI::UIPropertyRows rows(content, context);
-        rows.Note("Copies this project -- Assets, scenes, Scripts/Source, Config and the .nproj -- into your templates folder ("
-                  + ProjectLibrary::UserTemplatesDirectory().generic_string() + "). Intermediate, Saved, Build, .nox, .git, bin and obj "
+        rows.Note("Copies this project -- Assets, scenes, the C# scripts folder, Config and the .nproj -- into your templates folder ("
+                  + ProjectLibrary::UserTemplatesDirectory().generic_string() + "). Intermediate, Binaries, Saved, Build, .nox, .git, bin and obj "
                   "are left out. A project made from it gets its own name: the .nproj, the scripts project, the C# namespace and the "
                   "scripts named in scenes and prefabs are renamed. Its picture is <Project>.png next to the .nproj, else Saved/Thumbnail.png (the project's thumbnail). Saving under a "
                   "name that exists replaces that template.");

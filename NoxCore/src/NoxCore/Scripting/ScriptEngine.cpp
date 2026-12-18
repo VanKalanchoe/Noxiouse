@@ -95,6 +95,18 @@ namespace Nox
                 // Generations of an earlier session (the ones still locked stay; nothing needs them).
                 std::error_code ignored;
                 std::filesystem::remove_all(stagingRoot, ignored);
+                // Before 2026-12-18 the generations sat in Intermediate/Scripts/, which now holds the scripts' obj folders
+                // (Intermediate/Scripts/<Project>/): only the old Generation-N folders go from there, never the whole folder.
+                std::vector<std::filesystem::path> old;
+                std::error_code listing;
+                for (auto it = std::filesystem::directory_iterator(stagingRoot.parent_path() / "Scripts", listing);
+                     !listing && it != std::filesystem::directory_iterator(); it.increment(listing))
+                {
+                    if (it->is_directory() && it->path().filename().string().rfind("Generation-", 0) == 0)
+                        old.push_back(it->path());
+                }
+                for (const std::filesystem::path& folder : old)
+                    std::filesystem::remove_all(folder, ignored);
             }
             const std::filesystem::path directory = stagingRoot / ("Generation-" + std::to_string(++generation));
             std::error_code error;
@@ -147,7 +159,7 @@ namespace Nox
     {
         if (!Project::GetActive())
             return {};
-        const std::filesystem::path scripts = Project::GetActiveAssetDirectory() / "Scripts";
+        const std::filesystem::path scripts = Project::GetActiveScriptsDirectory();
         const std::string name = GetProjectAssemblyName();
         std::error_code error;
         if (!std::filesystem::is_directory(scripts, error))
@@ -176,7 +188,7 @@ namespace Nox
     {
         if (!Project::GetActive())
             return {};
-        const std::filesystem::path editorDir = Project::GetActiveAssetDirectory() / "Scripts" / "Editor";
+        const std::filesystem::path editorDir = Project::GetActiveScriptsDirectory() / "Editor";
         std::error_code error;
         if (!std::filesystem::is_directory(editorDir, error))
             return {};
@@ -210,14 +222,19 @@ namespace Nox
 
         std::filesystem::path fromConfig;
         if (!project->GetConfig().EditorScriptModulePath.empty())
-            fromConfig = Project::GetActiveAssetDirectory() / project->GetConfig().EditorScriptModulePath;
+            fromConfig = Project::GetActiveScriptModuleBase() / project->GetConfig().EditorScriptModulePath;
 
+        // Built by the editor: Binaries/Scripts/ (the 2026-12-18 layout), or bin/<config>/ beside an old .csproj.
         const std::filesystem::path editorCsproj = GetProjectEditorScriptsProject();
-        std::filesystem::path fromBuild;
+        std::filesystem::path fromBuild, fromOldBuild;
         if (!editorCsproj.empty())
-            fromBuild = editorCsproj.parent_path() / "bin" / kConfiguration / (editorCsproj.stem().string() + ".dll");
+        {
+            const std::string file = editorCsproj.stem().string() + ".dll";
+            fromBuild = Project::GetActiveProjectDirectory() / "Binaries" / "Scripts" / file;
+            fromOldBuild = editorCsproj.parent_path() / "bin" / kConfiguration / file;
+        }
 
-        editorAssembly = Newest({ fromConfig, fromBuild });
+        editorAssembly = Newest({ fromConfig, fromBuild, fromOldBuild });
         return !editorAssembly.empty();
     }
 
@@ -238,16 +255,18 @@ namespace Nox
         const std::string file = name + ".dll";
         std::filesystem::path fromConfig;
         if (Project::GetActive() && !Project::GetActive()->GetConfig().ScriptModulePath.empty())
-            fromConfig = Project::GetActiveAssetDirectory() / Project::GetActive()->GetConfig().ScriptModulePath;
+            fromConfig = Project::GetActiveScriptModuleBase() / Project::GetActive()->GetConfig().ScriptModulePath;
         const std::filesystem::path csproj = GetProjectScriptsProject();
+        // (the editor's build: Binaries/Scripts/ in the 2026-12-18 layout, bin/<config>/ beside an old .csproj)
         gameAssembly = Newest({ s_ExecutableDirectory / "Scripts" / name / file, fromConfig,
+                                Project::GetActive() ? Project::GetActiveProjectDirectory() / "Binaries" / "Scripts" / file : std::filesystem::path(),
                                 csproj.empty() ? std::filesystem::path() : csproj.parent_path() / "bin" / kConfiguration / file });
 
         if (coreAssembly.empty())
             NOX_CORE_ERROR("Scripts: Nox.ScriptCore.dll was not found (next to the executable in Scripts/Core, or built in NoxScriptCore)");
         if (gameAssembly.empty())
             NOX_CORE_WARN("Scripts: the project's script assembly {} was not found{}", file,
-                          csproj.empty() ? std::string(" (no .csproj in the project's Assets/Scripts)") : " -- build " + csproj.generic_string() + " first");
+                          csproj.empty() ? " (no .csproj in " + Project::GetActiveScriptsDirectory().generic_string() + ")" : " -- build " + csproj.generic_string() + " first");
         return !coreAssembly.empty() && !gameAssembly.empty();
     }
 
@@ -262,7 +281,7 @@ namespace Nox
         // The editor loads copies (the build overwrites its output while the editor runs); a packaged game loads them where they are.
         if (s_StageAssemblies && Project::GetActive())
         {
-            const auto staged = StageAssemblies({ core, game, editor }, Project::GetActiveProjectDirectory() / "Intermediate/Scripts");
+            const auto staged = StageAssemblies({ core, game, editor }, Project::GetActiveProjectDirectory() / "Intermediate/LoadedScripts");
             if (!staged)
                 return false;
             core = staged->CoreAssembly;
@@ -293,7 +312,7 @@ namespace Nox
         std::filesystem::path core, game, editor;
         if (!FindAssemblies(core, game)) return false;
         FindEditorAssembly(editor);
-        const auto build = StageAssemblies({ core, game, editor }, Project::GetActiveProjectDirectory() / "Intermediate/Scripts");
+        const auto build = StageAssemblies({ core, game, editor }, Project::GetActiveProjectDirectory() / "Intermediate/LoadedScripts");
         if (!build) return false;
 
         // The jobs the scripts started run code of the assemblies about to go: they finish first, or the reload waits.

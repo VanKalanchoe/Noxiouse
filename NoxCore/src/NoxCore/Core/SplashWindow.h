@@ -14,8 +14,10 @@ namespace Nox
     class SplashWindow
     {
     public:
-        // `program`: the line under the title ("Starting NoxEditor"); `detail`: the line under that (what is starting).
-        SplashWindow(const std::string& program, const std::string& detail);
+        // `program`: the line under the title ("Starting NoxEditor"); `detail`: the line under that (what is starting). `over`: a window
+        // to stand in front of, centred on its display (NoxEditor opening another project: in front of the editor); none: the primary
+        // display.
+        SplashWindow(const std::string& program, const std::string& detail, SDL_Window* over = nullptr);
         ~SplashWindow();
 
         SplashWindow(const SplashWindow&) = delete;
@@ -24,6 +26,8 @@ namespace Nox
         bool IsShown() const { return m_Window != nullptr; }
         // What is starting now, under the program's line, drawn now ("The graphics device (Vulkan)").
         void SetDetail(const std::string& detail);
+        // Both lines, drawn now ("Reading the assets", "The asset registry ...").
+        void SetStep(const std::string& step, const std::string& detail);
 
     private:
         void Draw();

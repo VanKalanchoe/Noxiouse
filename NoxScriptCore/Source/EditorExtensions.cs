@@ -6,7 +6,7 @@ using System.Runtime.Loader;
 namespace Nox;
 
 /// <summary>
-/// Marks a class in a project's <c>Assets/Scripts/Editor/</c> assembly as a custom Inspector
+/// Marks a class in a project's <c>Scripts/Editor/</c> assembly as a custom Inspector
 /// drawer for <see cref="TargetType"/> (GS8). Stripped automatically from packaged runtime builds.
 /// </summary>
 [AttributeUsage(AttributeTargets.Class, AllowMultiple = true, Inherited = false)]
@@ -17,7 +17,7 @@ public sealed class CustomInspectorAttribute : Attribute
 }
 
 /// <summary>
-/// Marks a class in a project's <c>Assets/Scripts/Editor/</c> assembly as a custom viewport tool
+/// Marks a class in a project's <c>Scripts/Editor/</c> assembly as a custom viewport tool
 /// or dockable editor panel (GS8). Loaded only when the owning project is open in NoxEditor.
 /// </summary>
 [AttributeUsage(AttributeTargets.Class, AllowMultiple = false, Inherited = false)]

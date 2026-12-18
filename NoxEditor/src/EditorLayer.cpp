@@ -59,6 +59,7 @@
 #include "NoxCore/Audio/AudioMixer.h"
 #include "NoxCore/Console/Console.h"
 #include "NoxCore/Core/Application.h"
+#include "NoxCore/Core/SplashWindow.h"
 #include "NoxCore/Core/Input.h"
 #include "NoxCore/Core/Window.h"
 #include "NoxCore/Core/WorldUnits.h"
@@ -602,10 +603,22 @@ namespace Nox
             Notify(NoxUI::UINotificationSeverity::Error, "Project not opened", problem);
             return false;
         }
-        // Steps of the editor's start on the start-up screen (nothing once the editor runs: a project opened later shows none).
-        auto startupStep = [this](const std::string& step, const std::string& detail)
+        // The steps: on the start-up screen during the editor's own start; a project opened later (Project Manager, File > Open
+        // Project, a recent project) shows them in the splash window the start shows first (SplashWindow), in front of the editor, so
+        // the editor never looks frozen while the project loads. It goes when OpenProject returns.
+        std::unique_ptr<SplashWindow> openingWindow;
+        if (m_Renderer && !m_Renderer->isStarting() && !Application::Get().GetSpecification().CommandLineArgs.HasSwitch("--nosplash"))
         {
-            if (m_Renderer)
+            auto win = Application::Get().getWindow();
+            openingWindow = std::make_unique<SplashWindow>("Opening " + path.stem().string(), path.generic_string(), win ? win->getHandle() : nullptr);
+            if (!openingWindow->IsShown())
+                openingWindow.reset();
+        }
+        auto startupStep = [this, &openingWindow](const std::string& step, const std::string& detail)
+        {
+            if (openingWindow)
+                openingWindow->SetStep(step, detail);
+            else if (m_Renderer)
                 m_Renderer->showStartupStep(step, detail);
         };
         startupStep("Opening " + path.stem().string(), path.generic_string());
@@ -660,6 +673,26 @@ namespace Nox
         m_CustomLitSignature = CustomLitSignature();
         if (!m_CustomLitSignature.empty())
             WriteMaterialShaderEditorSettings();
+
+        // The C# scripts live beside Assets/ (Unreal's Source/ beside Content/), their build output in Intermediate/ and Binaries/: a
+        // project made before 2026-12-18 has them moved out of Assets/Scripts first (once; the .nproj then says ScriptsDirectory).
+        {
+            bool moved = false;
+            const std::string notMoved = ProjectLibrary::MigrateScriptsLayout(Project::GetActiveProjectDirectory(), Project::GetActiveAssetDirectory(),
+                                                                              Project::GetActive()->GetConfig(), moved);
+            if (moved)
+            {
+                Project::SaveActive();
+                Notify(NoxUI::UINotificationSeverity::Info, "C# scripts moved",
+                       "Assets/Scripts is now " + Project::GetActive()->GetConfig().ScriptsDirectory.generic_string() +
+                       "/ beside Assets; builds go to Intermediate/ and Binaries/.");
+            }
+            if (!notMoved.empty())
+            {
+                NOX_CORE_WARN("Scripts: {}", notMoved);
+                Notify(NoxUI::UINotificationSeverity::Warning, "C# scripts", notMoved);
+            }
+        }
 
         // The scripts project finds this computer's engine through Intermediate/Nox.Engine.props (written on every opening, as Unity
         // regenerates its .csproj files); one made before that names an absolute path and is upgraded first.
@@ -1550,7 +1583,7 @@ namespace Nox
         cameraTransform.Rotation = glm::vec3(glm::radians(-12.0f), 0.0f, 0.0f);
         camera.MarkTransformDirty();
         if (const std::filesystem::path csproj = ScriptEngine::GetProjectScriptsProject();
-            !csproj.empty() && std::filesystem::exists(csproj.parent_path() / "Source" / "FlyCamera.cs"))
+            !csproj.empty() && (std::filesystem::exists(csproj.parent_path() / "FlyCamera.cs") || std::filesystem::exists(csproj.parent_path() / "Source" / "FlyCamera.cs")))
             camera.AddComponent<ScriptComponent>().ClassNames = { Project::GetActive()->GetConfig().Name + ".FlyCamera" };
 
         const std::filesystem::path path = Project::GetActiveAssetDirectory() / "Scenes" / "Main.nox";
@@ -5246,7 +5279,7 @@ namespace Nox
         if (const auto& dock = uiLayer->GetDockSpaceRef())
         {
             dock->ClearPanels();
-            dock->CanClosePanel = [this](const std::string& title) { return m_AssetEditors.CanClosePanel(title); };
+            dock->CanClosePanel = [this](const std::string& title) { return title == "Mixer" ? CanCloseMixerWindow() : m_AssetEditors.CanClosePanel(title); };
         }
 
         m_ViewportImage = NoxUI::MakeUI<NoxUI::UIImage>();
@@ -6130,6 +6163,33 @@ namespace Nox
                 editor->RevertToDisk();
         };
         projectHooks.AssetsCreated = [this]() { m_ContentBrowserPanel.Refresh(); };
+        projectHooks.MoveScriptsFolder = [this](const std::filesystem::path& relative, bool& moved) -> std::string
+        {
+            moved = false;
+            if (!Project::GetActive())
+                return "No project is open.";
+            if (m_ScriptBuilder.IsBuilding())
+                return "A script build is running: wait for it to finish (the status bar), then choose the folder again.";
+            // The build's file watcher lets go of the folder first (on Windows a watched folder cannot be renamed).
+            m_ScriptBuilder.SetProject({});
+            std::string message;
+            moved = ProjectLibrary::MoveScriptsFolder(Project::GetActiveProjectDirectory(), Project::GetActiveAssetDirectory(),
+                                                      Project::GetActive()->GetConfig(), relative, message);
+            if (moved)
+                Project::SaveActive();
+            m_ScriptBuilder.SetProject(ScriptEngine::GetProjectScriptsProject());
+            m_ContentBrowserPanel.Refresh();
+            if (!moved)
+            {
+                Notify(NoxUI::UINotificationSeverity::Error, "Scripts folder not moved", message);
+                return message;
+            }
+            m_ScriptBuilder.RequestBuild();
+            const std::string where = Project::GetActive()->GetConfig().ScriptsDirectory.generic_string() + "/";
+            Notify(message.empty() ? NoxUI::UINotificationSeverity::Success : NoxUI::UINotificationSeverity::Warning, "Scripts folder moved",
+                   message.empty() ? "The C# scripts are in " + where + " now; building them." : message);
+            return message.empty() ? "Moved to " + where + "." : message;
+        };
         projectHooks.SurfaceRenamed = [this](const std::string& from, const std::string& to)
         {
             if (!m_ActiveScene)
@@ -6236,6 +6296,36 @@ namespace Nox
         if (!m_MixerPanel.GetRoot())
             m_MixerPanel.BuildUI(&uiLayer->GetContext());
         OpenToolWindow("Mixer", m_MixerPanel.GetRoot(), { 1440.0f, 820.0f });
+    }
+
+    bool EditorLayer::CanCloseMixerWindow()
+    {
+        // The Mixer holds the project's mixer, not an asset editor's: unsaved, its window asks like an asset editor's (Save / Don't
+        // Save / Cancel). Don't Save reads the file again (the window's history starts over).
+        if (!AudioMixer::IsDirty())
+            return true;
+        auto close = []()
+        {
+            UILayer* uiLayer = Application::Get().GetUILayer();
+            const auto& dock = uiLayer ? uiLayer->GetDockSpaceRef() : nullptr;
+            if (dock && !dock->RemovePanel("Mixer"))
+                if (NoxUI::UIViewportManager* windows = uiLayer->GetViewportManager())
+                    windows->ClosePanel("Mixer");
+        };
+        const std::string file = AudioMixer::GetPath().empty() ? std::string("the mixer") : AudioMixer::GetPath().filename().string();
+        ShowSaveChangesDialog("Save changes to " + file + " before closing the Mixer?",
+            [close]()
+            {
+                if (AudioMixer::Save() && !AudioMixer::IsDirty())
+                    close();
+            },
+            [this, close]()
+            {
+                AudioMixer::LoadProjectMixer(false);
+                m_MixerPanel.Reloaded();
+                close();
+            });
+        return false;
     }
 
     void EditorLayer::OpenToolWindow(const std::string& title, const Ref<NoxUI::UIElement>& root, NoxUI::UIVec2 size, NoxUI::UIVec2 minSize)

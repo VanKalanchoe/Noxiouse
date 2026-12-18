@@ -193,7 +193,7 @@ The two general APIs, enough to write a voxel game in C# today (the C++ voxel mo
   it, rigid bodies land on it. Set it again after the data changes or the entity moves.
 - **`Physics.Raycast(origin, direction, maxDistance, out RaycastHit)`**: entity, point, normal, distance.
 
-Example: `Facerun/Assets/Scripts/Source/VoxelTerrain.cs`, a 4 x 4-chunk Minecraft-style terrain (fractal value noise,
+Example: `Facerun/Scripts/Source/VoxelTerrain.cs`, a 4 x 4-chunk Minecraft-style terrain (fractal value noise,
 16 x 16 x 48 blocks per chunk, only faces next to air), generated and meshed in jobs, made solid with mesh colliders; left
 click digs, right click places (raycast from the entity named "Camera"), rebuilding the chunk and the neighbours a border
 edit uncovers on the main thread.

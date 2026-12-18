@@ -46,6 +46,9 @@ namespace Nox
             std::function<bool(uint64_t handle)> HasUnsavedEditor;
             std::function<void(uint64_t handle)> AssetWritten;
             std::function<void()> AssetsCreated;
+            // C# Scripts > Choose Folder: moves the scripts folder to `relative` (inside the project folder); the editor saves the .nproj
+            // and points its script build at the new place. Returns what went wrong, or warnings (empty: moved cleanly).
+            std::function<std::string(const std::filesystem::path& relative, bool& moved)> MoveScriptsFolder;
         };
 
         void SetHooks(Hooks hooks)
@@ -58,7 +61,7 @@ namespace Nox
         // Once a frame while shown.
         void Update();
         // Another project opened: the rows read its settings (built again).
-        void MarkDirty() { m_Rebuild = true; m_AuditCompleted = false; m_InputPage.MarkDirty(); }
+        void MarkDirty() { m_Rebuild = true; m_AuditCompleted = false; m_ScriptsFolderMessage.clear(); m_InputPage.MarkDirty(); }
 
     private:
         struct MaterialAuditResult
@@ -93,6 +96,7 @@ namespace Nox
         bool m_AuditCompleted = false;
         bool m_AuditRunning = false;
         bool m_Rebuild = false;
+        std::string m_ScriptsFolderMessage; // (C# Scripts: the last move's result)
         bool m_SurfacesDirty = false;
     };
 }

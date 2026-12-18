@@ -22,7 +22,7 @@ Every source, header, shader, C# script, build file, and architecture document i
 | **Managed C# API (`Nox.ScriptCore`)** | `NoxScriptCore/` + `Source/` | 28 | [C# Scripting Host & NoxScriptCore API](scripting.md) |
 | **`NoxEditor` & 11 Editor Panels** | `NoxEditor/src/` + `Panels/` | 31 | [NoxEditor, NoxRuntime & Facerun Sample](editor-runtime-sample.md) |
 | **`NoxRuntime` Standalone Player** | `NoxRuntime/src/` | 3 | [NoxEditor, NoxRuntime & Facerun Sample](editor-runtime-sample.md) |
-| **`Facerun` Sample Game Project** | `Facerun/` + `Assets/Scripts/` | 18 | [NoxEditor, NoxRuntime & Facerun Sample](editor-runtime-sample.md) |
+| **`Facerun` Sample Game Project** | `Facerun/` + `Scripts/` | 18 | [NoxEditor, NoxRuntime & Facerun Sample](editor-runtime-sample.md) |
 | **Scripts & Architecture Docs** | `scripts/`, `docs/` | 14 | [NoxEditor, NoxRuntime & Facerun Sample](editor-runtime-sample.md) |
 | **Total Inspected & Documented Files** | **Entire Repository (excluding `vendors/`)** | **489** | **100% Coverage** |
 

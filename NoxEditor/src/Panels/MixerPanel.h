@@ -36,6 +36,8 @@ namespace Nox
         const Ref<NoxUI::UIElement>& GetRoot() const { return m_Root; }
         // Once a frame while shown: meters, values, the history.
         void Update();
+        // The mixer was read from its file again (Don't Save on closing): the history starts over.
+        void Reloaded() { m_LoadedPath.clear(); }
 
     private:
         uint64_t StructureSignature() const;

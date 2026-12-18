@@ -1,0 +1,33 @@
+<Project>
+  <!-- NoxEditor: the build output stays out of the scripts folder (Unreal's Binaries and Intermediate): obj goes to the
+       project's Intermediate/Scripts/, the dll to Binaries/Scripts/. NoxProjectDir is the project folder, relative to this file. -->
+  <PropertyGroup>
+    <NoxProjectDir>$([MSBuild]::NormalizeDirectory('$(MSBuildThisFileDirectory)', '..'))</NoxProjectDir>
+    <BaseIntermediateOutputPath>$(NoxProjectDir)Intermediate/Scripts/$(MSBuildProjectName)/</BaseIntermediateOutputPath>
+  </PropertyGroup>
+  <Import Project="Sdk.props" Sdk="Microsoft.NET.Sdk" />
+  <PropertyGroup>
+    <OutputPath>$(NoxProjectDir)Binaries/Scripts/</OutputPath>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- (build output an older layout left here) -->
+    <Compile Remove="bin/**;obj/**" />
+  </ItemGroup>
+  <PropertyGroup>
+    <OutputType>Library</OutputType>
+    <AssemblyName>Facerun</AssemblyName>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+    <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
+    <EnableDynamicLoading>true</EnableDynamicLoading>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Remove="Editor/**" />
+    <ProjectReference Include="../../NoxScriptCore/Nox.ScriptCore.csproj" />
+  </ItemGroup>
+  <Import Project="Sdk.targets" Sdk="Microsoft.NET.Sdk" />
+</Project>

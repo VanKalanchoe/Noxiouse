@@ -12,7 +12,7 @@
 
 namespace Nox
 {
-    SplashWindow::SplashWindow(const std::string& program, const std::string& detail) : m_Step(program), m_Detail(detail)
+    SplashWindow::SplashWindow(const std::string& program, const std::string& detail, SDL_Window* over) : m_Step(program), m_Detail(detail)
     {
         if (!SDL_InitSubSystem(SDL_INIT_VIDEO))
         {
@@ -20,7 +20,10 @@ namespace Nox
             return;
         }
         // 600 x 340 at 100 % display scale; a font pixel is 2 window pixels there (the start-up screen's size), more on high-DPI screens.
-        const float displayScale = std::clamp(SDL_GetDisplayContentScale(SDL_GetPrimaryDisplay()), 1.0f, 4.0f);
+        SDL_DisplayID display = over ? SDL_GetDisplayForWindow(over) : 0;
+        if (display == 0)
+            display = SDL_GetPrimaryDisplay();
+        const float displayScale = std::clamp(SDL_GetDisplayContentScale(display), 1.0f, 4.0f);
         m_Scale = static_cast<unsigned>(std::lround(2.0f * displayScale));
         const int width = static_cast<int>(600.0f * displayScale);
         const int height = static_cast<int>(340.0f * displayScale);
@@ -32,7 +35,13 @@ namespace Nox
             SDL_QuitSubSystem(SDL_INIT_VIDEO);
             return;
         }
-        SDL_SetWindowPosition(m_Window, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED);
+        SDL_SetWindowPosition(m_Window, SDL_WINDOWPOS_CENTERED_DISPLAY(display), SDL_WINDOWPOS_CENTERED_DISPLAY(display));
+        if (over)
+        {
+            // Owned by that window: it stays in front of it (a click on the editor while the project opens does not hide it).
+            SDL_SetWindowParent(m_Window, over);
+            SDL_RaiseWindow(m_Window);
+        }
         Draw();
     }
 
@@ -47,6 +56,13 @@ namespace Nox
 
     void SplashWindow::SetDetail(const std::string& detail)
     {
+        m_Detail = detail;
+        Draw();
+    }
+
+    void SplashWindow::SetStep(const std::string& step, const std::string& detail)
+    {
+        m_Step = step;
         m_Detail = detail;
         Draw();
     }

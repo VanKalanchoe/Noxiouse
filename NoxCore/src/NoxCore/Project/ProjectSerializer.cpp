@@ -35,7 +35,9 @@ namespace Nox
                 out << YAML::Key << "StartScene" << YAML::Value << (uint64_t)config.StartScene;
                 out << YAML::Key << "AssetDirectory" << YAML::Value << config.AssetDirectory.string();
                 out << YAML::Key << "AssetRegistryPath" << YAML::Value << config.AssetRegistryPath.string();
-                out << YAML::Key << "ScriptModulePath" << YAML::Value << config.ScriptModulePath.string();
+                if (!config.ScriptsDirectory.empty())
+                    out << YAML::Key << "ScriptsDirectory" << YAML::Value << config.ScriptsDirectory.generic_string();
+                out << YAML::Key << "ScriptModulePath" << YAML::Value << config.ScriptModulePath.generic_string();
                 if (!config.EditorScriptModulePath.empty())
                     out << YAML::Key << "EditorScriptModulePath" << YAML::Value << config.EditorScriptModulePath.generic_string();
                 if (!config.Modules.empty())
@@ -133,6 +135,7 @@ namespace Nox
         config.AssetDirectory = projectNode["AssetDirectory"].as<std::string>();
         if (projectNode["AssetRegistryPath"])
             config.AssetRegistryPath = projectNode["AssetRegistryPath"].as<std::string>();
+        config.ScriptsDirectory = projectNode["ScriptsDirectory"] ? std::filesystem::path(projectNode["ScriptsDirectory"].as<std::string>()) : std::filesystem::path();
         config.ScriptModulePath = projectNode["ScriptModulePath"].as<std::string>();
         config.EditorScriptModulePath = projectNode["EditorScriptModulePath"]
             ? std::filesystem::path(projectNode["EditorScriptModulePath"].as<std::string>())

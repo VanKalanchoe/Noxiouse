@@ -48,7 +48,7 @@ add_custom_target(NoxManagedScripts ALL
         --configuration $<CONFIG>
         --output "${NOX_SCRIPT_CORE_OUTPUT}"
     COMMAND ${CMAKE_COMMAND} -E env --unset=TARGETNAME --unset=TARGET_NAME --unset=PRODUCT_NAME
-        "${NOX_DOTNET_EXECUTABLE}" build "${CMAKE_SOURCE_DIR}/Facerun/Assets/Scripts/Facerun.csproj"
+        "${NOX_DOTNET_EXECUTABLE}" build "${CMAKE_SOURCE_DIR}/Facerun/Scripts/Facerun.csproj"
         --configuration $<CONFIG>
         --output "${NOX_FACERUN_SCRIPT_OUTPUT}"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different

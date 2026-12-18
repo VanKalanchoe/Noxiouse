@@ -88,7 +88,8 @@ namespace Nox
         // (a model opens the import dialog first).
         void ImportFile(const std::filesystem::path& path);
 
-        // The open folder, relative to the asset directory ("" for the root).
+        // The folder new assets go into, relative to the asset directory ("" for the root): the open folder, or the Assets root while
+        // the open folder is in the scripts folder (C# code only).
         std::filesystem::path CurrentFolder() const;
         // An asset just made elsewhere (a prefab from the hierarchy): shown, selected, its name ready to be typed.
         void ShowNewAsset(AssetHandle handle);
@@ -177,7 +178,14 @@ namespace Nox
         bool PassesFilter(AssetType type, bool isScript) const;
 
         std::filesystem::path m_BaseDirectory;    // the project's Assets folder
+        // The C# scripts folder when it is outside Assets (Scripts/ beside it since 2026-12-18; Unreal's C++ Classes root): a second root
+        // in the tree. Empty while it is inside Assets (a project whose scripts could not move) or missing.
+        std::filesystem::path m_ScriptsDirectory;
         std::filesystem::path m_CurrentDirectory; // absolute
+        bool InScriptsFolder() const;             // the open folder is in m_ScriptsDirectory
+        std::filesystem::path RootOf(const std::filesystem::path& folder) const; // m_ScriptsDirectory or m_BaseDirectory
+        std::string RootLabel(const std::filesystem::path& root) const;          // "Assets" / "Scripts" (the folder's path in the project)
+        void UpdateScriptsDirectory();
         std::vector<std::filesystem::path> m_Back;
         std::vector<std::filesystem::path> m_Forward;
 

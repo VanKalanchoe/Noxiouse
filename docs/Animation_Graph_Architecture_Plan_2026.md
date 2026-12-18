@@ -604,7 +604,7 @@ performance measurement). The points that matter most for this plan:
     `Write<CharacterController3DComponent>`.
   - Scripting: `ComponentType.CharacterController = 3`, `Nox.CharacterControllerComponent`
     (`SetMoveVelocity/Jump/IsGrounded/Velocity`), four `Character_*` internal calls, `KeyCode.Space/LeftShift`.
-    Sample script `Facerun/Assets/Scripts/Source/CharacterMovement.cs`: WASD (+Shift run, Space jump), turns the
+    Sample script `Facerun/Scripts/Source/CharacterMovement.cs`: WASD (+Shift run, Space jump), turns the
     entity towards its movement, sets Animator params `Speed` and `IsGrounded`.
   - Known limitations: no transform interpolation between 60 Hz steps (same as rigid bodies); controllers added at
     runtime after `Init()` aren't created; 3D physics components aren't copied by Duplicate (pre-existing).

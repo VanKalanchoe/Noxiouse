@@ -3164,7 +3164,7 @@ namespace Nox
                 newSimSystemCount = static_cast<uint32_t>(count);
         }
 
-        // Optional editor-only assembly (GS0: Assets/Scripts/Editor/*.csproj), loaded only by NoxEditor.
+        // Optional editor-only assembly (GS0: the scripts folder's Editor/*.csproj), loaded only by NoxEditor.
         Coral::ManagedAssembly* newEditor = nullptr;
         if (!editorAssembly.empty())
         {
