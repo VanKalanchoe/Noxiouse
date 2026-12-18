@@ -1,0 +1,30 @@
+# Music Studio (Nox Studio) Plan -- 2026-12
+
+A music studio for game sounds and music, built on NoxUI, NoxAudio and NoxCore and kept separate from the engine (its own program,
+its own repository once it exists). Design concepts A-E (arrangement + piano roll, patterns, shared parts, graph + mixer + Nox
+exporters, instrument panels) were made on 2026-12-18; the user picked concept D with dials on the nodes (a hybrid: the main dials on
+the node, a panel with the instrument's drawing and Advanced settings in the docked editor).
+
+Everything that makes sound lives in NoxAudio, so the engine and the studio use the same code.
+
+## Steps
+
+| Step | What | Status |
+|---|---|---|
+| S1 | Flute node (STK physical model), sample-exact `FireParameter`, built-in instruments as audio graphs (Flute, Square Lead, Pulse 25, Triangle Bass, chip drums), `RenderSong`, MIDI import / export (TinyMidiLoader), WAV, demo songs, NoxSongRender tool, music tests | **Built 2026-12-18** (NoxAudio `fa5e07c`): music tests pass on Linux (GCC), files compile with Clang, demos render. Not tested: Windows build, NoxAudioTest as a whole (needs Steam Audio), the Flute node in NoxEditor |
+| S2 | SoundFont instrument (TinySoundFont `tsf.h`, MIT): piano and the General MIDI set from an `.sf2` / `.sf3` the user picks | Not started |
+| S3 | Note Clip (a piano roll as a node), Step Sequencer and Drum Kit nodes; Mixer node with dB faders and Mute / Solo per input | Not started |
+| S4 | More STK instruments: Clarinet, Saxofony, Brass, Bowed, StifKarp (plucked string / guitar), Sitar, Mandolin, ModalBar, FM (Rhodey, Wurley, BeeThree, TubeBell) | Not started |
+| S5 | The studio program: arrangement, docked piano roll, instrument panels with dials, mixer, export for Nox (`.naudiograph`, `.nmixer`, OGG, `.nsong`) and WAV / FLAC / MIDI | Needs the repository (NoxStudio) |
+
+## Sources of truth
+
+- STK (The Synthesis ToolKit, Perry Cook / Gary Scavone, MIT-style licence): `Flute.cpp`, `JetTable`, `DelayL`, `OnePole`, `PoleZero`.
+- TinyMidiLoader `tml.h` (zlib licence) and TinySoundFont `tsf.h` (MIT), commit a3621a19c6504885cd9583e6e26c35bc954fc8ec.
+- General MIDI program and drum key numbers (MIDI Manufacturers Association GM 1 tables).
+
+## Fixes found while building S1
+
+- STK's flute plays about 25 cents sharp (its delay line ignores the filters' phase delay). Fixed in the node by the filters' phase
+  delay plus a measured curve (24 + 12000 x (f / rate)^2 cents); 96 kHz low notes needed the DC blocker's pole scaled to the rate.
+  Result: within 3.5 cents from C4 to C#7 at 44.1 / 48 / 96 kHz.
