@@ -172,6 +172,100 @@ tokens:
   ProfilerScope4: "#764D4E"
   ProfilerScope5: "#406B86"
   ProfilerScope6: "#6A6586"
+  # Window > World Partition: the map (WorkArea, Border lines), the cell states (Surface2; Warning, AxisZ, Success at 30 % on the
+  # map), a picked cell's edge (Text), a cell's content bounds (TextMuted, dashed), the camera and its loading range (AxisX).
+  WorldMapBackground: "#242936"
+  WorldMapGrid: "#2F3542"
+  WorldMapCamera: "#F28273"
+  WorldMapBoxFill: "#FEFAEC0F"
+  WorldMapBoxBorder: "#FEFAEC"
+  WorldCellBorder: "#2F3542"
+  WorldCellUnloaded: "#2C3240"
+  WorldCellLoading: "#FFCC664D"
+  WorldCellLoaded: "#6ACDFF4D"
+  WorldCellActivated: "#87D96C4D"
+  WorldCellSelected: "#FEFAEC"
+  WorldCellBounds: "#707A8C"
+  WorldCellName: "#FEFAEC"
+  WorldCellCount: "#707A8C"
+  # Window > Levels: the current level's radio dot (Text), a hidden level's name (TextFaint).
+  LevelCurrent: "#FEFAEC"
+  LevelHidden: "#484F5E"
+  # Window > Mixer: a value a snapshot sets (Warning), the slots on a strip (inset Surface0; the bypass switch on in Success,
+  # bypassed TextFaint; the picked one's edge Text), a send's level (AxisZ), the ducking (Warning), the gain reduction hatched on the
+  # meter (Warning); the fader (track Surface0, 0 dB line TextMuted, knob PropertyLabel) and the level meters (Success, Warning,
+  # Danger on Surface0).
+  MixerOverride: "#FFCC66"
+  MixerSlot: "#1F2430"
+  MixerSlotOn: "#87D96C"
+  MixerSlotBypassed: "#484F5E"
+  MixerSlotPicked: "#FEFAEC"
+  MixerSendFill: "#6ACDFF"
+  MixerDuck: "#FFCC66"
+  MixerGainReduction: "#FFCC66"
+  FaderTrack: "#1F2430"
+  FaderZeroLine: "#707A8C"
+  FaderKnob: "#CAC8C1"
+  MeterBackground: "#1F2430"
+  MeterLow: "#87D96C"
+  MeterLoud: "#FFCC66"
+  MeterClip: "#FF6666"
+  # Graph windows (animation, audio and material graphs; Panels/NodeGraph): node headers by category (the whole header in it),
+  # the body, edges, pins and wires by type, the state machine, the box select and the minimap.
+  NodeCategorySources: "#3F6AA8"
+  NodeCategoryBlending: "#A8702E"
+  NodeCategoryStateMachines: "#9A4A4A"
+  NodeCategorySinks: "#3F8A5C"
+  NodeCategoryInputs: "#7E5296"
+  NodeCategoryParameters: "#7E5296"
+  NodeCategoryIK: "#3E8288"
+  NodeCategoryMontages: "#8A6A9E"
+  NodeCategoryMath: "#3F824A"
+  NodeCategoryConstants: "#4A6E4A"
+  NodeCategoryTextures: "#965040"
+  NodeCategoryUtility: "#5A6E8C"
+  NodeCategoryVector: "#4E7896"
+  NodeCategoryLighting: "#A08A3A"
+  NodeCategoryVfx: "#8E5A7A"
+  NodeCategoryTriggers: "#78787F"
+  NodeCategoryEnvelopes: "#96782A"
+  NodeCategoryMixing: "#2E7896"
+  NodeCategoryFilters: "#784690"
+  NodeCategoryOther: "#4E5566"
+  NodeHeaderOutput: "#3F8A5C"
+  NodeHeaderError: "#9A3A3A"
+  NodeTitle: "#FEFAEC"
+  NodeBody: "#242936"
+  NodeBorder: "#2F3542"
+  NodeBorderHovered: "#3F4655"
+  NodeSelected: "#FEFAEC"
+  NodeShadow: "#00000073"
+  NodeOutputTag: "#87D96C"
+  PinLabel: "#CAC8C1"
+  PinValueHovered: "#FEFAEC"
+  PinUnconnected: "#1F2430"
+  PinPose: "#C78CF2"
+  PinFloat: "#8CD98C"
+  PinBool: "#D97373"
+  PinInt: "#66D9D9"
+  PinVector2: "#F2D959"
+  PinAudio: "#6699FF"
+  PinTrigger: "#F2F2F2"
+  PinValue: "#73D1BD"
+  WireSelected: "#FEFAEC"
+  WireValid: "#87D96C"
+  WireInvalid: "#FF6666"
+  StateHeaderEntry: "#3F8A5C"
+  StateHeader: "#3F4655"
+  StateHandle: "#1F2430"
+  StateHandleBorder: "#CAC8C1"
+  Transition: "#CAC8C1"
+  TransitionHovered: "#6ACDFF"
+  TransitionSelected: "#FFCC66"
+  TransitionMarker: "#1F2430"
+  GraphBoxFill: "#FEFAEC0F"
+  GraphBoxBorder: "#FEFAEC"
+  GraphMinimap: "#181C26E6"
 
 # Switches the editor reads (UITheme::GetSetting).
 settings:
@@ -646,6 +740,179 @@ styles:
   ProfilerValue:
     font_size: 14
     font: Medium
+    text_color: "$Text"
+  # Window > World Partition: the map | the details column (one under the other below 760), the details' width, the page of a
+  # scene that is not a world.
+  WorldPartitionBody:
+    padding: 0
+    corner_radius: 0
+    gap: 1
+    divider: "$Border"
+    metrics:
+      stack_below: 760
+      stacked_full_width: 1
+  ".WorldPartitionDetails":
+    width: 400
+  WorldPartitionConvert:
+    padding: [12, 10]
+    gap: 8
+  # Window > Levels: the column headings, a level's row (38 high with its 28 controls; the Placement column only its icon below
+  # narrow_below), the level names (the current one SemiBold, as Unreal's bold current level), the columns' widths.
+  LevelsHeader:
+    padding: [12, 8]
+  LevelsHeading:
+    font_size: 12
+    font: SemiBold
+    text_color: "$TextMuted"
+  LevelsRow:
+    padding: [12, 5]
+    metrics:
+      narrow_below: 700
+  LevelsName:
+    font_size: 15
+    text_color: "$Text"
+  LevelsNameCurrent:
+    font_size: 15
+    font: SemiBold
+    text_color: "$Text"
+  ".LevelsToggleColumn":
+    width: 40
+  ".LevelsLoadingColumn":
+    width: 200
+  ".LevelsPlacementColumn":
+    width: 270
+  ".LevelsPlacementIconColumn":
+    width: 48
+  # Window > Mixer: the strips' area, a strip (150 wide, 8 apart; ".on" the picked bus, ".picked" a slot of it in the pane), its
+  # name and route, the meter row, the toggles, the slots' heading; the pane (420 wide): its title row, its rows; the value rows'
+  # labels (140); the Real Voices field (64).
+  MixerStrips:
+    padding: [10, 10]
+  MixerStrip:
+    fill: "$WorkArea"
+    border_thickness: 0
+    corner_radius: 6
+    padding: [10, 10]
+    gap: 8
+    metrics:
+      strip_width: 150
+      strip_gap: 8
+  "MixerStrip.on":
+    fill: "$Surface2"
+    border_thickness: 1
+    border_color: "$Text"
+  "MixerStrip.picked":
+    border_thickness: 1
+    border_color: "$SurfaceOn"
+  MixerStripName:
+    font_size: 15
+    font: SemiBold
+    text_color: "$Text"
+  MixerStripRoute:
+    font_size: 12
+    text_color: "$TextMuted"
+  MixerMeterRow:
+    padding: [0, 4]
+  MixerToggles:
+    padding: 0
+  MixerSlotHeading:
+    font_size: 11
+    font: SemiBold
+    text_color: "$TextFaint"
+  ".MixerDetails":
+    width: 420
+  MixerPaneHeader:
+    padding: [12, 10]
+  MixerPaneBus:
+    font_size: 15
+    text_color: "$TextMuted"
+  MixerPaneTitle:
+    font_size: 15
+    font: SemiBold
+    text_color: "$Text"
+  MixerPaneBody:
+    padding: [12, 4, 12, 10]
+    gap: 2
+  MixerValueLabel:
+    font_size: 14
+    text_color: "$PropertyLabel"
+  ".MixerValueColumn":
+    width: 140
+  ".MixerVoices":
+    width: 64
+  # Graph windows (Panels/NodeGraph/NodeGraphEditor.cpp): the side panels' widths, their headings, the parameter rows, the Palette,
+  # the material graph's preview height and Stats pane, the minimap's size, the breadcrumb's current level.
+  ".GraphParameters":
+    width: 250
+  ".GraphDetails":
+    width: 300
+  ".GraphPalette":
+    width: 260
+  GraphPaneBody:
+    padding: [0, 0, 0, 10]
+    gap: 0
+  GraphPaneHeader:
+    padding: [12, 10, 8, 10]
+  GraphPaneTitle:
+    font_size: 15
+    font: SemiBold
+    text_color: "$Text"
+  GraphPaneSubject:
+    font_size: 14
+    text_color: "$TextMuted"
+  GraphPaneNote:
+    padding: [12, 8]
+  GraphParameterRow:
+    padding: [14, 8, 8, 8]
+    gap: 9
+  GraphParameterName:
+    font_size: 14
+    text_color: "$Text"
+  GraphParameterType:
+    font_size: 13
+    text_color: "$TextMuted"
+  GraphParameterValue:
+    font_size: 13
+    text_color: "$PropertyLabel"
+  GraphPreviewCard:
+    fill: "$WorkArea"
+    corner_radius: 6
+    padding: [8, 8]
+    gap: 4
+  GraphPreview:
+    height: 240
+  GraphMinimap:
+    width: 180
+    height: 110
+  GraphBreadcrumbCurrent:
+    padding: [8, 0]
+    font_size: 13
+    text_color: "$Text"
+  PaletteCategoryRow:
+    padding: [10, 6]
+    gap: 8
+  PaletteCategory:
+    font_size: 14
+    font: SemiBold
+    text_color: "$Text"
+  PaletteItemRow:
+    padding: [38, 5, 10, 5]
+  PaletteItem:
+    font_size: 14
+    text_color: "$PropertyLabel"
+  GraphStats:
+    fill: "$Surface0"
+    padding: [14, 10]
+    gap: 4
+  GraphStatsRow:
+    padding: 0
+  GraphStatsLabel:
+    font_size: 13
+    text_color: "$TextMuted"
+  ".GraphStatsLabelColumn":
+    width: 110
+  GraphStatsValue:
+    font_size: 13
     text_color: "$Text"
   ClipTimeline:
     height: 40
@@ -1187,6 +1454,17 @@ styles:
   "ToolButton.on:hover":
     fill: "$SurfaceOn"
     border_color: "$SurfaceOn"
+
+  # A switch that is on and silences something (the Mixer's Mute while muting): Danger on a Danger tint.
+  "ToolButton.danger":
+    fill: "#FF666633"
+    border_color: "#FF666633"
+    text_color: "$Danger"
+
+  "ToolButton.danger:hover":
+    fill: "#FF66664D"
+    border_color: "#FF66664D"
+    text_color: "$Danger"
 
   # A tool that cannot be used now (Save and Revert with nothing to save).
   "ToolButton:disabled":

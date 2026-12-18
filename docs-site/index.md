@@ -113,6 +113,7 @@ file-reference
 
 ## What's New (November 2026)
 
+- **World Partition, Levels, Mixer and graph windows (2026-12-18):** World Partition with a tool strip and a map with bars; Levels as rows with dot / eye / lock icons; the Mixer's strips with effect, send and duck slots; graph windows with category-coloured headers, compact parameters, a zoom bar and a minimap; material graphs with a live preview, a Palette and a Stats pane.
 - **Render Graph grid and Profiler lanes (2026-12-17):** Window > Render Graph opens on a grid of passes by resources (writes, reads, lifetimes, filters, a side pane with Inspect) under one icon tool strip; Window > Profiler has an icon tool strip, flat lanes with foldable Nox Worker / Background / IO groups, theme scope colours and the scope table beside the timeline.
 - **Mesh window (2026-12-17):** a skeletal or static mesh opens in its own window (double-click it in the Content Drawer): Skeleton / Nodes / Materials outline, a preview with Lit / Unlit / Cluster LOD Level, Wireframe, bones, and its own LOD Error and Full Detail, and Details; material slots set on the mesh asset and sockets added on its skeleton (a Bone Socket component attaches by Socket Name).
 - **Smooth previews (2026-12-17):** the Material window's preview, the Inspector's material picture and the animation preview are drawn with 4 samples a pixel (supersampled), so their edges and highlights no longer show stair steps.

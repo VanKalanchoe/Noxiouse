@@ -17,6 +17,7 @@ namespace NoxUI
         class UIContext;
         class UIElement;
         class UIStackBox;
+        class UILabel;
     }
 
 namespace Nox
@@ -25,10 +26,12 @@ namespace Nox
     class Scene;
     class WorldPartitionMap;
 
-    // Window > World Partition (Unreal's World Partition window): converts a scene into a world and changes its settings; the
-    // world's cells on a top-down map (unloaded, loading, loaded, activated; their content bounds; the editor camera and its
-    // loading range) to load and unload cells by hand while editing; the HLOD settings and Build HLODs. In Play and Simulate the
-    // streaming's state, read-only.
+    // Window > World Partition (Unreal's World Partition window; the editor UI plan's concept A): a tool strip (Load Around Camera,
+    // Load All, Unload All | Load Selected, Unload Selected); the world's cells on a top-down map (unloaded, loading, loaded,
+    // activated; their content bounds; the editor camera and its loading range; right-click: Load / Unload Selected) with Follow
+    // Camera / Show in Viewport over it and the map key under it; beside it the details column (Settings, HLOD), under the map in a
+    // narrow window; the cell summary as the footer. A scene that is not a world shows Convert to World Partition there instead. In
+    // Play and Simulate the streaming's state, read-only.
     class WorldPartitionPanel
     {
     public:
@@ -61,8 +64,13 @@ namespace Nox
         Hooks m_Hooks;
         NoxUI::UIContext* m_Context = nullptr;
         Ref<NoxUI::UIElement> m_Root;
-        Ref<NoxUI::UIStackBox> m_Body;
-        Ref<NoxUI::UIElement> m_Map; // (a WorldPartitionMap, defined in the .cpp)
+        Ref<NoxUI::UIStackBox> m_Details;    // the details column's sections (rebuilt when the signature changes)
+        Ref<NoxUI::UIElement> m_Strip;       // the tool strip (only for a world)
+        Ref<NoxUI::UIElement> m_WorldBody;   // the map with its bars and the details column (only for a world)
+        Ref<NoxUI::UIElement> m_ConvertScroll;
+        Ref<NoxUI::UIStackBox> m_ConvertPage; // Convert to World Partition (a scene that is not a world)
+        Ref<NoxUI::UIElement> m_Footer;      // the summary (only for a world)
+        Ref<NoxUI::UIElement> m_Map;         // (a WorldPartitionMap, defined in the .cpp)
         EditorSectionState m_Expanded{ "WorldPartition" }; // (which sections are open, saved per project)
         uint64_t m_Signature = 0;
         bool m_Rebuild = true;

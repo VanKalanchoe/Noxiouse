@@ -48,6 +48,12 @@ namespace Nox
         void FrameAll();
         void FrameSelection();
 
+        // For the editor's zoom bar and minimap: the view (pan and zoom), whether the view draws its own zoom label (off: the
+        // editor's zoom bar shows it), and every box in graph space.
+        NoxUI::UIPanZoom& GetView() { return m_View; }
+        bool ShowZoomLabel = true;
+        void CollectBoxes(std::vector<std::pair<NoxUI::UIVec2, NoxUI::UIVec2>>& out) const;
+
         // The parameters the Parameter nodes read (the asset's), for their titles and the drop of a parameter.
         const std::vector<GraphParameter>* Parameters = nullptr;
 
@@ -60,6 +66,13 @@ namespace Nox
         std::function<void(uint32_t nodeId, const std::string& property, const NoxUI::UIRect& at)> OnEditValue;
         // The payload type of a parameter dragged from the window's list (Text: its name).
         static constexpr const char* kParameterDragType = "NoxGraphParameter";
+        // The payload type of a node type dragged from the Palette (Text: its type name).
+        static constexpr const char* kNodeTypeDragType = "NoxGraphNodeType";
+        // The node types the Palette lists for a domain, by category then name: the "Search nodes" popup's list without the
+        // parameter readers (the Parameters list makes those) and the graph's output (one per graph).
+        static std::vector<const NodeTypeDesc*> PaletteTypes(const std::string& domain);
+        // A category's header colour (NodeCategory<Name> in the theme).
+        static NoxUI::UIColor CategoryColorOf(const std::string& category);
         // A reader (Get) of the parameter at `screen`, selected; its id or 0 (no reader of its type in this graph's nodes).
         uint32_t AddParameterReader(const std::string& parameter, const NoxUI::UIVec2& screen);
 

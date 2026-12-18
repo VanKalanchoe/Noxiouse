@@ -5906,19 +5906,19 @@ namespace Nox
                 {
                     if (!m_WorldPartitionPanel.GetRoot())
                         m_WorldPartitionPanel.BuildUI(&uiLayer->GetContext());
-                    OpenToolWindow("World Partition", m_WorldPartitionPanel.GetRoot(), { 560.0f, 680.0f });
+                    OpenToolWindow("World Partition", m_WorldPartitionPanel.GetRoot(), { 1100.0f, 700.0f });
                 }, false, true, false, false, "A world's cells on a map: load and unload them, its settings, HLODs."},
                 {"Levels", "", [this, uiLayer]()
                 {
                     if (!m_LevelsPanel.GetRoot())
                         m_LevelsPanel.BuildUI(&uiLayer->GetContext());
-                    OpenToolWindow("Levels", m_LevelsPanel.GetRoot(), { 820.0f, 320.0f });
+                    OpenToolWindow("Levels", m_LevelsPanel.GetRoot(), { 1000.0f, 420.0f });
                 }, false, true, false, false, "The open scene and its sub-levels: current, visible, locked, loading, placement."},
                 {AudioMixer::IsDirty() ? "Mixer *" : "Mixer", "", [this, uiLayer]()
                 {
                     if (!m_MixerPanel.GetRoot())
                         m_MixerPanel.BuildUI(&uiLayer->GetContext());
-                    OpenToolWindow("Mixer", m_MixerPanel.GetRoot(), { 960.0f, 680.0f });
+                    OpenToolWindow("Mixer", m_MixerPanel.GetRoot(), { 1440.0f, 820.0f });
                 }, false, true, false, false, "The project's audio mixer: buses, effects, sends, ducking, snapshots, acoustics (* : unsaved)."},
                 {"Viewports", "", {}, false, true, false, false, "", std::move(viewportItems)},
                 {"Animation Graphs", "", {}, false, true, false, false, "", std::move(animGraphItems)},

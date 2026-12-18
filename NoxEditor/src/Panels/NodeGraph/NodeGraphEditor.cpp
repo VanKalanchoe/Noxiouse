@@ -12,6 +12,9 @@
 #include "StateMachineView.h"
 #include "Panels/AssetPreviewRenderer.h"
 #include "Panels/InspectorWidgets.h"
+#include "Panels/PanelChrome.h"
+#include "Panels/LivePreviewImage.h"
+#include "NoxCore/Asset/Material.h"
 #include "NoxCore/Animation/AnimPose.h"
 #include "NoxCore/Animation/AnimationGraphInstance.h"
 #include "NoxCore/Audio/AudioEngine.h"
@@ -38,8 +41,11 @@
 #include <NoxUI/Widgets/UIImage.h>
 #include <NoxUI/Widgets/UILabel.h>
 #include <NoxUI/Widgets/UIMenu.h>
+#include <NoxUI/Widgets/UIPanZoom.h>
+#include <NoxUI/Rendering/UISvgIcons.h>
 #include <NoxUI/Widgets/UIPopup.h>
 #include <NoxUI/Widgets/UIScrollView.h>
+#include <NoxUI/Widgets/UISearchBar.h>
 #include <NoxUI/Widgets/UITextInput.h>
 
 namespace Nox
@@ -198,11 +204,12 @@ namespace Nox
             void OnPaint(NoxUI::UIDrawList& d, const NoxUI::UITheme& theme) override
             {
                 const NoxUI::UIRect& b = GetBounds();
-                const NoxUI::UIColor bg = theme.GetToken("Background", { 0.063f, 0.075f, 0.106f, 1.0f });
-                const NoxUI::UIColor border = theme.GetToken("Border", { 0.20f, 0.235f, 0.32f, 1.0f });
-                const NoxUI::UIColor accent = theme.GetToken("Accent", { 0.259f, 0.529f, 0.961f, 1.0f });
-                const NoxUI::UIColor surface = theme.GetToken("Surface1", { 0.125f, 0.145f, 0.20f, 1.0f });
-                const NoxUI::UIColor muted = theme.GetToken("TextMuted", { 0.62f, 0.66f, 0.74f, 1.0f });
+                const NoxUI::UIColor bg = theme.GetToken("Surface0", { 0.122f, 0.141f, 0.188f, 1.0f });
+                const NoxUI::UIColor border = theme.GetToken("Border", { 0.184f, 0.208f, 0.259f, 1.0f });
+                const NoxUI::UIColor hoverFill = theme.GetToken("RowHover", { 0.157f, 0.180f, 0.231f, 1.0f });
+                const NoxUI::UIColor hoverBorder = theme.GetToken("SurfaceOn", { 0.247f, 0.275f, 0.333f, 1.0f });
+                const NoxUI::UIColor surface = theme.GetToken("Surface2", { 0.173f, 0.196f, 0.251f, 1.0f });
+                const NoxUI::UIColor muted = theme.GetToken("TextMuted", { 0.439f, 0.478f, 0.549f, 1.0f });
 
                 d.AddRoundedRect(b.Min, b.Max, bg);
                 const float lineX = m_RightSide ? (b.Max.x - 1.0f) : b.Min.x;
@@ -210,15 +217,15 @@ namespace Nox
 
                 const float cy = b.Center().y;
                 const NoxUI::UIRect tab{ { b.Min.x + 1.0f, cy - 22.0f }, { b.Max.x - 1.0f, cy + 22.0f } };
-                const NoxUI::UIColor tabFill = m_Hovered ? NoxUI::UIColor{ accent.r, accent.g, accent.b, 0.24f } : surface;
-                const NoxUI::UIColor tabBorder = m_Hovered ? accent : border;
+                const NoxUI::UIColor tabFill = m_Hovered ? hoverFill : surface;
+                const NoxUI::UIColor tabBorder = m_Hovered ? hoverBorder : border;
                 d.AddRoundedRect(tab.Min, tab.Max, tabFill, glm::vec4(6.0f), 1.0f, tabBorder);
 
                 const bool open = m_IsOpen && m_IsOpen();
                 const bool pointRight = m_RightSide ? open : !open;
                 const float cx = tab.Center().x;
                 const float dir = pointRight ? 2.2f : -2.2f;
-                const NoxUI::UIColor iconColor = m_Hovered ? theme.GetToken("Text", { 0.95f, 0.96f, 0.98f, 1.0f }) : muted;
+                const NoxUI::UIColor iconColor = m_Hovered ? theme.GetToken("Text", { 0.996f, 0.980f, 0.925f, 1.0f }) : muted;
                 NoxUI::Icons::DrawSegment(d, { cx - dir, cy - 4.0f }, { cx + dir, cy }, 1.6f, iconColor);
                 NoxUI::Icons::DrawSegment(d, { cx + dir, cy }, { cx - dir, cy + 4.0f }, 1.6f, iconColor);
             }
@@ -228,6 +235,258 @@ namespace Nox
             bool m_Hovered = false;
             std::function<bool()> m_IsOpen;
             std::function<void()> m_OnToggle;
+        };
+
+        // The colour of a parameter's type: its pin colour on the nodes (Pin<Type> in the theme).
+        NoxUI::UIColor ParameterColor(const GraphParameter& parameter)
+        {
+            const std::string type = GraphParameterTypeName(parameter);
+            if (type == "Trigger") return NoxUI::ThemeColor("PinTrigger", { 0.949f, 0.949f, 0.949f, 1.0f });
+            if (type == "Bool")    return NoxUI::ThemeColor("PinBool", { 0.851f, 0.451f, 0.451f, 1.0f });
+            if (type == "Int")     return NoxUI::ThemeColor("PinInt", { 0.400f, 0.851f, 0.851f, 1.0f });
+            return NoxUI::ThemeColor("PinFloat", { 0.549f, 0.851f, 0.549f, 1.0f });
+        }
+
+        // The default value as the list shows it (a trigger has none).
+        std::string ParameterValueText(const GraphParameter& parameter)
+        {
+            if (parameter.IsTrigger)
+                return {};
+            if (const float* value = std::get_if<float>(&parameter.DefaultValue))
+            {
+                char text[32];
+                std::snprintf(text, sizeof(text), "%.2f", *value);
+                return text;
+            }
+            if (const int32_t* number = std::get_if<int32_t>(&parameter.DefaultValue))
+                return std::to_string(*number);
+            if (const bool* flag = std::get_if<bool>(&parameter.DefaultValue))
+                return *flag ? "true" : "false";
+            return {};
+        }
+
+        bool HoverWithin(const NoxUI::UIContext* context, const NoxUI::UIElement* element)
+        {
+            for (const NoxUI::UIElement* e = context ? context->GetHovered() : nullptr; e; e = e->GetParent())
+                if (e == element)
+                    return true;
+            return false;
+        }
+
+        // One parameter in the list (Unreal's My Blueprint variables): a dot in its type's pin colour, the name, the type, the default
+        // value. A click selects it (Details shows it), a right-click offers Delete, a drag onto the graph makes a node reading it.
+        class ParameterRow final : public NoxUI::UIStackBox
+        {
+        public:
+            explicit ParameterRow(const NoxUI::UIContext* context) : NoxUI::UIStackBox(NoxUI::UIOrientation::Horizontal, 0.0f), m_Context(context)
+            {
+                StyleClass = "GraphParameterRow";
+                PaddingFromStyle = true;
+                WidthMode = NoxUI::UISizeMode::Fill;
+                HeightMode = NoxUI::UISizeMode::Auto;
+                VAlign = NoxUI::UIAlignment::Center;
+                HitTestMode = NoxUI::UIHitTestMode::Self;
+            }
+            std::function<bool()> IsSelected;
+            std::function<void()> OnSelect;
+            std::function<void(const NoxUI::UIVec2&)> OnContext;
+
+            bool OnPointerUp(const NoxUI::UIPointerEvent& e) override
+            {
+                if (!GetBounds().Contains(e.Position))
+                    return NoxUI::UIStackBox::OnPointerUp(e);
+                if (e.Button == 1 && OnSelect)
+                {
+                    OnSelect();
+                    return true;
+                }
+                if (e.Button == 3 && OnContext)
+                {
+                    OnContext(e.Position);
+                    return true;
+                }
+                return NoxUI::UIStackBox::OnPointerUp(e);
+            }
+
+        protected:
+            void OnPaint(NoxUI::UIDrawList& d, const NoxUI::UITheme& theme) override
+            {
+                const NoxUI::UIRect b = GetBounds();
+                if (IsSelected && IsSelected())
+                    d.AddRoundedRect(b.Min, b.Max, theme.GetToken("RowSelected", { 0.184f, 0.208f, 0.259f, 1.0f }));
+                else if (HoverWithin(m_Context, this))
+                    d.AddRoundedRect(b.Min, b.Max, theme.GetToken("RowHover", { 0.157f, 0.180f, 0.231f, 1.0f }));
+                NoxUI::UIStackBox::OnPaint(d, theme);
+            }
+
+        private:
+            const NoxUI::UIContext* m_Context;
+        };
+
+        // A filled circle in a colour (the parameter's type).
+        class ColorDot final : public NoxUI::UIElement
+        {
+        public:
+            explicit ColorDot(NoxUI::UIColor color, bool square = false) : m_Color(color), m_Square(square)
+            {
+                WidthMode = NoxUI::UISizeMode::Fixed;
+                HeightMode = NoxUI::UISizeMode::Fixed;
+                FixedSize = { 9.0f, 9.0f };
+                VAlign = NoxUI::UIAlignment::Center;
+            }
+        protected:
+            NoxUI::UIVec2 ComputeDesiredSize() override { return FixedSize; }
+            void OnPaint(NoxUI::UIDrawList& d, const NoxUI::UITheme&) override
+            {
+                const NoxUI::UIRect b = GetBounds();
+                d.AddRoundedRect(b.Min, b.Max, m_Color, glm::vec4(m_Square ? 2.0f : b.Width() * 0.5f));
+            }
+        private:
+            NoxUI::UIColor m_Color;
+            bool m_Square = false;
+        };
+
+        // A Lucide icon in a theme colour (a Palette category's chevron).
+        class IconGlyph final : public NoxUI::UIElement
+        {
+        public:
+            IconGlyph(std::string icon, NoxUI::UIThemeToken color) : m_Icon(std::move(icon)), m_Color(color)
+            {
+                WidthMode = NoxUI::UISizeMode::Fixed;
+                HeightMode = NoxUI::UISizeMode::Fixed;
+                FixedSize = { 14.0f, 14.0f };
+                VAlign = NoxUI::UIAlignment::Center;
+            }
+        protected:
+            NoxUI::UIVec2 ComputeDesiredSize() override { return FixedSize; }
+            void OnPaint(NoxUI::UIDrawList& d, const NoxUI::UITheme&) override
+            {
+                const NoxUI::UIRect b = GetBounds();
+                NoxUI::UISvgIcons::Get().Draw(d, m_Icon, b.Min, b.Max, m_Color.Get());
+            }
+        private:
+            std::string m_Icon;
+            NoxUI::UIThemeToken m_Color;
+        };
+
+        // A small picture of the whole graph (Godot's GraphEdit minimap, Unity's GraphView MiniMap): every node as a box, a frame
+        // for the part the view shows; a click or a drag in it moves the view there. Its size is the theme's GraphMinimap width /
+        // height metrics.
+        class GraphMinimap final : public NoxUI::UIElement
+        {
+        public:
+            std::function<NoxUI::UIPanZoom*()> View;            // the shown canvas' view (null: none)
+            std::function<NoxUI::UIRect()> ViewBounds;          // the shown canvas' bounds on screen
+            std::function<void(std::vector<std::pair<NoxUI::UIVec2, NoxUI::UIVec2>>&)> Boxes;
+
+            GraphMinimap()
+            {
+                StyleClass = "GraphMinimap";
+                WidthMode = NoxUI::UISizeMode::Fixed;
+                HeightMode = NoxUI::UISizeMode::Fixed;
+                VAlign = NoxUI::UIAlignment::End;
+                HitTestMode = NoxUI::UIHitTestMode::Self;
+                Tooltip = "Minimap: click or drag to move the view there";
+                FixedSize = { 180.0f, 110.0f };
+                if (NoxUI::UIContext* context = NoxUI::UIContext::GetCurrent(); context && context->GetTheme())
+                {
+                    const NoxUI::UIStyleBox style = context->GetTheme()->Resolve("GraphMinimap", "", NoxUI::UIState::Normal);
+                    FixedSize = { style.Metric("width", 180.0f), style.Metric("height", 110.0f) };
+                }
+            }
+
+            bool OnPointerDown(const NoxUI::UIPointerEvent& e) override
+            {
+                if (e.Button != 1)
+                    return NoxUI::UIElement::OnPointerDown(e);
+                m_Dragging = true;
+                MoveViewTo(e.Position);
+                return true;
+            }
+            bool OnPointerMove(const NoxUI::UIPointerEvent& e) override
+            {
+                if (m_Dragging && NoxUI::UIContext::IsMouseButtonHeld())
+                {
+                    MoveViewTo(e.Position);
+                    return true;
+                }
+                m_Dragging = false;
+                return NoxUI::UIElement::OnPointerMove(e);
+            }
+            bool OnPointerUp(const NoxUI::UIPointerEvent& e) override
+            {
+                if (e.Button == 1 && m_Dragging)
+                {
+                    m_Dragging = false;
+                    return true;
+                }
+                return NoxUI::UIElement::OnPointerUp(e);
+            }
+
+        protected:
+            NoxUI::UIVec2 ComputeDesiredSize() override { return FixedSize; }
+
+            void OnPaint(NoxUI::UIDrawList& d, const NoxUI::UITheme& theme) override
+            {
+                const NoxUI::UIRect b = GetBounds();
+                d.AddRoundedRect(b.Min, b.Max, theme.GetToken("GraphMinimap", { 0.094f, 0.110f, 0.149f, 0.902f }), glm::vec4(6.0f), 1.0f,
+                                 theme.GetToken("Border", { 0.184f, 0.208f, 0.259f, 1.0f }));
+                if (!Fit())
+                    return;
+                const NoxUI::UIColor boxColor = theme.GetToken("Surface3", { 0.204f, 0.227f, 0.282f, 1.0f });
+                for (const auto& [min, max] : m_Boxes)
+                {
+                    const NoxUI::UIVec2 a = ToMap(min), c = ToMap(max);
+                    d.AddRoundedRect(a, glm::max(c, a + NoxUI::UIVec2(2.0f)), boxColor, glm::vec4(2.0f));
+                }
+                const NoxUI::UIVec2 a = glm::max(ToMap(m_ViewMin), b.Min + NoxUI::UIVec2(1.0f));
+                const NoxUI::UIVec2 c = glm::min(ToMap(m_ViewMax), b.Max - NoxUI::UIVec2(1.0f));
+                if (c.x > a.x && c.y > a.y)
+                    d.AddRoundedRect(a, c, NoxUI::UIColor(0.0f), glm::vec4(2.0f), 1.0f, theme.GetToken("PropertyLabel", { 0.792f, 0.784f, 0.757f, 1.0f }));
+            }
+
+        private:
+            // The graph's boxes and the view's frame (graph units) mapped into the minimap: false when there is nothing to show.
+            bool Fit()
+            {
+                NoxUI::UIPanZoom* view = View ? View() : nullptr;
+                if (!view || !ViewBounds || !Boxes)
+                    return false;
+                Boxes(m_Boxes);
+                const NoxUI::UIRect viewBounds = ViewBounds();
+                if (viewBounds.Width() < 1.0f || viewBounds.Height() < 1.0f)
+                    return false;
+                m_ViewMin = view->ToGraph(viewBounds, viewBounds.Min);
+                m_ViewMax = view->ToGraph(viewBounds, viewBounds.Max);
+                NoxUI::UIVec2 min = m_ViewMin, max = m_ViewMax;
+                for (const auto& [lo, hi] : m_Boxes)
+                {
+                    min = glm::min(min, lo);
+                    max = glm::max(max, hi);
+                }
+                const NoxUI::UIRect b = GetBounds();
+                const float pad = 6.0f;
+                const NoxUI::UIVec2 size = glm::max(max - min, NoxUI::UIVec2(1.0f));
+                m_Scale = std::min((b.Width() - pad * 2.0f) / size.x, (b.Height() - pad * 2.0f) / size.y);
+                if (m_Scale <= 0.0f)
+                    return false;
+                m_Origin = b.Center() - (min + max) * 0.5f * m_Scale;
+                return true;
+            }
+            NoxUI::UIVec2 ToMap(const NoxUI::UIVec2& p) const { return m_Origin + p * m_Scale; }
+
+            void MoveViewTo(const NoxUI::UIVec2& screen)
+            {
+                if (!Fit())
+                    return;
+                if (NoxUI::UIPanZoom* view = View())
+                    view->CenterOn(ViewBounds(), (screen - m_Origin) / m_Scale);
+            }
+
+            std::vector<std::pair<NoxUI::UIVec2, NoxUI::UIVec2>> m_Boxes;
+            NoxUI::UIVec2 m_ViewMin{ 0.0f }, m_ViewMax{ 0.0f }, m_Origin{ 0.0f };
+            float m_Scale = 1.0f;
+            bool m_Dragging = false;
         };
     }
 
@@ -258,6 +517,11 @@ namespace Nox
         Notify = nullptr; // (whoever listened may be going away too)
         StopAudioPreview(); // (closing the window stops what it plays)
         ClosePopup(); // (its rows call into this editor)
+        if (m_PreviewMaterial != 0 && Project::GetActive())
+        {
+            AssetPreviewRenderer::Get().RefreshAsset(m_PreviewMaterial); // (its live preview taken down first)
+            Project::GetActiveAssetManager().RemoveMemoryAsset(m_PreviewMaterial);
+        }
         if (m_Asset && (m_Dirty || m_Asset->DiskGraph))
             RevertToDisk();
         if (m_Asset)
@@ -271,55 +535,58 @@ namespace Nox
         root->OnKey = [this](const NoxUI::UIKeyEvent& e) { return HandleKey(e); };
         root->WidthMode = NoxUI::UISizeMode::Fill;
         root->HeightMode = NoxUI::UISizeMode::Fill;
-        root->StyleClass = "Surface";
+        root->StyleClass = "MaterialEditorRoot";
         root->DrawBackground = true;
+        root->PaddingFromStyle = true;
 
-        auto button = [](const std::string& text, std::function<void()> onClick, const std::string& tooltip)
-        {
-            Ref<NoxUI::UIButton> b(new NoxUI::UIButton(text, std::move(onClick)));
-            b->Padding = NoxUI::UIThickness::Symmetric(12.0f, 3.0f);
-            b->HeightMode = NoxUI::UISizeMode::Fixed;
-            b->FixedSize = { 0.0f, 28.0f };
-            b->Tooltip = tooltip;
-            b->VAlign = NoxUI::UIAlignment::Center;
-            return b;
-        };
-        Ref<NoxUI::UIStackBox> toolbar(new NoxUI::UIStackBox(NoxUI::UIOrientation::Horizontal, 6.0f));
-        toolbar->WidthMode = NoxUI::UISizeMode::Fill;
-        toolbar->Padding = NoxUI::UIThickness{ 6.0f, 5.0f, 6.0f, 4.0f };
-        toolbar->VAlign = NoxUI::UIAlignment::Center;
-        m_SaveButton = button("Save", [this]() { Save(); }, "Write the graph to its file (Ctrl+S)");
-        m_UndoButton = button("Undo", [this]() { Undo(); }, "Ctrl+Z");
-        m_RedoButton = button("Redo", [this]() { Redo(); }, "Ctrl+Y");
-        toolbar->AddChild(m_SaveButton);
-        toolbar->AddChild(m_UndoButton);
-        toolbar->AddChild(m_RedoButton);
-        toolbar->AddChild(button("Frame", [this]() { if (m_Canvas) m_Canvas->FrameSelection(); }, "The selection, or the whole graph, in view (F)"));
+        // The tool strip: Save, Undo, Redo as icons; Frame; a material graph's compile status; what the graph is, at the right.
         const bool isMaterialGraph = m_Asset && m_Asset->Graph.Domain == kMaterialGraphDomain;
+        Ref<NoxUI::UIStackBox> toolbar = PanelChrome::Row("ToolStrip", 6.0f);
+        m_SaveButton = PanelChrome::ToolButton("Save", "lucide:save", "Write the graph to its file (Ctrl+S)", true, [this]() { Save(); });
+        m_UndoButton = PanelChrome::ToolButton("Undo", "lucide:undo-2", "Undo (Ctrl+Z)", true, [this]() { Undo(); });
+        m_RedoButton = PanelChrome::ToolButton("Redo", "lucide:redo-2", "Redo (Ctrl+Y)", true, [this]() { Redo(); });
+        toolbar->AddChild(PanelChrome::ToolGroup({ m_SaveButton, m_UndoButton, m_RedoButton }));
+        toolbar->AddChild(PanelChrome::ToolGroup({ PanelChrome::ToolButton("Frame", "lucide:scan", "The selection, or the whole graph, in view (F)", false,
+                                                                           [this]() { FrameShown(); }) }));
         if (isMaterialGraph)
         {
             Ref<CompileStatusPill> pill(new CompileStatusPill());
-            pill->Margin = NoxUI::UIThickness{ 6.0f, 0.0f, 0.0f, 0.0f };
             m_CompileStatus = pill;
-            toolbar->AddChild(pill);
             m_CompileStatusDirty = true;
         }
-        m_Status = MutedLabel("", 14.0f);
+        toolbar->AddChild(PanelChrome::Filler());
+        m_Status = PanelChrome::MutedLabel("");
         m_Status->WordWrap = false;
-        m_Status->VAlign = NoxUI::UIAlignment::Center;
-        m_Status->Margin = NoxUI::UIThickness{ 8.0f, 0.0f, 0.0f, 0.0f };
         toolbar->AddChild(m_Status);
+        if (m_CompileStatus)
+            toolbar->AddChild(m_CompileStatus);
         root->AddChild(toolbar);
 
-        // Parameters | canvas | Details.
-        auto column = [](float width)
+        // Animation and audio graphs: Parameters | canvas | Preview + Details (Unreal's Animation Blueprint editor: My Blueprint,
+        // Graph, Details). Material graphs: Preview + Details | canvas over Stats | Palette (Unreal's Material Editor). The side
+        // panels are InspectorRoot with their width from the theme (.GraphParameters, .GraphDetails, .GraphPalette).
+        auto sidePanel = [](const char* widthClass, Ref<NoxUI::UIStackBox>& content, Ref<NoxUI::UIElement> top = {})
         {
-            Ref<NoxUI::UIScrollView> scroll(new NoxUI::UIScrollView());
-            scroll->WidthMode = NoxUI::UISizeMode::Fixed;
-            scroll->FixedSize = { width, 0.0f };
+            auto panel = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Vertical, 0.0f);
+            panel->StyleClass = "InspectorRoot";
+            panel->StyleClasses = { widthClass };
+            panel->PaddingFromStyle = true;
+            panel->WidthMode = NoxUI::UISizeMode::Auto;
+            panel->HeightMode = NoxUI::UISizeMode::Fill;
+            if (top)
+                panel->AddChild(top);
+            auto scroll = NoxUI::MakeUI<NoxUI::UIScrollView>();
+            scroll->WidthMode = NoxUI::UISizeMode::Fill;
             scroll->HeightMode = NoxUI::UISizeMode::Fill;
-            scroll->ChildSpacing = 6.0f;
-            return scroll;
+            scroll->ChildSpacing = 0.0f;
+            panel->AddChild(scroll);
+            content = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Vertical, 0.0f);
+            content->StyleClass = "GraphPaneBody";
+            content->PaddingFromStyle = true;
+            content->WidthMode = NoxUI::UISizeMode::Fill;
+            content->HeightMode = NoxUI::UISizeMode::Auto;
+            scroll->AddChild(content);
+            return panel;
         };
         const std::string domainKey = m_Asset && !m_Asset->Graph.Domain.empty() ? m_Asset->Graph.Domain : std::string("default");
         const auto savedPrefs = LoadNodeGraphPrefs();
@@ -330,81 +597,183 @@ namespace Nox
             return fallback;
         };
 
-        Ref<NoxUI::UIScrollView> left = column(230.0f);
-        m_Parameters = Ref<NoxUI::UIStackBox>(new NoxUI::UIStackBox(NoxUI::UIOrientation::Vertical, 6.0f));
-        m_Parameters->WidthMode = NoxUI::UISizeMode::Fill;
-        m_Parameters->Padding = NoxUI::UIThickness::All(8.0f);
-        left->AddChild(m_Parameters);
-        left->Visible = isMaterialGraph ? false : prefOr("LeftOpen", true);
-        m_LeftPanel = left;
-
-        m_Canvas = Ref<NodeGraphCanvas>(new NodeGraphCanvas());
-        m_Canvas->Parameters = m_Asset ? &m_Asset->Graph.Parameters : nullptr;
-        m_Canvas->OnEdited = [this](bool structural) { OnCanvasEdited(structural); };
-        m_Canvas->OnSelectionChanged = [this]() { m_DetailsDirty = true; };
-        m_Canvas->OnOpenNode = [this](uint32_t nodeId) { m_Path.push_back(nodeId); }; // (shown by the next update's ResolvePath)
-        m_Canvas->OnEditValue = [this](uint32_t nodeId, const std::string& property, const NoxUI::UIRect& at) { ShowValuePopup(nodeId, property, at); };
-        m_Canvas->SetGraph(m_Asset ? &m_Asset->Graph : nullptr);
-
-        Ref<NoxUI::UIScrollView> right = column(isMaterialGraph ? 280.0f : 290.0f);
-        if (!isMaterialGraph)
+        Ref<NoxUI::UIStackBox> left;
+        Ref<NoxUI::UIStackBox> right;
+        Ref<NoxUI::UIStackBox> detailsBody;
+        if (isMaterialGraph)
         {
+            // Left: the graph on a shape (the Material window's preview, through a material of this window that uses the graph),
+            // its bars over it; Details below.
+            left = sidePanel("GraphDetails", detailsBody, BuildMaterialPreview());
+            auto search = NoxUI::MakeUI<NoxUI::UISearchBar>("Search nodes");
+            search->WidthMode = NoxUI::UISizeMode::Fill;
+            search->OnSearchChanged = [this](const std::string& text)
+            {
+                m_PaletteFilter = text;
+                m_PaletteDirty = true;
+            };
+            Ref<NoxUI::UIElement> searchRef = search;
+            Ref<NoxUI::UIStackBox> paletteHeader(new NoxUI::UIStackBox(NoxUI::UIOrientation::Vertical, 0.0f));
+            paletteHeader->StyleClass = "InspectorHeader";
+            paletteHeader->PaddingFromStyle = true;
+            paletteHeader->WidthMode = NoxUI::UISizeMode::Fill;
+            paletteHeader->HeightMode = NoxUI::UISizeMode::Auto;
+            Ref<NoxUI::UIStackBox> paletteTitle = PanelChrome::Row("GraphPaneHeader", 6.0f, false);
+            paletteTitle->AddChild(PanelChrome::Text("Palette", "GraphPaneTitle"));
+            paletteHeader->AddChild(paletteTitle);
+            paletteHeader->AddChild(searchRef);
+            Ref<NoxUI::UIStackBox> paletteBody;
+            right = sidePanel("GraphPalette", paletteBody, paletteHeader);
+            m_Palette = paletteBody;
+            m_PaletteDirty = true;
+        }
+        else
+        {
+            Ref<NoxUI::UIStackBox> parametersBody;
+            left = sidePanel("GraphParameters", parametersBody);
+            m_Parameters = parametersBody;
+            right = sidePanel("GraphDetails", detailsBody);
             m_PreviewBox = Ref<NoxUI::UIStackBox>(new NoxUI::UIStackBox(NoxUI::UIOrientation::Vertical, 4.0f));
             m_PreviewBox->WidthMode = NoxUI::UISizeMode::Fill;
-            m_PreviewBox->Padding = NoxUI::UIThickness::All(8.0f);
-            m_PreviewBox->StyleClass = "Card";
+            m_PreviewBox->StyleClass = "GraphPreviewCard";
+            m_PreviewBox->PaddingFromStyle = true;
             m_PreviewBox->DrawBackground = true;
-            right->AddChild(m_PreviewBox);
+            detailsBody->AddChild(m_PreviewBox);
             m_PreviewDirty = true;
         }
         m_Details = Ref<NoxUI::UIStackBox>(new NoxUI::UIStackBox(NoxUI::UIOrientation::Vertical, 6.0f));
         m_Details->WidthMode = NoxUI::UISizeMode::Fill;
-        m_Details->Padding = NoxUI::UIThickness::All(8.0f);
-        right->AddChild(m_Details);
-        right->Visible = prefOr("RightOpen", !isMaterialGraph);
+        detailsBody->AddChild(m_Details);
+        left->Visible = prefOr("LeftOpen", true);
+        right->Visible = prefOr("RightOpen", true);
+        m_LeftPanel = left;
         m_RightPanel = right;
+
+        m_Canvas = Ref<NodeGraphCanvas>(new NodeGraphCanvas());
+        m_Canvas->Parameters = m_Asset ? &m_Asset->Graph.Parameters : nullptr;
+        m_Canvas->OnEdited = [this](bool structural) { OnCanvasEdited(structural); };
+        m_Canvas->OnSelectionChanged = [this]() { m_DetailsDirty = true; if (m_SelectedParameter >= 0) { m_SelectedParameter = -1; m_ParametersDirty = true; } };
+        m_Canvas->OnOpenNode = [this](uint32_t nodeId) { m_Path.push_back(nodeId); }; // (shown by the next update's ResolvePath)
+        m_Canvas->OnEditValue = [this](uint32_t nodeId, const std::string& property, const NoxUI::UIRect& at) { ShowValuePopup(nodeId, property, at); };
+        m_Canvas->SetGraph(m_Asset ? &m_Asset->Graph : nullptr);
 
         m_StateView = Ref<StateMachineView>(new StateMachineView());
         m_StateView->Visible = false;
         m_StateView->OnEdited = [this](bool structural) { OnCanvasEdited(structural); };
-        m_StateView->OnSelectionChanged = [this]() { m_DetailsDirty = true; };
+        m_StateView->OnSelectionChanged = [this]() { m_DetailsDirty = true; if (m_SelectedParameter >= 0) { m_SelectedParameter = -1; m_ParametersDirty = true; } };
         m_StateView->OnOpenState = [this](uint32_t state) { m_Path.push_back(state); };
         m_StateView->FirstParameter = [this]() { return m_Asset && !m_Asset->Graph.Parameters.empty() ? m_Asset->Graph.Parameters.front().Name : std::string(); };
 
-        // The middle: where the window is in the graph (shown below the top), then the canvas or the states view.
-        m_Breadcrumb = Ref<NoxUI::UIStackBox>(new NoxUI::UIStackBox(NoxUI::UIOrientation::Horizontal, 4.0f));
-        m_Breadcrumb->WidthMode = NoxUI::UISizeMode::Fill;
-        m_Breadcrumb->Padding = NoxUI::UIThickness{ 6.0f, 3.0f, 6.0f, 3.0f };
-        m_Breadcrumb->Visible = false;
-        Ref<NoxUI::UIStackBox> middle(new NoxUI::UIStackBox(NoxUI::UIOrientation::Vertical, 0.0f));
+        // The middle: the canvas or the states view, with bars over it (Godot's GraphEdit menu panel): where the window is in the
+        // graph at the top left (shown below the top level), the minimap at the bottom left, the zoom at the bottom right.
+        m_Canvas->ShowZoomLabel = false;
+        m_StateView->ShowZoomLabel = false;
+        Ref<NoxUI::UIOverlayBox> middle = NoxUI::MakeUI<NoxUI::UIOverlayBox>();
         middle->WidthMode = NoxUI::UISizeMode::Fill;
         middle->HeightMode = NoxUI::UISizeMode::Fill;
-        middle->AddChild(m_Breadcrumb);
+        middle->ClipChildren = true;
         middle->AddChild(m_Canvas);
         middle->AddChild(m_StateView);
+
+        Ref<NoxUI::UIStackBox> top = PanelChrome::Row("ViewportBarRow", 6.0f, false);
+        top->VAlign = NoxUI::UIAlignment::Start;
+        m_Breadcrumb = PanelChrome::Group("ViewportBar", {});
+        m_Breadcrumb->Visible = false;
+        top->AddChild(m_Breadcrumb);
+        top->AddChild(PanelChrome::Filler());
+        middle->AddChild(top);
+
+        m_ShowMinimap = prefOr("Minimap", false);
+        Ref<GraphMinimap> minimap(new GraphMinimap());
+        minimap->View = [this]() -> NoxUI::UIPanZoom* { return ShownView(); };
+        minimap->ViewBounds = [this]() { return ShownViewBounds(); };
+        minimap->Boxes = [this](std::vector<std::pair<NoxUI::UIVec2, NoxUI::UIVec2>>& out)
+        {
+            out.clear();
+            if (m_StateView && m_StateView->Visible)
+                m_StateView->CollectBoxes(out);
+            else if (m_Canvas)
+                m_Canvas->CollectBoxes(out);
+        };
+        minimap->Visible = m_ShowMinimap;
+        NoxUI::UIElement* minimapRaw = minimap.get();
+        NoxUI::AppendSync(*minimap, [this, minimapRaw]() { minimapRaw->Visible = m_ShowMinimap; });
+
+        auto zoomBy = [this](float steps)
+        {
+            if (NoxUI::UIPanZoom* view = ShownView())
+            {
+                const NoxUI::UIRect bounds = ShownViewBounds();
+                view->ZoomAt(bounds, bounds.Center(), steps);
+            }
+        };
+        Ref<NoxUI::UIButton> zoomLabel = PanelChrome::Button("ViewportBarButton", "100 %", nullptr, "Zoom to 100 %", false, [this]()
+        {
+            if (NoxUI::UIPanZoom* view = ShownView())
+                view->ResetZoom(ShownViewBounds());
+        });
+        NoxUI::UIButton* zoomLabelRaw = zoomLabel.get();
+        NoxUI::AppendSync(*zoomLabel, [this, zoomLabelRaw]()
+        {
+            const NoxUI::UIPanZoom* view = ShownView();
+            const std::string text = std::to_string(static_cast<int>(std::lround((view ? view->Zoom : 1.0f) * 100.0f))) + " %";
+            if (zoomLabelRaw->GetText() != text)
+                zoomLabelRaw->SetText(text);
+        });
+        Ref<NoxUI::UIStackBox> bottom = PanelChrome::Row("ViewportBarRow", 6.0f, false);
+        bottom->VAlign = NoxUI::UIAlignment::End;
+        bottom->AddChild(minimap);
+        bottom->AddChild(PanelChrome::Filler());
+        bottom->AddChild(PanelChrome::Group("ViewportBar", {
+            PanelChrome::Button("ViewportBarButton", "Zoom Out", "lucide:minus", "Zoom out (mouse wheel)", true, [zoomBy]() { zoomBy(-1.0f); }),
+            zoomLabel,
+            PanelChrome::Button("ViewportBarButton", "Zoom In", "lucide:plus", "Zoom in (mouse wheel)", true, [zoomBy]() { zoomBy(1.0f); }),
+            PanelChrome::ToggleButton("ViewportBarButton", "Minimap", "lucide:map", "Minimap: the whole graph, with a frame for the part in view", true,
+                                      [this]() { return m_ShowMinimap; },
+                                      [this, domainKey](bool on)
+                                      {
+                                          m_ShowMinimap = on;
+                                          SaveNodeGraphPref(domainKey + ".Minimap", on);
+                                      }) }));
+        middle->AddChild(bottom);
 
         Ref<NoxUI::UIStackBox> body(new NoxUI::UIStackBox(NoxUI::UIOrientation::Horizontal, 0.0f));
         body->WidthMode = NoxUI::UISizeMode::Fill;
         body->HeightMode = NoxUI::UISizeMode::Fill;
-        if (!isMaterialGraph)
-        {
-            body->AddChild(left);
-            Ref<DrawerEdgeHandle> leftHandle(new DrawerEdgeHandle(
-                false,
-                [this]() { return m_LeftPanel && m_LeftPanel->Visible; },
-                [this, domainKey]()
+        body->AddChild(left);
+        body->AddChild(Ref<DrawerEdgeHandle>(new DrawerEdgeHandle(
+            false,
+            [this]() { return m_LeftPanel && m_LeftPanel->Visible; },
+            [this, domainKey]()
+            {
+                if (m_LeftPanel)
                 {
-                    if (m_LeftPanel)
-                    {
-                        m_LeftPanel->Visible = !m_LeftPanel->Visible;
-                        SaveNodeGraphPref(domainKey + ".LeftOpen", m_LeftPanel->Visible);
-                    }
-                },
-                "Expand or collapse the Parameters drawer"));
-            body->AddChild(leftHandle);
+                    m_LeftPanel->Visible = !m_LeftPanel->Visible;
+                    SaveNodeGraphPref(domainKey + ".LeftOpen", m_LeftPanel->Visible);
+                }
+            },
+            isMaterialGraph ? "Show or hide the Preview and Details" : "Show or hide the Parameters")));
+        if (isMaterialGraph)
+        {
+            // The graph over the Stats pane (Unreal's Material Editor: the compile result always in view).
+            Ref<NoxUI::UIStackBox> centre(new NoxUI::UIStackBox(NoxUI::UIOrientation::Vertical, 0.0f));
+            centre->StyleClass = "MaterialEditorRoot";
+            centre->PaddingFromStyle = true;
+            centre->WidthMode = NoxUI::UISizeMode::Fill;
+            centre->HeightMode = NoxUI::UISizeMode::Fill;
+            centre->AddChild(middle);
+            m_Stats = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Vertical, 0.0f);
+            m_Stats->StyleClass = "GraphStats";
+            m_Stats->PaddingFromStyle = true;
+            m_Stats->DrawBackground = true;
+            m_Stats->WidthMode = NoxUI::UISizeMode::Fill;
+            m_Stats->HeightMode = NoxUI::UISizeMode::Auto;
+            centre->AddChild(m_Stats);
+            body->AddChild(centre);
         }
-        body->AddChild(middle);
-        Ref<DrawerEdgeHandle> rightHandle(new DrawerEdgeHandle(
+        else
+            body->AddChild(middle);
+        body->AddChild(Ref<DrawerEdgeHandle>(new DrawerEdgeHandle(
             true,
             [this]() { return m_RightPanel && m_RightPanel->Visible; },
             [this, domainKey]()
@@ -415,8 +784,7 @@ namespace Nox
                     SaveNodeGraphPref(domainKey + ".RightOpen", m_RightPanel->Visible);
                 }
             },
-            "Expand or collapse the Node Inspector drawer"));
-        body->AddChild(rightHandle);
+            isMaterialGraph ? "Show or hide the Palette" : "Show or hide the Preview and Details")));
         body->AddChild(right);
         root->AddChild(body);
 
@@ -429,6 +797,201 @@ namespace Nox
     }
 
     // ------------------------------------------------------------------------------------------------------------------------------
+
+    NoxUI::UIPanZoom* NodeGraphEditor::ShownView()
+    {
+        if (m_StateView && m_StateView->Visible)
+            return &m_StateView->GetView();
+        return m_Canvas ? &m_Canvas->GetView() : nullptr;
+    }
+
+    NoxUI::UIRect NodeGraphEditor::ShownViewBounds() const
+    {
+        if (m_StateView && m_StateView->Visible)
+            return m_StateView->GetBounds();
+        return m_Canvas ? m_Canvas->GetBounds() : NoxUI::UIRect{};
+    }
+
+    void NodeGraphEditor::FrameShown()
+    {
+        if (m_StateView && m_StateView->Visible)
+            m_StateView->FrameAll();
+        else if (m_Canvas)
+            m_Canvas->FrameSelection();
+    }
+
+
+    Ref<NoxUI::UIElement> NodeGraphEditor::BuildMaterialPreview()
+    {
+        // The graph needs a material to be drawn: one of this window's, in memory only (no file, not in the Content Browser), that
+        // uses the graph as its surface -- the graph as last built (Save builds it).
+        if (m_PreviewMaterial == 0 && Project::GetActive())
+        {
+            Ref<Material> material = CreateRef<Material>();
+            material->GetData().Name = m_Title + " (graph preview)";
+            material->GetData().SurfaceGraph = AssetManager::GetMetadata(m_Handle).FilePath.generic_string();
+            const AssetHandle handle;
+            Project::GetActiveAssetManager().AddMemoryAsset(handle, Ref<Asset>(material));
+            m_PreviewMaterial = handle;
+        }
+
+        auto stage = NoxUI::MakeUI<NoxUI::UIOverlayBox>();
+        stage->StyleClass = "MaterialPreview";
+        stage->StyleClasses = { "GraphPreview" };
+        stage->DrawBackground = true;
+        stage->WidthMode = NoxUI::UISizeMode::Fill;
+        stage->HeightMode = NoxUI::UISizeMode::Fixed;
+        float height = 240.0f;
+        if (NoxUI::UIContext* context = NoxUI::UIContext::GetCurrent(); context && context->GetTheme())
+            height = context->GetTheme()->Resolve("GraphPreview", "", NoxUI::UIState::Normal).Metric("height", height);
+        stage->FixedSize = { 0.0f, height };
+        Ref<LivePreviewImage> image(new LivePreviewImage(&m_MaterialView));
+        image->WidthMode = NoxUI::UISizeMode::Fill;
+        image->HeightMode = NoxUI::UISizeMode::Fill;
+        m_MaterialPreview = image;
+        stage->AddChild(image);
+
+        // The shape (the Material window's), the preview's own lights, the first view.
+        const char* icons[] = { "lucide:circle", "lucide:box", "lucide:square" };
+        const char* names[] = { "Sphere", "Box", "Plane" };
+        const PrimitiveShape shapes[] = { PrimitiveShape::Sphere, PrimitiveShape::Cube, PrimitiveShape::Plane };
+        std::vector<Ref<NoxUI::UIElement>> shapeButtons;
+        for (int i = 0; i < 3; ++i)
+        {
+            const PrimitiveShape shape = shapes[i];
+            std::string lower = names[i];
+            lower[0] = static_cast<char>(std::tolower(static_cast<unsigned char>(lower[0])));
+            shapeButtons.push_back(PanelChrome::ToggleButton("ViewportBarButton", names[i], icons[i], std::string(names[i]) + ": show the graph on a " + lower, true,
+                                                             [this, shape]() { return m_MaterialView.Shape == shape; },
+                                                             [this, shape](bool) { m_MaterialView.Shape = shape; }));
+        }
+        Ref<NoxUI::UIStackBox> bars = PanelChrome::Row("ViewportBarRow", 6.0f, false);
+        bars->VAlign = NoxUI::UIAlignment::Start;
+        bars->AddChild(PanelChrome::Group("ViewportBar", std::move(shapeButtons)));
+        bars->AddChild(PanelChrome::Filler());
+        bars->AddChild(PanelChrome::Group("ViewportBar", {
+            PanelChrome::ToggleButton("ViewportBarButton", "Preview Lights", "lucide:sun",
+                                      "Preview Lights: lit by its own lights (L + drag turns them); off: by the open scene's lights", true,
+                                      [this]() { return !m_MaterialView.Lighting.SceneLights; },
+                                      [this](bool on) { m_MaterialView.Lighting.SceneLights = !on; }),
+            PanelChrome::Button("ViewportBarButton", "Reset View", "lucide:rotate-ccw", "Reset View: the first angle, distance and light", true, [this]()
+            {
+                const LivePreviewOptions first;
+                m_MaterialView.Pitch = first.Pitch;
+                m_MaterialView.Yaw = first.Yaw;
+                m_MaterialView.Zoom = first.Zoom;
+                m_MaterialView.Lighting.LightYaw = 0.0f;
+                m_MaterialView.Lighting.LightPitch = 0.0f;
+            }) }));
+        stage->AddChild(bars);
+        return stage;
+    }
+
+    void NodeGraphEditor::UpdateMaterialPreview()
+    {
+        auto* image = static_cast<NoxUI::UIImage*>(m_MaterialPreview.get());
+        if (!image || m_PreviewMaterial == 0 || !m_LeftPanel || !m_LeftPanel->Visible)
+            return;
+        // Drawn at the picture's size in pixels (the UI's scale included), as the Material window does.
+        const NoxUI::UIRect bounds = image->GetBounds();
+        const NoxUI::UIContext* ctx = NoxUI::UIContext::GetCurrent();
+        const float scale = ctx ? ctx->GetEffectiveUIScale() : 1.0f;
+        const uint32_t width = static_cast<uint32_t>(std::max(bounds.Width() * scale, 0.0f));
+        const uint32_t height = static_cast<uint32_t>(std::max(bounds.Height() * scale, 0.0f));
+        Texture2D* texture = width >= 16 && height >= 16 ? AssetPreviewRenderer::Get().GetLivePreview(m_PreviewMaterial, width, height, m_MaterialView) : nullptr;
+        image->TextureId = texture ? texture->GetDescriptorIndexSlot() : ~0u;
+    }
+
+    void NodeGraphEditor::SyncPreviewMaterial(uint32_t outputs)
+    {
+        // What the graph sets decides how its material draws: Opacity -> translucent, Opacity Mask -> masked, Custom Light /
+        // Custom Ambient -> Custom Lit (the graph's own lighting); else opaque Default Lit.
+        Material* material = m_PreviewMaterial != 0 ? AssetManager::FindLoadedAsset<Material>(m_PreviewMaterial) : nullptr;
+        if (!material)
+            return;
+        MaterialData& data = material->GetData();
+        const AlphaMode mode = (outputs & MaterialGraphOutputOpacity) != 0 ? AlphaMode::Blend
+                             : (outputs & MaterialGraphOutputOpacityMask) != 0 ? AlphaMode::Mask : AlphaMode::Opaque;
+        const MaterialShadingModel model = (outputs & (MaterialGraphOutputCustomLight | MaterialGraphOutputCustomAmbient)) != 0
+                                         ? MaterialShadingModel::CustomLit : MaterialShadingModel::DefaultLit;
+        if (data.Mode == mode && data.ShadingModel == model)
+            return;
+        data.Mode = mode;
+        data.ShadingModel = model;
+        AssetPreviewRenderer::Get().RefreshAsset(m_PreviewMaterial); // (placed again: its draw bucket follows the mode)
+        Renderer::MarkMeshMaterialsChanged();
+    }
+
+    void NodeGraphEditor::RebuildPalette()
+    {
+        m_PaletteDirty = false;
+        if (!m_Palette || !m_Asset)
+            return;
+        m_Palette->ClearChildren();
+        // Unreal's Palette: every node type by category; a name dragged onto the graph is that node there. A search opens every
+        // category and keeps the names holding it.
+        std::string filter = m_PaletteFilter;
+        std::transform(filter.begin(), filter.end(), filter.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        NoxUI::UIContext* context = NoxUI::UIContext::GetCurrent();
+        const std::vector<const NodeTypeDesc*> types = NodeGraphCanvas::PaletteTypes(m_Asset->Graph.Domain);
+        size_t shown = 0;
+        for (size_t i = 0; i < types.size();)
+        {
+            const std::string category = types[i]->Category.empty() ? std::string("Other") : types[i]->Category;
+            size_t end = i;
+            std::vector<const NodeTypeDesc*> matching;
+            while (end < types.size() && (types[end]->Category.empty() ? std::string("Other") : types[end]->Category) == category)
+            {
+                std::string name = types[end]->TypeName;
+                std::transform(name.begin(), name.end(), name.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+                if (filter.empty() || name.find(filter) != std::string::npos)
+                    matching.push_back(types[end]);
+                ++end;
+            }
+            i = end;
+            if (matching.empty())
+                continue;
+            const bool open = !filter.empty() || m_PaletteOpen[category];
+            Ref<ParameterRow> header(new ParameterRow(context));
+            header->StyleClass = "PaletteCategoryRow";
+            header->OnSelect = [this, category]()
+            {
+                m_PaletteOpen[category] = !m_PaletteOpen[category];
+                m_PaletteDirty = true;
+            };
+            header->AddChild(Ref<IconGlyph>(new IconGlyph(open ? "lucide:chevron-down" : "lucide:chevron-right", NoxUI::UIThemeToken{ "TextMuted", { 0.439f, 0.478f, 0.549f, 1.0f } })));
+            header->AddChild(Ref<ColorDot>(new ColorDot(NodeGraphCanvas::CategoryColorOf(category), true)));
+            Ref<NoxUI::UILabel> title = PanelChrome::Text(category, "PaletteCategory");
+            title->WordWrap = false;
+            title->HitTestMode = NoxUI::UIHitTestMode::None;
+            header->AddChild(title);
+            m_Palette->AddChild(header);
+            if (!open)
+                continue;
+            for (const NodeTypeDesc* type : matching)
+            {
+                Ref<ParameterRow> item(new ParameterRow(context));
+                item->StyleClass = "PaletteItemRow";
+                item->Tooltip = "Drag onto the graph to add a " + type->TypeName + " node";
+                const std::string typeName = type->TypeName;
+                item->OnDragStart = [typeName]() -> std::optional<NoxUI::UIDragPayload>
+                {
+                    NoxUI::UIDragPayload payload;
+                    payload.Type = NodeGraphCanvas::kNodeTypeDragType;
+                    payload.Text = typeName;
+                    return payload;
+                };
+                Ref<NoxUI::UILabel> name = PanelChrome::Text(type->TypeName, "PaletteItem");
+                name->WordWrap = false;
+                name->HitTestMode = NoxUI::UIHitTestMode::None;
+                item->AddChild(name);
+                m_Palette->AddChild(item);
+                ++shown;
+            }
+        }
+        if (types.empty() || (!filter.empty() && shown == 0))
+            m_Palette->AddChild(PanelChrome::MutedLabel(types.empty() ? "No node types for this graph." : "No node holds \"" + m_PaletteFilter + "\"."));
+    }
 
     void NodeGraphEditor::Update()
     {
@@ -463,6 +1026,9 @@ namespace Nox
         }
         if (m_CompileStatusDirty)
             RefreshCompileStatus();
+        if (m_PaletteDirty)
+            RebuildPalette();
+        UpdateMaterialPreview();
         if (m_PreviewBox)
         {
             if (m_PreviewDirty)
@@ -519,7 +1085,9 @@ namespace Nox
         if (m_Status)
         {
             const size_t nodes = m_Asset ? m_Asset->Graph.Nodes.size() : 0;
-            m_Status->Text = m_Kind + "   |   " + std::to_string(nodes) + (nodes == 1 ? " node" : " nodes");
+            const std::string text = m_Kind + " \xC2\xB7 " + std::to_string(nodes) + (nodes == 1 ? " node" : " nodes");
+            if (m_Status->Text != text)
+                m_Status->Text = text;
         }
     }
 
@@ -711,19 +1279,12 @@ namespace Nox
         if (!m_Asset)
             return;
 
-        Ref<NoxUI::UIStackBox> header(new NoxUI::UIStackBox(NoxUI::UIOrientation::Horizontal, 6.0f));
-        header->WidthMode = NoxUI::UISizeMode::Fill;
-        header->VAlign = NoxUI::UIAlignment::Center;
-        Ref<NoxUI::UILabel> title(new NoxUI::UILabel("Parameters", 15.0f));
-        title->WidthMode = NoxUI::UISizeMode::Fill;
-        title->VAlign = NoxUI::UIAlignment::Center;
-        header->AddChild(title);
-        Ref<NoxUI::UIButton> add(new NoxUI::UIButton("Add", {}));
-        add->Padding = NoxUI::UIThickness::Symmetric(10.0f, 2.0f);
-        add->HeightMode = NoxUI::UISizeMode::Fixed;
-        add->FixedSize = { 0.0f, 26.0f };
-        add->StyleVariant = "primary";
-        add->Tooltip = "A value the game sets from scripts (Animator.SetFloat ...) and the graph reads";
+        // The heading with "+" (Float / Int / Bool / Trigger), then one compact row per parameter.
+        Ref<NoxUI::UIStackBox> header = PanelChrome::Row("GraphPaneHeader", 6.0f, false);
+        header->AddChild(PanelChrome::Text("Parameters", "GraphPaneTitle"));
+        header->AddChild(PanelChrome::Filler());
+        Ref<NoxUI::UIButton> add = PanelChrome::Button("ViewportBarButton", "Add Parameter", "lucide:plus",
+                                                       "Add Parameter: a value the game sets from scripts (Animator.SetFloat ...) and the graph reads", true, {});
         NoxUI::UIButton* addRaw = add.get();
         add->OnClick = [this, addRaw]()
         {
@@ -737,8 +1298,10 @@ namespace Nox
                 for (int n = 2; std::any_of(parameters.begin(), parameters.end(), [&](const GraphParameter& p) { return p.Name == name; }); ++n)
                     name = "NewParameter" + std::to_string(n);
                 parameters.push_back({ name, value, trigger });
+                m_SelectedParameter = static_cast<int>(parameters.size()) - 1;
                 MarkEdited(true);
                 m_ParametersDirty = true;
+                m_DetailsDirty = true;
             };
             std::vector<NoxUI::UIMenuItem> items;
             items.push_back({ "Float", "", [addParameter]() { addParameter(0.0f, false); } });
@@ -751,19 +1314,32 @@ namespace Nox
         m_Parameters->AddChild(header);
 
         std::vector<GraphParameter>& parameters = m_Asset->Graph.Parameters;
-        if (parameters.empty())
-            m_Parameters->AddChild(MutedLabel("None yet. A parameter is set by the game and read in the graph with a Get node (right-click the canvas)."));
+        if (m_SelectedParameter >= static_cast<int>(parameters.size()))
+            m_SelectedParameter = -1;
+        NoxUI::UIContext* context = NoxUI::UIContext::GetCurrent();
         for (size_t index = 0; index < parameters.size(); ++index)
         {
-            GraphParameter& parameter = parameters[index];
-            Ref<NoxUI::UIStackBox> card(new NoxUI::UIStackBox(NoxUI::UIOrientation::Vertical, 4.0f));
-            card->WidthMode = NoxUI::UISizeMode::Fill;
-            card->StyleClass = "Card";
-            card->DrawBackground = true;
-            card->Padding = NoxUI::UIThickness::All(6.0f);
-            // Dragged (by its background or labels) onto the canvas: a Get node of it there.
-            card->Tooltip = "Drag onto the graph for a node that reads it";
-            card->OnDragStart = [this, index]() -> std::optional<NoxUI::UIDragPayload>
+            const GraphParameter& parameter = parameters[index];
+            Ref<ParameterRow> row(new ParameterRow(context));
+            row->Tooltip = "Click: its settings in Details. Drag onto the graph for a node that reads it. Right-click: Delete.";
+            row->IsSelected = [this, index]() { return m_SelectedParameter == static_cast<int>(index); };
+            row->OnSelect = [this, index]()
+            {
+                m_SelectedParameter = static_cast<int>(index);
+                m_DetailsDirty = true;
+            };
+            row->OnContext = [this, index](const NoxUI::UIVec2& at)
+            {
+                NoxUI::UIContext* ctx = NoxUI::UIContext::GetCurrent();
+                if (!ctx)
+                    return;
+                std::vector<NoxUI::UIMenuItem> items;
+                items.push_back({ "Delete", "", [this, index]() { DeleteParameter(index); }, false, true, false, false,
+                                  "Nodes reading it then read nothing (their value is the type's default)" });
+                NoxUI::UIMenuPopup::ShowContextMenu(*ctx, at, std::move(items));
+            };
+            // Dragged onto the canvas: a Get node of it there.
+            row->OnDragStart = [this, index]() -> std::optional<NoxUI::UIDragPayload>
             {
                 if (!m_Asset || index >= m_Asset->Graph.Parameters.size())
                     return std::nullopt;
@@ -772,41 +1348,73 @@ namespace Nox
                 payload.Text = m_Asset->Graph.Parameters[index].Name;
                 return payload;
             };
-            InspectorCardBuilder builder{ card, [this](bool) { MarkEdited(true); }, NoxUI::UIContext::GetCurrent() };
-            auto lastName = std::make_shared<std::string>(parameter.Name);
-            builder.AddString("Name", &parameter.Name, "Name", [this, index, lastName]()
-            {
-                // Every node and transition rule reading it follows the new name.
-                GraphParameter& renamed = m_Asset->Graph.Parameters[index];
-                RenameParameterReferences(m_Asset->Graph, *lastName, renamed.Name);
-                *lastName = renamed.Name;
-                m_DetailsDirty = true;
-            });
-            builder.AddReadonly("Type", GraphParameterTypeName(parameter));
-            if (!parameter.IsTrigger)
-            {
-                if (auto* value = std::get_if<float>(&parameter.DefaultValue))
-                    builder.AddFloat("Default", value, 0.01f);
-                else if (auto* number = std::get_if<int32_t>(&parameter.DefaultValue))
-                    builder.AddInt32("Default", number);
-                else if (auto* flag = std::get_if<bool>(&parameter.DefaultValue))
-                    builder.AddBool("Default", flag);
-            }
-            Ref<NoxUI::UIButton> remove(new NoxUI::UIButton("Delete", [this, index]()
-            {
-                std::vector<GraphParameter>& list = m_Asset->Graph.Parameters;
-                if (index < list.size())
-                    list.erase(list.begin() + static_cast<std::ptrdiff_t>(index));
-                MarkEdited(true);
-                m_ParametersDirty = true;
-                m_DetailsDirty = true;
-            }));
-            remove->Padding = NoxUI::UIThickness::Symmetric(10.0f, 2.0f);
-            remove->HAlign = NoxUI::UIAlignment::End;
-            remove->Tooltip = "Nodes reading it then read nothing (their value is the type's default)";
-            card->AddChild(remove);
-            m_Parameters->AddChild(card);
+            row->AddChild(Ref<ColorDot>(new ColorDot(ParameterColor(parameter))));
+            Ref<NoxUI::UILabel> name = PanelChrome::Text(parameter.Name, "GraphParameterName");
+            name->WordWrap = false;
+            name->HitTestMode = NoxUI::UIHitTestMode::None;
+            row->AddChild(name);
+            Ref<NoxUI::UILabel> type = PanelChrome::Text(GraphParameterTypeName(parameter), "GraphParameterType");
+            type->WordWrap = false;
+            type->HitTestMode = NoxUI::UIHitTestMode::None;
+            row->AddChild(type);
+            row->AddChild(PanelChrome::Filler());
+            Ref<NoxUI::UILabel> value = PanelChrome::Text(ParameterValueText(parameter), "GraphParameterValue");
+            value->WordWrap = false;
+            value->HitTestMode = NoxUI::UIHitTestMode::None;
+            row->AddChild(value);
+            m_Parameters->AddChild(row);
         }
+        Ref<NoxUI::UILabel> hint = PanelChrome::MutedLabel(parameters.empty()
+            ? "None yet. A parameter is set by the game and read in the graph with a Get node (right-click the canvas)."
+            : "Drag onto the graph for a node that reads it");
+        hint->WordWrap = true;
+        hint->WidthMode = NoxUI::UISizeMode::Fill;
+        hint->StyleClasses = { "GraphPaneNote" };
+        m_Parameters->AddChild(hint);
+    }
+
+    void NodeGraphEditor::DeleteParameter(size_t index)
+    {
+        std::vector<GraphParameter>& list = m_Asset->Graph.Parameters;
+        if (index < list.size())
+            list.erase(list.begin() + static_cast<std::ptrdiff_t>(index));
+        m_SelectedParameter = -1;
+        MarkEdited(true);
+        m_ParametersDirty = true;
+        m_DetailsDirty = true;
+    }
+
+    void NodeGraphEditor::BuildParameterDetails(size_t index)
+    {
+        GraphParameter& parameter = m_Asset->Graph.Parameters[index];
+        Ref<NoxUI::UIStackBox> body(new NoxUI::UIStackBox(NoxUI::UIOrientation::Vertical, 4.0f));
+        body->WidthMode = NoxUI::UISizeMode::Fill;
+        m_Details->AddChild(body);
+        InspectorCardBuilder builder{ body, [this](bool) { MarkEdited(true); m_ParametersDirty = true; }, NoxUI::UIContext::GetCurrent() };
+        auto lastName = std::make_shared<std::string>(parameter.Name);
+        builder.AddString("Name", &parameter.Name, "Name", [this, index, lastName]()
+        {
+            // Every node and transition rule reading it follows the new name.
+            GraphParameter& renamed = m_Asset->Graph.Parameters[index];
+            RenameParameterReferences(m_Asset->Graph, *lastName, renamed.Name);
+            *lastName = renamed.Name;
+            m_ParametersDirty = true;
+        });
+        builder.AddReadonly("Type", GraphParameterTypeName(parameter));
+        if (!parameter.IsTrigger)
+        {
+            if (auto* value = std::get_if<float>(&parameter.DefaultValue))
+                builder.AddFloat("Default", value, 0.01f);
+            else if (auto* number = std::get_if<int32_t>(&parameter.DefaultValue))
+                builder.AddInt32("Default", number);
+            else if (auto* flag = std::get_if<bool>(&parameter.DefaultValue))
+                builder.AddBool("Default", flag);
+        }
+        Ref<NoxUI::UIButton> remove = PanelChrome::Button("Button", "Delete", "lucide:trash-2",
+                                                          "Delete: nodes reading it then read nothing (their value is the type's default)", false,
+                                                          [this, index]() { DeleteParameter(index); });
+        remove->HAlign = NoxUI::UIAlignment::End;
+        body->AddChild(remove);
     }
 
     void NodeGraphEditor::RebuildDetails()
@@ -815,10 +1423,18 @@ namespace Nox
         if (!m_Details)
             return;
         m_Details->ClearChildren();
-        Ref<NoxUI::UILabel> title(new NoxUI::UILabel("Details", 16.5f));
-        m_Details->AddChild(title);
+        Ref<NoxUI::UIStackBox> header = PanelChrome::Row("GraphPaneHeader", 8.0f, false);
+        header->AddChild(PanelChrome::Text("Details", "GraphPaneTitle"));
+        m_Details->AddChild(header);
         if (!m_Asset || !m_Canvas)
             return;
+        // A parameter picked in the list: its settings (Unreal's My Blueprint variable in Details).
+        if (m_SelectedParameter >= 0 && m_SelectedParameter < static_cast<int>(m_Asset->Graph.Parameters.size()))
+        {
+            header->AddChild(PanelChrome::Text(m_Asset->Graph.Parameters[static_cast<size_t>(m_SelectedParameter)].Name, "GraphPaneSubject"));
+            BuildParameterDetails(static_cast<size_t>(m_SelectedParameter));
+            return;
+        }
         if (m_ShownMachine)
         {
             BuildMachineDetails(*m_ShownMachine);
@@ -1362,10 +1978,11 @@ namespace Nox
         const MaterialGraphProgram program = CompileMaterialGraph(m_Asset->Graph);
         if (!program.Valid)
         {
-            pill->Accent = NoxUI::ThemeColor("StatusError", { 0.95f, 0.38f, 0.38f, 1.0f });
+            pill->Accent = NoxUI::ThemeColor("Danger", { 1.0f, 0.4f, 0.4f, 1.0f });
             pill->Pulsing = false;
             pill->Text = "Error: " + program.Error;
             pill->Tooltip = "Graph does not compile:\n" + program.Error;
+            FillStats(pill->Accent, "Graph does not compile: " + program.Error, {}, {}, {});
             return;
         }
         static constexpr const char* kOutputNames[] = { "Base Color", "Metallic", "Roughness", "Normal", "Emissive", "Ambient Occlusion", "Opacity",
@@ -1394,26 +2011,26 @@ namespace Nox
         const Renderer::CustomLitStatus* gpu = renderer ? &renderer->GetCustomLitStatus() : nullptr;
         std::string shortState = "Ready";
         std::string detailState = "Ready on GPU";
-        NoxUI::UIColor color = NoxUI::ThemeColor("StatusGood", { 0.36f, 0.80f, 0.46f, 1.0f });
+        NoxUI::UIColor color = NoxUI::ThemeColor("Success", { 0.529f, 0.851f, 0.424f, 1.0f });
         bool pulsing = false;
         if (gpu && gpu->Building)
         {
             shortState = gpu->GraphsLive ? "Finishing RT & Previews" : "Building Shaders";
             detailState = gpu->GraphsLive ? "Opaque surfaces are live; finishing previews and ray tracing variants." : "Compiling material graph shaders on GPU";
-            color = NoxUI::ThemeColor("StatusWarning", { 0.96f, 0.74f, 0.28f, 1.0f });
+            color = NoxUI::ThemeColor("Warning", { 1.0f, 0.8f, 0.4f, 1.0f });
             pulsing = true;
         }
         else if (gpu && !gpu->Message.empty())
         {
             shortState = "Shader Error";
             detailState = "GPU shader build error:\n" + gpu->Message;
-            color = NoxUI::ThemeColor("StatusError", { 0.95f, 0.38f, 0.38f, 1.0f });
+            color = NoxUI::ThemeColor("Danger", { 1.0f, 0.4f, 0.4f, 1.0f });
         }
         else if (m_Dirty)
         {
             shortState = "Unsaved (Ctrl+S)";
             detailState = "Graph is valid. Press Ctrl+S to save and rebuild GPU shaders.";
-            color = NoxUI::ThemeColor("StatusWarning", { 0.96f, 0.74f, 0.28f, 1.0f });
+            color = NoxUI::ThemeColor("Warning", { 1.0f, 0.8f, 0.4f, 1.0f });
         }
 
         const bool wpoWithoutBounds = (program.Outputs & MaterialGraphOutputWorldPositionOffset) != 0 && program.MaxDisplacement <= 0.0f;
@@ -1424,13 +2041,69 @@ namespace Nox
         {
             tooltip += "\n\nWarning: set Max World Position Offset Displacement on Material Output, or the mesh may be culled when pushed outside its bounds.";
             if (!gpu || gpu->Message.empty())
-                color = NoxUI::ThemeColor("StatusWarning", { 0.96f, 0.74f, 0.28f, 1.0f });
+                color = NoxUI::ThemeColor("Warning", { 1.0f, 0.8f, 0.4f, 1.0f });
         }
 
         pill->Accent = color;
         pill->Pulsing = pulsing;
         pill->Text = outputs.empty() ? shortState : (shortState + "  |  " + outputs);
         pill->Tooltip = std::move(tooltip);
+        FillStats(color, detailState, outputs.empty() ? std::string("nothing yet (connect Material Output)") : outputs,
+                  parameters.empty() ? std::string("none") : parameters,
+                  wpoWithoutBounds ? std::string("Set Max World Position Offset Displacement on Material Output, or the mesh may be culled when pushed outside its bounds.")
+                                   : std::string());
+        SyncPreviewMaterial(program.Outputs);
+    }
+
+    void NodeGraphEditor::FillStats(const NoxUI::UIColor& stateColor, const std::string& state, const std::string& sets, const std::string& parameters,
+                                    const std::string& warning)
+    {
+        // Unreal's Stats panel: the compile result always in view (the pill's tooltip laid open). Instruction counts: not in Nox.
+        if (!m_Stats)
+            return;
+        m_Stats->ClearChildren();
+        Ref<NoxUI::UIStackBox> head = PanelChrome::Row("GraphStatsRow", 8.0f, false);
+        head->AddChild(PanelChrome::Text("Stats", "GraphPaneTitle"));
+        head->AddChild(Ref<ColorDot>(new ColorDot(stateColor)));
+        // (the first line of the state: a build error's message follows on its own rows)
+        const size_t newline = state.find('\n');
+        Ref<NoxUI::UILabel> stateLabel = PanelChrome::Text(state.substr(0, newline), "GraphStatsValue");
+        stateLabel->UseColorOverride = true;
+        stateLabel->ColorOverride = stateColor;
+        head->AddChild(stateLabel);
+        m_Stats->AddChild(head);
+        if (newline != std::string::npos)
+        {
+            Ref<NoxUI::UILabel> message = PanelChrome::Text(state.substr(newline + 1), "GraphStatsValue");
+            message->WordWrap = true;
+            message->WidthMode = NoxUI::UISizeMode::Fill;
+            m_Stats->AddChild(message);
+        }
+        auto row = [this](const char* label, const std::string& value)
+        {
+            Ref<NoxUI::UIStackBox> line = PanelChrome::Row("GraphStatsRow", 8.0f, false);
+            Ref<NoxUI::UILabel> name = PanelChrome::Text(label, "GraphStatsLabel");
+            name->StyleClasses = { "GraphStatsLabelColumn" };
+            line->AddChild(name);
+            Ref<NoxUI::UILabel> text = PanelChrome::Text(value, "GraphStatsValue");
+            text->WordWrap = true;
+            text->WidthMode = NoxUI::UISizeMode::Fill;
+            line->AddChild(text);
+            m_Stats->AddChild(line);
+        };
+        if (!sets.empty())
+            row("Sets", sets);
+        if (!parameters.empty())
+            row("Parameters", parameters);
+        if (!warning.empty())
+        {
+            Ref<NoxUI::UILabel> text = PanelChrome::Text(warning, "GraphStatsValue");
+            text->UseColorOverride = true;
+            text->ColorOverride = NoxUI::ThemeColor("Warning", { 1.0f, 0.8f, 0.4f, 1.0f });
+            text->WordWrap = true;
+            text->WidthMode = NoxUI::UISizeMode::Fill;
+            m_Stats->AddChild(text);
+        }
     }
 
     // ------------------------------------------------------------------------------------------------------------------------------
@@ -1518,30 +2191,19 @@ namespace Nox
             return;
         // Up one level, then every level: a click goes back to it.
         // (every click here only changes the path: the next update shows it and builds this bar again, never mid-click)
-        Ref<NoxUI::UIButton> up(new NoxUI::UIButton("Up", [this]() { if (!m_Path.empty()) m_Path.pop_back(); }));
-        up->Tooltip = "Back to where this was opened from";
-        up->Padding = NoxUI::UIThickness::Symmetric(8.0f, 2.0f);
-        m_Breadcrumb->AddChild(up);
+        m_Breadcrumb->AddChild(PanelChrome::Button("ViewportBarButton", "Up", "lucide:corner-left-up", "Up: back to where this was opened from", true,
+                                                   [this]() { if (!m_Path.empty()) m_Path.pop_back(); }));
         for (size_t k = 0; k < m_PathLabels.size(); ++k)
         {
             if (k > 0)
-            {
-                Ref<NoxUI::UILabel> separator = MutedLabel(">", 13.0f);
-                separator->WordWrap = false;
-                separator->WidthMode = NoxUI::UISizeMode::Auto;
-                separator->VAlign = NoxUI::UIAlignment::Center;
-                m_Breadcrumb->AddChild(separator);
-            }
+                m_Breadcrumb->AddChild(PanelChrome::Text(">", "ViewportBarText"));
             if (k + 1 == m_PathLabels.size())
             {
-                Ref<NoxUI::UILabel> here(new NoxUI::UILabel(m_PathLabels[k], 13.5f));
-                here->VAlign = NoxUI::UIAlignment::Center;
-                m_Breadcrumb->AddChild(here);
+                m_Breadcrumb->AddChild(PanelChrome::Text(m_PathLabels[k], "GraphBreadcrumbCurrent"));
                 continue;
             }
-            Ref<NoxUI::UIButton> level(new NoxUI::UIButton(m_PathLabels[k], [this, k]() { m_Path.resize(k); }));
-            level->Padding = NoxUI::UIThickness::Symmetric(8.0f, 2.0f);
-            m_Breadcrumb->AddChild(level);
+            m_Breadcrumb->AddChild(PanelChrome::Button("ViewportBarButton", m_PathLabels[k], nullptr, "Back to " + m_PathLabels[k], false,
+                                                       [this, k]() { m_Path.resize(k); }));
         }
     }
 
@@ -1825,7 +2487,7 @@ namespace Nox
             NoxUI::AppendSync(*notifyRaw, [this, notifyRaw]()
             {
                 notifyRaw->Text = m_PreviewNotifyAge < 1.5f ? "Notify: " + m_PreviewNotify : std::string();
-                notifyRaw->ColorOverride = NoxUI::ThemeColor("StatusWarning", { 1.0f, 0.75f, 0.25f, 1.0f });
+                notifyRaw->ColorOverride = NoxUI::ThemeColor("Warning", { 1.0f, 0.8f, 0.4f, 1.0f });
             });
             m_PreviewBox->AddChild(notify);
         }

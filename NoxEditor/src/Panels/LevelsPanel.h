@@ -21,7 +21,8 @@ namespace Nox
 {
     class Scene;
 
-    // Window > Levels (Unreal's Levels window): the persistent level (the open scene) and its sub-levels -- other scenes edited
+    // Window > Levels (Unreal's Levels window; the editor UI plan's concept A: a tool strip, one table row per level with icons for
+    // Current / Visible / Locked, a warning footer): the persistent level (the open scene) and its sub-levels -- other scenes edited
     // together with it. Per level: current (where new entities go), visible, locked, Always Loaded or Streamed, its placement
     // (offset and yaw). Add an existing scene, make a new one, remove one, move the selection into the current level. In Play and
     // Simulate: what is loaded, read-only.
@@ -55,7 +56,9 @@ namespace Nox
         Hooks m_Hooks;
         NoxUI::UIContext* m_Context = nullptr;
         Ref<NoxUI::UIElement> m_Root;
-        Ref<NoxUI::UIStackBox> m_Body;
+        Ref<NoxUI::UIStackBox> m_Body;     // the table: headings, the persistent level, a row per sub-level
+        Ref<NoxUI::UIElement> m_Strip;     // Add Existing Level, New Level | Move Selection to Current
+        Ref<NoxUI::UIElement> m_Footer;    // the never-saved warning, the last message
         Ref<NoxUI::UILabel> m_Message;
         uint64_t m_Signature = 0;
         bool m_Rebuild = true;
