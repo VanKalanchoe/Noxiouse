@@ -1,4 +1,6 @@
 #pragma once
+
+#include <map>
 #include <array>
 #include <filesystem>
 #include <functional>
@@ -55,6 +57,11 @@ namespace Nox
         bool Wireframe = false;
         bool ClusterLod = false;
         PreviewLod Lod;
+        // The Mesh window's animation bar: a skeletal mesh posed by these skinning matrices this frame (ApplyPoseToSkeleton's, the
+        // skin's joints' global * inverse bind); empty: its rest pose.
+        std::vector<glm::mat4> Bones;
+        // The Mesh window's Morph Targets tab: weights by target name this frame (a target not named: its default weight).
+        std::map<std::string, float> MorphWeights;
     };
 
     // Where a live preview's camera was last frame, for what the window draws over the picture (the Mesh window's bones): a point in

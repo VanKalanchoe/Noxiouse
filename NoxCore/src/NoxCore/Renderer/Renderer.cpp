@@ -6068,6 +6068,9 @@ namespace Nox
         {
             NOX_PROFILE_SCOPE("Execute Frame Graph");
             submissions = m_renderGraph.Execute(frameIndex);
+#if NOX_PROFILE_STATS
+            m_renderGraphReportProfilerFrame = Profiler::Get().GetFrameNumber();
+#endif
         }
         size_t commandBufferCount = 0;
         for (const RGSubmission& submission : submissions)

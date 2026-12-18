@@ -68,6 +68,15 @@ namespace Nox
         // A skeleton's sockets (AssetMetadata::Sockets), all of them; kept in the registry (written within a second). Bone Socket
         // components find them by name.
         void SetSkeletonSockets(AssetHandle handle, std::vector<SkeletonSocket> sockets);
+        // Unsaved edits of a mesh's material slots and a skeleton's sockets (the Mesh window's Save / Revert, Unreal's dirty
+        // package): from HoldSavedEdits on, the registry file keeps the entry's slots and sockets as they were then, while the
+        // changes still apply in memory at once (the preview, the scene's entities). SaveHeldEdits writes the current ones;
+        // RevertHeldEdits puts the held ones back (the loaded mesh and the scenes too). Either ends the hold. Packaging also takes
+        // the saved values.
+        void HoldSavedEdits(AssetHandle handle);
+        bool HasUnsavedEdits(AssetHandle handle) const; // held, and the slots or sockets differ from the held ones
+        void SaveHeldEdits(AssetHandle handle); // (no unsaved edits: the hold ends, nothing is written)
+        void RevertHeldEdits(AssetHandle handle);
         
         void ImportAsset(const std::filesystem::path& sourcePath, const std::filesystem::path& destPath, AssetType targetType = AssetType::None, const MeshImportSettings& meshSettings = {});
         // Registers an asset file that already exists (relative to the asset directory) and returns its handle.
@@ -239,6 +248,15 @@ namespace Nox
         // Registrations made while models load (textures, materials) are written to disk once a second, not once per load:
         // hundreds of per-mesh loads each rewriting the whole registry file was most of a big import's time.
         bool m_RegistryDirty = false;
+        // HoldSavedEdits: an entry's slots and sockets as the registry file keeps them while it has unsaved edits.
+        struct SavedEdits
+        {
+            std::vector<AssetHandle> MaterialSlots;
+            std::vector<SkeletonSocket> Sockets;
+        };
+        std::unordered_map<AssetHandle, SavedEdits> m_SavedEdits;
+        // The entry as the registry file writes it: with its saved slots and sockets while it has unsaved edits.
+        AssetMetadata EntryToWrite(AssetHandle handle, const AssetMetadata& metadata) const;
         std::chrono::steady_clock::time_point m_RegistryWritten = std::chrono::steady_clock::now();
         NoxTasks::TaskFuture<void> m_RegistryWrite; // SerializeAssetRegistryAsync's, until done
         void IndexPath(AssetHandle handle, const AssetMetadata& metadata);

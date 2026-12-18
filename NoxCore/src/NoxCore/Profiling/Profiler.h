@@ -255,6 +255,8 @@ namespace Nox
         void SetTimelineCapture(bool capture) { m_TimelineCapture = capture; }
         bool IsTimelineCapturing() const { return m_TimelineCapture; }
         uint32_t GetTimelineFrameCount() const { return m_TimelineCount; }
+        // The frame being recorded now (TimelineFrame::Number once it ends; GPU scopes recorded now carry it too).
+        uint64_t GetFrameNumber() const { return m_FrameNumber; }
         const TimelineFrame& GetTimelineFrame(uint32_t index) const; // 0: the oldest kept
         void ClearTimeline();
         // Frames whose frame or GPU time went above the threshold, oldest first (at most MaxSpikeFrames, the oldest dropped).
