@@ -621,9 +621,36 @@ namespace Nox
     void EditorAssetManager::HoldSavedEdits(AssetHandle handle)
     {
         const auto found = m_AssetRegistry.find(handle);
-        if (m_ReadOnly || found == m_AssetRegistry.end() || m_SavedEdits.contains(handle))
+        if (m_ReadOnly || found == m_AssetRegistry.end())
             return;
-        m_SavedEdits[handle] = { found->second.MaterialSlots, found->second.Sockets };
+        if (const auto held = m_SavedEdits.find(handle); held != m_SavedEdits.end())
+        {
+            ++held->second.Holders; // (another window of the same entry: it sees the same unsaved edits)
+            return;
+        }
+        m_SavedEdits[handle] = { found->second.MaterialSlots, found->second.Sockets, 1 };
+    }
+
+    void EditorAssetManager::ReleaseHeldEdits(AssetHandle handle)
+    {
+        const auto held = m_SavedEdits.find(handle);
+        if (held == m_SavedEdits.end())
+            return;
+        if (held->second.Holders > 1)
+        {
+            --held->second.Holders;
+            return;
+        }
+        const bool changed = HasUnsavedEdits(handle);
+        m_SavedEdits.erase(held);
+        if (changed)
+            m_RegistryDirty = true; // (the edits nobody saved nor reverted are the entry's values now)
+    }
+
+    uint32_t EditorAssetManager::HeldEditHolders(AssetHandle handle) const
+    {
+        const auto held = m_SavedEdits.find(handle);
+        return held == m_SavedEdits.end() ? 0u : held->second.Holders;
     }
 
     bool EditorAssetManager::HasUnsavedEdits(AssetHandle handle) const
@@ -637,9 +664,12 @@ namespace Nox
 
     void EditorAssetManager::SaveHeldEdits(AssetHandle handle)
     {
-        const bool changed = HasUnsavedEdits(handle);
-        if (m_SavedEdits.erase(handle) == 0 || !changed)
-            return; // (nothing to write: the hold just ends)
+        const auto held = m_SavedEdits.find(handle);
+        const auto found = m_AssetRegistry.find(handle);
+        if (held == m_SavedEdits.end() || found == m_AssetRegistry.end() || !HasUnsavedEdits(handle))
+            return; // (nothing to write)
+        held->second.MaterialSlots = found->second.MaterialSlots; // (the saved values are the current ones from now on)
+        held->second.Sockets = found->second.Sockets;
         SerializeAssetRegistry(); // (now: Save writes at once, as a saved file is on disk when the toast says so)
         m_RegistryDirty = false;
         m_RegistryWritten = std::chrono::steady_clock::now();
@@ -648,20 +678,17 @@ namespace Nox
     void EditorAssetManager::RevertHeldEdits(AssetHandle handle)
     {
         const auto held = m_SavedEdits.find(handle);
-        if (held == m_SavedEdits.end())
-            return;
-        SavedEdits saved = std::move(held->second);
-        m_SavedEdits.erase(held);
         const auto found = m_AssetRegistry.find(handle);
-        if (found == m_AssetRegistry.end())
+        if (held == m_SavedEdits.end() || found == m_AssetRegistry.end())
             return;
+        const SavedEdits saved = held->second; // (a copy: the setters below leave the hold as it is)
         if (found->second.Type == AssetType::Skeleton)
         {
             if (!SameSockets(found->second.Sockets, saved.Sockets))
-                SetSkeletonSockets(handle, std::move(saved.Sockets));
+                SetSkeletonSockets(handle, saved.Sockets);
         }
         else
-            SetMeshMaterialSlots(handle, std::move(saved.MaterialSlots));
+            SetMeshMaterialSlots(handle, saved.MaterialSlots);
     }
 
     AssetMetadata EditorAssetManager::EntryToWrite(AssetHandle handle, const AssetMetadata& metadata) const

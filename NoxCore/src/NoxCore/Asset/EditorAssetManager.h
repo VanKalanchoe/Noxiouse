@@ -69,13 +69,16 @@ namespace Nox
         // components find them by name.
         void SetSkeletonSockets(AssetHandle handle, std::vector<SkeletonSocket> sockets);
         // Unsaved edits of a mesh's material slots and a skeleton's sockets (the Mesh window's Save / Revert, Unreal's dirty
-        // package): from HoldSavedEdits on, the registry file keeps the entry's slots and sockets as they were then, while the
-        // changes still apply in memory at once (the preview, the scene's entities). SaveHeldEdits writes the current ones;
-        // RevertHeldEdits puts the held ones back (the loaded mesh and the scenes too). Either ends the hold. Packaging also takes
-        // the saved values.
+        // package): while an entry is held, the registry file keeps its slots and sockets as they were last saved, while the
+        // changes still apply in memory at once (the preview, the scene's entities). A hold is counted: every window showing the
+        // entry holds it (two Mesh windows of meshes that share one skeleton hold that skeleton twice and edit the same sockets),
+        // and it ends when the last one releases it. SaveHeldEdits writes the current values, RevertHeldEdits puts the saved
+        // ones back (the loaded mesh and the scenes too); the hold stays for the next edit. Packaging also takes the saved values.
         void HoldSavedEdits(AssetHandle handle);
-        bool HasUnsavedEdits(AssetHandle handle) const; // held, and the slots or sockets differ from the held ones
-        void SaveHeldEdits(AssetHandle handle); // (no unsaved edits: the hold ends, nothing is written)
+        void ReleaseHeldEdits(AssetHandle handle); // the last release ends the hold (unsaved edits then stay in the file's next write)
+        uint32_t HeldEditHolders(AssetHandle handle) const;
+        bool HasUnsavedEdits(AssetHandle handle) const; // held, and the slots or sockets differ from the saved ones
+        void SaveHeldEdits(AssetHandle handle); // (no unsaved edits: nothing is written)
         void RevertHeldEdits(AssetHandle handle);
         
         void ImportAsset(const std::filesystem::path& sourcePath, const std::filesystem::path& destPath, AssetType targetType = AssetType::None, const MeshImportSettings& meshSettings = {});
@@ -253,6 +256,7 @@ namespace Nox
         {
             std::vector<AssetHandle> MaterialSlots;
             std::vector<SkeletonSocket> Sockets;
+            uint32_t Holders = 0; // HoldSavedEdits calls not yet released
         };
         std::unordered_map<AssetHandle, SavedEdits> m_SavedEdits;
         // The entry as the registry file writes it: with its saved slots and sockets while it has unsaved edits.

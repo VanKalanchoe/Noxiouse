@@ -109,7 +109,9 @@ namespace Nox
         std::string UniqueSocketName(const std::string& base) const;
         void AddSocket(const std::string& bone);
         AssetHandle SlotMaterial(uint32_t submesh) const; // what the asset's slots say for it now (0: the imported one)
-        void HoldEdits();            // the registry keeps the saved slots / sockets until Save (EditorAssetManager::HoldSavedEdits)
+        void HoldEdits();            // the registry keeps the saved slots / sockets until Save (EditorAssetManager::HoldSavedEdits), once per asset
+        void ReleaseEdits();         // this window's holds end (closing; another Mesh window of the same skeleton keeps its own)
+        void FollowSharedSockets();  // another Mesh window changed, saved or reverted the shared skeleton's sockets: show them
         void RebuildDetailsHeader(); // the Details / Morph Targets tabs and the filter
         void RebuildMorphTargets();  // the Morph Targets tab's rows
         void BuildOverlayLines();    // the Bounds box and sphere, the nodes' colliders
@@ -129,6 +131,8 @@ namespace Nox
         std::vector<Slot> m_Slots;
         std::vector<Joint> m_Joints;
         std::vector<SkeletonSocket> m_Sockets; // the skeleton's (working copy, written to its registry entry on every change)
+        uint32_t m_SeenSocketsVersion = 0;      // SkeletonSocketsVersion() when m_Sockets last matched the registry
+        AssetHandle m_HeldMesh = 0, m_HeldSkeleton = 0; // what this window holds (EditorAssetManager::HoldSavedEdits)
 
         OutlineTab m_Tab = OutlineTab::Nodes;
         Pick m_Pick;

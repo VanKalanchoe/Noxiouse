@@ -556,20 +556,9 @@ namespace Nox
                     if (root.HasComponent<RelationshipComponent>() && root.GetComponent<RelationshipComponent>().Parent != 0)
                         parent = scene.GetEntityByUUID(root.GetComponent<RelationshipComponent>().Parent);
 
-                    // World matrix of every node (model space): parents before children through the chain of Parent indices.
-                    std::vector<glm::mat4> world(nodes.size(), glm::mat4(1.0f));
-                    std::vector<bool> done(nodes.size(), false);
-                    std::function<const glm::mat4&(size_t)> worldOf = [&](size_t index) -> const glm::mat4&
-                    {
-                        if (done[index])
-                            return world[index];
-                        const MeshNodeData& node = nodes[index];
-                        const glm::mat4 local = Math::ToFloat(makeTransform(node.Translation, node.Rotation, node.Scale).GetTransform()); // (model space)
-                        const bool hasParent = node.Parent >= 0 && node.Parent < static_cast<int32_t>(nodes.size()) && node.Parent != static_cast<int32_t>(index);
-                        world[index] = hasParent ? worldOf(static_cast<size_t>(node.Parent)) * local : local;
-                        done[index] = true;
-                        return world[index];
-                    };
+                    // World matrix of every node (model space), shared with the Mesh window's preview.
+                    const std::vector<glm::mat4> world = ModelInstance::NodeWorldTransforms(nodes);
+                    auto worldOf = [&](size_t index) -> const glm::mat4& { return world[index]; };
 
                     const std::string rootFolder = root.HasComponent<FolderComponent>() ? root.GetComponent<FolderComponent>().Path : std::string();
                     auto place = [&](Entity entity, const glm::mat4& modelSpace)
@@ -770,6 +759,40 @@ namespace Nox
         {
             return glm::all(glm::lessThanEqual(glm::abs(a - b), glm::dvec3(1e-4)));
         }
+    }
+
+    std::vector<glm::mat4> ModelInstance::NodeWorldTransforms(const std::vector<MeshNodeData>& nodes)
+    {
+        const size_t count = nodes.size();
+        std::vector<glm::mat4> world(count, glm::mat4(1.0f));
+        std::vector<uint8_t> state(count, 0); // 0 not reached, 1 on the current chain, 2 done
+        std::vector<size_t> chain;
+        for (size_t start = 0; start < count; ++start)
+        {
+            // Walk up to a done node or a root, then compute downwards: parents before children, without recursion.
+            chain.clear();
+            size_t at = start;
+            while (state[at] == 0)
+            {
+                state[at] = 1;
+                chain.push_back(at);
+                const int32_t parent = nodes[at].Parent;
+                if (parent < 0 || parent >= static_cast<int32_t>(count) || state[static_cast<size_t>(parent)] == 1)
+                    break; // a root (or a loop closing: that link is cut)
+                at = static_cast<size_t>(parent);
+            }
+            for (size_t i = chain.size(); i-- > 0;)
+            {
+                const size_t index = chain[i];
+                const MeshNodeData& node = nodes[index];
+                const glm::mat4 local = Math::ToFloat(makeTransform(node.Translation, node.Rotation, node.Scale).GetTransform());
+                const int32_t parent = node.Parent;
+                const bool linked = parent >= 0 && parent < static_cast<int32_t>(count) && state[static_cast<size_t>(parent)] == 2;
+                world[index] = linked ? world[static_cast<size_t>(parent)] * local : local;
+                state[index] = 2;
+            }
+        }
+        return world;
     }
 
     UUID ModelInstance::NodeUUID(UUID instance, uint32_t nodeIndex)
