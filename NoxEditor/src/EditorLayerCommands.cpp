@@ -281,8 +281,11 @@ namespace Nox
         // The focused widget and its parents first: a text field types, a panel takes its own keys (Delete in the Content Browser
         // deletes assets), a graph window takes Ctrl+Z. What none of them takes goes to the commands.
         // (Dispatched here, so the UI layer after this one must not get it again: the key counts as handled either way.)
+        // (Letters by the keyboard layout, as the commands' chords and NoxUI's SDL3 backend take them: on a German keyboard the key
+        // labelled Z sends the scancode of Y, so going by the key's place swapped a graph window's Ctrl+Z and Ctrl+Y.)
+        const SDL_Scancode scancode = static_cast<SDL_Scancode>(key.GetKeyCode());
         const bool widgetTook = ui.OnKeyDown(
-            NoxUI::Detail::TranslateSDLScancode(static_cast<SDL_Scancode>(key.GetKeyCode())),
+            NoxUI::Detail::TranslateSDLKey(SDL_GetKeyFromScancode(scancode, SDL_KMOD_NONE, true), scancode),
             NoxUI::Detail::TranslateSDLMods(static_cast<SDL_Keymod>(key.GetModifiers())),
             key.IsRepeat());
         key.Handled = true;

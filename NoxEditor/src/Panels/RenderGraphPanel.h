@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "NoxCore/Core/Ref.h"
+#include "Panels/RenderGraphTimeline.h"
 
 namespace NoxUI
 {
@@ -17,9 +18,9 @@ namespace Nox
 {
     class Renderer;
 
-    // Window > Render Graph (concept B, the user's pick: Unity's Render Graph Viewer grid): a tool strip with the graph, culling and
-    // LOD switches and the views at its right -- Passes (the pass table: groups, command buffer, CPU / GPU ms, mesh invocations,
-    // flags), Grid (the default: passes as columns by resources as rows, each cell a read or a write, a bar for each resource's
+    // Window > Render Graph (concepts B and C, the user's picks): a tool strip with the graph, culling and LOD switches and the views
+    // at its right -- Passes (the pass table: groups, command buffer, CPU / GPU ms, mesh invocations, flags), Timeline (the default:
+    // Unreal's RDG Insights, RenderGraphTimeline.h), Grid (the default: passes as columns by resources as rows, each cell a read or a write, a bar for each resource's
     // lifetime, filters, a side pane for the picked resource or pass), Resources (kind, size, format, memory, lifetime, pooled GPU
     // object; Inspect), Validation, Inspector (the texture inspector: mip, depth curve, exposure, channels, the value under the
     // pointer). The frame's counts sit in the footer. The graph's report is made only while the window is open.
@@ -49,7 +50,13 @@ namespace Nox
         bool m_ShowTransient = true;
         bool m_ShowHistory = true;
         bool m_ShowImported = true;
-        int m_View = 1; // Passes, Grid, Resources, Validation, Inspector
+        int m_View = 1; // Passes, Timeline, Grid, Resources, Validation, Inspector
+        // The Timeline view's frame (the newest with GPU times) and the graph's report taken with it.
+        RenderGraphTimedFrame m_Timed;
+        nri::RGFrameReport m_TimedReport;
+        const nri::RGFrameReport* m_TimedReportView = &m_TimedReport;
+        bool m_TimelineLive = true;
+        std::string m_TimelineEmptyText = "Waiting for the GPU times (they arrive a few frames after the frame).";
         std::vector<Ref<NoxUI::UIElement>> m_Pages;
         std::function<void()> m_RefreshViews;
         bool m_ShowUnusedResources = false;

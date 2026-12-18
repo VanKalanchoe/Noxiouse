@@ -566,6 +566,7 @@ window.NOX_FILE_DATABASE = [
     { path: "NoxEditor/src/Panels/TimelinePanel.h", category: "Editor Panels", type: "C++ Header", desc: "Declares TimelinePanel Sequencer dope-sheet and curve editor." },
     { path: "NoxEditor/src/Panels/TimelinePanel.cpp", category: "Editor Panels", type: "C++ Source", desc: "Multi-track keyframe authoring across all 11 track types with live scrubbing." },
     { path: "NoxEditor/src/Panels/RenderGraphPanel.h", category: "Editor Panels", type: "C++ Header", desc: "Declares RenderGraphPanel inspector and live texture probe." },
+    { path: "NoxEditor/src/Panels/RenderGraphTimeline.h", category: "Editor Panels", type: "C++ Header", desc: "Render Graph > Timeline (Unreal RDG Insights): scopes, GPU queue lanes with pass blocks by GPU time, barriers, cross-queue curves, resource lifetime bars." },
     { path: "NoxEditor/src/Panels/RenderGraphPanel.cpp", category: "Editor Panels", type: "C++ Source", desc: "Pass x Resource matrix, transient aliasing colors, Live Texture Inspector with cursor probe." },
     { path: "NoxEditor/src/Panels/ProfilerPanel.h", category: "Editor Panels", type: "C++ Header", desc: "Declares ProfilerPanel interactive telemetry inspector." },
     { path: "NoxEditor/src/Panels/ProfilerPanel.cpp", category: "Editor Panels", type: "C++ Source", desc: "240-frame interactive histogram, CPU/GPU tables, streaming stats, Chrome Trace export." },

@@ -143,6 +143,15 @@ tokens:
   RenderGraphTransient: "#87D96C"
   RenderGraphPersistent: "#FFCC66"
   RenderGraphInspectText: "#FEFAEC"
+  # Render Graph > Timeline (Unreal's RDG Insights): pass blocks, the picked one's outline, async compute's edge, barrier ticks,
+  # cross-queue lines, scope bars, resource lifetime bars.
+  RenderGraphPass: "#343A48"
+  RenderGraphPassPicked: "#FEFAEC"
+  RenderGraphAsync: "#6ACDFF"
+  RenderGraphBarrier: "#FFCC66"
+  RenderGraphFence: "#D4BFFF"
+  RenderGraphScope: "#2B3B52"
+  RenderGraphResource: "#6ACDFF38"
   # Window > Profiler: the panel, the lanes (flat, one tone), the frame graph's good / slow / bad bars, the GPU line, VRAM / RAM, the
   # 60 / 30 fps lines and their labels, the picked frame and scope, the text on scopes; waits; the six scope colours (Success,
   # Warning, Danger, AxisX, AxisZ, AxisW at 40 % on the work area).
