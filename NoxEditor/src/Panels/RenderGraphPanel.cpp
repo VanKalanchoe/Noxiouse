@@ -10,6 +10,7 @@
 #include <NoxUI/Core/UIContext.h>
 #include <NoxUI/Widgets/UIPropertyRows.h>
 #include "Panels/TableView.h"
+#include "Panels/RenderGraphTimeline.h"
 #include "NoxCore/Profiling/Profiler.h"
 #include <NRIRenderGraph/RGFrameReport.h>
 #include "NoxCore/Renderer/Font.h"
@@ -93,6 +94,48 @@ namespace Nox
             return;
         }
         m_WasShown = true;
+
+        // The Timeline view: the Profiler keeps each frame's GPU scopes with their times while its timeline captures (the Profiler
+        // window turns it on and off every frame before this runs; the Timeline turns it on while it is shown).
+#if NOX_PROFILE_STATS
+        Profiler& profiler = Profiler::Get();
+        if (m_View != 1)
+            return;
+        profiler.SetTimelineCapture(true);
+        if (!profiler.IsGpuTimingAvailable())
+        {
+            m_TimelineEmptyText = "This GPU gives no timestamps, so the passes cannot be placed in time (the Passes view still lists them).";
+            return;
+        }
+        m_TimelineEmptyText = "Waiting for the GPU times (they arrive a few frames after the frame).";
+        if (!m_TimelineLive && m_Timed.Valid())
+            return;
+        for (uint32_t index = profiler.GetTimelineFrameCount(); index-- > 0;)
+        {
+            const TimelineFrame& frame = profiler.GetTimelineFrame(index);
+            if (frame.Gpu.empty() || frame.GpuMs < 0.0)
+                continue;
+            if (frame.Number == m_Timed.Number && m_Timed.Valid())
+                break;
+            int64_t origin = frame.Gpu.front().StartNs;
+            for (const TimelineScope& scope : frame.Gpu)
+                origin = std::min(origin, scope.StartNs);
+            m_Timed.Number = frame.Number;
+            m_Timed.GpuMs = frame.GpuMs;
+            m_Timed.Scopes.clear();
+            for (const TimelineScope& scope : frame.Gpu)
+            {
+                const ProfileScopeInfo* info = profiler.GetScopeInfo(scope.ScopeId);
+                m_Timed.Scopes.push_back({ info && info->Name ? info->Name : "", scope.Lane, scope.Depth,
+                                           static_cast<double>(scope.StartNs - origin) / 1e6, static_cast<double>(scope.EndNs - origin) / 1e6 });
+            }
+            // (The report of the frame being recorded now: its passes and resources, matched to the timed scopes by name.)
+            m_TimedReport = m_Renderer->getRenderGraph().GetReport();
+            break;
+        }
+#else
+        m_TimelineEmptyText = "This build has no profiler data (NOX_PROFILE_STATS is off), so passes cannot be timed.";
+#endif
     }
 
     namespace
@@ -660,17 +703,19 @@ namespace Nox
             strip->AddChild(Filler());
 
             // The views: one picked at a time.
-            static constexpr const char* kViewNames[5] = { "Passes", "Grid", "Resources", "Validation", "Inspector" };
-            static constexpr const char* kViewIcons[5] = { "lucide:list-tree", "lucide:grid-3x3", "lucide:layers", "lucide:shield-check", "lucide:scan-search" };
-            static constexpr const char* kViewTips[5] = {
+            static constexpr const char* kViewNames[6] = { "Passes", "Timeline", "Grid", "Resources", "Validation", "Inspector" };
+            static constexpr const char* kViewIcons[6] = { "lucide:list-tree", "lucide:align-left", "lucide:grid-3x3", "lucide:layers", "lucide:shield-check", "lucide:scan-search" };
+            static constexpr const char* kViewTips[6] = {
                 "Passes: the pass table (groups, command buffer, CPU / GPU ms, mesh invocations, flags)",
+                "Timeline: the frame as the GPU ran it, as Unreal's RDG Insights -- scopes, one lane per queue with each pass as wide as its "
+                "GPU time, barriers, async compute, and each resource's lifetime",
                 "Grid: passes by resources -- who writes and reads what, and how long each resource lives",
                 "Resources: kind, size, format, memory, lifetime and the pooled GPU object of each texture and buffer",
                 "Validation: the graph's messages this frame",
                 "Inspector: a texture picked with Inspect" };
             std::vector<Ref<NoxUI::UIElement>> viewButtons;
             std::vector<NoxUI::UIButton*> viewRaw;
-            for (int view = 0; view < 5; ++view)
+            for (int view = 0; view < 6; ++view)
             {
                 Ref<NoxUI::UIButton> button = ToolButton(kViewNames[view], kViewIcons[view], kViewTips[view], false, [this, view]() { SetView(view); });
                 viewRaw.push_back(button.get());
@@ -682,7 +727,7 @@ namespace Nox
                 for (size_t view = 0; view < viewRaw.size(); ++view)
                     viewRaw[view]->StyleVariant = static_cast<int>(view) == m_View ? "on" : "";
             };
-            NoxUI::UIButton* validationButton = viewRaw[3];
+            NoxUI::UIButton* validationButton = viewRaw[4];
             NoxUI::AppendSync(*strip, [validationButton, graph]()
             {
                 const size_t count = graph->GetReport().ValidationMessages.size();
@@ -712,146 +757,10 @@ namespace Nox
             return page;
         };
 
-        // ---- Passes ----
+        // The side pane (Timeline and Grid): the picked resource (its Resources columns, the passes using it, Inspect) or pass (its
+        // Passes columns, its queue and GPU time, reads and writes). Rebuilt only when what it says changes.
+        const auto makeSide = [this, graph, r]() -> Ref<NoxUI::UIElement>
         {
-            auto page = paddedPage(4.0f);
-            page->WidthMode = NoxUI::UISizeMode::Fill;
-            page->HeightMode = NoxUI::UISizeMode::Fill;
-            Ref<TableView> table(new TableView());
-            table->Columns = { { "Pass", 3.0f }, { "Command Buffer", 1.0f }, { "CPU ms", 0.8f }, { "GPU ms", 0.8f }, { "Mesh inv.", 0.9f }, { "Flags", 2.5f } };
-            table->Fill = [this, graph](std::vector<TableView::Row>& out)
-            {
-                const RGFrameReport& report = graph->GetReport();
-                std::unordered_map<std::string_view, double> gpuTimes;
-#if NOX_PROFILE_STATS
-                std::vector<ProfileScopeStats> scopes;
-                Profiler::Get().GetGpuScopes(scopes);
-                for (const ProfileScopeStats& scope : scopes)
-                    gpuTimes[scope.Name] = scope.Timing.Avg;
-#endif
-                std::vector<ProfilePipelineStatistics> statistics;
-                Profiler::Get().GetPipelineStatistics(statistics);
-                const auto gpuTime = [&](const char* name) { const auto found = gpuTimes.find(name); return found != gpuTimes.end() ? std::format("{:.2f}", found->second) : std::string("-"); };
-                const auto mesh = [&](const char* name)
-                {
-                    for (const ProfilePipelineStatistics& pass : statistics)
-                        if (std::string_view(pass.Name) == name)
-                            return std::format("{}", pass.MeshInvocations);
-                    return std::string("-");
-                };
-                for (const RGFrameReport::Row& row : report.Rows)
-                {
-                    TableView::Row line;
-                    line.Indent = static_cast<float>(row.Depth) * 14.0f;
-                    if (row.Pass == RGInvalidIndex)
-                    {
-                        line.Cells = { row.Name ? row.Name : "", "", "", gpuTime(row.Name), "", "" };
-                        line.Color = kGroup;
-                        line.Id = ~0ull;
-                        out.push_back(std::move(line));
-                        continue;
-                    }
-                    const RGFrameReport::Pass& pass = report.Passes[row.Pass];
-                    std::string flags;
-                    if (pass.Raster) flags += "Raster ";
-                    if (pass.Presents) flags += "Present ";
-                    if (pass.SynchronizeAfter) flags += "Sync ";
-                    if (pass.Barriers > 0) flags += std::format("{} barrier(s) ", pass.Barriers);
-                    for (uint32_t key = 0; key < report.ExclusiveKeys.size(); ++key)
-                        if ((pass.ExclusiveMask & (1u << key)) != 0)
-                            flags += std::format("[{}] ", report.ExclusiveKeys[key]);
-                    line.Cells = { pass.Name, pass.Culled ? std::string("culled") : std::to_string(pass.Chunk), pass.Culled ? std::string() : std::format("{:.3f}", pass.RecordMs),
-                                   pass.Culled ? std::string() : gpuTime(pass.Name), !pass.Culled && pass.Raster ? mesh(pass.Name) : std::string(), flags };
-                    line.Color = pass.Culled ? kCulled : line.Color;
-                    line.Id = row.Pass;
-                    line.Highlight = m_SelectedPass == row.Pass;
-                    line.Tooltip = "Click: what it reads and writes";
-                    out.push_back(std::move(line));
-                }
-            };
-            table->OnRowClick = [this](const TableView::Row& row, int) { if (row.Id != ~0ull) m_SelectedPass = m_SelectedPass == row.Id ? ~0u : static_cast<uint32_t>(row.Id); };
-            page->AddChild(table);
-            auto accesses = NoxUI::Label("", 13.0f);
-            Ref<NoxUI::UILabel> accessesRef = accesses;
-            accessesRef->WordWrap = true;
-            accessesRef->WidthMode = NoxUI::UISizeMode::Fill;
-            page->AddChild(accessesRef);
-            NoxUI::AppendSync(*page, [this, graph, accessesRef]()
-            {
-                const RGFrameReport& report = graph->GetReport();
-                if (m_SelectedPass >= report.Passes.size())
-                {
-                    accessesRef->Text = "Click a pass for what it reads and writes.";
-                    return;
-                }
-                const RGFrameReport::Pass& pass = report.Passes[m_SelectedPass];
-                std::string text = std::string(pass.Name) + ":";
-                for (uint32_t index = pass.FirstAccess; index < pass.FirstAccess + pass.AccessCount; ++index)
-                {
-                    const RGFrameReport::Access& access = report.Accesses[index];
-                    const std::vector<RGFrameReport::Resource>& resources = access.IsTexture ? report.Textures : report.Buffers;
-                    if (access.Resource < resources.size())
-                        text += std::format("\n  {}  {}  {}", access.IsWrite ? "Write" : "Read ", access.IsTexture ? "texture" : "buffer ", resources[access.Resource].Name);
-                }
-                accessesRef->Text = text;
-            });
-            addPage(page);
-        }
-
-        // ---- Grid: filters, the grid, the side pane ----
-        {
-            auto page = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Horizontal, 0.0f);
-            page->StyleClass = "MaterialEditorBody";
-            page->PaddingFromStyle = true;
-            auto main = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Vertical, 0.0f);
-            main->WidthMode = NoxUI::UISizeMode::Fill;
-            main->HeightMode = NoxUI::UISizeMode::Fill;
-
-            auto filters = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Horizontal, 6.0f);
-            filters->StyleClass = "PanelToolbar";
-            filters->PaddingFromStyle = true;
-            filters->WidthMode = NoxUI::UISizeMode::Fill;
-            filters->HeightMode = NoxUI::UISizeMode::Auto;
-            filters->VAlign = NoxUI::UIAlignment::Center;
-            auto passSearch = NoxUI::MakeUI<NoxUI::UISearchBar>("Filter passes");
-            passSearch->OnSearchChanged = [this](const std::string& text) { m_PassFilter = text; };
-            auto resourceSearch = NoxUI::MakeUI<NoxUI::UISearchBar>("Filter resources");
-            resourceSearch->OnSearchChanged = [this](const std::string& text) { m_ResourceFilter = text; };
-            for (auto& search : { passSearch, resourceSearch })
-            {
-                search->WidthMode = NoxUI::UISizeMode::Fixed;
-                search->MinSize = { 200.0f, 0.0f };
-                search->MaxSize = { 200.0f, 1e6f };
-                filters->AddChild(search);
-            }
-            const auto chip = [](const char* text, const char* icon, const char* tip, bool* value)
-            {
-                return ToggleButton(text, icon, tip, false, [value]() { return *value; }, [value](bool v) { *value = v; });
-            };
-            filters->AddChild(ToolGroup({ chip("Textures", "lucide:image", "Show textures", &m_ShowTextures),
-                                          chip("Buffers", "lucide:database", "Show buffers", &m_ShowBuffers) }));
-            filters->AddChild(ToolGroup({ chip("Transient", nullptr, "Show transient resources (made for this frame from the pool)", &m_ShowTransient),
-                                          chip("History", nullptr, "Show history resources (kept from frame to frame)", &m_ShowHistory),
-                                          chip("Imported", nullptr, "Show imported resources (made outside the graph: the swap chain, scene buffers)", &m_ShowImported) }));
-            filters->AddChild(Filler());
-            Ref<NoxUI::UILabel> culledLabel = MutedLabel("");
-            NoxUI::UILabel* culledRaw = culledLabel.get();
-            NoxUI::AppendSync(*culledLabel, [culledRaw, graph]()
-            {
-                uint32_t culled = 0;
-                for (const RGFrameReport::Pass& pass : graph->GetReport().Passes)
-                    culled += pass.Culled ? 1 : 0;
-                const std::string text = culled > 0 ? std::format("{} culled passes hidden", culled) : std::string();
-                if (culledRaw->Text != text)
-                    culledRaw->Text = text;
-            });
-            filters->AddChild(culledLabel);
-            main->AddChild(filters);
-
-            GridFilters bindings{ &m_PassFilter, &m_ResourceFilter, &m_ShowTextures, &m_ShowBuffers, &m_ShowTransient, &m_ShowHistory, &m_ShowImported };
-            main->AddChild(Ref<NoxUI::UIElement>(new RenderGraphGrid(graph, bindings, &m_SelectedPass, &m_PickedResource)));
-            page->AddChild(main);
-
             // The side pane: the picked resource (its Resources columns, the passes using it, Inspect) or pass (its Passes columns,
             // reads and writes). Rebuilt only when what it says changes.
             auto side = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Vertical, 0.0f);
@@ -869,7 +778,6 @@ namespace Nox
             content->HeightMode = NoxUI::UISizeMode::Auto;
             scroll->AddChild(content);
             side->AddChild(scroll);
-            page->AddChild(side);
 
             struct Line
             {
@@ -926,6 +834,15 @@ namespace Nox
                     lines.push_back({ Line::Property, "Command Buffer", pass.Culled ? std::string("culled") : std::to_string(pass.Chunk) });
                     if (!pass.Culled)
                         lines.push_back({ Line::Property, "CPU ms", std::format("{:.3f}", pass.RecordMs) });
+                    // (Its GPU time and queue from the timed frame: the Timeline view's, a few frames older than the report.)
+                    if (pass.Name && !pass.Culled)
+                        for (const RenderGraphTimedScope& scope : m_Timed.Scopes)
+                            if (scope.Name == pass.Name)
+                            {
+                                lines.push_back({ Line::Property, "Queue", scope.Lane == 2 ? "Transfer" : scope.Lane == 1 ? "Async Compute" : "Graphics" });
+                                lines.push_back({ Line::Property, "GPU ms", std::format("{:.3f}", scope.EndMs - scope.StartMs) });
+                                break;
+                            }
                     std::string flags;
                     if (pass.Raster) flags += "Raster  ";
                     if (pass.Presents) flags += "Present  ";
@@ -1020,7 +937,7 @@ namespace Nox
                             inspection.Occurrence = occurrence;
                             inspection.Mip = 0;
                             r->setTextureInspection(inspection);
-                            SetView(4);
+                            SetView(5);
                         });
                         inspect->StyleClass = "Button";
                         inspect->HAlign = NoxUI::UIAlignment::Start;
@@ -1031,6 +948,199 @@ namespace Nox
                     }
                 }
             });
+            return side;
+        };
+
+        // ---- Passes ----
+        {
+            auto page = paddedPage(4.0f);
+            page->WidthMode = NoxUI::UISizeMode::Fill;
+            page->HeightMode = NoxUI::UISizeMode::Fill;
+            Ref<TableView> table(new TableView());
+            table->Columns = { { "Pass", 3.0f }, { "Command Buffer", 1.0f }, { "CPU ms", 0.8f }, { "GPU ms", 0.8f }, { "Mesh inv.", 0.9f }, { "Flags", 2.5f } };
+            table->Fill = [this, graph](std::vector<TableView::Row>& out)
+            {
+                const RGFrameReport& report = graph->GetReport();
+                std::unordered_map<std::string_view, double> gpuTimes;
+#if NOX_PROFILE_STATS
+                std::vector<ProfileScopeStats> scopes;
+                Profiler::Get().GetGpuScopes(scopes);
+                for (const ProfileScopeStats& scope : scopes)
+                    gpuTimes[scope.Name] = scope.Timing.Avg;
+#endif
+                std::vector<ProfilePipelineStatistics> statistics;
+                Profiler::Get().GetPipelineStatistics(statistics);
+                const auto gpuTime = [&](const char* name) { const auto found = gpuTimes.find(name); return found != gpuTimes.end() ? std::format("{:.2f}", found->second) : std::string("-"); };
+                const auto mesh = [&](const char* name)
+                {
+                    for (const ProfilePipelineStatistics& pass : statistics)
+                        if (std::string_view(pass.Name) == name)
+                            return std::format("{}", pass.MeshInvocations);
+                    return std::string("-");
+                };
+                for (const RGFrameReport::Row& row : report.Rows)
+                {
+                    TableView::Row line;
+                    line.Indent = static_cast<float>(row.Depth) * 14.0f;
+                    if (row.Pass == RGInvalidIndex)
+                    {
+                        line.Cells = { row.Name ? row.Name : "", "", "", gpuTime(row.Name), "", "" };
+                        line.Color = kGroup;
+                        line.Id = ~0ull;
+                        out.push_back(std::move(line));
+                        continue;
+                    }
+                    const RGFrameReport::Pass& pass = report.Passes[row.Pass];
+                    std::string flags;
+                    if (pass.Raster) flags += "Raster ";
+                    if (pass.Presents) flags += "Present ";
+                    if (pass.SynchronizeAfter) flags += "Sync ";
+                    if (pass.Barriers > 0) flags += std::format("{} barrier(s) ", pass.Barriers);
+                    for (uint32_t key = 0; key < report.ExclusiveKeys.size(); ++key)
+                        if ((pass.ExclusiveMask & (1u << key)) != 0)
+                            flags += std::format("[{}] ", report.ExclusiveKeys[key]);
+                    line.Cells = { pass.Name, pass.Culled ? std::string("culled") : std::to_string(pass.Chunk), pass.Culled ? std::string() : std::format("{:.3f}", pass.RecordMs),
+                                   pass.Culled ? std::string() : gpuTime(pass.Name), !pass.Culled && pass.Raster ? mesh(pass.Name) : std::string(), flags };
+                    line.Color = pass.Culled ? kCulled : line.Color;
+                    line.Id = row.Pass;
+                    line.Highlight = m_SelectedPass == row.Pass;
+                    line.Tooltip = "Click: what it reads and writes";
+                    out.push_back(std::move(line));
+                }
+            };
+            table->OnRowClick = [this](const TableView::Row& row, int) { if (row.Id != ~0ull) m_SelectedPass = m_SelectedPass == row.Id ? ~0u : static_cast<uint32_t>(row.Id); };
+            page->AddChild(table);
+            auto accesses = NoxUI::Label("", 13.0f);
+            Ref<NoxUI::UILabel> accessesRef = accesses;
+            accessesRef->WordWrap = true;
+            accessesRef->WidthMode = NoxUI::UISizeMode::Fill;
+            page->AddChild(accessesRef);
+            NoxUI::AppendSync(*page, [this, graph, accessesRef]()
+            {
+                const RGFrameReport& report = graph->GetReport();
+                if (m_SelectedPass >= report.Passes.size())
+                {
+                    accessesRef->Text = "Click a pass for what it reads and writes.";
+                    return;
+                }
+                const RGFrameReport::Pass& pass = report.Passes[m_SelectedPass];
+                std::string text = std::string(pass.Name) + ":";
+                for (uint32_t index = pass.FirstAccess; index < pass.FirstAccess + pass.AccessCount; ++index)
+                {
+                    const RGFrameReport::Access& access = report.Accesses[index];
+                    const std::vector<RGFrameReport::Resource>& resources = access.IsTexture ? report.Textures : report.Buffers;
+                    if (access.Resource < resources.size())
+                        text += std::format("\n  {}  {}  {}", access.IsWrite ? "Write" : "Read ", access.IsTexture ? "texture" : "buffer ", resources[access.Resource].Name);
+                }
+                accessesRef->Text = text;
+            });
+            addPage(page);
+        }
+
+        // ---- Timeline: Unreal's RDG Insights (Scopes, the queues' lanes, Resources), the side pane ----
+        {
+            auto page = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Horizontal, 0.0f);
+            page->StyleClass = "MaterialEditorBody";
+            page->PaddingFromStyle = true;
+            auto main = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Vertical, 0.0f);
+            main->WidthMode = NoxUI::UISizeMode::Fill;
+            main->HeightMode = NoxUI::UISizeMode::Fill;
+            Ref<RenderGraphTimeline> timeline(new RenderGraphTimeline(&m_Timed, &m_TimedReportView, &m_SelectedPass, &m_PickedResource));
+            RenderGraphTimeline* timelineRaw = timeline.get();
+
+            auto bar = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Horizontal, 6.0f);
+            bar->StyleClass = "PanelToolbar";
+            bar->PaddingFromStyle = true;
+            bar->WidthMode = NoxUI::UISizeMode::Fill;
+            bar->HeightMode = NoxUI::UISizeMode::Auto;
+            bar->VAlign = NoxUI::UIAlignment::Center;
+            bar->AddChild(ToolGroup({
+                ToggleButton("Live", "lucide:radio", "Live: the newest timed frame, every frame; off: keep this frame to look at it", false,
+                             [this]() { return m_TimelineLive; }, [this](bool v) { m_TimelineLive = v; }),
+                ToolButton("Fit", "lucide:maximize-2", "Fit: the whole frame in the width again", false, [timelineRaw]() { timelineRaw->Fit(); }) }));
+            bar->AddChild(Filler());
+            Ref<NoxUI::UILabel> frameLabel = MutedLabel("");
+            NoxUI::UILabel* frameRaw = frameLabel.get();
+            NoxUI::AppendSync(*frameLabel, [this, frameRaw, timelineRaw]()
+            {
+                timelineRaw->EmptyText = m_TimelineEmptyText;
+                std::string text;
+                if (m_Timed.Valid())
+                {
+                    uint32_t passes = 0;
+                    for (const RGFrameReport::Pass& pass : m_TimedReport.Passes)
+                        passes += pass.Culled ? 0 : 1;
+                    text = std::format("Frame {}  ·  GPU {:.2f} ms  ·  {} passes", m_Timed.Number, m_Timed.GpuMs, passes);
+                }
+                if (frameRaw->Text != text)
+                    frameRaw->Text = text;
+            });
+            bar->AddChild(frameLabel);
+            Ref<NoxUI::UILabel> hint = MutedLabel("Wheel: zoom  ·  Drag: pan  ·  Click a pass: its reads and writes");
+            hint->Margin = NoxUI::UIThickness{ 16.0f, 0.0f, 4.0f, 0.0f };
+            bar->AddChild(hint);
+            main->AddChild(bar);
+            main->AddChild(timeline);
+            page->AddChild(main);
+            page->AddChild(makeSide());
+            addPage(page);
+        }
+
+        // ---- Grid: filters, the grid, the side pane ----
+        {
+            auto page = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Horizontal, 0.0f);
+            page->StyleClass = "MaterialEditorBody";
+            page->PaddingFromStyle = true;
+            auto main = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Vertical, 0.0f);
+            main->WidthMode = NoxUI::UISizeMode::Fill;
+            main->HeightMode = NoxUI::UISizeMode::Fill;
+
+            auto filters = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Horizontal, 6.0f);
+            filters->StyleClass = "PanelToolbar";
+            filters->PaddingFromStyle = true;
+            filters->WidthMode = NoxUI::UISizeMode::Fill;
+            filters->HeightMode = NoxUI::UISizeMode::Auto;
+            filters->VAlign = NoxUI::UIAlignment::Center;
+            auto passSearch = NoxUI::MakeUI<NoxUI::UISearchBar>("Filter passes");
+            passSearch->OnSearchChanged = [this](const std::string& text) { m_PassFilter = text; };
+            auto resourceSearch = NoxUI::MakeUI<NoxUI::UISearchBar>("Filter resources");
+            resourceSearch->OnSearchChanged = [this](const std::string& text) { m_ResourceFilter = text; };
+            for (auto& search : { passSearch, resourceSearch })
+            {
+                search->WidthMode = NoxUI::UISizeMode::Fixed;
+                search->MinSize = { 200.0f, 0.0f };
+                search->MaxSize = { 200.0f, 1e6f };
+                filters->AddChild(search);
+            }
+            const auto chip = [](const char* text, const char* icon, const char* tip, bool* value)
+            {
+                return ToggleButton(text, icon, tip, false, [value]() { return *value; }, [value](bool v) { *value = v; });
+            };
+            filters->AddChild(ToolGroup({ chip("Textures", "lucide:image", "Show textures", &m_ShowTextures),
+                                          chip("Buffers", "lucide:database", "Show buffers", &m_ShowBuffers) }));
+            filters->AddChild(ToolGroup({ chip("Transient", nullptr, "Show transient resources (made for this frame from the pool)", &m_ShowTransient),
+                                          chip("History", nullptr, "Show history resources (kept from frame to frame)", &m_ShowHistory),
+                                          chip("Imported", nullptr, "Show imported resources (made outside the graph: the swap chain, scene buffers)", &m_ShowImported) }));
+            filters->AddChild(Filler());
+            Ref<NoxUI::UILabel> culledLabel = MutedLabel("");
+            NoxUI::UILabel* culledRaw = culledLabel.get();
+            NoxUI::AppendSync(*culledLabel, [culledRaw, graph]()
+            {
+                uint32_t culled = 0;
+                for (const RGFrameReport::Pass& pass : graph->GetReport().Passes)
+                    culled += pass.Culled ? 1 : 0;
+                const std::string text = culled > 0 ? std::format("{} culled passes hidden", culled) : std::string();
+                if (culledRaw->Text != text)
+                    culledRaw->Text = text;
+            });
+            filters->AddChild(culledLabel);
+            main->AddChild(filters);
+
+            GridFilters bindings{ &m_PassFilter, &m_ResourceFilter, &m_ShowTextures, &m_ShowBuffers, &m_ShowTransient, &m_ShowHistory, &m_ShowImported };
+            main->AddChild(Ref<NoxUI::UIElement>(new RenderGraphGrid(graph, bindings, &m_SelectedPass, &m_PickedResource)));
+            page->AddChild(main);
+
+            page->AddChild(makeSide());
             addPage(page);
         }
 
@@ -1104,7 +1214,7 @@ namespace Nox
                 inspection.Occurrence = found->second.second;
                 inspection.Mip = 0;
                 r->setTextureInspection(inspection);
-                SetView(4); // (the Inspector)
+                SetView(5); // (the Inspector)
             };
             page->AddChild(table);
             addPage(page);
@@ -1276,7 +1386,7 @@ namespace Nox
                 legend->AddChild(label);
             }
             NoxUI::UIStackBox* legendRaw = legend.get();
-            NoxUI::AppendSync(*legend, [this, legendRaw]() { legendRaw->Visible = m_View == 1; });
+            NoxUI::AppendSync(*legend, [this, legendRaw]() { legendRaw->Visible = m_View == 2; });
             footer->AddChild(legend);
 
             Ref<NoxUI::UILabel> reset = MutedLabel("");
