@@ -7,6 +7,7 @@
 #include <yaml-cpp/yaml.h>
 
 #include "NoxCore/Core/Log.h"
+#include "NoxCore/NodeGraph/NodeType.h"
 
 namespace YAML
 {
@@ -115,14 +116,22 @@ namespace Nox
 
     namespace
     {
-        void EmitGraph(YAML::Emitter& out, const NodeGraph& graph);
+        void EmitGraph(YAML::Emitter& out, const NodeGraph& graph, const std::string& parentDomain = {});
         void ReadGraph(const YAML::Node& data, NodeGraph& graph);
 
-        void EmitNode(YAML::Emitter& out, const GraphNode& node)
+        void EmitNode(YAML::Emitter& out, const GraphNode& node, const std::string& domain)
         {
             out << YAML::BeginMap;
             out << YAML::Key << "Id" << YAML::Value << node.Id;
             out << YAML::Key << "Type" << YAML::Value << node.TypeName;
+            // The version of its type (written from version 2 on: a file without one holds version 1, so older files stay as they
+            // were and a node whose type changed its pins is upgraded when read).
+            uint32_t version = node.TypeVersion;
+            if (version == 0)
+                if (const NodeTypeDesc* type = NodeTypeRegistry::Find(domain, node.TypeName))
+                    version = type->Version;
+            if (version > 1)
+                out << YAML::Key << "Version" << YAML::Value << version;
             out << YAML::Key << "Position" << YAML::Value << node.EditorPosition;
 
             out << YAML::Key << "Properties" << YAML::Value << YAML::BeginSeq;
@@ -147,7 +156,7 @@ namespace Nox
                     out << YAML::Key << "Name" << YAML::Value << subGraph.Name;
                     out << YAML::Key << "Position" << YAML::Value << subGraph.EditorPosition;
                     out << YAML::Key << "Graph" << YAML::Value;
-                    EmitGraph(out, subGraph.Graph);
+                    EmitGraph(out, subGraph.Graph, domain);
                     out << YAML::EndMap;
                 }
                 out << YAML::EndSeq;
@@ -184,8 +193,9 @@ namespace Nox
         }
 
         // One graph as a YAML map (the file's root, or a state machine state's nested graph).
-        void EmitGraph(YAML::Emitter& out, const NodeGraph& graph)
+        void EmitGraph(YAML::Emitter& out, const NodeGraph& graph, const std::string& parentDomain)
         {
+            const std::string& domain = graph.Domain.empty() ? parentDomain : graph.Domain;
             out << YAML::BeginMap;
             out << YAML::Key << "Domain" << YAML::Value << graph.Domain;
             out << YAML::Key << "OutputNode" << YAML::Value << graph.OutputNode;
@@ -193,7 +203,7 @@ namespace Nox
 
             out << YAML::Key << "Nodes" << YAML::Value << YAML::BeginSeq;
             for (const GraphNode& node : graph.Nodes)
-                EmitNode(out, node);
+                EmitNode(out, node, domain);
             out << YAML::EndSeq;
 
             out << YAML::Key << "Links" << YAML::Value << YAML::BeginSeq;
@@ -230,6 +240,7 @@ namespace Nox
         {
             node.Id = nodeData["Id"].as<uint32_t>();
             node.TypeName = nodeData["Type"].as<std::string>();
+            node.TypeVersion = nodeData["Version"] ? nodeData["Version"].as<uint32_t>() : 1u;
             if (nodeData["Position"])
                 node.EditorPosition = nodeData["Position"].as<glm::vec2>();
 
@@ -384,6 +395,10 @@ namespace Nox
             return false;
         }
 
+        // Nodes saved with an older version of their type (the audio Mixer before Volume / Mute / Solo): their wires to the pins of
+        // the same name now. The file itself changes when it is saved next.
+        if (const uint32_t upgraded = UpgradeGraphNodes(graph))
+            NOX_CORE_INFO("NodeGraphSerializer: {} node(s) in {} upgraded to their type's current version", upgraded, path.string());
         return true;
     }
 }

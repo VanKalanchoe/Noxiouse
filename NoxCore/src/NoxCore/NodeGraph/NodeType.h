@@ -59,6 +59,12 @@ namespace Nox
         // gives this node's input and output pins from its properties, in place of Inputs, VariableInputs and Outputs (and the
         // literals its value inputs start with).
         std::function<void(const std::unordered_map<std::string, NodeGraphValue>& properties, struct NodePinList& out)> NodePins;
+        // The type's version (as MetaSounds versions its node classes): raised when its input pins change order, so that a node
+        // saved with an older version is upgraded on load (UpgradeGraphNodes) and its wires stay on the pins they were on.
+        uint32_t Version = 1;
+        // Each older version whose VariableInputs group was different: that group's pin names (the audio Mixer's version 1: In,
+        // Gain). Its fixed Inputs must be the same as now; a wire goes to the pin of the same name in the current layout.
+        std::vector<std::pair<uint32_t, std::vector<std::string>>> OlderVariableInputs;
     };
 
     // How many copies of its type's VariableInput a node has (an int property; the editor's + / - pins change it).
@@ -120,6 +126,14 @@ namespace Nox
     inline constexpr const char* kRerouteTypeProperty = "Type";
     // Registers the Reroute node type in `domain` (each graph domain calls it with its node types).
     void RegisterRerouteNodeType(const std::string& domain);
+
+    struct NodeGraph;
+
+    // Brings every node of `graph` (and of its sub graphs) saved with an older version of its type (GraphNode::TypeVersion) to the
+    // type's current version: wires into its inputs move to the pins of the same name in the current layout (a pin with no such
+    // name loses its wire). Returns how many nodes it upgraded. A type that is not registered is left alone. NodeGraphSerializer
+    // runs it on every graph it reads.
+    uint32_t UpgradeGraphNodes(NodeGraph& graph);
 
     // Process-wide registry of node types, shared by every domain. Domain-agnostic: it only stores and looks up
     // NodeTypeDesc by (Domain, TypeName) -- this is what makes the graph core reusable for a future domain
