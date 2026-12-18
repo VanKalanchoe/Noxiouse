@@ -46,6 +46,7 @@ namespace Nox
             if (type == "Audio")   return NoxUI::ThemeColor("PinAudio", { 0.40f, 0.60f, 1.00f, 1.0f });
             if (type == "Trigger") return NoxUI::ThemeColor("PinTrigger", { 0.95f, 0.95f, 0.95f, 1.0f });
             if (type == "Value")   return NoxUI::ThemeColor("PinValue", { 0.45f, 0.82f, 0.74f, 1.0f }); // a material graph's values
+            if (type == "Notes")   return NoxUI::ThemeColor("PinNotes", { 1.00f, 0.655f, 0.349f, 1.0f }); // an audio graph's note on / off events
             return NoxUI::ThemeColor("PinDefault", { 0.75f, 0.75f, 0.78f, 1.0f });
         }
 
@@ -66,7 +67,7 @@ namespace Nox
                 { "Lighting", "NodeCategoryLighting", hex(0xA08A3A) },     { "VFX", "NodeCategoryVfx", hex(0x8E5A7A) },
                 { "Vfx", "NodeCategoryVfx", hex(0x8E5A7A) },               { "Triggers", "NodeCategoryTriggers", hex(0x78787F) },
                 { "Envelopes", "NodeCategoryEnvelopes", hex(0x96782A) },   { "Mixing", "NodeCategoryMixing", hex(0x2E7896) },
-                { "Filters", "NodeCategoryFilters", hex(0x784690) },
+                { "Filters", "NodeCategoryFilters", hex(0x784690) },       { "Music", "NodeCategoryMusic", hex(0xA8603A) },
             };
             for (const Entry& entry : entries)
                 if (category == entry.Category)

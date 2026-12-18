@@ -1624,6 +1624,8 @@ namespace Nox
         {
             if (choices != type->PropertyEnums.end())
                 builder.AddEnum(label, choices->second, *number, [this, number](int index) { *number = index; MarkEdited(true); });
+            else if (range != type->PropertyRanges.end()) // (e.g. an Instrument node's Voices, 1 .. 32)
+                builder.AddInt32(label, number, static_cast<int32_t>(range->second.first), static_cast<int32_t>(range->second.second), edited);
             else
                 builder.AddInt32(label, number, 0, 0, edited);
         }
