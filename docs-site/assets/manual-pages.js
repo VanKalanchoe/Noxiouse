@@ -3616,7 +3616,7 @@ window.NOX_MANUAL_PAGES = [
             "",
             "## Where it lives",
             "- One per project: the asset **`Assets/Audio/Mixer.nmixer`** (the project file's `AudioMixer` setting). Opening a project that has none creates it with the default buses.",
-            "- **Window > Mixer** opens the panel, or double-click `Mixer.nmixer` in the Content Browser (folder **Audio**).",
+            "- **NoxEditor**: **Window > Mixer** opens the panel, or double-click `Mixer.nmixer` in the Content Drawer (folder **Audio**) -- the same window. Another `.nmixer` file is not loaded by the engine: double-clicking it says *... is not the project's mixer* and names the one the game plays through. (Fixed 2026-12-18: the double-click said *No editor for Mixer yet*.)",
             "- Changes are heard at once, also in Play, and stay after Play stops. **Ctrl+S** (File > Save Scene) saves the mixer too; the panel's **Save** button saves only the mixer. A `*` after **Mixer** in the tab means unsaved changes. **Ctrl+Z / Ctrl+Y** undo / redo mixer edits while the Mixer panel has focus (click into it first).",
             "",
             "## The default buses",

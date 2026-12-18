@@ -5914,12 +5914,7 @@ namespace Nox
                         m_LevelsPanel.BuildUI(&uiLayer->GetContext());
                     OpenToolWindow("Levels", m_LevelsPanel.GetRoot(), { 1000.0f, 420.0f });
                 }, false, true, false, false, "The open scene and its sub-levels: current, visible, locked, loading, placement."},
-                {AudioMixer::IsDirty() ? "Mixer *" : "Mixer", "", [this, uiLayer]()
-                {
-                    if (!m_MixerPanel.GetRoot())
-                        m_MixerPanel.BuildUI(&uiLayer->GetContext());
-                    OpenToolWindow("Mixer", m_MixerPanel.GetRoot(), { 1440.0f, 820.0f });
-                }, false, true, false, false, "The project's audio mixer: buses, effects, sends, ducking, snapshots, acoustics (* : unsaved)."},
+                {AudioMixer::IsDirty() ? "Mixer *" : "Mixer", "", [this]() { OpenMixerWindow(); }, false, true, false, false, "The project's audio mixer: buses, effects, sends, ducking, snapshots, acoustics (* : unsaved)."},
                 {"Viewports", "", {}, false, true, false, false, "", std::move(viewportItems)},
                 {"Animation Graphs", "", {}, false, true, false, false, "", std::move(animGraphItems)},
                 {"", "", {}, true},
@@ -6024,6 +6019,22 @@ namespace Nox
         if (type == AssetType::Prefab)
         {
             OpenPrefabMode(handle);
+            return;
+        }
+        // A mixer (.nmixer): the project plays through one (Project::AudioMixer, Audio/Mixer.nmixer by default) and the Mixer window
+        // edits that one -- as Unreal opens a Submix asset in its own editor. Another .nmixer is not loaded by the engine, so there is
+        // nothing to edit it with; say so instead of "no editor".
+        if (type == AssetType::AudioMixer)
+        {
+            const Ref<Project> project = Project::GetActive();
+            const std::filesystem::path projectMixer = project ? AudioMixer::ProjectMixerPath(project->GetConfig().AudioMixer) : std::filesystem::path();
+            const std::filesystem::path path = project ? project->GetEditorAssetManager()->GetFilePath(handle) : std::filesystem::path();
+            if (!project || path.lexically_normal() == projectMixer.lexically_normal())
+                OpenMixerWindow();
+            else
+                Notify(NoxUI::UINotificationSeverity::Info, AssetDisplayName(handle) + " is not the project's mixer",
+                       "The game plays through " + projectMixer.generic_string() + " (the project file's AudioMixer); Window > Mixer edits that one. "
+                       "This file is not loaded.");
             return;
         }
         // The editor registered for the type (RegisterAssetEditors); one tab or window per asset.
@@ -6215,6 +6226,16 @@ namespace Nox
             m_Renderer->setRayTracingEnabled(false);
             m_Renderer->setPathTracingEnabled(false);
         }
+    }
+
+    void EditorLayer::OpenMixerWindow()
+    {
+        UILayer* uiLayer = Application::Get().GetUILayer();
+        if (!uiLayer)
+            return;
+        if (!m_MixerPanel.GetRoot())
+            m_MixerPanel.BuildUI(&uiLayer->GetContext());
+        OpenToolWindow("Mixer", m_MixerPanel.GetRoot(), { 1440.0f, 820.0f });
     }
 
     void EditorLayer::OpenToolWindow(const std::string& title, const Ref<NoxUI::UIElement>& root, NoxUI::UIVec2 size, NoxUI::UIVec2 minSize)
