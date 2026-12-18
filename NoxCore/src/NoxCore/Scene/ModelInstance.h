@@ -20,6 +20,12 @@ namespace Nox
         // entities -- animator node tables, children the user attached, saved overrides -- keep resolving.
         UUID NodeUUID(UUID instance, uint32_t nodeIndex);
 
+        // Every node's world matrix in the model's space: its local transform times its parents' through the chain of Parent
+        // indices -- where a placed model's node entities end up relative to the instance (the flat placement, the kept
+        // hierarchy and the single-node flattening all agree on it). Roots, file-layout nodes and nodes outside the scene keep
+        // their local transform; a parent loop is cut where it closes. The Mesh window's preview draws the nodes with these.
+        std::vector<glm::mat4> NodeWorldTransforms(const std::vector<MeshNodeData>& nodes);
+
         // Spawns the nodes of the instances whose model (with its skeleton and clips) is loaded; requests the rest.
         void SpawnPending(Scene& scene);
 

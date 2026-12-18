@@ -11,6 +11,7 @@
 #include "NoxCore/Core/WorldUnits.h"
 #include "NoxCore/Physics/MeshColliderGeometry.h"
 #include "NoxCore/Scene/Components.h"
+#include "NoxCore/Scene/ModelInstance.h"
 #include "NoxCore/Project/Project.h"
 #include "NoxCore/Renderer/Mesh.h"
 #include "NoxCore/Scene/Scene.h"
@@ -492,29 +493,70 @@ namespace Nox
 
     MeshEditor::~MeshEditor()
     {
-        // Closed with nothing unsaved: the hold ends (closed with unsaved edits, the manager asked first: Save or Revert ran).
+        // Closed: unsaved slots go back to the saved ones (closed with unsaved edits, the manager asked first: Save or Revert ran). The
+        // skeleton's sockets too -- unless another Mesh window of a mesh with the same skeleton still shows them: they stay its unsaved
+        // edits (its Save writes them).
         if (const auto assets = Project::GetActive() ? Project::GetActive()->GetEditorAssetManager() : nullptr)
         {
-            for (AssetHandle asset : { m_Handle, m_Skeleton })
-            {
-                if (asset == 0)
-                    continue;
-                if (assets->HasUnsavedEdits(asset))
-                    assets->RevertHeldEdits(asset);
-                else
-                    assets->SaveHeldEdits(asset); // (nothing to write: the hold just ends)
-            }
+            if (m_HeldMesh != 0 && assets->HasUnsavedEdits(m_HeldMesh))
+                assets->RevertHeldEdits(m_HeldMesh);
+            if (m_HeldSkeleton != 0 && assets->HeldEditHolders(m_HeldSkeleton) <= 1 && assets->HasUnsavedEdits(m_HeldSkeleton))
+                assets->RevertHeldEdits(m_HeldSkeleton);
         }
+        ReleaseEdits();
     }
 
     void MeshEditor::HoldEdits()
     {
+        const auto assets = Project::GetActive() ? Project::GetActive()->GetEditorAssetManager() : nullptr;
+        if (!assets)
+            return;
+        // Once per asset for this window (a reload after a reimport may bring another skeleton).
+        auto hold = [&](AssetHandle& held, AssetHandle wanted)
+        {
+            if (held == wanted)
+                return;
+            if (held != 0)
+                assets->ReleaseHeldEdits(held);
+            held = wanted;
+            if (held != 0)
+                assets->HoldSavedEdits(held);
+        };
+        hold(m_HeldMesh, m_Handle);
+        hold(m_HeldSkeleton, m_Skeleton);
+        m_SeenSocketsVersion = SkeletonSocketsVersion();
+    }
+
+    void MeshEditor::ReleaseEdits()
+    {
         if (const auto assets = Project::GetActive() ? Project::GetActive()->GetEditorAssetManager() : nullptr)
         {
-            assets->HoldSavedEdits(m_Handle);
-            if (m_Skeleton != 0)
-                assets->HoldSavedEdits(m_Skeleton);
+            if (m_HeldMesh != 0)
+                assets->ReleaseHeldEdits(m_HeldMesh);
+            if (m_HeldSkeleton != 0)
+                assets->ReleaseHeldEdits(m_HeldSkeleton);
         }
+        m_HeldMesh = m_HeldSkeleton = 0;
+    }
+
+    void MeshEditor::FollowSharedSockets()
+    {
+        if (m_Skeleton == 0 || SkeletonSocketsVersion() == m_SeenSocketsVersion)
+            return;
+        m_SeenSocketsVersion = SkeletonSocketsVersion();
+        std::vector<SkeletonSocket> current = AssetManager::GetMetadata(m_Skeleton).Sockets;
+        const bool same = current.size() == m_Sockets.size() &&
+                          std::equal(current.begin(), current.end(), m_Sockets.begin(), [](const SkeletonSocket& a, const SkeletonSocket& b)
+                          {
+                              return a.Name == b.Name && a.Bone == b.Bone && a.Offset == b.Offset && a.RotationOffset == b.RotationOffset &&
+                                     a.Scale == b.Scale;
+                          });
+        if (same)
+            return;
+        m_Sockets = std::move(current);
+        if (m_Pick.Kind == PickKind::Socket && m_Pick.Index >= static_cast<int32_t>(m_Sockets.size()))
+            m_Pick = Pick{};
+        m_RebuildOutline = m_RebuildDetails = true;
     }
 
     bool MeshEditor::IsDirty() const
@@ -530,8 +572,7 @@ namespace Nox
             return;
         assets->SaveHeldEdits(m_Handle);
         if (m_Skeleton != 0)
-            assets->SaveHeldEdits(m_Skeleton);
-        HoldEdits(); // (the next edit is unsaved again)
+            assets->SaveHeldEdits(m_Skeleton); // (another Mesh window of the same skeleton sees it saved too)
         if (Notify)
             Notify({ NoxUI::UINotificationSeverity::Success, "Mesh saved", m_Name + ": material slots and sockets written to the asset registry" });
     }
@@ -557,7 +598,7 @@ namespace Nox
                     scene->RefreshMeshEntities(m_Handle);
             AssetPreviewRenderer::Get().RefreshAsset(m_Handle);
         }
-        HoldEdits();
+        m_SeenSocketsVersion = SkeletonSocketsVersion();
         if (m_Pick.Kind == PickKind::Socket && m_Pick.Index >= static_cast<int32_t>(m_Sockets.size()))
             m_Pick = Pick{};
         m_RebuildOutline = m_RebuildDetails = true;
@@ -1068,6 +1109,8 @@ namespace Nox
             RebuildDetailsHeader();
         }
         const bool loaded = LoadMesh();
+        if (loaded)
+            FollowSharedSockets();
         if (loaded && m_RebuildOutline)
             RebuildOutline();
         if (loaded && m_RebuildDetails)
@@ -1363,7 +1406,10 @@ namespace Nox
     void MeshEditor::CommitSockets()
     {
         if (const auto assets = Project::GetActive() ? Project::GetActive()->GetEditorAssetManager() : nullptr; assets && m_Skeleton != 0)
+        {
             assets->SetSkeletonSockets(m_Skeleton, m_Sockets);
+            m_SeenSocketsVersion = SkeletonSocketsVersion(); // (this window's own change: nothing to follow)
+        }
     }
 
     std::string MeshEditor::UniqueSocketName(const std::string& base) const
@@ -1715,16 +1761,51 @@ namespace Nox
         };
         const glm::vec3 X(1, 0, 0), Y(0, 1, 0), Z(0, 0, 1);
 
-        // Bounds: the submeshes' box and the sphere around it (Unreal's Show > Bounds: box and sphere).
+        // Where the preview draws each node's geometry (AssetPreviewRenderer::Place, as a plain drag into the scene places it): a
+        // skinned character as one mesh in its own space, any other model node by node at its world transform in the model's space.
+        const std::vector<MeshNodeData>& nodes = mesh.Nodes();
+        const std::vector<glm::mat4> world = ModelInstance::NodeWorldTransforms(nodes);
+        bool skinned = false;
+        if (mesh.Skeleton() != 0)
+            if (const Skeleton* skeleton = AssetManager::FindLoadedAsset<Skeleton>(mesh.Skeleton()))
+                skinned = !skeleton->Skins.empty();
+        const bool hasLayoutNodes = std::any_of(nodes.begin(), nodes.end(), [](const MeshNodeData& node) { return node.Parent == MeshNodeData::FileLayoutParent; });
+
+        // Bounds: the drawn geometry's box and the sphere around it (Unreal's Show > Bounds: box and sphere).
         glm::vec3 lowest(FLT_MAX), highest(-FLT_MAX);
-        for (size_t i = 0; i < mesh.SubmeshCount(); ++i)
+        auto addSubmeshes = [&](const glm::mat4& frame, size_t first, size_t count)
         {
-            const MeshHandle& submesh = mesh.Submesh(i);
-            if (!submesh.hasBounds)
-                continue;
-            lowest = glm::min(lowest, submesh.boundsMin);
-            highest = glm::max(highest, submesh.boundsMax);
+            const size_t last = std::min(mesh.SubmeshCount(), count == UINT32_MAX ? mesh.SubmeshCount() : first + count);
+            for (size_t i = std::min(first, last); i < last; ++i)
+            {
+                const MeshHandle& submesh = mesh.Submesh(i);
+                if (!submesh.hasBounds)
+                    continue;
+                for (int bits = 0; bits < 8; ++bits)
+                {
+                    const glm::vec3 corner((bits & 1) ? submesh.boundsMax.x : submesh.boundsMin.x, (bits & 2) ? submesh.boundsMax.y : submesh.boundsMin.y,
+                                           (bits & 4) ? submesh.boundsMax.z : submesh.boundsMin.z);
+                    const glm::vec3 placed = glm::vec3(frame * glm::vec4(corner, 1.0f));
+                    lowest = glm::min(lowest, placed);
+                    highest = glm::max(highest, placed);
+                }
+            }
+        };
+        bool drewNodes = false;
+        if (!skinned)
+        {
+            for (size_t index = 0; index < nodes.size(); ++index)
+            {
+                const MeshNodeData& node = nodes[index];
+                if (node.SubmeshCount == 0 || node.FirstSubmesh == UINT32_MAX || node.Parent == MeshNodeData::OutsideScene ||
+                    (hasLayoutNodes && node.Parent == MeshNodeData::FileLayoutParent))
+                    continue;
+                addSubmeshes(world[index], node.FirstSubmesh, node.SubmeshCount);
+                drewNodes = true;
+            }
         }
+        if (!drewNodes)
+            addSubmeshes(glm::mat4(1.0f), 0, UINT32_MAX);
         if (lowest.x <= highest.x)
         {
             box(glm::mat4(1.0f), lowest, highest, false);
@@ -1735,29 +1816,16 @@ namespace Nox
             circle(glm::mat4(1.0f), center, Y, Z, radius, false);
         }
 
-        // Collision: each node's collider (NodePhysics, what a placed model's node entity gets as its collider component), in the
-        // space of the node whose geometry it belongs to -- the preview draws every node's submeshes in the asset's own space, so a
-        // collider on a node without geometry is placed relative to the nearest node above it that has some.
-        const std::vector<MeshNodeData>& nodes = mesh.Nodes();
-        auto localOf = [](const MeshNodeData& node)
-        {
-            return glm::translate(glm::mat4(1.0f), node.Translation) * glm::mat4_cast(node.Rotation) * glm::scale(glm::mat4(1.0f), node.Scale);
-        };
-        auto parentOf = [&](int32_t index) { const int32_t parent = nodes[index].Parent; return parent >= 0 && parent < static_cast<int32_t>(nodes.size()) && parent != index ? parent : -1; };
+        // Collision: each node's collider (NodePhysics, what a placed model's node entity gets as its collider component) at its
+        // node's world transform -- the frame the node entity has in the scene, and the one the preview draws the node's geometry in.
         for (int32_t index = 0; index < static_cast<int32_t>(nodes.size()); ++index)
         {
             const MeshNodeData& node = nodes[index];
             const NodePhysics& physics = node.Physics;
-            if (physics.Shape == NodePhysics::ShapeType::None || node.Parent == MeshNodeData::OutsideScene)
+            if (physics.Shape == NodePhysics::ShapeType::None || node.Parent == MeshNodeData::OutsideScene ||
+                (hasLayoutNodes && node.Parent == MeshNodeData::FileLayoutParent))
                 continue;
-            // The collider's frame: its node's transform relative to the nearest node (itself included) that draws geometry.
-            glm::mat4 frame(1.0f);
-            for (int32_t at = index, steps = 0; at >= 0 && steps < 256; at = parentOf(at), ++steps)
-            {
-                if (nodes[at].FirstSubmesh != UINT32_MAX && nodes[at].SubmeshCount > 0)
-                    break;
-                frame = localOf(nodes[at]) * frame;
-            }
+            const glm::mat4& frame = world[static_cast<size_t>(index)];
             ++m_ColliderCount;
             const glm::vec3 size = physics.Size;
             switch (physics.Shape)

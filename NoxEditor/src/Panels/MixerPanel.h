@@ -56,6 +56,12 @@ namespace Nox
         Ref<NoxUI::UIElement> ValueRow(const std::string& label, const AudioMixerValueKey& key, float min, float max, const char* format, float resetValue,
                                     const std::string& tooltip = {});
         void DeleteBus(uint64_t id);
+        // One effect / send / ducking edit, shared by the pane's buttons and the slots' right-click menu (each drops the snapshot
+        // values that pointed at what is gone).
+        void MoveEffect(uint64_t bus, uint64_t effect, int delta);
+        void RemoveEffect(uint64_t bus, uint64_t effect);
+        void RemoveSend(uint64_t bus, uint64_t target);
+        void StopDucking(uint64_t bus);
         void Changed(bool structure);
         void CommitHistory();
         void Undo();

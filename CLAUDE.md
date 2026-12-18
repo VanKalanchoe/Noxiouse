@@ -2,6 +2,9 @@
 
 ## How the user wants the work done
 - Build it the Unreal Engine 5 way: data-verified, no hacks, never half-baked. Say plainly what is tested and what is not.
+- **No "known limits" handed over** (the user hates it, 2026-12-18): a limitation found while building is fixed in the same work, or the
+  user is told plainly that it is impossible / needs a different design decision, with the options -- never shipped as a footnote.
+- Never lose the user's data: a file that cannot be read is never overwritten with defaults (keep it, log it, ask).
 - Test guides: very explicit, step by step, and **every step names the program it runs in** -- NoxRuntime, NoxEditor or NoxNetTest
   (server and client are both NoxRuntime; scripts are rebuilt by opening the project in NoxEditor once).
 - **Never shorthand in a guide** (the user got lost at "Texture Coordinate -> Panner -> Texture Sample"): one action per line, the

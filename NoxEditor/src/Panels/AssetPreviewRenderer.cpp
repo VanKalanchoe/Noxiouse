@@ -19,7 +19,9 @@
 #include "NoxCore/Renderer/EditorCamera.h"
 #include "NoxCore/Renderer/Mesh.h"
 #include "NoxCore/Renderer/Renderer.h"
+#include "NoxCore/Animation/Skeleton.h"
 #include "NoxCore/Scene/Components.h"
+#include "NoxCore/Scene/ModelInstance.h"
 #include "NoxCore/Scene/Prefab.h"
 #include "NoxCore/Scene/PrefabInstance.h"
 
@@ -615,10 +617,63 @@ namespace Nox
         }
         else
         {
-            PrefabInstance::MeshPart part;
-            part.Mesh.Mesh = asset;
-            part.Mesh.SubmeshCount = UINT32_MAX;
-            parts.push_back(std::move(part));
+            // A model: its geometry where a plain drag into the scene puts it (ModelInstance's spawn) -- a skinned character as one
+            // mesh in its own space (its nodes are bones), otherwise every mesh node at its world transform in the model's space,
+            // the file-layout copies and nodes outside the glTF scene left out. Asset types without nodes draw the whole mesh.
+            if (AssetManager::RequestAsset(asset) != AssetState::Ready)
+                return false;
+            bool waiting = false;
+            auto collect = [&](const auto& model)
+            {
+                const std::vector<MeshNodeData>& nodes = model.GetNodes();
+                const AssetHandle skeletonHandle = model.GetSkeletonAsset();
+                if (skeletonHandle != 0)
+                {
+                    const AssetState skeletonState = AssetManager::RequestAsset(skeletonHandle);
+                    if (skeletonState == AssetState::Loading)
+                    {
+                        waiting = true;
+                        return;
+                    }
+                    const Skeleton* skeleton = skeletonState == AssetState::Ready ? AssetManager::FindLoadedAsset<Skeleton>(skeletonHandle) : nullptr;
+                    if (skeleton && !skeleton->Skins.empty())
+                        return; // the whole mesh at identity (below)
+                }
+                const bool hasLayoutNodes = std::any_of(nodes.begin(), nodes.end(), [](const MeshNodeData& node) { return node.Parent == MeshNodeData::FileLayoutParent; });
+                const std::vector<glm::mat4> world = ModelInstance::NodeWorldTransforms(nodes);
+                for (size_t index = 0; index < nodes.size(); ++index)
+                {
+                    const MeshNodeData& node = nodes[index];
+                    if (node.SubmeshCount == 0 || node.FirstSubmesh == UINT32_MAX || node.Parent == MeshNodeData::OutsideScene ||
+                        (hasLayoutNodes && node.Parent == MeshNodeData::FileLayoutParent))
+                        continue;
+                    PrefabInstance::MeshPart part;
+                    part.Transform = world[index];
+                    part.Mesh.Mesh = asset;
+                    part.Mesh.SubmeshIndex = node.FirstSubmesh;
+                    part.Mesh.SubmeshCount = node.SubmeshCount;
+                    parts.push_back(std::move(part));
+                }
+            };
+            if (type == AssetType::StaticMesh)
+            {
+                if (const StaticMesh* model = AssetManager::FindLoadedAsset<StaticMesh>(asset))
+                    collect(*model);
+            }
+            else if (type == AssetType::Mesh)
+            {
+                if (const Mesh* model = AssetManager::FindLoadedAsset<Mesh>(asset))
+                    collect(*model);
+            }
+            if (waiting)
+                return false;
+            if (parts.empty())
+            {
+                PrefabInstance::MeshPart part;
+                part.Mesh.Mesh = asset;
+                part.Mesh.SubmeshCount = UINT32_MAX;
+                parts.push_back(std::move(part));
+            }
         }
 
         // Every mesh loaded first; then their bounds in the stage's space.

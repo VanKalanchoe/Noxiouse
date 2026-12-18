@@ -125,6 +125,7 @@ static void TestGltfReferencedFiles()
 #include "EditorUIStateTests.inl"
 #include "SimSchedulerTests.inl"
 #include "GenericSystemsTests.inl"
+#include "ModelNodeTests.inl"
 
 using namespace Nox;
 
@@ -903,6 +904,7 @@ int main(int argc, char** argv)
     TestEditorUIState();
     TestSimScheduler();
     TestGenericSystemsGS2ToGS8();
+    TestModelNodeWorldTransforms();
 #ifdef NOX_TOOLS_TEST_MCP
     TestMcp();
     TestMcpValidation();

@@ -46,6 +46,7 @@ namespace Nox
         constexpr float kMaxDb = 6.0f;
         constexpr float kFaderMinDb = NoxAudio::AudioDSP::kSilenceDb;
         constexpr float kFaderMaxDb = 12.0f;
+        constexpr float kSlotHeight = 32.0f; // a strip's effect / send / ducking slot
         constexpr NoxUI::UIThemeToken kOverride{ "MixerOverride", { 1.0f, 0.8f, 0.4f, 1.0f } };
 
         glm::vec4 Token(const NoxUI::UITheme& theme, const char* name, const NoxUI::UIColor& fallback)
@@ -154,12 +155,48 @@ namespace Nox
             StripRow() { ClipChildren = true; HitTestMode = NoxUI::UIHitTestMode::Self; WidthMode = NoxUI::UISizeMode::Fill; }
             bool OnMouseWheel(const NoxUI::UIPointerEvent& e) override
             {
-                m_Scroll = std::clamp(m_Scroll - (e.ScrollDelta.y + e.ScrollDelta.x) * 48.0f, 0.0f, std::max(0.0f, m_ContentWidth - GetBounds().Width()));
+                m_Scroll = std::clamp(m_Scroll - (e.ScrollDelta.y + e.ScrollDelta.x) * 48.0f, 0.0f, MaxScroll());
+                return true;
+            }
+            // The scroll bar under the strips (shown only when they are wider than the window): drag its thumb, or click the track.
+            bool OnPointerDown(const NoxUI::UIPointerEvent& e) override
+            {
+                if (e.Button != 1 || MaxScroll() <= 0.0f || e.Position.y < GetBounds().Max.y - kBarZone)
+                    return NoxUI::UIElement::OnPointerDown(e);
+                const NoxUI::UIRect thumb = Thumb();
+                if (e.Position.x < thumb.Min.x || e.Position.x > thumb.Max.x) // (the track: the thumb's centre jumps there)
+                    m_Scroll = std::clamp((e.Position.x - GetBounds().Min.x - thumb.Width() * 0.5f) / TrackScale(), 0.0f, MaxScroll());
+                m_Dragging = true;
+                m_DragX = e.Position.x;
+                m_DragScroll = m_Scroll;
+                return true;
+            }
+            bool OnPointerMove(const NoxUI::UIPointerEvent& e) override
+            {
+                if (!m_Dragging)
+                    return NoxUI::UIElement::OnPointerMove(e);
+                m_Scroll = std::clamp(m_DragScroll + (e.Position.x - m_DragX) / TrackScale(), 0.0f, MaxScroll());
+                return true;
+            }
+            bool OnPointerUp(const NoxUI::UIPointerEvent& e) override
+            {
+                if (!m_Dragging)
+                    return NoxUI::UIElement::OnPointerUp(e);
+                m_Dragging = false;
                 return true;
             }
 
         protected:
-            NoxUI::UIVec2 ComputeDesiredSize() override { return { 300.0f, 330.0f }; }
+            NoxUI::UIVec2 ComputeDesiredSize() override
+            {
+                // Each strip is measured here: a container that skips its children's Measure leaves their desired sizes at 0 -- the
+                // slots were 0 px high (the effects and sends looked gone, "+" could not be clicked) and the meter and fader 0 px wide.
+                float height = 330.0f;
+                for (const auto& child : GetChildren())
+                    if (child->Visible)
+                        height = std::max(height, child->Measure().y);
+                return { 300.0f, height };
+            }
             void ArrangeChildren(const NoxUI::UIRect& content) override
             {
                 float x = content.Min.x - m_Scroll;
@@ -168,16 +205,45 @@ namespace Nox
                 {
                     if (!child->Visible)
                         continue;
-                    child->Arrange({ { x, content.Min.y }, { x + StripWidth, content.Max.y } });
+                    child->Arrange({ { x, content.Min.y }, { x + StripWidth, content.Max.y - kBarZone } });
                     x += StripWidth + Spacing;
                     m_ContentWidth += StripWidth + Spacing;
                 }
-                m_Scroll = std::clamp(m_Scroll, 0.0f, std::max(0.0f, m_ContentWidth - content.Width()));
+                m_ContentWidth = std::max(0.0f, m_ContentWidth - Spacing);
+                m_Scroll = std::clamp(m_Scroll, 0.0f, MaxScroll());
+            }
+            void OnPaint(NoxUI::UIDrawList& d, const NoxUI::UITheme& theme) override
+            {
+                NoxUI::UIElement::OnPaint(d, theme);
+                if (MaxScroll() <= 0.0f)
+                    return;
+                const NoxUI::UIRect b = GetBounds();
+                const float y = b.Max.y - 7.0f;
+                const bool hot = m_Dragging || NoxUI::HasState(GetState(), NoxUI::UIState::Hovered);
+                // (the tokens NoxUI's own scroll bar uses: ScrollThumb / ScrollThumbHover on Background)
+                const auto token = [&theme](const char* name, const NoxUI::UIColor& fallback) { const NoxUI::UIColor c = theme.GetToken(name, fallback); return glm::vec4(c.r, c.g, c.b, c.a); };
+                d.AddRoundedRect({ b.Min.x, y - 3.0f }, { b.Max.x, y + 3.0f }, token("Background", { 0.063f, 0.075f, 0.106f, 1.0f }), glm::vec4(3.0f));
+                const NoxUI::UIRect thumb = Thumb();
+                d.AddRoundedRect(thumb.Min, thumb.Max, hot ? token("ScrollThumbHover", theme.GetToken("TextMuted", { 0.58f, 0.62f, 0.69f, 1.0f }))
+                                                           : token("ScrollThumb", theme.GetToken("Border", { 0.20f, 0.235f, 0.32f, 1.0f })), glm::vec4(3.0f));
             }
 
         private:
+            static constexpr float kBarZone = 14.0f; // (the height kept under the strips for the bar)
+            float MaxScroll() const { return std::max(0.0f, m_ContentWidth - GetBounds().Width()); }
+            float TrackScale() const { return m_ContentWidth > 0.0f ? GetBounds().Width() / m_ContentWidth : 1.0f; }
+            NoxUI::UIRect Thumb() const
+            {
+                const NoxUI::UIRect b = GetBounds();
+                const float width = std::max(40.0f, b.Width() * TrackScale());
+                const float x = b.Min.x + (MaxScroll() > 0.0f ? (b.Width() - width) * m_Scroll / MaxScroll() : 0.0f);
+                const float y = b.Max.y - 7.0f;
+                return { { x, y - 3.0f }, { x + width, y + 3.0f } };
+            }
             float m_Scroll = 0.0f;
             float m_ContentWidth = 0.0f;
+            bool m_Dragging = false;
+            float m_DragX = 0.0f, m_DragScroll = 0.0f;
         };
 
         Ref<NoxUI::UILabel> Muted(const std::string& text, float size = 13.0f)
@@ -291,6 +357,8 @@ namespace Nox
             std::function<bool()> Picked;
             std::function<void()> OnPick;
             std::function<void(const NoxUI::UIRect&)> OnPickAt; // ("+": its menu under it)
+            std::function<void(const NoxUI::UIVec2&)> OnContext; // right-click: Bypass, Move Up / Down, Remove
+            std::string PlusLabel;              // the "+" slot's text ("Add Effect")
 
             MixerSlot()
             {
@@ -302,6 +370,13 @@ namespace Nox
 
             bool OnPointerDown(const NoxUI::UIPointerEvent& e) override
             {
+                if (e.Button == 3 && OnContext)
+                {
+                    if (OnPick)
+                        OnPick();
+                    OnContext(e.Position);
+                    return true;
+                }
                 if (e.Button != 1)
                     return NoxUI::UIElement::OnPointerDown(e);
                 m_Down = e.Position;
@@ -347,7 +422,7 @@ namespace Nox
             }
 
         protected:
-            NoxUI::UIVec2 ComputeDesiredSize() override { return { 60.0f, 32.0f }; }
+            NoxUI::UIVec2 ComputeDesiredSize() override { return { 60.0f, kSlotHeight }; }
             void OnPaint(NoxUI::UIDrawList& d, const NoxUI::UITheme&) override
             {
                 const NoxUI::UIRect b = GetBounds();
@@ -361,8 +436,14 @@ namespace Nox
                 const float cy = (b.Min.y + b.Max.y) * 0.5f;
                 if (plus)
                 {
-                    const float cx = (b.Min.x + b.Max.x) * 0.5f;
-                    NoxUI::UISvgIcons::Get().Draw(d, "lucide:plus", { cx - 7.0f, cy - 7.0f }, { cx + 7.0f, cy + 7.0f }, hovered ? kSlotText.Get() : kSlotMuted.Get());
+                    // "+ Add Effect": the icon and the words, centred (the bare "+" was easy to miss).
+                    const glm::vec4 color = hovered ? glm::vec4(kSlotText.Get()) : glm::vec4(kSlotMuted.Get());
+                    const float textWidth = PlusLabel.empty() ? 0.0f : NoxUI::UILabel::MeasureText(PlusLabel, nullptr, 13.0f).x;
+                    const float total = 14.0f + (textWidth > 0.0f ? 6.0f + textWidth : 0.0f);
+                    const float left = (b.Min.x + b.Max.x - total) * 0.5f;
+                    NoxUI::UISvgIcons::Get().Draw(d, "lucide:plus", { left, cy - 7.0f }, { left + 14.0f, cy + 7.0f }, color);
+                    if (textWidth > 0.0f)
+                        d.AddText(PlusLabel, nullptr, { left + 20.0f, cy - 13.0f * 0.62f }, 13.0f, color);
                     return;
                 }
                 d.PushClipRect(b.Min, b.Max);
@@ -378,9 +459,9 @@ namespace Nox
                 const float valueWidth = value.empty() ? 0.0f : NoxUI::UILabel::MeasureText(value, nullptr, 13.0f).x;
                 const float tagWidth = Tag.empty() ? 0.0f : NoxUI::UILabel::MeasureText(Tag, nullptr, 12.0f).x + 6.0f;
                 const float nameRight = b.Max.x - 8.0f - valueWidth - tagWidth - (value.empty() ? 0.0f : 6.0f);
-                d.PushClipRect(b.Min, { nameRight, b.Max.y });
-                d.AddText(Name(), nullptr, { x, cy - size * 0.62f }, size, dim ? kSlotBypassed.Get() : kSlotText.Get());
-                d.PopClipRect();
+                // A name too long for the slot ends in "..." (never cut mid-letter); the whole name is in the tooltip.
+                const std::string name = NoxUI::UILabel::ElideText(Name(), nullptr, size, std::max(0.0f, nameRight - x));
+                d.AddText(name, nullptr, { x, cy - size * 0.62f }, size, dim ? kSlotBypassed.Get() : kSlotText.Get());
                 if (!Tag.empty())
                     d.AddText(Tag, nullptr, { nameRight + 4.0f, cy - 12.0f * 0.62f }, 12.0f, kSlotMuted.Get());
                 if (!value.empty())
@@ -813,9 +894,15 @@ namespace Nox
     {
         if (!m_Context)
             return;
+        // A card like the viewport bars' popovers (theme class Popover: Surface1 fill, edge, shadow): it had no background of its own,
+        // so the strips showed through it, and a width that was never applied (FixedSize without WidthMode Fixed) cut its fields.
         auto box = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Vertical, 4.0f);
-        box->Padding = NoxUI::UIThickness::All(10.0f);
-        box->FixedSize = { 440.0f, 0.0f };
+        box->StyleClass = "Popover";
+        box->DrawBackground = true;
+        box->PaddingFromStyle = true;
+        box->WidthMode = NoxUI::UISizeMode::Fixed;
+        box->FixedSize = { 460.0f, 0.0f };
+        box->HeightMode = NoxUI::UISizeMode::Auto;
         // (its rows follow the settings while the popup is up: their syncs are part of the overlay, and stop with it)
         NoxUI::UIPropertyRows rows(box, m_Context);
         AudioReflectionSettings* r = &AudioMixer::GetData().Reflections;
@@ -991,6 +1078,9 @@ namespace Nox
             strips->StripWidth = style.Metric("strip_width", strips->StripWidth);
             strips->Spacing = style.Metric("strip_gap", strips->Spacing);
         }
+        size_t maxSlots = 1; // (the "+")
+        for (const AudioMixerBus& bus : data.Buses)
+            maxSlots = std::max(maxSlots, bus.Effects.size() + bus.Sends.size() + (bus.Duck.Source != 0 ? 1u : 0u) + 1u);
         for (const AudioMixerBus& bus : data.Buses)
         {
             const uint64_t id = bus.Id;
@@ -1058,6 +1148,7 @@ namespace Nox
             db->Format = "{:.1f} dB";
             db->WidthMode = NoxUI::UISizeMode::Fill;
             db->Tooltip = "Volume (dB): drag or click to type; right-click the fader: 0 dB, Remove from Snapshot";
+            db->InlineStyle.FillToken = "MixerSlot"; // (the slots' inset colour on every strip; it showed only on the picked strip's lighter card)
             strip->AddChild(db);
 
             // Mute (red while muting), Solo, Bypass every effect.
@@ -1098,7 +1189,9 @@ namespace Nox
             auto slots = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Vertical, 4.0f);
             slots->StyleClass = "MixerSlots";
             slots->WidthMode = NoxUI::UISizeMode::Fill;
-            slots->HeightMode = NoxUI::UISizeMode::Auto;
+            // As tall as the longest strip's list, so the meters, faders and dB fields line up across the strips.
+            slots->HeightMode = NoxUI::UISizeMode::Fixed;
+            slots->FixedSize = { 0.0f, static_cast<float>(maxSlots) * kSlotHeight + static_cast<float>(maxSlots - 1) * 4.0f };
             for (size_t index = 0; index < bus.Effects.size(); ++index)
             {
                 const AudioMixerEffect& effect = bus.Effects[index];
@@ -1136,6 +1229,20 @@ namespace Nox
                 slot->Tooltip = tooltip;
                 slot->Picked = [this, effectId]() { return m_SlotKind == SlotKind::Effect && m_SlotId == effectId; };
                 slot->OnPick = [this, id, effectId]() { m_SelectedBus = id; m_SlotKind = SlotKind::Effect; m_SlotId = effectId; };
+                const size_t count = bus.Effects.size();
+                slot->OnContext = [this, id, effectId, index, count, findEffect](const NoxUI::UIVec2& at)
+                {
+                    const AudioMixerEffect* e = findEffect();
+                    if (!m_Context || !e)
+                        return;
+                    NoxUI::UIMenuPopup::ShowContextMenu(*m_Context, at, {
+                        { e->Bypass ? "Turn On" : "Bypass", "", [this, findEffect]() { if (AudioMixerEffect* x = findEffect()) { x->Bypass = !x->Bypass; Changed(false); } } },
+                        { "Move Up", "", [this, id, effectId]() { MoveEffect(id, effectId, -1); }, false, index > 0 },
+                        { "Move Down", "", [this, id, effectId]() { MoveEffect(id, effectId, 1); }, false, index + 1 < count },
+                        { "", "", {}, true },
+                        { "Remove Effect", "", [this, id, effectId]() { RemoveEffect(id, effectId); } },
+                    });
+                };
                 slots->AddChild(slot);
             }
             for (const AudioMixerSend& send : bus.Sends)
@@ -1157,6 +1264,22 @@ namespace Nox
                                 ".\nThe number: its level (dB) -- drag it sideways. Click: its settings in the pane.";
                 slot->Picked = [this, target]() { return m_SlotKind == SlotKind::Send && m_SlotId == target; };
                 slot->OnPick = [this, id, target]() { m_SelectedBus = id; m_SlotKind = SlotKind::Send; m_SlotId = target; };
+                const bool preFader = send.PreFader;
+                slot->OnContext = [this, id, target, preFader](const NoxUI::UIVec2& at)
+                {
+                    if (!m_Context)
+                        return;
+                    NoxUI::UIMenuPopup::ShowContextMenu(*m_Context, at, {
+                        { "Pre-Fader", "", [this, id, target]()
+                          {
+                              if (AudioMixerBus* b = AudioMixer::GetData().FindBus(id))
+                                  for (AudioMixerSend& s : b->Sends)
+                                      if (s.Target == target) { s.PreFader = !s.PreFader; Changed(true); }
+                          }, false, true, preFader, false, "Taken before this bus's fader: it still sends when the bus is turned down." },
+                        { "", "", {}, true },
+                        { "Remove Send", "", [this, id, target]() { RemoveSend(id, target); } },
+                    });
+                };
                 slots->AddChild(slot);
             }
             if (bus.Duck.Source != 0)
@@ -1173,11 +1296,17 @@ namespace Nox
                 slot->Tooltip = "Ducking: turned down while " + BusName(data, bus.Duck.Source) + " plays.\nThe number: Depth (dB) -- drag it sideways. Click: its settings in the pane.";
                 slot->Picked = [this, id]() { return m_SlotKind == SlotKind::Duck && m_SelectedBus == id; };
                 slot->OnPick = [this, id]() { m_SelectedBus = id; m_SlotKind = SlotKind::Duck; m_SlotId = 0; };
+                slot->OnContext = [this, id](const NoxUI::UIVec2& at)
+                {
+                    if (m_Context)
+                        NoxUI::UIMenuPopup::ShowContextMenu(*m_Context, at, { { "Stop Ducking", "", [this, id]() { StopDucking(id); } } });
+                };
                 slots->AddChild(slot);
             }
             {
                 Ref<MixerSlot> add(new MixerSlot());
-                add->Tooltip = "Add Effect / Add Send";
+                add->PlusLabel = "Add";
+                add->Tooltip = "Add an effect (at the end of the chain) or a send";
                 add->OnPickAt = [this, id](const NoxUI::UIRect& at) { ShowAddMenu(id, at); };
                 slots->AddChild(add);
             }
@@ -1243,14 +1372,23 @@ namespace Nox
                 m_SlotId = chosen;
                 Changed(true);
             });
+        // One click to an effect: the effects are the menu itself (as Unity's strip "Add..." and Godot's "Add Effect" list them), then
+        // "Send To" with the buses a send may go to.
         std::vector<NoxUI::UIMenuItem> items;
-        NoxUI::UIMenuItem addEffect{ "Add Effect", "", {} };
-        addEffect.SubItems = std::move(effects);
-        addEffect.Tooltip = "An effect at the end of the bus's chain (effects run top to bottom, before the fader)";
-        NoxUI::UIMenuItem addSend{ "Add Send", "", {} };
+        NoxUI::UIMenuItem title{ "Add Effect (end of the chain)" };
+        title.IsInfo = true;
+        items.push_back(std::move(title));
+        for (NoxUI::UIMenuItem& effect : effects)
+            items.push_back(std::move(effect));
+        items.push_back({ "", "", {}, true });
+        NoxUI::UIMenuItem addSend{ "Send To", "", {} };
         addSend.SubItems = std::move(sends);
         addSend.Tooltip = "A copy of this bus's sound into another bus (a shared Reverb)";
-        items.push_back(std::move(addEffect));
+        if (addSend.SubItems.empty())
+        {
+            addSend.Enabled = false;
+            addSend.Tooltip = "Every bus this one may send to already has a send from it";
+        }
         items.push_back(std::move(addSend));
         NoxUI::UIMenuPopup::ShowPopupMenu(*m_Context, anchor, std::move(items));
     }
@@ -1312,30 +1450,12 @@ namespace Nox
                         raw->StyleVariant = variant;
                     raw->Tooltip = bypassed ? "Bypassed: the sound passes it untouched (click: on again)" : "Bypass: the sound passes it untouched";
                 });
-                Ref<NoxUI::UIButton> up = ToolButton("Up", "lucide:arrow-up", "Up: earlier in the chain", true, [this, id, index]()
-                {
-                    AudioMixerBus* b = AudioMixer::GetData().FindBus(id);
-                    if (b && index > 0 && index < b->Effects.size()) { std::swap(b->Effects[index], b->Effects[index - 1]); Changed(true); }
-                });
-                Ref<NoxUI::UIButton> down = ToolButton("Down", "lucide:arrow-down", "Down: later in the chain", true, [this, id, index]()
-                {
-                    AudioMixerBus* b = AudioMixer::GetData().FindBus(id);
-                    if (b && index + 1 < b->Effects.size()) { std::swap(b->Effects[index], b->Effects[index + 1]); Changed(true); }
-                });
+                Ref<NoxUI::UIButton> up = ToolButton("Up", "lucide:arrow-up", "Up: earlier in the chain", true, [this, id, effectId]() { MoveEffect(id, effectId, -1); });
+                Ref<NoxUI::UIButton> down = ToolButton("Down", "lucide:arrow-down", "Down: later in the chain", true, [this, id, effectId]() { MoveEffect(id, effectId, 1); });
                 up->SetEnabled(index > 0);
                 down->SetEnabled(index + 1 < bus->Effects.size());
-                Ref<NoxUI::UIButton> remove = ToolButton("Remove Effect", "lucide:trash-2", "Remove Effect (Undo brings it back)", true, [this, id, effectId]()
-                {
-                    AudioMixerBus* b = AudioMixer::GetData().FindBus(id);
-                    if (!b)
-                        return;
-                    std::erase_if(b->Effects, [&](const AudioMixerEffect& e) { return e.Id == effectId; });
-                    for (AudioMixerSnapshot& snapshot : AudioMixer::GetData().Snapshots)
-                        std::erase_if(snapshot.Values, [&](const auto& entry) { return entry.first.Bus == id && entry.first.Kind == AudioMixerValueKind::Effect && entry.first.Item == effectId; });
-                    m_SlotKind = SlotKind::None;
-                    m_SlotId = 0;
-                    Changed(true);
-                });
+                Ref<NoxUI::UIButton> remove = ToolButton("Remove Effect", "lucide:trash-2", "Remove Effect (Undo brings it back)", true,
+                                                         [this, id, effectId]() { RemoveEffect(id, effectId); });
                 into.AddChild(PaneHeader(busName, std::to_string(index + 1) + ". " + info.Name, { onOff, up, down, remove }));
 
                 auto body = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Vertical, 2.0f);
@@ -1418,18 +1538,8 @@ namespace Nox
             };
             if (findSend())
             {
-                Ref<NoxUI::UIButton> remove = ToolButton("Remove Send", "lucide:trash-2", "Remove Send (Undo brings it back)", true, [this, id, target]()
-                {
-                    AudioMixerBus* b = AudioMixer::GetData().FindBus(id);
-                    if (!b)
-                        return;
-                    std::erase_if(b->Sends, [&](const AudioMixerSend& s) { return s.Target == target; });
-                    for (AudioMixerSnapshot& snapshot : AudioMixer::GetData().Snapshots)
-                        std::erase_if(snapshot.Values, [&](const auto& entry) { return entry.first.Bus == id && entry.first.Kind == AudioMixerValueKind::Send && entry.first.Item == target; });
-                    m_SlotKind = SlotKind::None;
-                    m_SlotId = 0;
-                    Changed(true);
-                });
+                Ref<NoxUI::UIButton> remove = ToolButton("Remove Send", "lucide:trash-2", "Remove Send (Undo brings it back)", true,
+                                                         [this, id, target]() { RemoveSend(id, target); });
                 into.AddChild(PaneHeader(busName, "Send to " + BusName(data, target, "(missing)"), { remove }));
                 auto body = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Vertical, 2.0f);
                 body->StyleClass = "MixerPaneBody";
@@ -1450,15 +1560,7 @@ namespace Nox
         // ---- The clicked slot: the ducking ----
         if (m_SlotKind == SlotKind::Duck && bus->Duck.Source != 0 && id != NoxAudio::kAudioBusMaster)
         {
-            Ref<NoxUI::UIButton> remove = ToolButton("Stop Ducking", "lucide:trash-2", "Stop Ducking: Duck When back to None", true, [this, id]()
-            {
-                if (AudioMixerBus* b = AudioMixer::GetData().FindBus(id))
-                {
-                    b->Duck.Source = 0;
-                    m_SlotKind = SlotKind::None;
-                    Changed(true);
-                }
-            });
+            Ref<NoxUI::UIButton> remove = ToolButton("Stop Ducking", "lucide:trash-2", "Stop Ducking: Duck When back to None", true, [this, id]() { StopDucking(id); });
             into.AddChild(PaneHeader(busName, "Ducking", { remove }));
             auto body = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Vertical, 2.0f);
             body->StyleClass = "MixerPaneBody";
@@ -1604,6 +1706,65 @@ namespace Nox
                 text->WidthMode = NoxUI::UISizeMode::Fill;
                 NoxUI::UIModal::ShowCustom(*m_Context, "Delete Bus", text, { { "Delete", [this, id]() { DeleteBus(id); }, true, {}, true }, { "Cancel", {} } }, 420.0f);
             });
+        }
+    }
+
+    void MixerPanel::MoveEffect(uint64_t busId, uint64_t effectId, int delta)
+    {
+        AudioMixerBus* b = AudioMixer::GetData().FindBus(busId);
+        if (!b)
+            return;
+        const auto found = std::find_if(b->Effects.begin(), b->Effects.end(), [&](const AudioMixerEffect& e) { return e.Id == effectId; });
+        if (found == b->Effects.end())
+            return;
+        const ptrdiff_t index = found - b->Effects.begin();
+        const ptrdiff_t other = index + delta;
+        if (other < 0 || other >= static_cast<ptrdiff_t>(b->Effects.size()))
+            return;
+        std::swap(b->Effects[static_cast<size_t>(index)], b->Effects[static_cast<size_t>(other)]);
+        Changed(true);
+    }
+
+    void MixerPanel::RemoveEffect(uint64_t busId, uint64_t effectId)
+    {
+        AudioMixerBus* b = AudioMixer::GetData().FindBus(busId);
+        if (!b)
+            return;
+        std::erase_if(b->Effects, [&](const AudioMixerEffect& e) { return e.Id == effectId; });
+        for (AudioMixerSnapshot& snapshot : AudioMixer::GetData().Snapshots)
+            std::erase_if(snapshot.Values, [&](const auto& entry) { return entry.first.Bus == busId && entry.first.Kind == AudioMixerValueKind::Effect && entry.first.Item == effectId; });
+        if (m_SlotKind == SlotKind::Effect && m_SlotId == effectId)
+        {
+            m_SlotKind = SlotKind::None;
+            m_SlotId = 0;
+        }
+        Changed(true);
+    }
+
+    void MixerPanel::RemoveSend(uint64_t busId, uint64_t target)
+    {
+        AudioMixerBus* b = AudioMixer::GetData().FindBus(busId);
+        if (!b)
+            return;
+        std::erase_if(b->Sends, [&](const AudioMixerSend& s) { return s.Target == target; });
+        for (AudioMixerSnapshot& snapshot : AudioMixer::GetData().Snapshots)
+            std::erase_if(snapshot.Values, [&](const auto& entry) { return entry.first.Bus == busId && entry.first.Kind == AudioMixerValueKind::Send && entry.first.Item == target; });
+        if (m_SlotKind == SlotKind::Send && m_SlotId == target)
+        {
+            m_SlotKind = SlotKind::None;
+            m_SlotId = 0;
+        }
+        Changed(true);
+    }
+
+    void MixerPanel::StopDucking(uint64_t busId)
+    {
+        if (AudioMixerBus* b = AudioMixer::GetData().FindBus(busId))
+        {
+            b->Duck.Source = 0;
+            if (m_SlotKind == SlotKind::Duck)
+                m_SlotKind = SlotKind::None;
+            Changed(true);
         }
     }
 
