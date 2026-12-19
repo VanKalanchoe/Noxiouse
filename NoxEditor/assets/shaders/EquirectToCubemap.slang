@@ -79,5 +79,7 @@ void compMain(
 
     // 5. Write color output to the corresponding layer face in the cubemap storage array
     uint3 writePos = uint3(dispatchThreadID.x, dispatchThreadID.y, faceIndex);
-    cubemapOutput[writePos] = float4(hdrColor.rgb, 1.0);
+    // Finite and within a 16-bit float (the cube's format): an infinite or NaN texel turns the irradiance and reflection filters'
+    // results NaN (drawn black). max() maps NaN to 0.
+    cubemapOutput[writePos] = float4(min(max(hdrColor.rgb, 0.0), 65504.0), 1.0);
 }
