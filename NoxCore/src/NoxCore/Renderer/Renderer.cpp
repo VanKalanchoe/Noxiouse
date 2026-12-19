@@ -276,6 +276,20 @@ namespace Nox
     // Tail image slots of the registered virtual textures (§5.12.2): their material texture index carries MaterialTextureVirtual.
     static std::unordered_set<uint32_t> s_VirtualTextureSlots;
     static size_t s_TextureDescriptorMissesRegistrySize = 0;
+    // RegisterEngineTexture's textures by name (released in ~Renderer, before the device).
+    static std::unordered_map<std::string, Ref<Texture2D>> s_EngineTextures;
+
+    void RegisterEngineTexture(const std::string& name, Ref<Texture2D> texture)
+    {
+        if (texture)
+            s_EngineTextures[name] = std::move(texture);
+        else
+            s_EngineTextures.erase(name);
+        // Materials that named it are packed again with its slot (or without it).
+        s_TextureDescriptorCache.erase(name);
+        s_TextureDescriptorMisses.erase(name);
+        Renderer::OnTextureSettingsChanged();
+    }
 
     uint64_t Renderer::GetDeviceLocalAllocatedBytes()
     {
@@ -358,6 +372,14 @@ namespace Nox
         auto cached = descriptorCache.find(path);
         if (cached != descriptorCache.end())
             return cached->second;
+
+        // The engine's own textures (RegisterEngineTexture): no registry entry.
+        if (auto engine = s_EngineTextures.find(path); engine != s_EngineTextures.end())
+        {
+            const int descriptorIndex = static_cast<int>(engine->second->GetDescriptorIndexSlot());
+            descriptorCache.emplace(path, descriptorIndex);
+            return descriptorIndex;
+        }
 
         // Misses are refreshed once per frame (Renderer::BindGpuScene), so re-packing follows a registry change.
         if (s_TextureDescriptorMisses.contains(path))
@@ -1026,6 +1048,7 @@ namespace Nox
         // which asserts on s_Instance and queues its geometry, so this drains in rounds -- clearing the vector in place
         // would push into it while its elements are being destroyed.
         m_device.waitIdle();
+        s_EngineTextures.clear(); // (RegisterEngineTexture's: before the device and its heaps go)
         // Wait for any async volume frame prefetch and release all VFX GPU pools/textures before device & heap teardown.
         m_vfxVolumeStreams.clear();
         m_gpuVfxPools.clear();

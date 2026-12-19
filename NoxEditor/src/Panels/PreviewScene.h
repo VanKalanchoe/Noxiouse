@@ -47,8 +47,11 @@ namespace Nox
 
         bool ShowEnvironment = true;
         bool ShowFloor = true;
-        bool ShowGrid = true; // UE's Static Mesh editor: "Grid: Toggles visibility of the grid in the Preview panel"
-        // An .hdr panorama or a .dds cubemap, relative to the project's Assets folder; empty: the sky of a new scene.
+        // UE's Static Mesh editor: "Grid: Toggles visibility of the grid in the Preview panel". Off by default: the floor's own tiles
+        // are the grid (PreviewFloor), the editor's lines on top of them doubled them.
+        bool ShowGrid = false;
+        // An .hdr panorama or a .dds cubemap, relative to the project's Assets folder; empty: the default environment
+        // (DefaultPreviewEnvironment), else the sky of a new scene.
         std::string EnvironmentCubeMap;
 
         PreviewSceneProfile();
@@ -124,6 +127,13 @@ namespace Nox
     // L + drag in a preview showing the preview scene: turns the profile's directional light (degrees of mouse travel; yaw round
     // world up, pitch towards the zenith), as UE's preview viewports do.
     void TurnPreviewSceneLight(float yawDegrees, float pitchDegrees);
+
+    // The environment an empty Environment Cube Map shows, as UE's asset editors show their HDRI: the engine folder's
+    // assets/EnvironmentMaps/modern_buildings_2_4k.hdr (the user's choice, 2026-12-19). Empty when the file is not there (the sky of a
+    // new scene is shown then).
+    std::filesystem::path DefaultPreviewEnvironment();
+    // Its path as written in the engine folder (for the panel and the log).
+    inline constexpr const char* DefaultPreviewEnvironmentPath = "assets/EnvironmentMaps/modern_buildings_2_4k.hdr";
 
     // The Preview Scene Settings as a tool window of their own (Window > Preview Scene Settings; the button of that name in the
     // Animation Clip window and the graph windows, which have no Details column to put the tab in).

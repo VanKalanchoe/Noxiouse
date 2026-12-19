@@ -191,6 +191,10 @@ namespace Nox
     // The texture asset a material's texture path names (MaterialData stores source paths): the cooked .ntex beside it, else the
     // source registered as itself. Main thread (cached).
     AssetHandle FindTextureAsset(const std::string& texturePath);
+    // A texture made in code that materials name like a file (a MaterialData texture path): the engine's own content with no file in
+    // the project (Unreal's /Engine content; here the preview scene's floor, "Engine/PreviewFloor"). Main thread. Registering a name
+    // again replaces its texture; nullptr removes it. Held until the renderer shuts down.
+    void RegisterEngineTexture(const std::string& name, Ref<Texture2D> texture);
 
     struct MeshUpload
     {
