@@ -1,5 +1,7 @@
 #include "PreviewScene.h"
 
+#include <chrono>
+
 #include <algorithm>
 #include <cctype>
 #include <cmath>
@@ -446,11 +448,14 @@ namespace Nox
         {
             InspectorCardBuilder rows = sections.Builder("Environment");
             rows.AddBool("Show Environment", &profile.ShowEnvironment, changed, "The environment drawn behind the asset (off: a dark backdrop)");
-            rows.AddBool("Show Floor", &profile.ShowFloor, changed, "A grey floor under the asset, receiving its shadow");
-            rows.AddBool("Show Grid", &profile.ShowGrid, changed, "The editor's grid on the floor");
+            rows.AddBool("Show Floor", &profile.ShowFloor, changed, "A tiled concrete slab under the asset, receiving its shadow");
+            rows.AddBool("Show Grid", &profile.ShowGrid, changed, "The editor's grid lines over the floor's tiles");
             if (rows.Shows("Environment Cube Map"))
             {
-                const std::string shown = profile.EnvironmentCubeMap.empty() ? std::string("None (the sky of a new scene)") : profile.EnvironmentCubeMap;
+                const bool hasDefault = !DefaultPreviewEnvironment().empty();
+                const std::string shown = !profile.EnvironmentCubeMap.empty() ? profile.EnvironmentCubeMap
+                    : hasDefault ? std::string("Default (") + DefaultPreviewEnvironmentPath + ")"
+                                 : std::string("None (the sky of a new scene: ") + DefaultPreviewEnvironmentPath + " is not in the engine folder)";
                 auto label = NoxUI::Label(shown);
                 label->StyleClass = "InspectorReadonly";
                 label->WidthMode = NoxUI::UISizeMode::Fill;
@@ -477,7 +482,7 @@ namespace Nox
                             rebuild();
                     });
                 });
-                auto clear = SceneButton("Clear", "lucide:x", "Back to the sky of a new scene", [rebuild]()
+                auto clear = SceneButton("Clear", "lucide:x", "Back to the default environment", [rebuild]()
                 {
                     PreviewSceneProfiles::Get().Edit().EnvironmentCubeMap.clear();
                     PreviewSceneProfiles::Get().MarkChanged();
@@ -491,7 +496,7 @@ namespace Nox
                 field->AddChild(ButtonRow({ browse, clear }));
                 rows.AddRow("Environment Cube Map", field, "An .hdr panorama or a .dds cubemap: the light and the picture of the preview's environment");
                 const std::filesystem::path& failed = AssetPreviewRenderer::Get().GetFailedEnvironment();
-                if (!failed.empty() && !profile.EnvironmentCubeMap.empty())
+                if (!failed.empty())
                     rows.AddStatusNote("Could not read " + failed.generic_string() + " (see the Output Log); the sky of a new scene is shown.", "warning");
             }
         }
@@ -613,5 +618,22 @@ namespace Nox
         m_Rebuild = false;
         m_SeenVersion = PreviewSceneProfiles::Get().ListVersion();
         BuildPreviewSceneSettings(m_Body, m_Context, m_Expanded, m_Filter, [this]() { m_Rebuild = true; });
+    }
+
+    std::filesystem::path DefaultPreviewEnvironment()
+    {
+        // The working directory is the engine folder (EngineFolder.h). Looked for again every 2 s (every preview asks each frame), so
+        // a file copied in while the editor runs is found.
+        static std::filesystem::path found;
+        static std::chrono::steady_clock::time_point checked{};
+        const auto now = std::chrono::steady_clock::now();
+        if (checked == std::chrono::steady_clock::time_point{} || now - checked > std::chrono::seconds(2))
+        {
+            checked = now;
+            std::error_code error;
+            const std::filesystem::path path = std::filesystem::absolute(DefaultPreviewEnvironmentPath, error);
+            found = !error && std::filesystem::is_regular_file(path, error) ? path : std::filesystem::path();
+        }
+        return found;
     }
 }

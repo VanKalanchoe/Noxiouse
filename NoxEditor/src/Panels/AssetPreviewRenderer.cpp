@@ -27,6 +27,7 @@
 #include "NoxCore/Scene/ModelInstance.h"
 #include "NoxCore/Scene/Prefab.h"
 #include "NoxCore/Scene/PrefabInstance.h"
+#include "Panels/PreviewFloor.h"
 #include "Panels/PreviewScene.h"
 
 namespace Nox
@@ -440,8 +441,8 @@ namespace Nox
             for (AssetHandle asset : m_AnimatedSources)
                 out.insert(asset);
         }
-        if (m_FloorMesh != 0)
-            out.insert(m_FloorMesh);
+        for (const auto& [tiles, floor] : m_FloorMeshes)
+            out.insert(floor);
     }
 
     void AssetPreviewRenderer::Update()
@@ -457,9 +458,9 @@ namespace Nox
         if (!renderer)
             return;
         // Memory assets go with their project: a floor made in another project is gone.
-        if (m_FloorMesh != 0 && m_FloorProject != Project::GetActive().get())
+        if (!m_FloorMeshes.empty() && m_FloorProject != Project::GetActive().get())
         {
-            m_FloorMesh = 0;
+            m_FloorMeshes.clear();
             m_FloorProject = nullptr;
         }
 
@@ -600,56 +601,60 @@ namespace Nox
                 renderer->ReleaseExtraView(Renderer::LivePreviewView + i);
             renderer->ReleaseExtraView(Renderer::AnimationPreviewView);
         }
-        if (m_FloorMesh != 0 && Project::GetActive() && m_FloorProject == Project::GetActive().get())
-            Project::GetActiveAssetManager().RemoveMemoryAsset(m_FloorMesh);
-        m_FloorMesh = 0;
+        if (Project::GetActive() && m_FloorProject == Project::GetActive().get())
+            for (const auto& [tiles, floor] : m_FloorMeshes)
+                Project::GetActiveAssetManager().RemoveMemoryAsset(floor);
+        m_FloorMeshes.clear();
         m_FloorProject = nullptr;
         m_FailedEnvironment.clear();
     }
 
-    AssetHandle AssetPreviewRenderer::FloorMesh()
+    AssetHandle AssetPreviewRenderer::FloorMesh(uint32_t sideTiles)
     {
-        if (m_FloorMesh != 0)
-            return m_FloorMesh;
-        if (!GetRenderer() || !Project::GetActive())
+        if (auto found = m_FloorMeshes.find(sideTiles); found != m_FloorMeshes.end())
+            return found->second;
+        Renderer* renderer = GetRenderer();
+        if (!renderer || !Project::GetActive())
             return 0;
 
-        // A square of 1 x 1 world units on the XZ plane facing up (scaled to the asset where it is placed), UVs 0..1, built and
-        // uploaded as DynamicMeshes builds its meshes (MeshImporter::BuildRuntimeGeometry, Renderer::UploadMesh).
+        // The texture, once a session (the renderer keeps it under its name for every project).
+        if (!m_FloorTextureRegistered)
+        {
+            TextureData texture = PreviewFloor::BuildTexture();
+            Ref<Texture2D> uploaded = renderer->UploadTexture(texture);
+            texture.Data.Release(); // (the upload copied it into staging)
+            if (!uploaded)
+                return 0;
+            RegisterEngineTexture(PreviewFloor::TextureName, uploaded);
+            m_FloorTextureRegistered = true;
+        }
+
+        // The slab, built and uploaded as DynamicMeshes builds its meshes (MeshImporter::BuildRuntimeGeometry, Renderer::UploadMesh).
         MeshData data;
         data.Name = "Preview Floor";
-        const glm::vec2 corners[4] = { { -0.5f, -0.5f }, { 0.5f, -0.5f }, { 0.5f, 0.5f }, { -0.5f, 0.5f } };
-        data.Vertices.resize(4);
-        for (int index = 0; index < 4; ++index)
-        {
-            shaderio::Vertex& vertex = data.Vertices[index];
-            vertex.pos = glm::vec3(corners[index].x, 0.0f, corners[index].y);
-            vertex.normal = glm::vec3(0.0f, 1.0f, 0.0f);
-            vertex.uv0 = corners[index] + glm::vec2(0.5f);
-            vertex.tangent = glm::vec4(1.0f, 0.0f, 0.0f, 1.0f);
-        }
-        // Counter-clockwise seen from above (+Y), as the meshes' front faces are.
-        MeshImporter::BuildRuntimeGeometry(data, { 0, 2, 1, 0, 3, 2 }, false);
+        std::vector<uint32_t> indices;
+        PreviewFloor::BuildSlab(sideTiles, data.Vertices, indices);
+        MeshImporter::BuildRuntimeGeometry(data, std::move(indices), false);
         if (data.Draws.empty())
             return 0;
-        const MeshHandle uploaded = Renderer::UploadMesh(data, true);
-        if (!uploaded.IsValid())
+        const MeshHandle mesh = Renderer::UploadMesh(data, true);
+        if (!mesh.IsValid())
             return 0;
 
-        // A matte mid grey (UE's preview floor is a neutral grey too): 18% reflectance, fully rough, so the shadow reads well.
+        // Concrete: the texture's colour, rough with a little sheen (the screenshots' floor catches the sky near the horizon).
         MaterialData material;
         material.Name = "Preview Floor";
-        material.BaseColorFactor = glm::vec4(glm::vec3(0.18f), 1.0f);
-        material.RoughnessFactor = 0.9f;
+        material.BaseColorTexturePath = PreviewFloor::TextureName;
+        material.RoughnessFactor = 0.8f;
         material.MetallicFactor = 0.0f;
-        Ref<StaticMesh> mesh = CreateRef<StaticMesh>();
-        mesh->SetGeometry(uploaded, data.Name, material);
+        Ref<StaticMesh> floor = CreateRef<StaticMesh>();
+        floor->SetGeometry(mesh, data.Name, material);
 
         const AssetHandle handle;
-        Project::GetActiveAssetManager().AddMemoryAsset(handle, Ref<Asset>(mesh));
-        m_FloorMesh = handle;
+        Project::GetActiveAssetManager().AddMemoryAsset(handle, Ref<Asset>(floor));
+        m_FloorMeshes[sideTiles] = handle;
         m_FloorProject = Project::GetActive().get();
-        return m_FloorMesh;
+        return handle;
     }
 
     void AssetPreviewRenderer::UpdateFloor(Placement& placement, bool shown)
@@ -666,15 +671,15 @@ namespace Nox
         }
         if (!placement.FloorInstances.empty() || placement.Asset == 0)
             return;
-        const AssetHandle floor = FloorMesh();
+        // Tiles of a power of ten of the asset's size, ten times its radius across (PreviewFloor), its top a little under the asset's
+        // lowest point (and under the grid drawn on it: the grid is depth tested against the floor), a tile corner under its centre.
+        const float tile = PreviewFloor::TileSize(placement.Radius);
+        const AssetHandle floor = FloorMesh(PreviewFloor::SideTiles(placement.Radius, tile));
         if (floor == 0)
             return;
-        // Under the asset's lowest point, a little lower than the grid drawn on it (the grid is depth tested against the floor),
-        // ten times the asset's radius across and never smaller than 4 m.
-        const double side = std::max(static_cast<double>(placement.Radius) * 10.0, static_cast<double>(WorldUnits::FromMeters(4.0f)));
         const double below = static_cast<double>(placement.Radius) * 0.002;
         const glm::dvec3 position(placement.Center.x, placement.Bottom - below, placement.Center.z);
-        const glm::dmat4 transform = glm::scale(glm::translate(glm::dmat4(1.0), position), glm::dvec3(side, 1.0, side));
+        const glm::dmat4 transform = glm::scale(glm::translate(glm::dmat4(1.0), position), glm::dvec3(static_cast<double>(tile)));
         MeshComponent mesh;
         mesh.Mesh = floor;
         mesh.SubmeshCount = UINT32_MAX;
@@ -922,6 +927,8 @@ namespace Nox
             std::filesystem::path map;
             if (!profile.EnvironmentCubeMap.empty() && Project::GetActive())
                 map = Project::GetActiveAssetDirectory() / profile.EnvironmentCubeMap;
+            else
+                map = DefaultPreviewEnvironment(); // (empty without the file: the sky)
             // A file that could not be read is not read again every frame (RetryEnvironment does); the sky stands in.
             if (!map.empty() && map == m_FailedEnvironment)
                 map.clear();
@@ -998,7 +1005,8 @@ namespace Nox
             const float cell = WorldUnits::FromMeters(std::max(std::pow(10.0f, std::round(std::log10(std::max(meters, 1e-6f)))), 0.01f));
             const glm::dvec3& origin = renderer->GetRenderOrigin();
             grid = Renderer2D::MakeGrid(placement.Center, origin, cell, 1, distance);
-            const float floorSide = std::max(placement.Radius * 10.0f, WorldUnits::FromMeters(4.0f));
+            const float floorTile = PreviewFloor::TileSize(placement.Radius);
+            const float floorSide = floorTile * static_cast<float>(PreviewFloor::SideTiles(placement.Radius, floorTile));
             grid.gridFadeSize = floorSide * 0.5f;
             grid.originC = static_cast<float>(placement.Bottom - origin.y);
             grid.originA = grid.centerA + 4.0f * grid.gridFadeSize;

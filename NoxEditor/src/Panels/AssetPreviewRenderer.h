@@ -158,9 +158,9 @@ namespace Nox
         void Submit(uint32_t view, Placement& placement, uint32_t width, uint32_t height, float framing = 1.0f,
                     float pitch = 22.0f, float yaw = -35.0f, const PreviewLighting& lighting = {}, const LivePreviewOptions* options = nullptr,
                     LivePreviewCamera* camera = nullptr, bool scene = false);
-        // The preview scene's floor mesh (a grey square in memory, one per project), made the first time it is needed; 0 without a
-        // project or renderer.
-        AssetHandle FloorMesh();
+        // The preview scene's floor (PreviewFloor): a slab `sideTiles` tiles across in tile units, in memory (one per size and project),
+        // made the first time it is needed -- its texture registered with the renderer the first time; 0 without a project or renderer.
+        AssetHandle FloorMesh(uint32_t sideTiles);
         // Puts the floor under the placement (shown) or takes it away.
         void UpdateFloor(Placement& placement, bool shown);
 
@@ -212,8 +212,9 @@ namespace Nox
         uint64_t m_Frame = 0;
         double m_LastUpdateSeconds = -1.0;
 
-        AssetHandle m_FloorMesh = 0;
-        const void* m_FloorProject = nullptr; // the project the floor mesh was made in (memory assets go with their project)
+        std::unordered_map<uint32_t, AssetHandle> m_FloorMeshes; // by tiles across
+        const void* m_FloorProject = nullptr; // the project the floor meshes were made in (memory assets go with their project)
+        bool m_FloorTextureRegistered = false;
         std::filesystem::path m_FailedEnvironment;
     };
 }
