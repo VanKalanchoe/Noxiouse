@@ -999,7 +999,9 @@ namespace Nox
             // An asset field (CreateAssetField): the texture itself as the picture; the list's "None" row clears it.
             auto assets = Project::GetActive() ? Project::GetActive()->GetEditorAssetManager() : nullptr;
             AssetFieldDesc desc;
-            desc.Current = (assets && !texturePath.empty()) ? assets->FindHandleByPath(texturePath, AssetType::Texture2D) : AssetHandle(0);
+            // Found as the renderer finds it (FindTextureAsset: an absolute path made relative to Assets, the cooked .ntex beside a
+            // source image), so the field shows the texture the preview draws -- the registry's exact path alone missed those.
+            desc.Current = (assets && !texturePath.empty()) ? FindTextureAsset(texturePath) : AssetHandle(0);
             desc.Types = { AssetType::Texture2D };
             desc.Name = texturePath.empty() ? std::string() : TexturePathDisplayName(texturePath);
             desc.OnAssign = [&texturePath, notifySavedRebuild](AssetHandle picked)

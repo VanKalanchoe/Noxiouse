@@ -645,6 +645,28 @@ namespace Nox
         uint64_t totalElements = static_cast<uint64_t>(texWidth) * texHeight * 4;
         uint64_t fp16SizeBytes = totalElements * sizeof(uint16_t);
 
+        // 16-bit floats end at 65504: a brighter value (an unclipped HDRI's sun reaches far past it) would become infinity, and
+        // the environment's filters (irradiance, pre-filtered reflections) multiply samples by weights of 0 -- infinity x 0 is NaN,
+        // drawn black over everything lit from that side. Clamped to the largest half instead (NaN to 0), and counted for the log.
+        constexpr float MaxHalf = 65504.0f;
+        uint64_t clamped = 0;
+        float brightest = 0.0f;
+        for (uint64_t i = 0; i < totalElements; ++i)
+        {
+            float& value = pixels[i];
+            if (!(value >= 0.0f)) // (NaN or negative)
+                value = 0.0f;
+            brightest = std::max(brightest, value);
+            if (value > MaxHalf)
+            {
+                value = MaxHalf;
+                ++clamped;
+            }
+        }
+        if (clamped > 0)
+            NOX_CORE_WARN("TextureImporter: {}: {} values brighter than 65504 (the 16-bit float limit; brightest {:.0f}) clamped to it",
+                          path.generic_string(), clamped, brightest);
+
         std::vector<uint16_t> fp16Data(totalElements);
         for (size_t i = 0; i < totalElements; i += 2)
         {
