@@ -14,6 +14,7 @@
 
 #include "NoxCore/Animation/AnimPose.h"
 #include "NoxCore/Asset/AssetManager.h"
+#include "NoxCore/Asset/Material.h"
 #include "NoxCore/Asset/MeshImporter.h"
 #include "NoxCore/Core/Application.h"
 #include "NoxCore/Core/WorldUnits.h"
@@ -257,6 +258,23 @@ namespace Nox
         });
     }
 
+    bool AssetPreviewRenderer::UsesMaterialShaders(const Placement& placement) const
+    {
+        for (AssetHandle asset : placement.Assets)
+        {
+            if (asset == 0 || !AssetManager::IsAssetHandleValid(asset) || AssetManager::GetAssetType(asset) != AssetType::Material ||
+                !AssetManager::IsAssetLoaded(asset))
+                continue;
+            if (Ref<Material> material = AssetManager::GetAsset<Material>(asset))
+            {
+                const MaterialData& data = material->GetData();
+                if (!data.SurfaceGraph.empty() || data.ShadingModel == MaterialShadingModel::CustomLit)
+                    return true;
+            }
+        }
+        return false;
+    }
+
     void AssetPreviewRenderer::Invalidate(AssetHandle handle)
     {
         // Keep the previous thumbnail visible while the replacement renders (prevents blank flashes in open editors / browser tiles).
@@ -457,6 +475,22 @@ namespace Nox
         Renderer* renderer = GetRenderer();
         if (!renderer)
             return;
+        // A material graph / Material Shader build finished (a graph or shader edited, or the project's first build): the thumbnails
+        // that draw them were drawn with the previous shaders (or the stand-in while it built): drawn again.
+        {
+            const Renderer::CustomLitStatus& status = renderer->GetCustomLitStatus();
+            const bool finished = (m_SeenCustomLitBuilding && !status.Building) || status.Version != m_SeenCustomLitVersion;
+            m_SeenCustomLitBuilding = status.Building;
+            m_SeenCustomLitVersion = status.Version;
+            if (finished)
+            {
+                const std::vector<AssetHandle> redraw(m_ShaderThumbnails.begin(), m_ShaderThumbnails.end());
+                for (AssetHandle asset : redraw)
+                    Invalidate(asset);
+                if (m_Job && m_Job->UsesShaders)
+                    Invalidate(m_Job->Asset); // (being drawn now, partly with the previous shaders)
+            }
+        }
         // Memory assets go with their project: a floor made in another project is gone.
         if (!m_FloorMeshes.empty() && m_FloorProject != Project::GetActive().get())
         {
@@ -518,6 +552,7 @@ namespace Nox
                 return;
             m_Job = Job{};
             m_Job->Asset = asset;
+            m_Job->Generation = m_Generations[asset];
         }
 
         Job& job = *m_Job;
@@ -533,6 +568,7 @@ namespace Nox
                 return;
             }
             job.IsPlaced = true;
+            job.UsesShaders = UsesMaterialShaders(job.Placed);
         }
 
         // Also while geometry pages it asked for are streaming in (§5.7.2), for a while.
@@ -551,8 +587,22 @@ namespace Nox
             if (auto existing = m_Thumbnails.find(job.Asset); existing != m_Thumbnails.end())
                 Renderer::DeferAssetRelease(existing->second);
             m_Thumbnails[job.Asset] = image;
-            m_StaleThumbnails.erase(job.Asset);
-            SaveCached(job.Asset, image);
+            if (job.UsesShaders)
+                m_ShaderThumbnails.insert(job.Asset);
+            else
+                m_ShaderThumbnails.erase(job.Asset);
+            if (m_Generations[job.Asset] != job.Generation)
+            {
+                // Edited while it was drawn (a material changed in its editor, a graph built meanwhile): shown until the drawing
+                // with the asset as it is now replaces it, and not saved to the cache.
+                m_StaleThumbnails.insert(job.Asset);
+                m_Requests[job.Asset] = m_Frame;
+            }
+            else
+            {
+                m_StaleThumbnails.erase(job.Asset);
+                SaveCached(job.Asset, image);
+            }
             if (m_Thumbnails.size() > MaxThumbnails)
             {
                 // The one not asked for the longest goes (its tile draws it again when it is back on screen).
@@ -568,6 +618,8 @@ namespace Nox
                 {
                     Renderer::DeferAssetRelease(oldest->second);
                     m_DiskChecked.erase(oldest->first); // back from the disk cache when it is asked for again
+                    m_ShaderThumbnails.erase(oldest->first);
+                    m_StaleThumbnails.erase(oldest->first);
                     m_Thumbnails.erase(oldest);
                 }
             }
@@ -589,6 +641,7 @@ namespace Nox
             Renderer::DeferAssetRelease(image);
         m_Thumbnails.clear();
         m_StaleThumbnails.clear();
+        m_ShaderThumbnails.clear();
         m_Requests.clear();
         m_Failed.clear();
         m_LastUsed.clear();

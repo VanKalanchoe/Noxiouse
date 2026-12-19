@@ -181,6 +181,8 @@ namespace Nox
             uint32_t Frames = 0;      // frames since it was placed (drawn in each)
             uint32_t WaitFrames = 0;  // frames waiting for its assets
             bool IsPlaced = false;
+            uint32_t Generation = 0;  // m_Generations[Asset] when it started: an edit meanwhile makes its image out of date
+            bool UsesShaders = false; // draws a material with a material graph or a Material Shader (redrawn after their builds)
         };
 
         struct LiveSlot
@@ -202,6 +204,12 @@ namespace Nox
         std::unordered_set<AssetHandle> m_DiskChecked;           // looked for on disk already (this session)
         std::vector<AssetHandle> m_DiskQueue;                    // to look for on disk (a few a frame)
         std::unordered_map<AssetHandle, uint32_t> m_Generations; // bumped by Invalidate: a readback of an older image is not saved
+        // Thumbnails that draw a material with a material graph or a Material Shader: drawn again when the renderer finishes building
+        // those (a graph edited, or the build still running when the thumbnail was drawn: it showed the previous shader).
+        std::unordered_set<AssetHandle> m_ShaderThumbnails;
+        uint64_t m_SeenCustomLitVersion = 0;
+        bool m_SeenCustomLitBuilding = false;
+        bool UsesMaterialShaders(const Placement& placement) const;
         std::optional<Job> m_Job;
 
         std::array<LiveSlot, MaxLiveSlots> m_LiveSlots;
