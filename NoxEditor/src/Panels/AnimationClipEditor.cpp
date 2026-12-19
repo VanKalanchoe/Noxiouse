@@ -1,4 +1,5 @@
 #include "AnimationClipEditor.h"
+#include "Panels/PreviewScene.h"
 
 #include <algorithm>
 #include <cmath>
@@ -286,6 +287,10 @@ namespace Nox
         speed->WidthMode = NoxUI::UISizeMode::Auto;
         speed->StyleClasses = { "FieldMedium" };
         controls->AddChild(speed);
+        Ref<NoxUI::UIButton> sceneSettings(new NoxUI::UIButton("Preview Scene Settings", []() { OpenPreviewSceneSettingsWindow(); }));
+        sceneSettings->Tooltip = "The preview's floor, light, environment and profile (Window > Preview Scene Settings)";
+        sceneSettings->WidthMode = NoxUI::UISizeMode::Auto;
+        controls->AddChild(sceneSettings);
         controls->AddChild(Muted("Preview Mesh"));
         Ref<NoxUI::UIButton> mesh(new NoxUI::UIButton("(none)"));
         NoxUI::UIButton* meshRaw = mesh.get();

@@ -14,6 +14,7 @@
 #include "Panels/InspectorWidgets.h"
 #include "Panels/PanelChrome.h"
 #include "Panels/LivePreviewImage.h"
+#include "Panels/PreviewScene.h"
 #include "NoxCore/Asset/Material.h"
 #include "NoxCore/Animation/AnimPose.h"
 #include "NoxCore/Animation/AnimationGraphInstance.h"
@@ -829,6 +830,7 @@ namespace Nox
         {
             Ref<Material> material = CreateRef<Material>();
             material->GetData().Name = m_Title + " (graph preview)";
+            m_MaterialView.Scene = true; // (as the Material window: on a floor in the preview scene)
             material->GetData().SurfaceGraph = AssetManager::GetMetadata(m_Handle).FilePath.generic_string();
             const AssetHandle handle;
             Project::GetActiveAssetManager().AddMemoryAsset(handle, Ref<Asset>(material));
@@ -871,9 +873,12 @@ namespace Nox
         bars->AddChild(PanelChrome::Filler());
         bars->AddChild(PanelChrome::Group("ViewportBar", {
             PanelChrome::ToggleButton("ViewportBarButton", "Preview Lights", "lucide:sun",
-                                      "Preview Lights: lit by its own lights (L + drag turns them); off: by the open scene's lights", true,
+                                      "Preview Lights: lit by the preview scene's light (L + drag turns it); off: by the open scene's lights", true,
                                       [this]() { return !m_MaterialView.Lighting.SceneLights; },
                                       [this](bool on) { m_MaterialView.Lighting.SceneLights = !on; }),
+            PanelChrome::Button("ViewportBarButton", "Preview Scene Settings", "lucide:settings-2",
+                                "Preview Scene Settings: the preview's floor, light, environment and profile (Window > Preview Scene Settings)", true,
+                                []() { OpenPreviewSceneSettingsWindow(); }),
             PanelChrome::Button("ViewportBarButton", "Reset View", "lucide:rotate-ccw", "Reset View: the first angle, distance and light", true, [this]()
             {
                 const LivePreviewOptions first;
@@ -2471,6 +2476,8 @@ namespace Nox
             });
             controls->AddChild(play);
             controls->AddChild(smallButton("Restart", [this]() { m_AnimPreview.reset(); }, "Every playhead from the start, the parameters back to their defaults"));
+            controls->AddChild(smallButton("Preview Scene Settings", []() { OpenPreviewSceneSettingsWindow(); },
+                                           "The preview's floor, light, environment and profile (Window > Preview Scene Settings)"));
             if (m_PreviewMesh == 0)
             {
                 m_PreviewBox->AddChild(MutedLabel("Pick a skeletal mesh to see the graph play (found from the graph's clips when it plays one)."));

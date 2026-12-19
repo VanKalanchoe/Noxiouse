@@ -1555,7 +1555,9 @@ struct PushConstantSkybox
     vec3 moonDiscRadiance;          // a full moon's, at the disc's centre above the atmosphere (0: no moon)
     float starIntensity;            // 0: no stars (daylight)
     uint32_t horizonBandIndex;      // sampled slot of the sky's horizon band (SkyHorizonBand*), ~0: the cubemap everywhere
-    uint32_t skyboxPad0;
+    // The environment's brightness here (an asset preview's Sky Light Intensity, which shows its environment also with its sky
+    // lighting off); 0: the uniforms' scaleIBLAmbient (Radiance Scale).
+    float environmentScale;
     uint32_t skyboxPad1;
     uint32_t skyboxPad2;
 };

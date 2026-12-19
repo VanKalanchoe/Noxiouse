@@ -5,6 +5,7 @@
 
 #include "NoxCore/Core/Input.h"
 #include "Panels/AssetPreviewRenderer.h"
+#include "Panels/PreviewScene.h"
 #include <NoxUI/Widgets/UIImage.h>
 
 namespace Nox
@@ -40,6 +41,12 @@ namespace Nox
             m_Last = e.Position;
             // L held: the preview's own lights turn instead (UE's Material Editor: "Hold down L and drag"), right / down
             // taking the key light right / down.
+            if (Input::IsKeyDown(Key::L) && !m_View->Lighting.SceneLights && m_View->Scene)
+            {
+                // In the preview scene: its directional light, fixed in the world (the Preview Scene Settings profile's).
+                TurnPreviewSceneLight(dx, -dy);
+                return true;
+            }
             if (Input::IsKeyDown(Key::L) && !m_View->Lighting.SceneLights)
             {
                 m_View->Lighting.LightYaw = std::fmod(m_View->Lighting.LightYaw + dx, 360.0f);

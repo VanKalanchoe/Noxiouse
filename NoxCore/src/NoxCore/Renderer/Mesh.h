@@ -76,7 +76,17 @@ namespace Nox
         // Frees the GPU geometry now (its ranges are returned once frames in flight are done with them) and leaves the mesh
         // empty: entities drawing it register again, with whatever replaced it (DynamicMeshes swapping in new geometry).
         void ReleaseGeometry();
-        
+        // A mesh made in memory, not loaded from a file (the asset windows' preview floor): one submesh (Renderer::UploadMesh's)
+        // with its material. The mesh owns the geometry from here (freed with it).
+        void SetGeometry(const MeshHandle& submesh, std::string name, MaterialData material)
+        {
+            ReleaseGeometry();
+            m_SubMeshes = { submesh };
+            m_SubmeshNames = { std::move(name) };
+            m_Materials = { std::move(material) };
+            m_MaterialAssets = { AssetHandle(0) };
+        }
+
     private:
         friend class MeshImporter;
         friend class DynamicMeshes;

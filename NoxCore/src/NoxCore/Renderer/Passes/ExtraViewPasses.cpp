@@ -104,7 +104,10 @@ namespace Nox
     void Renderer::addExtraViewPasses()
     {
         for (ExtraView& view : m_extraViews)
+        {
             view.Recorded = false;
+            view.ShadowMap = RGTexture{};
+        }
         if (!m_isEditor)
             return;
 
@@ -202,6 +205,16 @@ namespace Nox
             }
             const nri::Extent2D extent{ view.Size.width * scale, view.Size.height * scale };
 
+            // An asset preview's scene (SetExtraViewScene): its shadow map, and the environment drawn behind it (the preview scene's
+            // environment cube: an HDR file's or the procedural sky's, without sun disc, moon or stars -- UE's Show Environment).
+            view.ShadowMap = addExtraViewShadowPasses(index);
+            const RGTexture shadowMap = view.ShadowMap;
+            const PreviewEnvironment& previewEnvironment = view.Scene.SceneEnvironment ? m_previewSceneEnvironment : m_previewEnvironment;
+            const uint32_t backdropCube = view.Preview && view.Scene.ShowEnvironment && previewEnvironment.Ready && view.LightCount > 0
+                ? previewEnvironment.Environment->GetDescriptorIndexSlot() : ~0u;
+            // (scaled by Sky Light Intensity, whether or not Use Sky Lighting lights the asset)
+            const float backdropScale = view.Scene.SkyLightIntensity;
+
             m_renderGraph.AddPass(kForwardNames[index], RGPassFlags::Raster,
                 [&](RGBuilder& builder)
                 {
@@ -221,6 +234,9 @@ namespace Nox
                     // The forward shading's shadow rays (ray query).
                     if (resources.TLAS.IsValid())
                         builder.Read(resources.TLAS, RGBufferAccess::AccelerationStructureRead);
+                    // An asset preview's own shadow map (read through its uniforms' cascade table).
+                    if (shadowMap.IsValid())
+                        builder.Read(shadowMap);
                     builder.SetRenderArea(extent);
                     ReadGpuScene(builder, resources);
                     ReadViewDraws(builder, draws);
@@ -232,7 +248,7 @@ namespace Nox
                         builder.Write(resources.MipFeedback);
                     }
                 },
-                [this, draws, uniformBuffer, skyboxSun, preview = view.Preview, flags, unlit, viewVoxels, eye = view.Position](RGPassContext& context)
+                [this, draws, uniformBuffer, skyboxSun, preview = view.Preview, flags, unlit, viewVoxels, eye = view.Position, backdropCube, backdropScale](RGPassContext& context)
                 {
                     nri::CommandBuffer& cmd = context.Cmd();
                     const uint64_t uniforms = bufferReadRef(*uniformBuffer);
@@ -295,6 +311,24 @@ namespace Nox
                         shaderio::PushConstantSkybox skyboxPush = skyboxSun;
                         skyboxPush.matrixReference = uniforms;
                         skyboxPush.cubemapIndex = m_environmentCubemap->GetDescriptorIndexSlot();
+                        cmd.pushData(&skyboxPush, sizeof(shaderio::PushConstantSkybox));
+                        nri::drawMeshTasks(cmd, 1, 1, 1);
+                    }
+                    // An asset preview's environment behind it (Show Environment): its own cube, no discs, no stars, no horizon band.
+                    else if (m_skyboxPipeline && preview && backdropCube != ~0u && !(flags & ExtraViewNoSky))
+                    {
+                        cmd.bindPipeline(NRI_PIPELINE_BIND_POINT_GRAPHICS, m_skyboxPipeline);
+                        cursor.boundPipeline = &m_skyboxPipeline;
+                        cmd.setCullMode(NRI_CULL_MODE_NONE);
+                        cmd.setDepthWriteEnable(false);
+                        cmd.setColorBlendEnable(0, false);
+
+                        shaderio::PushConstantSkybox skyboxPush{};
+                        skyboxPush.matrixReference = uniforms;
+                        skyboxPush.cubemapIndex = backdropCube;
+                        skyboxPush.skyTransmittanceIndex = ~0u;
+                        skyboxPush.horizonBandIndex = ~0u;
+                        skyboxPush.environmentScale = backdropScale; // (0: black, as the uniforms' scale is then 0 too)
                         cmd.pushData(&skyboxPush, sizeof(shaderio::PushConstantSkybox));
                         nri::drawMeshTasks(cmd, 1, 1, 1);
                     }

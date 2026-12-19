@@ -62,6 +62,10 @@ namespace Nox
         std::vector<glm::mat4> Bones;
         // The Mesh window's Morph Targets tab: weights by target name this frame (a target not named: its default weight).
         std::map<std::string, float> MorphWeights;
+        // Shown in the preview scene (UE's asset editors; PreviewScene.h, the current Preview Scene Settings profile): a floor under
+        // the asset with the grid on it, one directional light that casts shadows and the profile's environment behind and as sky
+        // lighting. Off: the asset alone on the dark backdrop, lit by the two camera-relative lights (as the thumbnails are).
+        bool Scene = false;
     };
 
     // Where a live preview's camera was last frame, for what the window draws over the picture (the Mesh window's bones): a point in
@@ -120,6 +124,10 @@ namespace Nox
         // preview), square at `size` pixels; the same stage as GetAnimationPreview (one of them a frame). `sources`: assets it uses
         // (kept loaded). Call every frame it is shown.
         Texture2D* GetPosePreview(AssetHandle mesh, const std::vector<glm::mat4>& bones, const std::vector<AssetHandle>& sources, uint32_t size);
+        // The preview scene's Environment Cube Map when it could not be read (the sky of a new scene is shown instead); empty: none.
+        const std::filesystem::path& GetFailedEnvironment() const { return m_FailedEnvironment; }
+        // Reads the Environment Cube Map again (it was fixed on disk, or picked again).
+        void RetryEnvironment() { m_FailedEnvironment.clear(); }
         // The assets on the stage right now (EditorLayer::UnloadUnusedAssets keeps them loaded).
         void CollectAssetReferences(std::unordered_set<AssetHandle>& out) const;
 
@@ -134,6 +142,8 @@ namespace Nox
             glm::dvec3 Center{ 0.0 }; // world (double precision: large world coordinates)
             glm::vec3 LocalCenter{ 0.0f }; // the same point in the asset's own space
             float Radius = 1.0f;
+            double Bottom = 0.0; // the lowest point of its bounds (world y): where the preview scene's floor goes
+            std::vector<uint32_t> FloorInstances; // the preview scene's floor under it, while shown
         };
         // Puts the asset (a mesh, or a material on the sphere) on the stage `stageOffset` from the render origin; false while its assets still load
         // (allowStandIns: the mesh's embedded materials may stand in for .nmat files still loading).
@@ -144,9 +154,15 @@ namespace Nox
         // From the front right and a little above by default (pitch / yaw in degrees), the bounds' sphere filling the view times framing.
         // Lit by the preview's own lights unless lighting says the scene's (thumbnails and the animation preview: always its own).
         // `options` (a live preview's): its view modes and LOD settings; `camera`: where its camera is, for GetLivePreviewCamera.
-        void Submit(uint32_t view, const Placement& placement, uint32_t width, uint32_t height, float framing = 1.0f,
+        // `scene`: in the preview scene (LivePreviewOptions::Scene): floor, grid, the profile's light, environment and shadows.
+        void Submit(uint32_t view, Placement& placement, uint32_t width, uint32_t height, float framing = 1.0f,
                     float pitch = 22.0f, float yaw = -35.0f, const PreviewLighting& lighting = {}, const LivePreviewOptions* options = nullptr,
-                    LivePreviewCamera* camera = nullptr);
+                    LivePreviewCamera* camera = nullptr, bool scene = false);
+        // The preview scene's floor mesh (a grey square in memory, one per project), made the first time it is needed; 0 without a
+        // project or renderer.
+        AssetHandle FloorMesh();
+        // Puts the floor under the placement (shown) or takes it away.
+        void UpdateFloor(Placement& placement, bool shown);
 
         // The thumbnail cache on disk: <project>/Cache/Thumbnails/<handle>.nthumb (width, height, the image's 4-byte texels).
         static std::filesystem::path CachePath(AssetHandle handle);
@@ -194,5 +210,10 @@ namespace Nox
         std::vector<glm::mat4> m_AnimatedBones;
         uint64_t m_AnimatedRequestedFrame = 0;
         uint64_t m_Frame = 0;
+        double m_LastUpdateSeconds = -1.0;
+
+        AssetHandle m_FloorMesh = 0;
+        const void* m_FloorProject = nullptr; // the project the floor mesh was made in (memory assets go with their project)
+        std::filesystem::path m_FailedEnvironment;
     };
 }

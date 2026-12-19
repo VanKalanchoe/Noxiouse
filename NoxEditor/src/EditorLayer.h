@@ -20,6 +20,7 @@
 #include "Panels/MixerPanel.h"
 #include "Panels/ProfilerPanel.h"
 #include "Panels/RenderGraphPanel.h"
+#include "Panels/PreviewScene.h"
 #include "Panels/WorldPartitionPanel.h"
 #include "Panels/ProjectSettingsPanel.h"
 #include "Panels/RendererSettingsPanel.h"
@@ -451,6 +452,7 @@ namespace Nox
         MixerPanel m_MixerPanel;                   // Window > Mixer (A1)
         ProfilerPanel m_ProfilerPanel;             // Window > Profiler (P1)
         RenderGraphPanel m_RenderGraphPanel;       // Window > Render Graph (P1)
+        PreviewSceneSettingsWindow m_PreviewSceneWindow; // Window > Preview Scene Settings (the asset windows' preview scene)
         Scope<HLODBuilder> m_HLODBuild;              // Build HLODs: a step a frame while it runs
         void StartHLODBuild();
         void CancelHLODBuild(const char* reason); // (the scene changes, Play / Simulate start)
