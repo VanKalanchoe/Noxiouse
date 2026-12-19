@@ -46,6 +46,7 @@ namespace Nox
         void RebuildSections();
         void SetShape(PrimitiveShape shape);
         void RefreshLightsButton(); // "on" while the preview has its own lights
+        void RebuildTabs();         // Details / Preview Scene Settings over the filter
 
         Ref<NoxUI::UIStackBox> m_Body; // the sections (InspectorSections)
         Ref<NoxUI::UIElement> m_SaveButton;
@@ -60,5 +61,9 @@ namespace Nox
         std::unordered_map<std::string, bool> m_ExpandedSections;
         std::string m_LastRenderingStyle;
         bool m_Rebuild = true;
+        bool m_ShowPreviewScene = false;     // the Preview Scene Settings tab is shown (else Details)
+        Ref<NoxUI::UIStackBox> m_TabRow;
+        bool m_RebuildTabs = false;
+        uint64_t m_SeenPreviewSceneVersion = 0; // PreviewSceneProfiles::ListVersion the tab was built at
     };
 }

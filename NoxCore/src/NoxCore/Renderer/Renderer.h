@@ -678,6 +678,28 @@ namespace Nox
         // PreviewRenderUtility and Godot's material preview do not use the open scene's either): a procedural sky (without clouds)
         // rendered once into textures of its own, again only when the settings change. Main thread.
         void SetPreviewEnvironment(const SkyAtmosphereSettings& settings);
+        // The asset windows' preview scene environment (UE's Preview Scene Settings: Environment Cube Map, Lighting Rig Rotation): an
+        // HDR panorama (.hdr) or a DDS cubemap, turned by `rotation` (radians, round world +Y), or -- an empty path -- the
+        // procedural sky `sky` (without clouds). A second set of textures beside SetPreviewEnvironment's: the thumbnails keep theirs,
+        // so they look the same whatever the windows show. Converted and filtered inside a frame (no wait) when anything changed; a
+        // file is read again only when the path changes. False when the file cannot be read (the previous environment stays).
+        // Main thread.
+        bool SetPreviewSceneEnvironment(const std::filesystem::path& map, float rotation, const SkyAtmosphereSettings& sky);
+        // An asset preview's scene (the Material, Mesh and animation windows: UE's Preview Scene Settings), kept until set again.
+        // Main thread.
+        struct ExtraViewScene
+        {
+            bool SceneEnvironment = false;  // lit by SetPreviewSceneEnvironment's environment (else SetPreviewEnvironment's)
+            bool ShowEnvironment = false;   // that environment drawn behind the asset (UE's Show Environment); else the dark backdrop
+            bool SkyLighting = true;        // ambient light and reflections from the environment (UE's Use Sky Lighting)
+            float SkyLightIntensity = 1.0f; // scales the environment's light and its picture behind (UE's Sky Light Intensity)
+            // The view's first own light (SetExtraViewLights) casts shadows: a shadow map of the view's own, square to the light,
+            // covering the sphere ShadowCenter / ShadowRadius (world) -- the asset and the floor under it.
+            bool Shadows = false;
+            glm::dvec3 ShadowCenter{ 0.0 };
+            float ShadowRadius = 0.0f;
+        };
+        void SetExtraViewScene(uint32_t index, const ExtraViewScene& scene);
         // A ray against the scene's geometry (ray query on the TLAS: the real surface, not bounding boxes), answered a frame or two
         // later on the main thread: the distance to the first opaque surface, or a miss (also without ray tracing / a TLAS).
         // Up to shaderio::EDITOR_RAYCAST_MAX a frame; more wait for the next one.
@@ -1664,7 +1686,10 @@ namespace Nox
         // view's side planes) and its depth pass into `map`, through `uniformBuffer` (the view's copy of the uniforms).
         void addSunDepthPasses(const char* cullName, const char* depthName, const char* voxelCullName, RGTexture map, uint32_t resolution,
                                const glm::mat4& viewProj, const glm::vec3& lightForward, nri::Buffer* uniformBuffer, nri::Buffer* cullViewBuffer,
-                               float slopeBiasClamp);
+                               float slopeBiasClamp, bool voxels = true, bool depthClamp = true);
+        // An asset preview's shadow map (ExtraViewScene::Shadows): its view, the depth pass, the table the forward pass looks it up
+        // through (Passes/ExtraViewPasses.cpp). Invalid when the view has none this frame.
+        RGTexture addExtraViewShadowPasses(uint32_t index);
         void createShadowMapPipelines(bool forceCompile = false);
         // Local lights' shadow maps (Passes/ShadowMapPasses.cpp): which lights, their views and tiles, culling per light, one depth pass
         // into the atlas; after Compile the atlas slot, the per-light view table and each view's copy of the uniforms.
@@ -3129,6 +3154,18 @@ namespace Nox
             std::vector<nri::Buffer> LightBuffers;
             std::vector<void*> LightBuffersMapped;
             ExtraViewLod Lod; // SetExtraViewLod
+            ExtraViewScene Scene; // SetExtraViewScene
+            // Its shadow map (Scene.Shadows): per frame slot the depth pass's uniforms and culling view and the cascade table the
+            // forward pass reads; this frame's map (graph-owned) and its table.
+            std::vector<nri::Buffer> ShadowUniformBuffers;
+            std::vector<void*> ShadowUniformBuffersMapped;
+            std::vector<nri::Buffer> ShadowCullViewBuffers;
+            std::vector<nri::Buffer> ShadowCascadeBuffers;
+            std::vector<void*> ShadowCascadeBuffersMapped;
+            RGTexture ShadowMap;
+            glm::mat4 ShadowView{ 1.0f };
+            glm::mat4 ShadowProjection{ 1.0f };
+            shaderio::GpuShadowCascades ShadowCascades{};
         };
         std::array<ExtraView, MaxExtraViews> m_extraViews;
         // Images taken this frame (TakeExtraViewTexture): the present pass reads them once more, so the graph orders their last write
@@ -3567,8 +3604,21 @@ namespace Nox
             SkyAtmosphereSettings Settings;
             bool Dirty = false;
             bool Ready = false;
+            bool LutsDirty = true; // the atmosphere changed (a moving sun alone keeps the LUTs)
+            // SetPreviewSceneEnvironment's file (none: the procedural sky): the image as loaded (a panorama, or a cube: MapIsCube),
+            // turned by MapRotation (radians) when it is converted into Environment.
+            std::filesystem::path MapPath;
+            Ref<Texture2D> Map;
+            bool MapIsCube = false;
+            float MapRotation = 0.0f;
         };
-        PreviewEnvironment m_previewEnvironment;
+        // Its textures, once (SetPreviewEnvironment, SetPreviewSceneEnvironment).
+        void createPreviewEnvironmentResources(PreviewEnvironment& preview);
+        void addPreviewEnvironmentPass(PreviewEnvironment& preview, const char* name);
+        PreviewEnvironment m_previewEnvironment;      // the thumbnails' (and the previews without a scene)
+        PreviewEnvironment m_previewSceneEnvironment; // the asset windows' preview scene (SetPreviewSceneEnvironment)
+        nri::Pipeline m_previewEquirectPipeline;      // EquirectToCubemap.slang: a panorama into the scene environment's cube
+        nri::Pipeline m_previewCubeResamplePipeline;  // CubemapResample.slang: a DDS cubemap into it
         HeightFogSettings m_heightFog;
         bool m_proceduralSkyActive = false;
         bool m_skyLutsDirty = false;

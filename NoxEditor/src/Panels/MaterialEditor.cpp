@@ -4,6 +4,8 @@
 #include "Panels/LivePreviewImage.h"
 #include "Panels/InspectorWidgets.h"
 #include "Panels/MaterialEdits.h"
+#include "Panels/PanelTabButton.h"
+#include "Panels/PreviewScene.h"
 #include "NoxCore/Asset/AssetManager.h"
 #include "NoxCore/Asset/EditorAssetManager.h"
 #include "NoxCore/Asset/Material.h"
@@ -87,6 +89,7 @@ namespace Nox
     {
         m_View.Pitch = kDefaultPitch;
         m_View.Yaw = kDefaultYaw;
+        m_View.Scene = true; // (UE's Material Editor: the preview shape in the preview scene, on a floor, casting a shadow)
     }
 
     Ref<NoxUI::UIElement> MaterialEditor::BuildUI()
@@ -174,7 +177,7 @@ namespace Nox
         }
         // The preview's own lights (on) or the open scene's (off): AssetPreviewRenderer's PreviewLighting.
         m_LightsButton = MakeBarButton("ViewportBarButton", "Preview Lights", "lucide:sun",
-            "Preview Lights: lit by its own lights (L + drag turns them); off: by the open scene's lights", true, [this]()
+            "Preview Lights: lit by the preview scene's light (Preview Scene Settings; L + drag turns it); off: by the open scene's lights", true, [this]()
         {
             m_View.Lighting.SceneLights = !m_View.Lighting.SceneLights;
             RefreshLightsButton();
@@ -217,7 +220,13 @@ namespace Nox
             m_Rebuild = true;
         };
         Ref<NoxUI::UIElement> filterRef = filter;
-        auto header = NoxUI::VStack(0.0f, { filterRef }).FillWidth().Get();
+        // Details and Preview Scene Settings (UE's Material Editor has both as tabs beside its viewport).
+        m_TabRow = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Horizontal, 2.0f);
+        m_TabRow->WidthMode = NoxUI::UISizeMode::Fill;
+        m_TabRow->HeightMode = NoxUI::UISizeMode::Auto;
+        RebuildTabs();
+        Ref<NoxUI::UIElement> tabsRef = m_TabRow;
+        auto header = NoxUI::VStack(0.0f, { tabsRef, filterRef }).FillWidth().Get();
         header->StyleClass = "InspectorHeader";
         header->PaddingFromStyle = true;
         header->HeightMode = NoxUI::UISizeMode::Auto;
@@ -248,6 +257,30 @@ namespace Nox
         for (int i = 0; i < 3; ++i)
             if (m_ShapeButtons[i])
                 m_ShapeButtons[i]->StyleVariant = shapes[i] == shape ? "on" : "";
+    }
+
+    void MaterialEditor::RebuildTabs()
+    {
+        m_RebuildTabs = false;
+        if (!m_TabRow)
+            return;
+        m_TabRow->ClearChildren();
+        auto add = [this](bool previewScene, const char* text, const char* icon, const char* tooltip)
+        {
+            Ref<PanelTabButton> button(new PanelTabButton(text, icon, m_ShowPreviewScene == previewScene, [this, previewScene]()
+            {
+                if (m_ShowPreviewScene == previewScene)
+                    return;
+                m_ShowPreviewScene = previewScene;
+                m_Rebuild = true;
+                m_RebuildTabs = true; // (in Update: the tab clicked is inside the row)
+            }));
+            button->Tooltip = tooltip;
+            m_TabRow->AddChild(button);
+        };
+        add(false, "Details", "lucide:sliders-horizontal", "The material's properties");
+        add(true, "Preview Scene Settings", "lucide:sun",
+            "Preview Scene Settings: the floor, light, environment and profile every asset window's preview shows (Unreal's tab of that name)");
     }
 
     void MaterialEditor::RefreshLightsButton()
@@ -314,6 +347,10 @@ namespace Nox
                 m_Rebuild = true;
             }
         }
+        if (m_RebuildTabs)
+            RebuildTabs();
+        if (m_ShowPreviewScene && PreviewSceneProfiles::Get().ListVersion() != m_SeenPreviewSceneVersion)
+            m_Rebuild = true; // (the profiles changed in another window)
         if (!m_Rebuild)
             return; // (the rows follow the material themselves: UIElement::OnSync)
         RebuildSections();
@@ -322,6 +359,15 @@ namespace Nox
     void MaterialEditor::RebuildSections()
     {
         m_Body->ClearChildren();
+        if (m_ShowPreviewScene)
+        {
+            m_Rebuild = false;
+            m_SeenPreviewSceneVersion = PreviewSceneProfiles::Get().ListVersion();
+            UILayer* sceneLayer = Application::Get().GetUILayer();
+            BuildPreviewSceneSettings(m_Body, sceneLayer ? &sceneLayer->GetContext() : nullptr, m_ExpandedSections, m_Filter,
+                                      [this]() { m_Rebuild = true; });
+            return;
+        }
         Ref<Material> material = AssetManager::GetAsset<Material>(m_Handle);
         if (!material)
         {

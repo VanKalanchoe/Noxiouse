@@ -1,6 +1,8 @@
 #include "MeshEditor.h"
 
 #include "Panels/InspectorWidgets.h"
+#include "Panels/PanelTabButton.h"
+#include "Panels/PreviewScene.h"
 #include "NoxCore/Animation/AnimPose.h"
 #include "NoxCore/Animation/AnimationSequence.h"
 #include "NoxCore/Animation/Skeleton.h"
@@ -173,6 +175,12 @@ namespace Nox
                 const float dx = (e.Position.x - m_Last.x) * 0.4f;
                 const float dy = (e.Position.y - m_Last.y) * 0.4f;
                 m_Last = e.Position;
+                if (Input::IsKeyDown(Key::L) && !m_View->Lighting.SceneLights && m_View->Scene)
+                {
+                    // The preview scene's light, fixed in the world (the current Preview Scene Settings profile's).
+                    TurnPreviewSceneLight(dx, -dy);
+                    return true;
+                }
                 if (Input::IsKeyDown(Key::L) && !m_View->Lighting.SceneLights)
                 {
                     m_View->Lighting.LightYaw = std::fmod(m_View->Lighting.LightYaw + dx, 360.0f);
@@ -402,33 +410,7 @@ namespace Nox
             return true;
         }
 
-        // An outline / Details tab: icon and name, the theme's underline under the shown one (Tab / Tab.active, as the Input
-        // Settings' context tabs; theme classes PanelTab / PanelTab.active).
-        class OutlineTabButton final : public NoxUI::UIButton
-        {
-        public:
-            OutlineTabButton(const std::string& text, const char* icon, bool active, std::function<void()> onClick)
-                : NoxUI::UIButton(text, std::move(onClick))
-            {
-                StyleClass = active ? "PanelTab.active" : "PanelTab";
-                Icon = icon;
-                AutoIcon = false;
-                WidthMode = NoxUI::UISizeMode::Auto;
-                VAlign = NoxUI::UIAlignment::Center;
-            }
-
-            void OnPaint(NoxUI::UIDrawList& drawList, const NoxUI::UITheme& theme) override
-            {
-                NoxUI::UIButton::OnPaint(drawList, theme);
-                if (StyleClass != "PanelTab.active")
-                    return;
-                const NoxUI::UIRect& b = GetBounds();
-                const float inset = std::min(GetStyle().Metric("underline_inset", 10.0f), b.Width() * 0.2f);
-                const float height = GetStyle().Metric("underline_height", 2.0f);
-                drawList.AddRoundedRect({ b.Min.x + inset, b.Max.y - height }, { b.Max.x - inset, b.Max.y },
-                                        theme.GetToken("Accent", { 1.0f, 1.0f, 1.0f, 1.0f }), glm::vec4(1.0f));
-            }
-        };
+        using OutlineTabButton = PanelTabButton;
 
         // The preview's stats at its top left, as Unreal's mesh editors print them over the viewport ("LOD: 0", "Triangles: ...",
         // "Vertices: ..."): a line each, shadowed so they read on any background. Not hit-tested (the preview turns under it).
@@ -488,6 +470,7 @@ namespace Nox
         m_View.Pitch = kDefaultPitch;
         m_View.Yaw = kDefaultYaw;
         m_View.Lod.Own = true;
+        m_View.Scene = true; // (UE's Static / Skeletal Mesh editors: the asset on a floor in the preview scene)
         m_Tab = m_Type == AssetType::Mesh ? OutlineTab::Skeleton : OutlineTab::Nodes;
     }
 
@@ -763,7 +746,7 @@ namespace Nox
             RefreshViewButtons();
         });
         m_LightsButton = MakeBarButton("ViewportBarButton", "Preview Lights", "lucide:sun",
-            "Preview Lights: lit by its own lights (L + drag turns them); off: by the open scene's lights", true, [this]()
+            "Preview Lights: lit by the preview scene's light (Preview Scene Settings; L + drag turns it); off: by the open scene's lights", true, [this]()
         {
             m_View.Lighting.SceneLights = !m_View.Lighting.SceneLights;
             RefreshViewButtons();
@@ -1103,6 +1086,9 @@ namespace Nox
             m_RebuildHeader = false;
             RebuildOutlineHeader();
         }
+        // The Preview Scene Settings tab follows the profiles changed in another window (one picked, added, removed).
+        if (m_DetailsTab == DetailsTab::PreviewScene && PreviewSceneProfiles::Get().ListVersion() != m_SeenPreviewSceneVersion)
+            m_RebuildDetails = true;
         if (m_RebuildDetailsHeader)
         {
             m_RebuildDetailsHeader = false;
@@ -1447,6 +1433,14 @@ namespace Nox
             RebuildMorphTargets();
             return;
         }
+        if (m_DetailsTab == DetailsTab::PreviewScene)
+        {
+            m_SeenPreviewSceneVersion = PreviewSceneProfiles::Get().ListVersion();
+            UILayer* sceneLayer = Application::Get().GetUILayer();
+            BuildPreviewSceneSettings(m_Details, sceneLayer ? &sceneLayer->GetContext() : nullptr, m_ExpandedSections, Lower(m_Filter),
+                                      [this]() { m_RebuildDetails = true; });
+            return;
+        }
         m_Details->ClearChildren();
         const MeshView mesh = ViewOf(m_Handle);
         if (!mesh)
@@ -1676,8 +1670,10 @@ namespace Nox
         if (m_Type == AssetType::Mesh)
             addTab(DetailsTab::MorphTargets, m_MorphTargets.empty() ? std::string("Morph Targets") : std::format("Morph Targets ({})", m_MorphTargets.size()),
                    "lucide:smile", "Morph Targets: weights for the preview only (an entity's weights are set in its Mesh component)");
+        addTab(DetailsTab::PreviewScene, "Preview Scene Settings", "lucide:sun",
+               "Preview Scene Settings: the floor, light, environment and profile every asset window's preview shows (Unreal's tab of that name)");
         m_DetailsHeader->AddChild(tabRow);
-        auto filter = NoxUI::MakeUI<NoxUI::UISearchBar>(m_DetailsTab == DetailsTab::Details ? "Filter properties" : "Search morph targets");
+        auto filter = NoxUI::MakeUI<NoxUI::UISearchBar>(m_DetailsTab == DetailsTab::MorphTargets ? "Search morph targets" : "Filter properties");
         filter->WidthMode = NoxUI::UISizeMode::Fill;
         filter->OnSearchChanged = [this](const std::string& text)
         {

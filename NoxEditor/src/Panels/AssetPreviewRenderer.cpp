@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <cfloat>
+#include <chrono>
 #include <cmath>
 #include <cstring>
 #include <fstream>
@@ -13,17 +14,20 @@
 
 #include "NoxCore/Animation/AnimPose.h"
 #include "NoxCore/Asset/AssetManager.h"
+#include "NoxCore/Asset/MeshImporter.h"
 #include "NoxCore/Core/Application.h"
 #include "NoxCore/Core/WorldUnits.h"
 #include "NoxCore/Project/Project.h"
 #include "NoxCore/Renderer/EditorCamera.h"
 #include "NoxCore/Renderer/Mesh.h"
 #include "NoxCore/Renderer/Renderer.h"
+#include "NoxCore/Renderer/Renderer2D.h"
 #include "NoxCore/Animation/Skeleton.h"
 #include "NoxCore/Scene/Components.h"
 #include "NoxCore/Scene/ModelInstance.h"
 #include "NoxCore/Scene/Prefab.h"
 #include "NoxCore/Scene/PrefabInstance.h"
+#include "Panels/PreviewScene.h"
 
 namespace Nox
 {
@@ -327,7 +331,7 @@ namespace Nox
         renderer->SetMeshInstancesBones(slot.Placed.Instances, options.Bones);
         if (!options.MorphWeights.empty())
             renderer->SetMeshInstancesMorphWeights(slot.Placed.Instances, options.MorphWeights);
-        Submit(view, slot.Placed, width, height, options.Zoom, options.Pitch, options.Yaw, options.Lighting, &options, &slot.Camera);
+        Submit(view, slot.Placed, width, height, options.Zoom, options.Pitch, options.Yaw, options.Lighting, &options, &slot.Camera, options.Scene);
         return renderer->GetExtraViewTexture(view);
     }
 
@@ -389,8 +393,9 @@ namespace Nox
         else
             renderer->SetMeshInstancesBones(m_Animated.Instances, {});
 
-        // Framed a little wider than the rest pose's bounds: the animation moves out of them.
-        Submit(Renderer::AnimationPreviewView, m_Animated, size, size, 1.3f);
+        // Framed a little wider than the rest pose's bounds: the animation moves out of them. In the preview scene, as UE's
+        // Animation Sequence editor shows its character (on a floor, lit by the profile's light, casting a shadow).
+        Submit(Renderer::AnimationPreviewView, m_Animated, size, size, 1.3f, 22.0f, -35.0f, {}, nullptr, nullptr, true);
         return renderer->GetExtraViewTexture(Renderer::AnimationPreviewView);
     }
 
@@ -414,7 +419,7 @@ namespace Nox
         m_AnimatedSources = sources;
         m_AnimatedBones = bones;
         renderer->SetMeshInstancesBones(m_Animated.Instances, m_AnimatedBones);
-        Submit(Renderer::AnimationPreviewView, m_Animated, size, size, 1.3f);
+        Submit(Renderer::AnimationPreviewView, m_Animated, size, size, 1.3f, 22.0f, -35.0f, {}, nullptr, nullptr, true);
         return renderer->GetExtraViewTexture(Renderer::AnimationPreviewView);
     }
 
@@ -435,14 +440,28 @@ namespace Nox
             for (AssetHandle asset : m_AnimatedSources)
                 out.insert(asset);
         }
+        if (m_FloorMesh != 0)
+            out.insert(m_FloorMesh);
     }
 
     void AssetPreviewRenderer::Update()
     {
         ++m_Frame;
+        // The preview scene's profiles (the open project's; Rotate Sky and Directional Lighting turns with the time passed).
+        const double now = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+        const float deltaSeconds = m_LastUpdateSeconds < 0.0 ? 0.0f : static_cast<float>(std::min(now - m_LastUpdateSeconds, 0.25));
+        m_LastUpdateSeconds = now;
+        PreviewSceneProfiles::Get().Update(deltaSeconds);
+
         Renderer* renderer = GetRenderer();
         if (!renderer)
             return;
+        // Memory assets go with their project: a floor made in another project is gone.
+        if (m_FloorMesh != 0 && m_FloorProject != Project::GetActive().get())
+        {
+            m_FloorMesh = 0;
+            m_FloorProject = nullptr;
+        }
 
         // Live previews are drawn while Material Editors show them; unused slots are released after a frame.
         for (uint32_t i = 0; i < MaxLiveSlots; ++i)
@@ -557,6 +576,7 @@ namespace Nox
 
     void AssetPreviewRenderer::Clear()
     {
+        PreviewSceneProfiles::Get().Unload(); // (saves a change not saved yet, into the project it was made in)
         for (LiveSlot& slot : m_LiveSlots)
             Remove(slot.Placed);
         Remove(m_Animated);
@@ -580,6 +600,86 @@ namespace Nox
                 renderer->ReleaseExtraView(Renderer::LivePreviewView + i);
             renderer->ReleaseExtraView(Renderer::AnimationPreviewView);
         }
+        if (m_FloorMesh != 0 && Project::GetActive() && m_FloorProject == Project::GetActive().get())
+            Project::GetActiveAssetManager().RemoveMemoryAsset(m_FloorMesh);
+        m_FloorMesh = 0;
+        m_FloorProject = nullptr;
+        m_FailedEnvironment.clear();
+    }
+
+    AssetHandle AssetPreviewRenderer::FloorMesh()
+    {
+        if (m_FloorMesh != 0)
+            return m_FloorMesh;
+        if (!GetRenderer() || !Project::GetActive())
+            return 0;
+
+        // A square of 1 x 1 world units on the XZ plane facing up (scaled to the asset where it is placed), UVs 0..1, built and
+        // uploaded as DynamicMeshes builds its meshes (MeshImporter::BuildRuntimeGeometry, Renderer::UploadMesh).
+        MeshData data;
+        data.Name = "Preview Floor";
+        const glm::vec2 corners[4] = { { -0.5f, -0.5f }, { 0.5f, -0.5f }, { 0.5f, 0.5f }, { -0.5f, 0.5f } };
+        data.Vertices.resize(4);
+        for (int index = 0; index < 4; ++index)
+        {
+            shaderio::Vertex& vertex = data.Vertices[index];
+            vertex.pos = glm::vec3(corners[index].x, 0.0f, corners[index].y);
+            vertex.normal = glm::vec3(0.0f, 1.0f, 0.0f);
+            vertex.uv0 = corners[index] + glm::vec2(0.5f);
+            vertex.tangent = glm::vec4(1.0f, 0.0f, 0.0f, 1.0f);
+        }
+        // Counter-clockwise seen from above (+Y), as the meshes' front faces are.
+        MeshImporter::BuildRuntimeGeometry(data, { 0, 2, 1, 0, 3, 2 }, false);
+        if (data.Draws.empty())
+            return 0;
+        const MeshHandle uploaded = Renderer::UploadMesh(data, true);
+        if (!uploaded.IsValid())
+            return 0;
+
+        // A matte mid grey (UE's preview floor is a neutral grey too): 18% reflectance, fully rough, so the shadow reads well.
+        MaterialData material;
+        material.Name = "Preview Floor";
+        material.BaseColorFactor = glm::vec4(glm::vec3(0.18f), 1.0f);
+        material.RoughnessFactor = 0.9f;
+        material.MetallicFactor = 0.0f;
+        Ref<StaticMesh> mesh = CreateRef<StaticMesh>();
+        mesh->SetGeometry(uploaded, data.Name, material);
+
+        const AssetHandle handle;
+        Project::GetActiveAssetManager().AddMemoryAsset(handle, Ref<Asset>(mesh));
+        m_FloorMesh = handle;
+        m_FloorProject = Project::GetActive().get();
+        return m_FloorMesh;
+    }
+
+    void AssetPreviewRenderer::UpdateFloor(Placement& placement, bool shown)
+    {
+        Renderer* renderer = GetRenderer();
+        if (!renderer)
+            return;
+        if (!shown)
+        {
+            if (!placement.FloorInstances.empty())
+                renderer->RemoveMeshInstances(placement.FloorInstances);
+            placement.FloorInstances.clear();
+            return;
+        }
+        if (!placement.FloorInstances.empty() || placement.Asset == 0)
+            return;
+        const AssetHandle floor = FloorMesh();
+        if (floor == 0)
+            return;
+        // Under the asset's lowest point, a little lower than the grid drawn on it (the grid is depth tested against the floor),
+        // ten times the asset's radius across and never smaller than 4 m.
+        const double side = std::max(static_cast<double>(placement.Radius) * 10.0, static_cast<double>(WorldUnits::FromMeters(4.0f)));
+        const double below = static_cast<double>(placement.Radius) * 0.002;
+        const glm::dvec3 position(placement.Center.x, placement.Bottom - below, placement.Center.z);
+        const glm::dmat4 transform = glm::scale(glm::translate(glm::dmat4(1.0), position), glm::dvec3(side, 1.0, side));
+        MeshComponent mesh;
+        mesh.Mesh = floor;
+        mesh.SubmeshCount = UINT32_MAX;
+        std::vector<AssetHandle> missing;
+        renderer->AddMeshInstances(transform, mesh, nullptr, -1, placement.FloorInstances, missing);
     }
 
     bool AssetPreviewRenderer::Place(AssetHandle asset, const glm::vec3& stageOffset, Placement& out, bool allowStandIns, PrimitiveShape shape)
@@ -759,6 +859,7 @@ namespace Nox
         placement.Assets.insert(placement.Assets.end(), missing.begin(), missing.end());
         placement.Center = origin + glm::dvec3((lowest + highest) * 0.5f);
         placement.LocalCenter = (lowest + highest) * 0.5f;
+        placement.Bottom = origin.y + static_cast<double>(lowest.y);
         placement.Radius = std::max(glm::length(highest - lowest) * 0.5f, WorldUnits::FromMeters(0.001f));
         out = std::move(placement);
         return true;
@@ -768,11 +869,14 @@ namespace Nox
     {
         if (Renderer* renderer = GetRenderer(); renderer && !placement.Instances.empty())
             renderer->RemoveMeshInstances(placement.Instances);
+        if (Renderer* renderer = GetRenderer(); renderer && !placement.FloorInstances.empty())
+            renderer->RemoveMeshInstances(placement.FloorInstances);
         placement = Placement{};
     }
 
-    void AssetPreviewRenderer::Submit(uint32_t view, const Placement& placement, uint32_t width, uint32_t height, float framing, float pitch,
-                                      float yaw, const PreviewLighting& lighting, const LivePreviewOptions* options, LivePreviewCamera* cameraOut)
+    void AssetPreviewRenderer::Submit(uint32_t view, Placement& placement, uint32_t width, uint32_t height, float framing, float pitch,
+                                      float yaw, const PreviewLighting& lighting, const LivePreviewOptions* options, LivePreviewCamera* cameraOut,
+                                      bool scene)
     {
         Renderer* renderer = GetRenderer();
         if (!renderer)
@@ -795,7 +899,41 @@ namespace Nox
         // (its colour (0.4, 0.4, 0.45) times 0.7).
         std::array<Renderer::ExtraViewLight, 2> lights{};
         size_t lightCount = 0;
-        if (!lighting.SceneLights)
+        const PreviewSceneProfiles& profiles = PreviewSceneProfiles::Get();
+        const PreviewSceneProfile& profile = profiles.Current();
+        // The preview scene with its own light (with the open scene's lights the floor is there, but they cast no shadows in a
+        // preview: the previews trace no rays and the scene's shadow maps are drawn round the scene's camera).
+        const bool ownScene = scene && !lighting.SceneLights;
+        if (ownScene)
+        {
+            // UE's preview scene: one directional light fixed in the world (it stays where it is when the camera turns; L + drag
+            // turns it), the profile's colour and intensity, turned with the environment by the rig rotation.
+            lights[0] = { profiles.LightDirection(), profile.DirectionalLightColor, profile.DirectionalLightIntensity };
+            lightCount = 1;
+
+            // Its environment: the profile's Environment Cube Map, or the sky of a new scene (without clouds), both turned by the
+            // rig rotation (the sky's sun with it).
+            const float rig = glm::radians(profiles.RigRotation());
+            SkyAtmosphereSettings sky;
+            const glm::vec3 sun = DefaultSkySunDirection();
+            sky.SunDirection = glm::normalize(glm::vec3(sun.x * std::cos(rig) + sun.z * std::sin(rig), sun.y, -sun.x * std::sin(rig) + sun.z * std::cos(rig)));
+            sky.SunIlluminance = glm::vec3(DefaultSkySunIntensity);
+            sky.Clouds = false;
+            std::filesystem::path map;
+            if (!profile.EnvironmentCubeMap.empty() && Project::GetActive())
+                map = Project::GetActiveAssetDirectory() / profile.EnvironmentCubeMap;
+            // A file that could not be read is not read again every frame (RetryEnvironment does); the sky stands in.
+            if (!map.empty() && map == m_FailedEnvironment)
+                map.clear();
+            else if (!m_FailedEnvironment.empty() && map != m_FailedEnvironment)
+                m_FailedEnvironment.clear();
+            if (!renderer->SetPreviewSceneEnvironment(map, rig, sky))
+            {
+                m_FailedEnvironment = map;
+                renderer->SetPreviewSceneEnvironment({}, rig, sky);
+            }
+        }
+        else if (!lighting.SceneLights)
         {
             const glm::vec3 right = camera.GetRightDirection();
             const glm::vec3 up = camera.GetUpDirection();
@@ -832,7 +970,41 @@ namespace Nox
             lod.FullDetail = options->Lod.FullDetail;
         }
         renderer->SetExtraViewLod(view, lod);
-        renderer->SubmitExtraView(view, camera, nri::Extent2D{ width, height }, nullptr, true, flags);
+
+        // The preview scene: the floor under the asset, the grid on it, the profile's environment behind, its sky lighting and the
+        // light's shadow (a shadow map round the asset, twice its radius: where its shadow falls on the floor).
+        Renderer::ExtraViewScene sceneSettings;
+        if (scene)
+        {
+            sceneSettings.SceneEnvironment = ownScene;
+            sceneSettings.ShowEnvironment = ownScene && profile.ShowEnvironment;
+            sceneSettings.SkyLighting = profile.UseSkyLighting;
+            sceneSettings.SkyLightIntensity = profile.SkyLightIntensity;
+            sceneSettings.Shadows = ownScene;
+            sceneSettings.ShadowCenter = placement.Center;
+            sceneSettings.ShadowRadius = placement.Radius * 2.0f;
+        }
+        renderer->SetExtraViewScene(view, sceneSettings);
+        UpdateFloor(placement, scene && profile.ShowFloor);
+
+        shaderio::PushConstantGrid grid{};
+        const bool showGrid = scene && profile.ShowGrid;
+        if (showGrid)
+        {
+            // The editor's grid (Renderer2D::MakeGrid, as the viewports draw it) on the floor's plane: a cell of the power of ten
+            // nearest a fifth of the asset's radius (1 cm at least), fading out before the floor's edge, without the coloured
+            // axes through the world origin (moved out of reach: the preview stage is not at the origin).
+            const float meters = WorldUnits::ToMeters(placement.Radius * 0.2f);
+            const float cell = WorldUnits::FromMeters(std::max(std::pow(10.0f, std::round(std::log10(std::max(meters, 1e-6f)))), 0.01f));
+            const glm::dvec3& origin = renderer->GetRenderOrigin();
+            grid = Renderer2D::MakeGrid(placement.Center, origin, cell, 1, distance);
+            const float floorSide = std::max(placement.Radius * 10.0f, WorldUnits::FromMeters(4.0f));
+            grid.gridFadeSize = floorSide * 0.5f;
+            grid.originC = static_cast<float>(placement.Bottom - origin.y);
+            grid.originA = grid.centerA + 4.0f * grid.gridFadeSize;
+            grid.originB = grid.centerB + 4.0f * grid.gridFadeSize;
+        }
+        renderer->SubmitExtraView(view, camera, nri::Extent2D{ width, height }, showGrid ? &grid : nullptr, true, flags);
 
         if (cameraOut)
         {

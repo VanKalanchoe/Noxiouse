@@ -4083,6 +4083,12 @@ namespace Nox
 
     // The procedural sky's update (addProceduralSkyPass, addPreviewEnvironmentPass): the atmosphere LUTs, the environment cube's
     // top mip (all faces or one slice), the horizon band, the other mips and the irradiance, the pre-filtered reflections.
+    // The atmosphere the LUTs hold (SetProceduralSky's test): another value renders them again; a moving sun does not.
+    static bool SameAtmosphere(const SkyAtmosphereSettings& a, const SkyAtmosphereSettings& b)
+    {
+        return a.RayleighScale == b.RayleighScale && a.MieScale == b.MieScale && a.OzoneScale == b.OzoneScale && a.GroundAlbedo == b.GroundAlbedo;
+    }
+
     struct SkyPassData
     {
         nri::Pipeline* transmittance;
@@ -4103,6 +4109,10 @@ namespace Nox
         uint32_t horizonBandSlot;
         bool updateLuts;
         int stage;
+        // An environment file in place of the sky (the preview scene's Environment Cube Map): converted into the cube's top mip.
+        nri::Pipeline* mapPipeline = nullptr;
+        uint32_t mapTextureIndex = ~0u;
+        float mapRotation = 0.0f;
     };
 
     static void RecordSkyUpdate(nri::CommandBuffer& cmd, const SkyPassData& data)
@@ -4156,8 +4166,21 @@ namespace Nox
             cmd.executionBarrier();
         }
 
+        // An environment file's image: converted into the top mip (all six faces) instead of the sky.
+        if (data.mapPipeline)
+        {
+            shaderio::PushConstantEquirect convert{};
+            convert.hdrTextureIndex = data.mapTextureIndex;
+            convert.cubemapStorageIndex = environmentStorage[0];
+            convert.cubemapSize = SkyEnvironmentSize;
+            convert.rotation = data.mapRotation;
+            cmd.bindPipeline(NRI_PIPELINE_BIND_POINT_COMPUTE, *data.mapPipeline);
+            cmd.pushData(&convert, sizeof(convert));
+            cmd.dispatch((SkyEnvironmentSize + 15) / 16, (SkyEnvironmentSize + 15) / 16, 6);
+            cmd.executionBarrier();
+        }
         // The top mip raymarched (sky and clouds): all six faces, or the one of this slice.
-        if (all || data.stage <= 5)
+        else if (all || data.stage <= 5)
         {
             cmd.bindPipeline(NRI_PIPELINE_BIND_POINT_COMPUTE, *data.cubemap);
             push.outputStorageIndex = environmentStorage[0];
@@ -4334,14 +4357,90 @@ namespace Nox
         PreviewEnvironment& preview = m_previewEnvironment;
         if (preview.Environment && settings == preview.Settings)
             return;
+        if (!preview.Environment || !SameAtmosphere(settings, preview.Settings))
+            preview.LutsDirty = true;
         preview.Settings = settings;
         preview.Dirty = true;
+        createPreviewEnvironmentResources(preview);
+    }
+
+    bool Renderer::SetPreviewSceneEnvironment(const std::filesystem::path& map, float rotation, const SkyAtmosphereSettings& sky)
+    {
+        if (!m_isEditor)
+            return false;
+        PreviewEnvironment& preview = m_previewSceneEnvironment;
+        createPreviewEnvironmentResources(preview);
+
+        if (map != preview.MapPath)
+        {
+            // A new file: read once here (as SetEnvironmentMap reads the scene's), converted into the cube inside a frame.
+            Ref<Texture2D> image;
+            if (!map.empty())
+            {
+                std::error_code error;
+                if (!std::filesystem::is_regular_file(map, error))
+                {
+                    NOX_CORE_WARN("Preview scene: environment file not found: {}", map.generic_string());
+                    return false;
+                }
+                image = TextureImporter::LoadTexture2D(map, {}, this);
+                if (!image)
+                {
+                    NOX_CORE_WARN("Preview scene: {} could not be read as an environment (an .hdr panorama or a .dds cubemap)", map.generic_string());
+                    return false;
+                }
+                // The conversion's pipeline, once (as InitializeEnvironmentLighting makes the scene's).
+                const bool cube = image->getArrayLayers() == 6;
+                nri::Pipeline& pipeline = cube ? m_previewCubeResamplePipeline : m_previewEquirectPipeline;
+                if (!pipeline)
+                {
+                    nri::PipelineDesc desc{};
+                    desc.type = NRI_PIPELINE_COMPUTE;
+                    desc.shaders.push_back({ .stage = NRI_SHADER_STAGE_COMPUTE, .entryPoint = "compMain",
+                                             .sourcePath = cube ? "assets/shaders/CubemapResample.slang" : "assets/shaders/EquirectToCubemap.slang" });
+                    pipeline = m_device.createPipeline(desc, m_shaderCompiler.handle());
+                }
+                if (!pipeline)
+                    return false;
+            }
+            if (preview.Map)
+                deferTextureRelease(preview.Map);
+            preview.Map = image;
+            preview.MapIsCube = image && image->getArrayLayers() == 6;
+            preview.MapPath = map;
+            preview.MapRotation = rotation;
+            preview.Settings = sky;
+            preview.Dirty = true;
+            preview.LutsDirty = true;
+            return true;
+        }
+        if (!map.empty())
+        {
+            if (rotation != preview.MapRotation)
+            {
+                preview.MapRotation = rotation;
+                preview.Dirty = true;
+            }
+            return true;
+        }
+        if (sky != preview.Settings || !preview.Ready)
+        {
+            if (!SameAtmosphere(sky, preview.Settings))
+                preview.LutsDirty = true;
+            preview.Settings = sky;
+            preview.Dirty = true;
+        }
+        return true;
+    }
+
+    void Renderer::createPreviewEnvironmentResources(PreviewEnvironment& preview)
+    {
         if (preview.Environment)
             return;
-
         // Its textures, once, as createProceduralSkyResources makes the scene sky's (no clouds, no horizon band, no aerial
         // perspective: a preview shows none of them). The pipelines and the BRDF LUT are shared with the scene's sky.
         createProceduralSkyPipelines();
+        createIBLPipelines();
         createBRDFLut();
         auto createLut = [this](uint32_t width, uint32_t height)
         {
@@ -4379,11 +4478,16 @@ namespace Nox
 
     void Renderer::addPreviewEnvironmentPass()
     {
-        PreviewEnvironment& preview = m_previewEnvironment;
+        addPreviewEnvironmentPass(m_previewEnvironment, "Preview Environment");
+        addPreviewEnvironmentPass(m_previewSceneEnvironment, "Preview Scene Environment");
+    }
+
+    void Renderer::addPreviewEnvironmentPass(PreviewEnvironment& preview, const char* name)
+    {
         if (!preview.Dirty || !preview.Environment)
             return;
 
-        // Everything at once, as the scene sky's pass does when its settings change.
+        // Everything at once, as the scene sky's pass does when its settings change (the LUTs only when the atmosphere changed).
         SkyAtmosphereSettings settings = preview.Settings;
         settings.Clouds = false;
         SkyPassData data{};
@@ -4402,13 +4506,22 @@ namespace Nox
         data.storageSlots = preview.StorageSlots;
         data.environmentSlot = preview.Environment->GetDescriptorIndexSlot();
         data.horizonBandSlot = ~0u;
-        data.updateLuts = true;
+        data.updateLuts = preview.LutsDirty;
         data.stage = -1;
         data.push = makeSkyAtmospherePush(settings, settings.CloudOffsetKm, settings.AltitudeKm);
         data.push.transmittanceTextureIndex = preview.TransmittanceLut->GetDescriptorIndexSlot();
         data.push.multiScatteringTextureIndex = preview.MultiScatteringLut->GetDescriptorIndexSlot();
+        // A file's image converted into the cube's top mip in place of the sky (EquirectToCubemap / CubemapResample, as
+        // InitializeEnvironmentLighting converts the scene's), turned by its rotation; the rest is the same.
+        if (preview.Map)
+        {
+            data.mapPipeline = preview.MapIsCube ? &m_previewCubeResamplePipeline : &m_previewEquirectPipeline;
+            data.mapTextureIndex = preview.Map->GetDescriptorIndexSlot();
+            data.mapRotation = preview.MapRotation;
+            data.updateLuts = false;
+        }
 
-        m_renderGraph.AddPass("Preview Environment", RGPassFlags::NeverCull,
+        m_renderGraph.AddPass(name, RGPassFlags::NeverCull,
             [](RGBuilder&)
             {
                 // The previews' own textures, read through their views' uniforms: ordered with full barriers, as the sky's.
@@ -4420,6 +4533,7 @@ namespace Nox
                 cmd.executionBarrier();
             });
         preview.Dirty = false;
+        preview.LutsDirty = preview.Map ? preview.LutsDirty : false;
         preview.Ready = true;
     }
 
@@ -8775,6 +8889,16 @@ namespace Nox
         view.LightCount = count;
     }
 
+    void Renderer::SetExtraViewScene(uint32_t index, const ExtraViewScene& scene)
+    {
+        if (!m_isEditor || index >= MaxExtraViews)
+            return;
+        ExtraViewScene& own = m_extraViews[index].Scene;
+        own = scene;
+        own.SkyLightIntensity = std::clamp(scene.SkyLightIntensity, 0.0f, 100.0f);
+        own.ShadowRadius = std::max(scene.ShadowRadius, 0.0f);
+    }
+
     void Renderer::SetExtraViewLod(uint32_t index, const ExtraViewLod& lod)
     {
         if (!m_isEditor || index >= MaxExtraViews)
@@ -8841,6 +8965,8 @@ namespace Nox
             {
                 uniforms.enableRTShadows = 0;
                 uniforms.enableDDGI = 0;
+                // Nor the scene's height fog: it thickens downwards, and the stage is 10 km under the scene's ground.
+                uniforms.heightFogDensity = 0.0f;
             }
             // An asset preview keeps its own brightness (the exposure its lighting was set up for), an unlit view shows base colors
             // as they are: neither takes the scene camera's exposure.
@@ -8851,10 +8977,13 @@ namespace Nox
             // environment (SetPreviewEnvironment) for its ambient light and reflections, once it has been rendered.
             if (view.LightCount > 0 && frameIndex < view.LightBuffersMapped.size())
             {
-                if (m_previewEnvironment.Ready)
+                // (the preview scene's environment when it has one: SetExtraViewScene, SetPreviewSceneEnvironment)
+                const PreviewEnvironment& environment = view.Scene.SceneEnvironment && m_previewSceneEnvironment.Ready ? m_previewSceneEnvironment
+                                                                                                                       : m_previewEnvironment;
+                if (environment.Ready)
                 {
-                    uniforms.irradianceMapIndex = m_previewEnvironment.Irradiance->GetDescriptorIndexSlot();
-                    uniforms.prefilteredMapIndex = m_previewEnvironment.Prefiltered->GetDescriptorIndexSlot();
+                    uniforms.irradianceMapIndex = environment.Irradiance->GetDescriptorIndexSlot();
+                    uniforms.prefilteredMapIndex = environment.Prefiltered->GetDescriptorIndexSlot();
                     uniforms.prefilteredCubeMipLevels = static_cast<float>(MipCount(SkyPrefilteredSize));
                     uniforms.brdfLutIndex = m_brdfLUT ? m_brdfLUT->GetDescriptorIndexSlot() : ~0u;
                 }
@@ -8863,6 +8992,40 @@ namespace Nox
                 uniforms.lightCount = view.LightCount;
                 uniforms.shadowMaskLightIndex = ~0u;
                 uniforms.skyDiscs = 0;
+                // The scene's cloud shadow is not the preview's (its own lights have none).
+                uniforms.cloudShadowTextureIndex = ~0u;
+                // The preview scene (UE's Use Sky Lighting, Sky Light Intensity): the environment's light on the asset (the picture
+                // behind it is scaled by Sky Light Intensity alone: PushConstantSkybox::environmentScale). Thumbnails keep the renderer's.
+                if (view.Preview && view.Scene.SceneEnvironment)
+                    uniforms.scaleIBLAmbient = view.Scene.SkyLighting ? view.Scene.SkyLightIntensity : 0.0f;
+                // Its shadow map (addExtraViewShadowPasses): looked up for its first light as the sun's cascades are (ShadowMaps.slang).
+                if (view.ShadowMap.IsValid() && frameIndex < view.ShadowCascadeBuffersMapped.size())
+                {
+                    shaderio::GpuShadowCascades cascades = view.ShadowCascades;
+                    cascades.textureIndex[0] = m_renderGraph.GetSlotOr(view.ShadowMap, 0xFFFFFFFFu);
+                    if (cascades.textureIndex[0] != 0xFFFFFFFFu)
+                    {
+                        memcpy(view.ShadowCascadeBuffersMapped[frameIndex], &cascades, sizeof(cascades));
+                        uniforms.sunShadowCascadesReference = bufferReadRef(view.ShadowCascadeBuffers[frameIndex]);
+                        uniforms.shadowMaskLightIndex = 0;
+                        uniforms.contactShadowLength = 0.0f; // (the camera's contact shadows are sized for the scene)
+                    }
+                }
+                // The shadow pass's uniforms: these, seen from the light (the cluster LOD stays this view's, so the asset shadows
+                // with the triangles it is drawn with).
+                if (view.ShadowMap.IsValid() && frameIndex < view.ShadowUniformBuffersMapped.size())
+                {
+                    shaderio::UniformBufferObject shadowUniforms = uniforms;
+                    shadowUniforms.view = shadowUniforms.prevView = view.ShadowView;
+                    shadowUniforms.proj = shadowUniforms.nonJitteredProj = shadowUniforms.prevProj = view.ShadowProjection;
+                    shadowUniforms.invViewProj = glm::inverse(view.ShadowProjection * view.ShadowView);
+                    shadowUniforms.frustum = shadowUniforms.frozenFrustum = shaderio::Frustum{ view.ShadowProjection * view.ShadowView };
+                    shadowUniforms.jitterOffset = glm::vec2(0.0f);
+                    shadowUniforms.prevJitterOffset = glm::vec2(0.0f);
+                    shadowUniforms.clusterStatsReference = 0;
+                    shadowUniforms.sunShadowCascadesReference = 0;
+                    memcpy(view.ShadowUniformBuffersMapped[frameIndex], &shadowUniforms, sizeof(shaderio::UniformBufferObject));
+                }
             }
             memcpy(view.UniformBuffersMapped[frameIndex], &uniforms, sizeof(shaderio::UniformBufferObject));
         }

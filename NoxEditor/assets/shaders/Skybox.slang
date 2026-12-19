@@ -274,7 +274,8 @@
         const float pixelAngle = max(length(rayDx), length(rayDy)) / max(length(ray), 1e-6);
         const float3 lights = discSum / 16.0 + starField(pushConstant, normalize(ray), pixelAngle);
         // Radiance Scale (scaleIBLAmbient) scales the environment, not the sun: that is the directional light's intensity.
-        float3 envColor = (envSum.rgb / 16.0) * ubo.scaleIBLAmbient + lights * cloudTransmittance;
+        const float environmentScale = pushConstant.environmentScale > 0.0 ? pushConstant.environmentScale : ubo.scaleIBLAmbient;
+        float3 envColor = (envSum.rgb / 16.0) * environmentScale + lights * cloudTransmittance;
         // Height fog over the sky (and the sun): seen to "infinity", thick at the horizon, thin overhead.
         envColor = applyHeightFog(ubo, envColor, normalize(ray), 1e30);
 

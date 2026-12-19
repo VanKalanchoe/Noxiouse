@@ -91,7 +91,7 @@ namespace Nox
 
     private:
         enum class OutlineTab : uint8_t { Skeleton, Nodes, Materials };
-        enum class DetailsTab : uint8_t { Details, MorphTargets };
+        enum class DetailsTab : uint8_t { Details, MorphTargets, PreviewScene };
 
         bool LoadMesh();            // the mesh (and its skeleton) loaded: the slots, joints and sockets read; false while loading
         void RebuildOutline();
@@ -112,7 +112,7 @@ namespace Nox
         void HoldEdits();            // the registry keeps the saved slots / sockets until Save (EditorAssetManager::HoldSavedEdits), once per asset
         void ReleaseEdits();         // this window's holds end (closing; another Mesh window of the same skeleton keeps its own)
         void FollowSharedSockets();  // another Mesh window changed, saved or reverted the shared skeleton's sockets: show them
-        void RebuildDetailsHeader(); // the Details / Morph Targets tabs and the filter
+        void RebuildDetailsHeader(); // the Details / Morph Targets / Preview Scene Settings tabs and the filter
         void RebuildMorphTargets();  // the Morph Targets tab's rows
         void BuildOverlayLines();    // the Bounds box and sphere, the nodes' colliders
         void SetPreviewClip(AssetHandle clip); // 0: Reference Pose
@@ -166,6 +166,7 @@ namespace Nox
         std::map<std::string, float> m_MorphWeights;
         DetailsTab m_DetailsTab = DetailsTab::Details;
         bool m_RebuildDetailsHeader = false;
+        uint64_t m_SeenPreviewSceneVersion = 0; // PreviewSceneProfiles::ListVersion the Preview Scene Settings tab was built at
         glm::vec3 m_SocketRotationDegrees{ 0.0f }; // the picked socket's rotation as the Details field shows it
 
         Ref<NoxUI::UIStackBox> m_OutlineHeader;

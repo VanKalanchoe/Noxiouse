@@ -371,7 +371,7 @@ namespace Nox
 
     void Renderer::addSunDepthPasses(const char* cullName, const char* depthName, const char* voxelCullName, RGTexture map, uint32_t resolution,
                                      const glm::mat4& viewProj, const glm::vec3& lightForward, nri::Buffer* uniformBuffer, nri::Buffer* cullViewBuffer,
-                                     float slopeBiasClamp)
+                                     float slopeBiasClamp, bool drawVoxels, bool depthClamp)
     {
         FrameGraphResources& resources = m_renderGraph.GetBlackboard().Get<FrameGraphResources>();
         const uint32_t entryCount = static_cast<uint32_t>(m_drawList.size());
@@ -408,7 +408,7 @@ namespace Nox
         // The voxel world's surface bricks in this cascade (VX3; Voxel.slang cullMain in its shadow phase: the cascade's side planes, no
         // occlusion, no near bricks), drawn after the meshes into the same map.
         RGBuffer voxelCounts, voxelBricks;
-        const bool voxels = voxelShadowsActive();
+        const bool voxels = drawVoxels && voxelShadowsActive();
         // The map's texel in world units (an orthographic view: its half size is 1 / the length of the projection's first row).
         const float voxelTexel = 2.0f / (glm::length(glm::vec3(viewProj[0][0], viewProj[1][0], viewProj[2][0])) * static_cast<float>(resolution));
         const uint32_t surface = m_voxels.ResidentSurface;
@@ -471,13 +471,13 @@ namespace Nox
                     builder.Read(voxelBricks);
                 }
             },
-            [this, draws, uniformBuffer, slopeBias, slopeBiasClamp, entryCount, voxels, voxelCounts, voxelBricks, lightForward, voxelTexel](RGPassContext& context)
+            [this, draws, uniformBuffer, slopeBias, slopeBiasClamp, entryCount, voxels, voxelCounts, voxelBricks, lightForward, voxelTexel, depthClamp](RGPassContext& context)
             {
                 nri::CommandBuffer& cmd = context.Cmd();
                 cmd.setDepthTestEnable(true);
                 cmd.setDepthWriteEnable(true);
                 cmd.setDepthCompareOp(NRI_COMPARE_GREATER_OR_EQUAL);
-                cmd.setDepthClampEnable(true);
+                cmd.setDepthClampEnable(depthClamp);
                 if (voxels)
                 {
                     // The voxel bricks first (no depth bias: the shader writes their depth; the lookup's normal and depth bias apply).
@@ -510,7 +510,7 @@ namespace Nox
 
                 cmd.setDepthTestEnable(true);
                 cmd.setDepthCompareOp(NRI_COMPARE_GREATER_OR_EQUAL);
-                cmd.setDepthClampEnable(true);
+                cmd.setDepthClampEnable(depthClamp);
                 // Away from the sun is towards depth 0: a negative slope bias, clamped.
                 cmd.setDepthBiasEnable(slopeBias > 0.0f);
                 cmd.setDepthBias(0.0f, slopeBiasClamp, -slopeBias);
@@ -526,6 +526,99 @@ namespace Nox
                 cmd.setDepthBiasEnable(false);
                 cmd.setDepthClampEnable(false);
             });
+    }
+
+    RGTexture Renderer::addExtraViewShadowPasses(uint32_t index)
+    {
+        // An asset preview's shadow (UE's preview scene: its directional light shadows the floor): one map, square to the view's first
+        // own light, around the sphere the editor gave (the asset and the floor under it) -- the sun cascades' depth pass
+        // (addSunDepthPasses) with this view's uniforms, so the asset shadows with the cluster LOD it is drawn with.
+        //  - The preview stage stands 10 km below the scene and 500 m from the other previews: the map's depth range is the sphere
+        //    and a little beyond, without depth clamp (the sun's maps flatten casters in front onto the near plane: here the scene
+        //    above would cover the whole stage), so nothing but the stage reaches the map.
+        //  - No voxel world in it (the scene's, far above).
+        //  - Drawn every frame the view is (a preview is small; the asset moves when it is animated).
+        constexpr const char* kCullNames[MaxExtraViews] = {
+            "Viewport 1 Shadow Culling", "Viewport 2 Shadow Culling", "Viewport 3 Shadow Culling", "Viewport 4 Shadow Culling",
+            "Thumbnail Shadow Culling",
+            "Material Preview 1 Shadow Culling", "Material Preview 2 Shadow Culling", "Material Preview 3 Shadow Culling", "Material Preview 4 Shadow Culling",
+            "Animation Preview Shadow Culling",
+            "Camera Preview Shadow Culling"
+        };
+        constexpr const char* kDepthNames[MaxExtraViews] = {
+            "Viewport 1 Shadow Map", "Viewport 2 Shadow Map", "Viewport 3 Shadow Map", "Viewport 4 Shadow Map",
+            "Thumbnail Shadow Map",
+            "Material Preview 1 Shadow Map", "Material Preview 2 Shadow Map", "Material Preview 3 Shadow Map", "Material Preview 4 Shadow Map",
+            "Animation Preview Shadow Map",
+            "Camera Preview Shadow Map"
+        };
+        constexpr uint32_t Resolution = 2048;
+
+        ExtraView& view = m_extraViews[index];
+        const ExtraViewScene& scene = view.Scene;
+        const uint32_t entryCount = static_cast<uint32_t>(m_drawList.size());
+        const bool cullingReady = std::all_of(m_instanceCullingPipelines.begin(), m_instanceCullingPipelines.end(), [](const auto& pipeline) { return static_cast<bool>(pipeline); });
+        if (!view.Preview || !scene.Shadows || scene.ShadowRadius <= 0.0f || view.LightCount == 0 || entryCount == 0 || !cullingReady ||
+            !m_shadowDepthPipeline || !m_shadowDepthMaskPipeline || !m_shadowsEnabled)
+            return RGTexture{};
+
+        if (view.ShadowUniformBuffers.empty())
+        {
+            for (uint32_t i = 0; i < MAX_FRAMES_IN_FLIGHT; ++i)
+            {
+                nri::Buffer uniforms = m_device.createBuffer(nri::BufferDesc{ .size = sizeof(shaderio::UniformBufferObject), .usage = NRI_BUFFER_USAGE_UNIFORM });
+                view.ShadowUniformBuffersMapped.push_back(uniforms.map(0, sizeof(shaderio::UniformBufferObject)));
+                view.ShadowUniformBuffers.push_back(std::move(uniforms));
+                view.ShadowCullViewBuffers.push_back(m_device.createBuffer(nri::BufferDesc{ .size = sizeof(shaderio::CullView), .usage = NRI_BUFFER_USAGE_UNIFORM }));
+                nri::Buffer table = m_device.createBuffer(nri::BufferDesc{ .size = sizeof(shaderio::GpuShadowCascades), .usage = NRI_BUFFER_USAGE_UNIFORM });
+                view.ShadowCascadeBuffersMapped.push_back(table.map(0, sizeof(shaderio::GpuShadowCascades)));
+                view.ShadowCascadeBuffers.push_back(std::move(table));
+            }
+        }
+
+        // The light (towards it: the light's direction) and its view: from it into the stage is +z (the cameras' convention), the
+        // sphere's centre at depth radius + reach, the map's depth range the sphere's diameter and the reach.
+        const glm::vec3 towardsLight = glm::normalize(glm::vec3(view.Lights[0].direction));
+        const glm::vec3 lightForward = -towardsLight;
+        const glm::vec3 lightUp = std::abs(lightForward.y) > 0.99f ? glm::vec3(0.0f, 0.0f, 1.0f) : glm::vec3(0.0f, 1.0f, 0.0f);
+        const glm::mat4 lightRotation = glm::scale(glm::mat4(1.0f), glm::vec3(1.0f, 1.0f, -1.0f)) * glm::lookAt(glm::vec3(0.0f), lightForward, lightUp);
+        const float radius = scene.ShadowRadius;
+        const float reach = radius * 0.25f; // casters a little outside the sphere towards the light (a tall asset's top)
+        const float depthRange = 2.0f * radius + reach;
+        const glm::vec3 center = glm::vec3(lightRotation * glm::vec4(ToRenderSpace(scene.ShadowCenter), 1.0f));
+        view.ShadowView = glm::translate(glm::mat4(1.0f), glm::vec3(-center.x, -center.y, -center.z + radius + reach)) * lightRotation;
+        view.ShadowProjection = ReverseZOrthographic(radius, depthRange);
+        const float texelWorld = 2.0f * radius / static_cast<float>(Resolution);
+
+        // The table the forward pass reads (ShadowMaps.slang sun_shadow_map): one cascade covering every depth of the view.
+        shaderio::GpuShadowCascades& cascades = view.ShadowCascades;
+        cascades = {};
+        cascades.count = 1;
+        cascades.filter = m_shadowFilter;
+        cascades.resolution = Resolution;
+        cascades.normalBias = m_shadowNormalBias;
+        cascades.depthBias = m_shadowDepthBias;
+        cascades.blendFraction = 0.0f;
+        cascades.filterTexels = m_shadowFilterTexels;
+        cascades.maxFilterTexels = std::max(m_shadowMaxFilterTexels, m_shadowFilterTexels);
+        // The sun's angular radius (0.27 degrees) for a soft filter's penumbra (PCSS), as a scene's sun has by default.
+        cascades.lightDirection = glm::vec4(towardsLight, std::tan(glm::radians(0.27f)));
+        cascades.viewProj[0] = view.ShadowProjection * view.ShadowView;
+        cascades.splitFar = glm::vec4(3.0e38f);
+        cascades.texelWorldSize = glm::vec4(texelWorld);
+        cascades.depthRangeWorld = glm::vec4(depthRange);
+
+        RGTextureDesc mapDesc;
+        mapDesc.Size = RGSize::Absolute;
+        mapDesc.Width = Resolution;
+        mapDesc.Height = Resolution;
+        mapDesc.Format = NRI_FORMAT_NONE; // the device's depth format
+        mapDesc.Usage = NRI_TEXTURE_USAGE_DEPTH_STENCIL_ATTACHMENT;
+        const RGTexture map = m_renderGraph.CreateTexture(kDepthNames[index], mapDesc);
+        addSunDepthPasses(kCullNames[index], kDepthNames[index], kCullNames[index], map, Resolution, cascades.viewProj[0], lightForward,
+                          &view.ShadowUniformBuffers[frameIndex], &view.ShadowCullViewBuffers[frameIndex], -4.0f * texelWorld / depthRange,
+                          false, false);
+        return map;
     }
 
     void Renderer::updateShadowMapUniforms()

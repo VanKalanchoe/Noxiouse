@@ -417,6 +417,15 @@ namespace Nox
 
         // The Content Browser's pictures: meshes, prefabs and material spheres drawn by the renderer's thumbnail view.
         AssetPreviewRenderer::SetRenderer(m_Renderer);
+        SetPreviewSceneSettingsOpener([this]()
+        {
+            UILayer* uiLayer = Application::Get().GetUILayer();
+            if (!uiLayer)
+                return;
+            if (!m_PreviewSceneWindow.GetRoot())
+                m_PreviewSceneWindow.BuildUI(&uiLayer->GetContext());
+            OpenToolWindow("Preview Scene Settings", m_PreviewSceneWindow.GetRoot(), { 420.0f, 720.0f });
+        });
         AssetPreviewRenderer::Get().SetShapeProvider([this](PrimitiveShape shape) { return GetShapeAsset(shape); });
 
         if (!projectFile.empty())
@@ -493,6 +502,7 @@ namespace Nox
         AssetPreviewRenderer::Get().Clear();
         AssetPreviewRenderer::Get().SetShapeProvider({}); // (it called into this layer)
         AssetPreviewRenderer::SetRenderer(nullptr);
+        SetPreviewSceneSettingsOpener({}); // (it reaches this layer)
         SetAssetFieldHooks({}); // (they reach this layer)
         if (Project::GetActive() && Project::GetActive()->GetEditorAssetManager())
             Project::GetActive()->GetEditorAssetManager()->Shutdown();
@@ -5927,6 +5937,8 @@ namespace Nox
                     OpenToolWindow("Project Settings", m_ProjectSettings.GetRoot(), { 1400.0f, 900.0f }, { 1100.0f, 700.0f });
                 }, false, true, false, false, "What the project keeps: start scene, render quality and its saved settings, game window, physical surfaces."},
                 {"Render Graph", "", [this]() { OpenRenderGraphWindow(); }, false, true, false, false, "The frame's passes, resources, validation and a texture inspector; culling and LOD switches."},
+                {"Preview Scene Settings", "", []() { OpenPreviewSceneSettingsWindow(); }, false, true, false, false,
+                 "The asset windows' preview scene: floor, grid, light, environment, sky lighting and profiles (Unreal's Preview Scene Settings)."},
                 {"Content Browser", m_Commands.ShortcutText("Window.ContentDrawer"), [this]() { ShowPage(DrawerPage::Content); }, false, true, false, false,
                  "In the drawer over the viewport (or its tab, when it is docked in the layout)."},
                 {"Output Log", m_Commands.ShortcutText("Window.OutputLogCommand"), [this]() { ShowPage(DrawerPage::Log); }},
@@ -6372,6 +6384,8 @@ namespace Nox
             m_WorldPartitionPanel.Update();
         if (m_MixerPanel.GetRoot() && dock->HasPanel("Mixer"))
             m_MixerPanel.Update();
+        if (m_PreviewSceneWindow.GetRoot() && dock->HasPanel("Preview Scene Settings"))
+            m_PreviewSceneWindow.Update();
         // (every frame: closed, it stops the profiler keeping frames)
         m_ProfilerPanel.Update(m_ProfilerPanel.GetRoot() && dock->HasPanel("Profiler"));
         m_RenderGraphPanel.Update(m_RenderGraphPanel.GetRoot() && dock->HasPanel("Render Graph")); // (closed: no report is made)
