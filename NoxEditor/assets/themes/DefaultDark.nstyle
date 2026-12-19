@@ -2220,8 +2220,10 @@ styles:
     text_color: "$TextMuted"
     font_size: 13.5
 
+  # When it was last edited (after the user's test 2026-12-19: TextFaint was 1.7:1 on the card, unreadable; PropertyLabel
+  # is about 8:1 -- WCAG asks 4.5:1 for text).
   ProjectEdited:
-    text_color: "$TextFaint"
+    text_color: "$PropertyLabel"
     font_size: 13
 
   "ProjectEdited.danger":

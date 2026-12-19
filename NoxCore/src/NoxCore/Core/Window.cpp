@@ -1,6 +1,7 @@
 #include "Window.h"
 
 #include <algorithm>
+#include <SDL3/SDL_hints.h>
 #include <SDL3/SDL_init.h>
 #include <SDL3/SDL_log.h>
 
@@ -8,6 +9,10 @@ namespace Nox
 {
     Window::Window(WindowSpecification specification) : m_Specification(std::move(specification))
     {
+        // The click that brings the window to the front also presses what is under the mouse (Windows' own windows, Unreal and
+        // Godot do this). SDL drops that click by default on Windows (SDL_windowsevents.c WIN_ShouldIgnoreFocusClick): coming
+        // back from another program, a button needed two clicks.
+        SDL_SetHint(SDL_HINT_MOUSE_FOCUS_CLICKTHROUGH, "1");
         if (!SDL_Init(SDL_INIT_VIDEO))
         {
             SDL_Log("Couldn't initialize SDL: %s", SDL_GetError());
