@@ -1,4 +1,5 @@
 #include "MixerPanel.h"
+#include "Panels/PanelSplit.h"
 
 #include <algorithm>
 #include <cmath>
@@ -587,7 +588,6 @@ namespace Nox
         m_Strips->WidthMode = NoxUI::UISizeMode::Fill;
         m_Strips->HeightMode = NoxUI::UISizeMode::Fill;
         left->AddChild(m_Strips);
-        body->AddChild(left);
 
         auto details = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Vertical, 0.0f);
         details->StyleClass = "InspectorRoot";
@@ -605,7 +605,8 @@ namespace Nox
         m_Details->WidthMode = NoxUI::UISizeMode::Fill;
         m_Details->HeightMode = NoxUI::UISizeMode::Auto;
         scroll->AddChild(m_Details);
-        body->AddChild(details);
+        // The strips | the Details, a divider between them (dragged width kept: PanelSplit).
+        body->AddChild(MakeSidePanelSplit("Mixer.Details", left, details, false, "MixerDetails", 420.0f, 260.0f));
 
         m_Body = root;
         m_Rebuild = true;

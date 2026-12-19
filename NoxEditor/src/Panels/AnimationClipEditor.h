@@ -7,6 +7,8 @@
 #include <vector>
 
 #include "Panels/AssetEditor.h"
+#include "Panels/AssetWindowLayout.h"
+#include "Panels/PreviewScene.h"
 
 namespace NoxUI
 {
@@ -66,5 +68,8 @@ namespace Nox
 
         Ref<NoxUI::UIElement> m_Root;
         Ref<NoxUI::UIStackBox> m_Notifies;
+        // Viewport | Notifies, the Timeline under them (Unreal's Animation Sequence editor), docked; Preview Scene Settings a tab.
+        AssetWindowLayout m_Layout{ "AnimationClipEditor" };
+        PreviewSceneSettingsWindow m_PreviewScene;
     };
 }

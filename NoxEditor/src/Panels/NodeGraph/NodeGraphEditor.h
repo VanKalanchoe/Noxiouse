@@ -15,6 +15,8 @@
 #include <glm/glm.hpp>
 #include "Panels/AssetEditor.h"
 #include "Panels/AssetPreviewRenderer.h"
+#include "Panels/AssetWindowLayout.h"
+#include "Panels/PreviewScene.h"
 
 namespace NoxUI
 {
@@ -148,8 +150,9 @@ namespace Nox
         GraphNode* m_ShownMachine = nullptr;
         Ref<NoxUI::UIStackBox> m_Details;
         Ref<NoxUI::UIStackBox> m_Parameters;
-        Ref<NoxUI::UIElement> m_LeftPanel;
-        Ref<NoxUI::UIElement> m_RightPanel;
+        // The window's panels, docked (Unreal's asset editor tabs): one layout per kind of graph ("NodeGraph_<domain>").
+        std::unique_ptr<AssetWindowLayout> m_Layout;
+        PreviewSceneSettingsWindow m_PreviewScene;
         Ref<NoxUI::UIButton> m_SaveButton;
         Ref<NoxUI::UIButton> m_UndoButton;
         Ref<NoxUI::UIButton> m_RedoButton;

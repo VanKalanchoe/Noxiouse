@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "Panels/AssetEditor.h"
+#include "Panels/AssetWindowLayout.h"
 #include "NoxCore/Asset/VfxAsset.h"
 
 namespace NoxUI
@@ -68,6 +69,8 @@ namespace Nox
         std::chrono::steady_clock::time_point m_LastTick{};
 
         Ref<NoxUI::UIStackBox> m_LayersBox;
+        // Layers over Parameters | Details, docked (Unreal's Niagara editor: its System Overview, Parameters and Selection panels).
+        AssetWindowLayout m_Layout{ "VfxEditor" };
         Ref<NoxUI::UIStackBox> m_ParamsBox;
         Ref<NoxUI::UIStackBox> m_DetailsBox;
         Ref<NoxUI::UITimeline> m_Timeline;

@@ -8,6 +8,8 @@
 
 #include "Panels/AssetEditor.h"
 #include "Panels/AssetPreviewRenderer.h"
+#include "Panels/AssetWindowLayout.h"
+#include "Panels/PreviewScene.h"
 
 namespace NoxUI
 {
@@ -18,9 +20,10 @@ namespace NoxUI
 namespace Nox
 {
 
-    // A material (.nmat) in its own window (U10 part 5, sheet docs/ui-concepts/u10-5-material-editor.png): a toolbar (Save,
-    // Revert, Find in Content Drawer, Open Surface Graph), a large live preview on the left (drag to turn, wheel to zoom; sphere,
-    // box or plane; reset view) and the properties on the right in flat sections with a filter field. Edits change the loaded
+    // A material (.nmat) in its own window (U10 part 5, sheet docs/ui-concepts/u10-5-material-editor.png; docked panels U12, sheet
+    // u12-1-material-docked.png): a toolbar (Save, Revert, Find in Content Drawer, Open Surface Graph, Window) over the panels
+    // Viewport (the live preview: drag to turn, wheel to zoom; sphere, box or plane; reset view), Details (the properties in flat
+    // sections with a filter field) and Preview Scene Settings, docked as Unreal's Material Editor's (AssetWindowLayout). Edits change the loaded
     // material at once and mark it unsaved (MaterialEdits); Save writes the file; closing with unsaved edits asks (Save / Don't
     // Save / Cancel).
     class MaterialEditor final : public AssetEditor
@@ -46,7 +49,6 @@ namespace Nox
         void RebuildSections();
         void SetShape(PrimitiveShape shape);
         void RefreshLightsButton(); // "on" while the preview has its own lights
-        void RebuildTabs();         // Details / Preview Scene Settings over the filter
 
         Ref<NoxUI::UIStackBox> m_Body; // the sections (InspectorSections)
         Ref<NoxUI::UIElement> m_SaveButton;
@@ -61,9 +63,7 @@ namespace Nox
         std::unordered_map<std::string, bool> m_ExpandedSections;
         std::string m_LastRenderingStyle;
         bool m_Rebuild = true;
-        bool m_ShowPreviewScene = false;     // the Preview Scene Settings tab is shown (else Details)
-        Ref<NoxUI::UIStackBox> m_TabRow;
-        bool m_RebuildTabs = false;
-        uint64_t m_SeenPreviewSceneVersion = 0; // PreviewSceneProfiles::ListVersion the tab was built at
+        PreviewSceneSettingsWindow m_PreviewScene; // the Preview Scene Settings panel
+        AssetWindowLayout m_Layout{ "MaterialEditor" };
     };
 }

@@ -7,6 +7,9 @@
 #include "NoxCore/Scene/Scene.h"
 #include "NoxCore/UI/Core/UILayer.h"
 #include "NoxCore/UI/GameUIManager.h"
+#include <NoxUI/Layout/UIDockSpace.h>
+#include <NoxUI/Layout/UILayout.h>
+#include <NoxUI/Widgets/UIButton.h>
 
 namespace Nox
 {
@@ -59,12 +62,33 @@ namespace Nox
             m_Workspace->LoadDocument(m_AbsolutePath);
         m_Dirty = false;
 
+        if (m_Workspace->GetDockSpace())
+        {
+            m_Layout = std::make_unique<AssetWindowLayout>("UIStudio");
+            NoxUI::Editor::UIEditorWorkspace* workspace = m_Workspace.get();
+            m_Layout->Adopt(m_Workspace->GetDockSpace(), m_Workspace->GetDockPanelTitles(), [workspace]() { workspace->ResetDockLayout(); });
+            if (const Ref<NoxUI::UIStackBox>& rail = m_Workspace->GetActivityRail())
+            {
+                // At the rail's foot: an icon (the rail is 42 wide); its menu as every asset window's Window button.
+                auto filler = NoxUI::MakeUI<NoxUI::UIElement>();
+                filler->HeightMode = NoxUI::UISizeMode::Fill;
+                filler->HitTestMode = NoxUI::UIHitTestMode::None;
+                rail->AddChild(filler);
+                Ref<NoxUI::UIButton> window = m_Layout->MakeWindowButton();
+                window->SetText("");
+                window->Chevron = false;
+                window->HAlign = NoxUI::UIAlignment::Center;
+                rail->AddChild(window);
+            }
+        }
         return m_Workspace;
     }
 
     void UIStudioEditor::Update()
     {
         // UIEditorWorkspace updates itself via OnUpdate inside the UIContext tree.
+        if (m_Layout)
+            m_Layout->Update();
     }
 
     void UIStudioEditor::Save()

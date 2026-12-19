@@ -2,9 +2,11 @@
 
 #include <filesystem>
 #include <functional>
+#include <memory>
 #include <string>
 
 #include "Panels/AssetEditor.h"
+#include "Panels/AssetWindowLayout.h"
 #include <NoxUIEditor/UIEditorWorkspace.h>
 
 namespace Nox
@@ -48,5 +50,8 @@ namespace Nox
         Hooks m_Hooks;
         bool m_Dirty = false;
         Ref<NoxUI::Editor::UIEditorWorkspace> m_Workspace;
+        // The workspace's own dock space, its layout kept as the other asset windows' are (Saved/Layout/UIStudio.nlayout), with
+        // a Window button at the bottom of its activity rail.
+        std::unique_ptr<AssetWindowLayout> m_Layout;
     };
 }

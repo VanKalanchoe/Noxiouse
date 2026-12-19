@@ -1,4 +1,5 @@
 #include "WorldPartitionPanel.h"
+#include "Panels/PanelSplit.h"
 
 #include <algorithm>
 #include <cmath>
@@ -457,6 +458,7 @@ namespace Nox
 
         // ---- The map with its bars | the details column ----
         auto body = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Horizontal, 0.0f);
+        Ref<NoxUI::UIElement> mapPane;
         body->StyleClass = "WorldPartitionBody";
         body->WidthMode = NoxUI::UISizeMode::Fill;
         body->HeightMode = NoxUI::UISizeMode::Fill;
@@ -508,7 +510,7 @@ namespace Nox
                                                              { kCellActivated, StageName(Scene::WorldCellStage::Activated) } }, "ViewportBarText") }));
             bottom->AddChild(Filler());
             stage->AddChild(bottom);
-            body->AddChild(stage);
+            mapPane = stage;
         }
         {
             auto details = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Vertical, 0.0f);
@@ -527,7 +529,8 @@ namespace Nox
             m_Details->WidthMode = NoxUI::UISizeMode::Fill;
             m_Details->HeightMode = NoxUI::UISizeMode::Auto;
             scroll->AddChild(m_Details);
-            body->AddChild(details);
+            // The map | the Details, a divider between them (dragged width kept: PanelSplit).
+            body->AddChild(MakeSidePanelSplit("WorldPartition.Details", mapPane, details, false, "WorldPartitionDetails", 400.0f, 260.0f));
         }
         m_WorldBody = body;
         root->AddChild(body);

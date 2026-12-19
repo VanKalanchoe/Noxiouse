@@ -4,6 +4,7 @@
 #include <cstdio>
 
 #include "Panels/InspectorWidgets.h"
+#include "Panels/PanelChrome.h"
 #include "NoxCore/Asset/AssetManager.h"
 #include "NoxCore/Asset/EditorAssetManager.h"
 #include "NoxCore/Project/Project.h"
@@ -226,7 +227,7 @@ namespace Nox
 
     Ref<NoxUI::UIElement> VfxEditor::BuildUI()
     {
-        // Theme classes (style guide): EditorRoot (padding, gap), FieldRow (the toolbar), EditorSidebar (the layer list's width),
+        // Theme classes (style guide): EditorRoot (padding, gap), FieldRow (the toolbar), the panels docked (AssetWindowLayout),
         // EditorSection (a list's title), VfxColorPicker / VfxCurve (their heights); controls are the panel height (34).
         auto root = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Vertical, 0.0f);
         root->StyleClass = "EditorRoot"; // (theme: the page colour, padding and gap; panel-height controls)
@@ -294,35 +295,29 @@ namespace Nox
             SyncScenePreview(true);
         });
         toolbar->AddChild(restartBtn);
+        toolbar->AddChild(PanelChrome::Filler());
+        toolbar->AddChild(m_Layout.MakeWindowButton());
 
 
         root->AddChild(toolbar);
 
-        // 2. Main Split Body (Left: Layers + Blackboard; Right: Selected Layer Details + Curve Editor)
-        auto split = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Horizontal, 0.0f);
-        split->StyleClass = "EditorSplit";
-        split->WidthMode = NoxUI::UISizeMode::Fill;
-        split->HeightMode = NoxUI::UISizeMode::Fill;
-        split->FlexWeight = 1.0f;
-
-        // Left column: the layers and the parameters (its width from the theme, EditorSidebar)
-        auto leftScroll = NoxUI::MakeUI<NoxUI::UIScrollView>();
-        leftScroll->StyleClasses = { "EditorSidebar" };
-        leftScroll->WidthMode = NoxUI::UISizeMode::Auto;
-        leftScroll->HeightMode = NoxUI::UISizeMode::Fill;
-
-        auto leftCol = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Vertical, 0.0f);
-        leftCol->StyleClass = "PanelColumn";
-        leftCol->WidthMode = NoxUI::UISizeMode::Fill;
-
-        auto sectionTitle = [](const char* text)
+        // 2. The panels, docked: Layers over Parameters at the left, the selected layer's Details (drag a tab to move it, its X
+        // closes it, the toolbar's Window button brings it back).
+        auto listPanel = []()
         {
-            auto label = NoxUI::Label(text).Get();
-            label->StyleClass = "EditorSection";
-            return label;
+            auto scroll = NoxUI::MakeUI<NoxUI::UIScrollView>();
+            scroll->WidthMode = NoxUI::UISizeMode::Fill;
+            scroll->HeightMode = NoxUI::UISizeMode::Fill;
+            auto column = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Vertical, 0.0f);
+            column->StyleClass = "PanelColumn";
+            column->PaddingFromStyle = true;
+            column->WidthMode = NoxUI::UISizeMode::Fill;
+            scroll->AddChild(column);
+            return std::make_pair(scroll, column);
         };
-        leftCol->AddChild(sectionTitle("Layers"));
-        // The "add a layer" buttons wrap onto as many lines as the column needs.
+
+        auto [layersScroll, layersCol] = listPanel();
+        // The "add a layer" buttons wrap onto as many lines as the panel needs.
         Ref<NoxUI::UIWrapBox> addRow(new NoxUI::UIWrapBox());
         addRow->StyleClass = "FieldWrap";
         addRow->WidthMode = NoxUI::UISizeMode::Fill;
@@ -348,16 +343,16 @@ namespace Nox
             addBtn->Tooltip = "Add a " + std::string(LayerTypeName(type)) + " layer";
             addRow->AddChild(addBtn);
         }
-        leftCol->AddChild(addRow);
-
+        layersCol->AddChild(addRow);
         m_LayersBox = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Vertical, 0.0f);
         m_LayersBox->StyleClass = "PanelColumn";
         m_LayersBox->WidthMode = NoxUI::UISizeMode::Fill;
-        leftCol->AddChild(m_LayersBox);
+        layersCol->AddChild(m_LayersBox);
 
-        leftCol->AddChild(sectionTitle("Parameters"));
-        auto paramAddRow = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Horizontal, 0.0f);
-        paramAddRow->StyleClass = "FieldRow";
+        auto [paramsScroll, paramsCol] = listPanel();
+        Ref<NoxUI::UIWrapBox> paramAddRow(new NoxUI::UIWrapBox());
+        paramAddRow->StyleClass = "FieldWrap";
+        paramAddRow->WidthMode = NoxUI::UISizeMode::Fill;
         for (int pt = 0; pt < 3; ++pt)
         {
             static const char* pNames[] = { "Float", "Vec3", "Color" };
@@ -377,30 +372,29 @@ namespace Nox
             pBtn->Tooltip = std::string("Add a ") + pNames[pt] + " parameter";
             paramAddRow->AddChild(pBtn);
         }
-        leftCol->AddChild(paramAddRow);
-
+        paramsCol->AddChild(paramAddRow);
         m_ParamsBox = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Vertical, 0.0f);
         m_ParamsBox->StyleClass = "PanelColumn";
         m_ParamsBox->WidthMode = NoxUI::UISizeMode::Fill;
-        leftCol->AddChild(m_ParamsBox);
+        paramsCol->AddChild(m_ParamsBox);
 
-        leftScroll->AddChild(leftCol);
-        split->AddChild(leftScroll);
-
-        // Right Column (Fill): Selected Layer Inspector + Curves
+        // The selected layer's settings in cards, as the Inspector's components (theme classes Card, CardBody, PropertyRow).
         auto rightScroll = NoxUI::MakeUI<NoxUI::UIScrollView>();
         rightScroll->WidthMode = NoxUI::UISizeMode::Fill;
         rightScroll->HeightMode = NoxUI::UISizeMode::Fill;
-        rightScroll->FlexWeight = 1.0f;
-
-        // The selected layer's settings in cards, as the Inspector's components (theme classes Card, CardBody, PropertyRow).
         m_DetailsBox = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Vertical, 0.0f);
         m_DetailsBox->StyleClass = "CardList";
         m_DetailsBox->WidthMode = NoxUI::UISizeMode::Fill;
         rightScroll->AddChild(m_DetailsBox);
-        split->AddChild(rightScroll);
 
-        root->AddChild(split);
+        m_Layout.AddPanel("Details", rightScroll, NoxUI::UIDockDropZone::Center, {}, 0.5f, "The selected layer's settings and curves");
+        m_Layout.AddPanel("Layers", layersScroll, NoxUI::UIDockDropZone::Left, "Details", 0.32f, "The effect's layers: add, pick, reorder");
+        m_Layout.AddPanel("Parameters", paramsScroll, NoxUI::UIDockDropZone::Bottom, "Layers", 0.4f, "The effect's parameters (set per entity)");
+        auto dock = m_Layout.Build();
+        dock->WidthMode = NoxUI::UISizeMode::Fill;
+        dock->HeightMode = NoxUI::UISizeMode::Fill;
+        dock->FlexWeight = 1.0f;
+        root->AddChild(dock);
 
         // 3. Bottom Timeline Scrubber Bar
         auto timeBar = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Horizontal, 0.0f);
@@ -754,6 +748,7 @@ namespace Nox
 
     void VfxEditor::Update()
     {
+        m_Layout.Update();
         const auto now = std::chrono::steady_clock::now();
         const float dt = std::clamp(std::chrono::duration<float>(now - m_LastTick).count(), 0.0f, 0.1f);
         m_LastTick = now;

@@ -595,9 +595,10 @@ namespace Nox
 
     Ref<NoxUI::UIElement> MeshEditor::BuildUI()
     {
-        // Theme classes (style guide): MaterialEditorRoot / MaterialEditorBody (the page and its panes with lines between, as the
-        // Material window), ToolStrip / ToolGroup / ToolButton, .MeshOutline (the outline column's width), MaterialPreview,
-        // ViewportBarRow / ViewportBar / ViewportBarButton, .MaterialDetails, InspectorRoot / InspectorHeader / InspectorSections.
+        // Theme classes (style guide): MaterialEditorRoot (the page, as the Material window), ToolStrip / ToolGroup / ToolButton,
+        // MaterialPreview, ViewportBarRow / ViewportBar / ViewportBarButton, InspectorRoot / InspectorHeader / InspectorSections; the
+        // panels are docked (DockPanel, Tab: AssetWindowLayout).
+        m_Layout = std::make_unique<AssetWindowLayout>(m_Type == AssetType::Mesh ? "SkeletalMeshEditor" : "StaticMeshEditor");
         auto root = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Vertical, 0.0f);
         root->WidthMode = NoxUI::UISizeMode::Fill;
         root->HeightMode = NoxUI::UISizeMode::Fill;
@@ -642,22 +643,15 @@ namespace Nox
         toolbar->AddChild(MakeBarGroup("ToolGroup", { find, reimport }));
         toolbar->AddChild(MakeFiller());
         toolbar->AddChild(MakeBarGroup("ToolGroup", { m_AnimationButton }));
+        toolbar->AddChild(MakeBarGroup("ToolGroup", { m_Layout->MakeWindowButton() }));
         root->AddChild(toolbar);
 
-        auto body = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Horizontal, 0.0f);
-        body->StyleClass = "MaterialEditorBody";
-        body->PaddingFromStyle = true;
-        body->WidthMode = NoxUI::UISizeMode::Fill;
-        body->HeightMode = NoxUI::UISizeMode::Fill;
-        root->AddChild(body);
-
-        // Left: the outline -- its tabs (Skeleton / Nodes / Materials, underlined as Unreal's and Godot's panel tabs), a search row with
+        // The Outline panel -- its tabs (Skeleton / Nodes / Materials, underlined as Unreal's and Godot's panel tabs), a search row with
         // the tree's menu (...), the tree.
         auto outline = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Vertical, 0.0f);
         outline->StyleClass = "InspectorRoot";
-        outline->StyleClasses = { "MeshOutline" };
         outline->PaddingFromStyle = true;
-        outline->WidthMode = NoxUI::UISizeMode::Auto;
+        outline->WidthMode = NoxUI::UISizeMode::Fill;
         outline->HeightMode = NoxUI::UISizeMode::Fill;
         m_OutlineHeader = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Vertical, 6.0f);
         m_OutlineHeader->StyleClass = "InspectorHeader";
@@ -706,9 +700,8 @@ namespace Nox
             NoxUI::UIMenuPopup::ShowContextMenu(*ctx, screenPos, std::move(items));
         };
         outline->AddChild(m_Tree);
-        body->AddChild(outline);
 
-        // Middle: the preview, its bar on top -- the view mode menu (Lit), the LOD menu (LOD Auto), Skeleton (left); Preview Lights,
+        // The Viewport panel: the preview, its bar on top -- the view mode menu (Lit), the LOD menu (LOD Auto), Skeleton (left); Preview Lights,
         // Reset View (right) -- and its stats under the bar (Unreal's Static / Skeletal Mesh Editor: View Mode and LOD menus in the
         // viewport toolbar, "LOD / Triangles / Vertices" printed at the viewport's top left).
         auto stage = NoxUI::MakeUI<NoxUI::UIOverlayBox>();
@@ -842,34 +835,69 @@ namespace Nox
             stage->AddChild(bottom);
             RefreshAnimationBar();
         }
-        body->AddChild(stage);
         RefreshViewButtons();
 
-        // Right: Details of the picked part (DetailsSections), its tab and a filter (Unreal's Details panel: "Search Details").
-        auto details = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Vertical, 0.0f);
-        details->StyleClass = "InspectorRoot";
-        details->StyleClasses = { "MaterialDetails" };
-        details->PaddingFromStyle = true;
-        details->WidthMode = NoxUI::UISizeMode::Auto;
-        details->HeightMode = NoxUI::UISizeMode::Fill;
-        m_DetailsHeader = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Vertical, 6.0f);
-        m_DetailsHeader->StyleClass = "InspectorHeader";
-        m_DetailsHeader->PaddingFromStyle = true;
-        m_DetailsHeader->WidthMode = NoxUI::UISizeMode::Fill;
-        m_DetailsHeader->HeightMode = NoxUI::UISizeMode::Auto;
-        details->AddChild(m_DetailsHeader);
-        RebuildDetailsHeader();
-        auto scroll = NoxUI::MakeUI<NoxUI::UIScrollView>();
-        scroll->WidthMode = NoxUI::UISizeMode::Fill;
-        scroll->HeightMode = NoxUI::UISizeMode::Fill;
-        scroll->ChildSpacing = 0.0f;
-        details->AddChild(scroll);
-        m_Details = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Vertical, 0.0f);
-        m_Details->StyleClass = "InspectorSections";
-        m_Details->WidthMode = NoxUI::UISizeMode::Fill;
-        m_Details->HeightMode = NoxUI::UISizeMode::Auto;
-        scroll->AddChild(m_Details);
-        body->AddChild(details);
+        // A panel as the Inspector: a search field over sections in a scroll view (`body` gets the sections).
+        auto sectionsPanel = [](const char* hint, std::function<void(const std::string&)> onSearch, Ref<NoxUI::UIStackBox>& body)
+        {
+            auto panel = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Vertical, 0.0f);
+            panel->StyleClass = "InspectorRoot";
+            panel->PaddingFromStyle = true;
+            panel->WidthMode = NoxUI::UISizeMode::Fill;
+            panel->HeightMode = NoxUI::UISizeMode::Fill;
+            auto header = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Vertical, 6.0f);
+            header->StyleClass = "InspectorHeader";
+            header->PaddingFromStyle = true;
+            header->WidthMode = NoxUI::UISizeMode::Fill;
+            header->HeightMode = NoxUI::UISizeMode::Auto;
+            auto filter = NoxUI::MakeUI<NoxUI::UISearchBar>(hint);
+            filter->WidthMode = NoxUI::UISizeMode::Fill;
+            filter->OnSearchChanged = std::move(onSearch);
+            header->AddChild(filter);
+            panel->AddChild(header);
+            auto scroll = NoxUI::MakeUI<NoxUI::UIScrollView>();
+            scroll->WidthMode = NoxUI::UISizeMode::Fill;
+            scroll->HeightMode = NoxUI::UISizeMode::Fill;
+            scroll->ChildSpacing = 0.0f;
+            panel->AddChild(scroll);
+            body = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Vertical, 0.0f);
+            body->StyleClass = "InspectorSections";
+            body->WidthMode = NoxUI::UISizeMode::Fill;
+            body->HeightMode = NoxUI::UISizeMode::Auto;
+            scroll->AddChild(body);
+            return panel;
+        };
+        // The Details panel: the picked part (DetailsSections) and a filter (Unreal's Details panel: "Search Details").
+        auto details = sectionsPanel("Filter properties", [this](const std::string& text)
+        {
+            m_Filter = text;
+            m_RebuildDetails = true;
+        }, m_Details);
+
+        // Outline | Viewport | Details, with Morph Targets (skeletal meshes) and Preview Scene Settings as tabs beside Details
+        // (Unreal's Skeletal Mesh Editor: Skeleton Tree | Viewport | Details, Morph Target Previewer, Preview Scene Settings).
+        UILayer* uiLayer = Application::Get().GetUILayer();
+        m_Layout->AddPanel("Viewport", stage, NoxUI::UIDockDropZone::Center, {}, 0.5f, "The live preview of the mesh");
+        m_Layout->AddPanel("Outline", outline, NoxUI::UIDockDropZone::Left, "Viewport", 0.24f,
+                           m_Type == AssetType::Mesh ? "What the mesh is made of: Skeleton (bones, sockets), Nodes, Materials (slots)"
+                                                     : "What the mesh is made of: Nodes, Materials (slots)");
+        m_Layout->AddPanel("Details", details, NoxUI::UIDockDropZone::Right, "Viewport", 0.42f,
+                           "The picked bone, socket, node, submesh or slot (the mesh when nothing is picked)");
+        if (m_Type == AssetType::Mesh)
+        {
+            auto morph = sectionsPanel("Search morph targets", [this](const std::string& text)
+            {
+                m_MorphFilter = Lower(text);
+                m_RebuildMorph = true;
+            }, m_MorphBody);
+            m_Layout->AddPanel("Morph Targets", morph, NoxUI::UIDockDropZone::Center, "Details", 0.5f,
+                               "Weights for the preview only (an entity's weights are set in its Mesh component); Unreal's Morph Target Previewer");
+        }
+        m_Layout->AddPanel("Preview Scene Settings", m_PreviewScene.BuildUI(uiLayer ? &uiLayer->GetContext() : nullptr),
+                           NoxUI::UIDockDropZone::Center, "Details", 0.5f,
+                           "The floor, light, environment and profile every asset window's preview shows (Unreal's panel of that name)");
+        m_Layout->SetFrontByDefault("Details");
+        root->AddChild(m_Layout->Build());
 
         Update();
         return root;
@@ -1073,7 +1101,7 @@ namespace Nox
         BuildOverlayLines();
         RefreshViewButtons();
         RefreshAnimationBar();
-        m_RebuildDetailsHeader = true;
+        m_RebuildMorph = true;
         return true;
     }
 
@@ -1086,13 +1114,12 @@ namespace Nox
             m_RebuildHeader = false;
             RebuildOutlineHeader();
         }
-        // The Preview Scene Settings tab follows the profiles changed in another window (one picked, added, removed).
-        if (m_DetailsTab == DetailsTab::PreviewScene && PreviewSceneProfiles::Get().ListVersion() != m_SeenPreviewSceneVersion)
-            m_RebuildDetails = true;
-        if (m_RebuildDetailsHeader)
+        if (m_Layout)
         {
-            m_RebuildDetailsHeader = false;
-            RebuildDetailsHeader();
+            m_Layout->Update();
+            // The Preview Scene Settings panel follows the profiles changed in another window (one picked, added, removed).
+            if (m_Layout->IsOpen("Preview Scene Settings"))
+                m_PreviewScene.Update();
         }
         const bool loaded = LoadMesh();
         if (loaded)
@@ -1101,6 +1128,8 @@ namespace Nox
             RebuildOutline();
         if (loaded && m_RebuildDetails)
             RebuildDetails();
+        if (loaded && m_RebuildMorph && m_MorphBody)
+            RebuildMorphTargets();
 
         const bool dirty = IsDirty();
         if (m_SaveButton)
@@ -1111,7 +1140,9 @@ namespace Nox
             UpdateAnimation();
         m_View.MorphWeights = m_MorphWeights;
 
-        if (auto* preview = static_cast<NoxUI::UIImage*>(m_Preview.get()))
+        // (Not drawn while its Viewport panel is closed or behind another tab.)
+        auto* preview = m_Layout && m_Layout->IsShown("Viewport") ? static_cast<NoxUI::UIImage*>(m_Preview.get()) : nullptr;
+        if (preview)
         {
             const NoxUI::UIRect bounds = preview->GetBounds();
             const NoxUI::UIContext* ctx = NoxUI::UIContext::GetCurrent();
@@ -1428,19 +1459,6 @@ namespace Nox
     void MeshEditor::RebuildDetails()
     {
         m_RebuildDetails = false;
-        if (m_DetailsTab == DetailsTab::MorphTargets)
-        {
-            RebuildMorphTargets();
-            return;
-        }
-        if (m_DetailsTab == DetailsTab::PreviewScene)
-        {
-            m_SeenPreviewSceneVersion = PreviewSceneProfiles::Get().ListVersion();
-            UILayer* sceneLayer = Application::Get().GetUILayer();
-            BuildPreviewSceneSettings(m_Details, sceneLayer ? &sceneLayer->GetContext() : nullptr, m_ExpandedSections, Lower(m_Filter),
-                                      [this]() { m_RebuildDetails = true; });
-            return;
-        }
         m_Details->ClearChildren();
         const MeshView mesh = ViewOf(m_Handle);
         if (!mesh)
@@ -1644,52 +1662,15 @@ namespace Nox
         }
         sections.Finish();
     }
-    void MeshEditor::RebuildDetailsHeader()
-    {
-        if (!m_DetailsHeader)
-            return;
-        m_DetailsHeader->ClearChildren();
-        // Details and, on a skeletal mesh, Morph Targets (Unreal's Details / Morph Target Previewer tab pair); the filter under them.
-        auto tabRow = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Horizontal, 2.0f);
-        tabRow->WidthMode = NoxUI::UISizeMode::Fill;
-        tabRow->HeightMode = NoxUI::UISizeMode::Auto;
-        auto addTab = [&](DetailsTab tab, const std::string& text, const char* icon, const char* tooltip)
-        {
-            Ref<OutlineTabButton> button(new OutlineTabButton(text, icon, m_DetailsTab == tab, [this, tab]()
-            {
-                if (m_DetailsTab == tab)
-                    return;
-                m_DetailsTab = tab;
-                m_RebuildDetails = true;
-                m_RebuildDetailsHeader = true; // (in Update: the tab clicked is inside the header)
-            }));
-            button->Tooltip = tooltip;
-            tabRow->AddChild(button);
-        };
-        addTab(DetailsTab::Details, "Details", "lucide:sliders-horizontal", "The picked bone, socket, node, submesh or slot (the mesh when nothing is picked)");
-        if (m_Type == AssetType::Mesh)
-            addTab(DetailsTab::MorphTargets, m_MorphTargets.empty() ? std::string("Morph Targets") : std::format("Morph Targets ({})", m_MorphTargets.size()),
-                   "lucide:smile", "Morph Targets: weights for the preview only (an entity's weights are set in its Mesh component)");
-        addTab(DetailsTab::PreviewScene, "Preview Scene Settings", "lucide:sun",
-               "Preview Scene Settings: the floor, light, environment and profile every asset window's preview shows (Unreal's tab of that name)");
-        m_DetailsHeader->AddChild(tabRow);
-        auto filter = NoxUI::MakeUI<NoxUI::UISearchBar>(m_DetailsTab == DetailsTab::MorphTargets ? "Search morph targets" : "Filter properties");
-        filter->WidthMode = NoxUI::UISizeMode::Fill;
-        filter->OnSearchChanged = [this](const std::string& text)
-        {
-            m_Filter = text;
-            m_RebuildDetails = true;
-        };
-        m_Filter.clear();
-        m_DetailsHeader->AddChild(filter);
-    }
-
     void MeshEditor::RebuildMorphTargets()
     {
-        m_Details->ClearChildren();
+        m_RebuildMorph = false;
+        m_MorphBody->ClearChildren();
+        if (m_Layout && m_Layout->GetDock())
+            m_Layout->GetDock()->SetPanelBadge("Morph Targets", m_MorphTargets.empty() ? std::string() : std::to_string(m_MorphTargets.size()));
         UILayer* uiLayer = Application::Get().GetUILayer();
         NoxUI::UIContext* context = uiLayer ? &uiLayer->GetContext() : nullptr;
-        DetailsSections sections(m_Details, context, m_ExpandedSections, "MeshMorph_", {});
+        DetailsSections sections(m_MorphBody, context, m_ExpandedSections, "MeshMorph_", {});
         sections.Add({ "Morph Targets", true });
         InspectorCardBuilder rows = sections.Builder("Morph Targets");
         if (m_MorphTargets.empty())
@@ -1699,7 +1680,7 @@ namespace Nox
             return;
         }
         rows.AddStatusNote("Preview only, not saved. Entities: Mesh component > Morph rows.");
-        const std::string filter = Lower(m_Filter);
+        const std::string& filter = m_MorphFilter;
         int shown = 0;
         for (const auto& [name, defaultWeight] : m_MorphTargets)
         {
@@ -1714,7 +1695,7 @@ namespace Nox
         {
             for (const auto& [name, weight] : m_MorphTargets)
                 m_MorphWeights[name] = weight;
-            m_RebuildDetails = true; // (the sliders show the defaults)
+            m_RebuildMorph = true; // (the sliders show the defaults)
         });
         rows.Body->AddChild(reset);
         sections.Finish();
