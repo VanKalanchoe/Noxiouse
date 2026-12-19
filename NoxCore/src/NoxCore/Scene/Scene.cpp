@@ -562,6 +562,11 @@ namespace Nox
         // exists before the first graph runs (e.g. a scene copied for Play has no sprite storage until something asks).
         CreateComponentStorages(AllComponents{}, m_Registry);
         CreateComponentStorages(ComponentGroup<IDComponent, TagComponent>{}, m_Registry);
+        // The tags and helpers kept out of AllComponents (not copied or saved as components) are named by the systems' views
+        // too -- the parallel Submit systems exclude InactiveInHierarchy / EditorHiddenInHierarchy: without these storages two
+        // workers created them at once in a scene where nothing was hidden yet (a crash in SubmitParticles' trail view).
+        CreateComponentStorages(ComponentGroup<InactiveInHierarchyComponent, EditorHiddenInHierarchyComponent, EditorHiddenComponent, LevelComponent,
+                                               VoxelPieceComponent>{}, m_Registry);
 
         // The GPU scene follows mesh entities through their components' signals: added, replaced or patched, removed.
         m_SceneID = s_NextSceneID++;

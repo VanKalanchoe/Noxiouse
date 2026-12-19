@@ -412,7 +412,8 @@ namespace Nox
             card->WidthMode = UISizeMode::Fill;
             card->HeightMode = UISizeMode::Auto;
             card->Opacity = canOpen ? 1.0f : unavailableOpacity;
-            card->Tooltip = canOpen ? project.Id : (project.Exists ? project.Problem : project.Id + "\nThe project file is gone (moved or deleted?)");
+            // The folder is on the card (as Godot's project list shows it); a tooltip only says why a project cannot be opened.
+            card->Tooltip = canOpen ? std::string() : (project.Exists ? project.Problem : project.Id + "\nThe project file is gone (moved or deleted?)");
             card->AddChild(CardPicture(project.Picture, project.Name));
             card->AddChild(info);
             MakeClickable(card.get(),
