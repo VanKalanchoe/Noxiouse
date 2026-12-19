@@ -1,4 +1,5 @@
 #include "ContentBrowserPanel.h"
+#include "Panels/PanelSplit.h"
 #include <NoxUI/Rendering/UIFont.h>
 
 #include <algorithm>
@@ -1329,8 +1330,8 @@ namespace Nox
         body->PaddingFromStyle = true;
         body->WidthMode = NoxUI::UISizeMode::Fill;
         body->HeightMode = NoxUI::UISizeMode::Fill;
-        body->AddChild(m_FolderTree);
-        body->AddChild(assetsColumn);
+        // The folder tree | the assets, a divider between them (dragged width kept: PanelSplit).
+        body->AddChild(MakeSidePanelSplit("ContentBrowser.FolderTree", m_FolderTree, assetsColumn, true, "ContentFolderTree", 210.0f, 140.0f));
 
         m_Footer = Ref<NoxUI::UILabel>(new NoxUI::UILabel(""));
         m_Footer->StyleClass = "PanelFooter"; // (its size, colour and padding)

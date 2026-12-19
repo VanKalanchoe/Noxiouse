@@ -671,8 +671,6 @@ styles:
     gap: 8
   EditorSplit:
     gap: 12
-  ".EditorSidebar":
-    width: 300
   EditorSection:
     font_size: 14
     font: SemiBold
@@ -711,13 +709,8 @@ styles:
     width: 460
     padding: 12
     gap: 6
-  # Previews: the animation clip's (256 square, its render size), the material's sphere; the clip's timeline strip.
-  ".ClipPreview":
-    width: 256
-    height: 256
-  # The Material window (U10 part 5, sheet u10-5-material-editor.png): the toolbar (ToolStrip), a line under it; the preview and
-  # the details side by side with a line between (a horizontal stack's divider); the preview's backdrop in the work area's colour;
-  # the details column 440 wide (the Inspector's classes inside it).
+  # The Material window (U10 part 5, sheet u10-5-material-editor.png): the toolbar (ToolStrip), a line under it; the preview's
+  # backdrop in the work area's colour. Asset windows' panels are docked (U12, AssetWindowLayout): their sizes are the dock's.
   MaterialEditorRoot:
     fill: "$Surface0"
     border_thickness: 0
@@ -735,12 +728,9 @@ styles:
     border_thickness: 0
     corner_radius: 0
     padding: 0
-  ".MaterialDetails":
-    width: 440
-  # The Mesh window's outline column (Skeleton / Nodes / Materials).
-  ".MeshOutline":
-    width: 300
-  # Window > Render Graph: the grid's side pane and its title (the picked resource or pass).
+  # Window > Render Graph: the grid's side pane and its title (the picked resource or pass). Tool panels' side columns
+  # (.RenderGraphSide, .ProfilerTable, .WorldPartitionDetails, .MixerDetails, .ContentFolderTree): their first width; the user
+  # drags the divider after that (PanelSplit, kept in Saved/Layout/PanelWidths.txt).
   ".RenderGraphSide":
     width: 340
   RenderGraphSideTitle:
@@ -855,14 +845,8 @@ styles:
     width: 140
   ".MixerVoices":
     width: 64
-  # Graph windows (Panels/NodeGraph/NodeGraphEditor.cpp): the side panels' widths, their headings, the parameter rows, the Palette,
-  # the material graph's preview height and Stats pane, the minimap's size, the breadcrumb's current level.
-  ".GraphParameters":
-    width: 250
-  ".GraphDetails":
-    width: 300
-  ".GraphPalette":
-    width: 260
+  # Graph windows (Panels/NodeGraph/NodeGraphEditor.cpp, panels docked): the panels' bodies, the parameter rows, the Palette,
+  # the material graph's Stats pane, the minimap's size, the breadcrumb's current level.
   GraphPaneBody:
     padding: [0, 0, 0, 10]
     gap: 0
@@ -894,8 +878,6 @@ styles:
     corner_radius: 6
     padding: [8, 8]
     gap: 4
-  GraphPreview:
-    height: 240
   GraphMinimap:
     width: 180
     height: 110

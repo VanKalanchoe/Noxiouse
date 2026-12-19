@@ -11,6 +11,9 @@
 #include "NoxCore/Core/Ref.h"
 #include "Panels/AssetEditor.h"
 #include "Panels/AssetPreviewRenderer.h"
+#include "Panels/AssetWindowLayout.h"
+#include "Panels/PreviewScene.h"
+#include <memory>
 
 namespace NoxUI
 {
@@ -33,7 +36,8 @@ namespace Nox
     // Nodes (the model's nodes and their submeshes), Materials (its material slots); in the middle the live preview with its own view
     // modes and its own cluster LOD settings (Renderer::SetExtraViewLod: they leave the scene's viewports alone), the bones drawn over
     // it, the animation bar under it (a clip posing the preview); right, the Details of what is picked and the Morph Targets tab
-    // (weights for the preview, Unreal's Morph Target Previewer). Material slots and sockets are the asset's (AssetMetadata::
+    // (weights for the preview, Unreal's Morph Target Previewer). Each is a docked panel (U12, sheet u12-3-mesh-docked.png;
+    // AssetWindowLayout): Outline, Viewport, Details, Morph Targets (skeletal meshes), Preview Scene Settings. Material slots and sockets are the asset's (AssetMetadata::
     // MaterialSlots / Sockets): a change applies at once, to the preview and to every entity drawing the mesh, and is unsaved until
     // Save (Unreal's dirty package: EditorAssetManager::HoldSavedEdits keeps the registry file as it was; Revert puts it back).
     class MeshEditor final : public AssetEditor
@@ -91,7 +95,6 @@ namespace Nox
 
     private:
         enum class OutlineTab : uint8_t { Skeleton, Nodes, Materials };
-        enum class DetailsTab : uint8_t { Details, MorphTargets, PreviewScene };
 
         bool LoadMesh();            // the mesh (and its skeleton) loaded: the slots, joints and sockets read; false while loading
         void RebuildOutline();
@@ -112,8 +115,7 @@ namespace Nox
         void HoldEdits();            // the registry keeps the saved slots / sockets until Save (EditorAssetManager::HoldSavedEdits), once per asset
         void ReleaseEdits();         // this window's holds end (closing; another Mesh window of the same skeleton keeps its own)
         void FollowSharedSockets();  // another Mesh window changed, saved or reverted the shared skeleton's sockets: show them
-        void RebuildDetailsHeader(); // the Details / Morph Targets / Preview Scene Settings tabs and the filter
-        void RebuildMorphTargets();  // the Morph Targets tab's rows
+        void RebuildMorphTargets();  // the Morph Targets panel's rows
         void BuildOverlayLines();    // the Bounds box and sphere, the nodes' colliders
         void SetPreviewClip(AssetHandle clip); // 0: Reference Pose
         void ShowClipMenu();
@@ -164,9 +166,10 @@ namespace Nox
         // The Morph Targets tab: the preview's weights by target (starting at the targets' defaults).
         std::vector<std::pair<std::string, float>> m_MorphTargets;
         std::map<std::string, float> m_MorphWeights;
-        DetailsTab m_DetailsTab = DetailsTab::Details;
-        bool m_RebuildDetailsHeader = false;
-        uint64_t m_SeenPreviewSceneVersion = 0; // PreviewSceneProfiles::ListVersion the Preview Scene Settings tab was built at
+        std::string m_MorphFilter; // the Morph Targets panel's search (lower case)
+        bool m_RebuildMorph = true;
+        PreviewSceneSettingsWindow m_PreviewScene; // the Preview Scene Settings panel
+        std::unique_ptr<AssetWindowLayout> m_Layout; // (StaticMeshEditor / SkeletalMeshEditor: their panels differ)
         glm::vec3 m_SocketRotationDegrees{ 0.0f }; // the picked socket's rotation as the Details field shows it
 
         Ref<NoxUI::UIStackBox> m_OutlineHeader;
@@ -183,7 +186,7 @@ namespace Nox
         Ref<NoxUI::UIButton> m_RevertButton;
         Ref<NoxUI::UIButton> m_BoundsButton;
         Ref<NoxUI::UIButton> m_CollisionButton;
-        Ref<NoxUI::UIStackBox> m_DetailsHeader;
+        Ref<NoxUI::UIStackBox> m_MorphBody;
         Ref<NoxUI::UIElement> m_AnimationBar;
         Ref<NoxUI::UIButton> m_ClipButton;
         Ref<NoxUI::UIButton> m_PlayButton;

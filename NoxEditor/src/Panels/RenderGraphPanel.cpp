@@ -1,4 +1,5 @@
 #include "RenderGraphPanel.h"
+#include "Panels/PanelSplit.h"
 
 #include <algorithm>
 #include <cmath>
@@ -1121,8 +1122,8 @@ namespace Nox
                 m_PickedFrame = frame;
             })));
             main->AddChild(timeline);
-            page->AddChild(main);
-            page->AddChild(makeSide());
+            // The timeline | the side pane, a divider between them (dragged width kept: PanelSplit).
+            page->AddChild(MakeSidePanelSplit("RenderGraph.TimelineSide", main, makeSide(), false, "RenderGraphSide", 340.0f, 220.0f));
             addPage(page);
         }
 
@@ -1178,9 +1179,7 @@ namespace Nox
 
             GridFilters bindings{ &m_PassFilter, &m_ResourceFilter, &m_ShowTextures, &m_ShowBuffers, &m_ShowTransient, &m_ShowHistory, &m_ShowImported };
             main->AddChild(Ref<NoxUI::UIElement>(new RenderGraphGrid(graph, bindings, &m_SelectedPass, &m_PickedResource)));
-            page->AddChild(main);
-
-            page->AddChild(makeSide());
+            page->AddChild(MakeSidePanelSplit("RenderGraph.GridSide", main, makeSide(), false, "RenderGraphSide", 340.0f, 220.0f));
             addPage(page);
         }
 

@@ -1,4 +1,5 @@
 #include "ProfilerPanel.h"
+#include "Panels/PanelSplit.h"
 #include <NoxUI/Rendering/UIFont.h>
 
 #include <algorithm>
@@ -1019,7 +1020,7 @@ namespace Nox
         body->PaddingFromStyle = true;
         body->WidthMode = NoxUI::UISizeMode::Fill;
         body->HeightMode = NoxUI::UISizeMode::Fill;
-        body->AddChild(Ref<Timeline>(new Timeline(s)));
+        Ref<NoxUI::UIElement> timeline(new Timeline(s));
         auto tableColumn = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Vertical, 0.0f);
         tableColumn->StyleClasses = { "ProfilerTable" };
         tableColumn->WidthMode = NoxUI::UISizeMode::Auto;
@@ -1040,7 +1041,8 @@ namespace Nox
         tableBar->AddChild(marked);
         tableColumn->AddChild(tableBar);
         tableColumn->AddChild(Ref<ScopeTable>(new ScopeTable(s)));
-        body->AddChild(tableColumn);
+        // The timeline | the scope table, a divider between them (dragged width kept: PanelSplit).
+        body->AddChild(MakeSidePanelSplit("Profiler.ScopeTable", timeline, tableColumn, false, "ProfilerTable", 620.0f, 320.0f));
         root->AddChild(body);
 
         NoxUI::AppendSync(*root, [this, s, closeCapture, pause, follow, clear, save, threshold, recent, spikes, memory, memoryGraph, messageRef, info,

@@ -7,6 +7,7 @@
 
 #include "Panels/AssetPreviewRenderer.h"
 #include "Panels/InspectorWidgets.h"
+#include "Panels/PanelChrome.h"
 #include <NoxUI/Rendering/UIFont.h>
 #include <NoxUI/Widgets/UIPropertyRows.h>
 #include "NoxCore/Animation/AnimPose.h"
@@ -232,7 +233,7 @@ namespace Nox
     Ref<NoxUI::UIElement> AnimationClipEditor::BuildUI()
     {
         // Theme classes (style guide): EditorRoot (padding, gap), FieldRow (bars), EditorSplit (preview | controls), PanelColumn,
-        // ClipPreview / ClipTimeline (their sizes), FieldNarrow / FieldMedium / FieldWide / FieldCheck (the notify table's columns).
+        // ClipTimeline (its height; the panels are docked: AssetWindowLayout), FieldNarrow / FieldMedium / FieldWide / FieldCheck (the notify table's columns).
         auto root = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Vertical, 0.0f);
         root->WidthMode = NoxUI::UISizeMode::Fill;
         root->HeightMode = NoxUI::UISizeMode::Fill;
@@ -251,6 +252,8 @@ namespace Nox
         bar->AddChild(save);
         auto info = Muted("");
         bar->AddChild(info);
+        bar->AddChild(PanelChrome::Filler());
+        bar->AddChild(m_Layout.MakeWindowButton());
         root->AddChild(bar);
         NoxUI::AppendSync(*bar, [this, save, info]()
         {
@@ -260,13 +263,15 @@ namespace Nox
                               : std::string("Loading");
         });
 
-        // Preview and its controls.
+        // The Viewport panel: its controls, the preview filling the rest (rendered square at the panel's size in pixels).
         auto previewRow = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Horizontal, 0.0f);
         previewRow->StyleClass = "EditorSplit";
         previewRow->WidthMode = NoxUI::UISizeMode::Fill;
-        Ref<NoxUI::UIImage> image(new NoxUI::UIImage(~0u, { 256.0f, 256.0f })); // (the preview is rendered 256 square)
-        image->StyleClasses = { "ClipPreview" };
-        previewRow->AddChild(image);
+        previewRow->HeightMode = NoxUI::UISizeMode::Fill;
+        Ref<NoxUI::UIImage> image(new NoxUI::UIImage(~0u, { 256.0f, 256.0f }));
+        image->WidthMode = NoxUI::UISizeMode::Fill;
+        image->HeightMode = NoxUI::UISizeMode::Fill;
+        image->Stretch = NoxUI::UIImageStretch::Uniform;
         auto controls = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Vertical, 0.0f);
         controls->StyleClass = "PanelColumn";
         Ref<NoxUI::UIButton> play(new NoxUI::UIButton("Pause", [this]()
@@ -287,8 +292,8 @@ namespace Nox
         speed->WidthMode = NoxUI::UISizeMode::Auto;
         speed->StyleClasses = { "FieldMedium" };
         controls->AddChild(speed);
-        Ref<NoxUI::UIButton> sceneSettings(new NoxUI::UIButton("Preview Scene Settings", []() { OpenPreviewSceneSettingsWindow(); }));
-        sceneSettings->Tooltip = "The preview's floor, light, environment and profile (Window > Preview Scene Settings)";
+        Ref<NoxUI::UIButton> sceneSettings(new NoxUI::UIButton("Preview Scene Settings", [this]() { m_Layout.Show("Preview Scene Settings"); }));
+        sceneSettings->Tooltip = "The preview's floor, light, environment and profile (the Window button lists it too)";
         sceneSettings->WidthMode = NoxUI::UISizeMode::Auto;
         controls->AddChild(sceneSettings);
         controls->AddChild(Muted("Preview Mesh"));
@@ -319,10 +324,16 @@ namespace Nox
         meshNote->StyleVariant = "warning";
         controls->AddChild(meshNote);
         previewRow->AddChild(controls);
-        root->AddChild(previewRow);
+        previewRow->AddChild(image);
         NoxUI::AppendSync(*previewRow, [this, image, play, loop, speed, mesh, meshNote]()
         {
-            Texture2D* frame = m_PreviewMesh != 0 ? AssetPreviewRenderer::Get().GetAnimationPreview(m_PreviewMesh, m_PreviewSkeleton, m_Clip, Cursor, 256) : nullptr;
+            // Square at the picture's smaller side in pixels (the UI's scale included); not drawn while the Viewport is not in view.
+            const NoxUI::UIRect bounds = image->GetBounds();
+            const NoxUI::UIContext* ctx = NoxUI::UIContext::GetCurrent();
+            const float scale = ctx ? ctx->GetEffectiveUIScale() : 1.0f;
+            const uint32_t size = static_cast<uint32_t>(std::clamp(std::min(bounds.Width(), bounds.Height()) * scale, 0.0f, 2048.0f));
+            Texture2D* frame = m_PreviewMesh != 0 && size >= 16 && m_Layout.IsShown("Viewport")
+                             ? AssetPreviewRenderer::Get().GetAnimationPreview(m_PreviewMesh, m_PreviewSkeleton, m_Clip, Cursor, size) : nullptr;
             image->TextureId = frame ? frame->GetDescriptorIndexSlot() : ~0u;
             image->Tooltip = frame ? (m_LastNotifyAge < 0.6f && !m_LastNotify.empty() ? "Notify: " + m_LastNotify : std::string())
                                    : (m_PreviewMesh != 0 ? "Loading" : "No skeletal mesh to preview with");
@@ -334,8 +345,13 @@ namespace Nox
             meshNote->Text = m_PreviewMesh != 0 && m_PreviewSkeleton == 0 ? "No skeleton from its model: shown in its rest pose" : "";
         });
 
-        // Timeline and the loop range.
-        root->AddChild(Ref<ClipTimeline>(new ClipTimeline(this, m_Clip)));
+        // The Timeline panel: the strip and the loop range.
+        auto timelinePanel = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Vertical, 0.0f);
+        timelinePanel->StyleClass = "EditorRoot";
+        timelinePanel->PaddingFromStyle = true;
+        timelinePanel->WidthMode = NoxUI::UISizeMode::Fill;
+        timelinePanel->HeightMode = NoxUI::UISizeMode::Fill;
+        timelinePanel->AddChild(Ref<ClipTimeline>(new ClipTimeline(this, m_Clip)));
         auto rangeRow = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Horizontal, 0.0f);
         rangeRow->StyleClass = "FieldRow";
         rangeRow->VAlign = NoxUI::UIAlignment::Center;
@@ -345,7 +361,7 @@ namespace Nox
         rangeRow->AddChild(Ref<NoxUI::UIButton>(new NoxUI::UIButton("Whole Clip", [this]() { RangeStart = RangeEnd = 0.0f; })));
         auto rangeText = Muted("");
         rangeRow->AddChild(rangeText);
-        root->AddChild(rangeRow);
+        timelinePanel->AddChild(rangeRow);
         NoxUI::AppendSync(*rangeRow, [this, rangeText]()
         {
             const AnimationSequence* clip = Clip(m_Clip);
@@ -353,7 +369,12 @@ namespace Nox
             rangeText->Text = std::format("Loop range: {:.3f} - {:.3f} s", RangeStart, RangeEnd > 0.0f ? RangeEnd : duration);
         });
 
-        // Notifies.
+        // The Notifies panel: add one at the playhead, the table.
+        auto notifiesPanel = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Vertical, 0.0f);
+        notifiesPanel->StyleClass = "EditorRoot";
+        notifiesPanel->PaddingFromStyle = true;
+        notifiesPanel->WidthMode = NoxUI::UISizeMode::Fill;
+        notifiesPanel->HeightMode = NoxUI::UISizeMode::Fill;
         auto addRow = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Horizontal, 0.0f);
         addRow->StyleClass = "FieldRow";
         addRow->VAlign = NoxUI::UIAlignment::Center;
@@ -378,7 +399,7 @@ namespace Nox
         }));
         add->Tooltip = "Scripts on the animated entity receive OnAnimationEvent(name) when a playhead crosses it.";
         addRow->AddChild(add);
-        root->AddChild(addRow);
+        notifiesPanel->AddChild(addRow);
         auto scroll = NoxUI::MakeUI<NoxUI::UIScrollView>();
         scroll->WidthMode = NoxUI::UISizeMode::Fill;
         scroll->HeightMode = NoxUI::UISizeMode::Fill;
@@ -386,8 +407,21 @@ namespace Nox
         m_Notifies->StyleClass = "PanelColumn";
         m_Notifies->WidthMode = NoxUI::UISizeMode::Fill;
         scroll->AddChild(m_Notifies);
-        root->AddChild(scroll);
+        notifiesPanel->AddChild(scroll);
         m_NotifyCount = ~size_t(0);
+
+        UILayer* uiLayer = Application::Get().GetUILayer();
+        m_Layout.AddPanel("Viewport", previewRow, NoxUI::UIDockDropZone::Center, {}, 0.5f, "The clip playing on a skeletal mesh");
+        m_Layout.AddPanel("Notifies", notifiesPanel, NoxUI::UIDockDropZone::Right, "Viewport", 0.42f, "The clip's notifies and sync markers");
+        m_Layout.AddPanel("Timeline", timelinePanel, NoxUI::UIDockDropZone::Bottom, "Viewport", 0.22f, "The playhead and the loop range");
+        m_Layout.AddPanel("Preview Scene Settings", m_PreviewScene.BuildUI(uiLayer ? &uiLayer->GetContext() : nullptr),
+                          NoxUI::UIDockDropZone::Center, "Notifies", 0.5f,
+                          "The floor, light, environment and profile every asset window's preview shows (Unreal's panel of that name)");
+        m_Layout.SetFrontByDefault("Notifies");
+        auto dock = m_Layout.Build();
+        dock->WidthMode = NoxUI::UISizeMode::Fill;
+        dock->HeightMode = NoxUI::UISizeMode::Fill;
+        root->AddChild(dock);
         return m_Root;
     }
 
@@ -558,6 +592,9 @@ namespace Nox
         }
         if (!m_PreviewSearched)
             FindPreviewMesh();
+        m_Layout.Update();
+        if (m_Layout.IsOpen("Preview Scene Settings"))
+            m_PreviewScene.Update();
         const auto now = std::chrono::steady_clock::now();
         const float dt = m_LastUpdate.time_since_epoch().count() == 0 ? 0.0f : std::min(std::chrono::duration<float>(now - m_LastUpdate).count(), 0.1f);
         m_LastUpdate = now;
