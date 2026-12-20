@@ -1,44 +1,38 @@
-# Nox::UI Theme (.nstyle) - Live hot-reloaded by NOXWatcher
-# The editor's look (docs/Editor_UI_Overhaul_Plan_2026-12.md): flat, Ayu Mirage's cool blue-greys (U10 part 4); the warm white
-# Accent marks what is on or selected, with dark marks on it (OnAccent); no coloured buttons. Red (Danger) only on the confirm
-# button of an "Are you sure?" question.
+# Modern Slate. The menu is lighter than the tab wells. Fields sit below the panel tone.
+# Shared values are documented in docs/Editor_Style_Guide.md.
 tokens:
-  # Ayu Mirage, flat (sheet docs/ui-concepts/u10-4-ayu-mirage.png, picked by the user, 2026-12-17). Every colour is a key of Ayu
-  # Mirage's VS Code theme (github.com/ayu-theme/vscode-ayu, ayu-mirage.json); its see-through ones are written as the solid colour
-  # they give on the panel (#1F2430, sideBar.background) or the work area (#242936, editor.background), so the window shows exactly
-  # these values: lines d3e3fc17 -> #2F3542, selected 63759926 -> #2F3542 (button.secondaryBackground; Ayu's list selection is
-  # nearly the hover colour), hover 69758c1f -> #282E3B, labels fefaecc4 -> #CAC8C1, muted d3e3fc73 -> #707A8C.
-  # Tab rows #181C26 (titleBar.activeBackground): darker; the open tab is a full-height cell in the colour of what is under it.
-  TabRow: "#181C26"
-  WorkArea: "#242936"
-  TabUnderline: "#CAC8C1"
-  Background: "#1F2430"
-  Surface0: "#1F2430"
-  Surface1: "#282E3B"
-  Surface2: "#2C3240"
-  Surface3: "#343A48"
-  SurfaceOn: "#3F4655"
-  Field: "#242936"
-  Border: "#2F3542"
-  TreeGuide: "#2F3542"     # the Scene Hierarchy's and folder trees' indent guides (the lines' colour)
-  BorderHover: "#3F4655"
-  FocusEdge: "#707A8C"
-  Accent: "#FEFAEC"
+  MenuSurface: "#282D36"
+  SectionSurface: "#292E38"
+  TabRow: "#111317"
+  WorkArea: "#1B1E25"
+  TabUnderline: "#F4F5F7"
+  Background: "#1B1E25"
+  Surface0: "#1B1E25"
+  Surface1: "#292E38"
+  Surface2: "#303641"
+  Surface3: "#373E49"
+  SurfaceOn: "#464E5D"
+  Field: "#12151A"
+  Border: "#353A44"
+  TreeGuide: "#373E49"     # the Scene Hierarchy's and folder trees' indent guides (the lines' colour)
+  BorderHover: "#464E5D"
+  FocusEdge: "#ABB3C0"
+  Accent: "#F4F5F7"
   AccentHover: "#FFFFFF"
-  OnAccent: "#1F2430"
+  OnAccent: "#1B1E25"
   Success: "#87D96C"
   Warning: "#FFCC66"
   Danger: "#FF6666"
-  Text: "#FEFAEC"
-  TextMuted: "#707A8C"
-  TextFaint: "#484F5E"
+  Text: "#F4F5F7"
+  TextMuted: "#ABB3C0"
+  TextFaint: "#939EAE"
   ProjectInitial: "#707A8C"
   # Editor panels' own marks for selection, hover and status (no blue, plan step U6). Colours that say what something is (gizmo
   # axes, pin types, asset and entity kinds) keep their colours.
-  StatusInfo: "#CAC8C1"
-  InspectorSelectionBadge: "#FEFAEC"
-  TableRowSelected: "#2F3542"
-  TransitionHovered: "#FFFFFF"
+  StatusInfo: "#D9DDE4"
+  InspectorSelectionBadge: "#F4F5F7"
+  TableRowSelected: "#373E49"
+  TransitionHovered: "#6ACDFF"
   ClipRange: "#FEFAEC33"
   ClipRangeEdge: "#FEFAEC"
   TimelineMuteBox: "#707A8C"
@@ -46,48 +40,44 @@ tokens:
   # see-through grey comes out much lighter than in a concept picture: the theme uses no see-through fills (plan step U8).
   # Flat controls (style guide section 1, sheet docs/ui-concepts/u9c-1-controls.png, decided by the user): no edges at rest, one
   # tone step for hover and one for pressed; only the field being typed in shows an edge.
-  # Where each one goes: menu row, panels and status bar #1F2430 (Background = Surface0: one colour, 1 px lines between panels),
-  # tab rows #181C26 (TabRow), the viewports' tab and tool strip #242936 (WorkArea), viewport bars / popups #282E3B (Surface1),
-  # fields and buttons on a panel #242936 (FieldFill = Control), cards #242936 (CardFill) with their fields and buttons #1F2430 (FieldInset),
-  # selected rows #2F3542, hover #282E3B.
   # Buttons, drop-downs, key chips.
-  Control: "#242936"
-  ControlHover: "#2C323F"
-  ControlPressed: "#2F3542"
-  ControlDisabled: "#212632"
+  Control: "#242832"
+  ControlHover: "#303641"
+  ControlPressed: "#373E49"
+  ControlDisabled: "#20242B"
   # A button that is on: a picked segment, Mute while muting (the pressed tone; under the mouse one step more).
-  ControlOn: "#343A48"
-  ControlOnHover: "#3F4655"
+  ControlOn: "#373E49"
+  ControlOnHover: "#464E5D"
   # Fields and a segmented control's well; the field being typed in keeps its fill and shows FocusEdge.
-  FieldFill: "#242936"
-  FieldHover: "#2C323F"
-  FieldEdge: "#242936"
-  FieldEdgeHover: "#2C323F"
+  FieldFill: "#12151A"
+  FieldHover: "#20252D"
+  FieldEdge: "#12151A"
+  FieldEdgeHover: "#20252D"
   # A field, well or drop-down inside a card: the page colour, darker than the card.
-  FieldInset: "#1F2430"
-  FieldInsetHover: "#232835"
+  FieldInset: "#12151A"
+  FieldInsetHover: "#20252D"
   # A row under the mouse and a picked sidebar item.
-  RowHover: "#282E3B"
-  SidebarSelected: "#2F3542"
+  RowHover: "#292E38"
+  SidebarSelected: "#373E49"
   # A card (a settings group, an Inspector component, a project) and its rows' dividers; a card under the mouse.
-  CardFill: "#242936"
-  CardHover: "#282E3B"
-  RowDivider: "#343A48"
+  CardFill: "#242832"
+  CardHover: "#292E38"
+  RowDivider: "#373E49"
   # A label on a card (the Project Manager's "Sample").
-  CardPill: "#343A48"
+  CardPill: "#373E49"
   # A picked picture card (Packaged Game > Window Mode).
-  CardSelectedEdge: "#707A8C"
+  CardSelectedEdge: "#ABB3C0"
   # The X / Y / Z letter of a vector field: a small square in the field (sheet u9c-2-inspector.png), under the mouse (click: reset).
-  AxisBadge: "#2F3542"
-  AxisBadgeHover: "#3F4655"
-  AxisBadgeText: "#707A8C"
+  AxisBadge: "#353A44"
+  AxisBadgeHover: "#464E5D"
+  AxisBadgeText: "#ABB3C0"
   # The axis colours: the viewport gizmo's arrows (GizmoAxis*) and the X / Y / Z / W badges of vector fields (Axis*, mixed
   # prefix_badge_tint over AxisBadge, the letter in AxisBadgeTextOn), so a field and the gizmo arrow it moves share a colour.
   AxisX: "#F28273"
   AxisY: "#87D96C"
   AxisZ: "#6ACDFF"
   AxisW: "#D4BFFF"
-  AxisBadgeTextOn: "#1F2430"
+  AxisBadgeTextOn: "#15191F"
   GizmoAxisX: "#F28273"
   GizmoAxisY: "#87D96C"
   GizmoAxisZ: "#6ACDFF"
@@ -95,41 +85,41 @@ tokens:
   # bright grey slab on the sRGB window).
   TextSelection: "#2B4768"
   # The status bar's tabs (Content Drawer, Output Log) under the mouse; the open one has the Accent underline and no fill.
-  StatusTabHover: "#282E3B"
+  StatusTabHover: "#292E38"
   # The Output Log's rows under the mouse and selected.
-  LogRowHover: "#282E3B"
-  LogRowSelected: "#2F3542"
+  LogRowHover: "#292E38"
+  LogRowSelected: "#373E49"
   # The tile at the left of a picker field (an asset slot) under the asset type's icon, and when nothing is picked.
   PickerTile: "#242936"
   # A selected row in a tree or list (Scene Hierarchy, Content Drawer, folder tree) and a selected tile's edge.
-  RowSelected: "#2F3542"
+  RowSelected: "#373E49"
   RowSelectedEdge: "#00000000"
   TileSelectedEdge: "#707A8C"
   # Slider fields (one field the value fills, drag to change, click to type): the filled part, and under the mouse.
-  SliderFill: "#343A48"
-  SliderFillHover: "#3F4655"
+  SliderFill: "#373E49"
+  SliderFillHover: "#464E5D"
   # No mark at the fill's end (see-through: none drawn).
   SliderEdge: "#00000000"
   # A switch's off track.
-  Track: "#2F3542"
+  Track: "#373E49"
   # A check box (fill and edge).
-  CheckBox: "#2F3542"
-  CheckBoxHover: "#3F4655"
+  CheckBox: "#373E49"
+  CheckBoxHover: "#464E5D"
   # An open row on Project Settings > Input.
-  RowOpen: "#242936"
+  RowOpen: "#242832"
   # Key chips; under the mouse; the chip listening for a key (FocusEdge around it).
-  KeyChip: "#2F3542"
-  KeyChipOpen: "#3F4655"
+  KeyChip: "#373E49"
+  KeyChipOpen: "#464E5D"
   KeyListen: "#484F5E"
   # Settings rows' labels (the value is what stands out), and a field's boxed note at its right (Version: "Windows 1.0.0.0").
-  PropertyLabel: "#CAC8C1"
-  SuffixEdge: "#2F3542"
+  PropertyLabel: "#D9DDE4"
+  SuffixEdge: "#373E49"
   # A radio's ring when not picked (the picked one is Accent).
   Radio: "#484F5E"
   # A picture of a screen (Packaged Game > Window Mode, the taskbar under Description > Icon): darker than the page.
   Screen: "#181C26"
   # The Mesh window's preview: the skeleton's bones, the picked bone or socket, and sockets.
-  PreviewBone: "#CAC8C1"
+  PreviewBone: "#D9DDE4"
   PreviewBoneSelected: "#FFCC66"
   PreviewSocket: "#87D96C"
   # The Mesh window's Bounds (box and sphere) and Collision (the nodes' colliders) overlays.
@@ -267,7 +257,7 @@ tokens:
   PinTrigger: "#F2F2F2"
   PinValue: "#73D1BD"
   PinNotes: "#FFA759"
-  WireSelected: "#FEFAEC"
+  WireSelected: "#F4F5F7"
   WireValid: "#87D96C"
   WireInvalid: "#FF6666"
   StateHeaderEntry: "#3F8A5C"
@@ -545,7 +535,7 @@ styles:
   # A collapsible card's title row (sheet u9c-2-inspector.png): 40 high; the title (chevron 15 px in, the component's icon, the
   # title) and the "..." button; the rows under it 12 px in from the sides, 10 below the last.
   CardHeaderRow:
-    fill: "#00000000"
+    fill: "$SectionSurface"
     border_thickness: 0
     corner_radius: 0
     padding: [8, 4, 8, 4]
@@ -931,7 +921,7 @@ styles:
   InspectorNameRow:
     gap: 8
 
-  # The line under the name (the entity's size; "Inactive" in the warning colour when the entity is off).
+  # The line under the name ("Inactive" in the warning colour when the entity is off).
   InspectorMeta:
     font_size: 14
     text_color: "$TextMuted"
@@ -1197,11 +1187,13 @@ styles:
     height: 40
     text_color: "$Text"
     font_size: 16
-    # (a vector's X / Y / Z: an 18 px badge 8 px in, the number 8 px after it)
+    # (a vector's X / Y / Z: a 22 px badge with 6 px on either side)
     metrics:
-      prefix_badge: 18
-      prefix_badge_tint: 0.8
-      prefix_inset: 8
+      prefix_badge: 22
+      prefix_badge_radius: 4
+      prefix_font_size: 14
+      prefix_badge_tint: 1
+      prefix_inset: 6
 
   "DragScalar:hover":
     fill: "$FieldHover"
@@ -1410,7 +1402,7 @@ styles:
   # row and the tab rows under it read as one frame around the panels (user's test 2026-12-17). The status bar keeps the panels'
   # colour for now, with a 1 px line above it (EditorShell's divider).
   MenuBar:
-    fill: "$TabRow"
+    fill: "$MenuSurface"
     border_thickness: 0
     corner_radius: 0
     padding: [6, 2]
@@ -1577,9 +1569,9 @@ styles:
     fill: "$TabUnderline"
     border_thickness: 0
     corner_radius: 0
-  # The dock spaces: panels edge to edge, a 1 px line between them (UIDockSpace draws a gap of 1 in Border); no room around them.
+  # The dock spaces: a narrow gutter separates adjacent panels.
   DockSpace:
-    gap: 1
+    gap: 4
   Workspace:
     padding: 0
   # The editor's window: menu row, workspace, status bar one under another. Its fill is the dark band's, so the 1 px gap under the
@@ -1596,7 +1588,7 @@ styles:
     metrics:
       divider_before: 0
   StatusBar:
-    fill: "$Background"
+    fill: "$TabRow"
     border_thickness: 0
     corner_radius: 0
     padding: [4, 2]

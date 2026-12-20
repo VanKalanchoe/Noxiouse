@@ -44,6 +44,7 @@
 #include "VoxelBrushTool.h"
 #include "SplineEditTool.h"
 #include <NoxUI/Core/UIBuilder.h>
+#include <chrono>
 #include <NoxUI/Core/UIContext.h>
 #include <NoxUI/Widgets/UIButton.h>
 #include <NoxUI/Widgets/UICheckBox.h>
@@ -935,19 +936,9 @@ namespace Nox
         if (m_SubheaderLabel)
         {
             const bool inactive = m_Primary.HasComponent<InactiveComponent>();
-            const WorldBounds bounds = ComputeWorldBounds(*m_Context, m_Primary);
-            // The entity's size (when it has bounds) and "Inactive" when it is off; nothing else.
-            std::string subText;
-            if (bounds.Valid)
-            {
-                const glm::vec3 size = bounds.Size();
-                subText = "Size: " + WorldUnits::Format(size.x) + " x " + WorldUnits::Format(size.y) + " x " + WorldUnits::Format(size.z);
-            }
-            if (inactive)
-                subText += subText.empty() ? "Inactive" : "  ·  Inactive";
-            m_SubheaderLabel->Text = subText;
+            m_SubheaderLabel->Text = inactive ? "Inactive" : "";
             m_SubheaderLabel->StyleVariant = inactive ? "inactive" : "";
-            m_SubheaderLabel->Visible = !subText.empty();
+            m_SubheaderLabel->Visible = inactive;
         }
 
         if (m_SelectionBadge)
@@ -1285,12 +1276,40 @@ namespace Nox
                              scaleEdit->SetValue(glm::vec4(entity.GetComponent<TransformComponent>().Scale, 0.0f), false);
                          });
 
-                         const WorldBounds bounds = ComputeWorldBounds(*m_Context, entity);
-                         if (bounds.Valid)
+                         if (m_Selection.size() <= 1 && c.Shows("World Size"))
                          {
-                             const glm::vec3 size = bounds.Size();
-                             c.AddReadonly("World Size",
-                                 WorldUnits::Format(size.x) + " x " + WorldUnits::Format(size.y) + " x " + WorldUnits::Format(size.z));
+                             auto dimensions = NoxUI::Label("");
+                             dimensions->StyleClass = "InspectorReadonly";
+                             dimensions->WidthMode = NoxUI::UISizeMode::Fill;
+                             dimensions->WordWrap = true;
+                             NoxUI::UIPropertyRows rows(c.Body, c.Context);
+                             auto row = rows.Row("World Size", dimensions,
+                                 "World-aligned mesh bounds including children, in X, Y, Z order. Rotation can change these dimensions.");
+                             // Children can move without changing the parent's transform. Limit hierarchy walks for large models.
+                             NoxUI::AppendSync(*row, [this, entity, label = Raw(dimensions), target = row.get(),
+                                 next = std::chrono::steady_clock::time_point{}]() mutable
+                             {
+                                 const auto now = std::chrono::steady_clock::now();
+                                 if (!entity || !m_Context || now < next)
+                                     return;
+                                 next = now + std::chrono::milliseconds(150);
+                                 const WorldBounds bounds = ComputeWorldBounds(*m_Context, entity);
+                                 target->Visible = bounds.Valid;
+                                 if (!bounds.Valid)
+                                     return;
+                                 const glm::vec3 size = bounds.Size();
+                                 const auto display = GetLengthUnitInfo(std::min({ size.x, size.y, size.z }));
+                                 const auto number = [display](float length)
+                                 {
+                                     auto text = std::format("{:.{}f}", length / display.Factor, display.Meters ? 3 : 1);
+                                     while (text.back() == '0')
+                                         text.pop_back();
+                                     if (text.back() == '.')
+                                         text.pop_back();
+                                     return text;
+                                 };
+                                 label->Text = std::format("{} × {} × {} {}", number(size.x), number(size.y), number(size.z), display.Suffix);
+                             });
                          }
                      });
         }

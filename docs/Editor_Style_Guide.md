@@ -1,6 +1,7 @@
-# Nox editor style guide (Style F)
+# Nox editor style guide (Modern Slate)
 
-This is the binding description of how every editor panel looks. It is taken from the agreed concept
+Modern Slate supersedes earlier palette decisions. See [the iteration plan](Editor_Workspace_Iterations.md).
+The layout and spacing retain the Style F foundation. This is the binding description of how every editor panel looks. It is taken from the agreed concept
 `docs/ui-concepts/style-F.png` (its CSS: `base.css` + skin F, a 1400 x 900 window at 100 % scaling).
 **Every panel follows it: the Project Manager, Project Settings, Renderer Settings, the Inspector, the Hierarchy, the Content
 Drawer, the Output Log, the asset editors and their dialogs.**
@@ -23,35 +24,38 @@ edges at rest, one tone step for hover and one for pressed; only the field being
 
 | Token | Value | Used for |
 |---|---|---|
-| Background / Surface0 | #1F2430 | the page and the docked panels (one colour; Ayu `sideBar.background`) |
-| WorkArea | #242936 | the tool strip, the open document tab, fields (Ayu `editor.background`) |
-| TabRow | #181C26 | the menu row and the tab rows (panel tabs, document tabs), inactive tabs (Ayu `titleBar.activeBackground`) |
-| TreeGuide | #2F3542 | the indent guides under open folders in trees (Scene Hierarchy, Content Browser folders) |
-| Border | #2F3542 | the 1 px lines between panels and above the status bar (Ayu `input.border` on the panel) |
-| TabUnderline | #CAC8C1 | the open tab's full-width underline |
-| Text | #FEFAEC | all normal text, values, button text |
-| PropertyLabel | #CAC8C1 | labels in front of controls |
-| TextMuted | #707A8C | secondary text, icons in buttons and rows (Ayu `descriptionForeground`) |
-| TextFaint | #484F5E | placeholders, column headings, hints |
-| Control | #242936 | every button and drop-down on a panel: the fields' colour (hover ControlHover #2C323F, pressed ControlPressed #2F3542); in a card FieldInset #1F2430 (`Button.inset`, `Button.pagecard`) |
-| ControlOn | #484F5E | a picked segment, a button that is on (hover #515868) |
-| FieldFill | #242936 | every field, number box, search box, segmented well (hover FieldHover #2C323F) |
-| FieldInset | #1F2430 | the same controls inside a card or an open row (hover #232835) |
-| FocusEdge | #707A8C | the 1 px edge of the field being typed in |
-| CardFill | #242936 | a card (settings group, Inspector component, project) |
-| RowHover / SidebarSelected / RowSelected | #282E3B / #2F3542 / #2F3542 | a row under the mouse, the picked sidebar item, a selected row |
-| RowOpen | #242936 | an open row (Input page) |
-| SliderFill | #343A48 | the filled part of a slider field (hover #3F4655) |
-| Track | #2F3542 | a switch's off track |
-| AxisBadge | #2F3542, text #707A8C | the X / Y / Z square's base; with `prefix_badge_tint` 0.8 it takes the axis colour |
-| AxisX / AxisY / AxisZ / AxisW | #F28273 / #87D96C / #6ACDFF / #D4BFFF, letter AxisBadgeTextOn #1F2430 | the vector fields' badges, the same as the gizmo (Ayu terminal colours) |
+| Background / Surface0 | #1B1E25 / #1B1E25 | panel surface |
+| WorkArea | #1B1E25 | viewport toolbar and active document |
+| TabRow | #111317 | inactive tabs and status bar |
+| TreeGuide | #373E49 | the indent guides under open folders in trees |
+| Border | #353A44 | dock dividers |
+| TabUnderline | #F4F5F7 | the open tab's full-width underline |
+| Text | #F4F5F7 | all normal text, values, button text |
+| PropertyLabel | #D9DDE4 | labels in front of controls |
+| TextMuted | #ABB3C0 | secondary text, icons in buttons and rows |
+| TextFaint | #939EAE | placeholders, column headings, hints |
+| Control | #242832 | buttons and drop-downs |
+| ControlOn | #373E49 | a picked segment, a button that is on |
+| FieldFill | #12151A | recessed text and number fields |
+| FieldInset | #12151A | fields on cards |
+| FocusEdge | #ABB3C0 | the 1 px edge of the field being typed in |
+| CardFill | #242832 | settings and project cards |
+| RowHover / SidebarSelected / RowSelected | #292E38 / #373E49 / #373E49 | a row under the mouse, the picked sidebar item, a selected row |
+| RowOpen | #242832 | an open row |
+| SliderFill | #373E49 | the filled part of a slider field |
+| Track | #373E49 | a switch's off track |
+| AxisBadge | #353A44 | neutral fallback for axis badges |
+| AxisX / AxisY / AxisZ / AxisW | #F28273 / #87D96C / #6ACDFF / #D4BFFF | the vector fields' badges, the same as the gizmo |
 | Success / Warning / Danger | #87D96C / #FFCC66 / #FF6666 | the Play icon, warnings, errors |
 | TextSelection | #2B4768 | selected text while typing in a field |
-| StatusTabHover | #282E3B | a status bar tab under the mouse (the open one: text + underline, no fill) |
-| PickerTile | #22252C | the tile at the left of an asset field |
-| CardPill | #22252C | a pill on a card ("Sample"), white text |
-| Accent | #EDEEF2 | what is on: switch on, checkbox on, tab underline |
-| Success / Warning / Danger | #3CAD7B / #D99D39 / #C9434C | status lines; Danger also the confirm button of an "Are you sure?" question |
+| StatusTabHover | #292E38 | a status bar tab under the mouse |
+| PickerTile | #242936 | the tile at the left of an asset field |
+| CardPill | #373E49 | a pill on a card |
+| Accent | #F4F5F7 | what is on: switch on, checkbox on, tab underline |
+| MenuSurface | #282D36 | menu and Play row |
+| SectionSurface | #292E38 | flat component header bands |
+
+Use a 4 px dock gap. Keep the menu brighter than the tab wells. Show dimensions once in Transform for a single bounded selection. Group dimensions in XYZ order using a shared unit. Keep the name row free of bounds.
 
 No blue anywhere. Colours that say what something is (gizmo axes, graph pin types, asset kinds) keep their colours. Badges and
 pills: white text (Text) on the chip grey, never their own grey.
@@ -102,7 +106,7 @@ JetBrains Mono 15 on FieldFill.
   "None" clears it. No separate "x" button.
 - **Colour:** an asset-field look with the colour on the tile and its hex value (`B8B2A6`, `  50%` when see-through); a click opens
   the colour picker.
-- **Number with an axis** (X / Y / Z): the letter in an 18 px square inside the field, 8 px from its left edge, in the gizmo's axis colour (X red, Y green, Z blue).
+- **Number with an axis** (X / Y / Z): the letter in a 22 px square with 4 px corners and a 14 px letter, 6 px from both the left edge and the number, in the gizmo's axis colour (X red, Y green, Z blue).
 - **Slider: one field that fills with the value** (slider B, decided 2026-12-12): SliderFill from the left up to the value, the
   number in it; drag across it to change, click to type. Every ranged value is drawn this way.
 - **Button:** Control, an icon (Lucide) and a word, centred together. Ghost buttons (no fill) only for icon-only "..." menus and
