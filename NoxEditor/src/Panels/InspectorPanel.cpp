@@ -44,7 +44,6 @@
 #include "VoxelBrushTool.h"
 #include "SplineEditTool.h"
 #include <NoxUI/Core/UIBuilder.h>
-#include <chrono>
 #include <NoxUI/Core/UIContext.h>
 #include <NoxUI/Widgets/UIButton.h>
 #include <NoxUI/Widgets/UICheckBox.h>
@@ -1208,7 +1207,12 @@ namespace Nox
                                  }
                                  NotifyMutated(false);
                              });
-                         c.AddRow(std::string("Position (") + unit.Suffix + ")", posEdit);
+                         NoxUI::UIPropertyRows transform(c.Body, c.Context);
+                         auto transformStyle = transform.GetStyle();
+                         transformStyle.Variant = "transform";
+                         transform.SetStyle(transformStyle);
+                         transform.Row("Position", posEdit, std::string("Position relative to the parent in ") +
+                             (unit.Meters ? "meters (m)." : "centimeters (cm)."));
                          NoxUI::AppendSync(*Raw(posEdit), [posEdit = Raw(posEdit), entity, factor = unit.Factor]() mutable
                          {
                              if (!entity || posEdit->IsEditing())
@@ -1238,7 +1242,7 @@ namespace Nox
                                  }
                                  NotifyMutated(false);
                              });
-                         c.AddRow("Rotation (deg)", rotEdit);
+                         transform.Row("Rotation", rotEdit, "Rotation in degrees.");
                          NoxUI::AppendSync(*Raw(rotEdit), [rotEdit = Raw(rotEdit), entity]() mutable
                          {
                              if (!entity || rotEdit->IsEditing())
@@ -1268,49 +1272,13 @@ namespace Nox
                                  NotifyMutated(false);
                              });
                          scaleEdit->SetDefaultValue(glm::vec4(1.0f));
-                         c.AddRow("Scale", scaleEdit);
+                         transform.Row("Scale", scaleEdit, "Scale relative to the original size.");
                          NoxUI::AppendSync(*Raw(scaleEdit), [scaleEdit = Raw(scaleEdit), entity]() mutable
                          {
                              if (!entity || scaleEdit->IsEditing())
                                  return;
                              scaleEdit->SetValue(glm::vec4(entity.GetComponent<TransformComponent>().Scale, 0.0f), false);
                          });
-
-                         if (m_Selection.size() <= 1 && c.Shows("World Size"))
-                         {
-                             auto dimensions = NoxUI::Label("");
-                             dimensions->StyleClass = "InspectorReadonly";
-                             dimensions->WidthMode = NoxUI::UISizeMode::Fill;
-                             dimensions->WordWrap = true;
-                             NoxUI::UIPropertyRows rows(c.Body, c.Context);
-                             auto row = rows.Row("World Size", dimensions,
-                                 "World-aligned mesh bounds including children, in X, Y, Z order. Rotation can change these dimensions.");
-                             // Children can move without changing the parent's transform. Limit hierarchy walks for large models.
-                             NoxUI::AppendSync(*row, [this, entity, label = Raw(dimensions), target = row.get(),
-                                 next = std::chrono::steady_clock::time_point{}]() mutable
-                             {
-                                 const auto now = std::chrono::steady_clock::now();
-                                 if (!entity || !m_Context || now < next)
-                                     return;
-                                 next = now + std::chrono::milliseconds(150);
-                                 const WorldBounds bounds = ComputeWorldBounds(*m_Context, entity);
-                                 target->Visible = bounds.Valid;
-                                 if (!bounds.Valid)
-                                     return;
-                                 const glm::vec3 size = bounds.Size();
-                                 const auto display = GetLengthUnitInfo(std::min({ size.x, size.y, size.z }));
-                                 const auto number = [display](float length)
-                                 {
-                                     auto text = std::format("{:.{}f}", length / display.Factor, display.Meters ? 3 : 1);
-                                     while (text.back() == '0')
-                                         text.pop_back();
-                                     if (text.back() == '.')
-                                         text.pop_back();
-                                     return text;
-                                 };
-                                 label->Text = std::format("{} × {} × {} {}", number(size.x), number(size.y), number(size.z), display.Suffix);
-                             });
-                         }
                      });
         }
 

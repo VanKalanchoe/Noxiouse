@@ -1,37 +1,39 @@
-# Modern Slate. The menu is lighter than the tab wells. Fields sit below the panel tone.
-# Shared values are documented in docs/Editor_Style_Guide.md.
+# Unified Slate. Define shared colors first. Any alias below can instead use a custom hex color.
 tokens:
-  MenuSurface: "#282D36"
-  SectionSurface: "#292E38"
-  TabRow: "#111317"
-  WorkArea: "#1B1E25"
+  Chrome: "#20252E"
+  PanelSurface: "#282E38"
+  SectionSurface: "#333B48"
+  SelectionSurface: "#323A47"
+  MenuSurface: "$Chrome"
+  TabRow: "$Chrome"
+  WorkArea: "$PanelSurface"
   TabUnderline: "#F4F5F7"
-  Background: "#1B1E25"
-  Surface0: "#1B1E25"
-  Surface1: "#292E38"
+  Background: "$PanelSurface"
+  Surface0: "$PanelSurface"
+  Surface1: "$SectionSurface"
   Surface2: "#303641"
   Surface3: "#373E49"
   SurfaceOn: "#464E5D"
-  Field: "#12151A"
-  Border: "#353A44"
+  Field: "$Chrome"
+  Border: "#3A424E"
   TreeGuide: "#373E49"     # the Scene Hierarchy's and folder trees' indent guides (the lines' colour)
   BorderHover: "#464E5D"
   FocusEdge: "#ABB3C0"
   Accent: "#F4F5F7"
   AccentHover: "#FFFFFF"
-  OnAccent: "#1B1E25"
+  OnAccent: "$PanelSurface"
   Success: "#87D96C"
   Warning: "#FFCC66"
   Danger: "#FF6666"
   Text: "#F4F5F7"
-  TextMuted: "#ABB3C0"
+  TextMuted: "#B5BFCE"
   TextFaint: "#939EAE"
   ProjectInitial: "#707A8C"
   # Editor panels' own marks for selection, hover and status (no blue, plan step U6). Colours that say what something is (gizmo
   # axes, pin types, asset and entity kinds) keep their colours.
   StatusInfo: "#D9DDE4"
   InspectorSelectionBadge: "#F4F5F7"
-  TableRowSelected: "#373E49"
+  TableRowSelected: "$SelectionSurface"
   TransitionHovered: "#6ACDFF"
   ClipRange: "#FEFAEC33"
   ClipRangeEdge: "#FEFAEC"
@@ -41,24 +43,24 @@ tokens:
   # Flat controls (style guide section 1, sheet docs/ui-concepts/u9c-1-controls.png, decided by the user): no edges at rest, one
   # tone step for hover and one for pressed; only the field being typed in shows an edge.
   # Buttons, drop-downs, key chips.
-  Control: "#242832"
-  ControlHover: "#303641"
+  Control: "$Chrome"
+  ControlHover: "$SectionSurface"
   ControlPressed: "#373E49"
   ControlDisabled: "#20242B"
   # A button that is on: a picked segment, Mute while muting (the pressed tone; under the mouse one step more).
   ControlOn: "#373E49"
   ControlOnHover: "#464E5D"
   # Fields and a segmented control's well; the field being typed in keeps its fill and shows FocusEdge.
-  FieldFill: "#12151A"
-  FieldHover: "#20252D"
-  FieldEdge: "#12151A"
-  FieldEdgeHover: "#20252D"
+  FieldFill: "$Chrome"
+  FieldHover: "$SectionSurface"
+  FieldEdge: "$Chrome"
+  FieldEdgeHover: "$SectionSurface"
   # A field, well or drop-down inside a card: the page colour, darker than the card.
-  FieldInset: "#12151A"
-  FieldInsetHover: "#20252D"
+  FieldInset: "$Chrome"
+  FieldInsetHover: "$SectionSurface"
   # A row under the mouse and a picked sidebar item.
-  RowHover: "#292E38"
-  SidebarSelected: "#373E49"
+  RowHover: "$SectionSurface"
+  SidebarSelected: "$SelectionSurface"
   # A card (a settings group, an Inspector component, a project) and its rows' dividers; a card under the mouse.
   CardFill: "#242832"
   CardHover: "#292E38"
@@ -67,17 +69,16 @@ tokens:
   CardPill: "#373E49"
   # A picked picture card (Packaged Game > Window Mode).
   CardSelectedEdge: "#ABB3C0"
-  # The X / Y / Z letter of a vector field: a small square in the field (sheet u9c-2-inspector.png), under the mouse (click: reset).
+  # Optional inset badge colors for custom scalar styles.
   AxisBadge: "#353A44"
   AxisBadgeHover: "#464E5D"
   AxisBadgeText: "#ABB3C0"
-  # The axis colours: the viewport gizmo's arrows (GizmoAxis*) and the X / Y / Z / W badges of vector fields (Axis*, mixed
-  # prefix_badge_tint over AxisBadge, the letter in AxisBadgeTextOn), so a field and the gizmo arrow it moves share a colour.
-  AxisX: "#F28273"
-  AxisY: "#87D96C"
-  AxisZ: "#6ACDFF"
-  AxisW: "#D4BFFF"
-  AxisBadgeTextOn: "#15191F"
+  # Full-height reset targets. Gizmo arrows retain their own brighter colors.
+  AxisX: "#AD514F"
+  AxisY: "#39724E"
+  AxisZ: "#336994"
+  AxisW: "#75549C"
+  AxisBadgeTextOn: "#FFFFFF"
   GizmoAxisX: "#F28273"
   GizmoAxisY: "#87D96C"
   GizmoAxisZ: "#6ACDFF"
@@ -92,7 +93,7 @@ tokens:
   # The tile at the left of a picker field (an asset slot) under the asset type's icon, and when nothing is picked.
   PickerTile: "#242936"
   # A selected row in a tree or list (Scene Hierarchy, Content Drawer, folder tree) and a selected tile's edge.
-  RowSelected: "#373E49"
+  RowSelected: "$SelectionSurface"
   RowSelectedEdge: "#00000000"
   TileSelectedEdge: "#707A8C"
   # Slider fields (one field the value fills, drag to change, click to type): the filled part, and under the mouse.
@@ -112,7 +113,7 @@ tokens:
   KeyChipOpen: "#464E5D"
   KeyListen: "#484F5E"
   # Settings rows' labels (the value is what stands out), and a field's boxed note at its right (Version: "Windows 1.0.0.0").
-  PropertyLabel: "#D9DDE4"
+  PropertyLabel: "#DCE1EA"
   SuffixEdge: "#373E49"
   # A radio's ring when not picked (the picked one is Accent).
   Radio: "#484F5E"
@@ -540,7 +541,7 @@ styles:
     corner_radius: 0
     padding: [8, 4, 8, 4]
     gap: 4
-    min_height: 40
+    min_height: 36
 
   CardHeader:
     padding: [7, 0, 8, 0]
@@ -553,7 +554,7 @@ styles:
       icon_size: 16
 
   CardBody:
-    padding: [12, 0, 12, 10]
+    padding: [14, 8, 14, 10]
     gap: 0
 
   ".CardMore":
@@ -619,8 +620,10 @@ styles:
   PanelLabel:
     font_size: 14
     text_color: "$TextMuted"
-  # The least width a docked panel keeps: the dock moves a divider no further (Inspector 320 is on InspectorRoot).
+  # The least width a docked panel keeps: the dock moves a divider no further (Inspector 356 is on InspectorRoot).
   ".HierarchyPanel":
+    padding: 12
+    gap: 18
     min_width: 240
   ".ContentPanel":
     min_width: 360
@@ -904,19 +907,19 @@ styles:
   ClipTimeline:
     height: 40
 
-  # The Inspector (sheet u9c-2-inspector.png): 8 around and between the header and the cards; the header's lines 6 apart, the
+  # The header and root together leave 20 px between search and the first section.
   # Active switch, the name and Add 8 apart.
   # The Inspector (U10 part 4 B, sheet u10-4-ayu-mirage.png): no padding at the sides, so the lines between its sections run the
   # panel's full width; a line under the header (divider); the header has its own side padding.
   InspectorRoot:
     padding: [0, 8, 0, 0]
     gap: 8
-    min_width: 320
+    min_width: 356
     divider: "$Border"
 
   InspectorHeader:
-    padding: [8, 0]
-    gap: 6
+    padding: [14, 4, 14, 12]
+    gap: 14
 
   InspectorNameRow:
     gap: 8
@@ -1187,13 +1190,20 @@ styles:
     height: 40
     text_color: "$Text"
     font_size: 16
-    # (a vector's X / Y / Z: a 22 px badge with 6 px on either side)
+  # Only vector components use a flush colored prefix and right-aligned values.
+  ".VectorFields":
+    gap: 6
+  ".VectorAxis":
     metrics:
-      prefix_badge: 22
-      prefix_badge_radius: 4
-      prefix_font_size: 14
-      prefix_badge_tint: 1
-      prefix_inset: 6
+      prefix_badge: 0
+      prefix_width: 21
+      prefix_edge_inset: 0
+      prefix_font_size: 13
+      prefix_gap: 4
+      value_right: 1
+      value_inset: 7
+      value_min_width: 36
+      trim_integer: 1
 
   "DragScalar:hover":
     fill: "$FieldHover"
@@ -1303,8 +1313,15 @@ styles:
       # at 340; editors that shrink without losing anything -- drop-downs, text fields, segmented controls -- stay beside it)
       stack_cramped: 1
 
-  # On settings pages: a 200 label column, 20 to the editor, rows 56 high, 8 above and below a taller editor (sheet
-  # u9c-4-settings-pages.png).
+  # A short label beside three axis fields.
+  "PropertyRow.transform":
+    gap: 6
+    metrics:
+      label_min: 78
+      label_max: 78
+      pad_y: 4
+      stack_cramped: 1
+
   "PropertyRow.page":
     gap: 20
     min_height: 56
@@ -1495,7 +1512,7 @@ styles:
     gap: 6
 
   ViewportBar:
-    fill: "$Surface1"
+    fill: "$WorkArea"
     border_thickness: 0
     corner_radius: 6
     padding: [3, 3]
@@ -1588,6 +1605,7 @@ styles:
     metrics:
       divider_before: 0
   StatusBar:
+    height: 36
     fill: "$TabRow"
     border_thickness: 0
     corner_radius: 0

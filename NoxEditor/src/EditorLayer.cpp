@@ -117,7 +117,7 @@ namespace Nox
         constexpr const char* kLayoutFile = "Editor.2.nlayout";
         constexpr const char* kViewportDockLayoutFile = "EditorViewportDock.nlayout";
         constexpr const char* kViewportPrefsFile = "EditorViewports.txt";
-        constexpr float kStatusBarHeight = 28.0f;
+        constexpr float kStatusBarHeight = 28.0f; // fallback for themes without a status bar height
 
         // The status bar's left side: a dot (green: nothing is running; amber, pulsing: something loads, streams, imports or
         // builds) and what it is.
@@ -342,13 +342,6 @@ namespace Nox
         m_SceneHierarchyPanel.SetFocusEntityCallback([this](Entity entity) { FocusOnEntity(entity); });
         m_SceneHierarchyPanel.SetCreateShapeCallback([this](PrimitiveShape shape, const std::string& folder) { CreateShape(shape, folder); });
         m_SceneHierarchyPanel.SetSceneMutatedCallback([this]() { m_HistoryCheckRequested = true; });
-        // The entity count after the Scene Hierarchy's tab title (the dock space keeps it by title, so it stays when the panel moves).
-        m_SceneHierarchyPanel.SetEntityCountCallback([](size_t count)
-        {
-            if (UILayer* uiLayer = Application::Get().GetUILayer())
-                if (const auto& dock = uiLayer->GetDockSpaceRef())
-                    dock->SetPanelBadge("Scene Hierarchy", std::to_string(count));
-        });
         m_SceneHierarchyPanel.SetSelection(&m_Selection);
         m_InspectorPanel.SetSelection(&m_Selection);
 
@@ -5737,13 +5730,14 @@ namespace Nox
         saveState->VAlign = NoxUI::UIAlignment::Center;
         m_StatusSaveState = saveState;
         m_StatusCounts->VAlign = NoxUI::UIAlignment::Center;
-        m_StatusBar = NoxUI::HStack(4.0f, { contentTab, logTab, m_StatusCounts, m_StatusActivity, profilerButton, renderGraphButton, saveState })
+        m_StatusBar = NoxUI::HStack(4.0f, { contentTab, logTab, m_StatusActivity, m_StatusCounts, profilerButton, renderGraphButton, saveState })
                           .Style("StatusBar").Background(true).Get();
         m_StatusBar->PaddingFromStyle = true;
         m_StatusBar->WidthMode = NoxUI::UISizeMode::Fill;
-        m_StatusBar->HeightMode = NoxUI::UISizeMode::Fixed;
-        m_StatusBar->FixedSize = { 0.0f, kStatusBarHeight };
-        uiLayer->GetContext().SetToastBottomInset(kStatusBarHeight + 6.0f);
+        m_StatusBar->HeightMode = NoxUI::UISizeMode::Auto;
+        const auto& theme = uiLayer->GetContext().GetTheme();
+        const float barHeight = theme ? theme->Resolve("StatusBar", "", NoxUI::UIState::Normal).Height : 0.0f;
+        uiLayer->GetContext().SetToastBottomInset((barHeight > 0.0f ? barHeight : kStatusBarHeight) + 6.0f);
         RefreshStatusBar();
 
         if (loadSavedLayout)
