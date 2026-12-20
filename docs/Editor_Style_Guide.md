@@ -1,6 +1,6 @@
-# Nox editor style guide (Modern Slate)
+# Nox editor style guide (Unified Slate)
 
-Modern Slate supersedes earlier palette decisions. See [the iteration plan](Editor_Workspace_Iterations.md).
+Unified Slate supersedes earlier palette decisions. See [the iteration plan](Editor_Workspace_Iterations.md).
 The layout and spacing retain the Style F foundation. This is the binding description of how every editor panel looks. It is taken from the agreed concept
 `docs/ui-concepts/style-F.png` (its CSS: `base.css` + skin F, a 1400 x 900 window at 100 % scaling).
 **Every panel follows it: the Project Manager, Project Settings, Renderer Settings, the Inspector, the Hierarchy, the Content
@@ -24,38 +24,48 @@ edges at rest, one tone step for hover and one for pressed; only the field being
 
 | Token | Value | Used for |
 |---|---|---|
-| Background / Surface0 | #1B1E25 / #1B1E25 | panel surface |
-| WorkArea | #1B1E25 | viewport toolbar and active document |
-| TabRow | #111317 | inactive tabs and status bar |
+| Background / Surface0 | #282E38 / #282E38 | panel surface |
+| WorkArea | #282E38 | viewport toolbar and active document |
+| TabRow | #20252E | inactive tabs and status bar |
 | TreeGuide | #373E49 | the indent guides under open folders in trees |
-| Border | #353A44 | dock dividers |
+| Border | #3A424E | dock dividers |
 | TabUnderline | #F4F5F7 | the open tab's full-width underline |
 | Text | #F4F5F7 | all normal text, values, button text |
-| PropertyLabel | #D9DDE4 | labels in front of controls |
-| TextMuted | #ABB3C0 | secondary text, icons in buttons and rows |
+| PropertyLabel | #DCE1EA | labels in front of controls |
+| TextMuted | #B5BFCE | secondary text, icons in buttons and rows |
 | TextFaint | #939EAE | placeholders, column headings, hints |
-| Control | #242832 | buttons and drop-downs |
+| Control | #20252E | buttons and drop-downs |
 | ControlOn | #373E49 | a picked segment, a button that is on |
-| FieldFill | #12151A | recessed text and number fields |
-| FieldInset | #12151A | fields on cards |
+| FieldFill | #20252E | recessed text and number fields |
+| FieldInset | #20252E | fields on cards |
 | FocusEdge | #ABB3C0 | the 1 px edge of the field being typed in |
 | CardFill | #242832 | settings and project cards |
-| RowHover / SidebarSelected / RowSelected | #292E38 / #373E49 / #373E49 | a row under the mouse, the picked sidebar item, a selected row |
+| RowHover / SidebarSelected / RowSelected | #333B48 / #323A47 / #323A47 | a row under the mouse, the picked sidebar item, a selected row |
 | RowOpen | #242832 | an open row |
 | SliderFill | #373E49 | the filled part of a slider field |
 | Track | #373E49 | a switch's off track |
 | AxisBadge | #353A44 | neutral fallback for axis badges |
-| AxisX / AxisY / AxisZ / AxisW | #F28273 / #87D96C / #6ACDFF / #D4BFFF | the vector fields' badges, the same as the gizmo |
+| AxisX / AxisY / AxisZ / AxisW | #AD514F / #39724E / #336994 / #75549C | full-height axis strips with white letters. Gizmos keep separate colors |
 | Success / Warning / Danger | #87D96C / #FFCC66 / #FF6666 | the Play icon, warnings, errors |
 | TextSelection | #2B4768 | selected text while typing in a field |
 | StatusTabHover | #292E38 | a status bar tab under the mouse |
 | PickerTile | #242936 | the tile at the left of an asset field |
 | CardPill | #373E49 | a pill on a card |
 | Accent | #F4F5F7 | what is on: switch on, checkbox on, tab underline |
-| MenuSurface | #282D36 | menu and Play row |
-| SectionSurface | #292E38 | flat component header bands |
+| MenuSurface | #20252E | menu and Play row |
+| SectionSurface | #333B48 | flat component header bands |
 
-Use a 4 px dock gap. Keep the menu brighter than the tab wells. Show dimensions once in Transform for a single bounded selection. Group dimensions in XYZ order using a shared unit. Keep the name row free of bounds.
+### Unified Slate defaults (approved 2026-12-20)
+
+Use existing semantic tokens in every new panel. Define palette tokens before their aliases in DefaultDark.nstyle. Reloading the theme resolves the aliases. Custom themes can change the shared token once or replace an individual alias with a hex value.
+
+- Chrome (#20252E) supplies MenuSurface, TabRow, Field, FieldFill, FieldEdge and FieldInset. Match the menu, inactive tabs, status bar, idle inputs, search and numeric fields.
+- PanelSurface (#282E38) supplies Background, Surface0 and WorkArea. The viewport toolbar, Perspective, Lit, Show and camera speed share WorkArea.
+- SectionSurface (#333B48) groups components. SelectionSurface (#323A47) keeps selected rows quiet.
+- Use a 4 px dock gap. The 36 px status bar keeps Content Drawer and Output Log on the left. Warnings and errors go with the right-side tools. A future Timeline tab only exists while open.
+- Show the hierarchy count once in the footer with selected or filtered counts. Keep the tab title clean.
+- Inspector minimum width 356 px, 14 px horizontal header padding, 20 px between search and the first section. Use the actual UIToggleSwitch for Active. Use 36 px section headers and 34 px inputs.
+- Transform has Position, Rotation and Scale. Put the current length unit and degrees in tooltips. No Size or World Size row. Keep the three labels to the left of the values. Preserve reset and numeric editing.
 
 No blue anywhere. Colours that say what something is (gizmo axes, graph pin types, asset kinds) keep their colours. Badges and
 pills: white text (Text) on the chip grey, never their own grey.
@@ -106,7 +116,7 @@ JetBrains Mono 15 on FieldFill.
   "None" clears it. No separate "x" button.
 - **Colour:** an asset-field look with the colour on the tile and its hex value (`B8B2A6`, `  50%` when see-through); a click opens
   the colour picker.
-- **Number with an axis** (X / Y / Z): the letter in a 22 px square with 4 px corners and a 14 px letter, 6 px from both the left edge and the number, in the gizmo's axis colour (X red, Y green, Z blue).
+- **Number with an axis** uses NoxUI .VectorFields and .VectorAxis. Allow 6 px between fields. Fill the height with a 21 px colored prefix and center the 13 px white letter. Align the number to the right with 9 px total padding. Trim trailing fractional zeros for display only.
 - **Slider: one field that fills with the value** (slider B, decided 2026-12-12): SliderFill from the left up to the value, the
   number in it; drag across it to change, click to type. Every ranged value is drawn this way.
 - **Button:** Control, an icon (Lucide) and a word, centred together. Ghost buttons (no fill) only for icon-only "..." menus and

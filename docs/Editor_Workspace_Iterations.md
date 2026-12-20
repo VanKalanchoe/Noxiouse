@@ -4,7 +4,7 @@ Approved direction, 2026-12-20. Use this file with Editor_Style_Guide.md. The ba
 
 | Order | Scope | Status and acceptance |
 |---|---|---|
-| 1 | Modern Slate and main editor | Built A with a brighter menu, separated XYZ badges and one live World Size under Transform. Preserve the Hierarchy and Content Drawer layouts. |
+| 1 | Unified Slate and main editor | Approved and built. Shared surface tokens, full-height XYZ, right-aligned values, units in tooltips, no World Size. Counts live in the Hierarchy footer and log counters on the right. |
 | 2 | Shared document host and layout persistence | Next. Restore both the outer window and its dividers after closing and reopening. Test multiple documents and failed saves. |
 | 3 | Main editor refinements | Compare viewport and Inspector with Unreal before further changes. Leave Hierarchy and Content Drawer layouts alone unless requested. |
 | 4 | Timeline and Animation Clip | Complete redesign. Scene Timeline appears below the viewport only while open. Closing removes its tab. No permanent status bar entry. Clip tracks stay in their own document. |
@@ -16,7 +16,11 @@ Approved direction, 2026-12-20. Use this file with Editor_Style_Guide.md. The ba
 
 For each iteration capture the actual current panel, compare the installed Unreal editor and source, explain what should be kept or integrated, present a resizable concept, then implement the selected design. Check normal and narrow layouts, persistence, keyboard focus, undo and data safety. Record verification in the plan. Ask separately before committing to major simulation, rigging or cooking changes.
 
-## Iteration 1 verification
+## Unified Slate verification
+
+Release NoxEditor in a copy of UE5ParityTest at 1280 × 720, 1920 × 1080 and 2560 × 1421. The 1080p capture confirms Chrome #20252E on the bars and idle inputs, PanelSurface #282E38 on the toolbar and both viewport overlays, SelectionSurface #323A47 and SectionSurface #333B48. Measured 34 px axis fields, 36 px section headers and a 36 px status bar. Verified X reset, Ctrl+Z and opening Output Log from the right. The standalone NoxUI tests cover the themed prefix and shared token overrides. Review document placement first, then concept the full Inspector before redesigning individual asset editors.
+
+## Previous Modern Slate prototype (superseded)
 
 Release NoxEditor on a copy of UE5ParityTest. Checked 1280 × 720, 1920 × 1080, 2560 × 1421 and 3840 × 1421 client areas. The display limited height to 1421. At 1920 × 1080 all three Position fields measured 34 px high with 22 px badges. Sampled menu #282D36, tab row #111317, section #292E38, panel #1B1E25 and field #12151A. Scale X reset changed the cube width from 600 to 100 cm. Undo restored 600 cm. Chromium software-rendered concept checks covered 1080p, 1440p and 2160p. The standalone pmview harness was unavailable. Full-height 4K and high-DPI engine verification remain open.
 

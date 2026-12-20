@@ -435,11 +435,6 @@ namespace Nox
         else
             std::snprintf(buf, sizeof(buf), "%zu entities", m_TotalEntities);
         m_CountLabel->Text = buf;
-        if (m_OnEntityCount && m_ReportedEntityCount != m_TotalEntities)
-        {
-            m_ReportedEntityCount = m_TotalEntities;
-            m_OnEntityCount(m_TotalEntities);
-        }
     }
 
     uint64_t SceneHierarchyPanel::ComputeSceneSignature() const
