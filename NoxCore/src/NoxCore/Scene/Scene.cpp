@@ -33,6 +33,7 @@
 #include "NoxCore/Renderer/Mesh.h"
 #include "NoxCore/NodeGraph/NodeGraphAsset.h"
 #include "NoxCore/Physics/Physics2D.h"
+#include "NoxCore/Tilemap/TilemapData.h"
 #include "NoxCore/Physics/Physics3DScene.h"
 #include "NoxCore/Profiling/Profiler.h"
 #include "NoxCore/Reflection/ComponentReflection.h"
@@ -674,8 +675,8 @@ namespace Nox
                         col->Mesh = 0;
                 }
             }
-            for (auto e : dstSceneRegistry.view<RigidBody2DComponent>())
-                dstSceneRegistry.get<RigidBody2DComponent>(e).RuntimeBody = b2_nullBodyId;
+            for (auto e : dstSceneRegistry.view<TransformComponent>())
+                Reset2DRuntimeState(dstSceneRegistry, e);
             for (auto e : dstSceneRegistry.view<SplineInstancerComponent>())
             {
                 auto& si = dstSceneRegistry.get<SplineInstancerComponent>(e);
@@ -911,13 +912,7 @@ namespace Nox
             m_Physics3DScene->RemoveMeshCollider(entity);
         }
         // Its 2D body (it stayed in the Box2D world, still colliding, after its entity was gone).
-        if (entity.HasComponent<RigidBody2DComponent>())
-        {
-            b2BodyId& body = entity.GetComponent<RigidBody2DComponent>().RuntimeBody;
-            if (b2World_IsValid(m_PhysicsWorldID) && b2Body_IsValid(body))
-                b2DestroyBody(body);
-            body = b2_nullBodyId;
-        }
+        Destroy2DBodies(entity);
         if (m_IsRunning && entity.HasComponent<ScriptComponent>())
             ScriptEngine::OnDestroyEntity(entity);
 
@@ -999,8 +994,7 @@ namespace Nox
             addSound(emitter.BurstSound);
         }
 
-        for (auto entity : m_Registry.view<SpriteRendererComponent>())
-            outHandles.insert(m_Registry.get<SpriteRendererComponent>(entity).Texture);
+        CollectAssetReferences2D(outHandles);
         // A voxel world's block textures and stamped model (they were left out: the sweep unloaded the block textures a second after they
         // loaded, their bindless slots went to other textures -- the terrain changed its look -- and the GPU then read a freed slot).
         for (auto entity : m_Registry.view<VoxelWorldComponent>())
@@ -1031,6 +1025,11 @@ namespace Nox
             return {};
 
         // The entities of a prefab placed while the scene runs start like the ones it began with.
+        if (b2World_IsValid(m_PhysicsWorldID))
+        {
+            for (Entity entity : spawned)
+                CreatePhysics2DBody(entity);
+        }
         if (m_Physics3DScene)
         {
             for (Entity entity : spawned)
@@ -1198,7 +1197,7 @@ namespace Nox
             Entity entity = GetEntityByUUID(id);
             if (!entity)
                 continue;
-            if (entity.HasComponent<RigidBody2DComponent>() && b2World_IsValid(m_PhysicsWorldID))
+            if (b2World_IsValid(m_PhysicsWorldID))
                 CreatePhysics2DBody(entity);
             if (entity.HasComponent<ParticleEmitterComponent>())
                 ParticleSystem::Restart(entity.GetComponent<ParticleEmitterComponent>());
@@ -1729,11 +1728,18 @@ namespace Nox
                 for (const std::string& name : m_Registry.get<TimelinePlayerComponent>(entity).FiredEvents)
                     notifies.emplace_back(entity, name);
             }
+            for (auto entity : m_Registry.view<AnimatedSpriteComponent, ScriptComponent>())
+            {
+                for (const std::string& name : m_Registry.get<AnimatedSpriteComponent>(entity).FiredEvents)
+                    notifies.emplace_back(entity, name);
+            }
             for (const auto& [entity, name] : notifies)
             {
                 if (m_Registry.valid(entity) && IsActiveInHierarchy(entity))
                     ScriptEngine::OnAnimationEvent(Entity(entity, this), name);
             }
+
+            DispatchPhysics2DEvents(); // OnCollisionEnter2D, OnTriggerEnter2D, ... of this frame's steps
 
             // OnLateUpdate: after physics, animation and the transforms of this frame. What it moves is propagated again, so
             // a following camera shows where its target is this frame, not the one before.
@@ -1748,6 +1754,9 @@ namespace Nox
                 if (m_Registry.valid(handle) && IsActiveInHierarchy(handle))
                     lateUpdated |= ScriptEngine::OnLateUpdateEntity(Entity(handle, this), static_cast<float>(ts));
             }
+            if (lateUpdated && !m_Registry.view<Camera2DComponent>().empty())
+                SceneGraph::UpdateWorldTransforms(m_Registry, m_EntityMap, m_CommandBuffers, m_MovedEntities); // (where the targets are now)
+            lateUpdated |= UpdateCameras2D(static_cast<float>(ts));
             if (lateUpdated)
             {
                 SceneGraph::UpdateWorldTransforms(m_Registry, m_EntityMap, m_CommandBuffers, m_MovedEntities);
@@ -1832,7 +1841,7 @@ namespace Nox
         using NoxTasks::ComponentAccess;
         // Game Update. Declared access orders them: Physics 2D/3D and Animation write transforms, propagation reads them.
         m_UpdateSystems.AddSystem("Physics 2D",
-            ComponentAccess().Read<RigidBody2DComponent>().Write<TransformComponent, DirtyTransformComponent>(),
+            ComponentAccess().Read<RigidBody2DComponent>().Write<CharacterBody2DComponent, TransformComponent, DirtyTransformComponent>(),
             [this]() { UpdatePhysics2D(); });
         m_UpdateSystems.AddSystem("Physics 3D",
             ComponentAccess().Read<RigidBody3DComponent>().Write<CharacterController3DComponent, TransformComponent, DirtyTransformComponent>(),
@@ -1855,6 +1864,10 @@ namespace Nox
         m_UpdateSystems.AddSystem("Transform Propagation",
             ComponentAccess().Read<TransformComponent, RelationshipComponent, MeshComponent>().Write<WorldTransformComponent, DirtyTransformComponent, MovedEntities>(),
             [this]() { SceneGraph::UpdateWorldTransforms(m_Registry, m_EntityMap, m_CommandBuffers, m_MovedEntities); });
+        // Animated sprites and 2D particles (Scene2D.cpp), where they are now.
+        m_UpdateSystems.AddSystem("Sprites 2D",
+            ComponentAccess().Read<WorldTransformComponent>().Write<AnimatedSpriteComponent, SpriteRendererComponent, Particles2DComponent>(),
+            [this]() { UpdateSprites2D(); });
         // Particles spawn where their emitter is now: after propagation.
         m_UpdateSystems.AddSystem("Particles",
             ComponentAccess().Read<WorldTransformComponent>().Write<ParticleEmitterComponent, TrailRendererComponent, BeamRendererComponent, VolumeComponent, VfxComponent>(),
@@ -1867,7 +1880,7 @@ namespace Nox
                                    RectLightComponent, DiscLightComponent, ReflectionProbeComponent, IrradianceVolumeComponent, VfxComponent>().Write<LightSubmission>(),
             [this]() { SubmitLights(); });
         m_SubmitSystems.AddSystem("Submit 2D",
-            ComponentAccess().Read<WorldTransformComponent, SpriteRendererComponent, CircleRendererComponent, TextComponent>().Write<Renderer2DSubmission>(),
+            ComponentAccess().Read<WorldTransformComponent, SpriteRendererComponent, CircleRendererComponent, TextComponent, TilemapComponent, LineRenderer2DComponent, Particles2DComponent, Light2DComponent, LightOccluder2DComponent, Environment2DComponent>().Write<Renderer2DSubmission>(),
             [this]() { Submit2D(); });
         m_SubmitSystems.AddSystem("Submit Particles",
             ComponentAccess().Read<WorldTransformComponent, ParticleEmitterComponent, TrailRendererComponent, BeamRendererComponent, DecalComponent, DistortionComponent, VolumeComponent, LocalFogVolumeComponent, VfxComponent>().Write<ParticleSubmission>(),
@@ -2299,31 +2312,6 @@ namespace Nox
                 AssetManager::RequestAsset(handle);
             handles.clear();
         });
-    }
-
-    void Scene::UpdatePhysics2D()
-    {
-        if (!m_FrameInput.StepPhysics)
-            return;
-
-        constexpr int32_t subStepCount = 4;
-        b2World_Step(m_PhysicsWorldID, m_FrameInput.Timestep, subStepCount);
-
-        // Retrieve Transform from Box2D
-        auto view = m_Registry.view<RigidBody2DComponent, TransformComponent, DirtyTransformComponent>(entt::exclude<InactiveInHierarchyComponent>);
-        for (auto entity : view)
-        {
-            auto [rigidBody, transform, dirty] = view.get<RigidBody2DComponent, TransformComponent, DirtyTransformComponent>(entity);
-
-            b2BodyId body = rigidBody.RuntimeBody;
-            if (!b2Body_IsValid(body))
-                continue;
-            const b2Vec2 position = b2Body_GetPosition(body);
-            transform.Translation.x = position.x;
-            transform.Translation.y = position.y;
-            transform.Rotation.z = b2Rot_GetAngle(b2Body_GetRotation(body));
-            dirty.isDirty = true;
-        }
     }
 
     void Scene::UpdatePhysics3D()
@@ -7231,7 +7219,7 @@ namespace Nox
             CharacterController3DComponent, TextComponent, LevelStreamingVolumeComponent, WorldPartitionComponent, WorldStreamingSourceComponent,
             NetworkIdentityComponent, SplineComponent, SplineGraphComponent, SplineEdgeRefComponent, SplineFollowerComponent,
             SplineMeshComponent, SplineInstancerComponent, SplineCollider2DComponent,
-            NavBoundsComponent, NavModifierComponent, NavLinkComponent, NavObstacleComponent, NavAgentComponent>;
+            NavBoundsComponent, NavModifierComponent, NavLinkComponent, NavObstacleComponent, NavAgentComponent, NOX_COMPONENTS_2D>;
 
         // Source UUID -> duplicate UUID, so a duplicated animator drives the duplicated nodes
         // instead of still pointing at the original hierarchy.
@@ -7281,6 +7269,7 @@ namespace Nox
                 si.LastBuildSignature = 0;
                 si.Dirty = true;
             }
+            Reset2DRuntimeState(m_Registry, duplicate);
             if (duplicate.HasComponent<SplineCollider2DComponent>())
             {
                 auto& sc = duplicate.GetComponent<SplineCollider2DComponent>();
@@ -7426,188 +7415,6 @@ namespace Nox
         m_StepFrames = frames;
     }
     
-    void Scene::OnPhysics2DStart()
-    {
-        auto view = m_Registry.view<RigidBody2DComponent>(entt::exclude<InactiveInHierarchyComponent>);
-        // Box2D works in the world's units: its tolerances follow the project's units per meter, gravity and speeds are converted.
-        b2SetLengthUnitsPerMeter(WorldUnits::PerMeter());
-        b2WorldDef worldDef = b2DefaultWorldDef();
-        worldDef.gravity = b2Vec2{ 0.0f, -WorldUnits::FromMeters(9.81f) };
-        // Restitution threshold is a world setting in Box2D: the smallest of the colliders' (a bouncy ball keeps bouncing).
-        float restitutionThreshold = FLT_MAX;
-        for (auto e : view)
-        {
-            Entity entity = {e, this};
-            if (entity.HasComponent<BoxCollider2DComponent>())
-                restitutionThreshold = std::min(restitutionThreshold, entity.GetComponent<BoxCollider2DComponent>().RestitutionThreshold);
-            if (entity.HasComponent<CircleCollider2DComponent>())
-                restitutionThreshold = std::min(restitutionThreshold, entity.GetComponent<CircleCollider2DComponent>().RestitutionThreshold);
-        }
-        if (restitutionThreshold != FLT_MAX)
-            worldDef.restitutionThreshold = WorldUnits::FromMeters(std::max(restitutionThreshold, 0.0f));
-        m_PhysicsWorldID = b2CreateWorld(&worldDef);
-
-        for (auto e : view)
-            CreatePhysics2DBody(Entity(e, this));
-
-        // Standalone SplineCollider2DComponent entities (without a RigidBody2DComponent) get an automatic static body.
-        auto standaloneSplines = m_Registry.view<SplineCollider2DComponent>(entt::exclude<RigidBody2DComponent, InactiveInHierarchyComponent>);
-        for (auto e : standaloneSplines)
-        {
-            Entity entity(e, this);
-            auto& transform = entity.GetComponent<TransformComponent>();
-            auto& sc2d = entity.GetComponent<SplineCollider2DComponent>();
-            b2BodyDef bodyDef = b2DefaultBodyDef();
-            bodyDef.type = b2_staticBody;
-            bodyDef.position = b2Vec2{ static_cast<float>(transform.Translation.x), static_cast<float>(transform.Translation.y) };
-            bodyDef.rotation = b2MakeRot(transform.Rotation.z);
-            sc2d.RuntimeStandaloneBody = b2CreateBody(m_PhysicsWorldID, &bodyDef);
-            CreateSplineCollider2DChain(entity, sc2d.RuntimeStandaloneBody);
-        }
-    }
-
-    void Scene::CreateSplineCollider2DChain(Entity entity, b2BodyId body)
-    {
-        if (!entity.HasComponent<SplineCollider2DComponent>())
-            return;
-        auto& sc2d = entity.GetComponent<SplineCollider2DComponent>();
-        const auto& transform = entity.GetComponent<TransformComponent>();
-
-        entt::entity splineHandle = entt::null;
-        if (sc2d.SplineEntity != 0)
-        {
-            auto it = m_EntityMap.find(sc2d.SplineEntity);
-            if (it != m_EntityMap.end() && m_Registry.valid(it->second) && m_Registry.all_of<SplineComponent>(it->second))
-                splineHandle = it->second;
-        }
-        else if (entity.HasComponent<SplineComponent>())
-        {
-            splineHandle = static_cast<entt::entity>(entity);
-        }
-        else if (entity.HasComponent<RelationshipComponent>())
-        {
-            const UUID parentId = entity.GetComponent<RelationshipComponent>().Parent;
-            auto it = m_EntityMap.find(parentId);
-            if (it != m_EntityMap.end() && m_Registry.valid(it->second) && m_Registry.all_of<SplineComponent>(it->second))
-                splineHandle = it->second;
-        }
-        if (splineHandle == entt::null)
-            return;
-
-        auto& splineComp = m_Registry.get<SplineComponent>(splineHandle);
-        splineComp.SyncCurveSettings();
-        const bool isLoop = sc2d.IsLoop || splineComp.Curve.IsClosed();
-        glm::vec2 ghost1{ 0.0f }, ghost2{ 0.0f };
-        const std::vector<glm::vec2> pts = SplineMeshBuilder::BuildCollider2DPoints(
-            splineComp.Curve,
-            sc2d.MaxError,
-            sc2d.MaxSegmentLength,
-            glm::vec2(transform.Scale.x, transform.Scale.y),
-            isLoop,
-            &ghost1,
-            &ghost2);
-        if (pts.size() < (isLoop ? 3u : 2u))
-            return;
-
-        std::vector<b2Vec2> b2Pts;
-        b2Pts.reserve(pts.size());
-        for (const glm::vec2& p : pts)
-            b2Pts.push_back(b2Vec2{ p.x, p.y });
-
-        b2SurfaceMaterial mat = b2DefaultSurfaceMaterial();
-        mat.friction = sc2d.Friction;
-        mat.restitution = sc2d.Restitution;
-        mat.rollingResistance = sc2d.RollingResistance;
-        mat.tangentSpeed = WorldUnits::FromMeters(sc2d.TangentSpeed);
-
-        b2ChainDef chainDef = b2DefaultChainDef();
-        chainDef.points = b2Pts.data();
-        chainDef.pointCount = static_cast<int>(b2Pts.size());
-        chainDef.ghost1 = b2Vec2{ ghost1.x, ghost1.y };
-        chainDef.ghost2 = b2Vec2{ ghost2.x, ghost2.y };
-        chainDef.materials = &mat;
-        chainDef.materialCount = 1;
-        chainDef.isLoop = isLoop;
-        sc2d.RuntimeChain = b2CreateChain(body, &chainDef);
-    }
-
-    void Scene::CreatePhysics2DBody(Entity entity)
-    {
-        auto& transform = entity.GetComponent<TransformComponent>();
-        auto& r2bd = entity.GetComponent<RigidBody2DComponent>();
-
-        b2BodyDef bodyDef = b2DefaultBodyDef();;
-        bodyDef.type = Utils::Rigidbody2DTypeToBox2DBody(r2bd.Type);
-        // (2D physics stays single precision: Box2D is float)
-        bodyDef.position = b2Vec2{static_cast<float>(transform.Translation.x), static_cast<float>(transform.Translation.y)};
-        bodyDef.rotation = b2MakeRot(transform.Rotation.z); //i could set full rotation will see bodyde.rotation
-        bodyDef.motionLocks.angularZ = r2bd.FixedRotation;
-
-        b2BodyId body = b2CreateBody(m_PhysicsWorldID, &bodyDef);
-        r2bd.RuntimeBody = body;
-
-        if (entity.HasComponent<BoxCollider2DComponent>())
-        {
-            auto& bc2d = entity.GetComponent<BoxCollider2DComponent>();
-
-            /*b2Polygon boxShape = b2MakeBox(bc2d.Size.x * transform.Scale.x, bc2d.Size.y * transform.Scale.y);*/
-
-            b2Polygon boxShape = b2MakeOffsetBox
-            (
-                bc2d.Size.x * transform.Scale.x,
-                bc2d.Size.y * transform.Scale.y,
-                b2Vec2{bc2d.Offset.x * transform.Scale.x, bc2d.Offset.y * transform.Scale.y}, // the offset scales with the entity
-                b2MakeRot(0.0f)
-            );
-
-            b2ShapeDef shapeDef = b2DefaultShapeDef();
-            shapeDef.density = bc2d.Density;
-            shapeDef.material.friction = bc2d.Friction;
-            shapeDef.material.restitution = bc2d.Restitution;
-            shapeDef.material.rollingResistance = bc2d.RollingResistance;
-            shapeDef.material.tangentSpeed = WorldUnits::FromMeters(bc2d.TangentSpeed);
-            b2ShapeId shapeID = b2CreatePolygonShape(body, &shapeDef, &boxShape);
-        }
-
-        if (entity.HasComponent<CircleCollider2DComponent>())
-        {
-            auto& cc2d = entity.GetComponent<CircleCollider2DComponent>();
-
-            // A circle stays a circle: the larger of the two scales (a non-uniform scale cannot squash it); the offset scales.
-            b2Circle circleShape;
-            circleShape.center = b2Vec2{cc2d.Offset.x * transform.Scale.x, cc2d.Offset.y * transform.Scale.y};
-            circleShape.radius = std::max(std::abs(transform.Scale.x), std::abs(transform.Scale.y)) * cc2d.Radius;
-
-            b2ShapeDef shapeDef = b2DefaultShapeDef();
-            shapeDef.density = cc2d.Density;
-            shapeDef.material.friction = cc2d.Friction;
-            shapeDef.material.restitution = cc2d.Restitution;
-            shapeDef.material.rollingResistance = cc2d.RollingResistance;
-            shapeDef.material.tangentSpeed = WorldUnits::FromMeters(cc2d.TangentSpeed);
-            b2ShapeId shapeID = b2CreateCircleShape(body, &shapeDef, &circleShape);
-        }
-
-        if (entity.HasComponent<SplineCollider2DComponent>())
-        {
-            if (r2bd.Type == RigidBody2DComponent::BodyType::Static)
-                CreateSplineCollider2DChain(entity, body);
-            else
-                NOX_CORE_WARN("SplineCollider2DComponent on '{}' requires a Static RigidBody2DComponent (Box2D chains are static-only)", entity.GetName());
-        }
-    }
-
-    void Scene::OnPhysics2DStop()
-    {
-        for (auto e : m_Registry.view<SplineCollider2DComponent>())
-        {
-            auto& sc2d = m_Registry.get<SplineCollider2DComponent>(e);
-            sc2d.RuntimeChain = b2_nullChainId;
-            sc2d.RuntimeStandaloneBody = b2_nullBodyId;
-        }
-        b2DestroyWorld(m_PhysicsWorldID);
-        m_PhysicsWorldID = b2_nullWorldId;
-    }
-
     void Scene::OnPhysics3DStart()
     {
         // Ensure any SplineMeshComponent with GenerateCollision has its triangles ready before Jolt builds bodies.
@@ -7823,70 +7630,6 @@ namespace Nox
         // The environment itself is applied by SetRenderer (main thread); this system may run on a worker.
         if (environment)
             m_renderer->setScaleIBLAmbient(environment->RadianceScale.x);
-    }
-
-    void Scene::Submit2D()
-    {
-        std::vector<AssetHandle>& missingAssets = m_MissingAssets.Local();
-
-        // Sprites
-        {
-            auto view = m_Registry.view<WorldTransformComponent, SpriteRendererComponent>(entt::exclude<InactiveInHierarchyComponent, EditorHiddenInHierarchyComponent>);
-            for (auto entity : view)
-            {
-                auto [transform, sprite] = view.get<WorldTransformComponent, SpriteRendererComponent>(entity);
-                if (sprite.Texture == 0)
-                {
-                    m_renderer2D->DrawQuad(m_renderer->ToRenderSpace(transform.WorldMatrix), sprite.Color, static_cast<int>(entity));
-                    continue;
-                }
-
-                // Renderer2D::DrawSprite without its on-demand texture import (main thread only). Until the texture is
-                // loaded the sprite draws untextured.
-                Ref<Texture2D> texture(AssetManager::FindLoadedAsset<Texture2D>(sprite.Texture));
-                if (!texture)
-                {
-                    missingAssets.push_back(sprite.Texture);
-                    m_renderer2D->DrawQuad(m_renderer->ToRenderSpace(transform.WorldMatrix), sprite.Color, static_cast<int>(entity));
-                    continue;
-                }
-                m_renderer2D->DrawQuad(m_renderer->ToRenderSpace(transform.WorldMatrix), texture, sprite.TilingFactor, sprite.Color, static_cast<int>(entity));
-            }
-        }
-
-        // Circles
-        {
-            auto view = m_Registry.view<WorldTransformComponent, CircleRendererComponent>(entt::exclude<InactiveInHierarchyComponent, EditorHiddenInHierarchyComponent>);
-            for (auto entity : view)
-            {
-                auto [transform, circle] = view.get<WorldTransformComponent, CircleRendererComponent>(entity);
-                m_renderer2D->DrawCircle(m_renderer->ToRenderSpace(transform.WorldMatrix), circle.Color, circle.Thickness, circle.Fade, static_cast<int>(entity));
-            }
-        }
-
-        // Text
-        {
-            auto view = m_Registry.view<WorldTransformComponent, TextComponent>(entt::exclude<InactiveInHierarchyComponent, EditorHiddenInHierarchyComponent>);
-            for (auto entity : view)
-            {
-                auto [transform, text] = view.get<WorldTransformComponent, TextComponent>(entity);
-                // The default font until the text's own has loaded (requested at the sync point).
-                Ref<Font> font;
-                if (text.Font != 0)
-                {
-                    if (Font* loaded = AssetManager::FindLoadedAsset<Font>(text.Font))
-                        font = Ref<Font>(loaded);
-                    else
-                        missingAssets.push_back(text.Font);
-                }
-                if (!font)
-                    font = Font::GetDefault();
-                m_renderer2D->DrawString(text.TextString, font, m_renderer->ToRenderSpace(transform.WorldMatrix),
-                                         { text.Color, text.Kerning, text.LineSpacing, text.OutlineColor, text.OutlineThickness, text.BackgroundColor,
-                                           text.BackgroundPadding },
-                                         static_cast<int>(entity));
-            }
-        }
     }
 
     bool Scene::DumpSystemGraphs(const std::filesystem::path& directory)
@@ -8146,6 +7889,73 @@ namespace Nox
 
     template <>
     void Scene::OnComponentAdded<NavObstacleComponent>(Entity entity, NavObstacleComponent& component)
+    {
+    }
+
+    template <>
+    void Scene::OnComponentAdded<AnimatedSpriteComponent>(Entity entity, AnimatedSpriteComponent& component)
+    {
+    }
+
+    template <>
+    void Scene::OnComponentAdded<Camera2DComponent>(Entity entity, Camera2DComponent& component)
+    {
+    }
+
+    template <>
+    void Scene::OnComponentAdded<Parallax2DComponent>(Entity entity, Parallax2DComponent& component)
+    {
+    }
+
+    template <>
+    void Scene::OnComponentAdded<Light2DComponent>(Entity entity, Light2DComponent& component)
+    {
+    }
+
+    template <>
+    void Scene::OnComponentAdded<LightOccluder2DComponent>(Entity entity, LightOccluder2DComponent& component)
+    {
+    }
+
+    template <>
+    void Scene::OnComponentAdded<Environment2DComponent>(Entity entity, Environment2DComponent& component)
+    {
+    }
+
+    template <>
+    void Scene::OnComponentAdded<LineRenderer2DComponent>(Entity entity, LineRenderer2DComponent& component)
+    {
+    }
+
+    template <>
+    void Scene::OnComponentAdded<Particles2DComponent>(Entity entity, Particles2DComponent& component)
+    {
+    }
+
+    template <>
+    void Scene::OnComponentAdded<TilemapComponent>(Entity entity, TilemapComponent& component)
+    {
+        if (!component.Data)
+            component.Data = std::make_shared<TilemapData>();
+    }
+
+    template <>
+    void Scene::OnComponentAdded<CapsuleCollider2DComponent>(Entity entity, CapsuleCollider2DComponent& component)
+    {
+    }
+
+    template <>
+    void Scene::OnComponentAdded<PolygonCollider2DComponent>(Entity entity, PolygonCollider2DComponent& component)
+    {
+    }
+
+    template <>
+    void Scene::OnComponentAdded<CharacterBody2DComponent>(Entity entity, CharacterBody2DComponent& component)
+    {
+    }
+
+    template <>
+    void Scene::OnComponentAdded<Joint2DComponent>(Entity entity, Joint2DComponent& component)
     {
     }
 

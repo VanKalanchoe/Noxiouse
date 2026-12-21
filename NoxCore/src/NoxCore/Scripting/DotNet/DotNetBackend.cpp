@@ -1,4 +1,5 @@
 #include "DotNetBackend.h"
+#include "ScriptBindings.h"
 #include <algorithm>
 #include <charconv>
 #include <cstddef>
@@ -1325,6 +1326,26 @@ namespace Nox
                 case 16: return entity.HasComponent<SplineCollider2DComponent>();
                 case 17: return entity.HasComponent<NavAgentComponent>();
                 case 18: return entity.HasComponent<NavObstacleComponent>();
+                case 19: return entity.HasComponent<AnimatedSpriteComponent>();
+                case 20: return entity.HasComponent<Camera2DComponent>();
+                case 21: return entity.HasComponent<Parallax2DComponent>();
+                case 22: return entity.HasComponent<Light2DComponent>();
+                case 23: return entity.HasComponent<LightOccluder2DComponent>();
+                case 24: return entity.HasComponent<Environment2DComponent>();
+                case 25: return entity.HasComponent<LineRenderer2DComponent>();
+                case 26: return entity.HasComponent<Particles2DComponent>();
+                case 27: return entity.HasComponent<TilemapComponent>();
+                case 28: return entity.HasComponent<CapsuleCollider2DComponent>();
+                case 29: return entity.HasComponent<PolygonCollider2DComponent>();
+                case 30: return entity.HasComponent<CharacterBody2DComponent>();
+                case 31: return entity.HasComponent<Joint2DComponent>();
+                case 32: return entity.HasComponent<SpriteRendererComponent>();
+                case 33: return entity.HasComponent<RigidBody2DComponent>();
+                case 34: return entity.HasComponent<TextComponent>();
+                case 35: return entity.HasComponent<CircleRendererComponent>();
+                case 36: return entity.HasComponent<CameraComponent>();
+                case 37: return entity.HasComponent<BoxCollider2DComponent>();
+                case 38: return entity.HasComponent<CircleCollider2DComponent>();
                 default: return false;
             }
         }
@@ -3753,8 +3774,16 @@ namespace Nox
         assembly.AddInternalCall("Nox.InternalCalls", "Sim_Sleep", reinterpret_cast<void*>(&SimSleep));
         assembly.AddInternalCall("Nox.InternalCalls", "Sim_Wake", reinterpret_cast<void*>(&SimWake));
         assembly.AddInternalCall("Nox.InternalCalls", "Sim_IsAwake", reinterpret_cast<void*>(&SimIsAwake));
+        ScriptBindings::RegisterSprites2D(assembly);
+        ScriptBindings::RegisterTilemaps(assembly);
+        ScriptBindings::RegisterPhysics2D(assembly);
+        ScriptBindings::RegisterAudioExtras(assembly);
+        ScriptBindings::RegisterEntityExtras(assembly);
         assembly.UploadInternalCalls();
     }
+
+    Scene* ScriptBindings::GetScene() { return s_Scene; }
+    bool ScriptBindings::OnMainThread(const char* call) { return Nox::OnMainThread(call); }
 
     bool DotNetBackend::HasType(std::string_view fullName) const
     {

@@ -16,6 +16,8 @@
 #include "VolumeImporter.h"
 #include "VfxAsset.h"
 #include "UIDocumentAsset.h"
+#include "NoxCore/Sprite2D/SpriteFramesAsset.h"
+#include "NoxCore/Tilemap/TileSetAsset.h"
 #include "NoxCore/Input/InputAssets.h"
 #include "NoxCore/Core/Log.h"
 #include "NoxCore/Project/Project.h"
@@ -122,6 +124,12 @@ namespace Nox
         }},
         { AssetType::InputMappingContext, [](AssetHandle h, const AssetMetadata& meta) -> Ref<Asset> {
             return Ref<Asset>(InputAssetIO::ImportContext(h, meta));
+        }},
+        { AssetType::SpriteFrames, [](AssetHandle h, const AssetMetadata& meta) -> Ref<Asset> {
+            return Ref<Asset>(SpriteFramesAsset::Import(h, meta));
+        }},
+        { AssetType::TileSet, [](AssetHandle h, const AssetMetadata& meta) -> Ref<Asset> {
+            return Ref<Asset>(TileSetAsset::Import(h, meta));
         }}
     };
     

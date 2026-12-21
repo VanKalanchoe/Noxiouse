@@ -65,7 +65,8 @@ namespace Nox
         Enum,
         AssetHandle,
         EntityUUID,
-        Struct
+        Struct,
+        IVec2 // (last: the kinds before keep their numbers)
     };
 
     enum class FieldUnit : uint8_t
@@ -245,6 +246,7 @@ namespace Nox
             else if constexpr (std::is_same_v<U, glm::vec2>)   return FieldKind::Vec2;
             else if constexpr (std::is_same_v<U, glm::vec3>)   return FieldKind::Vec3;
             else if constexpr (std::is_same_v<U, glm::vec4>)   return FieldKind::Vec4;
+            else if constexpr (std::is_same_v<U, glm::ivec2>)  return FieldKind::IVec2;
             else if constexpr (std::is_same_v<U, glm::ivec3>)  return FieldKind::IVec3;
             else if constexpr (std::is_same_v<U, glm::dvec3>)  return FieldKind::DVec3;
             else if constexpr (std::is_same_v<U, glm::quat>)   return FieldKind::Quat;

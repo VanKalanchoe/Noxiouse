@@ -38,6 +38,7 @@
 #include "NoxCore/Spline/SplineGraph.h"
 #include "NoxCore/Spline/SplineMeshBuilder.h"
 #include "NoxCore/Navigation/NavTypes.h"
+#include "Components2D.h"
 
 namespace Nox::Voxel { struct VoxelEdits; class VoxelWorld; }
 
@@ -1189,6 +1190,33 @@ namespace Nox
         AssetHandle Texture = 0;
         float TilingFactor = 1.0f;
 
+        // 0: the picture fills a 1 x 1 quad the transform scales (scenes from before 2026-12). Else its pixels / PixelsPerUnit are its
+        // size in world units, whatever the frame's shape.
+        float PixelsPerUnit = 0.0f;
+        // Which part of the texture: the whole, or RegionRect (x, y from the top left, width, height in pixels), cut into HFrames x
+        // VFrames pictures, Frame of them shown (row by row).
+        bool RegionEnabled = false;
+        glm::vec4 RegionRect{ 0.0f };
+        int32_t HFrames = 1;
+        int32_t VFrames = 1;
+        int32_t Frame = 0;
+        bool FlipH = false;
+        bool FlipV = false;
+        glm::vec2 Pivot{ 0.5f, 0.5f }; // the point of the picture at the entity's position: 0,0 bottom left .. 1,1 top right
+        SpriteDrawMode DrawMode = SpriteDrawMode::Simple;
+        glm::vec2 DrawSize{ 0.0f };    // Sliced / Tiled: the size drawn, in world units
+        glm::vec4 SliceBorder{ 0.0f }; // Sliced: left, top, right, bottom in pixels
+        SpriteFilter Filter = SpriteFilter::ProjectDefault;
+        SpriteBlend Blend = SpriteBlend::Alpha;
+        bool Unlit = false;            // not touched by 2D lights
+        // Drawing order: the sorting layer (-16..15), then the order in it, then (YSort) the lower on the screen in front.
+        int32_t SortingLayer = 0;
+        int32_t OrderInLayer = 0;
+        bool YSort = false;
+        float YSortOffset = 0.0f;      // world units: where its feet are, from the entity's position
+        // Flashes the picture towards a colour (hits); 0: not at all.
+        glm::vec4 FlashColor{ 1.0f, 1.0f, 1.0f, 0.0f };
+
         SpriteRendererComponent() = default;
         SpriteRendererComponent(const SpriteRendererComponent&) = default;
         SpriteRendererComponent(const glm::vec4& color) : Color(color) {}
@@ -1273,6 +1301,13 @@ namespace Nox
         enum class BodyType { Static = 0, Dynamic, Kinematic };
         BodyType Type = BodyType::Static;
         bool FixedRotation = false;
+        float GravityScale = 1.0f;
+        float LinearDamping = 0.0f;
+        float AngularDamping = 0.0f;
+        bool AllowSleeping = true;
+        bool Continuous = false;             // a bullet: never passes through thin moving bodies
+        uint32_t Layer = 1;                  // collision layers it is in (bits)
+        uint32_t Mask = 0xFFFFFFFFu;         // layers it collides with
 
         // Storage for runtime
         b2BodyId RuntimeBody = b2_nullBodyId;
@@ -1297,6 +1332,9 @@ namespace Nox
         // Storage for runtime
         void* RuntimeFixture = nullptr;
 
+        bool IsSensor = false;               // no contact, only OnTriggerEnter2D / Exit
+        bool OneWay = false;                 // solid from above (local +Y) only: a platform to jump up through
+
         BoxCollider2DComponent() = default;
         BoxCollider2DComponent(const BoxCollider2DComponent&) = default;
     };
@@ -1316,6 +1354,8 @@ namespace Nox
         
         // Storage for runtime
         void* RuntimeFixture = nullptr;
+
+        bool IsSensor = false;               // no contact, only OnTriggerEnter2D / Exit
 
         CircleCollider2DComponent() = default;
         CircleCollider2DComponent(const CircleCollider2DComponent&) = default;
@@ -1945,5 +1985,5 @@ namespace Nox
             WorldPartitionComponent, WorldStreamingSourceComponent, HLODComponent, NetworkIdentityComponent,
             SplineComponent, SplineGraphComponent, SplineEdgeRefComponent, SplineFollowerComponent,
             SplineMeshComponent, SplineInstancerComponent, SplineCollider2DComponent, TransientSplineInstanceComponent,
-            NavBoundsComponent, NavModifierComponent, NavLinkComponent, NavObstacleComponent, NavAgentComponent, InactiveComponent>;
+            NavBoundsComponent, NavModifierComponent, NavLinkComponent, NavObstacleComponent, NavAgentComponent, NOX_COMPONENTS_2D, InactiveComponent>;
 }

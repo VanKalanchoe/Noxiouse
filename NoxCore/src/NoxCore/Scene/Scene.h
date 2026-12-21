@@ -494,6 +494,16 @@ namespace Nox
         // A Box2D body for one entity with a RigidBody2DComponent (Play / Simulate start, and entities that come in later).
         void CreatePhysics2DBody(Entity entity);
         void CreateSplineCollider2DChain(Entity entity, b2BodyId body);
+        void Destroy2DBodies(Entity entity);
+        void DispatchPhysics2DEvents();
+        // 2D (Scene2D.cpp, SceneTilemap.cpp)
+        void UpdateSprites2D();
+        bool UpdateCameras2D(float deltaTime);
+        void SubmitTilemaps();
+        void UpdateTilemapColliders();
+        void CollectAssetReferences2D(std::unordered_set<AssetHandle>& outHandles) const;
+        // After a copy of an entity's components: no Box2D bodies, animations from the start, tilemap cells of its own.
+        static void Reset2DRuntimeState(entt::registry& registry, entt::entity entity);
         void OnSplineMeshDestroyed(entt::registry& registry, entt::entity entity);
         void OnSplineInstancerDestroyed(entt::registry& registry, entt::entity entity);
 

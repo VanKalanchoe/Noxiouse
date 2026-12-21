@@ -38,7 +38,7 @@ static void TestReflection()
     CHECK(reg.ComponentsInCategory("Lighting").size() == 8 &&
           reg.ComponentsInCategory("Rendering").size() >= 16 &&
           reg.ComponentsInCategory("Physics 3D").size() == 10 &&
-          reg.ComponentsInCategory("Physics 2D").size() == 3 &&
+          reg.ComponentsInCategory("Physics 2D").size() == 7 &&
           reg.ComponentsInCategory("Audio").size() == 5 &&
           reg.ComponentsInCategory("Animation").size() == 3 &&
           reg.ComponentsInCategory("World").size() == 3 &&

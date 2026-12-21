@@ -33,6 +33,8 @@ namespace Nox
         case AssetType::UIDocument: return "AssetType::UIDocument";
         case AssetType::InputAction: return "AssetType::InputAction";
         case AssetType::InputMappingContext: return "AssetType::InputMappingContext";
+        case AssetType::SpriteFrames: return "AssetType::SpriteFrames";
+        case AssetType::TileSet: return "AssetType::TileSet";
         }
 
         return "AssetType::<Invalid>";
@@ -67,6 +69,8 @@ namespace Nox
         if (assetType == "AssetType::UIDocument") return AssetType::UIDocument;
         if (assetType == "AssetType::InputAction") return AssetType::InputAction;
         if (assetType == "AssetType::InputMappingContext") return AssetType::InputMappingContext;
+        if (assetType == "AssetType::SpriteFrames") return AssetType::SpriteFrames;
+        if (assetType == "AssetType::TileSet") return AssetType::TileSet;
 
         return AssetType::None;
     }
