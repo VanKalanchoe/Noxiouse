@@ -85,7 +85,7 @@ tokens:
   # Selected text while typing in a field (Dear ImGui's and the code editors' blue, solid: a see-through white came out as a
   # bright grey slab on the sRGB window).
   TextSelection: "#2B4768"
-  # The status bar's tabs (Content Drawer, Output Log) under the mouse; the open one has the Accent underline and no fill.
+  # The status bar's tabs (Content Drawer, Output Log) under the mouse; the open one has the Accent top line and no fill.
   StatusTabHover: "#292E38"
   # The Output Log's rows under the mouse and selected.
   LogRowHover: "#292E38"
@@ -277,8 +277,8 @@ tokens:
 settings:
   # Settings sidebars' category icons: "mono" (one colour, the default) or "color" (each category its own colour) -- to try both.
   category_icons: mono
-  # Tabs: "underline" draws a line under the open tab (UITabPanel); without it only the tab's style shows it.
-  tab_indicator: underline
+  # Tabs: overline marks the top edge, underline the bottom (UITabPanel).
+  tab_indicator: overline
   # A switched-off group of settings (a row's details while its switch is off) is drawn at this opacity.
   disabled_opacity: 0.45
 
@@ -1361,7 +1361,7 @@ styles:
     border_color: "$ControlHover"
 
   # Tab rows (U10 part 4): a darker band from edge to edge; the open tab is a full-height cell in the panel's colour with a line
-  # under it the whole width of the tab (UITabPanel draws it in TabUnderline); the other tabs stay on the dark band.
+  # at its top the whole width of the tab (UITabPanel draws it in TabUnderline); the other tabs stay on the dark band.
   TabBar:
     fill: "$TabRow"
     border_thickness: 0
@@ -1412,7 +1412,7 @@ styles:
     fill: "#00000000"
     text_color: "$Text"
     metrics:
-      underline_inset: 4
+      underline_inset: 0
       underline_height: 2
 
   # The menu row (menus, the play controls, VSync / FPS): the tab rows' darker band (Ayu's titleBar.activeBackground), so the menu
@@ -1554,7 +1554,7 @@ styles:
     text_color: "$TextMuted"
 
   # The scene's and the asset editors' tabs over the viewports, like the docked panels' tabs: a dark row (DocTabRow), each tab a
-  # full-height cell; the open one ("on") in the work area's colour, joined to the tool strip under it, with the line under it.
+  # full-height cell; the open one ("on") in the work area's colour, joined to the tool strip under it, with the line above it.
   DocTabRow:
     fill: "$TabRow"
     border_thickness: 0
@@ -1567,7 +1567,10 @@ styles:
     corner_radius: 0
     padding: 0
     height: 36
-  # A tab's name and close button, inside the cell (the line under it spans the whole cell).
+  # A tab's name and close button, inside the cell (the line above it spans the whole cell).
+  DocTabSelect:
+    font_size: 14
+    padding: [8, 0]
   DocTabContent:
     padding: [8, 0]
     gap: 2

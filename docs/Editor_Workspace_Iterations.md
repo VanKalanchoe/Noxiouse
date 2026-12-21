@@ -5,7 +5,7 @@ Approved direction, 2026-12-20. Use this file with Editor_Style_Guide.md. The ba
 | Order | Scope | Status and acceptance |
 |---|---|---|
 | 1 | Unified Slate and main editor | Approved and built. Shared surface tokens, full-height XYZ, right-aligned values, units in tooltips, no World Size. Counts live in the Hierarchy footer and log counters on the right. |
-| 2 | Shared document host and layout persistence | Next. Restore both the outer window and its dividers after closing and reopening. Test multiple documents and failed saves. |
+| 2 | Shared document host and layout persistence | Scene, prefab and UI documents share a stable tab row with search and restoration. Asset editors open floating, with remembered geometry. |
 | 3 | Main editor refinements | Compare viewport and Inspector with Unreal before further changes. Leave Hierarchy and Content Drawer layouts alone unless requested. |
 | 4 | Timeline and Animation Clip | Complete redesign. Scene Timeline appears below the viewport only while open. Closing removes its tab. No permanent status bar entry. Clip tracks stay in their own document. |
 | 5 | Prefab and UI Studio | Peer documents beside the level, preserving scene state and save behavior. |
@@ -28,7 +28,7 @@ Release NoxEditor on a copy of UE5ParityTest. Checked 1280 × 720, 1920 × 1080,
 
 ## The rule for opening something
 
-Keep an actor and its result visible together. If the task edits a distinct file with its own selection and undo, give it a named tab beside Main. Give that document the same left, center, right and lower docking regions. Keep the document strip stationary when the contents change. When the task works on the current scene, open a dock inside that scene. Keep a floating option for another monitor.
+Keep an actor and its result visible together. Reserve the document strip for scenes, prefabs and UI screens. Open Material, Mesh and VFX in separate resizable windows. Give that document the same left, center, right and lower docking regions. Keep the document strip stationary when the contents change. When the task works on the current scene, open a dock inside that scene. Keep a floating option for another monitor.
 
 ## Shell and scene
 

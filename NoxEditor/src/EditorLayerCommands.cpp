@@ -88,10 +88,17 @@ namespace Nox
 
         // File (anywhere: also while a Content Browser or graph window has the keyboard -- a graph window takes Ctrl+S itself).
         add("File.NewScene", "New Scene", "File", CommandScope::Global, Chord(SDL_SCANCODE_N, true),
-            [this]() { ConfirmUnsavedChanges("making a new scene", [this]() { NewScene(); }, UnsavedScene); });
+            [this]() { NewScene(); });
         add("File.OpenProject", "Open Project", "File", CommandScope::Global, Chord(SDL_SCANCODE_O, true),
             [this]() { ConfirmUnsavedChanges("opening another project", [this]() { OpenProjectAsync(); }); });
-        add("File.SaveScene", "Save Scene", "File", CommandScope::Global, Chord(SDL_SCANCODE_S, true), [this]() { SaveScene(); });
+        add("Window.Documents", "Open Documents", "Window", CommandScope::Global, Chord(SDL_SCANCODE_K, true), [this]() { ShowDocuments(); });
+        add("File.SaveScene", "Save Scene", "File", CommandScope::Global, Chord(SDL_SCANCODE_S, true), [this]()
+            {
+                if (auto* editor = m_AssetEditors.Find(m_AssetEditors.GetActiveWorkspaceTab()))
+                    editor->Save();
+                else
+                    SaveScene();
+            });
         add("File.SaveSceneAs", "Save Scene As", "File", CommandScope::Global, Chord(SDL_SCANCODE_S, true, true), [this]() { SaveSceneAs(); });
         add("File.SaveAll", "Save All", "File", CommandScope::Global, Chord(SDL_SCANCODE_S, true, false, true), [this]() { SaveAll(); }, {},
             "The scene, every asset editor's unsaved edits, the materials edited in the Inspector and the mixer.");

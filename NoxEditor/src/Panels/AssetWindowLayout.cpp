@@ -1,4 +1,5 @@
 #include "AssetWindowLayout.h"
+#include <fstream>
 
 #include "NoxCore/Core/Log.h"
 #include "NoxCore/Project/Project.h"
@@ -10,6 +11,53 @@
 
 namespace Nox
 {
+    Ref<NoxUI::UIWindow> OpenRememberedWindow(NoxUI::UIDockSpace& dock, const std::string& title,
+        const Ref<NoxUI::UIElement>& root, NoxUI::UIVec2 pos, NoxUI::UIVec2 size, const std::string& key)
+    {
+        const auto path = Project::GetProjectDirectory() / "Saved" / "Layout" / (key + ".rect");
+        std::error_code ec;
+        bool writable = true;
+        if (std::filesystem::exists(path, ec) || ec)
+        {
+            std::ifstream in(path);
+            float x, y, w, h;
+            if (in >> x >> y >> w >> h && std::isfinite(x) && std::isfinite(y) &&
+                std::isfinite(w) && std::isfinite(h) && w > 0 && h > 0 && (in >> std::ws).eof())
+            {
+                pos = { x, y };
+                size = { w, h };
+            }
+            else
+            {
+                writable = false;
+                NOX_CORE_WARN("Unreadable window placement preserved: {}", path.string());
+            }
+        }
+        const auto area = dock.GetBounds();
+        if (area.Width() > 0 && area.Height() > 0)
+        {
+            size.x = std::min(size.x, area.Width());
+            size.y = std::min(size.y, area.Height());
+            pos.x = std::clamp(pos.x, 0.f, area.Width() - size.x);
+            pos.y = std::clamp(pos.y, 0.f, area.Height() - size.y);
+        }
+        auto window = dock.FloatPanel(title, root, pos, size, false);
+        if (window && writable)
+            window->OnPlacementChanged = [path](const NoxUI::UIWindow& w)
+            {
+                std::error_code error;
+                std::filesystem::create_directories(path.parent_path(), error);
+                auto temp = path;
+                temp += ".tmp";
+                std::ofstream out(temp);
+                out << w.AnchorOffsets.Left << ' ' << w.AnchorOffsets.Top << ' ' << w.FixedSize.x << ' ' << w.FixedSize.y;
+                out.close();
+                if (out) std::filesystem::rename(temp, path, error);
+                if (!out || error) NOX_CORE_WARN("Could not save window placement: {}", path.string());
+            };
+        return window;
+    }
+
     namespace
     {
         constexpr float kSaveDelaySeconds = 0.6f;

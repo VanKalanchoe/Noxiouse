@@ -17,6 +17,9 @@ namespace NoxUI
 
 namespace Nox
 {
+    Ref<NoxUI::UIWindow> OpenRememberedWindow(NoxUI::UIDockSpace& dock, const std::string& title,
+        const Ref<NoxUI::UIElement>& root, NoxUI::UIVec2 pos, NoxUI::UIVec2 size, const std::string& key);
+
     // An asset window's panels (Viewport, Details, Preview Scene Settings, ...) docked in a dock space of the window's own, as
     // Unreal's asset editors do (their tab manager): drag the line between two panels to resize them, drag a tab to move it beside,
     // over or under another panel (or out, floating inside the window), close a tab with its X (or right-click > Hide Tab), and get

@@ -33,7 +33,7 @@ namespace Nox
             const NoxUI::UIRect& b = GetBounds();
             const float inset = std::min(GetStyle().Metric("underline_inset", 10.0f), b.Width() * 0.2f);
             const float height = GetStyle().Metric("underline_height", 2.0f);
-            drawList.AddRoundedRect({ b.Min.x + inset, b.Max.y - height }, { b.Max.x - inset, b.Max.y },
+            drawList.AddRoundedRect({ b.Min.x + inset, b.Min.y }, { b.Max.x - inset, b.Min.y + height },
                                     theme.GetToken("Accent", { 1.0f, 1.0f, 1.0f, 1.0f }), glm::vec4(1.0f));
         }
     };

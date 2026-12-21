@@ -1,5 +1,6 @@
 #include "CameraProxyMesh.h"
 #include "EditorLayer.h"
+#include "Panels/AssetWindowLayout.h"
 #include "EditorUIState.h"
 #include "VoxelBrushTool.h"
 #include "SplineEditTool.h"
@@ -99,6 +100,7 @@
 #include <NoxUI/Widgets/UILabel.h>
 #include <NoxUI/Widgets/UIModal.h>
 #include <NoxUI/Widgets/UIScrollView.h>
+#include <NoxUI/Widgets/UIPopup.h>
 #include <NoxUI/Widgets/UISlider.h>
 #include <NoxUI/Widgets/UITextInput.h>
 #include "NoxCore/Utils/Utils.h"
@@ -159,7 +161,7 @@ namespace Nox
         };
 
         // A tab of the status bar's left end ("Content Drawer", "Output Log"): flat text; while its page is shown, the text lit and
-        // an Accent line under it (as the other underline tabs); under the mouse a solid StatusTabHover fill (no see-through fills).
+        // an Accent line above it; under the mouse a solid StatusTabHover fill (no see-through fills).
         class StatusTabButton final : public NoxUI::UIElement
         {
         public:
@@ -196,7 +198,7 @@ namespace Nox
                 if (m_Hovered)
                     d.AddRoundedRect(b.Min, b.Max, theme.GetToken("StatusTabHover", theme.GetToken("ControlHover", { 0.13f, 0.14f, 0.16f, 1.0f })), glm::vec4(4.0f));
                 if (Active)
-                    d.AddRoundedRect({ b.Min.x + 6.0f, b.Max.y - 2.0f }, { b.Max.x - 6.0f, b.Max.y }, accent, glm::vec4(1.0f));
+                    d.AddRoundedRect(b.Min, { b.Max.x, b.Min.y + 2.0f }, theme.GetToken("TabUnderline", accent), glm::vec4(0.f));
                 const NoxUI::UIColor text = (Active || m_Hovered) ? theme.GetToken("Text", { 0.92f, 0.93f, 0.95f, 1.0f })
                                                                : theme.GetToken("TextMuted", { 0.58f, 0.62f, 0.69f, 1.0f });
                 const NoxUI::UIVec2 size = NoxUI::UILabel::MeasureText(m_Label, nullptr, kFont);
@@ -398,6 +400,7 @@ namespace Nox
         });
         m_ContentBrowserPanel.SetSceneReferencesCallback([this](std::unordered_set<AssetHandle>& handles)
         {
+            for (const auto& doc : m_Parked) doc.World->CollectAssetReferences(handles);
             if (m_EditorScene)
                 m_EditorScene->CollectAssetReferences(handles);
             if (m_ActiveScene && m_ActiveScene != m_EditorScene)
@@ -489,7 +492,8 @@ namespace Nox
                 dock->CanClosePanel = nullptr; // (it asks this layer)
             }
         }
-        ExitPrefabMode(); // (asked about before; the level comes back so the editor closes on it)
+        SaveWorkspace();
+        m_Parked.clear();
         m_AssetEditors.CloseAll(); // (while the project's assets are still loaded; their windows are not saved in the layout)
         SaveLayoutFiles();
         AssetPreviewRenderer::Get().Clear();
@@ -595,7 +599,7 @@ namespace Nox
         {
             // The graph and material windows show the project being left: closed while it is still loaded (unsaved edits were
             // asked about before; what is left goes back to the files).
-            ExitPrefabMode(); // (asked about before)
+            SaveWorkspace();
             m_AssetEditors.CloseAll();
             MaterialEdits::Clear(); // (asked about before: what is left belonged to the project being left)
             SaveLayoutFiles(); // the project being left keeps its layout
@@ -714,6 +718,25 @@ namespace Nox
             BuildScriptsIfNeverBuilt();
         }
 
+        if (hadProject)
+        {
+            m_Parked.clear();
+            m_Items.clear();
+            m_PrefabMode = {};
+            m_EditorScene = m_ActiveScene = CreateRef<Scene>();
+            m_History.Clear();
+            m_SceneCleanPending = true;
+            m_Selection.Clear();
+            SetSceneContext(m_ActiveScene);
+            m_EditorScenePath.clear();
+            m_SceneDirty = false;
+        }
+        m_WorkspacePending = true;
+        m_WorkspaceWritable = true;
+        m_KeepUntitled = false;
+        m_Reopen.clear();
+        m_Resume = 0;
+        m_RestorePolicy = 0;
         const AssetHandle startScene = project ? project->GetConfig().StartScene : AssetHandle(0);
         if (startScene != 0)
         {
@@ -800,17 +823,21 @@ namespace Nox
 
     void EditorLayer::NewScene()
     {
+        if (m_SavingAs || m_SceneLoad) return;
         CancelHLODBuild("new scene");
         if (m_SceneState != SceneState::Edit)
             OnSceneStop();
         SaveEditorCameras();
         m_HoveredEntity = Entity();
+        ParkDocument();
         m_EditorScene = CreateRef<Scene>();
         m_ActiveScene = m_EditorScene;
         SetSceneContext(m_ActiveScene);
         m_EditorScenePath.clear();
+        m_KeepUntitled = true;
         m_UnloadUnusedAssetsRequested = true;
         m_SceneCleanPending = true;
+        RefreshDocumentTabs();
 #if NOX_PROFILE_STATS
         Profiler::Get().ResetStats();
 #endif
@@ -826,6 +853,18 @@ namespace Nox
         const std::filesystem::path rel = Project::GetActive()->GetEditorAssetManager()->GetFilePath(handle);
         if (rel.empty())
             return;
+        if (m_SavingAs || m_SceneLoad) return;
+        if (rel == m_EditorScenePath)
+        {
+            m_AssetEditors.SetActiveWorkspaceTab(0);
+            return;
+        }
+        for (const auto& doc : m_Parked)
+            if (doc.Path == rel)
+            {
+                ActivateDocument(doc.Id);
+                return;
+            }
         m_SceneLoad = CreateScope<SceneLoader>(Project::GetActiveAssetDirectory() / rel);
         m_SceneLoadHandle = handle;
     }
@@ -858,6 +897,7 @@ namespace Nox
 
         SaveEditorCameras();
         m_HoveredEntity = Entity();
+        ParkDocument();
         m_EditorScene = newScene;
         m_ActiveScene = m_EditorScene;
         m_EditorScenePath = Project::GetActive()->GetEditorAssetManager()->GetFilePath(handle);
@@ -865,6 +905,13 @@ namespace Nox
         RefreshSceneLoadOverlay();
 
         const bool cameraRestored = RestoreEditorCameras();
+        if (!cameraRestored && !m_FocusOnOpen && !m_Parked.empty() && m_Parked.back().Prefab.Active)
+            for (auto it = m_Parked.rbegin(); it != m_Parked.rend(); ++it)
+                if (!it->Prefab.Active)
+                {
+                    m_EditorCamera = it->Camera;
+                    break;
+                }
         if (!cameraRestored && !m_FocusOnOpen && m_EditorScene->IsWorldPartitioned() && !m_EditorScene->GetWorldPartition().Cells.empty())
         {
             glm::dvec3 lowest(std::numeric_limits<double>::max()), highest(std::numeric_limits<double>::lowest());
@@ -896,6 +943,7 @@ namespace Nox
         Profiler::Get().ResetStats();
 #endif
         m_SceneCleanPending = true;
+        RefreshDocumentTabs();
         Notify(NoxUI::UINotificationSeverity::Info, "Scene opened", m_EditorScenePath.filename().string());
     }
 
@@ -963,8 +1011,11 @@ namespace Nox
             return;
         }
         // The dialog does not stop the editor (E7); the scene is written when it answers.
+        if (m_SavingAs) return;
+        m_SavingAs = true;
         Utility::SaveFileAsync("Nox Scene *.nox\0nox\0", [this, then](std::string chosen)
         {
+            m_SavingAs = false;
             const bool saved = !chosen.empty() && SaveSceneTo(chosen);
             if (then)
                 then(saved);
@@ -980,9 +1031,18 @@ namespace Nox
             path += ".nox";
         std::error_code error;
         std::filesystem::create_directories(path.parent_path(), error);
+        for (const auto& d : m_Parked)
+            if (!d.Path.empty() && std::filesystem::equivalent(Project::GetActiveAssetDirectory() / d.Path, path, error))
+            {
+                Notify(NoxUI::UINotificationSeverity::Error, "Scene not saved", "That file is open in another tab.");
+                return false;
+            }
+        error.clear();
+        const auto before = std::filesystem::last_write_time(path, error);
+        const bool existed = !error;
         m_ActiveScene->CopyWorldCellsTo(path);
         SerializeScene(m_ActiveScene, path);
-        if (!std::filesystem::exists(path, error))
+        if ((std::filesystem::last_write_time(path, error) == before && existed) || error)
         {
             Notify(NoxUI::UINotificationSeverity::Error, "Scene not saved", path.filename().string() + " could not be written -- see the Output Log.");
             return false;
@@ -1984,7 +2044,7 @@ namespace Nox
 
     bool EditorLayer::HasUnsavedChanges(uint32_t scope) const
     {
-        if ((scope & UnsavedScene) && (m_SceneDirty || (m_PrefabMode.Active && m_PrefabMode.ReturnDirty)))
+        if ((scope & UnsavedScene) && (m_SceneDirty || std::any_of(m_Parked.begin(), m_Parked.end(), [](const auto& d) { return d.Dirty; })))
             return true;
         if ((scope & UnsavedMixer) && AudioMixer::IsDirty())
             return true;
@@ -2008,12 +2068,11 @@ namespace Nox
 
     void EditorLayer::ConfirmUnsavedChanges(const std::string& action, std::function<void()> proceed, uint32_t scope)
     {
-        // Everything that asks about the scene replaces the level: Prefab Mode is left first (asked about on its own), then the level
-        // waiting behind it is asked about as usual.
-        if (m_PrefabMode.Active && (scope & UnsavedScene))
+        if (scope & UnsavedScene)
         {
-            RequestExitPrefabMode([this, action, proceed, scope]() { ConfirmUnsavedChanges(action, proceed, scope); });
-            return;
+            m_AssetEditors.EndPreviews();
+            m_HistoryCheckRequested = true;
+            UpdateHistory();
         }
         UILayer* uiLayer = Application::Get().GetUILayer();
         if (!HasUnsavedChanges(scope) || !uiLayer)
@@ -2025,7 +2084,11 @@ namespace Nox
         // What is unsaved, by name.
         std::vector<std::string> unsaved;
         if ((scope & UnsavedScene) && m_SceneDirty)
-            unsaved.push_back("the scene " + (m_EditorScenePath.empty() ? std::string("(untitled)") : m_EditorScenePath.filename().string()));
+            unsaved.push_back(m_PrefabMode.Active ? "the prefab " + m_PrefabMode.Name : "the scene " + (m_EditorScenePath.empty() ? std::string("(untitled)") : m_EditorScenePath.filename().string()));
+        if (scope & UnsavedScene)
+            for (const auto& d : m_Parked)
+                if (d.Dirty)
+                    unsaved.push_back(d.Prefab.Active ? "the prefab " + d.Prefab.Name : d.Path.empty() ? "Untitled" : d.Path.filename().string());
         if (scope & UnsavedAssets)
         {
             for (std::string& name : m_AssetEditors.UnsavedNames())
@@ -2062,8 +2125,8 @@ namespace Nox
                         proceed();
                 };
                 // The scene first: an untitled one asks for its name, and the rest goes on when that dialog answers.
-                if ((scope & UnsavedScene) && m_SceneDirty)
-                    SaveScene([finish](bool) { finish(); });
+                if (scope & UnsavedScene)
+                    SaveDirtyDocuments(finish);
                 else
                     finish();
             },
@@ -2152,8 +2215,8 @@ namespace Nox
         }
         if (m_ActiveScene && m_ActiveScene != m_EditorScene)
             m_ActiveScene->CollectAssetReferences(referencedAssets);
-        if (m_PrefabMode.ReturnScene) // (the level waits while a prefab is edited: its assets stay)
-            m_PrefabMode.ReturnScene->CollectAssetReferences(referencedAssets);
+        for (auto& doc : m_Parked)
+            doc.World->CollectAssetReferences(referencedAssets);
         AssetPreviewRenderer::Get().CollectAssetReferences(referencedAssets); // what the thumbnails draw right now
         if (m_Renderer)
             m_Renderer->CollectAssetReferences(referencedAssets);             // a voxel world's block textures (also while loading)
@@ -4430,6 +4493,366 @@ namespace Nox
         m_Renderer->EndScene();
     }
 
+    void EditorLayer::ParkDocument()
+    {
+        m_AssetEditors.EndPreviews();
+        m_AssetEditors.SetActiveWorkspaceTab(0);
+        if (m_EditorScene)
+        {
+            m_HistoryCheckRequested = true;
+            UpdateHistory();
+            if (m_PrefabMode.Active || !m_EditorScenePath.empty() || m_SceneDirty || m_KeepUntitled)
+            {
+                auto& d = m_Parked.emplace_back();
+                d.Id = m_DocumentId;
+                d.World = m_EditorScene;
+                d.Path = m_EditorScenePath;
+                d.History = std::move(m_History);
+                d.Camera = m_EditorCamera;
+                d.Prefab = std::move(m_PrefabMode);
+                d.Dirty = m_SceneDirty;
+                d.CleanPending = m_SceneCleanPending;
+                d.Position = m_HistoryPositionSeen;
+                for (auto entity : m_Selection.GetEntities())
+                    if (entity) d.Selected.push_back(entity.GetUUID());
+            }
+        }
+        m_Selection.Clear();
+        m_KeepUntitled = false;
+        m_DocumentId = m_NextDocumentId++;
+        m_History = {};
+        m_PrefabMode = {};
+        m_SceneDirty = false;
+        m_SceneCleanPending = true;
+        m_HistoryPositionSeen = 0;
+    }
+
+    void EditorLayer::ActivateDocument(uint64_t id, bool keep)
+    {
+        if (m_SavingAs || m_HLODBuild || m_SceneLoad) return;
+        if (id == m_DocumentId)
+        {
+            m_AssetEditors.SetActiveWorkspaceTab(0);
+            RefreshDocumentTabs();
+            return;
+        }
+        auto it = std::find_if(m_Parked.begin(), m_Parked.end(), [id](const auto& d) { return d.Id == id; });
+        if (it == m_Parked.end()) return;
+        if (m_SceneState != SceneState::Edit) OnSceneStop();
+        m_AssetEditors.SetActiveWorkspaceTab(0);
+        auto d = std::move(*it);
+        m_Parked.erase(it);
+        SaveEditorCameras();
+        if (keep)
+            ParkDocument();
+        else
+        {
+            m_AssetEditors.EndPreviews();
+            m_AssetEditors.SetActiveWorkspaceTab(0);
+            m_Selection.Clear();
+        }
+        m_HoveredEntity = {};
+        m_DocumentId = d.Id;
+        m_KeepUntitled = true;
+        m_EditorScene = m_ActiveScene = d.World;
+        m_EditorScenePath = d.Path;
+        m_EditorCamera = d.Camera;
+        m_History = std::move(d.History);
+        m_PrefabMode = std::move(d.Prefab);
+        m_SceneDirty = d.Dirty;
+        m_SceneCleanPending = d.CleanPending;
+        m_HistoryPositionSeen = d.Position;
+        SetSceneContext(m_ActiveScene);
+        std::vector<Entity> selected;
+        for (auto uuid : d.Selected)
+            if (Entity entity = d.World->GetEntityByUUID(uuid)) selected.push_back(entity);
+        m_Selection.Set(selected);
+        m_EditorSceneReferencesValid = false;
+        m_UnloadUnusedAssetsRequested = true;
+        RefreshDocumentTabs();
+        RefreshToolBar();
+    }
+
+    void EditorLayer::CloseDocument(uint64_t id)
+    {
+        if (m_SavingAs || m_HLODBuild || m_SceneLoad || m_SceneState != SceneState::Edit) return;
+        if (id != m_DocumentId)
+        {
+            auto it = std::find_if(m_Parked.begin(), m_Parked.end(), [id](const auto& d) { return d.Id == id; });
+            if (it == m_Parked.end()) return;
+            if (!it->Dirty)
+            {
+                m_Parked.erase(it);
+                m_UnloadUnusedAssetsRequested = true;
+                RefreshDocumentTabs();
+                return;
+            }
+        }
+        ActivateDocument(id);
+        if (id != m_DocumentId) return;
+        m_AssetEditors.EndPreviews();
+        m_HistoryCheckRequested = true;
+        UpdateHistory();
+        auto close = [this, id]() {
+            if (id != m_DocumentId) return;
+            if (!m_Parked.empty())
+                ActivateDocument(m_Parked.back().Id, false);
+            else
+            {
+                m_EditorScene = nullptr;
+                m_PrefabMode = {};
+                NewScene();
+            }
+        };
+        if (!m_SceneDirty) return close();
+        const std::string name = m_PrefabMode.Active ? m_PrefabMode.Name : m_EditorScenePath.empty() ? "Untitled" : m_EditorScenePath.stem().string();
+        ShowSaveChangesDialog("Save changes to " + name + " before closing?",
+            [this, close]() { SaveScene([close](bool saved) { if (saved) close(); }); }, close);
+    }
+
+    void EditorLayer::SaveDirtyDocuments(std::function<void()> done)
+    {
+        if (!m_SceneDirty)
+        {
+            for (const auto& d : m_Parked)
+                if (d.Dirty)
+                {
+                    const auto id = d.Id;
+                    ActivateDocument(id);
+                    if (m_DocumentId != id) return;
+                    break;
+                }
+        }
+        if (!m_SceneDirty) return done();
+        SaveScene([this, done](bool ok) { if (ok) SaveDirtyDocuments(done); });
+    }
+
+    void EditorLayer::SelectItem(DocumentItem item)
+    {
+        if (item.Id) ActivateDocument(item.Id);
+        else m_AssetEditors.SetActiveWorkspaceTab(item.Asset);
+    }
+
+    namespace
+    {
+        class DocumentStrip final : public NoxUI::UIElement
+        {
+        public:
+            NoxUI::UIVec2 ComputeDesiredSize() override
+            {
+                if (!GetChildren().empty()) GetChildren().front()->Measure();
+                return {0.f, 36.f};
+            }
+            float Offset = 0;
+            int Reveal = -1;
+            int Active = -1;
+            float LastWidth = 0;
+            bool OnMouseWheel(const NoxUI::UIPointerEvent& e) override
+            {
+                Offset -= (e.ScrollDelta.x + e.ScrollDelta.y) * 72;
+                InvalidateCaches();
+                return true;
+            }
+            void ArrangeChildren(const NoxUI::UIRect& r) override
+            {
+                if (GetChildren().empty()) return;
+                if (Reveal >= 0) Active = Reveal;
+                if (LastWidth != r.Width())
+                {
+                    LastWidth = r.Width();
+                    Reveal = Active;
+                }
+                const auto& row = GetChildren().front();
+                const float width = row->GetDesiredSize().x;
+                float x = 0;
+                for (int i = 0; i < int(row->GetChildren().size()); ++i)
+                {
+                    float w = row->GetChildren()[i]->GetDesiredSize().x;
+                    if (i == Reveal)
+                        Offset = std::clamp(Offset, x + std::min(w, r.Width()) - r.Width(), x);
+                    x += w;
+                }
+                Reveal = -1;
+                Offset = std::clamp(Offset, 0.f, std::max(0.f, width - r.Width()));
+                row->Arrange({{r.Min.x - Offset, r.Min.y}, {r.Min.x - Offset + width, r.Max.y}});
+            }
+        };
+    }
+
+    void EditorLayer::ShowDocuments()
+    {
+        if (!m_TabPicker || !Application::Get().GetUILayer()) return;
+        auto& context = Application::Get().GetUILayer()->GetContext();
+        auto input = NoxUI::MakeUI<NoxUI::UITextInput>("", "Search open documents");
+        auto list = NoxUI::MakeUI<NoxUI::UIScrollView>();
+        auto panel = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Vertical, 8.f);
+        panel->WidthMode = panel->HeightMode = NoxUI::UISizeMode::Fixed;
+        panel->FixedSize = {350.f, std::min(550.f, 72.f + 38.f * m_Items.size())};
+        panel->Padding = NoxUI::UIThickness::All(12.f);
+        panel->StyleClass = "DocTab.onpanel";
+        panel->DrawBackground = true;
+        input->WidthMode = list->WidthMode = list->HeightMode = NoxUI::UISizeMode::Fill;
+        panel->AddChild(input);
+        panel->AddChild(list);
+        auto pick = [this, &context](DocumentItem item) { context.ClearOverlay(); SelectItem(item); };
+        auto first = std::make_shared<DocumentItem>();
+        input->OnChanged = [this, list, pick, first](std::string query)
+        {
+            list->ClearChildren();
+            list->ScrollOffsetY = 0;
+            *first = {};
+            auto lower = [](unsigned char ch) { return char(std::tolower(ch)); };
+            std::transform(query.begin(), query.end(), query.begin(), lower);
+            for (auto item : m_Items)
+            {
+                auto name = item.Label + "   " + item.Type;
+                auto test = name;
+                std::transform(test.begin(), test.end(), test.begin(), lower);
+                if (test.find(query) == std::string::npos) continue;
+                if (first->Key.empty()) *first = item;
+                auto button = NoxUI::MakeUI<NoxUI::UIButton>(name + (item.Dirty ? " *" : ""), [pick, item]() { pick(item); });
+                button->Icon = item.Icon;
+                button->DrawBackground = false;
+                button->HeightMode = NoxUI::UISizeMode::Fixed;
+                button->FixedSize.y = 34.f;
+                button->Tooltip = name;
+                button->WidthMode = NoxUI::UISizeMode::Fill;
+                list->AddChild(button);
+            }
+        };
+        input->OnSubmit = [pick, first](const auto&) { if (!first->Key.empty()) pick(*first); };
+        input->OnChanged("");
+        NoxUI::UIPopup::Show(context, m_TabPicker->GetBounds(), panel, true);
+        context.SetFocus(input.get());
+    }
+
+    void EditorLayer::SaveWorkspace()
+    {
+        if (!m_WorkspaceWritable || m_WorkspacePending || !m_Reopen.empty() || !m_LayoutBuilt || LayoutDirectory().empty()) return;
+        const auto path = LayoutDirectory() / "Workspace.txt";
+        std::error_code ec;
+        std::filesystem::create_directories(path.parent_path(), ec);
+        auto temp = path;
+        temp += ".tmp";
+        std::ofstream out(temp);
+        auto manager = Project::GetActive()->GetEditorAssetManager();
+        const auto ui = m_AssetEditors.GetActiveWorkspaceTab();
+        std::vector<uint64_t> ids;
+        uint64_t active = 0;
+        for (const auto& item : m_Items)
+        {
+            AssetHandle handle = item.Asset;
+            if (item.Id && !handle)
+            {
+                if (item.Id == m_DocumentId) handle = EditorSceneHandle();
+                else for (const auto& d : m_Parked)
+                    if (d.Id == item.Id && !d.Path.empty())
+                        handle = manager->FindHandleByPath(d.Path, AssetType::Scene);
+            }
+            if (!handle) continue;
+            if (ui ? handle == ui : item.Id == m_DocumentId) active = handle;
+            ids.push_back(handle);
+        }
+        out << "NoxWorkspace1 " << m_RestorePolicy << ' ' << active << ' ' << ids.size();
+        for (auto id : ids) out << ' ' << id;
+        out.close();
+        if (out) std::filesystem::rename(temp, path, ec);
+        if (!out || ec) NOX_CORE_WARN("Could not save workspace: {}", path.string());
+    }
+
+    void EditorLayer::RestoreWorkspace()
+    {
+        m_WorkspacePending = false;
+        const auto path = LayoutDirectory() / "Workspace.txt";
+        std::error_code ec;
+        if (!std::filesystem::exists(path, ec) && !ec) return;
+        std::ifstream in(path);
+        std::string version;
+        int policy;
+        uint64_t active, count;
+        auto invalid = [&]() {
+            m_WorkspaceWritable = false;
+            Notify(NoxUI::UINotificationSeverity::Warning, "Workspace not restored", "Unreadable Workspace.txt was preserved.");
+        };
+        if (!(in >> version >> policy >> active >> count) || version != "NoxWorkspace1" || policy < 0 || policy > 2 || count > 10000)
+            return invalid();
+        std::vector<AssetHandle> ids;
+        for (uint64_t i = 0; i < count; ++i)
+        {
+            uint64_t id;
+            if (!(in >> id) || !id) return invalid();
+            if (AssetManager::IsAssetHandleValid(id)) ids.emplace_back(id);
+            else Notify(NoxUI::UINotificationSeverity::Warning, "Document missing", "An asset from the previous workspace is unavailable.");
+        }
+        if (!(in >> std::ws).eof()) return invalid();
+        m_RestorePolicy = policy;
+        if (ids.empty() || policy == 2 || (ids.size() == 1 && ids.front() == EditorSceneHandle())) return;
+        auto restore = [this, ids, active]() {
+            m_ReopenIndex = 0;
+            m_Reopen = ids;
+            m_Resume = active;
+        };
+        if (policy == 1) return restore();
+        NoxUI::UIModal::ShowCustom(Application::Get().GetUILayer()->GetContext(), "Restore previous workspace?",
+            NoxUI::MakeUI<NoxUI::UILabel>("Reopen " + std::to_string(ids.size()) + " documents in their previous order?", 16.f),
+            {{"Keep layout only", []() {}}, {"Restore workspace", restore, true}}, 480.f);
+    }
+
+    void EditorLayer::TickWorkspace()
+    {
+        if (!m_LayoutBuilt || m_SceneLoad || !Project::GetActive() || m_SavingAs) return;
+        if (m_AssetTabRow && m_AssetTabRow->Visible && m_ViewportTabsSlot && m_WorkspaceHost)
+        {
+            const auto& host = m_WorkspaceHost->GetBounds();
+            const auto& slot = m_ViewportTabsSlot->GetBounds();
+            if (slot.Width() > 0 && host.Width() > 0)
+                m_AssetTabRow->Margin = { std::max(0.f, slot.Min.x - host.Min.x), 0.f,
+                                          std::max(0.f, host.Max.x - slot.Max.x), 0.f };
+        }
+        if (m_WorkspacePending) return RestoreWorkspace();
+        if (m_Reopen.empty()) return;
+        // Allow each asynchronous scene load to finish before activating the next document.
+        if (m_ReopenIndex < m_Reopen.size())
+        {
+            const auto asset = m_Reopen[m_ReopenIndex++];
+            const auto type = AssetManager::GetAssetType(asset);
+            if (type == AssetType::Scene || type == AssetType::Prefab || type == AssetType::UIDocument)
+                OpenAsset(asset);
+            return;
+        }
+        auto rank = [&](const DocumentItem& item) {
+            return std::find(m_Reopen.begin(), m_Reopen.end(), item.Asset);
+        };
+        std::stable_sort(m_Items.begin(), m_Items.end(), [&](const auto& a, const auto& b) { return rank(a) < rank(b); });
+        for (auto item : m_Items)
+            if (item.Asset == m_Resume)
+            {
+                SelectItem(item);
+                break;
+            }
+        // A project opens its start scene before offering restoration. Drop that clean bootstrap
+        // document only when it was absent from the saved list and another world loaded.
+        const AssetHandle start = Project::GetActive()->GetConfig().StartScene;
+        if (start && std::find(m_Reopen.begin(), m_Reopen.end(), start) == m_Reopen.end())
+        {
+            if (EditorSceneHandle() == start && !m_SceneDirty && !m_Parked.empty())
+            {
+                const auto ui = m_AssetEditors.GetActiveWorkspaceTab();
+                ActivateDocument(m_Parked.back().Id, false);
+                if (ui) m_AssetEditors.SetActiveWorkspaceTab(ui);
+            }
+            else
+            {
+                const auto path = Project::GetActive()->GetEditorAssetManager()->GetFilePath(start);
+                if (!path.empty())
+                    std::erase_if(m_Parked, [&](const auto& d) { return !d.Dirty && d.Path == path; });
+            }
+        }
+        m_Reopen.clear();
+        RefreshDocumentTabs();
+        m_Resume = 0;
+    }
+
     void EditorLayer::RefreshDocumentTabs()
     {
         if (!m_DocumentTabsBox || !m_WorkspaceHost)
@@ -4448,11 +4871,12 @@ namespace Nox
 
         // 1. The tabs, like the docked panels' tabs (theme classes DocTab / DocTabLine): full-height cells on the dark row; the shown one
         //    ("on") in the colour of what is under it -- the tool strip's over the scene, the panel's over an asset editor -- with
-        //    the line under it, its text white; the others muted.
+        //    the line above it, its text white; the others muted.
         m_DocumentTabsBox->ClearChildren();
 
         auto makeTabChip = [&](const std::string& label, const char* icon, bool active, std::function<void()> onSelect, std::function<void()> onClose)
         {
+            const auto index = m_DocumentTabsBox->GetChildren().size();
             auto chip = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Horizontal, 2.0f);
             chip->StyleClass = "DocTabContent";
             chip->PaddingFromStyle = true;
@@ -4460,6 +4884,27 @@ namespace Nox
             chip->HeightMode = NoxUI::UISizeMode::Fill;
 
             Ref<NoxUI::UIButton> selectBtn(new NoxUI::UIButton(label, std::move(onSelect)));
+            selectBtn->OnMouseDown = [](const auto&) { return true; };
+            selectBtn->OnMouseUp = [this, index](const auto& e)
+            {
+                if (e.Button != 1 || index >= m_Items.size()) return false;
+                const auto& cells = m_DocumentTabsBox->GetChildren();
+                for (size_t j = 0; j < cells.size(); ++j)
+                    if (index != j && cells[j]->GetBounds().Contains(e.Position))
+                    {
+                        auto item = m_Items[index];
+                        m_Items.erase(m_Items.begin() + index);
+                        m_Items.insert(m_Items.begin() + j, item);
+                        SelectItem(item);
+                        RefreshDocumentTabs();
+                        return true;
+                    }
+                return false;
+            };
+            selectBtn->StyleClass = "DocTabSelect";
+            if (selectBtn->GetText().size() > 22) selectBtn->Tooltip = label;
+            selectBtn->WidthMode = NoxUI::UISizeMode::Fixed;
+            selectBtn->FixedSize.x = std::clamp(std::ceil(NoxUI::UILabel::MeasureText(label, nullptr, 14.f).x) + 48.f, 72.f, 240.f);
             selectBtn->AutoIcon = false;
             selectBtn->Icon = icon;
             selectBtn->DrawBackground = false;
@@ -4501,42 +4946,68 @@ namespace Nox
             tab->PaddingFromStyle = true;
             tab->WidthMode = NoxUI::UISizeMode::Auto;
             tab->HeightMode = NoxUI::UISizeMode::Auto; // (DocTab's height)
-            tab->AddChild(chip);
             tab->AddChild(line);
+            tab->AddChild(chip);
             m_DocumentTabsBox->AddChild(tab);
         };
 
-        makeTabChip(sceneLabel, m_PrefabMode.Active ? "lucide:box" : "lucide:clapperboard", activeTab == 0,
-            [this]() { m_AssetEditors.SetActiveWorkspaceTab(0); },
-            nullptr);
-
-        for (const auto& tab : tabs)
+        std::vector<DocumentItem> items;
+        auto world = [&](uint64_t id, const auto& path, const auto& prefab, bool dirty)
         {
-            const AssetHandle h = tab.Handle;
-            const std::string tabLabel = tab.Name + (tab.Dirty ? " *" : "");
-            makeTabChip(tabLabel, "lucide:file", activeTab == h,
-                [this, h]() { m_AssetEditors.SetActiveWorkspaceTab(h); },
-                [this, h]() { m_AssetEditors.RequestCloseWorkspaceTab(h); });
-        }
-
-        // 2. The strip sits in the viewports' top row while the scene is shown, else in the row above the asset editor.
-        const Ref<NoxUI::UIStackBox>& tabsHome = (activeTab == 0) ? m_ViewportTabsSlot : m_AssetTabRow;
-        if (tabsHome && m_DocumentTabsBox->GetParent() != tabsHome.get())
+            items.push_back({ "d" + std::to_string(id), prefab.Active ? prefab.Name : path.empty() ? "Untitled" : path.stem().string(),
+                prefab.Active ? "Prefab" : "Scene", prefab.Active ? "lucide:box" : "lucide:clapperboard", dirty, id,
+                prefab.Active ? prefab.Prefab : !Project::GetActive() || path.empty() ? AssetHandle(0)
+                    : Project::GetActive()->GetEditorAssetManager()->FindHandleByPath(path, AssetType::Scene) });
+        };
+        for (auto& d : m_Parked) world(d.Id, d.Path, d.Prefab, d.Dirty);
+        world(m_DocumentId, m_EditorScenePath, m_PrefabMode, m_SceneDirty);
+        for (const auto& t : tabs)
+            items.push_back({ "u" + std::to_string(uint64_t(t.Handle)), t.Name, "UI", "lucide:panels-top-left", t.Dirty, 0, t.Handle });
+        auto order = [&](const auto& item) {
+            return std::find_if(m_Items.begin(), m_Items.end(), [&](const auto& old) { return old.Key == item.Key; }) - m_Items.begin();
+        };
+        std::stable_sort(items.begin(), items.end(), [&](const auto& a, const auto& b) { return order(a) < order(b); });
+        m_Items = std::move(items);
+        for (const auto& item : m_Items)
         {
-            if (m_ViewportTabsSlot)
-                m_ViewportTabsSlot->RemoveChild(m_DocumentTabsBox);
-            if (m_AssetTabRow)
-                m_AssetTabRow->RemoveChild(m_DocumentTabsBox);
-            tabsHome->AddChild(m_DocumentTabsBox);
+            const bool active = item.Id ? !activeTab && item.Id == m_DocumentId : item.Asset == activeTab;
+            if (active) static_cast<DocumentStrip*>(m_TabScroller.get())->Reveal = int(m_DocumentTabsBox->GetChildren().size());
+            makeTabChip(item.Label + (item.Dirty ? " *" : ""), item.Icon.c_str(), active,
+                [this, item]() { SelectItem(item); },
+                [this, item]() {
+                    if (item.Id) CloseDocument(item.Id);
+                    else m_AssetEditors.RequestCloseWorkspaceTab(item.Asset);
+                });
         }
-        if (m_AssetTabRow)
-            m_AssetTabRow->Visible = (activeTab != 0);
+        static_cast<NoxUI::UIButton*>(m_TabPicker.get())->SetText(std::to_string(m_Items.size()));
+        const auto& home = activeTab == 0 ? m_ViewportTabsSlot : m_AssetTabRow;
+        if (m_TabScroller->GetParent() != home.get())
+        {
+            if (activeTab != 0)
+            {
+                const auto& slot = m_ViewportTabsSlot->GetBounds();
+                const auto& host = m_WorkspaceHost->GetBounds();
+                if (slot.Width() > 0)
+                    m_AssetTabRow->Margin = { std::max(0.f, slot.Min.x - host.Min.x), 0.f,
+                                              std::max(0.f, host.Max.x - slot.Max.x), 0.f };
+            }
+            for (auto& parent : { m_ViewportTabsSlot, m_AssetTabRow })
+            {
+                parent->RemoveChild(m_TabScroller);
+                parent->RemoveChild(m_TabPicker);
+            }
+            home->AddChild(m_TabScroller);
+            home->AddChild(m_TabPicker);
+        }
+        m_AssetTabRow->Visible = activeTab != 0;
 
         // 3. Sync full-workspace host: swap entire 3D Scene DockSpace vs active Document Tab root
         m_WorkspaceHost->ClearChildren();
         if (sceneDock)
         {
-            sceneDock->Visible = (activeTab == 0);
+            // Keep measuring the scene columns during a window resize in UI Studio.
+            sceneDock->Visible = true;
+            sceneDock->Visibility = activeTab == 0 ? NoxUI::UIVisibility::Visible : NoxUI::UIVisibility::Hidden;
             m_WorkspaceHost->AddChild(sceneDock);
         }
         for (const auto& tab : tabs)
@@ -4554,14 +5025,12 @@ namespace Nox
         const bool isSim = m_SceneState == SceneState::Simulate;
         const bool isEdit = m_SceneState == SceneState::Edit;
         const bool isPaused = !isEdit && m_ActiveScene && m_ActiveScene->IsPaused();
-        const bool prefab = m_PrefabMode.Active; // (nothing plays while a prefab is edited: its bar takes the toolbar)
+        const bool prefab = m_PrefabMode.Active;
 
         if (m_PlayBtnWrap)
             m_PlayBtnWrap->Visible = !prefab && (isEdit || isPlay);
         if (m_SimulateBtnWrap)
             m_SimulateBtnWrap->Visible = !prefab && (isEdit || isSim);
-        if (m_PrefabBar)
-            m_PrefabBar->Visible = prefab;
         if (m_PauseBtnWrap)
             m_PauseBtnWrap->Visible = !isEdit;
         if (m_StepBtnWrap)
@@ -4785,6 +5254,7 @@ namespace Nox
         if (m_SceneLoad && m_SceneLoad->Step(8.0))
             FinishSceneLoad();
 
+        TickWorkspace();
         m_CustomLitPollTimer += ts;
         if (m_CustomLitPollTimer > 0.5f)
         {
@@ -5341,7 +5811,7 @@ namespace Nox
                 const AssetType type = AssetManager::GetAssetType(handle);
                 if (type == AssetType::Scene && payload.Ids.size() <= 1)
                 {
-                    ConfirmUnsavedChanges("opening " + AssetDisplayName(handle), [this, handle]() { OpenScene(handle); }, UnsavedScene);
+                    OpenScene(handle);
                     return true;
                 }
                 if (type == AssetType::Mesh || type == AssetType::StaticMesh || type == AssetType::Prefab)
@@ -5538,7 +6008,6 @@ namespace Nox
         m_PlayNetStatusLabel->Visible = false;
 
         m_ToolBar = NoxUI::HStack(2.0f, {
-            BuildPrefabBar(),
             m_PlayBtnWrap,
             m_SimulateBtnWrap,
             m_PauseBtnWrap,
@@ -5552,15 +6021,25 @@ namespace Nox
         m_ToolBar->Visible = m_ShowToolBar;
         RefreshToolBar();
 
-        // The document tabs: the scene first, then each open asset editor (RefreshDocumentTabs fills it and moves it between the
-        // viewports' top row and the asset editors' tab row).
+        // The same strip follows the scene viewport origin across document types.
         m_DocumentTabsBox = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Horizontal, 0.0f);
         m_DocumentTabsBox->WidthMode = NoxUI::UISizeMode::Auto;
         m_DocumentTabsBox->HeightMode = NoxUI::UISizeMode::Auto;
         m_DocumentTabsBox->VAlign = NoxUI::UIAlignment::Start;
+        m_TabScroller = NoxUI::MakeUI<DocumentStrip>();
+        m_TabScroller->WidthMode = NoxUI::UISizeMode::Fill;
+        m_TabScroller->HeightMode = NoxUI::UISizeMode::Fixed;
+        m_TabScroller->FixedSize.y = 36.f;
+        m_TabScroller->ClipChildren = true;
+        m_TabScroller->AddChild(m_DocumentTabsBox);
+        auto picker = NoxUI::MakeUI<NoxUI::UIButton>("1", [this]() { ShowDocuments(); });
+        picker->Icon = "lucide:layers";
+        picker->Chevron = true;
+        picker->Tooltip = "Open Documents (Ctrl+K)";
+        picker->VAlign = NoxUI::UIAlignment::Center;
+        m_TabPicker = picker;
 
-        // The viewports' top row (only as wide as the viewports): the document tabs, the whole width (the play controls are in the
-        // menu bar's row, so many open tabs never run into them). Long tab lists are clipped.
+        // Scroll the labels independently of the pinned document picker.
         m_ViewportTabsSlot = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Horizontal, 0.0f);
         m_ViewportTabsSlot->WidthMode = NoxUI::UISizeMode::Fill;
         m_ViewportTabsSlot->HeightMode = NoxUI::UISizeMode::Fill;
@@ -5568,7 +6047,8 @@ namespace Nox
         m_ViewportTopRow = NoxUI::HStack(0.0f, { m_ViewportTabsSlot }).Style("DocTabRow").Background(true).Get(); // (the dark tab row)
         m_ViewportTopRow->PaddingFromStyle = true;
         m_ViewportTopRow->WidthMode = NoxUI::UISizeMode::Fill;
-        m_ViewportTopRow->HeightMode = NoxUI::UISizeMode::Auto;
+        m_ViewportTopRow->HeightMode = NoxUI::UISizeMode::Fixed;
+        m_ViewportTopRow->FixedSize.y = 36.f;
 
         // The tab row above an asset editor (shown only while one is shown: the scene's tabs are in the viewports' row).
         m_AssetTabRow = NoxUI::HStack(0.0f, {}).Style("DocTabRow").Background(true).Get(); // (the dark tab row, as over the viewports)
@@ -5776,7 +6256,7 @@ namespace Nox
                  "Close this project and show the Project Manager (unsaved changes are asked about first)."},
                 {"", "", {}, true},
                 {"New Scene", m_Commands.ShortcutText("File.NewScene"), [this]() { m_Commands.Execute("File.NewScene"); }},
-                {"Save Scene", m_Commands.ShortcutText("File.SaveScene"), [this]() { m_Commands.Execute("File.SaveScene"); }},
+                {"Save", m_Commands.ShortcutText("File.SaveScene"), [this]() { m_Commands.Execute("File.SaveScene"); }},
                 {"Save Scene As", m_Commands.ShortcutText("File.SaveSceneAs"), [this]() { m_Commands.Execute("File.SaveSceneAs"); }},
                 {"Save All", m_Commands.ShortcutText("File.SaveAll"), [this]() { m_Commands.Execute("File.SaveAll"); }, false, true, false, false,
                  "The scene, every asset editor's unsaved edits, the materials edited in the Inspector and the mixer."},
@@ -5957,6 +6437,13 @@ namespace Nox
                 {"Viewports", "", {}, false, true, false, false, "", std::move(viewportItems)},
                 {"Animation Graphs", "", {}, false, true, false, false, "", std::move(animGraphItems)},
                 {"", "", {}, true},
+                {"Open Documents", m_Commands.ShortcutText("Window.Documents"), [this]() { ShowDocuments(); }},
+                {"Restore Documents", "", [this]() {
+                    NoxUI::UIModal::ShowCustom(Application::Get().GetUILayer()->GetContext(), "Restore Documents",
+                        NoxUI::MakeUI<NoxUI::UILabel>("When reopening this project", 16.f),
+                        {{"Ask", [this]() { m_RestorePolicy = 0; }}, {"Always", [this]() { m_RestorePolicy = 1; }},
+                         {"Never", [this]() { m_RestorePolicy = 2; }}}, 460.f);
+                }},
                 {"Reset Layout", "", [this]() { ConfirmUnsavedChanges("resetting the layout (it closes the asset editor windows)", [this]() { m_ResetLayoutRequested = true; }, UnsavedAssets); }, false, true, false, false,
                  "Back to the default panels (closes windows torn off into their own OS window and the graph and material windows); the saved layout is replaced."},
                 {"Reload Theme", "", [uiLayer]() { uiLayer->ReloadTheme(); }}
@@ -6013,7 +6500,8 @@ namespace Nox
         menuRow->StyleClass = "MenuBar";
         menuRow->DrawBackground = true;
         menuRow->WidthMode = NoxUI::UISizeMode::Fill;
-        menuRow->HeightMode = NoxUI::UISizeMode::Auto;
+        menuRow->HeightMode = NoxUI::UISizeMode::Fixed;
+        menuRow->FixedSize.y = 38.f;
         menuRow->Padding = NoxUI::UIThickness::Symmetric(0.0f, 3.0f);
         menuRow->Margin = NoxUI::UIThickness::Symmetric(0.0f, 0.0f);
 
@@ -6052,7 +6540,7 @@ namespace Nox
         const AssetType type = AssetManager::GetAssetType(handle);
         if (type == AssetType::Scene)
         {
-            ConfirmUnsavedChanges("opening " + AssetDisplayName(handle), [this, handle]() { OpenScene(handle); }, UnsavedScene);
+            OpenScene(handle);
             return;
         }
         if (type == AssetType::Prefab)
@@ -6358,7 +6846,7 @@ namespace Nox
         const NoxUI::UIVec2 room{ std::max(320.0f, area.Width() - 48.0f), std::max(240.0f, area.Height() - 48.0f) };
         const NoxUI::UIVec2 fitted{ std::min(size.x, room.x), std::min(size.y, room.y) };
         const NoxUI::UIVec2 pos{ std::floor((area.Width() - fitted.x) * 0.5f), std::floor((area.Height() - fitted.y) * 0.5f) };
-        if (const Ref<NoxUI::UIWindow> window = dock->FloatPanel(title, root, { std::max(0.0f, pos.x), std::max(0.0f, pos.y) }, fitted, false))
+        if (const Ref<NoxUI::UIWindow> window = OpenRememberedWindow(*dock, title, root, pos, fitted, "Tool-" + title))
             window->MinSize = { std::max(window->MinSize.x, std::min(minSize.x, room.x)), std::max(window->MinSize.y, std::min(minSize.y, room.y)) };
     }
 

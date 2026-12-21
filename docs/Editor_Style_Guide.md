@@ -29,7 +29,7 @@ edges at rest, one tone step for hover and one for pressed; only the field being
 | TabRow | #20252E | inactive tabs and status bar |
 | TreeGuide | #373E49 | the indent guides under open folders in trees |
 | Border | #3A424E | dock dividers |
-| TabUnderline | #F4F5F7 | the open tab's full-width underline |
+| TabUnderline | #F4F5F7 | the open tab's full-width top line |
 | Text | #F4F5F7 | all normal text, values, button text |
 | PropertyLabel | #DCE1EA | labels in front of controls |
 | TextMuted | #B5BFCE | secondary text, icons in buttons and rows |
@@ -51,7 +51,7 @@ edges at rest, one tone step for hover and one for pressed; only the field being
 | StatusTabHover | #292E38 | a status bar tab under the mouse |
 | PickerTile | #242936 | the tile at the left of an asset field |
 | CardPill | #373E49 | a pill on a card |
-| Accent | #F4F5F7 | what is on: switch on, checkbox on, tab underline |
+| Accent | #F4F5F7 | what is on: switch on, checkbox on, tab top line |
 | MenuSurface | #20252E | menu and Play row |
 | SectionSurface | #333B48 | flat component header bands |
 
@@ -59,6 +59,8 @@ edges at rest, one tone step for hover and one for pressed; only the field being
 
 Use existing semantic tokens in every new panel. Define palette tokens before their aliases in DefaultDark.nstyle. Reloading the theme resolves the aliases. Custom themes can change the shared token once or replace an individual alias with a hex value.
 
+- All active tabs (documents, tools and docked panels) use a full-width 2 px line at the **top**. Unified Slate sets `tab_indicator: overline`. The legacy token name `TabUnderline` controls colour only. Inactive tabs have no line. Verify the top and bottom pixel rows in every concept and editor capture.
+- Keep the document strip anchored to the scene viewport. Switching documents must preserve its origin and existing tab hit targets regardless of the panel titles or active type. Scroll only to reveal an offscreen selection.
 - Chrome (#20252E) supplies MenuSurface, TabRow, Field, FieldFill, FieldEdge and FieldInset. Match the menu, inactive tabs, status bar, idle inputs, search and numeric fields.
 - PanelSurface (#282E38) supplies Background, Surface0 and WorkArea. The viewport toolbar, Perspective, Lit, Show and camera speed share WorkArea.
 - SectionSurface (#333B48) groups components. SelectionSurface (#323A47) keeps selected rows quiet.
@@ -180,13 +182,13 @@ JetBrains Mono 15 on FieldFill.
   gaps), next.
 - 2026-12-17 (after the toolbar test): one palette, option 2 -- page #0B0C0F (menu row, status bar, gaps), panels #17191F lifted
   with 4 px gaps and rounded corners, cards / groups / popups #1E2128, fields on a panel #22252B, fields in a card #14161B, buttons
-  #272A32, selected #2C303B. Every tab is flat (white text and an underline when open). A button's menu that only picks a value is a
+  #272A32, selected #2C303B. Every tab is flat (white text and a top line when open). A button's menu that only picks a value is a
   small card with a control (slider, switch, segments, pictures), not a list of text; explanations go in tooltips. No Create menu
   (the Scene Hierarchy makes entities); settings that are not about the scene go to Project Settings.
 - 2026-12-17 (U10 part 4, sheet `docs/ui-concepts/u10-4-ayu-mirage.png`): the Ayu Mirage palette (ayu-theme/vscode-ayu
   `ayu-mirage.json`), see-through values composited to solid on #1F2430 / #242936. Flat: no gaps between panels, 1 px soft lines
   (#2F3542, never black), no outlines or focus rings on tools, no glass. Tab rows are a darker band; the open tab is a full-height
-  cell in its content's colour with a full-width underline; inactive tabs are the band's colour. White text; no coloured buttons
+  cell in its content's colour with a full-width top line; inactive tabs are the band's colour. White text; no coloured buttons
   (only the Play icon is green). This replaces option 2's lifted panels and gaps.
 - 2026-12-17 (U10 part 4 B, after the user's test): the menu row takes the tab rows' dark colour (one dark frame); the status bar
   stays in the panel colour for now. The Inspector has flat sections with full-width lines, not cards. A docked panel's tab can carry
@@ -213,7 +215,7 @@ Panels name a class, never a size or a colour. The ones added for U9 (all in `De
 | InspectorMeta (.inactive), InspectorSelection, InspectorEmpty, InspectorEmptyTitle, InspectorEmptyHint | the Inspector's text lines |
 | InspectorNote (.good, .warning, .error, .prefab), InspectorReadonly | a line of text in a card; a read-only value |
 | Input* (InputTableLine, InputAction, InputKeys, InputAddRow, ...) | Project Settings > Input (its table columns are InputTableLine metrics) |
-| Tab.active (metrics underline_inset, underline_height) | the open tab's underline |
+| Tab.active (metrics underline_inset, underline_height) | the active tab's top indicator |
 | AssetField, AssetFieldColumn, AssetFieldButtons, `.AssetFieldButton`, Thumbnail (.inset) | an asset field: picture beside the picker, the small buttons under it (28 x 24), the 64 px picture |
 | PanelRoot, PanelToolbar, PanelBody, PanelColumn, PanelFooter, PanelStatus, PanelLabel | a docked panel's padding and gaps, its bars of controls, a status / footer line, a muted label |
 | `.HierarchyPanel`, `.ContentPanel` (and InspectorRoot) `min_width` | the least width a docked panel keeps (the dock stops its divider there) |
@@ -225,7 +227,7 @@ Panels name a class, never a size or a colour. The ones added for U9 (all in `De
 | ToolStrip, ToolGroup, ToolButton (.on), ToolSeparator | the tool strip under the tabs: its padding, a rounded group of tools, a tool (`.on` = in use / switched on), the thin line between groups |
 | ViewportBarRow, ViewportBar, ViewportBarButton | the bar on each viewport: its row's padding, a rounded group, a button (text and chevron, or an icon) |
 | DockSpace (gap), Workspace, StatusBar, DocTab, DocTabLine | the gap between docked panels, the room around them, the status bar on the page, a document tab and its open line |
-| TabBar, Tab (.active) | a panel's tab row (fill TabRow, no padding) and a tab: a full-height cell, the open one in Surface0 with the full-width underline |
+| TabBar, Tab (.active) | a panel's tab row (fill TabRow, no padding) and a tab: a full-height cell, the open one in Surface0 with the full-width top line |
 | DocTabRow, DocTab (.on, .onpanel), DocTabContent | the document tab row above the viewport, a document tab (`.on` = the open viewport tab, `.onpanel` = an open asset editor tab), its icon / name / close chip |
 | EditorShell, `.NoDividerBefore` | the editor's root column: 1 px lines between menu row, workspace and status bar; a child that skips the line above it |
 | PlayControls | the Play / Pause / Stop group in the menu row (flat tool buttons, Play's icon in Success) |
