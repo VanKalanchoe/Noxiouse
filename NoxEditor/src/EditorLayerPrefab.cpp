@@ -59,44 +59,22 @@ namespace Nox
         }
     }
 
-    Ref<NoxUI::UIElement> EditorLayer::BuildPrefabBar()
-    {
-        auto bar = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Horizontal, 6.0f);
-        bar->VAlign = NoxUI::UIAlignment::Center;
-        Ref<NoxUI::UILabel> label(new NoxUI::UILabel(""));
-        label->VAlign = NoxUI::UIAlignment::Center;
-        label->Margin = NoxUI::UIThickness::Symmetric(6.0f, 0.0f);
-        label->InlineStyle.TextToken = "TextMuted";
-        label->Tooltip = "Prefab Mode: the prefab's entities on their own. The level comes back on Exit.";
-        m_PrefabBarLabel = label;
-        bar->AddChild(label);
-        const auto button = [&bar](const std::string& text, const std::string& tooltip, std::function<void()> onClick)
-        {
-            Ref<NoxUI::UIButton> made(new NoxUI::UIButton(text, std::move(onClick)));
-            made->Tooltip = tooltip;
-            made->Padding = NoxUI::UIThickness::Symmetric(12.0f, 5.0f);
-            made->VAlign = NoxUI::UIAlignment::Center;
-            bar->AddChild(made);
-        };
-        button("Save", "Write the prefab (Ctrl+S); the level's instances spawn again from it", [this]() { SavePrefabMode(); });
-        button("Save & Exit", "Save, then back to the level", [this]() { if (SavePrefabMode()) ExitPrefabMode(); });
-        button("Exit", "Back to the level (asks first when there are unsaved changes)", [this]() { RequestExitPrefabMode(); });
-        bar->Visible = false;
-        m_PrefabBar = bar;
-        return bar;
-    }
-
     void EditorLayer::OpenPrefabMode(AssetHandle handle)
     {
         if (!Project::GetActive() || !AssetManager::IsAssetHandleValid(handle) || AssetManager::GetAssetType(handle) != AssetType::Prefab)
             return;
-        if (m_PrefabMode.Active)
+        if (m_SavingAs || m_HLODBuild) return;
+        if (m_PrefabMode.Active && m_PrefabMode.Prefab == handle)
         {
-            // Another prefab: this one is left first (asked about when it has changes).
-            if (m_PrefabMode.Prefab != handle)
-                RequestExitPrefabMode([this, handle]() { OpenPrefabMode(handle); });
+            m_AssetEditors.SetActiveWorkspaceTab(0);
             return;
         }
+        for (const auto& doc : m_Parked)
+            if (doc.Prefab.Active && doc.Prefab.Prefab == handle)
+            {
+                ActivateDocument(doc.Id);
+                return;
+            }
         if (m_SceneLoad)
         {
             Notify(NoxUI::UINotificationSeverity::Info, "Prefab not opened", "A scene is still loading: open the prefab when it is done.");
@@ -165,6 +143,7 @@ namespace Nox
         }
 
         // The level waits: its scene, path, history, unsaved state and camera.
+        ParkDocument();
         m_PrefabMode.Active = true;
         m_PrefabMode.Prefab = handle;
         m_PrefabMode.Name = metadata.FilePath.stem().string();
@@ -172,13 +151,6 @@ namespace Nox
         m_PrefabMode.Root = root.GetUUID();
         m_PrefabMode.PreviewEntities = std::move(previews);
         m_PrefabMode.FramePending = 3;
-        m_PrefabMode.ReturnScene = m_EditorScene;
-        m_PrefabMode.ReturnScenePath = m_EditorScenePath;
-        m_PrefabMode.ReturnHistory = std::move(m_History);
-        m_PrefabMode.ReturnDirty = m_SceneDirty;
-        m_PrefabMode.ReturnHistoryPositionSeen = m_HistoryPositionSeen;
-        m_PrefabMode.ReturnCamera = m_EditorCamera;
-
         m_HoveredEntity = Entity();
         m_EditorScene = prefabScene;
         m_ActiveScene = prefabScene;
@@ -187,9 +159,10 @@ namespace Nox
         m_SceneCleanPending = true;
         SetSceneContext(prefabScene);
         m_Selection.Set({ root });
+        RefreshDocumentTabs();
         m_UnloadUnusedAssetsRequested = true;
         RefreshToolBar();
-        Notify(NoxUI::UINotificationSeverity::Info, "Prefab Mode", m_PrefabMode.Name + (isVariant ? " (variant)" : "") + ": Save or Exit in the toolbar.");
+        Notify(NoxUI::UINotificationSeverity::Info, "Prefab Mode", m_PrefabMode.Name + (isVariant ? " (variant)" : "") + ": File > Save or close its tab.");
     }
 
     bool EditorLayer::SavePrefabMode()
@@ -233,8 +206,8 @@ namespace Nox
 
         // The level's instances take their differences from the prefab first (told apart against the old content), then the loaded asset
         // takes the new content and every instance in the level spawns again from it.
-        if (m_PrefabMode.ReturnScene)
-            PrefabInstance::CaptureOverrides(*m_PrefabMode.ReturnScene, m_PrefabMode.Prefab);
+        for (auto& doc : m_Parked)
+            PrefabInstance::CaptureOverrides(*doc.World, m_PrefabMode.Prefab);
         if (Ref<Prefab> fresh = PrefabImporter::ImportPrefab(m_PrefabMode.Prefab, metadata))
         {
             if (Prefab* loaded = AssetManager::FindLoadedAsset<Prefab>(m_PrefabMode.Prefab))
@@ -248,8 +221,8 @@ namespace Nox
                 loaded->Nested = fresh->Nested;
             }
         }
-        if (m_PrefabMode.ReturnScene)
-            PrefabInstance::RespawnAll(*m_PrefabMode.ReturnScene, m_PrefabMode.Prefab);
+        for (auto& doc : m_Parked)
+            PrefabInstance::RespawnAll(*doc.World, m_PrefabMode.Prefab);
         AssetPreviewRenderer::Get().Invalidate(m_PrefabMode.Prefab);
 
         m_SceneDirty = false;
@@ -269,74 +242,10 @@ namespace Nox
         return true;
     }
 
-    void EditorLayer::RequestExitPrefabMode(std::function<void()> afterwards)
-    {
-        if (!m_PrefabMode.Active)
-        {
-            if (afterwards)
-                afterwards();
-            return;
-        }
-        if (!m_SceneDirty)
-        {
-            ExitPrefabMode();
-            if (afterwards)
-                afterwards();
-            return;
-        }
-        ShowSaveChangesDialog("The prefab " + m_PrefabMode.Name + " has unsaved changes.\nSave them before leaving Prefab Mode?",
-            [this, afterwards]()
-            {
-                if (!SavePrefabMode())
-                    return; // (not saved: stays in Prefab Mode, nothing is dropped)
-                ExitPrefabMode();
-                if (afterwards)
-                    afterwards();
-            },
-            [this, afterwards]()
-            {
-                ExitPrefabMode();
-                if (afterwards)
-                    afterwards();
-            });
-    }
-
-    void EditorLayer::ExitPrefabMode()
-    {
-        if (!m_PrefabMode.Active)
-            return;
-        m_AssetEditors.EndPreviews();
-        m_HoveredEntity = Entity();
-        m_EditorScene = m_PrefabMode.ReturnScene;
-        m_ActiveScene = m_EditorScene;
-        m_EditorScenePath = m_PrefabMode.ReturnScenePath;
-        m_History = std::move(m_PrefabMode.ReturnHistory);
-        m_SceneDirty = m_PrefabMode.ReturnDirty;
-        m_HistoryPositionSeen = m_PrefabMode.ReturnHistoryPositionSeen;
-        m_SceneCleanPending = false;
-        m_EditorCamera = m_PrefabMode.ReturnCamera;
-        m_PrefabMode = {};
-        SetSceneContext(m_EditorScene);
-        m_Selection.Clear();
-        // A save respawned the level's instances: that is no edit of the level (taken as its state, not as an undo step).
-        if (m_EditorScene)
-            m_History.OnSceneRestored(m_EditorScene);
-        m_UnloadUnusedAssetsRequested = true;
-        RefreshToolBar();
-    }
-
     void EditorLayer::UpdatePrefabMode()
     {
-        if (m_PrefabBar)
-            m_PrefabBar->Visible = m_PrefabMode.Active;
         if (!m_PrefabMode.Active)
             return;
-        if (m_PrefabBarLabel)
-        {
-            const std::string text = "Prefab Mode: " + m_PrefabMode.Name + (m_PrefabMode.Variant ? " (variant)" : "") + (m_SceneDirty ? "  *" : "");
-            if (m_PrefabBarLabel->Text != text)
-                m_PrefabBarLabel->Text = text;
-        }
         // Framed once its entities have spawned and their world transforms exist (a frame or two after opening).
         if (m_PrefabMode.FramePending > 0 && --m_PrefabMode.FramePending == 0)
             if (Entity root = m_EditorScene ? m_EditorScene->GetEntityByUUID(m_PrefabMode.Root) : Entity())

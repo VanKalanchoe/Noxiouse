@@ -113,6 +113,7 @@ file-reference
 
 ## What's New (November 2026)
 
+- **Document workspace.** Document tabs keep scenes, prefabs and UI screens together. Search open documents with Ctrl+K. Active tabs have a top line. Floating editor windows remember their last size and position.
 - **Unified Slate (2026-12-20).** NoxEditor now shares surface colors, aligns Transform values, shows units on hover and removes World Size. Scene Hierarchy shows counts in the footer. Log counters moved to the right.
 - **Fix (2026-12-19, after your second test):** Content Browser thumbnails now follow a material change: an edit made while its thumbnail was being drawn is no longer lost, and thumbnails of materials with a material graph or Material Shader are drawn again when the graph shaders finish building.
 - **Fixes (2026-12-19, after your test):** the first click after switching back from another program works (SDL dropped it); tooltips no longer start with ?????? (a NoxUI bug); the Project Manager's *Edited ...* line is readable; a crash in particle / trail submission when no entity was hidden yet is fixed (two threads created the same component storage).

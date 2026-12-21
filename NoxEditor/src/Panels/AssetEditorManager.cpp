@@ -1,4 +1,5 @@
 #include "AssetEditor.h"
+#include "AssetWindowLayout.h"
 
 #include <algorithm>
 
@@ -108,7 +109,7 @@ namespace Nox
             return true;
         }
         const float offset = static_cast<float>((m_Open.size() % 5) * 28);
-        dock->FloatPanel(title, root, { 220.0f + offset, 90.0f + offset }, editor->GetDefaultSize(), false);
+        OpenRememberedWindow(*dock, title, root, { 220.0f + offset, 90.0f + offset }, editor->GetDefaultSize(), "Asset-" + std::to_string(uint64_t(handle)));
         m_Open.push_back({ std::move(editor), std::move(title), root, false, false });
         return true;
     }

@@ -237,11 +237,7 @@ namespace Nox
         // the prefab; Play, Simulate, the level's panels and HLOD builds wait; leaving with changes asks Save / Don't Save / Cancel.
         void OpenPrefabMode(AssetHandle prefab);
         bool SavePrefabMode();
-        void ExitPrefabMode();
-        // Leaves Prefab Mode (asking first when it has unsaved changes), then runs `afterwards`; Cancel runs nothing.
-        void RequestExitPrefabMode(std::function<void()> afterwards = {});
-        void UpdatePrefabMode(); // (every frame: the bar's name and unsaved mark, framing the prefab once it has spawned)
-        Ref<NoxUI::UIElement> BuildPrefabBar();
+        void UpdatePrefabMode();
         // A prefab's Create Variant: "<Base> Variant" next to it.
         AssetHandle CreateVariant(AssetHandle base, const std::filesystem::path& relativeFolder);
         // Replace References: asks about unsaved asset editors, rewrites the files, reads the loaded users again, respawns the open
@@ -398,9 +394,6 @@ namespace Nox
         Ref<NoxUI::UIButton> m_StepBtnWrap;
         Ref<NoxUI::UIButton> m_PlaySettingsCogBtn;
         Ref<NoxUI::UILabel> m_PlayNetStatusLabel;
-        Ref<NoxUI::UIElement> m_PrefabBar;       // the toolbar in Prefab Mode: the prefab's name, Save, Save & Exit, Exit
-        Ref<NoxUI::UILabel> m_PrefabBarLabel;
-
         struct PrefabModeState
         {
             bool Active = false;
@@ -410,15 +403,48 @@ namespace Nox
             UUID Root = 0;                        // the prefab's root entity in the prefab scene
             std::vector<UUID> PreviewEntities;    // the light it is seen in (the level's sun and sky): never saved
             int FramePending = 0;                 // frames until the camera frames the prefab (it spawns over a frame or two)
-            // The level, waiting.
-            Ref<Scene> ReturnScene;
-            std::filesystem::path ReturnScenePath;
-            EditorHistory ReturnHistory;
-            bool ReturnDirty = false;
-            size_t ReturnHistoryPositionSeen = 0;
-            EditorCamera ReturnCamera;
         };
         PrefabModeState m_PrefabMode;
+        struct ParkedDocument
+        {
+            uint64_t Id;
+            Ref<Scene> World;
+            std::filesystem::path Path;
+            EditorHistory History;
+            EditorCamera Camera;
+            PrefabModeState Prefab;
+            bool Dirty;
+            bool CleanPending;
+            size_t Position;
+            std::vector<UUID> Selected;
+        };
+        std::vector<ParkedDocument> m_Parked;
+        uint64_t m_DocumentId = 1, m_NextDocumentId = 2;
+        struct DocumentItem
+        {
+            std::string Key, Label, Type, Icon;
+            bool Dirty;
+            uint64_t Id;
+            AssetHandle Asset;
+        };
+        std::vector<DocumentItem> m_Items;
+        Ref<NoxUI::UIElement> m_TabScroller, m_TabPicker;
+        void ParkDocument();
+        void ActivateDocument(uint64_t id, bool keep = true);
+        void CloseDocument(uint64_t id);
+        void SaveDirtyDocuments(std::function<void()> done);
+        void SelectItem(DocumentItem item);
+        void ShowDocuments();
+        void SaveWorkspace();
+        void RestoreWorkspace();
+        void TickWorkspace();
+        bool m_WorkspacePending = false, m_WorkspaceWritable = true;
+        std::vector<AssetHandle> m_Reopen;
+        size_t m_ReopenIndex = 0;
+        bool m_KeepUntitled = false;
+        AssetHandle m_Resume = 0;
+        int m_RestorePolicy = 0;
+        bool m_SavingAs = false;
 
         Ref<NoxUI::UIElement> m_SceneLoadBanner;
         Ref<NoxUI::UILabel> m_SceneLoadTitleLabel;
