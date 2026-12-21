@@ -46,6 +46,9 @@
 #include <NoxUI/Core/UIBuilder.h>
 #include <NoxUI/Core/UIContext.h>
 #include <NoxUI/Widgets/UIButton.h>
+#include <NoxUI/Widgets/UIPopup.h>
+#include <NoxUI/Layout/UITabPanel.h>
+#include <NoxUI/Widgets/UIModal.h>
 #include <NoxUI/Widgets/UICheckBox.h>
 #include <NoxUI/Widgets/UIColorPicker.h>
 #include <NoxUI/Widgets/UIDragScalar.h>
@@ -258,7 +261,7 @@ namespace Nox
                         {
                             for (Entity other : selection)
                             {
-                                if (!other || other == entity || !rootDesc->EntityOps.Has(other))
+                                if (!other || other == entity || (scene && scene->IsEntityLocked(other)) || !rootDesc->EntityOps.Has(other))
                                     continue;
                                 void* otherRoot = rootDesc->EntityOps.Get(other);
                                 if (!otherRoot)
@@ -608,6 +611,198 @@ namespace Nox
         }
     }
 
+    namespace
+    {
+        Ref<NoxUI::UIButton> InspectorAction(const char* icon, const std::string& tip, std::function<void()> run)
+        {
+            auto b = NoxUI::MakeUI<NoxUI::UIButton>("", std::move(run));
+            b->StyleClasses = { "InspectorAction" };
+            b->VAlign = NoxUI::UIAlignment::Center;
+            b->AutoIcon = false;
+            b->Icon = icon;
+            b->Tooltip = tip;
+            return b;
+        }
+
+        void SetMarked(NoxUI::UIButton& b, bool value)
+        {
+            if ((b.StyleClasses.size() > 1) == value) return;
+            b.StyleClasses = { "InspectorAction" };
+            if (value) b.StyleClasses.emplace_back("InspectorChosen");
+        }
+
+        template<class... Ts>
+        const void* InspectorDefaults(const TypeDesc* desc, ComponentGroup<Ts...>)
+        {
+            auto get = [desc]<class T>() -> const void* {
+                if constexpr (std::is_default_constructible_v<T>)
+                    if (TypeRegistry::Get().Find<T>() == desc)
+                    {
+                        static const T initial{};
+                        return &initial;
+                    }
+                return nullptr;
+            };
+            const void* result = nullptr;
+            ((result = result ? result : get.template operator()<Ts>()), ...);
+            return result;
+        }
+
+        bool EditableField(const FieldDesc& f)
+        {
+            return f.Kind != FieldKind::Struct && !(f.Flags & (FieldFlags::Transient | FieldFlags::HiddenInInspector | FieldFlags::ReadOnly));
+        }
+
+        std::string InspectorValue(const FieldDesc& f, const void* data)
+        {
+            if (f.Kind == FieldKind::String) return f.ConstRef<std::string>(data);
+            return std::string(static_cast<const char*>(f.ConstPtr(data)), f.Size);
+        }
+
+        void ConfirmInspector(const std::string& title, const std::string& text, std::function<void()> run)
+        {
+            auto label = NoxUI::MakeUI<NoxUI::UILabel>(text, 16.f);
+            label->WordWrap = true;
+            if (auto* ctx = NoxUI::UIContext::GetCurrent())
+                NoxUI::UIModal::ShowCustom(*ctx, title, label, {{"Cancel", {}}, {title, std::move(run), true}}, 480.f);
+        }
+
+        void InspectorPicker(NoxUI::UIContext& context, const NoxUI::UIRect& anchor,
+                             std::vector<NoxUI::UIMenuItem> items, const std::string& hint)
+        {
+            auto query = NoxUI::MakeUI<NoxUI::UITextInput>("", hint);
+            query->WidthMode = NoxUI::UISizeMode::Fill;
+            auto list = NoxUI::MakeUI<NoxUI::UIScrollView>();
+            list->WidthMode = list->HeightMode = NoxUI::UISizeMode::Fill;
+            auto popup = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Vertical, 8.f);
+            popup->WidthMode = popup->HeightMode = NoxUI::UISizeMode::Fixed;
+            popup->FixedSize = {332.f, std::min(460.f, 72.f + 36.f * items.size())};
+            popup->Padding = NoxUI::UIThickness::All(10.f);
+            popup->StyleClass = "InspectorSection";
+            popup->InlineStyle.FillToken = "PanelSurface";
+            popup->DrawBackground = true;
+            popup->AddChild(query);
+            popup->AddChild(list);
+            auto first = std::make_shared<std::function<void()>>();
+            query->OnChanged = [items = std::move(items), list, first, &context](const std::string& text) {
+                list->ClearChildren();
+                list->ScrollOffsetY = 0;
+                *first = {};
+                const auto filter = ToLowerStr(text);
+                auto append = [&](const auto& entry) {
+                    if (entry.IsSeparator || entry.Label.empty() || !entry.OnTrigger) return;
+                    auto run = [&context, action = entry.OnTrigger]() { context.ClearOverlay(); action(); };
+                    auto button = NoxUI::MakeUI<NoxUI::UIButton>(entry.Label, run);
+                    button->SetEnabled(entry.Enabled);
+                    button->WidthMode = NoxUI::UISizeMode::Fill;
+                    button->AlignStart = true;
+                    button->Icon = ComponentCardIcon(entry.Label);
+                    button->StyleClasses = { "InspectorNav" };
+                    button->Tooltip = entry.Enabled ? entry.Tooltip : "Already attached to this entity";
+                    list->AddChild(button);
+                    if (entry.Enabled && !*first) *first = run;
+                };
+                for (auto& item : items)
+                {
+                    if (item.SubItems.empty())
+                    {
+                        if (MatchesFilter(filter, item.Label)) append(item);
+                        continue;
+                    }
+                    bool heading = false;
+                    for (auto& entry : item.SubItems)
+                    {
+                        if (!MatchesFilter(filter, item.Label + " " + entry.Label)) continue;
+                        if (!heading)
+                        {
+                            auto group = NoxUI::MakeUI<NoxUI::UILabel>(item.Label, 14.f);
+                            group->StyleClass = "InspectorMeta";
+                            list->AddChild(group);
+                            heading = true;
+                        }
+                        append(entry);
+                    }
+                }
+                if (list->GetChildren().empty())
+                    list->AddChild(NoxUI::MakeUI<NoxUI::UILabel>("No matching components", 14.f));
+            };
+            query->OnSubmit = [first](const std::string&) { auto run = *first; if (run) run(); };
+            query->OnChanged("");
+            NoxUI::UIPopup::Show(context, anchor, popup, true);
+            context.SetFocus(query.get());
+        }
+    }
+
+    void InspectorPanel::SyncHeader()
+    {
+        if (!m_TabActions || !m_Root) return;
+        NoxUI::UIStackBox* bar = nullptr;
+        for (auto* parent = m_Root->GetParent(); parent; parent = parent->GetParent())
+            if (auto* panel = dynamic_cast<NoxUI::UITabPanel*>(parent))
+            {
+                bar = panel->GetTabBar().get();
+                break;
+            }
+        if (bar && m_TabActions->GetParent() != bar)
+            bar->AddChild(m_TabActions);
+        m_TabActions->Visible = m_Root->Visible;
+        m_Pin->SetEnabled(bool(m_Primary));
+        m_Pin->Icon = m_Pinned ? "lucide:lock" : "lucide:lock-open";
+        m_Pin->Tooltip = m_Pinned ? "Unlock and follow selection" : "Lock Inspector to selection";
+        SetMarked(*m_Pin, m_Pinned);
+        SetMarked(*m_Star, m_FavoritesOnly);
+        SetMarked(*m_Changed, m_ModifiedOnly);
+        SetMarked(*m_Jump, !m_Isolate.empty());
+        m_Jump->Visible = !m_Options.Map["Navigator"];
+    }
+
+    void InspectorPanel::InspectComponent(std::string title)
+    {
+        m_Isolate = std::move(title);
+        if (!m_Isolate.empty()) m_ExpandedCards.Map[m_Isolate] = true;
+        m_Filter.clear();
+        m_FilterBar->SetQuery("");
+        m_FavoritesOnly = m_ModifiedOnly = false;
+        m_ScrollView->ScrollOffsetY = 0;
+        m_Dirty = true;
+    }
+
+    void InspectorPanel::ShowJump()
+    {
+        if (auto* ctx = NoxUI::UIContext::GetCurrent())
+        {
+            std::vector<NoxUI::UIMenuItem> entries = {{"All components", "", [this]() { InspectComponent(""); }}};
+            for (const auto& title : m_Components)
+                entries.push_back({title, "", [this, title]() { InspectComponent(title); }});
+            InspectorPicker(*ctx, m_Jump->GetBounds(), std::move(entries), "Jump to component");
+        }
+    }
+
+    void InspectorPanel::ShowOptions()
+    {
+        auto* ctx = NoxUI::UIContext::GetCurrent();
+        if (!ctx) return;
+        auto expand = [this](bool open) {
+            for (const auto& title : m_Components) m_ExpandedCards.Map[title] = open;
+            InspectComponent("");
+        };
+        auto view = [this](bool nav) {
+            m_Options.Map["Navigator"] = nav;
+            InspectComponent("");
+        };
+        const bool nav = m_Options.Map["Navigator"];
+        std::vector<NoxUI::UIMenuItem> choices{
+            {"Stack", "", [view]() { view(false); }, false, true, !nav},
+            {"Navigator", "", [view]() { view(true); }, false, true, nav},
+            {"", "", {}, true},
+            {"Show Advanced", "", [this]() { m_Options.Map["Advanced"] = !m_Options.Map["Advanced"]; m_Dirty = true; }, false, true, m_Options.Map["Advanced"]},
+            {"Expand All", "", [expand]() { expand(true); }},
+            {"Collapse All", "", [expand]() { expand(false); }},
+            {"Clear Filters", "", [this]() { InspectComponent(""); }}
+        };
+        NoxUI::UIMenuPopup::ShowPopupMenu(*ctx, m_TabActions->GetBounds(), std::move(choices), true);
+    }
+
     InspectorPanel::InspectorPanel() = default;
     InspectorPanel::~InspectorPanel() = default;
 
@@ -658,6 +853,10 @@ namespace Nox
 
         // The sizes and colours are the theme's: InspectorNameRow, InspectorHeader (gaps), InspectorMeta (the size line;
         // ".inactive" when the entity is off), InspectorSelection, InspectorEmptyTitle / InspectorEmptyHint, InspectorRoot.
+        NoxUI::AppendSync(*addCompPtr, [this, addCompPtr]() {
+            addCompPtr->SetEnabled(m_Context && m_Primary && !m_Context->IsEntityLocked(m_Primary));
+            addCompPtr->Tooltip = m_Selection.size() > 1 ? "Add to the primary entity" : "Add a component to this entity";
+        });
         auto nameRow = NoxUI::HStack(0.0f, { m_ActiveSwitch, m_NameInput, addCompBtn }).FillWidth();
         nameRow->StyleClass = "InspectorNameRow";
         nameRow->HeightMode = NoxUI::UISizeMode::Auto;
@@ -670,15 +869,50 @@ namespace Nox
         m_SelectionBadge->StyleClass = "InspectorSelection";
         m_SelectionBadge->Visible = false;
 
-        m_FilterBar = NoxUI::MakeUI<NoxUI::UISearchBar>("Filter components & properties");
+        m_FilterBar = NoxUI::MakeUI<NoxUI::UISearchBar>("Search properties");
         m_FilterBar->WidthMode = NoxUI::UISizeMode::Fill;
         m_FilterBar->OnSearchChanged = [this](const std::string& q)
         {
             m_Filter = q;
+            m_OverridePage = 0;
+            m_ScrollView->ScrollOffsetY = 0;
             m_Dirty = true;
         };
 
-        m_HeaderBox = NoxUI::VStack(0.0f, { nameRow, m_SubheaderLabel, m_SelectionBadge, m_FilterBar }).FillWidth();
+        m_Pin = InspectorAction("lucide:lock-open", "Lock Inspector to selection", [this]() {
+            m_Pinned = !m_Pinned;
+            if (!m_Pinned) m_SeenSelectionVersion = 0;
+            m_Dirty = true;
+        });
+        auto options = InspectorAction("lucide:settings-2", "Inspector view options", [this]() { ShowOptions(); });
+        auto spacer = NoxUI::MakeUI<NoxUI::UIElement>();
+        spacer->WidthMode = NoxUI::UISizeMode::Fill;
+        m_TabActions = NoxUI::HStack(2.f, {spacer, m_Pin, options}).FillWidth();
+        m_TabActions->VAlign = NoxUI::UIAlignment::Center;
+        m_Jump = InspectorAction("lucide:list-tree", "Jump to component", [this]() { ShowJump(); });
+        m_Star = InspectorAction("lucide:star", "Show favorites", [this]() {
+            m_FavoritesOnly = !m_FavoritesOnly;
+            m_ModifiedOnly = false;
+            m_Dirty = true;
+        });
+        m_Changed = InspectorAction("lucide:list-filter", "Show modified properties", [this]() {
+            m_ModifiedOnly = !m_ModifiedOnly;
+            m_FavoritesOnly = false;
+            m_Dirty = true;
+        });
+        m_Mode = NoxUI::MakeUI<NoxUI::UIButton>("Set value", [this]() {
+            m_Options.Map["Offset"] = !m_Options.Map["Offset"];
+            m_Dirty = true;
+        });
+        m_Mode->Tooltip = "Set an axis on every selected entity or add an offset to each.";
+        m_SelectionBadge->WidthMode = NoxUI::UISizeMode::Fill;
+        auto selectionRow = NoxUI::HStack(4.f, {m_SelectionBadge, m_Mode}).FillWidth();
+        auto filters = NoxUI::HStack(3.f, {m_FilterBar, m_Jump, m_Star, m_Changed}).FillWidth();
+        m_Navigator = NoxUI::MakeUI<NoxUI::UIScrollView>();
+        m_Navigator->WidthMode = NoxUI::UISizeMode::Fill;
+        m_Navigator->HeightMode = NoxUI::UISizeMode::Fixed;
+        m_Navigator->ChildSpacing = 0.f;
+        m_HeaderBox = NoxUI::VStack(0.0f, { nameRow, m_SubheaderLabel, selectionRow, filters, m_Navigator }).FillWidth();
         m_HeaderBox->StyleClass = "InspectorHeader";
         m_HeaderBox->PaddingFromStyle = true;
         m_HeaderBox->HeightMode = NoxUI::UISizeMode::Auto;
@@ -719,6 +953,11 @@ namespace Nox
     {
         if (m_Context == context)
             return;
+        m_Pinned = false;
+        m_Isolate.clear();
+        m_OverridePage = 0;
+        m_Clipboard.clear();
+        m_ClipboardType.clear();
         m_Context = context;
         m_Primary = {};
         m_Selection.clear();
@@ -732,9 +971,18 @@ namespace Nox
     {
         // Any change of the editor's selection is a new set of rows: other entities, or the same ones with new handles (undo put
         // another copy of the scene back, Play started). Comparing only the primary and the count missed A,B -> A,C.
+        if (m_Pinned && m_Primary && std::all_of(m_Selection.begin(), m_Selection.end(), [](Entity e) { return bool(e); }))
+            return;
+        if (m_Pinned)
+        {
+            m_Pinned = false;
+            m_SeenSelectionVersion = 0;
+        }
         if (!m_SelectionSource || m_SelectionSource->GetVersion() == m_SeenSelectionVersion)
             return;
         m_SeenSelectionVersion = m_SelectionSource->GetVersion();
+        m_Isolate.clear();
+        m_OverridePage = 0;
         m_Primary = m_SelectionSource->GetPrimary();
         m_Selection = m_SelectionSource->GetEntities();
         m_Dirty = true;
@@ -866,6 +1114,7 @@ namespace Nox
         }
 
         FollowSelection();
+        SyncHeader();
         if (!m_ScrollView)
             return;
 
@@ -908,6 +1157,9 @@ namespace Nox
         if (!m_ScrollView || !m_HeaderBox || !m_EmptyState)
             return;
 
+        m_Components.clear();
+        m_Navigator->ClearChildren();
+        m_Navigator->Visible = m_Options.Map["Navigator"];
         m_ScrollView->ClearChildren();
         m_Sections->ClearChildren();
         m_ScrollView->AddChild(m_Sections);
@@ -940,11 +1192,15 @@ namespace Nox
             m_SubheaderLabel->Visible = inactive;
         }
 
+        m_Mode->Visible = m_Selection.size() > 1;
+        m_Mode->GetParent()->Visible = m_Mode->Visible;
+        m_Mode->SetText(m_Options.Map["Offset"] ? "Offset" : "Set value");
+        m_NameInput->SetEnabled(m_Selection.size() <= 1 && !m_Context->IsEntityLocked(m_Primary));
         if (m_SelectionBadge)
         {
             if (m_Selection.size() > 1)
             {
-                m_SelectionBadge->Text = std::to_string(m_Selection.size()) + " selected: Transform and shared components edit all";
+                m_SelectionBadge->Text = std::to_string(m_Selection.size()) + " selected · Transform";
                 m_SelectionBadge->Visible = true;
             }
             else
@@ -963,20 +1219,90 @@ namespace Nox
                             const std::function<void(CardBuilder&)>& populate,
                             bool bypassTitleFilter = false)
         {
-            if (!bypassTitleFilter && !MatchesFilter(filterLower, title))
-                return;
+            m_Components.push_back(title);
+            if (!m_Isolate.empty() && title != m_Isolate) return;
+            const bool match = MatchesFilter(filterLower, title) || bypassTitleFilter;
+            const TypeDesc* type = nullptr;
+            for (auto* desc : TypeRegistry::Get().AllComponents())
+                if (desc->DisplayName == title && desc->EntityOps.Has && desc->EntityOps.Get && desc->EntityOps.Has(entity))
+                {
+                    type = desc;
+                    break;
+                }
+            const void* initial = type ? InspectorDefaults(type, AllComponents{}) : nullptr;
+            auto write = [this, type, entity](const std::unordered_map<std::string, std::string>& values) {
+                auto set = [&](Entity e) {
+                    if (!e || !type || !type->EntityOps.Has(e) || m_Context->IsEntityLocked(e)) return;
+                    void* instance = type->EntityOps.Get(e);
+                    for (const auto& f : type->Fields)
+                    {
+                        auto it = values.find(f.Name);
+                        if (!EditableField(f) || it == values.end()) continue;
+                        if (f.Kind == FieldKind::String) f.Ref<std::string>(instance) = it->second;
+                        else if (it->second.size() == f.Size) std::memcpy(f.Ptr(instance), it->second.data(), f.Size);
+                        else continue;
+                        if (f.OnChanged) f.OnChanged(instance);
+                    }
+                    if (type->OnPostEditInstance) type->OnPostEditInstance(instance);
+                    if (type->EntityOps.OnPostEdit) type->EntityOps.OnPostEdit(*m_Context, e);
+                    if (type == TypeRegistry::Get().Find<TransformComponent>()) e.MarkTransformDirty();
+                    if (type == TypeRegistry::Get().Find<MeshComponent>())
+                    {
+                        if (values.contains("MeshHandle") && !values.contains("SubmeshIndex"))
+                            e.GetComponent<MeshComponent>().SubmeshIndex = 0;
+                        e.PatchComponent<MeshComponent>();
+                    }
+                };
+                if (m_Selection.size() > 1) for (Entity e : m_Selection) set(e);
+                else set(entity);
+                NotifyMutated(true);
+            };
+            auto menu = [this, type, title, entity, write]() {
+                std::vector<NoxUI::UIMenuItem> items;
+                items.push_back({m_Isolate.empty() ? "Focus Component" : "Show All Components", "", [this, title]() { InspectComponent(m_Isolate.empty() ? title : ""); }});
+                if (type && std::any_of(type->Fields.begin(), type->Fields.end(), EditableField))
+                {
+                    items.push_back({"Copy Properties", "", [this, type, entity]() {
+                        if (!entity || !type->EntityOps.Has(entity)) return;
+                        m_Clipboard.clear();
+                        m_ClipboardType = type->Name;
+                        for (const auto& f : type->Fields)
+                            if (EditableField(f)) m_Clipboard[f.Name] = InspectorValue(f, type->EntityOps.Get(entity));
+                    }});
+                    if (m_ClipboardType == type->Name && !m_Context->IsEntityLocked(entity))
+                        items.push_back({"Paste Properties", "", [this, write]() { write(m_Clipboard); }});
+                }
+                return items;
+            };
 
             if (!m_ExpandedCards.Map.contains(title))
                 m_ExpandedCards.Map[title] = true;
-            bool expanded = m_ExpandedCards.Map[title];
+            bool expanded = !filterLower.empty() || m_ExpandedCards.Map[title];
 
+            if (title == "Transform" && m_Selection.size() > 1)
+                onReset = [this]() {
+                    for (Entity e : m_Selection)
+                        if (e && e.HasComponent<TransformComponent>() && !m_Context->IsEntityLocked(e))
+                        {
+                            auto& t = e.GetComponent<TransformComponent>();
+                            t.Translation = glm::dvec3(0.);
+                            t.Rotation = glm::vec3(0.f);
+                            t.Scale = glm::vec3(1.f);
+                            e.MarkTransformDirty();
+                        }
+                };
+            if (m_Context->IsEntityLocked(entity))
+            {
+                onReset = {};
+                onRemove = {};
+            }
             auto res = CreateCollapsibleCard(
                 title,
                 expanded,
                 [this, title](bool next) { m_ExpandedCards.Map[title] = next; },
                 removable,
                 onReset ? [this, onReset]() { onReset(); NotifyMutated(true); } : std::function<void()>{},
-                (removable && onRemove) ? [this, onRemove]() { onRemove(); NotifyMutated(true); } : std::function<void()>{});
+                (removable && onRemove) ? [this, onRemove]() { onRemove(); NotifyMutated(true); } : std::function<void()>{}, menu);
 
             CardBuilder builder{
                 res.Body,
@@ -984,6 +1310,83 @@ namespace Nox
                 ctx
             };
             populate(builder);
+            if (title == "Transform")
+            {
+                auto link = InspectorAction(m_Options.Map["Link"] ? "lucide:link-2" : "lucide:unlink", "Preserve scale ratios", [this]() {
+                    m_Options.Map["Link"] = !m_Options.Map["Link"];
+                    m_Dirty = true;
+                });
+                SetMarked(*link, m_Options.Map["Link"]);
+                res.Card->GetChildren().front()->AddChild(link);
+            }
+            bool any = false;
+            for (auto& child : res.Body->GetChildren())
+            {
+                auto* row = dynamic_cast<NoxUI::UIPropertyRow*>(child.get());
+                auto* label = row ? dynamic_cast<NoxUI::UILabel*>(row->LabelWidget().get()) : nullptr;
+                if (!label || label->Text.empty())
+                {
+                    if (m_FavoritesOnly || (title != "Prefab Instance" && (!match || m_ModifiedOnly))) child->Visible = false;
+                    any |= child->Visible;
+                    continue;
+                }
+                const std::string name = label->Text, key = title + "/" + name;
+                const auto base = name.substr(0, name.find(" ("));
+                const FieldDesc* field = nullptr;
+                if (type && initial)
+                    for (const auto& f : type->Fields)
+                        if (EditableField(f) && (base == f.Label() || base == f.Name ||
+                            (title == "Transform" && name == "Position" && f.Name == "Translation") ||
+                            (title == "Mesh" && name == "Mesh Asset" && f.Name == "MeshHandle"))) { field = &f; break; }
+                auto changed = [this, field, initial, entity, type]() {
+                    auto differs = [&](Entity e) {
+                        return field && e && type->EntityOps.Has(e) &&
+                            (field->Kind == FieldKind::String
+                                ? field->ConstRef<std::string>(initial) != field->ConstRef<std::string>(type->EntityOps.Get(e))
+                                : std::memcmp(field->ConstPtr(initial), field->ConstPtr(type->EntityOps.Get(e)), field->Size) != 0);
+                    };
+                    return m_Selection.size() > 1 ? std::any_of(m_Selection.begin(), m_Selection.end(), differs) : differs(entity);
+                };
+                bool advanced = base == "Submesh Count" || base == "Submesh Index" || base == "Root Bone";
+                bool favorite = m_Favorites.Map.contains(key) && m_Favorites.Map.at(key);
+                if ((!match && !MatchesFilter(filterLower, name)) || (m_FavoritesOnly && !favorite) ||
+                    (m_ModifiedOnly && !changed()) || (advanced && filterLower.empty() && !favorite && !m_Options.Map["Advanced"]))
+                {
+                    child->Visible = false;
+                    continue;
+                }
+                any = true;
+                auto reset = [field, initial, write]() {
+                    if (field) write({{field->Name, InspectorValue(*field, initial)}});
+                };
+                row->SetLabelMenu([this, key, favorite, changed, reset]() {
+                    std::vector<NoxUI::UIMenuItem> items;
+                    items.push_back({favorite ? "Remove Favorite" : "Add Favorite", "", [this, key, favorite]() {
+                        m_Favorites.Map[key] = !favorite;
+                        m_Dirty = true;
+                    }});
+                    if (changed()) items.push_back({"Reset to Default", "", reset});
+                    return items;
+                });
+                if (field)
+                {
+                    auto button = InspectorAction("lucide:rotate-ccw", "Reset to component default", reset);
+                    // Reserve the action width on Transform so a reset never shifts XYZ.
+                    auto sync = [this, changed, button, reserve = title == "Transform"]() {
+                        const bool show = changed();
+                        button->Visible = show || reserve;
+                        button->Opacity = show ? 1.f : 0.f;
+                        button->HitTestMode = show ? NoxUI::UIHitTestMode::Self : NoxUI::UIHitTestMode::None;
+                        button->SetEnabled(show);
+                        if (!show && m_ModifiedOnly && !NoxUI::UIContext::IsMouseButtonHeld()) m_Dirty = true;
+                    };
+                    sync();
+                    NoxUI::AppendSync(*row, sync);
+                    row->ValueWidget()->AddChild(button);
+                }
+            }
+            if (!any && (!match || m_FavoritesOnly || m_ModifiedOnly)) return;
+            res.Body->SetEnabled(!m_Context->IsEntityLocked(entity));
 
             res.Card->StyleClass = "InspectorSection"; // (flat: the Inspector's sections, not cards)
             m_Sections->AddChild(res.Card);
@@ -999,8 +1402,7 @@ namespace Nox
                 || MatchesFilter(filterLower, desc->DisplayName)
                 || MatchesFilter(filterLower, desc->Name);
             const bool fieldMatches = !titleMatches && AnyFieldMatchesFilter(filterLower, *desc, compPtr);
-            if (!titleMatches && !fieldMatches)
-                return;
+            if (!titleMatches && !fieldMatches && !extraRows) { m_Components.push_back(desc->DisplayName); return; }
 
             const std::string fieldFilter = titleMatches ? std::string() : filterLower;
             const bool removable = desc->HasFlag(TypeFlags::Removable);
@@ -1015,17 +1417,17 @@ namespace Nox
                      {
                          if (void* comp = desc->EntityOps.Get ? desc->EntityOps.Get(entity) : nullptr)
                              PopulateReflectedFields(c, *desc, comp, entity, m_Context.get(), desc, m_Selection, fieldFilter);
-                         if (extra && fieldFilter.empty())
+                         if (extra)
                              extra(c);
                      },
-                     true);
+                     titleMatches || fieldMatches);
         };
 
         // Prefab Instance card: where it comes from (a variant: of what), the way out (Unpack), and its overrides -- each one reverted,
         // applied to its prefab, or (an instance inside another prefab) applied to the outer prefab.
         if (entity.HasComponent<PrefabInstanceComponent>())
         {
-            makeCard("Prefab Instance", false, {}, {}, [this, entity](CardBuilder& c) mutable
+            makeCard("Prefab Instance", false, {}, {}, [this, entity, filterLower](CardBuilder& c) mutable
             {
                 const AssetHandle prefabHandle = entity.GetComponent<PrefabInstanceComponent>().Prefab;
                 c.AddReadonly("Asset", AssetDisplayName(prefabHandle, "(missing asset)"));
@@ -1041,17 +1443,17 @@ namespace Nox
                         .Tooltip("Prefab Mode: the prefab on its own; Save there updates every instance.");
                     actions->AddChild(openBtn);
                 }
-                auto unpackBtn = NoxUI::Button("Unpack", [this, entity]()
+                auto unpackBtn = NoxUI::Button("Unpack", [this, entity]() { ConfirmInspector("Unpack", "Remove the prefab link and keep nested instances?", [this, entity]()
                 {
                     PrefabInstance::Unpack(*m_Context, entity);
                     NotifyMutated(true);
-                }).Tooltip("Turn this instance into ordinary entities (nested instances stay instances).");
+                }); }).Tooltip("Turn this instance into ordinary entities (nested instances stay instances).");
                 actions->AddChild(unpackBtn);
-                auto unpackAllBtn = NoxUI::Button("Unpack Completely", [this, entity]()
+                auto unpackAllBtn = NoxUI::Button("Unpack Completely", [this, entity]() { ConfirmInspector("Unpack Completely", "Remove this prefab link and every nested link?", [this, entity]()
                 {
                     PrefabInstance::UnpackCompletely(*m_Context, entity);
                     NotifyMutated(true);
-                }).Tooltip("Ordinary entities all the way down: the instances inside it are unpacked too.");
+                }); }).Tooltip("Ordinary entities all the way down: the instances inside it are unpacked too.");
                 actions->AddChild(unpackAllBtn);
                 c.AddRow("Actions", actions);
 
@@ -1069,7 +1471,9 @@ namespace Nox
                     return name;
                 };
                 const bool nested = entity.HasComponent<PrefabNodeComponent>();
-                for (size_t i = 0; i < overrides.size() && i < 64; ++i)
+                constexpr int pageSize = 24;
+                int matches = 0;
+                for (size_t i = 0; i < overrides.size(); ++i)
                 {
                     const PrefabInstance::OverrideEntry& entry = overrides[i];
                     const std::string target = entry.TargetName.empty() ? std::string("?") : entry.TargetName;
@@ -1082,6 +1486,8 @@ namespace Nox
                     case Kind::AddedComponent: label = "+ Component: " + target + " / " + componentName(entry.Component); break;
                     case Kind::AddedEntity: label = "+ Entity: " + entry.Name + " (below " + target + ")"; break;
                     }
+                    if (!MatchesFilter(filterLower, "Prefab Instance Overrides " + label)) continue;
+                    if (matches++ / pageSize != m_OverridePage) continue;
                     auto row = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Horizontal, 0.0f);
                     row->StyleClass = "FieldRow";
                     row->WidthMode = NoxUI::UISizeMode::Fill;
@@ -1090,6 +1496,7 @@ namespace Nox
                     text->StyleVariant = "prefab";
                     text->WidthMode = NoxUI::UISizeMode::Fill;
                     text->VAlign = NoxUI::UIAlignment::Center;
+                    text->WordWrap = true;
                     text->Tooltip = label;
                     row->AddChild(text);
                     // (the entry is copied into each button: the list is worked out again after any of them runs)
@@ -1099,30 +1506,37 @@ namespace Nox
                         NotifyMutated(true);
                     }).Tooltip("Back to the prefab's value for this one.");
                     row->AddChild(revert);
-                    auto apply = NoxUI::Button("Apply", [this, entity, entry]() mutable
+                    auto apply = NoxUI::Button("Apply", [this, entity, entry]() { ConfirmInspector("Apply", "Write this override to the prefab file for all instances?", [this, entity, entry]() mutable
                     {
                         const AssetHandle applied = entity.GetComponent<PrefabInstanceComponent>().Prefab;
                         if (PrefabInstance::ApplyOverride(*m_Context, entity, entry))
                             AssetPreviewRenderer::Get().Invalidate(applied);
                         NotifyMutated(true);
-                    }).Tooltip("Writes this change into the prefab file now: every instance takes it.");
+                    }); }).Tooltip("Writes this change into the prefab file now: every instance takes it.");
                     row->AddChild(apply);
                     if (nested)
                     {
-                        auto outer = NoxUI::Button("Apply to Outer", [this, entity, entry]() mutable
+                        auto outer = NoxUI::Button("Apply to Outer", [this, entity, entry]() { ConfirmInspector("Apply to Outer", "Write this override to the outer prefab for all instances?", [this, entity, entry]() mutable
                         {
                             Entity outerRoot = m_Context->GetEntityByUUID(entity.GetComponent<PrefabNodeComponent>().Instance);
                             const AssetHandle applied = outerRoot && outerRoot.HasComponent<PrefabInstanceComponent>() ? outerRoot.GetComponent<PrefabInstanceComponent>().Prefab : AssetHandle(0);
                             if (PrefabInstance::ApplyOverrideToOuter(*m_Context, entity, entry) && applied != 0)
                                 AssetPreviewRenderer::Get().Invalidate(applied);
                             NotifyMutated(true);
-                        }).Tooltip("Writes this change into the prefab this instance is part of (its own prefab stays as it is).");
+                        }); }).Tooltip("Writes this change into the prefab this instance is part of (its own prefab stays as it is).");
                         row->AddChild(outer);
                     }
                     c.AddRow("", row);
                 }
-                if (overrides.size() > 64)
-                    c.AddStatusNote("... and " + std::to_string(overrides.size() - 64) + " more (Revert All drops them all).");
+                const int last = std::max(0, (matches - 1) / pageSize);
+                if (m_OverridePage > last) { m_OverridePage = last; m_Dirty = true; }
+                if (last)
+                {
+                    auto paging = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Horizontal, 4.f);
+                    if (m_OverridePage) paging->AddChild(NoxUI::Button("Previous", [this]() { --m_OverridePage; m_Dirty = true; }));
+                    if (m_OverridePage < last) paging->AddChild(NoxUI::Button("Next", [this]() { ++m_OverridePage; m_Dirty = true; }));
+                    c.Body->AddChild(paging);
+                }
                 // An edit to the instance (a field typed, a child added) changes the list: worked out again twice a second while no
                 // mouse button is held (a rebuild in the middle of a drag would end the drag), the card rebuilt when it differs.
                 NoxUI::AppendSync(*c.Body, [this, id = entity.GetUUID(), builtCount = overrides.size(), frame = 0]() mutable
@@ -1136,11 +1550,11 @@ namespace Nox
                 });
                 if (!overrides.empty())
                 {
-                    auto revertAll = NoxUI::Button("Revert All (" + std::to_string(overrides.size()) + ")", [this, entity]()
+                    auto revertAll = NoxUI::Button("Revert All (" + std::to_string(overrides.size()) + ")", [this, entity]() { ConfirmInspector("Revert All", "Discard all overrides, including those outside the current filter and page?", [this, entity]()
                     {
                         PrefabInstance::RevertOverride(*m_Context, entity, nullptr);
                         NotifyMutated(true);
-                    });
+                    }); });
                     c.AddRow("", revertAll);
                 }
             });
@@ -1181,104 +1595,77 @@ namespace Nox
                          const LengthUnitInfo unit = GetLengthUnitInfo(static_cast<float>(largest));
                          const float posSpeed = unit.Meters ? 0.05f : 5.0f;
 
-                         auto posEdit = NoxUI::MakeUI<NoxUI::UIVectorEdit>(
-                             3,
-                             glm::vec4(glm::vec3(tc.Translation / static_cast<double>(unit.Factor)), 0.0f),
-                             posSpeed,
-                             [this, entity, factor = unit.Factor](const glm::vec4& v) mutable
-                             {
-                                 auto& comp = entity.GetComponent<TransformComponent>();
-                                 const glm::dvec3 prev = comp.Translation;
-                                 comp.Translation = glm::dvec3(v.x, v.y, v.z) * static_cast<double>(factor);
-                                 const glm::dvec3 delta = comp.Translation - prev;
-                                 entity.MarkTransformDirty();
-                                 for (Entity other : m_Selection)
-                                 {
-                                     if (!other || other == entity || !other.HasComponent<TransformComponent>())
-                                         continue;
-                                     if (other.HasComponent<RelationshipComponent>())
+                         NoxUI::UIPropertyRows rows(c.Body, c.Context);
+                         auto style = rows.GetStyle();
+                         style.Variant = "transform";
+                         rows.SetStyle(style);
+                         const bool offset = m_Selection.size() > 1 && m_Options.Map["Offset"];
+                         for (int kind = 0; kind < 3; ++kind)
+                         {
+                             const double factor = kind == 0 ? unit.Factor : kind == 1 ? glm::radians(1.0) : 1.0;
+                             auto readAxis = [kind, factor](Entity e, int i) {
+                                 const auto& t = e.GetComponent<TransformComponent>();
+                                 return float((kind == 0 ? t.Translation[i] : kind == 1 ? t.Rotation[i] : t.Scale[i]) / factor);
+                             };
+                             auto edit = NoxUI::MakeUI<NoxUI::UIVectorEdit>(3, glm::vec4(0.f), kind == 0 ? posSpeed : kind == 1 ? .5f : .01f);
+                             auto apply = [this, entity, kind, factor, offset](int i, float v, bool reset) {
+                                 auto update = [&](Entity e) {
+                                     if (!e || !e.HasComponent<TransformComponent>() || m_Context->IsEntityLocked(e)) return;
+                                     const bool add = offset && !reset;
+                                     if (add && kind == 0 && e.HasComponent<RelationshipComponent>())
                                      {
-                                         const UUID pID = other.GetComponent<RelationshipComponent>().Parent;
-                                         if (pID != 0 && std::find(m_Selection.begin(), m_Selection.end(), m_Context->GetEntityByUUID(pID)) != m_Selection.end())
-                                             continue;
+                                         auto parent = m_Context->GetEntityByUUID(e.GetComponent<RelationshipComponent>().Parent);
+                                         if (parent && !m_Context->IsEntityLocked(parent) && std::find(m_Selection.begin(), m_Selection.end(), parent) != m_Selection.end()) return;
                                      }
-                                     other.GetComponent<TransformComponent>().Translation += delta;
-                                     other.MarkTransformDirty();
-                                 }
+                                     auto& t = e.GetComponent<TransformComponent>();
+                                     if (kind == 0) t.Translation[i] = (add ? t.Translation[i] : 0.) + v * factor;
+                                     if (kind == 1) t.Rotation[i] = (add ? t.Rotation[i] : 0.f) + float(v * factor);
+                                     if (kind == 2)
+                                     {
+                                         const float old = t.Scale[i], next = (add ? old : 0.f) + v;
+                                         if (!reset && m_Options.Map["Link"] && std::abs(old) > 1e-7f)
+                                             t.Scale *= next / old;
+                                         t.Scale[i] = next;
+                                     }
+                                     e.MarkTransformDirty();
+                                 };
+                                 if (m_Selection.size() <= 1) update(entity);
+                                 else for (Entity e : m_Selection) update(e);
                                  NotifyMutated(false);
-                             });
-                         NoxUI::UIPropertyRows transform(c.Body, c.Context);
-                         auto transformStyle = transform.GetStyle();
-                         transformStyle.Variant = "transform";
-                         transform.SetStyle(transformStyle);
-                         transform.Row("Position", posEdit, std::string("Position relative to the parent in ") +
-                             (unit.Meters ? "meters (m)." : "centimeters (cm)."));
-                         NoxUI::AppendSync(*Raw(posEdit), [posEdit = Raw(posEdit), entity, factor = unit.Factor]() mutable
-                         {
-                             if (!entity || posEdit->IsEditing())
-                                 return;
-                             const glm::vec3 d(entity.GetComponent<TransformComponent>().Translation / static_cast<double>(factor));
-                             posEdit->SetValue(glm::vec4(d, 0.0f), false);
-                         });
-
-                         const glm::vec3 rotDeg = glm::degrees(tc.Rotation);
-                         auto rotEdit = NoxUI::MakeUI<NoxUI::UIVectorEdit>(
-                             3,
-                             glm::vec4(rotDeg, 0.0f),
-                             0.5f,
-                             [this, entity](const glm::vec4& v) mutable
+                             };
+                             auto previous = std::make_shared<glm::vec3>(0.f);
+                             edit->OnAxisChanged = [apply, previous, offset](int i, float v) {
+                                 apply(i, offset ? v - (*previous)[i] : v, false);
+                                 (*previous)[i] = v;
+                             };
+                             for (int i = 0; i < 3; ++i)
                              {
-                                 auto& comp = entity.GetComponent<TransformComponent>();
-                                 const glm::vec3 prev = comp.Rotation;
-                                 comp.Rotation = glm::radians(glm::vec3(v.x, v.y, v.z));
-                                 const glm::vec3 delta = comp.Rotation - prev;
-                                 entity.MarkTransformDirty();
-                                 for (Entity other : m_Selection)
+                                 auto* axis = edit->Axis(i);
+                                 axis->ResetOnPrefixClick = true;
+                                 axis->OnPrefixClick = [apply, i, kind]() { apply(i, kind == 2 ? 1.f : 0.f, true); };
+                                 axis->OnCommitted = [previous, i, offset, axis](float) {
+                                     (*previous)[i] = 0.f;
+                                     if (offset) axis->Value = 0.f;
+                                 };
+                             }
+                             auto sync = [this, entity, raw = Raw(edit), readAxis, offset]() {
+                                 if (!entity || raw->IsEditing()) return;
+                                 glm::vec4 values(0.f);
+                                 for (int i = 0; i < 3; ++i)
                                  {
-                                     if (!other || other == entity || !other.HasComponent<TransformComponent>())
-                                         continue;
-                                     other.GetComponent<TransformComponent>().Rotation += delta;
-                                     other.MarkTransformDirty();
+                                     if (!offset) values[i] = readAxis(entity, i);
+                                     raw->Axis(i)->Mixed = !offset && std::any_of(m_Selection.begin(), m_Selection.end(), [&](Entity e) {
+                                         return e && e.HasComponent<TransformComponent>() && readAxis(e, i) != values[i];
+                                     });
                                  }
-                                 NotifyMutated(false);
-                             });
-                         transform.Row("Rotation", rotEdit, "Rotation in degrees.");
-                         NoxUI::AppendSync(*Raw(rotEdit), [rotEdit = Raw(rotEdit), entity]() mutable
-                         {
-                             if (!entity || rotEdit->IsEditing())
-                                 return;
-                             const glm::vec3 deg = glm::degrees(entity.GetComponent<TransformComponent>().Rotation);
-                             rotEdit->SetValue(glm::vec4(deg, 0.0f), false);
-                         });
-
-                         auto scaleEdit = NoxUI::MakeUI<NoxUI::UIVectorEdit>(
-                             3,
-                             glm::vec4(tc.Scale, 0.0f),
-                             0.02f,
-                             [this, entity](const glm::vec4& v) mutable
-                             {
-                                 auto& comp = entity.GetComponent<TransformComponent>();
-                                 const glm::vec3 prev = comp.Scale;
-                                 comp.Scale = glm::vec3(v.x, v.y, v.z);
-                                 const glm::vec3 delta = comp.Scale - prev;
-                                 entity.MarkTransformDirty();
-                                 for (Entity other : m_Selection)
-                                 {
-                                     if (!other || other == entity || !other.HasComponent<TransformComponent>())
-                                         continue;
-                                     other.GetComponent<TransformComponent>().Scale += delta;
-                                     other.MarkTransformDirty();
-                                 }
-                                 NotifyMutated(false);
-                             });
-                         scaleEdit->SetDefaultValue(glm::vec4(1.0f));
-                         transform.Row("Scale", scaleEdit, "Scale relative to the original size.");
-                         NoxUI::AppendSync(*Raw(scaleEdit), [scaleEdit = Raw(scaleEdit), entity]() mutable
-                         {
-                             if (!entity || scaleEdit->IsEditing())
-                                 return;
-                             scaleEdit->SetValue(glm::vec4(entity.GetComponent<TransformComponent>().Scale, 0.0f), false);
-                         });
+                                 raw->SetValue(values, false);
+                             };
+                             sync();
+                             NoxUI::AppendSync(*Raw(edit), sync);
+                             rows.Row(kind == 0 ? "Position" : kind == 1 ? "Rotation" : "Scale", edit,
+                                 kind == 0 ? (unit.Meters ? "Local position in meters" : "Local position in centimeters") :
+                                 kind == 1 ? "Local rotation in degrees" : "Local scale");
+                         }
                      });
         }
 
@@ -3262,12 +3649,31 @@ namespace Nox
                          c.AddRow("", addBtn);
                      });
         }
+        if (!m_Isolate.empty() && std::find(m_Components.begin(), m_Components.end(), m_Isolate) == m_Components.end())
+            InspectComponent("");
+        if (m_Navigator->Visible)
+        {
+            m_Navigator->FixedSize.y = std::min(160.f, 32.f * (1 + m_Components.size()));
+            auto add = [this](std::string title) {
+                auto b = NoxUI::MakeUI<NoxUI::UIButton>(title.empty() ? "All Components" : title, [this, title]() { InspectComponent(title); });
+                b->WidthMode = NoxUI::UISizeMode::Fill;
+                b->AlignStart = true;
+                b->Icon = title.empty() ? "lucide:layers" : ComponentCardIcon(title);
+                b->StyleClasses = {"InspectorNav"};
+                if (m_Isolate == title) b->StyleClasses.emplace_back("InspectorChosen");
+                m_Navigator->AddChild(b);
+            };
+            add("");
+            for (const auto& title : m_Components) add(title);
+        }
+        if (m_Sections->GetChildren().empty())
+            m_Sections->AddChild(NoxUI::Button("Clear Filters", [this]() { InspectComponent(""); }));
     }
 
     void InspectorPanel::ShowAddComponentMenu(const NoxUI::UIRect& triggerBounds)
     {
         NoxUI::UIContext* ctx = NoxUI::UIContext::GetCurrent();
-        if (!ctx || !m_Primary)
+        if (!ctx || !m_Primary || !m_Context || m_Context->IsEntityLocked(m_Primary))
             return;
 
         Entity entity = m_Primary;
@@ -3410,6 +3816,6 @@ namespace Nox
             addEntry.template operator()<MetadataComponent>("Metadata")
         };
 
-        NoxUI::UIMenuPopup::ShowPopupMenu(*ctx, triggerBounds, std::move(rootItems), true);
+        InspectorPicker(*ctx, triggerBounds, std::move(rootItems), "Search components");
     }
 }

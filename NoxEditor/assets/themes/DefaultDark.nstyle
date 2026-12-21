@@ -583,6 +583,9 @@ styles:
     height: 24
     padding: [4]
     corner_radius: 4
+  ".InspectorThumbnail":
+    width: 40
+    height: 40
   Thumbnail:
     fill: "$FieldFill"
     border_color: "$FieldFill"
@@ -917,8 +920,28 @@ styles:
     min_width: 356
     divider: "$Border"
 
+  ".InspectorAction":
+    width: 30
+    height: 32
+    padding: 0
+    border_thickness: 0
+    text_color: "$TextMuted"
+    fill: "$Surface0"
+  ".InspectorAction:hover":
+    fill: "$ControlHover"
+    text_color: "$Text"
+  ".InspectorChosen":
+    fill: "$SectionSurface"
+    text_color: "$Text"
+  ".InspectorNav":
+    height: 32
+    font_size: 14
+    border_thickness: 0
+    fill: "$Surface0"
+  ".InspectorNav:hover":
+    fill: "$ControlHover"
   InspectorHeader:
-    padding: [14, 4, 14, 12]
+    padding: [14, 10, 14, 20]
     gap: 14
 
   InspectorNameRow:

@@ -245,3 +245,8 @@ Panels name a class, never a size or a colour. The ones added for U9 (all in `De
 | ViewportBarButton.on, ToolButton:disabled | the picked button of a viewport-style bar (the preview's shape); a tool that cannot be used now (Save with nothing to save) |
 | StatusIconButton, StatusSaveState (.unsaved) | the status bar's Profiler / Render Graph icons; "All saved" / "Unsaved" at its right end |
 | Popover, PopoverRow, PopoverLabel, PopoverValue, `.PopoverSlider`, `.PopoverSegments` | a small card under a bar button: rows of a label and a control |
+
+
+### Inspector views
+
+Use Stack by default. Navigator adds a compact component list below the same search row. Keep lock and view options in the tab strip. Use the existing top active line. Keep 20 px below the header and 36 px component bands. Use 32 px navigator rows and 30 by 32 px icon actions. Reserve the reset column across Transform so the 34 px axis controls stay aligned. Keep the colored prefixes, right-aligned values and units in tooltips. Use 40 px square Inspector asset previews with the original open and browse actions. Review each component layout as a concept before changing it.

@@ -16,6 +16,7 @@
 
 namespace NoxUI
 {
+        class UIButton;
         class UILabel;
         class UIScrollView;
         class UISearchBar;
@@ -69,7 +70,22 @@ namespace Nox
         size_t m_LastSelectionCount = 0;
         uint64_t m_LastSignature = 0;
         WorldUnits::DisplayUnit m_LastDisplayUnit = WorldUnits::DisplayUnit::Auto;
-        std::string m_Filter;
+        std::string m_Filter, m_Isolate;
+        std::vector<std::string> m_Components;
+        EditorSectionState m_Options{ "InspectorOptions" };
+        EditorSectionState m_Favorites{ "InspectorFavorites" };
+        bool m_Pinned = false, m_ModifiedOnly = false, m_FavoritesOnly = false;
+        int m_OverridePage = 0;
+        std::string m_ClipboardType;
+        std::unordered_map<std::string, std::string> m_Clipboard;
+        Ref<NoxUI::UIStackBox> m_TabActions;
+        Ref<NoxUI::UIScrollView> m_Navigator;
+        Ref<NoxUI::UIButton> m_Pin, m_Star, m_Changed, m_Jump, m_Mode;
+        void ShowOptions();
+        void ShowJump();
+        void InspectComponent(std::string title);
+        void SyncHeader();
+
         bool m_Dirty = true;
         bool m_MaterialShowAll = false;
         bool m_AllAnimClips = false;
