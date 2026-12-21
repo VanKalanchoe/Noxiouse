@@ -31,6 +31,7 @@
 #include "NoxCore/Scene/PrefabInstance.h"
 #include "NoxCore/Reflection/ComponentReflection.h"
 #include "NoxCore/Reflection/ReflectionYaml.h"
+#include "SceneSerializer2D.h"
 #include "NoxCore/Renderer/Mesh.h"
 
 namespace
@@ -834,6 +835,7 @@ namespace Nox
         SerializeReflectedComponent<NavLinkComponent>(out, entity);
         SerializeReflectedComponent<NavObstacleComponent>(out, entity);
         SerializeReflectedComponent<NavAgentComponent>(out, entity);
+        SerializeComponents2D(out, entity);
 
         if (entity.HasComponent<VfxComponent>())
         {
@@ -2150,6 +2152,7 @@ namespace Nox
         DeserializeReflectedComponent<NavLinkComponent>(entity, deserializedEntity);
         DeserializeReflectedComponent<NavObstacleComponent>(entity, deserializedEntity);
         DeserializeReflectedComponent<NavAgentComponent>(entity, deserializedEntity);
+        DeserializeComponents2D(entity, deserializedEntity);
 
         if (auto vfxNode = entity["VfxComponent"])
         {

@@ -19,7 +19,27 @@ internal enum ComponentType
     SplineInstancer = 15,
     SplineCollider2D = 16,
     NavAgent = 17,
-    NavObstacle = 18
+    NavObstacle = 18,
+    AnimatedSprite = 19,
+    Camera2D = 20,
+    Parallax2D = 21,
+    Light2D = 22,
+    LightOccluder2D = 23,
+    Environment2D = 24,
+    LineRenderer2D = 25,
+    Particles2D = 26,
+    Tilemap = 27,
+    CapsuleCollider2D = 28,
+    PolygonCollider2D = 29,
+    CharacterBody2D = 30,
+    Joint2D = 31,
+    SpriteRenderer = 32,
+    RigidBody2D = 33,
+    Text = 34,
+    CircleRenderer = 35,
+    Camera = 36,
+    BoxCollider2D = 37,
+    CircleCollider2D = 38
 }
 
 public abstract class Component

@@ -52,7 +52,10 @@ namespace Nox
         UIDocument, // Asset/UIDocumentAsset.h: NoxUI declarative screen (.nui authoring XML + sidecars, auto-cooked to .nuib v2 binary bundle)
 
         InputAction, // Input/InputAssets.h: an input action (.ninputaction, YAML): Jump, Move, Look; its value type, triggers, modifiers
-        InputMappingContext // Input/InputAssets.h: an input mapping context (.ninputcontext, YAML): keys bound to actions (by handle)
+        InputMappingContext, // Input/InputAssets.h: an input mapping context (.ninputcontext, YAML): keys bound to actions (by handle)
+
+        SpriteFrames, // Sprite2D/SpriteFramesAsset.h: named frame animations of sprite sheets (.nspriteframes, YAML)
+        TileSet       // Tilemap/TileSetAsset.h: tiles with collision, animation, terrains (.ntileset, YAML), placed by TilemapComponent
     };
 
     // Where an asset is on its way into memory (§5.11.2). A request starts the load once; the asset is usable when Ready.

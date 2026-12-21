@@ -1,4 +1,5 @@
 #include "ComponentReflection.h"
+#include "ComponentReflection2D.h"
 
 #include <algorithm>
 #include <mutex>
@@ -320,7 +321,27 @@ namespace Nox
                 .Flags(TypeFlags::Removable | TypeFlags::McpEditable)
                 .Field("Color",         &SpriteRendererComponent::Color, FieldKind::Color4).Animatable()
                 .Field("TextureHandle", &SpriteRendererComponent::Texture).DisplayName("Texture").AssetTypes({ AssetType::Texture2D })
-                .Field("TilingFactor",  &SpriteRendererComponent::TilingFactor).DisplayName("Tiling").Speed(0.05f).Range(0.01, 100.0);
+                .Field("TilingFactor",  &SpriteRendererComponent::TilingFactor).DisplayName("Tiling").Speed(0.05f).Range(0.01, 100.0)
+                .Field("PixelsPerUnit", &SpriteRendererComponent::PixelsPerUnit).DisplayName("Pixels Per Unit (0: 1 x 1 quad)").Speed(0.1f).Range(0.0, 4096.0)
+                .Field("RegionEnabled", &SpriteRendererComponent::RegionEnabled).DisplayName("Region").RebuildsInspector()
+                .Field("RegionRect",    &SpriteRendererComponent::RegionRect).DisplayName("Region (x, y, w, h)").Speed(1.0f).VisibleIf([](const SpriteRendererComponent& c) { return c.RegionEnabled; })
+                .Field("HFrames",       &SpriteRendererComponent::HFrames).DisplayName("Columns").Range(1.0, 1024.0)
+                .Field("VFrames",       &SpriteRendererComponent::VFrames).DisplayName("Rows").Range(1.0, 1024.0)
+                .Field("Frame",         &SpriteRendererComponent::Frame).Min(0.0).Animatable()
+                .Field("FlipH",         &SpriteRendererComponent::FlipH).DisplayName("Flip Horizontal")
+                .Field("FlipV",         &SpriteRendererComponent::FlipV).DisplayName("Flip Vertical")
+                .Field("Pivot",         &SpriteRendererComponent::Pivot).Speed(0.01f)
+                .Field("DrawMode",      &SpriteRendererComponent::DrawMode).DisplayName("Draw Mode").Enum(reg.FindEnum("SpriteDrawMode")).RebuildsInspector()
+                .Field("DrawSize",      &SpriteRendererComponent::DrawSize).DisplayName("Draw Size").Speed(0.5f).VisibleIf([](const SpriteRendererComponent& c) { return c.DrawMode != SpriteDrawMode::Simple; })
+                .Field("SliceBorder",   &SpriteRendererComponent::SliceBorder).DisplayName("Border (l, t, r, b)").Speed(1.0f).VisibleIf([](const SpriteRendererComponent& c) { return c.DrawMode == SpriteDrawMode::Sliced; })
+                .Field("Filter",        &SpriteRendererComponent::Filter).Enum(reg.FindEnum("SpriteFilter"))
+                .Field("Blend",         &SpriteRendererComponent::Blend).Enum(reg.FindEnum("SpriteBlend"))
+                .Field("Unlit",         &SpriteRendererComponent::Unlit)
+                .Field("SortingLayer",  &SpriteRendererComponent::SortingLayer).DisplayName("Sorting Layer").Range(-16.0, 15.0)
+                .Field("OrderInLayer",  &SpriteRendererComponent::OrderInLayer).DisplayName("Order In Layer")
+                .Field("YSort",         &SpriteRendererComponent::YSort).DisplayName("Sort By Y").RebuildsInspector()
+                .Field("YSortOffset",   &SpriteRendererComponent::YSortOffset).DisplayName("Sort Offset Y").Speed(0.1f).VisibleIf([](const SpriteRendererComponent& c) { return c.YSort; })
+                .Field("FlashColor",    &SpriteRendererComponent::FlashColor, FieldKind::Color4).DisplayName("Flash Color").Animatable();
 
             ReflectComponent<CircleRendererComponent>("CircleRendererComponent", "Circle Renderer", "Rendering")
                 .Flags(TypeFlags::Removable | TypeFlags::McpEditable)
@@ -613,7 +634,14 @@ namespace Nox
             ReflectComponent<RigidBody2DComponent>("RigidBody2DComponent", "Rigidbody 2D", "Physics 2D")
                 .Flags(TypeFlags::Removable | TypeFlags::McpEditable)
                 .Field("BodyType",      &RigidBody2DComponent::Type).DisplayName("Body Type").Enum(reg.FindEnum("RigidBody2DBodyType"))
-                .Field("FixedRotation", &RigidBody2DComponent::FixedRotation).DisplayName("Fixed Rotation");
+                .Field("FixedRotation", &RigidBody2DComponent::FixedRotation).DisplayName("Fixed Rotation")
+                .Field("GravityScale",   &RigidBody2DComponent::GravityScale).DisplayName("Gravity Scale").Speed(0.05f).Range(-100.0, 100.0)
+                .Field("LinearDamping",  &RigidBody2DComponent::LinearDamping).DisplayName("Linear Damping").Speed(0.02f).Range(0.0, 1000.0)
+                .Field("AngularDamping", &RigidBody2DComponent::AngularDamping).DisplayName("Angular Damping").Speed(0.02f).Range(0.0, 1000.0)
+                .Field("AllowSleeping",  &RigidBody2DComponent::AllowSleeping).DisplayName("Allow Sleeping")
+                .Field("Continuous",     &RigidBody2DComponent::Continuous)
+                .Field("Layer",          &RigidBody2DComponent::Layer)
+                .Field("Mask",           &RigidBody2DComponent::Mask);
 
             ReflectComponent<BoxCollider2DComponent>("BoxCollider2DComponent", "Box Collider 2D", "Physics 2D")
                 .Flags(TypeFlags::Removable | TypeFlags::McpEditable)
@@ -624,7 +652,9 @@ namespace Nox
                 .Field("Restitution",          &BoxCollider2DComponent::Restitution).Range(0.0, 1.0).Slider()
                 .Field("RestitutionThreshold", &BoxCollider2DComponent::RestitutionThreshold).Hidden()
                 .Field("RollingResistance",    &BoxCollider2DComponent::RollingResistance).Hidden()
-                .Field("TangentSpeed",         &BoxCollider2DComponent::TangentSpeed).Hidden();
+                .Field("TangentSpeed",         &BoxCollider2DComponent::TangentSpeed).Hidden()
+                .Field("IsSensor",             &BoxCollider2DComponent::IsSensor).DisplayName("Trigger")
+                .Field("OneWay",               &BoxCollider2DComponent::OneWay).DisplayName("One Way");
 
             ReflectComponent<CircleCollider2DComponent>("CircleCollider2DComponent", "Circle Collider 2D", "Physics 2D")
                 .Flags(TypeFlags::Removable | TypeFlags::McpEditable)
@@ -635,7 +665,8 @@ namespace Nox
                 .Field("Restitution",          &CircleCollider2DComponent::Restitution).Range(0.0, 1.0).Slider()
                 .Field("RestitutionThreshold", &CircleCollider2DComponent::RestitutionThreshold).Hidden()
                 .Field("RollingResistance",    &CircleCollider2DComponent::RollingResistance).Hidden()
-                .Field("TangentSpeed",         &CircleCollider2DComponent::TangentSpeed).Hidden();
+                .Field("TangentSpeed",         &CircleCollider2DComponent::TangentSpeed).Hidden()
+                .Field("IsSensor",             &CircleCollider2DComponent::IsSensor).DisplayName("Trigger");
         }
 
         void RegisterAudioAnimationWorldComponents()
@@ -1020,11 +1051,13 @@ namespace Nox
         std::call_once(s_Once, []()
         {
             RegisterSharedEnumsAndStructs();
+            RegisterSprite2DEnums();
             RegisterLightingComponents();
             RegisterRenderingComponents();
             RegisterPhysicsComponents();
             RegisterAudioAnimationWorldComponents();
             RegisterComplexHybridComponents();
+            RegisterComponents2D();
         });
     }
 }

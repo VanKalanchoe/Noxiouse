@@ -57,7 +57,9 @@ namespace Nox
             float orthoBottom = -m_OrthographicSize  * 0.5f;
             float orthoTop = m_OrthographicSize  * 0.5f;
         
-            m_Projection = glm::ortho(orthoLeft, orthoRight, orthoBottom, orthoTop, 1.0f, 0.0f);
+            // Reversed depth like the perspective one: 1 at the near plane, 0 at the far one. A near plane behind the camera is fine.
+            const float orthoFar = m_OrthographicFar > m_OrthographicNear ? m_OrthographicFar : m_OrthographicNear + 1.0f;
+            m_Projection = glm::ortho(orthoLeft, orthoRight, orthoBottom, orthoTop, orthoFar, m_OrthographicNear);
         }
     }
 }

@@ -156,7 +156,9 @@ namespace Nox
         { ".nui", AssetType::UIDocument },
         { ".nuib", AssetType::UIDocument },
         { ".ninputaction", AssetType::InputAction },
-        { ".ninputcontext", AssetType::InputMappingContext }
+        { ".ninputcontext", AssetType::InputMappingContext },
+        { ".nspriteframes", AssetType::SpriteFrames },
+        { ".ntileset", AssetType::TileSet }
     };
 
     AssetType EditorAssetManager::GetAssetTypeFromExtension(const std::filesystem::path& extension)
@@ -1386,6 +1388,8 @@ namespace Nox
         case AssetType::Timeline:
         case AssetType::InputAction: // (contexts name actions by handle; scripts by name, which a rename changes)
         case AssetType::InputMappingContext:
+        case AssetType::SpriteFrames:
+        case AssetType::TileSet:
         case AssetType::Material:
         case AssetType::Texture2D:
         case AssetType::StaticMesh:

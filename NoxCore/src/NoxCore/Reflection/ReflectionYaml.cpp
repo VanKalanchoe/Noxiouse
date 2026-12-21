@@ -68,6 +68,12 @@ namespace Nox::ReflectionYaml
                 out << YAML::Flow << YAML::BeginSeq << v.x << v.y << v.z << v.w << YAML::EndSeq;
                 break;
             }
+            case FieldKind::IVec2:
+            {
+                const auto& v = field.ConstRef<glm::ivec2>(instance);
+                out << YAML::Flow << YAML::BeginSeq << v.x << v.y << YAML::EndSeq;
+                break;
+            }
             case FieldKind::IVec3:
             {
                 const auto& v = field.ConstRef<glm::ivec3>(instance);
@@ -171,6 +177,10 @@ namespace Nox::ReflectionYaml
                 case FieldKind::Color4:
                     if (val.IsSequence() && val.size() == 4)
                         field.Ref<glm::vec4>(instance) = { val[0].as<float>(), val[1].as<float>(), val[2].as<float>(), val[3].as<float>() };
+                    break;
+                case FieldKind::IVec2:
+                    if (val.IsSequence() && val.size() == 2)
+                        field.Ref<glm::ivec2>(instance) = { val[0].as<int32_t>(), val[1].as<int32_t>() };
                     break;
                 case FieldKind::IVec3:
                     if (val.IsSequence() && val.size() == 3)
