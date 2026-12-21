@@ -45,11 +45,26 @@ namespace Nox
     {
         m_File = file;
         m_Saved.clear();
+        for (const auto& [key, map] : m_Tracked)
+            if (key == "InspectorFavorites" || key == "InspectorOptions") map->clear();
         std::ifstream in(file, std::ios::binary);
+        std::error_code ec;
+        if (!in && (std::filesystem::exists(file, ec) || ec))
+        {
+            NOX_CORE_WARN("Cannot read {}. Section preferences will not be overwritten.", file.generic_string());
+            m_File.clear();
+            return;
+        }
         if (in)
         {
             std::stringstream text;
             text << in.rdbuf();
+            if (in.bad() || text.bad() || (text.fail() && std::filesystem::file_size(file, ec) != 0))
+            {
+                NOX_CORE_WARN("Could not read all of {}. Preserving the file.", file.generic_string());
+                m_File.clear();
+                return;
+            }
             m_Saved = Parse(text.str());
         }
         for (const auto& [key, map] : m_Tracked)

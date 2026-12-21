@@ -1,4 +1,5 @@
 #pragma once
+#include <NoxUI/Widgets/UIMenu.h>
 
 #include <functional>
 #include <string>
@@ -73,7 +74,8 @@ namespace Nox
         std::function<void(bool)> onExpandChanged,
         bool removable,
         std::function<void()> onReset,
-        std::function<void()> onRemove);
+        std::function<void()> onRemove,
+        std::function<std::vector<NoxUI::UIMenuItem>()> extra = {});
 
     // The Lucide icon of a component card, by its title (the component's display name; the Scene Hierarchy shows the same icons
     // in front of entities): "lucide:puzzle" for one without its own.

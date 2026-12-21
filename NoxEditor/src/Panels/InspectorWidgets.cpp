@@ -178,14 +178,15 @@ namespace Nox
         std::function<void(bool)> onExpandChanged,
         bool removable,
         std::function<void()> onReset,
-        std::function<void()> onRemove)
+        std::function<void()> onRemove,
+        std::function<std::vector<NoxUI::UIMenuItem>()> extra)
     {
         // The library's card (UI::UICollapsibleCard); its "..." menu: Reset Component / Remove Component.
         std::function<std::vector<NoxUI::UIMenuItem>()> menu;
-        if (onReset || (removable && onRemove))
-            menu = [onReset, removable, onRemove]()
+        if (extra || onReset || (removable && onRemove))
+            menu = [onReset, removable, onRemove, extra]()
             {
-                std::vector<NoxUI::UIMenuItem> items;
+                auto items = extra ? extra() : std::vector<NoxUI::UIMenuItem>{};
                 if (onReset)
                     items.push_back({ "Reset Component", "", onReset });
                 if (removable && onRemove)
@@ -712,6 +713,7 @@ namespace Nox
 
         // The picture (double click: the asset's editor).
         Ref<NoxUI::UIThumbnail> thumb(new NoxUI::UIThumbnail());
+        thumb->StyleClasses.emplace_back("InspectorThumbnail");
         thumb->Icon = AssetTypeIcon(iconType);
         thumb->Empty = !valid;
         thumb->Tooltip = valid ? "Double-click to open" : std::string();
