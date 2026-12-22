@@ -250,3 +250,11 @@ Panels name a class, never a size or a colour. The ones added for U9 (all in `De
 ### Inspector views
 
 Use Stack by default. Navigator adds a compact component list below the same search row. Keep lock and view options in the tab strip. Use the existing top active line. Keep 20 px below the header and 36 px component bands. Use 32 px navigator rows and 30 by 32 px icon actions. Reserve the reset column across Transform so the 34 px axis controls stay aligned. Keep the colored prefixes, right-aligned values and units in tooltips. Use 40 px square Inspector asset previews with the original open and browse actions. Review each component layout as a concept before changing it.
+
+### Inspector assignment rows · revision 3
+
+Keep the name and search controls aligned at both edges. Put Active above the search icon and Add above the three search actions. Omit the redundant Entity label. Keep action icons and Add transparent at rest with ControlHover feedback. Reserve Chrome for inputs, PanelSurface for the panel and SectionSurface for heading bands. Keep the 2 px active line on top.
+
+Use a shared label column and the same value edge for Mesh, Material, Part and Look. Reserve the trailing 60 px for Open and Actions even when an enum has neither icon. Standard asset rows use 40 px thumbnails and compact rows use 32 px thumbnails with a 34 px field. Amber text identifies changed assignments. Keep asset actions in a compact menu anchored to the control. Names open a filtered picker. Thumbnails and external-link buttons open the full asset editor. Accept compatible drops on the row.
+
+Give picker results a distinct PanelSurface row, 34 px thumbnail, narrow separating gap, hover fill and check on the current choice. Keep labels and folder details searchable. Show material assignments as rows by default. Focused Material shows one part at a time. Use imported names with numbered fallback labels. Only show Look for imported sets. Keep global rendering controls outside component cards. Edit shared materials in the Material Editor.

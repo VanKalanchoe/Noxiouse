@@ -753,7 +753,7 @@ namespace Nox
         SetMarked(*m_Star, m_FavoritesOnly);
         SetMarked(*m_Changed, m_ModifiedOnly);
         SetMarked(*m_Jump, !m_Isolate.empty());
-        m_Jump->Visible = !m_Options.Map["Navigator"];
+        m_Jump->Visible = true;
     }
 
     void InspectorPanel::InspectComponent(std::string title)
@@ -795,6 +795,10 @@ namespace Nox
             {"Stack", "", [view]() { view(false); }, false, true, !nav},
             {"Navigator", "", [view]() { view(true); }, false, true, nav},
             {"", "", {}, true},
+            {"Material Rows", "", [this]() { m_Options.Map["FocusedMaterial"] = false; m_Dirty = true; }, false, true, !m_Options.Map["FocusedMaterial"]},
+            {"Focused Material", "", [this]() { m_Options.Map["FocusedMaterial"] = true; m_Dirty = true; }, false, true, m_Options.Map["FocusedMaterial"]},
+            {"", "", {}, true},
+            {"Compact asset rows", "", [this]() { m_Options.Map["CompactAssets"] = !m_Options.Map["CompactAssets"]; m_Dirty = true; }, false, true, m_Options.Map["CompactAssets"]},
             {"Show Advanced", "", [this]() { m_Options.Map["Advanced"] = !m_Options.Map["Advanced"]; m_Dirty = true; }, false, true, m_Options.Map["Advanced"]},
             {"Expand All", "", [expand]() { expand(true); }},
             {"Collapse All", "", [expand]() { expand(false); }},
@@ -841,7 +845,8 @@ namespace Nox
         };
 
         auto addCompBtn = NoxUI::Button("Add").Tooltip("Add a component to this entity");
-        addCompBtn->StyleVariant = "primary";
+        addCompBtn->StyleClasses = {"InspectorAdd"};
+        addCompBtn->Icon = "lucide:plus";
         addCompBtn->WidthMode = NoxUI::UISizeMode::Auto;
         addCompBtn->HeightMode = NoxUI::UISizeMode::Auto;
         addCompBtn->VAlign = NoxUI::UIAlignment::Center;
@@ -907,7 +912,14 @@ namespace Nox
         m_Mode->Tooltip = "Set an axis on every selected entity or add an offset to each.";
         m_SelectionBadge->WidthMode = NoxUI::UISizeMode::Fill;
         auto selectionRow = NoxUI::HStack(4.f, {m_SelectionBadge, m_Mode}).FillWidth();
-        auto filters = NoxUI::HStack(3.f, {m_FilterBar, m_Jump, m_Star, m_Changed}).FillWidth();
+        auto searchIcon = InspectorAction("lucide:search", "Focus property search", [this]() {
+            if (auto* ctx = NoxUI::UIContext::GetCurrent())
+                ctx->SetFocus(m_FilterBar->GetChildren().front().get());
+        });
+        searchIcon->StyleClasses = {"InspectorSearchIcon"};
+        auto filterActions = NoxUI::HStack(2.f, {m_Jump, m_Star, m_Changed});
+        auto filters = NoxUI::HStack(0.f, {searchIcon, m_FilterBar, filterActions}).FillWidth();
+        filters->StyleClass = "InspectorNameRow";
         m_Navigator = NoxUI::MakeUI<NoxUI::UIScrollView>();
         m_Navigator->WidthMode = NoxUI::UISizeMode::Fill;
         m_Navigator->HeightMode = NoxUI::UISizeMode::Fixed;
@@ -960,6 +972,8 @@ namespace Nox
         m_ClipboardType.clear();
         m_Context = context;
         m_Primary = {};
+        m_CopiedMaterial = 0;
+        m_MaterialPart = 0;
         m_Selection.clear();
         m_SeenSelectionVersion = 0; // (read again for this scene)
         m_LastEntityID = 0;
@@ -983,6 +997,7 @@ namespace Nox
         m_SeenSelectionVersion = m_SelectionSource->GetVersion();
         m_Isolate.clear();
         m_OverridePage = 0;
+        m_MaterialPart = 0;
         m_Primary = m_SelectionSource->GetPrimary();
         m_Selection = m_SelectionSource->GetEntities();
         m_Dirty = true;
@@ -1019,11 +1034,22 @@ namespace Nox
             h = MixHash(h, mc.Mesh);
             h = MixHash(h, mc.SubmeshIndex);
             h = MixHash(h, mc.SubmeshCount);
+            if (mc.Mesh != 0 && AssetManager::IsAssetHandleValid(mc.Mesh))
+            {
+                if (AssetManager::GetAssetType(mc.Mesh) == AssetType::StaticMesh)
+                {
+                    if (auto* mesh = AssetManager::FindLoadedAsset<StaticMesh>(mc.Mesh))
+                        h = MixHash(h, mesh->GetSubMeshCount());
+                }
+                else if (auto* mesh = AssetManager::FindLoadedAsset<Mesh>(mc.Mesh))
+                    h = MixHash(h, mesh->GetSubMeshCount());
+            }
         }
         if (primary.HasComponent<MaterialComponent>())
         {
             const auto& mat = primary.GetComponent<MaterialComponent>();
             h = MixHash(h, 100ull + mat.MaterialAssets.size());
+            for (auto handle : mat.MaterialAssets) h = MixHash(h, handle);
             h = MixHash(h, mat.Parameters.size() * 31ull + mat.GraphParameters.size() * 7ull);
         }
         EnsureCoreComponentReflectionRegistered();
@@ -1213,6 +1239,8 @@ namespace Nox
         const std::string filterLower = ToLowerStr(m_Filter);
         Entity entity = m_Primary;
 
+        std::unordered_map<std::string, size_t> partIndices;
+        std::unordered_map<std::string, std::string> assetSearch;
         auto makeCard = [&](const std::string& title, bool removable,
                             std::function<void()> onReset,
                             std::function<void()> onRemove,
@@ -1330,15 +1358,26 @@ namespace Nox
                     any |= child->Visible;
                     continue;
                 }
-                const std::string name = label->Text, key = title + "/" + name;
+                if (title == "Mesh" || title == "Material") row->StyleVariant = m_Options.Map["CompactAssets"] ? "compactAssignment" : "assignment";
+                const std::string name = label->Text;
+                const bool part = title == "Material" && partIndices.contains(name);
+                const std::string key = part ? "Material/Slot " + std::to_string(partIndices.at(name)) :
+                    title == "Mesh" && name == "Asset" ? "Mesh/Mesh Asset" : title + "/" + name;
                 const auto base = name.substr(0, name.find(" ("));
                 const FieldDesc* field = nullptr;
                 if (type && initial)
                     for (const auto& f : type->Fields)
                         if (EditableField(f) && (base == f.Label() || base == f.Name ||
                             (title == "Transform" && name == "Position" && f.Name == "Translation") ||
-                            (title == "Mesh" && name == "Mesh Asset" && f.Name == "MeshHandle"))) { field = &f; break; }
-                auto changed = [this, field, initial, entity, type]() {
+                            (title == "Mesh" && name == "Asset" && f.Name == "MeshHandle"))) { field = &f; break; }
+                auto changed = [this, field, initial, entity, type, part, index = part ? partIndices.at(name) : size_t(0)]() {
+                    if (part)
+                    {
+                        Entity target = entity;
+                        if (!target || !target.HasComponent<MaterialComponent>()) return false;
+                        const auto& refs = target.GetComponent<MaterialComponent>().MaterialAssets;
+                        return index < refs.size() && refs[index] != 0;
+                    }
                     auto differs = [&](Entity e) {
                         return field && e && type->EntityOps.Has(e) &&
                             (field->Kind == FieldKind::String
@@ -1347,9 +1386,9 @@ namespace Nox
                     };
                     return m_Selection.size() > 1 ? std::any_of(m_Selection.begin(), m_Selection.end(), differs) : differs(entity);
                 };
-                bool advanced = base == "Submesh Count" || base == "Submesh Index" || base == "Root Bone";
+                bool advanced = (title == "Mesh" && (base == "Submesh Count" || base == "Submesh Index")) || (!part && base == "Root Bone");
                 bool favorite = m_Favorites.Map.contains(key) && m_Favorites.Map.at(key);
-                if ((!match && !MatchesFilter(filterLower, name)) || (m_FavoritesOnly && !favorite) ||
+                if ((!match && !MatchesFilter(filterLower, name) && (!assetSearch.contains(key) || !MatchesFilter(filterLower, assetSearch.at(key)))) || (m_FavoritesOnly && !favorite) ||
                     (m_ModifiedOnly && !changed()) || (advanced && filterLower.empty() && !favorite && !m_Options.Map["Advanced"]))
                 {
                     child->Visible = false;
@@ -1359,16 +1398,16 @@ namespace Nox
                 auto reset = [field, initial, write]() {
                     if (field) write({{field->Name, InspectorValue(*field, initial)}});
                 };
-                row->SetLabelMenu([this, key, favorite, changed, reset]() {
+                row->SetLabelMenu([this, key, favorite, changed, reset, field]() {
                     std::vector<NoxUI::UIMenuItem> items;
                     items.push_back({favorite ? "Remove Favorite" : "Add Favorite", "", [this, key, favorite]() {
                         m_Favorites.Map[key] = !favorite;
                         m_Dirty = true;
                     }});
-                    if (changed()) items.push_back({"Reset to Default", "", reset});
+                    if (field && changed()) items.push_back({"Reset to Default", "", reset});
                     return items;
                 });
-                if (field)
+                if (field && !(title == "Mesh" && name == "Asset"))
                 {
                     auto button = InspectorAction("lucide:rotate-ccw", "Reset to component default", reset);
                     // Reserve the action width on Transform so a reset never shifts XYZ.
@@ -1707,18 +1746,26 @@ namespace Nox
                          entity.PatchComponent<MeshComponent>();
                      },
                      [entity]() mutable { entity.RemoveComponent<MeshComponent>(); },
-                     [this, entity](CardBuilder& c) mutable
+                     [this, entity, &assetSearch](CardBuilder& c) mutable
                      {
                          auto& comp = entity.GetComponent<MeshComponent>();
-                         c.AddAssetSlot("Mesh Asset", comp.Mesh,
-                             { AssetType::MeshSource, AssetType::StaticMesh, AssetType::Mesh },
-                             [entity](AssetHandle h) mutable
-                             {
-                                 auto& mc = entity.GetComponent<MeshComponent>();
-                                 mc.Mesh = h;
-                                 mc.SubmeshIndex = 0;
-                                 entity.PatchComponent<MeshComponent>();
-                             });
+                         AssetFieldDesc mesh;
+                         mesh.AssignmentRow = true;
+                         mesh.Compact = m_Options.Map["CompactAssets"];
+                         mesh.Current = comp.Mesh;
+                         mesh.Types = {AssetType::Mesh, AssetType::StaticMesh, AssetType::MeshSource};
+                         mesh.Tooltip = AssetDisplayName(comp.Mesh);
+                         assetSearch["Mesh/Mesh Asset"] = mesh.Tooltip;
+                         mesh.OnAssign = [this, entity](AssetHandle h) mutable {
+                             if (!entity || !entity.HasComponent<MeshComponent>() || m_Context->IsEntityLocked(entity)) return;
+                             auto& mc = entity.GetComponent<MeshComponent>();
+                             mc.Mesh = h;
+                             mc.SubmeshIndex = 0;
+                             m_MaterialPart = 0;
+                             entity.PatchComponent<MeshComponent>();
+                             NotifyMutated(true);
+                         };
+                         c.AddRow("Asset", CreateAssetField(std::move(mesh)));
                          if (comp.Mesh != 0)
                          {
                              auto patch = [entity]() mutable { entity.PatchComponent<MeshComponent>(); };
@@ -1756,16 +1803,16 @@ namespace Nox
                      [entity]() mutable
                      {
                          entity.GetComponent<MaterialComponent>().MaterialAssets.clear();
-                         entity.GetComponent<MaterialComponent>().Parameters.clear();
-                         entity.GetComponent<MaterialComponent>().GraphParameters.clear();
+                         // Assignment reset leaves existing instance and graph values intact.
                          entity.PatchComponent<MaterialComponent>();
                      },
                      [entity]() mutable { entity.RemoveComponent<MaterialComponent>(); },
-                     [this, entity](CardBuilder& c) mutable
+                     [this, entity, &partIndices, &assetSearch, &filterLower](CardBuilder& c) mutable
                      {
                          auto& comp = entity.GetComponent<MaterialComponent>();
                          auto setOverride = [this, entity](size_t slot, AssetHandle material) mutable
                          {
+                             if (!entity || !entity.HasComponent<MaterialComponent>() || m_Context->IsEntityLocked(entity)) return;
                              auto& mc = entity.GetComponent<MaterialComponent>();
                              if (mc.MaterialAssets.size() <= slot)
                                  mc.MaterialAssets.resize(slot + 1, AssetHandle(0));
@@ -1776,354 +1823,159 @@ namespace Nox
                              NotifyMutated(true);
                          };
 
-                         const std::vector<std::string> variants = MaterialVariants::List(*m_Context, entity);
-                         if (!variants.empty())
-                         {
-                             const auto current = MaterialVariants::Current(*m_Context, entity);
-                             std::vector<std::string> varItems = { "Default" };
-                             int selected = current && current->empty() ? 0 : -1;
-                             for (size_t i = 0; i < variants.size(); ++i)
-                             {
-                                 varItems.push_back(variants[i]);
-                                 if (current && *current == variants[i])
-                                     selected = static_cast<int>(i) + 1;
-                             }
-                             c.AddEnum("Material Variant", varItems, std::max(selected, 0), [this, entity, variants](int idx)
-                             {
-                                 MaterialVariants::Select(*m_Context, entity, idx == 0 ? "" : variants[static_cast<size_t>(idx - 1)]);
-                             });
-                         }
-
                          const std::vector<AssetHandle>* meshMaterials = nullptr;
-                         size_t firstSlot = 0;
-                         size_t slotEnd = comp.MaterialAssets.size();
+                         size_t first = 0, end = comp.MaterialAssets.size();
+                         std::vector<std::string> names;
                          if (entity.HasComponent<MeshComponent>())
                          {
                              const auto& mc = entity.GetComponent<MeshComponent>();
-                             const AssetType meshType = AssetManager::GetAssetType(mc.Mesh);
-                             if (meshType == AssetType::StaticMesh)
-                             {
-                                 if (const StaticMesh* sm = AssetManager::FindLoadedAsset<StaticMesh>(mc.Mesh))
-                                     meshMaterials = &sm->GetMaterialAssets();
-                             }
-                             else if (meshType == AssetType::Mesh || meshType == AssetType::MeshSource)
-                             {
-                                 if (const Mesh* m = AssetManager::FindLoadedAsset<Mesh>(mc.Mesh))
-                                     meshMaterials = &m->GetMaterialAssets();
-                             }
-
-                             if (meshMaterials)
-                             {
-                                 slotEnd = meshMaterials->size();
-                                 if (!m_MaterialShowAll)
+                             auto bind = [&](const auto* mesh) {
+                                 if (!mesh) return;
+                                 meshMaterials = &mesh->GetMaterialAssets();
+                                 end = std::max({end, meshMaterials->size(), mesh->GetSubMeshCount()});
+                                 names.resize(end);
+                                 for (size_t i = 0; i < mesh->GetSubMeshCount(); ++i)
+                                     names[i] = mesh->GetSubmeshName(i);
+                                 if (!m_Options.Map["Advanced"] && (filterLower.empty() || MatchesFilter(filterLower, "Material")) && !m_ModifiedOnly && !m_FavoritesOnly)
                                  {
-                                     firstSlot = std::min<size_t>(mc.SubmeshIndex, slotEnd);
+                                     first = std::min<size_t>(mc.SubmeshIndex, end);
                                      if (mc.SubmeshCount != UINT32_MAX)
-                                         slotEnd = std::min<size_t>(firstSlot + std::max(mc.SubmeshCount, 1u), slotEnd);
+                                         end = std::min(end, first + std::max(mc.SubmeshCount, 1u));
                                  }
+                             };
+                             if (mc.Mesh != 0 && AssetManager::IsAssetHandleValid(mc.Mesh))
+                             {
+                                 const auto type = AssetManager::GetAssetType(mc.Mesh);
+                                 if (type == AssetType::StaticMesh) bind(AssetManager::FindLoadedAsset<StaticMesh>(mc.Mesh));
+                                 else if (type == AssetType::Mesh || type == AssetType::MeshSource) bind(AssetManager::FindLoadedAsset<Mesh>(mc.Mesh));
                              }
                          }
-
-                         if (meshMaterials)
+                         if (!end) end = 1;
+                         names.resize(end);
+                         if (first >= end) first = 0;
+                         std::vector<std::string> parts;
+                         for (size_t slot = first; slot < end; ++slot)
                          {
-                             auto rangeRow = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Horizontal, 0.0f);
-                             rangeRow->StyleClass = "FieldRow";
-                             rangeRow->WidthMode = NoxUI::UISizeMode::Fill;
-                             rangeRow->VAlign = NoxUI::UIAlignment::Center;
-                             auto rangeLbl = NoxUI::Label(slotEnd > firstSlot
-                                 ? ("Slots " + std::to_string(firstSlot) + "-" + std::to_string(slotEnd - 1) + " of " + std::to_string(meshMaterials->size()))
-                                 : ("No mesh slots (" + std::to_string(meshMaterials->size()) + " total)"));
-                             rangeLbl->StyleClass = "InspectorNote";
-                             rangeLbl->WidthMode = NoxUI::UISizeMode::Fill;
-                             rangeLbl->FlexWeight = 1.0f;
-                             rangeRow->AddChild(rangeLbl);
-
-                             auto showAllBtn = NoxUI::Button(m_MaterialShowAll ? "Entity Slots" : "Show All", [this]()
-                             {
-                                 m_MaterialShowAll = !m_MaterialShowAll;
+                             std::string name = names[slot];
+                             if (name.empty() || name == "Default")
+                                 name = end == 1 ? "Material" : "Part " + std::to_string(slot + 1);
+                             const auto baseName = name;
+                             for (size_t suffix = 2; partIndices.contains(name) || name == "Part" || name == "Look"; ++suffix)
+                                 name = baseName + " (" + std::to_string(suffix) + ")";
+                             partIndices[name] = slot;
+                             parts.push_back(name);
+                         }
+                         // Leave the same trailing column as the Open and Actions icons.
+                         auto addChoice = [&c](const std::string& label, const Ref<NoxUI::UIDropdown>& choice, const std::string& tip) {
+                             choice->WidthMode = NoxUI::UISizeMode::Fill;
+                             auto field = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Horizontal, 0.f);
+                             field->StyleClass = "InspectorAsset";
+                             field->WidthMode = NoxUI::UISizeMode::Fill;
+                             field->AddChild(choice);
+                             auto space = NoxUI::MakeUI<NoxUI::UIElement>();
+                             space->StyleClass = "AssignmentRail";
+                             field->AddChild(space);
+                             c.AddRow(label, field, tip);
+                         };
+                         const bool focused = m_Options.Map["FocusedMaterial"] && parts.size() > 1 &&
+                             filterLower.empty() && !m_ModifiedOnly && !m_FavoritesOnly;
+                         if (focused)
+                         {
+                             if (m_MaterialPart < first || m_MaterialPart >= end) m_MaterialPart = first;
+                             auto choosePart = NoxUI::MakeUI<NoxUI::UIDropdown>(c.Context, parts, static_cast<int>(m_MaterialPart - first), [this, first](int idx) {
+                                 if (idx >= 0) m_MaterialPart = first + size_t(idx);
                                  m_Dirty = true;
                              });
-                             rangeRow->AddChild(showAllBtn);
-                             c.Body->AddChild(rangeRow);
+                             addChoice("Part", choosePart, "Choose which part to assign.");
+                             partIndices["Material"] = m_MaterialPart;
                          }
-                         else if (slotEnd == 0)
+                         for (size_t slot = first; slot < end; ++slot)
                          {
-                             slotEnd = 1;
-                         }
-
-                         slotEnd = std::min<size_t>(slotEnd, firstSlot + 64);
-
-                         for (size_t slot = firstSlot; slot < slotEnd; ++slot)
-                         {
-                             const AssetHandle overrideHandle = slot < comp.MaterialAssets.size() ? comp.MaterialAssets[slot] : AssetHandle(0);
-                             AssetHandle handle = overrideHandle;
-                             if (handle == 0 && meshMaterials && slot < meshMaterials->size())
-                                 handle = (*meshMaterials)[slot];
-                             const bool overridden = (meshMaterials != nullptr && overrideHandle != 0);
-                             const bool validMat = (handle != 0 && AssetManager::IsAssetHandleValid(handle) &&
-                                                    AssetManager::GetAssetType(handle) == AssetType::Material);
-
-                             std::string matLabel = validMat ? AssetDisplayName(handle) : std::string();
-                             if (overridden && validMat)
-                                 matLabel += " *";
-
-                             // One row per slot:  [>] [ the material's name ] [Edit] [...]
-                             //   [>]    its properties right here, under the row (Godot's and Unity's way: the resource opens in
-                             //          place) -- for a quick change without leaving the entity;
-                             //   name   picks another material;
-                             //   Edit   the Material Editor panel (Unreal's way: the asset in its own editor) -- for real work on it;
-                             //   [...]  Make Unique, Reset to the mesh's material.
-                             Ref<Material> slotMaterial = validMat ? AssetManager::GetAsset<Material>(handle) : nullptr;
-                             const std::string expandKey = "MatInline_" + std::to_string(slot) + "_" + std::to_string(static_cast<uint64_t>(handle));
-                             const bool inlineOpen = slotMaterial && m_AssetSections.contains(expandKey) && m_AssetSections[expandKey];
-
-                             // The small buttons under the material's name (an asset field's row, after Use Selected / Find).
-                             std::vector<Ref<NoxUI::UIElement>> slotButtons;
-
-                             // The material's properties under the row, set in a little so they read as belonging to it. Built the
-                             // first time they are shown; opening and closing then only shows and hides them (a rebuild of the
-                             // whole Inspector for it lost the focus and the work).
-                             Ref<NoxUI::UIStackBox> inlineBody;
-                             std::function<void()> fillInline;
-                             if (slotMaterial)
-                             {
-                                 inlineBody = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Vertical, 6.0f);
-                                 inlineBody->WidthMode = NoxUI::UISizeMode::Fill;
-                                 inlineBody->StyleClass = "Card";
-                                 inlineBody->DrawBackground = true;
-                                 inlineBody->PaddingFromStyle = true;
-                                 inlineBody->Visible = inlineOpen;
-                                 fillInline = [this, handle, slotMaterial, body = inlineBody, mutate = c.OnMutate, uiContext = c.Context]()
+                             if (focused && slot != m_MaterialPart) continue;
+                             const AssetHandle assigned = slot < comp.MaterialAssets.size() ? comp.MaterialAssets[slot] : AssetHandle(0);
+                             AssetHandle handle = assigned;
+                             if (handle == 0 && meshMaterials && slot < meshMaterials->size()) handle = (*meshMaterials)[slot];
+                             const bool valid = handle != 0 && AssetManager::IsAssetHandleValid(handle) &&
+                                                AssetManager::GetAssetType(handle) == AssetType::Material;
+                             const auto& part = parts[slot - first];
+                             AssetFieldDesc mat;
+                             mat.Current = valid ? handle : AssetHandle(0);
+                             mat.Types = {AssetType::Material};
+                             mat.AssignmentRow = true;
+                             mat.Compact = m_Options.Map["CompactAssets"];
+                             mat.Overridden = assigned != 0;
+                             mat.EmptyText = meshMaterials ? "Use mesh default" : "Clear material";
+                             mat.Placeholder = handle != 0 ? "Missing material" : "None";
+                             mat.Tooltip = part + " · " + (valid ? AssetDisplayName(handle) : mat.Placeholder);
+                             assetSearch["Material/Slot " + std::to_string(slot)] = mat.Tooltip;
+                             mat.OnAssign = [setOverride, slot](AssetHandle picked) mutable { setOverride(slot, picked); };
+                             mat.ExtraActions = [this, handle, assigned, valid, slot, setOverride, hasMesh = meshMaterials != nullptr]() mutable {
+                                 std::vector<NoxUI::UIMenuItem> items;
+                                 items.push_back({"Copy material", "", [this, handle]() { m_CopiedMaterial = handle; }, false, valid});
+                                 const bool canPaste = m_CopiedMaterial != 0 && AssetManager::IsAssetHandleValid(m_CopiedMaterial) &&
+                                     AssetManager::GetAssetType(m_CopiedMaterial) == AssetType::Material;
+                                 items.push_back({"Paste material", "", [this, slot, setOverride]() mutable {
+                                     setOverride(slot, m_CopiedMaterial);
+                                 }, false, canPaste});
+                                 Ref<Material> slotMaterial = valid && AssetManager::IsAssetHandleValid(handle)
+                                     ? AssetManager::GetAsset<Material>(handle) : nullptr;
+                                 // An independent copy of the material's asset, assigned to this slot.
+                                 std::function<void()> makeUnique;
+                                 if (slotMaterial)
                                  {
-                                     if (!body->GetChildren().empty())
-                                         return;
-                                     // The unsaved line on top, then the material's sections (DetailsSections: the Material
-                                     // window's, flat with a line between them, as Unreal's Details panel shows a category's).
-                                     auto top = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Vertical, 6.0f);
-                                     top->WidthMode = NoxUI::UISizeMode::Fill;
-                                     auto sectionList = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Vertical, 0.0f);
-                                     sectionList->StyleClass = "InspectorSections";
-                                     sectionList->WidthMode = NoxUI::UISizeMode::Fill;
-                                     body->AddChild(top);
-                                     body->AddChild(sectionList);
-                                     DetailsSections sections(sectionList, uiContext, m_AssetSections, "MatInlineSection_", {}, mutate);
-                                     for (const DetailsSections::Info& info : MaterialDetailsSections())
-                                         sections.Add(info);
-                                     InspectorCardBuilder inlineBuilder{ top, mutate, uiContext };
-                                     MaterialPropertiesCallbacks callbacks{ m_OnOpenAsset, [this]() { m_Dirty = true; }, true };
-                                     callbacks.Section = [&sections](const std::string& title) { return sections.Builder(title); };
-                                     PopulateMaterialPropertiesUI(handle, slotMaterial->GetData(), inlineBuilder, m_AssetSections, callbacks);
-                                     sections.Finish();
-                                 };
-                                 Ref<NoxUI::UIElement> toggle = CreateExpandToggle(inlineOpen,
-                                     [this, expandKey, body = inlineBody, fillInline](bool open)
+                                     makeUnique = [handle, mat = slotMaterial, slot, setOverride]() mutable
                                      {
-                                         m_AssetSections[expandKey] = open;
-                                         if (open)
-                                             fillInline();
-                                         body->Visible = open;
-                                     },
-                                     "Show or hide this material's properties here");
-                                 toggle->StyleClasses = { "AssetFieldButton" };
-                                 slotButtons.push_back(toggle);
-                             }
-
-                             if (validMat && m_OnOpenAsset)
-                                 slotButtons.push_back(MakeAssetFieldButton("lucide:pencil", "Open in the Material Editor",
-                                     [this, handle]() { m_OnOpenAsset(handle); }));
-
-                             // An independent copy of the material's asset, assigned to this slot.
-                             std::function<void()> makeUnique;
-                             if (slotMaterial)
-                             {
-                                 makeUnique = [handle, mat = slotMaterial, slot, setOverride]() mutable
-                                 {
-                                     if (!Project::GetActive() || !Project::GetActive()->GetEditorAssetManager())
-                                         return;
-                                     auto mgr = Project::GetActive()->GetEditorAssetManager();
-                                     const auto& metadata = mgr->GetMetadata(handle);
-                                     std::filesystem::path uniquePath = metadata.FilePath.parent_path() /
-                                         (metadata.FilePath.stem().string() + "_Instance_" +
-                                          std::to_string(static_cast<uint64_t>(AssetHandle())) + ".nmat");
-                                     if (MaterialSerializer::Serialize(Project::GetActiveAssetDirectory() / uniquePath, mat->GetData()))
-                                     {
-                                         mgr->ImportAsset(uniquePath, uniquePath, AssetType::Material);
-                                         for (const auto& [uniqueHandle, uniqueMeta] : mgr->GetAssetRegistry())
+                                         if (!Project::GetActive() || !Project::GetActive()->GetEditorAssetManager())
+                                             return;
+                                         auto mgr = Project::GetActive()->GetEditorAssetManager();
+                                         const auto& metadata = mgr->GetMetadata(handle);
+                                         std::filesystem::path uniquePath = metadata.FilePath.parent_path() /
+                                             (metadata.FilePath.stem().string() + "_Instance_" +
+                                              std::to_string(static_cast<uint64_t>(AssetHandle())) + ".nmat");
+                                         std::error_code ec;
+                                         if (std::filesystem::exists(Project::GetActiveAssetDirectory() / uniquePath, ec) || ec) return;
+                                         if (MaterialSerializer::Serialize(Project::GetActiveAssetDirectory() / uniquePath, mat->GetData()))
                                          {
-                                             if (uniqueMeta.Type == AssetType::Material && uniqueMeta.FilePath == uniquePath)
+                                             mgr->ImportAsset(uniquePath, uniquePath, AssetType::Material);
+                                             for (const auto& [uniqueHandle, uniqueMeta] : mgr->GetAssetRegistry())
                                              {
-                                                 setOverride(slot, uniqueHandle);
-                                                 break;
+                                                 if (uniqueMeta.Type == AssetType::Material && uniqueMeta.FilePath == uniquePath)
+                                                 {
+                                                     setOverride(slot, uniqueHandle);
+                                                     break;
+                                                 }
                                              }
                                          }
-                                     }
-                                 };
-                             }
-                             const bool canReset = overridden || (!meshMaterials && overrideHandle != 0);
-                             const bool hasMeshMaterials = meshMaterials != nullptr;
-                             if (makeUnique || canReset)
-                             {
-                                 Ref<NoxUI::UIElement> more = CreateMoreButton(
-                                     [makeUnique, canReset, hasMeshMaterials, slot, setOverride](const NoxUI::UIRect& bounds) mutable
-                                     {
-                                         NoxUI::UIContext* curCtx = NoxUI::UIContext::GetCurrent();
-                                         if (!curCtx)
-                                             return;
-                                         std::vector<NoxUI::UIMenuItem> items;
-                                         if (makeUnique)
-                                         {
-                                             NoxUI::UIMenuItem item;
-                                             item.Label = "Make Unique";
-                                             item.Tooltip = "Create an independent copy of this material asset and assign it to this slot";
-                                             item.OnTrigger = makeUnique;
-                                             items.push_back(std::move(item));
-                                         }
-                                         if (canReset)
-                                         {
-                                             NoxUI::UIMenuItem item;
-                                             item.Label = hasMeshMaterials ? "Reset to Mesh Material" : "Clear Material";
-                                             item.OnTrigger = [slot, setOverride]() mutable { setOverride(slot, AssetHandle(0)); };
-                                             items.push_back(std::move(item));
-                                         }
-                                         NoxUI::UIMenuPopup::ShowPopupMenu(*curCtx, bounds, std::move(items), true);
-                                     },
-                                     "Material options: Make Unique, Reset");
-                                 more->StyleClasses = { "AssetFieldButton" };
-                                 slotButtons.push_back(more);
-                             }
-
-                             // The material in an asset field (its picture, its name with "*" when this entity overrides the
-                             // mesh's); the list's first row goes back to the mesh's material (or clears the slot).
-                             AssetFieldDesc matField;
-                             matField.Current = validMat ? handle : AssetHandle(0);
-                             matField.Types = { AssetType::Material };
-                             matField.Name = matLabel;
-                             matField.Placeholder = meshMaterials ? "Default Mesh Material" : "None";
-                             matField.EmptyText = meshMaterials ? "Use Mesh Material" : "None";
-                             matField.Tooltip = overridden ? "Overridden on this entity. Click to pick another material."
-                                                           : "Click to pick a material for this slot.";
-                             matField.OnAssign = [slot, setOverride](AssetHandle picked) mutable { setOverride(slot, picked); };
-                             matField.OnOpen = [handle, overrideHandle, empty = matField.EmptyText, slot, setOverride](const NoxUI::UIRect& bounds) mutable
-                             {
-                                 NoxUI::UIContext* curCtx = NoxUI::UIContext::GetCurrent();
-                                 if (!curCtx)
-                                     return;
-                                 ShowSearchableAssetPicker(*curCtx, bounds, empty, overrideHandle != 0 ? overrideHandle : handle,
-                                     CollectAssetPickerOptions({ AssetType::Material }),
-                                     [slot, setOverride](AssetHandle picked) mutable { setOverride(slot, picked); }, false);
-                             };
-                             matField.Buttons = std::move(slotButtons);
-                             c.AddRow("Slot " + std::to_string(slot), CreateAssetField(std::move(matField)));
-
-                             if (inlineBody)
-                             {
-                                 if (inlineOpen)
-                                     fillInline();
-                                 c.Body->AddChild(inlineBody);
-                             }
-                         }
-
-                         // Dynamic Material Instance Parameters (Built-in & Graph parameters per entity/slot)
-                         c.AddSubheader("Dynamic Parameters", "Per-entity parameter overrides over slot materials.");
-                         for (size_t i = 0; i < comp.Parameters.size(); ++i)
-                         {
-                             MaterialComponent::Parameter& param = comp.Parameters[i];
-                             const std::string pname = MaterialParameters::Name(param.Name);
-                             if (MaterialParameters::ComponentCount(param.Name) == 3)
-                                 c.AddColor3(pname, reinterpret_cast<glm::vec3*>(&param.Value));
-                             else
-                                 c.AddFloat(pname, &param.Value.x, 0.01f, 0.0f,
-                                     param.Name == MaterialParameter::EmissiveStrength ? 1000.0f : 1.0f);
-
-                             auto metaRow = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Horizontal, 0.0f);
-                             metaRow->StyleClass = "FieldRow";
-                             metaRow->WidthMode = NoxUI::UISizeMode::Fill;
-                             int32_t slotNum = param.Slot == UINT32_MAX ? -1 : static_cast<int32_t>(param.Slot);
-                             auto slotDrag = NoxUI::MakeUI<NoxUI::UIDragScalar>(static_cast<float>(slotNum), 0.1f, [this, &comp, i](float v)
-                             {
-                                 if (i < comp.Parameters.size())
-                                 {
-                                     int iv = static_cast<int>(std::round(v));
-                                     comp.Parameters[i].Slot = iv < 0 ? UINT32_MAX : static_cast<uint32_t>(iv);
-                                     NotifyMutated(false);
+                                     };
                                  }
-                             });
-                             slotDrag->Format = "{:.0f}";
-                             slotDrag->Min = -1.0f;
-                             slotDrag->Max = 1024.0f;
-                             slotDrag->WidthMode = NoxUI::UISizeMode::Fill;
-                             slotDrag->FlexWeight = 1.0f;
-                             slotDrag->Tooltip = "Target slot (-1 = all slots)";
-                             metaRow->AddChild(slotDrag);
-
-                             auto rmBtn = NoxUI::Button("x", [this, entity, i]() mutable
-                             {
-                                 auto& mc = entity.GetComponent<MaterialComponent>();
-                                 if (i < mc.Parameters.size())
-                                     mc.Parameters.erase(mc.Parameters.begin() + static_cast<ptrdiff_t>(i));
-                                 entity.PatchComponent<MaterialComponent>();
-                                 NotifyMutated(true);
-                             });
-                             rmBtn->IconReplacesText = true;
-                             rmBtn->StyleClasses = { "RowIcon" }; // (a square button of the row's height)
-                             metaRow->AddChild(rmBtn);
-                             c.AddRow("  Target Slot (-1=All)", metaRow);
+                                 if (makeUnique) items.push_back({"Make Unique", "", makeUnique});
+                                 if (assigned != 0) items.push_back({hasMesh ? "Use mesh default" : "Clear material", "",
+                                     [slot, setOverride]() mutable { setOverride(slot, AssetHandle(0)); }});
+                                 return items;
+                             };
+                             c.AddRow(focused ? "Material" : part, CreateAssetField(std::move(mat)));
                          }
-
-                         for (size_t i = 0; i < comp.GraphParameters.size(); ++i)
+                         const auto variants = MaterialVariants::List(*m_Context, entity);
+                         if (!variants.empty())
                          {
-                             MaterialComponent::GraphParameter& gp = comp.GraphParameters[i];
-                             if (gp.IsTexture)
-                             {
-                                 auto assets = Project::GetActive() ? Project::GetActive()->GetEditorAssetManager() : nullptr;
-                                 const AssetHandle th = (assets && !gp.Texture.empty()) ? assets->FindHandleByPath(gp.Texture, AssetType::Texture2D) : AssetHandle(0);
-                                 c.AddAssetSlot(gp.Name, th, { AssetType::Texture2D }, [assets, &gp](AssetHandle h)
-                                 {
-                                     gp.Texture = (h != 0 && assets) ? assets->GetMetadata(h).FilePath.generic_string() : std::string();
-                                 });
-                             }
-                             else
-                             {
-                                 c.AddFloat(gp.Name, &gp.Value.x, 0.01f);
-                             }
-
-                             auto rmBtn = NoxUI::Button("Remove " + gp.Name, [this, entity, i]() mutable
-                             {
-                                 auto& mc = entity.GetComponent<MaterialComponent>();
-                                 if (i < mc.GraphParameters.size())
-                                     mc.GraphParameters.erase(mc.GraphParameters.begin() + static_cast<ptrdiff_t>(i));
-                                 entity.PatchComponent<MaterialComponent>();
-                                 NotifyMutated(true);
+                             const auto current = MaterialVariants::Current(*m_Context, entity);
+                             std::vector<std::string> looks{"Default"};
+                             looks.insert(looks.end(), variants.begin(), variants.end());
+                             int index = 0;
+                             if (!current) { index = static_cast<int>(looks.size()); looks.push_back("Custom"); }
+                             else if (!current->empty())
+                                 index = static_cast<int>(std::find(looks.begin(), looks.end(), *current) - looks.begin());
+                             auto chooseLook = NoxUI::MakeUI<NoxUI::UIDropdown>(c.Context, looks, index, [this, entity, variants](int idx) mutable {
+                                 m_Dirty = true;
+                                 if (idx < 0 || size_t(idx) > variants.size()) return;
+                                 ConfirmInspector("Apply look", "Replace material assignments on this model and its children?",
+                                     [this, entity, look = idx ? variants[idx - 1] : std::string()]() mutable {
+                                         if (entity && !m_Context->IsEntityLocked(entity) && MaterialVariants::Select(*m_Context, entity, look))
+                                             NotifyMutated(true);
+                                     });
                              });
-                             c.AddRow("", rmBtn);
+                             addChoice("Look", chooseLook, "Imported material sets for this model and its children.");
                          }
-
-                         auto addParamBtn = NoxUI::Button("Add Parameter");
-                         NoxUI::UIButton* addParamPtr = addParamBtn.Get().get();
-                         addParamBtn->OnClick = [this, addParamPtr, entity]() mutable
-                         {
-                             NoxUI::UIContext* curCtx = NoxUI::UIContext::GetCurrent();
-                             if (!curCtx)
-                                 return;
-                             std::vector<NoxUI::UIMenuItem> items;
-                             for (uint8_t idx = 0; idx < static_cast<uint8_t>(MaterialParameter::Count); ++idx)
-                             {
-                                 const MaterialParameter kind = static_cast<MaterialParameter>(idx);
-                                 items.push_back({ MaterialParameters::Name(kind), "", [this, entity, kind]() mutable
-                                 {
-                                     MaterialComponent::Parameter p;
-                                     p.Name = kind;
-                                     p.Value = kind == MaterialParameter::BaseColor ? glm::vec4(1.0f)
-                                             : kind == MaterialParameter::EmissiveStrength ? glm::vec4(1.0f)
-                                             : kind == MaterialParameter::Roughness ? glm::vec4(0.5f) : glm::vec4(0.0f);
-                                     entity.GetComponent<MaterialComponent>().Parameters.push_back(p);
-                                     entity.PatchComponent<MaterialComponent>();
-                                     NotifyMutated(true);
-                                 } });
-                             }
-                             NoxUI::UIMenuPopup::ShowPopupMenu(*curCtx, addParamPtr->GetBounds(), std::move(items), false);
-                         };
-                         c.AddRow("Parameters", addParamBtn);
                      });
         }
 
