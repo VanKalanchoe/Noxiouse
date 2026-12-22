@@ -460,18 +460,16 @@ namespace Nox
 
         NOX_CORE_INFO("Auto-Reimporting asset from source: {}", metadata.SourceFilePath.string());
 
-        // 1. Delete the old cooked cache (.nsmesh/.nmesh) so the Importer is forced to re-cook the GLTF
+        // 1. Without its hash the old cook (.nsmesh / .nmesh) is out of date: the importer cooks the source again. The cook itself stays
+        // until then -- its materials tell what was edited in the engine since (MeshImporter: FollowSource).
         if (metadata.Type == AssetType::Mesh || metadata.Type == AssetType::StaticMesh ||
             metadata.Type == AssetType::MeshSource || metadata.Type == AssetType::SkeletalMesh)
         {
             auto cookedPath = Project::GetActiveAssetDirectory() / metadata.FilePath;
             auto ext = cookedPath.extension();
-            if ((ext == ".nsmesh" || ext == ".nmesh") && std::filesystem::exists(cookedPath))
-            {
-                std::filesystem::remove(cookedPath);
-                if (std::filesystem::exists(cookedPath.string() + ".hash"))
-                    std::filesystem::remove(cookedPath.string() + ".hash");
-            }
+            std::error_code error;
+            if (ext == ".nsmesh" || ext == ".nmesh")
+                std::filesystem::remove(cookedPath.string() + ".hash", error);
         }
         else if (metadata.Type == AssetType::Texture2D && metadata.FilePath.lexically_normal() != metadata.SourceFilePath.lexically_normal())
         {
@@ -1139,17 +1137,34 @@ namespace Nox
             if (registered != 0)
             {
                 AssetMetadata& metadata = m_AssetRegistry.at(registered);
+                // Registered as its own source although it is what the picture was cooked into (found on disk before the model named the
+                // picture): a changed picture would never be read. The picture is its source.
+                const bool ownSource = !m_ReadOnly && metadata.SourceFilePath.lexically_normal() == metadata.FilePath.lexically_normal() &&
+                                       metadata.FilePath.extension() == ".ntex" && relativePath.extension() != ".ntex" &&
+                                       std::filesystem::exists(assetDirectory / relativePath);
+                if (ownSource)
+                {
+                    metadata.SourceFilePath = relativePath;
+                    IndexPath(registered, metadata);
+                    texturesNeedingRecook.push_back(registered);
+                    registryChanged = true;
+                }
                 const nri::ImageFormat expectedFormat = sRGB ? NRI_FORMAT_SRGBA8 : NRI_FORMAT_RGBA8;
                 // (Read-only: the cooked texture is taken as it is; correcting it means cooking again.) A normal map registered
                 // before compression settings existed becomes BC5 here, once; a compression chosen by hand otherwise stays.
-                const bool compressionChanges = compression == TextureCompression::Normalmap &&
-                                                metadata.TextureSpec.compression == TextureCompression::Default;
+                // (A picture taken out of the model keeps its number, not its content: one that was the normal map before the model
+                // was exported again is color data now.)
+                const bool extracted = relativePath.filename().string().find("_tex_") != std::string::npos;
+                const bool compressionChanges =
+                    (compression == TextureCompression::Normalmap && metadata.TextureSpec.compression == TextureCompression::Default) ||
+                    (extracted && compression == TextureCompression::Default && metadata.TextureSpec.compression == TextureCompression::Normalmap);
                 if ((metadata.TextureSpec.format != expectedFormat || compressionChanges) && !m_ReadOnly)
                 {
                     metadata.TextureSpec.format = expectedFormat;
                     if (compressionChanges)
                         metadata.TextureSpec.compression = compression;
-                    texturesNeedingRecook.push_back(registered);
+                    if (!ownSource)
+                        texturesNeedingRecook.push_back(registered);
                     registryChanged = true;
                 }
                 return;
@@ -2921,7 +2936,15 @@ namespace Nox
 
                 // What a registered picture beside it was cooked into (Hero.png -> Hero.ntex) is that texture, not one of its own.
                 if (ext == ".ntex" && std::ranges::any_of(std::array{ ".png", ".jpg", ".jpeg", ".tga", ".bmp", ".hdr", ".dds", ".ktx2" }, [&](const char* source)
-                    { return registeredPaths.contains(std::filesystem::path(relativePath).replace_extension(source).generic_string()); }))
+                    {
+                        // (On disk is enough: the model that names the picture may be registered after this scan. A picture's cook lies
+                        // beside it or in the Textures folder below it: GeneratedAssetPath.)
+                        const std::filesystem::path beside = std::filesystem::path(relativePath).replace_extension(source);
+                        std::error_code pictureError;
+                        return registeredPaths.contains(beside.generic_string()) || std::filesystem::exists(assetDir / beside, pictureError) ||
+                               (beside.parent_path().filename() == "Textures" &&
+                                std::filesystem::exists(assetDir / beside.parent_path().parent_path() / beside.filename(), pictureError));
+                    }))
                     continue;
 
                 // insert() returning false means it was already registered.

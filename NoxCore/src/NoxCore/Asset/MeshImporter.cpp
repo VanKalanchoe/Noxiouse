@@ -12,6 +12,7 @@
 #include <functional>
 #include <limits>
 #include <set>
+#include <sstream>
 #include <unordered_map>
 #include <unordered_set>
 #include <string_view>
@@ -1267,10 +1268,87 @@ namespace Nox
                           100.0 * double(s_VerticesBeforeIndexing - s_VerticesAfterIndexing) / double(s_VerticesBeforeIndexing));
     }
 
-    // One .nmat per material, written once: edits made to it later survive a recook of the model. `materialBase` is the
-    // mesh path the material names derive from.
-    static void WriteMaterials(const std::filesystem::path& assetDirectory, const std::filesystem::path& materialBase, const MeshSubset& subset)
+    static std::string MaterialFields(const MaterialData& material)
     {
+        std::ostringstream fields;
+        MaterialSerializer::WriteFields(fields, material);
+        MaterialSerializer::WriteShadingFields(fields, material);
+        return fields.str();
+    }
+
+    // The materials of the cook that is about to be replaced (submeshes' and variants'), by name: what tells an edit made in the engine
+    // from what the model gave. Empty before the first cook and for an older layout.
+    static std::unordered_map<std::string, MaterialData> CookedMaterials(const std::filesystem::path& cookedPath, bool isStatic)
+    {
+        std::unordered_map<std::string, MaterialData> byName;
+        std::error_code error;
+        if (!std::filesystem::exists(cookedPath, error) || !MeshSerializer::IsCurrentVersion(cookedPath))
+            return byName;
+        CookedMesh cooked;
+        const bool read = isStatic
+            ? MeshSerializer::DeserializeStaticMesh(cookedPath, cooked.Submeshes, cooked.Materials, cooked.Lights, cooked.Nodes, cooked.Cameras, true)
+            : MeshSerializer::DeserializeMesh(cookedPath, cooked.Submeshes, cooked.Materials, cooked.Lights, cooked.Nodes, cooked.Cameras, true);
+        if (!read)
+            return byName;
+        for (const MaterialData& material : cooked.Materials)
+            byName.try_emplace(material.Name, material);
+        for (const MeshData& mesh : cooked.Submeshes)
+            for (const MaterialVariantMapping& mapping : mesh.MaterialVariants)
+                byName.try_emplace(mapping.Material.Name, mapping.Material);
+        return byName;
+    }
+
+    // Brings a .nmat up to its model's changed material. One nobody touched since `before` was cooked follows the model whole. In one
+    // edited in the engine the edits stay, and the texture slots nobody touched follow: a file's pictures are numbered in the order its
+    // exporter wrote them, so after an export in another order the old path is another picture (a normal map as base color).
+    static void FollowSource(const std::filesystem::path& path, const MaterialData& before, const MaterialData& now)
+    {
+        MaterialData edited;
+        if (!MaterialSerializer::Deserialize(path, edited))
+            return; // (unreadable: never written over)
+        const std::string file = MaterialFields(edited);
+        MaterialData merged = now;
+        if (file != MaterialFields(before))
+        {
+            merged = edited;
+            const auto follow = [](std::string& slot, int32_t& set, const std::string& oldPath, int32_t oldSet, const std::string& newPath, int32_t newSet)
+            {
+                if (slot != oldPath)
+                    return;
+                slot = newPath;
+                if (set == oldSet)
+                    set = newSet;
+            };
+            follow(merged.BaseColorTexturePath, merged.BaseColorTextureSet, before.BaseColorTexturePath, before.BaseColorTextureSet, now.BaseColorTexturePath, now.BaseColorTextureSet);
+            follow(merged.MetallicRoughnessTexturePath, merged.PhysicalDescriptorTextureSet, before.MetallicRoughnessTexturePath, before.PhysicalDescriptorTextureSet,
+                   now.MetallicRoughnessTexturePath, now.PhysicalDescriptorTextureSet);
+            follow(merged.NormalTexturePath, merged.NormalTextureSet, before.NormalTexturePath, before.NormalTextureSet, now.NormalTexturePath, now.NormalTextureSet);
+            follow(merged.OcclusionTexturePath, merged.OcclusionTextureSet, before.OcclusionTexturePath, before.OcclusionTextureSet, now.OcclusionTexturePath, now.OcclusionTextureSet);
+            follow(merged.EmissiveTexturePath, merged.EmissiveTextureSet, before.EmissiveTexturePath, before.EmissiveTextureSet, now.EmissiveTexturePath, now.EmissiveTextureSet);
+            follow(merged.TransmissionTexturePath, merged.TransmissionTextureSet, before.TransmissionTexturePath, before.TransmissionTextureSet,
+                   now.TransmissionTexturePath, now.TransmissionTextureSet);
+            for (const MaterialLobeTextureSlot& slot : MaterialLobeTextures)
+                follow((merged.*slot.Member).Path, (merged.*slot.Member).Set, (before.*slot.Member).Path, (before.*slot.Member).Set, (now.*slot.Member).Path, (now.*slot.Member).Set);
+        }
+        if (MaterialFields(merged) != file)
+        {
+            MaterialSerializer::Serialize(path, merged);
+            NOX_CORE_INFO("[Importer] {} follows its changed model", path.filename().string());
+        }
+    }
+
+    // One .nmat per material. A model cooked again (`before`: CookedMaterials) changes only what nobody edited in it (FollowSource).
+    // `materialBase` is the mesh path the material names derive from.
+    static void WriteMaterials(const std::filesystem::path& assetDirectory, const std::filesystem::path& materialBase, const MeshSubset& subset,
+                               const std::unordered_map<std::string, MaterialData>& before)
+    {
+        std::unordered_set<std::string> followed; // (a material of several submeshes once)
+        const auto follow = [&](const std::filesystem::path& path, const MaterialData& now)
+        {
+            const auto old = before.find(now.Name);
+            if (old != before.end() && followed.insert(now.Name).second)
+                FollowSource(path, old->second, now);
+        };
         std::error_code error;
         for (size_t index = 0; index < subset.Materials.size(); ++index)
         {
@@ -1280,6 +1358,8 @@ namespace Nox
                 std::filesystem::create_directories(materialPath.parent_path(), error);
                 MaterialSerializer::Serialize(materialPath, subset.Materials[index]);
             }
+            else
+                follow(materialPath, subset.Materials[index]);
         }
         // The materials of the variants (named, as every glTF material: MaterialAssetPath does not fall back to the index).
         for (size_t index = 0; index < subset.Meshes.size(); ++index)
@@ -1292,6 +1372,8 @@ namespace Nox
                     std::filesystem::create_directories(materialPath.parent_path(), error);
                     MaterialSerializer::Serialize(materialPath, mapping.Material);
                 }
+                else
+                    follow(materialPath, mapping.Material);
             }
         }
     }
@@ -1682,6 +1764,7 @@ namespace Nox
 
         std::error_code error;
         std::filesystem::create_directories(cookedPath.parent_path(), error);
+        const std::unordered_map<std::string, MaterialData> cookedBefore = CookedMaterials(cookedPath, isStatic);
         if (isStatic)
             MeshSerializer::SerializeStaticMesh(cookedPath, subset.Meshes, subset.Materials, lightDataList, subset.Nodes, cameraDataList);
         else
@@ -1719,7 +1802,7 @@ namespace Nox
             ReplaceClipManifest(cookedPath, clips);
         }
 
-        WriteMaterials(assetDirectory, materialBase, subset);
+        WriteMaterials(assetDirectory, materialBase, subset, cookedBefore);
 
         // Last: an interrupted cook leaves no hash, so the model is cooked again.
         Utility::saveHashToFile(cookedPath.string() + ".hash", Utility::calcul_hash_streaming(sourcePath.string()));
@@ -1810,6 +1893,7 @@ namespace Nox
             split.MeshIndex = node.MeshIndex;
             split.FilePath = directory / (name + (skinned ? ".nmesh" : ".nsmesh"));
             const std::filesystem::path cookedPath = assetDirectory / split.FilePath;
+            const std::unordered_map<std::string, MaterialData> cookedBefore = CookedMaterials(cookedPath, !skinned);
             if (skinned)
                 MeshSerializer::SerializeMesh(cookedPath, subset.Meshes, subset.Materials, {}, subset.Nodes, {});
             else
@@ -1835,7 +1919,7 @@ namespace Nox
                 }
                 ReplaceClipManifest(cookedPath, clips);
             }
-            WriteMaterials(assetDirectory, wholeFile.FilePath, subset);
+            WriteMaterials(assetDirectory, wholeFile.FilePath, subset, cookedBefore);
             Utility::saveHashToFile(cookedPath.string() + ".hash", sourceHash);
             result.push_back(std::move(split));
             if (done)
