@@ -126,8 +126,16 @@ static void TestGltfReferencedFiles()
 #include "SimSchedulerTests.inl"
 #include "GenericSystemsTests.inl"
 #include "ModelNodeTests.inl"
+#include "GameUITests.inl"
+#include "Gameplay3DTests.inl"
+#include "TilemapTests.inl"
+#include "Sprite2DTests.inl"
+#include "AudioTests.inl"
+#include "Physics2DTests.inl"
+#include "Rendering2DTests.inl"
 
 using namespace Nox;
+#include "Editor2DTests.inl"
 
 static void TestConsole()
 {
@@ -840,6 +848,46 @@ int main(int argc, char** argv)
         s_Report->flush_on(spdlog::level::trace);
     }
     const bool gsOnly = (argc > 1 && std::string_view(argv[1]) == "--gs");
+    if (argc > 1 && std::string_view(argv[1]) == "--gameplay3d")
+    {
+        TestGameplay3D();
+#ifdef NOX_TOOLS_TEST_MCP
+        TestMcp();
+        TestMcpValidation();
+        TestMcpInputPlayer();
+#endif
+        Report(s_Failed != 0, std::format("{} checks, {} failed", s_Checks, s_Failed));
+        s_Report->flush();
+        return s_Failed != 0 ? 1 : 0;
+    }
+    if (argc > 1 && std::string_view(argv[1]) == "--audio")
+    {
+        TestAudio();
+        Report(s_Failed != 0, std::format("{} checks, {} failed", s_Checks, s_Failed));
+        s_Report->flush();
+        return s_Failed != 0 ? 1 : 0;
+    }
+    if (argc > 1 && std::string_view(argv[1]) == "--physics2d")
+    {
+        TestPhysics2D();
+        Report(s_Failed != 0, std::format("{} checks, {} failed", s_Checks, s_Failed));
+        s_Report->flush();
+        return s_Failed != 0 ? 1 : 0;
+    }
+    if (argc > 1 && std::string_view(argv[1]) == "--sprites2d")
+    {
+        TestSprites2D();
+        Report(s_Failed != 0, std::format("{} checks, {} failed", s_Checks, s_Failed));
+        s_Report->flush();
+        return s_Failed != 0 ? 1 : 0;
+    }
+    if (argc > 1 && std::string_view(argv[1]) == "--editor2d")
+    {
+        TestEditor2D();
+        Report(s_Failed != 0, std::format("{} checks, {} failed", s_Checks, s_Failed));
+        s_Report->flush();
+        return s_Failed != 0 ? 1 : 0;
+    }
     if (gsOnly)
     {
         TestProjectLibrary();
@@ -895,6 +943,12 @@ int main(int argc, char** argv)
     TestSplineMeshBuilder();
     TestNavMesh3D();
     TestNavMesh2D();
+    TestTilemaps();
+    TestSprites2D();
+    TestAudio();
+    TestPhysics2D();
+    TestRendering2D();
+    TestEditor2D();
     TestNavCrowdBridgeAndReflection();
     TestProjectLibrary();
     TestStartupScreen();
@@ -905,6 +959,8 @@ int main(int argc, char** argv)
     TestSimScheduler();
     TestGenericSystemsGS2ToGS8();
     TestModelNodeWorldTransforms();
+    TestGameplay3D();
+    GameUITest::Run();
 #ifdef NOX_TOOLS_TEST_MCP
     TestMcp();
     TestMcpValidation();

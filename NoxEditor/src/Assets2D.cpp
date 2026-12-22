@@ -20,12 +20,20 @@ namespace Nox::Assets2D
         return asset ? glm::ivec2(asset->GetFullWidth(), asset->GetFullHeight()) : glm::ivec2(0);
     }
 
+    bool TextureFlipped(AssetHandle texture)
+    {
+        const AssetMetadata& metadata = AssetManager::GetMetadata(texture);
+        std::string extension = (metadata.SourceFilePath.empty() ? metadata.FilePath : metadata.SourceFilePath).extension().string();
+        std::ranges::transform(extension, extension.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        return metadata.TextureSpec.flip && extension != ".dds"; // (TextureImporter::DecodeDDS keeps a DDS as it is)
+    }
+
     glm::ivec2 GuessCell(glm::ivec2 size)
     {
         if (size.x <= 0 || size.y <= 0)
             return { 16, 16 };
-        if (size.x > size.y && size.x % size.y == 0)
-            return { size.y, size.y }; // one row of square frames
+        if (size.x >= size.y * 3 && size.x % size.y == 0)
+            return { size.y, size.y }; // one row of square frames (a sheet twice as wide as high is more often a grid)
         return { std::min(size.x, 16), std::min(size.y, 16) };
     }
 

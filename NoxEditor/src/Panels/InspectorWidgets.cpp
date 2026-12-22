@@ -1,4 +1,6 @@
 #include "InspectorWidgets.h"
+
+#include "Assets2D.h"
 #include "MaterialEdits.h"
 
 #include <algorithm>
@@ -670,14 +672,15 @@ namespace Nox
                     if (AssetManager::RequestAsset(handle) == AssetState::Ready)
                         if (const Texture2D* texture = AssetManager::FindLoadedAsset<Texture2D>(handle); texture && texture->GetDescriptorIndexSlot() != ~0u)
                         {
-                            // The middle square; imported textures are stored bottom row first (flipped in v).
+                            // The middle square, the right way up.
                             const float w = static_cast<float>(std::max(texture->GetWidth(), 1u));
                             const float h = static_cast<float>(std::max(texture->GetHeight(), 1u));
                             const float cu = w > h ? (1.0f - h / w) * 0.5f : 0.0f;
                             const float cv = h > w ? (1.0f - w / h) * 0.5f : 0.0f;
                             picture = texture->GetDescriptorIndexSlot();
-                            uv0 = { cu, 1.0f - cv };
-                            uv1 = { 1.0f - cu, cv };
+                            const bool flipped = Assets2D::TextureFlipped(handle);
+                            uv0 = { cu, flipped ? 1.0f - cv : cv };
+                            uv1 = { 1.0f - cu, flipped ? cv : 1.0f - cv };
                         }
                 }
                 else if (Ref<Texture2D> image = AssetPreviewRenderer::Get().GetThumbnail(handle); image && image->GetDescriptorIndexSlot() != ~0u)

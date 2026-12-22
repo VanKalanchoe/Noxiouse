@@ -46,8 +46,9 @@ static void TestProjectLibrary()
 
     // A Basic project with Git.
     std::vector<ProjectLibrary::TemplateInfo> templates = ProjectLibrary::ListTemplates();
-    CHECK(templates.size() >= 2 && templates[0].Kind == ProjectLibrary::ProjectTemplate::Basic && templates[1].Kind == ProjectLibrary::ProjectTemplate::Blank,
-          "the templates start with Basic and Blank ({} listed)", templates.size());
+    CHECK(templates.size() >= 3 && templates[0].Kind == ProjectLibrary::ProjectTemplate::Basic && templates[1].Kind == ProjectLibrary::ProjectTemplate::Blank &&
+              templates[2].Kind == ProjectLibrary::ProjectTemplate::TwoD,
+          "the templates start with Basic, Blank and 2D ({} listed)", templates.size());
     ProjectLibrary::NewProjectSettings settings;
     settings.Template = templates[0];
     settings.Name = "MyGame";
