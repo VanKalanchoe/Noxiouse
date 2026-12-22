@@ -55,6 +55,12 @@ public sealed class MeshComponent : Component
         InternalCallsGame.SetMaterialValue(EntityID, (int)value, r, g, b, slot);
     public void SetMaterialValue(MaterialValue value, Color color, int slot = -1) => SetMaterialValue(value, color.R, color.G, color.B, slot);
 
+    /// <summary>
+    /// The slot of the material with this name in the model's file (Unreal's GetMaterialIndex), for the slot arguments here: their order
+    /// changes when a model is changed. -1 when it has none by that name, or while the mesh is still loading.
+    /// </summary>
+    public int FindMaterialSlot(string name) => InternalCallsGame.FindMaterialSlot(EntityID, name);
+
     /// <summary>Gives the value back to the material.</summary>
     public void ClearMaterialValue(MaterialValue value, int slot = -1) => InternalCallsGame.ClearMaterialValue(EntityID, (int)value, slot);
 

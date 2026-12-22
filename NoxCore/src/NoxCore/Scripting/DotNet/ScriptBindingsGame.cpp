@@ -320,6 +320,28 @@ namespace Nox::ScriptBindings
             return true;
         }
 
+        int32_t MeshFindMaterialSlot(uint64_t entityID, Coral::String nameValue)
+        {
+            Entity entity = Find(entityID, "MeshComponent.FindMaterialSlot");
+            const std::string name = nameValue;
+            if (!entity || !entity.HasComponent<MeshComponent>())
+                return -1;
+            const AssetHandle handle = entity.GetComponent<MeshComponent>().Mesh;
+            const auto find = [&name](const auto& mesh)
+            {
+                for (uint64_t slot = 0; slot < mesh.GetSubMeshCount(); ++slot)
+                    if (mesh.GetMaterial(slot).Name == name)
+                        return static_cast<int32_t>(slot);
+                return -1;
+            };
+            const AssetType type = AssetManager::GetAssetType(handle);
+            if (const StaticMesh* staticMesh = type == AssetType::StaticMesh ? AssetManager::FindLoadedAsset<StaticMesh>(handle) : nullptr)
+                return find(*staticMesh);
+            if (const Mesh* skinned = type == AssetType::Mesh ? AssetManager::FindLoadedAsset<Mesh>(handle) : nullptr)
+                return find(*skinned);
+            return -1;
+        }
+
         void MeshSetMaterialValue(uint64_t entityID, int32_t value, float x, float y, float z, int32_t slot)
         {
             Entity entity = Find(entityID, "MeshComponent.SetMaterialValue");
@@ -371,5 +393,6 @@ namespace Nox::ScriptBindings
         add("Mesh_SetSlotMaterial", &MeshSetSlotMaterial);
         add("Mesh_SetMaterialValue", &MeshSetMaterialValue);
         add("Mesh_ClearMaterialValue", &MeshClearMaterialValue);
+        add("Mesh_FindMaterialSlot", &MeshFindMaterialSlot);
     }
 }

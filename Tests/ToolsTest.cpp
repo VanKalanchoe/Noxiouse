@@ -128,6 +128,7 @@ static void TestGltfReferencedFiles()
 #include "ModelNodeTests.inl"
 #include "GameUITests.inl"
 #include "Gameplay3DTests.inl"
+#include "FileWatcherTests.inl"
 #include "TilemapTests.inl"
 #include "Sprite2DTests.inl"
 #include "AudioTests.inl"
@@ -851,6 +852,7 @@ int main(int argc, char** argv)
     if (argc > 1 && std::string_view(argv[1]) == "--gameplay3d")
     {
         TestGameplay3D();
+        TestFileWatcher();
 #ifdef NOX_TOOLS_TEST_MCP
         TestMcp();
         TestMcpValidation();
@@ -960,6 +962,7 @@ int main(int argc, char** argv)
     TestGenericSystemsGS2ToGS8();
     TestModelNodeWorldTransforms();
     TestGameplay3D();
+    TestFileWatcher();
     GameUITest::Run();
 #ifdef NOX_TOOLS_TEST_MCP
     TestMcp();
