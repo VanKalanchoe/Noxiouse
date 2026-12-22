@@ -6,6 +6,7 @@
 #include "NoxCore/Reflection/ReflectionYaml.h"
 #include "NoxCore/Renderer/Renderer2D.h"
 
+#include <stb_image_write.h> // (implemented in Utils/StbImage.cpp)
 #include <yaml-cpp/yaml.h>
 
 #include <cstring>
@@ -13,33 +14,15 @@
 
 namespace
 {
-    // A 24-bit BMP (stb reads it) of width x height, its pixels from color(x, y) with y = 0 the top row.
+    // A PNG of width x height, its pixels from color(x, y) with y = 0 the top row.
     template <typename Function>
     void WriteTestPicture(const std::filesystem::path& path, uint32_t width, uint32_t height, Function&& color)
     {
-        const uint32_t stride = (width * 3 + 3) & ~3u, size = 54 + stride * height;
-        std::vector<uint8_t> file(size, 0);
-        const auto put = [&](size_t at, uint32_t value) { memcpy(file.data() + at, &value, 4); };
-        file[0] = 'B';
-        file[1] = 'M';
-        put(2, size);
-        put(10, 54);
-        put(14, 40);
-        put(18, width);
-        put(22, height);
-        put(26, 1u | 24u << 16);
+        std::vector<glm::u8vec3> pixels;
         for (uint32_t y = 0; y < height; ++y)
-        {
             for (uint32_t x = 0; x < width; ++x)
-            {
-                const glm::u8vec3 pixel = color(x, y);
-                uint8_t* out = file.data() + 54 + size_t(height - 1 - y) * stride + x * 3;
-                out[0] = pixel.b;
-                out[1] = pixel.g;
-                out[2] = pixel.r;
-            }
-        }
-        std::ofstream(path, std::ios::binary).write(reinterpret_cast<const char*>(file.data()), static_cast<std::streamsize>(file.size()));
+                pixels.push_back(color(x, y));
+        stbi_write_png(path.string().c_str(), static_cast<int>(width), static_cast<int>(height), 3, pixels.data(), static_cast<int>(width * 3));
     }
 }
 
@@ -55,10 +38,10 @@ static void TestRendering2D()
     // Pixel art: every pixel as drawn, one level. The same picture as an ordinary texture: compressed, with mips.
     {
         const auto color = [](uint32_t x, uint32_t y) { return glm::u8vec3(x * 7 + y, 255 - x * 3, (x * y * 5) & 0xFF); };
-        WriteTestPicture(root / "Assets/Art.bmp", 32, 16, color);
+        WriteTestPicture(root / "Assets/Art.png", 32, 16, color);
         Nox::AssetMetadata metadata;
         metadata.Type = Nox::AssetType::Texture2D;
-        metadata.FilePath = metadata.SourceFilePath = "Art.bmp";
+        metadata.FilePath = metadata.SourceFilePath = "Art.png";
         metadata.TextureSpec.pixelArt = true;
         metadata.TextureSpec.generateMips = true; // pixel art has none whatever this says
         CHECK(Nox::TextureImporter::CookTexture(root / "Assets", metadata), "a pixel art picture cooks");
