@@ -894,11 +894,11 @@ struct LightData
                        // (rect / disc: xyz the half-width axis, w the half height)
 };
 
-// Directional lights reuse the unused cone X as a shadow opt-out. Zero preserves legacy and preview lights.
+// Directional and point lights reuse the unused cone X as a shadow opt-out. Zero preserves legacy and preview lights.
 #ifdef __SLANG__
 bool light_casts_shadows(LightData light)
 {
-    return light.position.w != 0.0 || light.spotParams.x == 0.0;
+    return light.position.w > 1.0 || light.spotParams.x == 0.0;
 }
 #endif
 

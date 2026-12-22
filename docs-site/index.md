@@ -113,6 +113,7 @@ file-reference
 
 ## What's New (November 2026)
 
+- **Point Light A.** Drag or type light values, adjust temperature, set attenuation and switch shadow casting per point light.
 - **Fixed inline Transform and Directional Light.** Reset individual axes with XYZ, edit Kelvin temperature and control shadow casting per directional light.
 - **Mesh and Material assignments.** Pick or drop assets on aligned rows, open the full editors from thumbnails, and switch between Material Rows and Focused Material. Add is flat and asset search results use separated thumbnail rows.
 - **Inspector views and editing.** Switch between Stack and Navigator, lock the Inspector, favorite properties, search components and edit mixed Transform axes. Mesh and material previews stay visible at 40 px.

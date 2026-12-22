@@ -266,3 +266,9 @@ Start every property label at the same left edge. Never put a reset icon before 
 Position, Rotation and Scale use a 68 px label column, a 6 px gap and three equal 34 px fields. Keep XYZ on one line. The numbers must never change field widths, split a row or shift a neighboring control. Use full-height 21 px axis badges as independent resets, zero for Position and Rotation and one for Scale. Keep values right-aligned. Allocate 29 percent of the remaining horizontal split to the Inspector on new layouts. Preserve user resizing and saved layouts.
 
 Directional Light uses a 150 px label column and a 6 px gap. In order show Color, Intensity, Use Temperature, Temperature (K) when enabled, Source Angle and Cast Shadows. Use a direct Kelvin field from 1700 to 12000 with a default of 6500. Preserve the Kelvin value when disabled. Show the applicable shadow field only while casting. Keep the Source Angle degree unit in its tooltip and show up to four decimal places. Global settings stay in Renderer Settings.
+
+### Point Light A and numeric editing
+
+Use the same numeric control throughout a light component. Keep NoxUI UIDragScalar with its horizontal double-arrow cursor, horizontal drag adjustment and click-to-type entry. Preserve the existing axis badge actions and numeric reset inside the input. Avoid a separate slider beside a numeric field in these components. Interactive concepts must support dragging and typing, including the Transform fields.
+
+Point Light uses the same columns as Directional Light. Show Color, Intensity, Use Temperature, Temperature (K) when enabled, Attenuation Radius, Source Radius and Cast Shadows. Put length units in the tooltip and preserve the project display unit. Use Shadow Samples for deferred ray-traced local shadows and the Local Shadows settings link for maps or disabled shadows. Hide shadow details when casting is off. Keep the point and sun settings independent.
