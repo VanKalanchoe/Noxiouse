@@ -525,7 +525,9 @@
                     const float3 rectLight = hasLobes ? evaluateRectLightLobes(rectInputs, lobeShading, light, worldPos, n, v)
                                                       : evaluateRectLight(rectInputs, light, worldPos, n, v);
                     float rectMapVisibility;
-                    if (allowLocalShadows && any(rectLight > 0.0) && local_light_shadow_map(ubo, i, light, worldPos, n, normalize(light.position.xyz - worldPos),
+                    if (!light_casts_shadows(light))
+                        directLighting += rectLight;
+                    else if (allowLocalShadows && any(rectLight > 0.0) && local_light_shadow_map(ubo, i, light, worldPos, n, normalize(light.position.xyz - worldPos),
                                                                        shadowMapNoise, rectMapVisibility))
                         directLighting += rectLight * rectMapVisibility *
                                           contact_shadow(ubo, depthTex, pushConstant.viewportSize, worldPos, n, normalize(light.position.xyz - worldPos),

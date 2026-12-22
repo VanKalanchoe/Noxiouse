@@ -262,9 +262,19 @@ namespace Nox
                 .Flags(TypeFlags::Removable | TypeFlags::McpEditable)
                 .Field("Color",     &RectLightComponent::Color, FieldKind::Color3).Animatable()
                 .Field("Intensity", &RectLightComponent::Intensity).Speed(0.25f).Range(0.0, 10000.0).Animatable()
-                .Field("Width",     &RectLightComponent::Width).Unit(FieldUnit::Length)
-                .Field("Height",    &RectLightComponent::Height).Unit(FieldUnit::Length)
-                .Field("Range",     &RectLightComponent::Range).Unit(FieldUnit::Length);
+                .Field("UseTemperature", &RectLightComponent::UseTemperature).DisplayName("Use Temperature").RebuildsInspector()
+                    .Tooltip("Multiply Color by a blackbody tint. Turning this off keeps the Kelvin value.")
+                .Field("Temperature", &RectLightComponent::Temperature).DisplayName("Temperature (K)").Speed(10.f).Range(1700.0, 12000.0)
+                    .Format("{:.0f}").Tooltip("Color temperature in kelvin. Lower values are warmer.")
+                    .VisibleIf([](const RectLightComponent& light) { return light.UseTemperature; })
+                .Field("Width", &RectLightComponent::Width).DisplayName("Source Width").Unit(FieldUnit::Length).Animatable()
+                    .Tooltip("Width along local X. Zero disables emission.")
+                .Field("Height", &RectLightComponent::Height).DisplayName("Source Height").Unit(FieldUnit::Length).Animatable()
+                    .Tooltip("Height along local Y. Zero disables emission.")
+                .Field("Range", &RectLightComponent::Range).DisplayName("Attenuation Radius").Unit(FieldUnit::Length).Animatable()
+                    .Tooltip("Distance at which the light fades out. Zero means unlimited.")
+                .Field("CastShadows", &RectLightComponent::CastShadows).DisplayName("Cast Shadows").RebuildsInspector()
+                    .Tooltip("Allow the light to cast shadows when renderer shadows are enabled.");
 
             ReflectComponent<DiscLightComponent>("DiscLightComponent", "Disc Light", "Lighting")
                 .Flags(TypeFlags::Removable | TypeFlags::McpEditable)

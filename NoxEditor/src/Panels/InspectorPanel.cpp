@@ -343,7 +343,8 @@ namespace Nox
                     if (field.Unit == FieldUnit::Length)
                     {
                         const bool localRadius = &desc == TypeRegistry::Get().Find<PointLightComponent>() ||
-                                                 &desc == TypeRegistry::Get().Find<SpotLightComponent>();
+                                                 &desc == TypeRegistry::Get().Find<SpotLightComponent>() ||
+                                                 &desc == TypeRegistry::Get().Find<RectLightComponent>();
                         c.AddLength(label, &field.Ref<float>(instance),
                                     field.HasMin ? static_cast<float>(field.Min) : 0.0f,
                                     localRadius ? std::numeric_limits<float>::max() :
@@ -1377,7 +1378,7 @@ namespace Nox
                     continue;
                 }
                 if (title == "Mesh" || title == "Material") row->StyleVariant = m_Options.Map["CompactAssets"] ? "compactAssignment" : "assignment";
-                const bool local = title == "Point Light" || title == "Spot Light";
+                const bool local = title == "Point Light" || title == "Spot Light" || title == "Rect Light";
                 const bool light = title == "Directional Light" || local;
                 if (light && label->Text == "Shadow Samples" && (local ? m_LocalMode : m_SunMode) != ShadowMode::Rays)
                 {
@@ -1397,6 +1398,8 @@ namespace Nox
                 const std::string key = part ? "Material/Slot " + std::to_string(partIndices.at(name)) :
                     title == "Mesh" && name == "Asset" ? "Mesh/Mesh Asset" :
                     local && name == "Attenuation Radius" ? title + "/Range" :
+                    title == "Rect Light" && name == "Source Width" ? "Rect Light/Width" :
+                    title == "Rect Light" && name == "Source Height" ? "Rect Light/Height" :
                     local && name == "Inner Cone Angle" ? title + "/Inner Angle" :
                     local && name == "Outer Cone Angle" ? title + "/Outer Angle" :
                     light && name == "Source Angle" ? "Directional Light/Angular Diameter" : title + "/" + name;
@@ -1444,22 +1447,23 @@ namespace Nox
                     if (field && changed()) items.push_back({"Reset to Default", "", reset});
                     return items;
                 });
-                // Axis badges own Transform resets. Switches already change in one click.
-                // Keep Reset to Default in every modified label menu, including custom editors.
-                auto value = row->ValueWidget();
-                if (field && title != "Transform" && value->GetChildren().size() == 1 &&
-                    (dynamic_cast<NoxUI::UIDragScalar*>(value->GetChildren().front().get()) ||
-                     field->Kind == FieldKind::Color3 || field->Kind == FieldKind::Color4))
+                // Keep the action column outside the editor even when no reset is available.
+                // Transform has per-axis resets and needs the full width for its three values.
+                if (field && EditableField(*field) && title != "Transform")
                 {
                     auto button = InspectorAction("lucide:rotate-ccw", "Reset to component default", reset);
-                    auto editor = value->GetChildren().front();
-                    value->RemoveChild(editor);
-                    value->DrawBackground = true;
-                    value->StyleClasses.emplace_back("InspectorNumericField");
-                    if (dynamic_cast<NoxUI::UIDragScalar*>(editor.get()))
-                        editor->StyleClasses.emplace_back("InspectorNumericValue");
+                    auto value = row->ValueWidget();
+                    const auto& controls = value->GetChildren();
+                    if (std::none_of(controls.begin(), controls.end(), [](const auto& control) {
+                            return control->WidthMode == NoxUI::UISizeMode::Fill;
+                        }))
+                    {
+                        auto space = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Horizontal, 0.f);
+                        space->WidthMode = NoxUI::UISizeMode::Fill;
+                        space->HitTestMode = NoxUI::UIHitTestMode::None;
+                        value->AddChild(space);
+                    }
                     value->AddChild(button);
-                    value->AddChild(editor);
                     auto sync = [this, changed, button]() {
                         const bool show = changed();
                         button->Visible = true;
@@ -2029,10 +2033,10 @@ namespace Nox
         }
 
         // Lights & Environment
-        auto shadowLink = [this](CardBuilder& c, ShadowMode mode, bool casts, const char* label)
+        auto shadowLink = [this](CardBuilder& c, ShadowMode mode, bool casts, const char* label, bool fixedSamples = false)
         {
-            if (mode == ShadowMode::Rays || !casts) return;
-            auto link = NoxUI::MakeUI<NoxUI::UIButton>(mode == ShadowMode::Maps ? "Shadow Maps" : "Off", m_OpenRendererSettings);
+            if ((mode == ShadowMode::Rays && !fixedSamples) || !casts) return;
+            auto link = NoxUI::MakeUI<NoxUI::UIButton>(mode == ShadowMode::Rays ? "Ray Traced" : mode == ShadowMode::Maps ? "Shadow Maps" : "Off", m_OpenRendererSettings);
             link->Icon = "lucide:external-link";
             link->AutoIcon = false;
             link->WidthMode = NoxUI::UISizeMode::Fill;
@@ -2052,7 +2056,10 @@ namespace Nox
         {
             shadowLink(c, m_LocalMode, entity.GetComponent<SpotLightComponent>().CastShadows, "Local Shadows");
         });
-        makeReflectedCard(TypeRegistry::Get().Find<RectLightComponent>());
+        makeReflectedCard(TypeRegistry::Get().Find<RectLightComponent>(), [&, entity](CardBuilder& c) mutable
+        {
+            shadowLink(c, m_LocalMode, entity.GetComponent<RectLightComponent>().CastShadows, "Local Shadows", true);
+        });
         makeReflectedCard(TypeRegistry::Get().Find<DiscLightComponent>());
         makeReflectedCard(TypeRegistry::Get().Find<ReflectionProbeComponent>(), [entity](CardBuilder& c) mutable
         {

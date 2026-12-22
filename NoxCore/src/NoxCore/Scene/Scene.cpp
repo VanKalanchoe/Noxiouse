@@ -101,6 +101,11 @@ namespace Nox
         return UseTemperature ? Color * LightTemperatureTint(Temperature) : Color;
     }
 
+    glm::vec3 RectLightComponent::EffectiveColor() const
+    {
+        return UseTemperature ? Color * LightTemperatureTint(Temperature) : Color;
+    }
+
     static SceneSun FindSun(entt::registry& registry)
     {
         SceneSun sun;

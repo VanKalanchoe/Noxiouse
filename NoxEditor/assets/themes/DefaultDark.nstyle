@@ -1296,16 +1296,6 @@ styles:
     metrics:
       value_min_width: 0
 
-  ".InspectorNumericField":
-    fill: "$Chrome"
-    gap: 0
-    corner_radius: 4
-  ".InspectorNumericValue":
-    border_thickness: 0
-    fill: "#00000000"
-  ".InspectorNumericValue:hover":
-    fill: "$FieldHover"
-
   "DragScalar:hover":
     fill: "$FieldHover"
     border_color: "$FieldEdgeHover"

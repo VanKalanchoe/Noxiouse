@@ -899,6 +899,7 @@ struct LightData
 bool light_casts_shadows(LightData light)
 {
     // A spot uses the magnitude for cone attenuation and the sign for casting.
+    if (light.position.w == 3.0) return light.spotParams.w >= 0.0; // signed half height
     if (light.position.w == 2.0) return light.spotParams.x >= 0.0;
     return light.position.w > 1.0 || light.spotParams.x == 0.0;
 }

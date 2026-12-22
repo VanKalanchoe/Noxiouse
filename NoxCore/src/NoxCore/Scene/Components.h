@@ -403,6 +403,11 @@ namespace Nox
         float Height = WorldUnits::FromMeters(0.5f);
         float Range = 0.0f; // world units; 0 = unlimited
 
+        bool CastShadows = true;
+        bool UseTemperature = false;
+        float Temperature = 6500.f;
+
+        glm::vec3 EffectiveColor() const;
         RectLightComponent() = default;
         RectLightComponent(const RectLightComponent&) = default;
     };
