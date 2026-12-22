@@ -145,6 +145,7 @@ namespace Nox
             std::unordered_map<std::string, std::string> PendingScalars;
             std::unordered_map<std::string, std::vector<NoxUI::UIDataContext::DataRow>> PendingItems;
             std::map<std::pair<std::string, std::string>, std::string> PendingProperties; // (element, attribute) -> value
+            std::map<std::string, float> PendingProgress; // element -> SetElementProgress
             std::unordered_map<std::string, std::function<void(const std::string&)>> CommandHandlers;
             std::unordered_map<std::string, std::function<void()>> ClickHandlers;
         };
@@ -155,6 +156,7 @@ namespace Nox
         const UIInstance* FindInstance(UUID entityId) const;
         void RebindHandlers(UIInstance& inst);
         void Install(UIInstance& inst, NoxUI::UIDocument document);
+        bool ApplyProgress(UIInstance& inst, const std::string& elementName, float value);
         bool ApplyProperty(UIInstance& inst, const std::string& elementName, const std::string& property, const std::string& value);
         void ReportOnce(const std::string& message);
         bool RaycastWorldQuad(const UIInstance& inst, const glm::dvec3& rayOrigin, const glm::vec3& rayDir,
