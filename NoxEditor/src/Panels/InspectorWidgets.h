@@ -93,6 +93,10 @@ namespace Nox
         std::vector<AssetType> Types;          // what it accepts (the list, drops, Use Selected); the first names its icon
         std::string Name;                      // the name shown; empty: the asset's name
         std::string Placeholder = "None";      // shown when Current is 0
+        bool AssignmentRow = false;
+        bool Compact = false;
+        bool Overridden = false;
+        std::function<std::vector<NoxUI::UIMenuItem>()> ExtraActions;
         std::string EmptyText = "None";        // the list's first row (picks 0)
         std::string Tooltip;
         std::function<void(AssetHandle)> OnAssign;              // a pick, a drop, Use Selected (0: cleared)

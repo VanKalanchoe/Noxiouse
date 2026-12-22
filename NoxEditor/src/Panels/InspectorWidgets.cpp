@@ -49,6 +49,8 @@ namespace Nox
 {
     namespace
     {
+        void FollowAssetPicture(NoxUI::UIThumbnail& thumb, AssetHandle handle);
+
         // The "..." button of a card or row (opens a menu under itself).
         Ref<NoxUI::UIIconButton> MakeMoreButton(std::function<void(const NoxUI::UIRect&)> onOpen, std::string tooltip)
         {
@@ -168,6 +170,34 @@ namespace Nox
         settings.NoneLabel = emptyLabel;
         settings.NoMatches = "No matching assets";
         settings.AlignRight = alignRight;
+        settings.MinWidth = 340.f;
+        settings.DecorateRow = [](const NoxUI::Ref<NoxUI::UIButton>& button, uint64_t id, bool current) -> NoxUI::Ref<NoxUI::UIElement> {
+            auto line = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Horizontal, 0.f);
+            line->WidthMode = NoxUI::UISizeMode::Fill;
+            line->StyleClass = "AssetChoice";
+            line->DrawBackground = true;
+            line->PaddingFromStyle = true;
+            if (current) line->StyleVariant = "current";
+            auto thumb = NoxUI::MakeUI<NoxUI::UIThumbnail>();
+            thumb->StyleClasses = {"AssetChoicePicture"};
+            thumb->VAlign = NoxUI::UIAlignment::Center;
+            thumb->Icon = "lucide:rotate-ccw";
+            if (id && AssetManager::IsAssetHandleValid(AssetHandle(id)))
+            {
+                thumb->Icon = AssetTypeIcon(AssetManager::GetAssetType(AssetHandle(id)));
+                FollowAssetPicture(*thumb, AssetHandle(id));
+            }
+            thumb->OnClick = button->OnClick;
+            line->AddChild(thumb);
+            button->StyleClass = "AssetChoiceName";
+            button->StyleVariant = "";
+            button->AlignStart = true;
+            button->AutoIcon = false;
+            if (current) button->Icon = "lucide:check";
+            button->VAlign = NoxUI::UIAlignment::Center;
+            line->AddChild(button);
+            return line;
+        };
         NoxUI::UISearchPicker::Show(context, triggerBounds, std::move(rows), static_cast<uint64_t>(currentHandle),
                                  [onPick = std::move(onPick)](uint64_t id) { if (onPick) onPick(AssetHandle(id)); }, std::move(settings));
     }
@@ -707,13 +737,13 @@ namespace Nox
         auto assign = std::make_shared<std::function<void(AssetHandle)>>(std::move(desc.OnAssign));
 
         auto field = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Horizontal, 0.0f);
-        field->StyleClass = "AssetField";
+        field->StyleClass = desc.AssignmentRow ? "InspectorAsset" : "AssetField";
         field->WidthMode = NoxUI::UISizeMode::Fill;
         field->VAlign = NoxUI::UIAlignment::Center;
 
         // The picture (double click: the asset's editor).
         Ref<NoxUI::UIThumbnail> thumb(new NoxUI::UIThumbnail());
-        thumb->StyleClasses.emplace_back("InspectorThumbnail");
+        thumb->StyleClasses.emplace_back(desc.Compact ? "CompactThumbnail" : "InspectorThumbnail");
         thumb->Icon = AssetTypeIcon(iconType);
         thumb->Empty = !valid;
         thumb->Tooltip = valid ? "Double-click to open" : std::string();
@@ -748,27 +778,77 @@ namespace Nox
                 ShowSearchableAssetPicker(*ctx, bounds, empty, current, CollectAssetPickerOptions(types),
                     [assign](AssetHandle picked) { if (*assign) (*assign)(picked); }, false);
             };
-        column->AddChild(picker);
-
-        auto buttons = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Horizontal, 0.0f);
-        buttons->StyleClass = "AssetFieldButtons";
-        buttons->AddChild(MakeAssetFieldButton("lucide:arrow-left", "Use the asset selected in the Content Drawer",
-            [assign, types = desc.Types]()
+        if (desc.AssignmentRow)
+        {
+            if (desc.Overridden) picker->StyleClasses.emplace_back("AssignmentOverride");
+            picker->StyleClasses.emplace_back("AssignmentPicker");
+            if (desc.Compact) picker->StyleClasses.emplace_back("CompactAssignment");
+            if (valid && desc.Name.empty())
             {
+                const auto stem = AssetManager::GetMetadata(desc.Current).FilePath.stem().string();
+                if (!stem.empty()) picker->Text = stem;
+            }
+            picker->VAlign = NoxUI::UIAlignment::Center;
+            field->AddChild(picker);
+            auto open = MakeAssetFieldButton("lucide:external-link", iconType == AssetType::Material ? "Open Material Editor" : "Open Mesh Editor", thumb->OnActivate);
+            open->StyleClasses = {"AssignmentAction"};
+            open->VAlign = NoxUI::UIAlignment::Center;
+            open->SetEnabled(valid);
+            field->AddChild(open);
+            if (valid)
+            {
+                thumb->OnClick = thumb->OnActivate;
+                thumb->Tooltip = "Open in asset editor";
+            }
+            auto show = [assign, valid, current = desc.Current, types = desc.Types, extra = std::move(desc.ExtraActions)](const NoxUI::UIRect& bounds) {
+                auto* ctx = NoxUI::UIContext::GetCurrent();
+                if (!ctx) return;
                 const AssetHandle selected = FieldHooks().SelectedAsset ? FieldHooks().SelectedAsset() : AssetHandle(0);
-                if (AcceptsType(types, selected) && *assign)
-                    (*assign)(selected);
-            }));
-        if (valid)
-            buttons->AddChild(MakeAssetFieldButton("lucide:folder-search", "Find in Content Drawer", [current = desc.Current]()
-            {
-                if (FieldHooks().Reveal)
-                    FieldHooks().Reveal(current);
-            }));
-        for (auto& extra : desc.Buttons)
-            buttons->AddChild(extra);
-        column->AddChild(buttons);
-        field->AddChild(column);
+                std::vector<NoxUI::UIMenuItem> items{
+                    {"Use selected asset", "", [selected, assign]() { if (*assign) (*assign)(selected); }, false, AcceptsType(types, selected)},
+                    {"Find in Drawer", "", [current]() { RevealInContentDrawer(current); }, false, valid},
+                    {"Open in editor", "", [current]() { if (FieldHooks().Open) FieldHooks().Open(current); }, false, valid}
+                };
+                if (extra)
+                {
+                    auto more = extra();
+                    items.insert(items.end(), more.begin(), more.end());
+                }
+                else if (current != 0)
+                    items.push_back({"Clear", "", [assign]() { if (*assign) (*assign)(AssetHandle(0)); }});
+                NoxUI::UIMenuPopup::ShowPopupMenu(*ctx, bounds, std::move(items), true);
+            };
+            picker->OnContextMenu = show;
+            auto more = CreateMoreButton(show, "Asset actions");
+            more->StyleClasses = {"AssignmentAction"};
+            more->VAlign = NoxUI::UIAlignment::Center;
+            field->AddChild(more);
+        }
+        else
+        {
+            column->AddChild(picker);
+
+            auto buttons = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Horizontal, 0.0f);
+            buttons->StyleClass = "AssetFieldButtons";
+            buttons->AddChild(MakeAssetFieldButton("lucide:arrow-left", "Use the asset selected in the Content Drawer",
+                [assign, types = desc.Types]()
+                {
+                    const AssetHandle selected = FieldHooks().SelectedAsset ? FieldHooks().SelectedAsset() : AssetHandle(0);
+                    if (AcceptsType(types, selected) && *assign)
+                        (*assign)(selected);
+                }));
+            if (valid)
+                buttons->AddChild(MakeAssetFieldButton("lucide:folder-search", "Find in Content Drawer", [current = desc.Current]()
+                {
+                    if (FieldHooks().Reveal)
+                        FieldHooks().Reveal(current);
+                }));
+            for (auto& extra : desc.Buttons)
+                buttons->AddChild(extra);
+            column->AddChild(buttons);
+            field->AddChild(column);
+
+        }
 
         // An asset dragged from the Content Drawer.
         field->CanDrop = [types = desc.Types](const NoxUI::UIDragPayload& payload)
