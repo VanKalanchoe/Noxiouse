@@ -106,7 +106,7 @@ namespace Nox::Mcp
                     found.push_back(std::move(entry));
                 }
             }
-            for (const Ref<NoxUI::UIElement>& child : element.GetChildren())
+            for (const auto& child : element.GetChildren())
                 if (child)
                     Collect(*child, element.ClipChildren ? NoxUI::UIRect{ low, glm::max(low, high) } : clip, window, text, kind, limit, found);
         }

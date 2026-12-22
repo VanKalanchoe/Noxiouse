@@ -6,6 +6,7 @@
 #include "NoxCore/Asset/AssetManager.h"
 #include "NoxCore/Core/Application.h"
 #include "NoxCore/Scene/Components.h"
+#include "NoxCore/Scene/Scene.h"
 #include "NoxCore/Tilemap/TileSetAsset.h"
 #include "NoxCore/UI/Core/UILayer.h"
 #include "Panels/InspectorWidgets.h"
@@ -22,6 +23,11 @@ namespace Nox
     namespace
     {
         int32_t SourceOf(TileId id) { return static_cast<int32_t>(id >> 16); }
+        const TileSource* SourceWithId(const TileSetData& data, int32_t id)
+        {
+            const auto found = std::ranges::find(data.Sources, id, &TileSource::Id);
+            return found == data.Sources.end() ? nullptr : &*found;
+        }
         int32_t CellOf(TileId id) { return static_cast<int32_t>(id & 0xFFFFu); }
     }
 
@@ -38,7 +44,7 @@ namespace Nox
 
     const TileSetAsset* TilePalettePanel::TileSet() const
     {
-        const Entity target = Target ? Target() : Entity{};
+        Entity target = Target ? Target() : Entity{};
         if (!target || !target.HasComponent<TilemapComponent>())
             return nullptr;
         const AssetHandle handle = target.GetComponent<TilemapComponent>().TileSet;
@@ -48,7 +54,7 @@ namespace Nox
     const TileSource* TilePalettePanel::Source() const
     {
         const TileSetAsset* tileSet = TileSet();
-        return tileSet ? tileSet->Data.FindSource(m_Source) : nullptr;
+        return tileSet ? SourceWithId(tileSet->Data, m_Source) : nullptr;
     }
 
     void TilePalettePanel::PickTiles(glm::ivec2 from, glm::ivec2 to)
@@ -133,7 +139,7 @@ namespace Nox
         };
         m_Sheet->EmptyText = [this]()
         {
-            const Entity target = Target ? Target() : Entity{};
+            Entity target = Target ? Target() : Entity{};
             if (!target || !target.HasComponent<TilemapComponent>())
                 return std::string("Select a Tilemap in the scene");
             return std::string(target.GetComponent<TilemapComponent>().TileSet == 0 ? "Pick a Tile Set in the Inspector" : "This tile set has no picture yet: open it to add one");
@@ -253,7 +259,7 @@ namespace Nox
         m_Terrains->Visible = terrain;
         // The picker took tiles of another source from the map: show that one.
         if (const TilePattern& brush = Editor2D::Get().Brush; tileSet && m_DragFrom.x < 0 && !brush.Cells.empty() && !brush.Cells.front().IsEmpty())
-            if (const int32_t source = SourceOf(brush.Cells.front().Id); source != m_Source && Editor2D::Get().Tool == TileTool::Picker && tileSet->Data.FindSource(source))
+            if (const int32_t source = SourceOf(brush.Cells.front().Id); source != m_Source && Editor2D::Get().Tool == TileTool::Picker && SourceWithId(tileSet->Data, source))
             {
                 m_Source = source;
                 Rebuild();

@@ -14,6 +14,7 @@
 #include <NoxUI/Layout/UILayout.h>
 #include <NoxUI/Rendering/UIDrawList.h>
 #include <NoxUI/Widgets/UIButton.h>
+#include <NoxUI/Widgets/UIDragScalar.h>
 #include <NoxUI/Widgets/UILabel.h>
 #include <NoxUI/Widgets/UIPropertyRows.h>
 
