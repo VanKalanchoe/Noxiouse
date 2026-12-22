@@ -21,6 +21,7 @@
 #include "Panels/ProfilerPanel.h"
 #include "Panels/RenderGraphPanel.h"
 #include "Panels/PreviewScene.h"
+#include "Panels/TilePalettePanel.h"
 #include "Panels/WorldPartitionPanel.h"
 #include "Panels/ProjectSettingsPanel.h"
 #include "Panels/RendererSettingsPanel.h"
@@ -120,6 +121,7 @@ namespace Nox
         void SerializeScene(const Ref<Scene>& scene, const std::filesystem::path& path);
 
         void CreateBasicScene();
+        void Create2DScene(); // the 2D template's (Entities2D::BuildTemplate), as CreateBasicScene
         // The Basic template's input (Unreal's templates' IA_ / IMC_ assets): Input/IA_Move, IA_MouseLook, IA_GamepadLook, IA_Fly,
         // IA_Fast, IA_LookHold and IMC_Default (the project's default context), made once -- the starting set for the game's own player (FlyCamera reads the keys directly, like the editor camera).
         void CreateBasicInput();
@@ -195,6 +197,7 @@ namespace Nox
         void SaveViewportPrefs() const;
 
         void SetViewMode(EditorViewMode mode);
+        void UpdateView2D(bool cameraRestored); // a scene was opened: the 2D view for a 2D one (Editor2D.h)
         int GridPlaneAxis() const;
         void SyncOrthoRenderSettings(bool wasOrthographic);
         void OnOverlayRender();
@@ -475,6 +478,7 @@ namespace Nox
         ProjectSettingsPanel m_ProjectSettings;
         LevelsPanel m_LevelsPanel;          // Window > Levels (L1)
         WorldPartitionPanel m_WorldPartitionPanel; // Window > World Partition (L1)
+        TilePalettePanel m_TilePalette;            // Window > Tile Palette
         MixerPanel m_MixerPanel;                   // Window > Mixer (A1)
         ProfilerPanel m_ProfilerPanel;             // Window > Profiler (P1)
         RenderGraphPanel m_RenderGraphPanel;       // Window > Render Graph (P1)

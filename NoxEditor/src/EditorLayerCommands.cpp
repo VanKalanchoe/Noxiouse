@@ -1,7 +1,9 @@
 // EditorLayer: its commands (what the menus and the keys run), the key dispatch and the Keyboard Shortcuts window (E4).
 #include "VoxelBrushTool.h"
 #include "SplineEditTool.h"
+#include "Editor2D.h"
 #include "EditorLayer.h"
+#include "NoxCore/Core/GameControl.h"
 
 #include <SDL3/SDL_keyboard.h>
 #include <SDL3/SDL_keycode.h>
@@ -189,6 +191,14 @@ namespace Nox
                 m_InspectorPanel.MarkDirty();
             },
             editing, "Dig, build or paint the voxel world with a left click in the viewport (settings on the Voxel World card; V again ends it).");
+        add("Viewport.View2D", "2D View", "Viewport", CommandScope::Viewport, KeyChord{},
+            [this]()
+            {
+                SetViewMode(EditorViewMode::Front);
+                Editor2D::Get().View2D = true;
+                SyncViewportBars();
+            },
+            {}, "The 2D plane from the front, with a pixel grid.");
         add("Viewport.CancelMeasure", "End the Measure Tool", "Viewport", CommandScope::Level, Chord(SDL_SCANCODE_ESCAPE),
             [this]()
             {
@@ -298,6 +308,9 @@ namespace Nox
         key.Handled = true;
         if (widgetTook || key.IsRepeat() || IsModifierKey(key.GetKeyCode()))
             return true;
+        // Game.QuitOnEscape = false: Esc is the running game's (its pause menu); the Stop button ends Play.
+        if (m_SceneState == SceneState::Play && key.GetKey() == Key::Escape && !GameControl::QuitsOnEscape())
+            return true;
         // An open menu, popup or dialog has the keyboard: no command runs behind it (Delete would delete entities under a dialog).
         if (ui.GetOverlay())
             return true;
@@ -308,6 +321,13 @@ namespace Nox
         context.TextInputFocused = dynamic_cast<const NoxUI::UITextInput*>(ui.GetFocused()) != nullptr;
         context.LevelFocus = IsLevelFocus();
         context.ViewportHovered = viewport && NoxUI::HasState(viewport->GetState(), NoxUI::UIState::Hovered);
+        // The 2D tools' own keys while one is on (pencil, eraser, flip, delete a point): before the commands with the same letters.
+        if (const KeyChord chord = ChordOf(key); m_SceneState == SceneState::Edit && !context.TextInputFocused && !chord.Ctrl && !chord.Shift && !chord.Alt &&
+            (context.LevelFocus || context.ViewportHovered) && Editor2D::Get().KeyDown(chord.Key, m_Selection.GetPrimary()))
+        {
+            m_InspectorPanel.MarkDirty();
+            return true;
+        }
         if (const EditorCommand* command = m_Commands.FindForKey(ChordOf(key), context))
         {
             const std::function<void()> run = command->Execute;

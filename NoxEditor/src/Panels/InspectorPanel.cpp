@@ -42,6 +42,7 @@
 #include "NoxCore/Voxel/VoxelEdits.h"
 #include "NoxCore/Voxel/VoxelSceneWorld.h"
 #include "VoxelBrushTool.h"
+#include "Panels/Inspector2D.h"
 #include "SplineEditTool.h"
 #include <NoxUI/Core/UIBuilder.h>
 #include <NoxUI/Core/UIContext.h>
@@ -107,6 +108,11 @@ namespace Nox
             case FieldKind::String:      return field.ConstRef<std::string>(instance);
             case FieldKind::AssetHandle: return AssetDisplayName(field.ConstRef<AssetHandle>(instance), "None");
             case FieldKind::EntityUUID:  return std::to_string(static_cast<uint64_t>(field.ConstRef<UUID>(instance)));
+            case FieldKind::IVec2:
+            {
+                const glm::ivec2 value = field.ConstRef<glm::ivec2>(instance);
+                return std::to_string(value.x) + ", " + std::to_string(value.y);
+            }
             case FieldKind::Enum:
             {
                 const int64_t raw = ReadEnumFieldValue(field, instance);
@@ -281,6 +287,16 @@ namespace Nox
                             mutate(true);
                     };
                 }
+
+                // Whole-number pairs, layer masks, an animation's name (Inspector2D).
+                if (Inspector2D::AddField(c, field, rootDesc, entity, [entity, rootDesc, instance, offsetFromRoot]() mutable -> void*
+                    {
+                        if (!rootDesc || !rootDesc->EntityOps.Get)
+                            return instance;
+                        void* root = entity ? rootDesc->EntityOps.Get(entity) : nullptr;
+                        return root ? static_cast<void*>(static_cast<std::byte*>(root) + offsetFromRoot) : nullptr;
+                    }, onChange))
+                    continue;
 
                 switch (field.Kind)
                 {
@@ -1026,6 +1042,7 @@ namespace Nox
             h = MixHash(h, 100ull + mat.MaterialAssets.size());
             h = MixHash(h, mat.Parameters.size() * 31ull + mat.GraphParameters.size() * 7ull);
         }
+        h = MixHash(h, Inspector2D::Signature(primary));
         EnsureCoreComponentReflectionRegistered();
         for (const TypeDesc* desc : TypeRegistry::Get().AllComponents())
         {
@@ -2691,6 +2708,12 @@ namespace Nox
         makeReflectedCard(TypeRegistry::Get().Find<CircleCollider2DComponent>());
         makeReflectedCard(TypeRegistry::Get().Find<SpriteRendererComponent>());
         makeReflectedCard(TypeRegistry::Get().Find<CircleRendererComponent>());
+        for (const TypeDesc* desc : Inspector2D::Cards())
+            makeReflectedCard(desc, [this, entity, desc, filterLower](CardBuilder& c)
+            {
+                if (filterLower.empty())
+                    Inspector2D::AddRows(c, *desc, entity, m_Context.get(), m_OnOpenAsset);
+            });
 
         // Animation & Timeline
         if (entity.HasComponent<AnimatorComponent>())
@@ -3759,6 +3782,11 @@ namespace Nox
             addReflectedEntry(reg.Find<CharacterController3DComponent>())
         };
 
+        std::vector<NoxUI::UIMenuItem> twoD = { addReflectedEntry(reg.Find<SpriteRendererComponent>()) };
+        for (const TypeDesc* desc : reg.ComponentsInCategory("2D"))
+            if (!desc->HasFlag(TypeFlags::CustomInspector))
+                twoD.push_back(addReflectedEntry(desc));
+
         std::vector<NoxUI::UIMenuItem> physics2D;
         for (const TypeDesc* desc : reg.ComponentsInCategory("Physics 2D"))
             if (!desc->HasFlag(TypeFlags::CustomInspector))
@@ -3804,6 +3832,7 @@ namespace Nox
         std::vector<NoxUI::UIMenuItem> rootItems = {
             addEntry.template operator()<ScriptComponent>("Script"),
             { "Rendering", "", {}, false, true, false, false, "", std::move(rendering) },
+            { "2D", "", {}, false, true, false, false, "", std::move(twoD) },
             { "Lighting", "", {}, false, true, false, false, "", std::move(lighting) },
             { "UI", "", {}, false, true, false, false, "", std::move(uiComponents) },
             { "Physics 3D", "", {}, false, true, false, false, "", std::move(physics3D) },

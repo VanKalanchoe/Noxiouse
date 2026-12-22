@@ -21,6 +21,7 @@
 #include "NoxCore/Scene/Scene.h"
 #include "VoxelBrushTool.h"
 #include "SplineEditTool.h"
+#include "Editor2D.h"
 #include <NoxUI/Core/UIBuilder.h>
 #include <NoxUI/Core/UIContext.h>
 #include <NoxUI/Rendering/UIDrawList.h>
@@ -265,8 +266,19 @@ namespace Nox
         };
     }
 
+    Editor2D::View ViewportCanvas::View2D() const
+    {
+        return { .Render = m_Ctx.Render, .Camera = m_Ctx.Camera, .ActiveScene = m_Ctx.ActiveScene ? m_Ctx.ActiveScene->get() : nullptr,
+                 .Selection = m_Ctx.Selection, .Bounds = GetBounds(), .Editing = m_Ctx.IsEditModeFn && m_Ctx.IsEditModeFn(),
+                 .ShowGizmos = !m_Ctx.Tools || m_Ctx.Tools->ShowLightGizmos,
+                 .ShowColliders = m_Ctx.Tools && m_Ctx.Tools->ShowPhysicsColliders };
+    }
+
     float ViewportToolState::LocationSnapWorldUnits() const
     {
+        // The 2D view: whole pixels, the grid's cells with Snapping on.
+        if (Editor2D::Get().SnapsToPixels())
+            return SnapEnabled ? Editor2D::Get().GridUnits() : 1.0f;
         return WorldUnits::FromCentimeters(kLocationSnapsCm[std::clamp(LocationSnapIndex, 0, static_cast<int>(std::size(kLocationSnapsCm)) - 1)]);
     }
 
@@ -814,7 +826,7 @@ namespace Nox
         if (!RayFromScreen(mousePos, rayOrig, rayDir))
             return;
 
-        const bool snap = m_Ctx.Tools->SnapEnabled != Input::IsKeyDown(Key::LeftControl);
+        const bool snapKey = m_Ctx.Tools->SnapEnabled != Input::IsKeyDown(Key::LeftControl);
         glm::mat4 newWorld = m_DragInitialEntityWorldRender;
 
         auto axisIndex = [](GizmoPart part) -> int
@@ -826,6 +838,8 @@ namespace Nox
         };
 
         const ViewportGizmoMode effectiveMode = m_DraggingSplineGizmo ? ViewportGizmoMode::Translate : m_Ctx.Tools->GizmoMode;
+        const bool pixelSnap = Editor2D::Get().SnapsToPixels();
+        const bool snap = pixelSnap && effectiveMode == ViewportGizmoMode::Translate ? true : snapKey;
         if (effectiveMode == ViewportGizmoMode::Translate)
         {
             if (const int idx = axisIndex(m_ActiveGizmo); idx >= 0)
@@ -870,6 +884,14 @@ namespace Nox
                     }
                     newWorld = glm::translate(glm::mat4(1.0f), m_DragAxisDirs[a0] * c0 + m_DragAxisDirs[a1] * c1) * m_DragInitialEntityWorldRender;
                 }
+            }
+            if (pixelSnap)
+            {
+                // (the place itself lands on a whole pixel, also when it started between two)
+                glm::dvec3 place = m_Ctx.Render->FromRenderSpace(glm::vec3(newWorld[3]));
+                place.x = std::round(place.x);
+                place.y = std::round(place.y);
+                newWorld[3] = glm::vec4(m_Ctx.Render->ToRenderSpace(place), 1.0f);
             }
         }
         else if (effectiveMode == ViewportGizmoMode::Rotate)
@@ -1019,6 +1041,8 @@ namespace Nox
 
         if (HandleSplineEditPointerMove(e))
             return true;
+        if (Editor2D::Get().PointerMove(View2D(), e))
+            return true;
 
         if (m_LeftTracking)
         {
@@ -1084,6 +1108,7 @@ namespace Nox
         m_HoveredSceneIcon = {};
         m_HoveredSceneIconLabel.clear();
         m_HoveredGizmo = GizmoPart::None;
+        Editor2D::Get().PointerLeave();
         Tooltip.clear();
         if (m_Ctx.Tools)
         {
@@ -1129,6 +1154,8 @@ namespace Nox
             return true;
         }
 
+        if (Editor2D::Get().PointerDown(View2D(), e))
+            return true;
         if (VoxelBrushTool::Get().Enabled && m_Ctx.IsEditModeFn && m_Ctx.IsEditModeFn())
         {
             VoxelBrushClick();
@@ -1337,6 +1364,8 @@ namespace Nox
             return false;
 
         if (e.Button == 1 && HandleSplineEditPointerUp(e))
+            return true;
+        if (Editor2D::Get().PointerUp(View2D(), e))
             return true;
 
         if (e.Button == 1 && m_Ctx.Tools->GizmoUsing)
@@ -2227,6 +2256,14 @@ namespace Nox
                        softLightColor(l.Color, l.Intensity));
             }
 
+            for (auto e : scene.GetAllEntitiesWith<WorldTransformComponent, Light2DComponent>())
+                if (Entity light(e, &scene); scene.IsShownInEditor(e))
+                    tryAdd(e, light.GetComponent<WorldTransformComponent>().WorldMatrix, "lucide:lightbulb", "Light 2D",
+                           softLightColor(light.GetComponent<Light2DComponent>().Color, light.GetComponent<Light2DComponent>().Energy));
+            for (auto e : scene.GetAllEntitiesWith<WorldTransformComponent, Particles2DComponent>())
+                if (Entity particles(e, &scene); scene.IsShownInEditor(e))
+                    tryAdd(e, particles.GetComponent<WorldTransformComponent>().WorldMatrix, "lucide:sparkles", "Particles 2D", { 0.95f, 0.75f, 0.45f, 0.96f });
+
             auto ptView = scene.GetAllEntitiesWith<WorldTransformComponent, PointLightComponent>();
             for (auto e : ptView)
             {
@@ -2440,7 +2477,9 @@ namespace Nox
         drawList.PushClipRect(b.Min, b.Max);
         DrawSceneIconsOverlay(drawList);
         DrawSplineEditOverlay(drawList);
-        DrawTransformGizmo(drawList);
+        Editor2D::Get().Paint(View2D(), drawList);
+        if (Editor2D::Get().Mode == Editor2DMode::None) // (its arrows would cover the cells and points being edited)
+            DrawTransformGizmo(drawList);
         if (m_Ctx.Tools && m_Ctx.Tools->IsBoxSelecting)
         {
             const glm::vec2 pMin(
@@ -2978,7 +3017,8 @@ namespace Nox
         EditorCamera* camera = m_Hooks.Camera ? m_Hooks.Camera() : nullptr;
         if (!camera)
             return;
-        SetTextIfChanged(m_ViewBtn.get(), kViewModeNames[std::clamp(static_cast<int>(camera->GetViewMode()), 0, 6)]);
+        const bool view2D = Editor2D::Get().View2D && camera->GetViewMode() == EditorViewMode::Front && m_Hooks.IsActive && m_Hooks.IsActive();
+        SetTextIfChanged(m_ViewBtn.get(), view2D ? "2D" : kViewModeNames[std::clamp(static_cast<int>(camera->GetViewMode()), 0, 6)]);
         const uint32_t flags = m_Hooks.ShowFlags ? *m_Hooks.ShowFlags : 0u;
         std::string mode = ViewModeLabel();
         if (flags & Renderer::ExtraViewWireframe)
@@ -2996,6 +3036,18 @@ namespace Nox
         if (!camera)
             return;
         std::vector<NoxUI::UIMenuItem> items;
+        const bool view2D = Editor2D::Get().View2D && camera->GetViewMode() == EditorViewMode::Front;
+        items.push_back({ "2D", "", [this]()
+        {
+            if (m_Hooks.SetViewMode)
+                m_Hooks.SetViewMode(EditorViewMode::Front);
+            Editor2D::Get().View2D = true;
+            Sync();
+        }, false, m_Hooks.IsActive && m_Hooks.IsActive(), view2D, false,
+            "The 2D plane from the front: right or middle drag pans, the wheel zooms to the pointer, moves land on whole pixels." });
+        items.push_back({ "Pixel Snapping", "", []() { Editor2D::Get().PixelSnap = !Editor2D::Get().PixelSnap; }, false, view2D, Editor2D::Get().PixelSnap, false,
+                          "In the 2D view, moved things land on whole pixels (world units); with Snapping on, on the grid." });
+        items.push_back({ "", "", {}, true });
         for (int i = 0; i < 7; ++i)
         {
             items.push_back({ kViewModeNames[i], "", [this, i]()
@@ -3003,7 +3055,7 @@ namespace Nox
                 if (m_Hooks.SetViewMode)
                     m_Hooks.SetViewMode(static_cast<EditorViewMode>(i));
                 Sync();
-            }, false, true, static_cast<int>(camera->GetViewMode()) == i });
+            }, false, true, static_cast<int>(camera->GetViewMode()) == i && !view2D });
             if (i == 0)
                 items.push_back({ "", "", {}, true });
         }

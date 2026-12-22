@@ -279,6 +279,8 @@ namespace Nox
                     card.Note = "Saved with Nox " + info.EngineVersion + " from the project " + info.SourceName + ".";
                 card.FixedUnits = info.WorldUnitsPerMeter == 100.0f ? "Centimeters" : info.WorldUnitsPerMeter == 1.0f ? "Meters" : "Custom";
             }
+            else if (info.Kind == ProjectLibrary::ProjectTemplate::TwoD)
+                card.FixedUnits = "Pixels, 16 a meter";
             card.Picture = PictureSlot(TemplatePicture(info.Picture));
             cards.push_back(std::move(card));
         }
@@ -292,7 +294,8 @@ namespace Nox
             settings.Template = m_Templates[form.Template];
         settings.Name = form.Name;
         settings.Location = form.Location;
-        settings.WorldUnitsPerMeter = settings.Template.Kind == ProjectLibrary::ProjectTemplate::User ? settings.Template.WorldUnitsPerMeter
+        settings.WorldUnitsPerMeter = settings.Template.Kind == ProjectLibrary::ProjectTemplate::User || settings.Template.Kind == ProjectLibrary::ProjectTemplate::TwoD
+                                    ? settings.Template.WorldUnitsPerMeter
                                     : (form.Units == 0 ? 100.0f : 1.0f);
         settings.Versioning = form.Versioning == 0 ? ProjectLibrary::VersionControl::Git
                             : form.Versioning == 1 ? ProjectLibrary::VersionControl::GitLfs

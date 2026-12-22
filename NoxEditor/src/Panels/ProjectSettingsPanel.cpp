@@ -415,6 +415,21 @@ namespace Nox
                 r->getUpscalerDenoiserToggleName() + ", Auto Exposure, OIT. The project opens with it; changing a setting in Renderer Settings makes it Custom for "
                 "this session.");
 
+            // How 2D pictures are read when neither the texture (Pixel Art) nor the component (Filter) says.
+            NoxUI::UIPropertyRows sprites = rendering.Card("2D", "lucide:image");
+            sprites.Choice("2D Texture Filter", { "Linear (smooth)", "Nearest (hard pixels)" },
+                []() { const ProjectConfig* c = Config(); return c && c->SpriteFilter == "Nearest" ? 1 : 0; },
+                [](int index)
+                {
+                    if (ProjectConfig* c = Config())
+                    {
+                        c->SpriteFilter = index == 1 ? "Nearest" : "Linear";
+                        Project::SaveActive();
+                    }
+                },
+                "How sprites, tiles and 2D particles are drawn larger than their picture, when their Filter is Project Default. Textures marked Pixel Art "
+                "keep hard pixels either way.");
+
             // Step 6: Rendering Style (Physical / Stylized) + async project audit of non-physical materials (Toon / Custom Lit).
             NoxUI::UIPropertyRows style = rendering.Card("Style", "lucide:palette");
             style.Choice("Rendering Style",

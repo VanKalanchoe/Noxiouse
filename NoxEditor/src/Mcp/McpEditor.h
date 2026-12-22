@@ -59,6 +59,7 @@ namespace Nox::Mcp
         std::filesystem::path Folder() const; // <Project>/.nox
         std::string Url() const;
         NoxMcp::ToolAccess Granted() const;
+        void UpdateServer(); // the calls that came in, and the tools answering later
         void StopServer(); // (and what its calls were doing: polls dropped, injected input let go)
 
         EditorContext m_Context;

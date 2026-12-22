@@ -802,6 +802,18 @@ public sealed class FlyCamera : EntityBehaviour
             blank.Picture = TemplatePicturePath(ProjectTemplate::Blank);
             templates.push_back(blank);
         }
+        {
+            TemplateInfo flat;
+            flat.Kind = ProjectTemplate::TwoD;
+            flat.Name = "2D";
+            flat.Summary = "Camera, floor, falling box";
+            flat.Description = "Starts on a 2D scene in the 2D view: an orthographic camera 320 x 180 pixels large, a floor and a box that falls on it in "
+                               "Play (2D physics). One unit is one pixel, 16 of them a meter, and pictures are drawn with hard pixels "
+                               "(Project Settings > Rendering > 2D Texture Filter). Saved as Scenes/Main, the project's Start Scene.";
+            flat.Picture = TemplatePicturePath(ProjectTemplate::TwoD);
+            flat.WorldUnitsPerMeter = 16.0f;
+            templates.push_back(flat);
+        }
         const std::filesystem::path folder = UserTemplatesDirectory();
         std::error_code error;
         std::vector<TemplateInfo> user;
@@ -1000,6 +1012,12 @@ public sealed class FlyCamera : EntityBehaviour
         return ReadText(PendingTemplatePath(projectDirectory), text) && text.rfind("Basic", 0) == 0;
     }
 
+    bool HasPending2DScene(const std::filesystem::path& projectDirectory)
+    {
+        std::string text;
+        return ReadText(PendingTemplatePath(projectDirectory), text) && text.rfind("2D", 0) == 0;
+    }
+
     void ClearPendingBasicScene(const std::filesystem::path& projectDirectory)
     {
         std::error_code error;
@@ -1060,7 +1078,8 @@ public sealed class FlyCamera : EntityBehaviour
                 "  ScriptsDirectory: \"Scripts\"\n"
                 "  ScriptModulePath: \"Binaries/Scripts/" + name + ".dll\"\n"
                 "  WorldUnitsPerMeter: " + units + "\n"
-                "  RenderQuality: Auto\n";
+                "  RenderQuality: Auto\n" +
+                (settings.Template.Kind == ProjectTemplate::TwoD ? "  SpriteFilter: Nearest\n" : "");
             if (!WriteText(projectFile, project, error))
                 return fail(error);
             if (!CreateScriptsProject(directory, directory / "Scripts", name, error))
@@ -1074,7 +1093,8 @@ public sealed class FlyCamera : EntityBehaviour
                 std::filesystem::copy_file(TemplatePicturePath(settings.Template.Kind), TemplateThumbnailPath(directory),
                                            std::filesystem::copy_options::overwrite_existing, pictureError);
             }
-            if (settings.Template.Kind == ProjectTemplate::Basic && !WriteText(PendingTemplatePath(directory), "Basic\n", error))
+            if (settings.Template.Kind != ProjectTemplate::Blank &&
+                !WriteText(PendingTemplatePath(directory), settings.Template.Kind == ProjectTemplate::TwoD ? "2D\n" : "Basic\n", error))
                 return fail(error);
         }
 
@@ -1132,6 +1152,10 @@ public sealed class FlyCamera : EntityBehaviour
             "    <NoxScriptCoreDll>" + XmlEscaped(dll.generic_string()) + "</NoxScriptCoreDll>\n"
             "    <NoxScriptCoreProject>" + XmlEscaped(csproj.generic_string()) + "</NoxScriptCoreProject>\n"
             "  </PropertyGroup>\n"
+            "  <!-- Timer is Nox's in the scripts (with ImplicitUsings, System.Threading has one too). -->\n"
+            "  <ItemGroup>\n"
+            "    <Using Include=\"Nox.Timer\" Alias=\"Timer\" />\n"
+            "  </ItemGroup>\n"
             "</Project>\n";
         const std::filesystem::path file = projectDirectory / "Intermediate" / "Nox.Engine.props";
         std::string existing;

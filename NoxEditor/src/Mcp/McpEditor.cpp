@@ -1,14 +1,17 @@
 #include "McpEditor.h"
+#include "McpInputAutomation.h"
 #include "McpProjectFiles.h"
+#include "McpUITools.h"
 
 #include <algorithm>
 #include <format>
 #include <fstream>
 #include <sstream>
 
-#include "NoxCore/Core/Input.h"
+#include "NoxCore/Core/Application.h"
 #include "NoxCore/Core/Log.h"
 #include "NoxCore/Project/Project.h"
+#include "NoxCore/Scene/Scene.h"
 
 namespace Nox::Mcp
 {
@@ -21,7 +24,7 @@ namespace Nox::Mcp
             "list_commands / run_command reach the engine console (e.g. net.Status, net.DebugTrace 1). screenshot shows the viewport. "
             "Editing (Edit mode only, each change one undo step): create_entity, patch_component (get_component_schema first), add_component, "
             "apply_edits for several changes at once (all or nothing); check the result with get_entity or screenshot. "
-            "Playing: play (standalone or multiplayer), then inject_input (keys like W / Space / LeftShift held for a time) and wait_for "
+            "Playing: play (standalone or multiplayer), then inject_input (keys like W / Space / LeftShift held for a time, the mouse at a place, clicks, whole sequences) and wait_for "
             "(seconds, a log line, a mode, an entity), look with screenshot / get_entity / read_log, and stop (Play's changes are discarded). "
             "focus_entity / set_viewport_camera move the editor camera (Edit and Simulate). "
             "Scripts: after changing a .cs file call build_scripts -- it answers the compiler's errors with file and line. "
@@ -91,6 +94,13 @@ namespace Nox::Mcp
                 if (m_Server.IsRunning())
                     Apply();
             } }));
+        // input.mouse, input.key ...: the game in Play, from the Cmd line (and run_command) as inject_input does.
+        for (Console::Registration& command : RegisterInputCommands([this]() { return m_Context.Mode() == "play"; }, [this]()
+             {
+                 const Ref<Scene> scene = m_Context.ActiveScene();
+                 return scene ? glm::vec2(scene->GetViewportSize()) : glm::vec2(0.0f);
+             }))
+            m_Commands.push_back(std::move(command));
     }
 
     McpEditor::~McpEditor()
@@ -169,7 +179,7 @@ namespace Nox::Mcp
     {
         m_Server.Stop(); // (answers the calls still waiting)
         m_Polls.clear();
-        Input::ClearInjected(); // (keys an inject_input call was holding)
+        InputAutomation::Get().Stop(); // (keys an inject_input call was holding)
     }
 
     void McpEditor::Apply()
@@ -216,6 +226,10 @@ namespace Nox::Mcp
             tools.push_back(std::move(tool));
         for (Tool& tool : CreateWorkflowTools(m_Context))
             tools.push_back(std::move(tool));
+        // (tests of the editor's own windows: only when the person at it started it for that)
+        if (Application::Get().GetSpecification().CommandLineArgs.HasSwitch("--ui-automation"))
+            for (Tool& tool : CreateUITools(m_Context))
+                tools.push_back(std::move(tool));
         if (!m_Server.Start(settings, std::move(tools), error))
         {
             m_Problem = error;
@@ -231,8 +245,14 @@ namespace Nox::Mcp
     void McpEditor::Update()
     {
         Initialize();
-        if (!m_Server.IsRunning())
-            return;
+        if (m_Server.IsRunning())
+            UpdateServer();
+        // (after the calls that came in: their input starts this frame; also with the server off, for the console's input commands)
+        InputAutomation::Get().Update(m_Context.Mode() == "play");
+    }
+
+    void McpEditor::UpdateServer()
+    {
         m_Server.Pump();
         // Tools answering later: each poll runs once a frame until it is done (polls added meanwhile start next frame).
         std::vector<std::function<bool()>> polls;

@@ -10,6 +10,7 @@
 
 #include "NoxCore/Core/Ref.h"
 #include "NoxCore/Renderer/EditorCamera.h"
+#include "Editor2D.h"
 #include "NoxCore/Scene/Entity.h"
 #include "NoxCore/Scene/Scene.h"
 #include <NoxUI/Widgets/UIIconButton.h>
@@ -149,6 +150,8 @@ namespace Nox
         void Bind(const Context& ctx) { m_Ctx = ctx; }
 
         bool PickWorldPoint(glm::dvec3& out) const;
+        // What the 2D tools get from this canvas (Editor2D.h).
+        Editor2D::View View2D() const;
         void MeasureClick();
         // The Voxel Brush tool's click: the ray from the camera through the pointer into Scene::ApplyEditorVoxelBrush.
         void VoxelBrushClick();

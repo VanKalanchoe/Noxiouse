@@ -51,9 +51,10 @@ namespace Nox::ProjectLibrary
     // The engine's own templates (Unreal's Blank / Basic): Basic opens on a level with a sky, a sun, a grid floor and a camera that
     // flies in Play; Blank on nothing at all (black until something is added). The editor builds Basic's scene the first time the project
     // opens (its floor mesh, grid texture and material go through the asset pipeline, which needs the open project).
-    enum class ProjectTemplate { Basic, Blank, User };
+    // TwoD: a 2D game's start (an orthographic camera, a floor and a box that falls), pixels as units, opened in the 2D view.
+    enum class ProjectTemplate { Basic, Blank, TwoD, User };
 
-    // A template the New Project page offers: the engine's two, then the user's own (Unreal's custom templates, Unity's project templates):
+    // A template the New Project page offers: the engine's three, then the user's own (Unreal's custom templates, Unity's project templates):
     // a project saved with File > Save Project as Template, kept in the user's settings folder (UserTemplatesDirectory()/<Name>/) as
     // Template.yaml (name, description, the project name inside), Template.png (its picture) and Project/ (the project's files).
     struct TemplateInfo
@@ -66,11 +67,11 @@ namespace Nox::ProjectLibrary
         // User templates only:
         std::filesystem::path Folder;      // UserTemplatesDirectory()/<folder>
         std::string SourceName;            // the project's Name inside (replaced by the new project's)
-        float WorldUnitsPerMeter = 100.0f; // the template project's (a user template keeps its own units)
+        float WorldUnitsPerMeter = 100.0f; // the template project's (2D and user templates keep their own units)
         std::string EngineVersion;         // the engine that saved it
     };
     std::filesystem::path UserTemplatesDirectory();
-    // Basic, Blank, then the user's templates by name.
+    // Basic, Blank, 2D, then the user's templates by name.
     std::vector<TemplateInfo> ListTemplates();
     // The engine template's picture (shipped with the editor, Unreal's template Media/ images): assets/Templates/<Template>.png, 16:9.
     std::filesystem::path TemplatePicturePath(ProjectTemplate projectTemplate);
@@ -113,6 +114,7 @@ namespace Nox::ProjectLibrary
     // The engine template the editor still has to build when the project opens (Basic's scene): written into Saved/NewProject.txt by
     // CreateProject, so a project whose first opening failed builds it the next time; cleared once the scene is saved.
     bool HasPendingBasicScene(const std::filesystem::path& projectDirectory);
+    bool HasPending2DScene(const std::filesystem::path& projectDirectory);
     void ClearPendingBasicScene(const std::filesystem::path& projectDirectory);
 
     // ------------------------------------------------------------------------------------------------------------------ scripts
