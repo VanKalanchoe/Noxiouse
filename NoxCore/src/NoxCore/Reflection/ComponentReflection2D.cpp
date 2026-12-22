@@ -13,6 +13,8 @@ namespace Nox
         reg.RegisterEnum("SpriteFilter", { { "ProjectDefault", "Project Default", 0 }, { "Nearest", "Nearest (pixels)", 1 }, { "Linear", "Linear (smooth)", 2 } });
         reg.RegisterEnum("SpriteDrawMode", { { "Simple", "Simple", 0 }, { "Sliced", "Sliced", 1 }, { "Tiled", "Tiled", 2 } });
         reg.RegisterEnum("SpriteBlend", { { "Alpha", "Alpha", 0 }, { "Additive", "Additive", 1 }, { "Multiply", "Multiply", 2 } });
+        reg.RegisterEnum("TextHAlign", { { "Left", "Left", 0 }, { "Center", "Center", 1 }, { "Right", "Right", 2 } });
+        reg.RegisterEnum("TextVAlign", { { "Baseline", "Baseline", 0 }, { "Top", "Top", 1 }, { "Middle", "Middle", 2 }, { "Bottom", "Bottom", 3 } });
         reg.RegisterEnum("Light2DKind", { { "Point", "Point", 0 }, { "Spot", "Spot", 1 }, { "Directional", "Directional", 2 } });
         reg.RegisterEnum("Light2DMode", { { "Add", "Add", 0 }, { "Subtract", "Subtract", 1 } });
         reg.RegisterEnum("Particles2DShape", { { "Point", "Point", 0 }, { "Circle", "Circle", 1 }, { "Ring", "Ring", 2 }, { "Box", "Box", 3 } });
@@ -71,6 +73,7 @@ namespace Nox
             auto local = [](const T& c) { return c.Type != T::Kind::Directional; };
             auto shadows = [](const T& c) { return c.CastShadows; };
             ReflectComponent<T>("Light2DComponent", "Light 2D", "2D").Flags(kFlags)
+                .Field("Enabled",          &T::Enabled).Animatable()
                 .Field("Type",             &T::Type).Enum(reg.FindEnum("Light2DKind")).RebuildsInspector()
                 .Field("Blend",            &T::Blend).Enum(reg.FindEnum("Light2DMode"))
                 .Field("Color",            &T::Color, FieldKind::Color3).Animatable()
@@ -111,6 +114,9 @@ namespace Nox
                 .Field("Closed",       &T::Closed)
                 .Field("RoundJoints",  &T::RoundJoints).DisplayName("Round Joints")
                 .Field("Texture",      &T::Texture).AssetTypes({ AssetType::Texture2D })
+                .Field("Filter",       &T::Filter).Enum(filter)
+                .Field("Blend",        &T::Blend).Enum(blend)
+                .Field("Unlit",        &T::Unlit)
                 .Field("SortingLayer", &T::SortingLayer).DisplayName("Sorting Layer").Range(-16.0, 15.0)
                 .Field("OrderInLayer", &T::OrderInLayer).DisplayName("Order In Layer");
         }
@@ -146,6 +152,7 @@ namespace Nox
                 .Field("AnimateFrames",      &T::AnimateFrames).DisplayName("Animate Frames")
                 .Field("Filter",             &T::Filter).Enum(filter)
                 .Field("Blend",              &T::Blend).Enum(blend)
+                .Field("Unlit",              &T::Unlit)
                 .Field("SortingLayer",       &T::SortingLayer).DisplayName("Sorting Layer").Range(-16.0, 15.0)
                 .Field("OrderInLayer",       &T::OrderInLayer).DisplayName("Order In Layer");
         }
@@ -157,6 +164,7 @@ namespace Nox
                 .Field("PixelsPerUnit",  &T::PixelsPerUnit).DisplayName("Pixels Per Unit").Speed(0.1f).Range(0.001, 4096.0)
                 .Field("Color",          &T::Color, FieldKind::Color4).Animatable()
                 .Field("Filter",         &T::Filter).Enum(filter)
+                .Field("Unlit",          &T::Unlit)
                 .Field("Collision",      &T::Collision)
                 .Field("CollisionLayer", &T::CollisionLayer).DisplayName("Collision Layer")
                 .Field("CollisionMask",  &T::CollisionMask).DisplayName("Collision Mask")
@@ -203,6 +211,7 @@ namespace Nox
         }
         {
             using T = Joint2DComponent;
+            auto ownAnchor = [](const T& c) { return !c.AutoConnectedAnchor || (c.Type == T::Kind::Distance && c.ConnectedBody == 0); };
             auto axis = [](const T& c) { return c.Type == T::Kind::Slider || c.Type == T::Kind::Wheel; };
             auto limits = [](const T& c) { return c.EnableLimit; };
             auto motor = [](const T& c) { return c.EnableMotor; };
@@ -211,7 +220,8 @@ namespace Nox
                 .Field("Type",             &T::Type).Enum(reg.FindEnum("Joint2DKind")).RebuildsInspector()
                 .Field("ConnectedBody",    &T::ConnectedBody).DisplayName("Connected Body")
                 .Field("Anchor",           &T::Anchor).Speed(0.05f)
-                .Field("ConnectedAnchor",  &T::ConnectedAnchor).DisplayName("Connected Anchor").Speed(0.05f)
+                .Field("AutoConnectedAnchor", &T::AutoConnectedAnchor).DisplayName("Auto Connected Anchor").RebuildsInspector()
+                .Field("ConnectedAnchor",  &T::ConnectedAnchor).DisplayName("Connected Anchor").Speed(0.05f).VisibleIf(ownAnchor)
                 .Field("Axis",             &T::Axis).Speed(0.01f).VisibleIf(axis)
                 .Field("EnableLimit",      &T::EnableLimit).DisplayName("Limit").RebuildsInspector()
                 .Field("Limit",            &T::Limit).DisplayName("Limit Min / Max").Speed(0.1f).VisibleIf(limits)

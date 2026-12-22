@@ -35,6 +35,8 @@ namespace Nox
     class NavWorld;
     struct AnimatorComponent;
     class IPhysics3DScene;
+    class Physics2DWorld;
+    struct PhysicsContact3D;
     class SceneLoader;
     class Timeline;
     struct TimelineKey;
@@ -114,6 +116,28 @@ namespace Nox
         void SetPaused(bool paused) { m_IsPaused = paused; }
         void Step(int frames = 1);
 
+        // The game's clock (C# Time; Unity's Time.timeScale, Unreal's Global Time Dilation): how fast the world runs. At 0 it stands
+        // still -- physics, animations, particles; scripts are still updated, with a delta time of 0 -- while the game's UI documents go
+        // on: a pause menu, an upgrade choice, a frozen moment on a heavy hit. It is the tick scheduler's scale (C# Sim.TimeScale). A
+        // networked game always runs at 1 (its machines share the tick): false, nothing changed.
+        bool SetTimeScale(float scale)
+        {
+            if (m_NetMode != NetMode::Standalone)
+                return false;
+            m_SimScheduler.SetTimeScale(scale);
+            return true;
+        }
+        float GetTimeScale() const { return m_SimScheduler.GetTimeScale(); }
+        struct GameClock
+        {
+            double Elapsed = 0.0;         // seconds of the world since Play began (scaled)
+            double UnscaledElapsed = 0.0; // the same in real seconds (without the time the editor or a tool had Play paused)
+            float DeltaTime = 0.0f;       // this frame's step of each
+            float UnscaledDeltaTime = 0.0f;
+            uint64_t Frame = 0;           // frames updated since Play began
+        };
+        const GameClock& GetClock() const { return m_Clock; }
+
         // The fixed simulation tick (docs/Networking_Plan_2026-11.md): scripts' OnFixedUpdate and the 3D physics step together, as
         // many a frame as its time holds (AdvanceTicks) -- the tick the network numbers its snapshots and inputs by.
         static constexpr uint32_t TickRate = 60;
@@ -166,6 +190,8 @@ namespace Nox
         bool DumpSystemGraphs(const std::filesystem::path& directory);
 
         IPhysics3DScene* GetPhysics3DScene() { return m_Physics3DScene.get(); }
+        // Null outside of Play / Simulate.
+        Physics2DWorld* GetPhysics2D() const { return m_Physics2D.get(); }
 
         // The scene's voxel world (VX5: digging and building). Null without one, or until its first build is ready.
         const Voxel::VoxelSceneWorld* GetVoxelWorld() const { return m_VoxelWorld.get(); }
@@ -237,6 +263,8 @@ namespace Nox
         // Destroys the entity at the end of the script update (a script may destroy itself: nothing in the middle of a frame's
         // script loop is removed).
         void QueueDestroy(Entity entity);
+        // While the scene runs: a C# class added to the entity's Script component, its OnCreate at the end of this frame's script update.
+        void AddScript(Entity entity, const std::string& className);
 
         // Level streaming (Unreal's): a level is another scene file (a scene asset) loaded into this running scene, its entities
         // marked with LevelComponent, and unloaded again (its entities destroyed). It is read on a thread and its entities created a
@@ -393,6 +421,27 @@ namespace Nox
         void PlayOneShot(AssetHandle sound, const glm::dvec3& position, float volume, bool spatial, uint64_t bus);
         // The same with every voice setting (distance curve, pitch, ...): Impact Sound and particle sounds.
         void PlayOneShot(AssetHandle sound, const AudioPlayDesc& desc);
+        // A sound with a handle (C# Audio.Play; SceneSounds.cpp): the id is 0 when it did not start (no such sound, its limits); one
+        // that is still loading starts once it is in. An id of a sound that ended finds nothing, and every call with it does nothing.
+        struct GameSound
+        {
+            AssetHandle Sound = 0;
+            AudioPlayDesc Desc;
+            NoxAudio::AudioVoiceHandle Voice = 0;
+            bool Loading = false;
+            bool Paused = false;
+        };
+        uint64_t PlayGameSound(AssetHandle sound, const AudioPlayDesc& desc);
+        GameSound* FindGameSound(uint64_t id);
+        void StopGameSound(uint64_t id, float fadeOutSeconds);
+        void StopAllGameSounds(float fadeOutSeconds);
+        void SetGameSoundVolume(uint64_t id, float volume, float seconds);
+        float GetGameSoundVolume(uint64_t id);
+        void SetGameSoundPitch(uint64_t id, float pitch);
+        float GetGameSoundPitch(uint64_t id);
+        void SetGameSoundPosition(uint64_t id, const glm::dvec3& position);
+        void SetGameSoundPaused(uint64_t id, bool paused);
+        float GetGameSoundTime(uint64_t id);
         // The physical surface (Project Settings: Physical Surfaces) of what a ray hit (RayCastHit's HitEntity and Submesh): the body's
         // override (Rigidbody 3D > Physical Surface), else the hit material's (Material editor > Physical Surface), else "Default".
         std::string GetPhysicalSurface(Entity entity, int32_t submesh = -1);
@@ -422,6 +471,7 @@ namespace Nox
 
         void OnPhysics2DStart();
         void OnPhysics2DStop();
+        void OnPhysics2DComponentChanged(entt::registry& registry, entt::entity entity);
 
         void OnPhysics3DStart();
         void OnPhysics3DStop();
@@ -491,14 +541,18 @@ namespace Nox
         // Out of the world: a cell activated (or being activated) whose target became Loaded, or that is unloaded.
         void RemoveWorldCellFromWorld(StreamedLevel& streamed);
         void DestroyWorldCellEntities(const WorldCellCoord& cell);
-        // A Box2D body for one entity with a RigidBody2DComponent (Play / Simulate start, and entities that come in later).
-        void CreatePhysics2DBody(Entity entity);
-        void CreateSplineCollider2DChain(Entity entity, b2BodyId body);
-        void Destroy2DBodies(Entity entity);
         void DispatchPhysics2DEvents();
+        // OnTriggerEnter / Exit and OnCollisionEnter of this frame's 3D physics steps, to the scripts of both entities.
+        void DispatchPhysics3DEvents(uint32_t ticks);
         // 2D (Scene2D.cpp, SceneTilemap.cpp)
         void UpdateSprites2D();
         bool UpdateCameras2D(float deltaTime);
+        // Seen through the editor's camera (Edit, Simulate): the 2D cameras' zoom and the parallax layers' copies, nothing moves.
+        void Update2DView();
+        void ApplyCamera2DZoom();
+        void ShowWorldMatrix(entt::entity entity, const glm::dmat4& world); // its children follow; its transform stays
+        // `cameraPosition` null: the editor's view, the layers stay where they are placed and only show their copies.
+        bool UpdateParallax2D(float deltaTime, const glm::dvec2* cameraPosition, const glm::vec2& viewSize);
         void SubmitTilemaps();
         void UpdateTilemapColliders();
         void CollectAssetReferences2D(std::unordered_set<AssetHandle>& outHandles) const;
@@ -532,6 +586,7 @@ namespace Nox
         void UpdateTimelineAudio(Entity playerEntity, TimelinePlayerComponent& player, const Timeline& timeline);
         void SubmitLights();
         void Submit2D();
+        void SubmitLights2D();
         // Particle emitters (ParticleSystem.h): simulated every frame the scene steps (the editor's too), restarted by Play / Simulate.
         void StartParticles();
         void UpdateParticles();
@@ -592,7 +647,7 @@ namespace Nox
         uint32_t m_ViewportWidth = 0, m_ViewportHeight = 0;
         float nearPlane, farPlane;
 
-        b2WorldId m_PhysicsWorldID = b2_nullWorldId;
+        std::unique_ptr<Physics2DWorld> m_Physics2D;
         std::unique_ptr<IPhysics3DScene> m_Physics3DScene;
         std::vector<std::string> m_Folders;
         std::set<std::string> m_CollapsedFolders;
@@ -624,6 +679,9 @@ namespace Nox
             float FadeTime = 0.5f;
         };
         AudioEnvironment AudioEnvironmentAt(const glm::dvec3& position) const;
+        std::unordered_map<uint64_t, GameSound> m_GameSounds;
+        bool StartGameSound(GameSound& sound); // false: it does not play
+        void UpdateGameSounds(const std::function<void(AudioVoiceEnvironment&, const AudioEnvironment&)>& blend);
         glm::dvec3 m_AudioListenerPosition{ 0.0 };
         // The acoustic scene (Steam Audio, SpatialAudio.h): the static meshes placed in it, by entity id; re-placed when one moves,
         // its mesh or materials change, removed when it goes.
@@ -651,6 +709,8 @@ namespace Nox
         std::chrono::steady_clock::time_point m_AudioLastUpdate{}; // (the volumes' blending runs on real time: also while paused)
         std::vector<UUID> m_PendingDestroy;
         std::vector<UUID> m_PendingScriptStart;
+        std::vector<std::pair<UUID, std::string>> m_PendingScriptAdds; // (AddScript)
+        uint32_t m_Repeat2DUpdate = 0;
         std::unordered_set<UUID> m_PendingPhysics3D;
         // Voxel pieces whose body is made again (dug: a new shape): their motion, given back once the body exists.
         std::unordered_map<UUID, std::pair<glm::vec3, glm::vec3>> m_PieceMotion;
@@ -664,6 +724,10 @@ namespace Nox
         bool m_IsPaused = false;
         int m_StepFrames = 0;
         SimScheduler m_SimScheduler;
+        GameClock m_Clock;
+        // What was inside each 3D trigger after the last step (UUIDs, sorted), by the trigger's: entered and left are the differences.
+        std::map<uint64_t, std::vector<uint64_t>> m_InsideTriggers3D;
+        std::vector<PhysicsContact3D> m_FrameContacts3D; // contacts begun this frame (impact sounds, OnCollisionEnter)
         float m_FixedTimeAccumulator = 0.0f; // seconds into the next fixed tick (AdvanceTicks)
         uint32_t m_PendingTicks = 0;         // ticks the physics owes (AdvanceTicks -> RunUpdateSystems)
         uint64_t m_Tick = 0;
@@ -679,6 +743,7 @@ namespace Nox
             WorldCellCoord Cell;
             std::string Name;                   // for the log
             std::unique_ptr<SceneLoader> Loader; // while loading
+            std::vector<entt::entity> HeldPhysics2D; // the same for 2D bodies
             std::vector<UUID> HeldPhysics;      // 3D physics bodies made once the level is complete, not while its floor is missing
             bool Loaded = false;                // in the scene (a cell: activated)
             bool Failed = false;                // refused or unreadable: volumes leave it until the source has left them
@@ -790,6 +855,7 @@ namespace Nox
         bool m_VoxelRayTracedReady = false;
         std::chrono::steady_clock::time_point m_VoxelStreamSlowLog{}; // (a slow streaming step logged at most once a second)
         SystemFrameInput m_FrameInput;
+        double m_TileAnimationTime = 0.0; // seconds animated tiles ran (SubmitTilemaps): one clock, so every map's water moves together
         NoxTasks::WorkerLocal<EntityCommandBuffer> m_CommandBuffers;
         NoxTasks::WorkerLocal<std::vector<AssetHandle>> m_MissingAssets;
 

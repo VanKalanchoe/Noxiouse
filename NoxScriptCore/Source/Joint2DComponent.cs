@@ -47,6 +47,16 @@ public sealed class Joint2DComponent : Component
         set => InternalCallsPhysics2D.Set(EntityID, InternalCallsPhysics2D.Joint.ConnectedAnchor, value.X, value.Y);
     }
 
+    /// <summary>
+    /// The connected side is held where <see cref="Anchor"/> is when the joint starts (Distance: at the connected body's own place).
+    /// Off: at <see cref="ConnectedAnchor"/>.
+    /// </summary>
+    public bool AutoConnectedAnchor
+    {
+        get => InternalCallsPhysics2D.Get(EntityID, InternalCallsPhysics2D.Joint.AutoConnectedAnchor).X != 0.0f;
+        set => InternalCallsPhysics2D.Set(EntityID, InternalCallsPhysics2D.Joint.AutoConnectedAnchor, value ? 1.0f : 0.0f);
+    }
+
     /// <summary>Slider and Wheel: the direction, in this entity's space.</summary>
     public Vector2 Axis
     {
