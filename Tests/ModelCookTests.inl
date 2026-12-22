@@ -2,6 +2,7 @@
 #include "NoxCore/Animation/AnimationSequence.h"
 #include "NoxCore/Animation/Skeleton.h"
 #include "NoxCore/Asset/EditorAssetManager.h"
+#include "NoxCore/Asset/MaterialSerializer.h"
 #include "NoxCore/Asset/MeshImporter.h"
 #include "NoxCore/Project/Project.h"
 
@@ -54,6 +55,29 @@ namespace ModelCookTests
         word(0x004E4942);
         file << bin;
     }
+
+    // A triangle with the material "Clay": its color and its normal map, the pictures in the file in this order.
+    void WriteTile(const std::filesystem::path& path, bool colorFirst, float roughness)
+    {
+        std::ofstream bin(std::filesystem::path(path).replace_extension(".bin"), std::ios::binary | std::ios::trunc);
+        const auto put = [&](const auto& values) { bin.write(reinterpret_cast<const char*>(values.data()), static_cast<std::streamsize>(sizeof(values[0]) * values.size())); };
+        put(std::array<float, 9>{ 0, 0, 0, 1, 0, 0, 0, 1, 0 });
+        put(std::array<float, 9>{ 0, 0, 1, 0, 0, 1, 0, 0, 1 });
+        put(std::array<float, 6>{ 0, 0, 1, 0, 0, 1 });
+        put(std::array<uint16_t, 4>{ 0, 1, 2, 0 });
+        const char* color = R"({"uri":"data:image/png;base64,Q09MT1I="})"; // "COLOR"
+        const char* normal = R"({"uri":"data:image/png;base64,Tk9STUFM"})"; // "NORMAL"
+        std::ofstream(path, std::ios::trunc) << std::format(
+            R"({{"asset":{{"version":"2.0"}},"scene":0,"scenes":[{{"nodes":[0]}}],"nodes":[{{"mesh":0}}],)"
+            R"("meshes":[{{"primitives":[{{"attributes":{{"POSITION":0,"NORMAL":1,"TEXCOORD_0":2}},"indices":3,"material":0}}]}}],)"
+            R"("materials":[{{"name":"Clay","pbrMetallicRoughness":{{"baseColorTexture":{{"index":{}}},"roughnessFactor":{}}},"normalTexture":{{"index":{}}}}}],)"
+            R"("textures":[{{"source":0}},{{"source":1}}],"images":[{},{}],"buffers":[{{"uri":"{}","byteLength":104}}],)"
+            R"("bufferViews":[{{"buffer":0,"byteOffset":0,"byteLength":36}},{{"buffer":0,"byteOffset":36,"byteLength":36}},{{"buffer":0,"byteOffset":72,"byteLength":24}},{{"buffer":0,"byteOffset":96,"byteLength":6}}],)"
+            R"("accessors":[{{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3","min":[0,0,0],"max":[1,1,0]}},{{"bufferView":1,"componentType":5126,"count":3,"type":"VEC3"}},)"
+            R"({{"bufferView":2,"componentType":5126,"count":3,"type":"VEC2"}},{{"bufferView":3,"componentType":5123,"count":3,"type":"SCALAR"}}]}})",
+            colorFirst ? 0 : 1, roughness, colorFirst ? 1 : 0, colorFirst ? color : normal, colorFirst ? normal : color,
+            std::filesystem::path(path).replace_extension(".bin").filename().string());
+    }
 }
 
 void TestModelCook()
@@ -102,4 +126,37 @@ void TestModelCook()
     Check(bones() == 3, "model cook: what is loaded is still the old skeleton");
     assets->RereadCookedWith(mesh);
     Check(bones() == 5 && length() == 2.0f, "model cook: the changed skeleton and clip come with the model");
+
+    // The materials of a model exported again, its pictures in another order (they are numbered in the file's order).
+    AssetMetadata tile;
+    tile.Type = AssetType::StaticMesh;
+    tile.FilePath = "Models/Tile.nsmesh";
+    tile.SourceFilePath = "Models/Tile.gltf";
+    const std::filesystem::path clay = root / "Assets/Materials/Tile_Clay.nmat";
+    const auto cook = [&](bool colorFirst, float roughness)
+    {
+        ModelCookTests::WriteTile(root / "Assets/Models/Tile.gltf", colorFirst, roughness);
+        return MeshImporter::CookMesh(root / "Assets", tile);
+    };
+    const auto read = [&]
+    {
+        MaterialData material;
+        MaterialSerializer::Deserialize(clay, material);
+        return material;
+    };
+    const auto picture = [&](const std::string& path)
+    {
+        std::ifstream file(root / "Assets" / path, std::ios::binary);
+        return std::string(std::istreambuf_iterator<char>(file), {});
+    };
+    Check(cook(true, 0.5f) && picture(read().BaseColorTexturePath) == "COLOR" && picture(read().NormalTexturePath) == "NORMAL",
+          "model cook: a new model writes its material");
+    Check(cook(false, 0.25f) && picture(read().BaseColorTexturePath) == "COLOR" && picture(read().NormalTexturePath) == "NORMAL" && read().RoughnessFactor == 0.25f,
+          "model cook: a material nobody edited follows the changed model, whatever the order of its pictures");
+    MaterialData edited = read();
+    edited.RoughnessFactor = 0.9f;
+    edited.NormalTexturePath = "Textures/Mine.png";
+    MaterialSerializer::Serialize(clay, edited);
+    Check(cook(true, 0.4f) && picture(read().BaseColorTexturePath) == "COLOR" && read().NormalTexturePath == "Textures/Mine.png" && read().RoughnessFactor == 0.9f,
+          "model cook: edits made in the engine stay, the untouched color map follows");
 }
