@@ -1,5 +1,7 @@
 #include "TilemapData.h"
 
+#include "NoxCore/Core/Log.h"
+
 #include <algorithm>
 #include <climits>
 #include <cstring>
@@ -103,7 +105,6 @@ namespace Nox
         chunk.Version = ++m_Version;
         if (chunk.Used == 0)
             m_Chunks.erase(it);
-        m_UnreadText.clear();
     }
 
     void TilemapData::Clear()
@@ -111,6 +112,15 @@ namespace Nox
         m_Chunks.clear();
         m_UnreadText.clear();
         ++m_Version;
+    }
+
+    void TilemapData::Assign(const TilemapData& other)
+    {
+        ++m_Version;
+        m_Chunks = other.m_Chunks;
+        for (auto& [key, chunk] : m_Chunks)
+            chunk.Version = m_Version;
+        m_UnreadText = other.m_UnreadText;
     }
 
     size_t TilemapData::Count() const
@@ -144,7 +154,7 @@ namespace Nox
     std::string TilemapData::Encode() const
     {
         if (m_Chunks.empty())
-            return m_UnreadText; // (cells this build could not read go back as they were)
+            return {};
         // In a fixed order: the same map is the same text (version control).
         std::map<std::pair<int32_t, int32_t>, const Chunk*> ordered;
         for (const auto& [key, chunk] : m_Chunks)
@@ -168,7 +178,10 @@ namespace Nox
         packed.resize(header + ZSTD_compressBound(raw.size()));
         const size_t size = ZSTD_compress(packed.data() + header, packed.size() - header, raw.data(), raw.size(), 9);
         if (ZSTD_isError(size))
+        {
+            NOX_CORE_ERROR("Tilemap: {} cells could not be compressed ({})", Count(), ZSTD_getErrorName(size));
             return {};
+        }
         packed.resize(header + size);
         return ToBase64(packed);
     }
