@@ -4,6 +4,8 @@
 
 #include "Panels/Asset2DEditor.h"
 #include "NoxCore/Scene/Entity.h"
+#include "NoxCore/Tilemap/TilemapEdit.h"
+#include "NoxCore/Tilemap/TileSetAsset.h"
 
 namespace NoxUI
 {

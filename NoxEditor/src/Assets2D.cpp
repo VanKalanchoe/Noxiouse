@@ -29,7 +29,7 @@ namespace Nox::Assets2D
         return { std::min(size.x, 16), std::min(size.y, 16) };
     }
 
-    bool CreateFile(const std::filesystem::path& path, AssetType type, AssetHandle texture)
+    bool CreateAssetFile(const std::filesystem::path& path, AssetType type, AssetHandle texture)
     {
         std::error_code error;
         if (std::filesystem::exists(path, error))

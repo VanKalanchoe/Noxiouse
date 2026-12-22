@@ -2356,7 +2356,7 @@ namespace Nox
             folder = file.parent_path();
         }
         const std::filesystem::path path = UniquePath(folder, stem, type == AssetType::TileSet ? ".ntileset" : ".nspriteframes");
-        if (!Assets2D::CreateFile(path, type, texture))
+        if (!Assets2D::CreateAssetFile(path, type, texture))
         {
             Notify(NoxUI::UINotificationSeverity::Error, type == AssetType::TileSet ? "Tile Set not created" : "Sprite Frames not created", path.generic_string());
             return;

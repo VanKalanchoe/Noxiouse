@@ -23,7 +23,7 @@ namespace Nox::Assets2D
 
     // Writes a new asset. With a texture: a Sprite Frames with every cell of the sheet in the animation "default", or a Tile Set with
     // the texture as its first source. Never overwrites a file. `type`: SpriteFrames or TileSet.
-    bool CreateFile(const std::filesystem::path& path, AssetType type, AssetHandle texture);
+    bool CreateAssetFile(const std::filesystem::path& path, AssetType type, AssetHandle texture);
 
     // The Content Browser's line icon (a film strip, a grid of tiles).
     void DrawIcon(NoxUI::UIDrawList& drawList, AssetType type, const glm::vec2& centre, float size, float thickness, const glm::vec4& color);
