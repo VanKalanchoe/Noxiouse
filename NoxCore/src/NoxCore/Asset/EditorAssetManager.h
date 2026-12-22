@@ -196,6 +196,9 @@ namespace Nox
 
         // RuntimeAssetManager: loads only, never writes or watches the project.
         bool IsReadOnly() const { return m_ReadOnly; }
+        // A model was cooked: its skeleton, clips and pictures that were loaded (or asked for and missing) are read again now, before
+        // anything draws the new mesh. A mesh with the bones of the file before it is torn apart.
+        void RereadCookedWith(const AssetMetadata& mesh);
 
     protected:
         struct ReadOnlyTag {};
@@ -207,9 +210,6 @@ namespace Nox
         void ImportMeshTextures(const Ref<Asset>& meshAsset);
         void ImportMeshMaterials(const Ref<Asset>& meshAsset, const AssetMetadata& meshMetadata);
         void PublishLoadedAssets();
-        // A model was cooked: its skeleton, clips and pictures that were loaded (or asked for and missing) are read again now, before
-        // anything draws the new mesh. A mesh with the bones of the file before it is torn apart.
-        void RereadCookedWith(const AssetMetadata& mesh);
         // Registers the per-mesh static assets of finished ImportModel split cooks (Do Not Combine).
         void PublishSplitImports();
         // Adds a registry entry without loading anything (the caller writes the registry file).
