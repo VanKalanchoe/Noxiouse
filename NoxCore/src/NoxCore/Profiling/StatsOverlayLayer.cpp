@@ -11,6 +11,13 @@ namespace Nox
     StatsOverlayLayer::StatsOverlayLayer(Renderer& renderer)
         : Layer("StatsOverlayLayer"), m_Renderer(renderer)
     {
+        Console& console = Console::Get();
+        m_ConsoleCommands.push_back(console.RegisterCommand({ "stats.Show", "stats.Show", "Shows or hides Nox Stats (F3)", ConsoleAccess::Write,
+            [this](const std::vector<std::string>&, ConsoleOutput&) { m_Visible = !m_Visible; } }));
+        m_ConsoleCommands.push_back(console.RegisterCommand({ "stats.Reset", "stats.Reset", "Starts the averages of Nox Stats again (Shift+F3)", ConsoleAccess::Write,
+            [](const std::vector<std::string>&, ConsoleOutput&) { Profiler::Get().ResetStats(); } }));
+        m_ConsoleCommands.push_back(console.RegisterCommand({ "stats.Save", "stats.Save", "Writes Nox Stats into a text file next to Nox.log (Ctrl+F3)", ConsoleAccess::Write,
+            [this](const std::vector<std::string>&, ConsoleOutput& output) { output.Info(SaveStatsReport(m_Renderer).string()); } }));
     }
 
     void StatsOverlayLayer::OnEvent(Event& event)
