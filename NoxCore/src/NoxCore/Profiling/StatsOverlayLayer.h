@@ -1,4 +1,5 @@
 #pragma once
+#include "NoxCore/Console/Console.h"
 #include "NoxCore/Core/Layer.h"
 #include "NoxCore/Events/InputEvents.h"
 #include "StatsOverlay.h"
@@ -9,6 +10,7 @@ namespace Nox
 
     // Engine-level layer pushed by Application for every app (editor and runtime) when NOX_PROFILE_STATS is on.
     // F3 toggles the Nox Stats screen-space overlay, Shift+F3 resets the statistics window, Ctrl+F3 saves a stats report file.
+    // The console commands stats.Show, stats.Reset and stats.Save do the same (for measurements by a script or over MCP).
     class StatsOverlayLayer final : public Layer
     {
     public:
@@ -29,5 +31,6 @@ namespace Nox
         Renderer& m_Renderer;
         StatsOverlay m_Overlay;
         bool m_Visible = false;
+        std::vector<Console::Registration> m_ConsoleCommands;
     };
 }
