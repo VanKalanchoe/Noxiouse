@@ -2,6 +2,11 @@
 
 #include <yaml-cpp/yaml.h>
 
+#include <algorithm>
+#include <mutex>
+#include <unordered_set>
+
+#include "NoxCore/Core/Log.h"
 #include "NoxCore/Scene/Entity.h"
 
 namespace Nox::ReflectionYaml
@@ -302,6 +307,41 @@ namespace Nox::ReflectionYaml
         }
     }
 
+    namespace
+    {
+        bool KnowsKey(const TypeDesc& desc, const std::string& key)
+        {
+            for (const auto& field : desc.Fields)
+            {
+                if (field.Name == key || std::find(field.Aliases.begin(), field.Aliases.end(), key) != field.Aliases.end())
+                    return true;
+                if (field.Kind == FieldKind::Struct && field.HasFlag(FieldFlags::FlattenStruct))
+                    if (const TypeDesc* nested = TypeRegistry::Get().FindById(field.NestedTypeId); nested && KnowsKey(*nested, key))
+                        return true;
+            }
+            return false;
+        }
+
+        // A value under a name the component does not have was dropped without a word: a scene written by hand or by a tool with "Texture"
+        // for "TextureHandle" showed white sprites and nothing said why. Once per name.
+        void WarnUnknownKeys(const YAML::Node& node, const TypeDesc& desc)
+        {
+            if (desc.CustomDeserializeYaml || desc.OnPostDeserialize) // (these read more than their fields)
+                return;
+            for (const auto& entry : node)
+            {
+                const std::string key = entry.first.as<std::string>("");
+                if (key.empty() || key.front() == '_' || KnowsKey(desc, key))
+                    continue;
+                static std::mutex s_Mutex;
+                static std::unordered_set<std::string> s_Warned;
+                const std::scoped_lock lock(s_Mutex);
+                if (s_Warned.insert(desc.Name + "." + key).second)
+                    NOX_CORE_WARN("{} has no field '{}': the value in the file is ignored", desc.Name, key);
+            }
+        }
+    }
+
     bool SerializeComponent(YAML::Emitter& out, Entity entity, const TypeDesc& desc)
     {
         if (!desc.EntityOps.Has || !desc.EntityOps.GetConst || !desc.EntityOps.Has(entity))
@@ -328,7 +368,10 @@ namespace Nox::ReflectionYaml
         if (!instance)
             return false;
         if (compNode.IsMap())
+        {
             DeserializeFields(compNode, desc, instance);
+            WarnUnknownKeys(compNode, desc);
+        }
         return true;
     }
 }

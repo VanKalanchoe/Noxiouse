@@ -792,19 +792,7 @@ namespace Nox
 
         // Texture streaming feedback starts empty every frame; the material resolve and the transparent pass fill it.
         if (resolveMaterials)
-        {
-            m_renderGraph.AddPass("Mip Feedback Clear", RGPassFlags::None,
-                [&](RGBuilder& builder)
-                {
-                    builder.Write(resources.MipFeedback, RGBufferAccess::CopyDestination);
-                },
-                [feedback = resources.MipFeedback](RGPassContext& context)
-                {
-                    nriCmdFillBuffer(context.Cmd().handle(), context.Buffer(feedback), 0, sizeof(uint32_t) * shaderio::MipFeedbackSlots, shaderio::MipFeedbackNone);
-                    // No virtual texture tile requested yet (VirtualTextureFeedback::count).
-                    nriCmdFillBuffer(context.Cmd().handle(), context.Buffer(feedback), sizeof(uint32_t) * shaderio::MipFeedbackSlots, sizeof(uint32_t), 0);
-                });
-        }
+            addMipFeedbackClearPass();
 
         // The render graph starts fresh each frame, so it has no record of last frame's compute-skinning writes to
         // this ring slot; make them visible to the G-Buffer's fragment shader read with its own pass (RGPassFlags::
@@ -933,10 +921,28 @@ namespace Nox
             });
     }
 
+    void Renderer::addMipFeedbackClearPass()
+    {
+        if (std::exchange(m_frame.mipFeedbackCleared, true))
+            return;
+        const FrameGraphResources& resources = m_renderGraph.GetBlackboard().Get<FrameGraphResources>();
+        m_renderGraph.AddPass("Mip Feedback Clear", RGPassFlags::None,
+            [&](RGBuilder& builder)
+            {
+                builder.Write(resources.MipFeedback, RGBufferAccess::CopyDestination);
+            },
+            [feedback = resources.MipFeedback](RGPassContext& context)
+            {
+                nriCmdFillBuffer(context.Cmd().handle(), context.Buffer(feedback), 0, sizeof(uint32_t) * shaderio::MipFeedbackSlots, shaderio::MipFeedbackNone);
+                // No virtual texture tile requested yet (VirtualTextureFeedback::count).
+                nriCmdFillBuffer(context.Cmd().handle(), context.Buffer(feedback), sizeof(uint32_t) * shaderio::MipFeedbackSlots, sizeof(uint32_t), 0);
+            });
+    }
+
     void Renderer::addMipFeedbackReadbackPass()
     {
         // Read once this frame slot finished (Renderer::readMipFeedback); only frames that cleared it have feedback.
-        if (!m_gbufferPipeline || m_drawList.empty())
+        if (!m_frame.mipFeedbackCleared)
             return;
 
         const FrameGraphResources& resources = m_renderGraph.GetBlackboard().Get<FrameGraphResources>();
@@ -1394,6 +1400,10 @@ namespace Nox
         if (!pathTraced && hasDraws && !refraction && !oit && hasTransparentDraws())
             addTransparentSceneDepthCopy();
 
+        // An Environment 2D's background is a colour of the finished picture: worked back through the exposure (last frame's average).
+        const RGTexture backgroundExposure = m_background2D && m_autoExposure && resources.AutoExposureAdapted.IsValid() && !resources.AutoExposureAdaptedReset
+                                                 ? resources.AutoExposureAdapted : RGTexture{};
+
         // Unlit & skybox (& transparent, without glass) geometry rendered in HDR on top of the lit scene.
         m_renderGraph.AddPass("Forward 3D", RGPassFlags::Raster,
             [&](RGBuilder& builder)
@@ -1406,8 +1416,10 @@ namespace Nox
                 declareForward(builder, true);
                 if (resources.TransparentSceneDepth.IsValid())
                     builder.Read(resources.TransparentSceneDepth);
+                if (backgroundExposure.IsValid())
+                    builder.Read(backgroundExposure);
             },
-            [this, res = &resources, drawProbes, skyboxSun, hasDraws, refraction, oit, pathTraced](RGPassContext& context)
+            [this, backgroundExposure, res = &resources, drawProbes, skyboxSun, hasDraws, refraction, oit, pathTraced](RGPassContext& context)
             {
                 nri::CommandBuffer& cmd = context.Cmd();
                 const uint32_t totalDDGIProbes = m_frame.totalDDGIProbes;
@@ -1470,7 +1482,8 @@ namespace Nox
                     cmd.setColorBlendEnable(1, false);
                     cmd.setColorWriteMask(1, nri::ColorComponent::R | nri::ColorComponent::G | nri::ColorComponent::B | nri::ColorComponent::A);
 
-                    shaderio::PushConstantSkybox skyboxPush = skyboxSun;
+                    shaderio::PushConstantSkybox skyboxPush = m_background2D ? makeBackground2DPush(backgroundExposure.IsValid() ? context.Slot(backgroundExposure) : ~0u, false)
+                                                                             : skyboxSun;
                     skyboxPush.matrixReference = bufferReadRef(m_uniformBuffers[frameIndex]);
                     skyboxPush.cubemapIndex = m_environmentCubemap->GetDescriptorIndexSlot();
                     cmd.pushData(&skyboxPush, sizeof(shaderio::PushConstantSkybox));

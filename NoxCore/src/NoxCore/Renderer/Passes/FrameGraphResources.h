@@ -140,7 +140,8 @@ namespace Nox
         RGBuffer TLAS;
         RGBuffer PickerStaging;
         RGBuffer PickerDepthStaging; // the depth of the picked pixel (the editor's measure tool)
-        RGBuffer MipFeedback; // texture streaming feedback (§5.12)
+        RGBuffer MipFeedback;
+        RGBuffer Light2DShadows; // the 2D lights' shadow rows this frame (invalid: none) // texture streaming feedback (§5.12)
         RGBuffer ClusterStats; // what the visibility passes drew after the LOD cut (§5.7)
 
         // GPU scene tables

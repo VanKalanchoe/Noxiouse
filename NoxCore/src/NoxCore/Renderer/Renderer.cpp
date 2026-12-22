@@ -410,6 +410,12 @@ namespace Nox
         return descriptorIndex;
     }
 
+    uint32_t Renderer::GetMaterialTextureIndex(const Texture2D& texture)
+    {
+        const uint32_t slot = texture.GetDescriptorIndexSlot();
+        return s_VirtualTextureSlots.contains(slot) ? slot | shaderio::MaterialTextureVirtual : slot;
+    }
+
     // A texture asset's bindless slot (with the virtual flag), its load requested; 0xFFFFFFFF while it loads or when it is not a texture.
     static uint32_t TextureSlotOfAsset(AssetHandle handle, bool& pending, std::vector<Ref<Asset>>& held)
     {
@@ -1024,6 +1030,14 @@ namespace Nox
                                                         [this](const nri::Buffer& b)
                                                         {
                                                             return bufferReadRef(b);
+                                                        },
+                                                        [this](const nri::Buffer& b)
+                                                        {
+                                                            return bufferWriteRef(b);
+                                                        },
+                                                        [this](const nri::Buffer& b)
+                                                        {
+                                                            releaseBufferRefs(b.handle());
                                                         }
                                                     }
         );
@@ -3271,6 +3285,7 @@ namespace Nox
                 .directFormat = texture.DirectFormat,
                 .sharedAcrossQueues = true
             }));
+        upload.Texture->SetFullSize(texture.Width, texture.Height);
         return upload;
     }
 
@@ -6102,75 +6117,87 @@ namespace Nox
             prepareFrameGraph(imageIndex);
 
             // Frame order (§5.4.8). Each add* contributes its feature's passes only when the feature runs.
-            addProceduralSkyPass(); // before anything reads the environment
-            addPreviewEnvironmentPass(); // (the asset previews' own, before their views)
-            addCloudShadowPass();
-            addGpuSceneUpdatePass();
-            addGeometryPagesUpdatePass();
-            addGeometryFeedbackPass();
-            addComputeSkinningPass();
-            addRayTracingOffsetPass();
-            addAnimatedBLASPass();
-            addBLASBuildPass();
-            addTLASBuildPass();
-            addEmissiveLightGridPass();
-            addInstanceCullingPass();
-            addVisibilityPass();
-            // The voxel world into the same visibility buffer and depth (Passes/VoxelPasses.cpp): before the Hi-Z build, so the depth
-            // pyramid -- the meshes' phase 2 and next frame's phase 1 -- holds the voxels too.
-            addVoxelCullingPass();
-            addVoxelBrickPass(false);
-            addVoxelRayPasses();
-            addHiZBuildPass();
-            addInstanceCullingLatePass();
-            addVoxelCullingLatePass();
-            addVisibilityLatePass();
-            addVoxelBrickPass(true);
-            addClusterStatsReadbackPass();
-            addGBufferPass();
-            // The GI right after what it reads (the G-buffer, the TLAS, DDGI's atlases for its second bounce): with async compute the
-            // screen probes then run on the compute queue beside the passes below, which neither read nor write what they use.
-            addDDGIPasses();
-            addScreenProbeGIPasses();
-            addSSAOPass();
-            addRTAOPass();
-            addOcclusionBlurPass();
-            addNRDGuidesPass();
-            // The sun's shadow mask: its cascaded shadow maps (Settings > Sun Shadows) or, without them, its RT shadow rays.
-            addShadowMapPasses();
-            addLocalShadowPasses(); // local lights' shadow maps (the rest keep their rays in the lighting passes)
-            addRTShadowPasses();
-            // After the GI: reflection hits on screen take its light (SceneGI.slang), off screen this frame's DDGI.
-            addRTReflectionPasses();
-            addSSRPass(); // where the RT reflections do not run (last frame's lit scene)
-            addSSGIPasses(); // with the environment / raster probe volume GI (last frame's lit scene)
-            addReflectionProbePasses(); // the probe table, and one probe's capture when one needs it
-            addIrradianceVolumePasses(); // Diffuse GI: Raster Probe Volume (a few probes' captures a frame)
-            addVolumetricFogPass(); // after the shadow maps it samples, before everything that looks through the fog
-            addLightPresamplingPasses();
-            addReSTIRGIPasses();
-            addReSTIRDIPasses();
-            addReSTIRPTPasses();
-            // All ReSTIR temporal passes must read the previous snapshot before this frame replaces it.
-            addPreviousFrameCopyPass();
-            addPathTracerPasses();
-            addDeferredLightingPass();
-            addVfxDecalPass(); // Projected VFX decals (step V3a) onto opaque surfaces before transparents & particles
-            addVfxSimulatePass(); // GPU compute particles (step V1): simulates and appends indirect batches before AVBOIT / Forward 3D / Particles
-            addForward3DPass();
-            addParticlePass(); // the alpha-blended ones into the OIT targets (with OIT), then their resolve, then the rest
-            addVfxMeshParticlePass(); // GPU-instanced 3D mesh particles (step V3b)
-            addVfxRibbonPass(); // Camera-facing VFX ribbons, trails & lightning beams (step V3a)
-            addHeterogeneousVolumePass(); // Heterogeneous .nvdb / OpenVDB volume ray-marcher (step N2)
-            addVfxDistortionPass(); // Screen-space shockwaves, heat haze & portal warping (step V3b)
-            addSSRHistoryPass(); // the lit scene the SSR reflect next frame
-            addSceneOutlinePass(); // outlines (Post Process Volume) into the lit scene, before TAA / DLSS smooth them
-            addDLSSPass();
-            addTAAPass();
-            addEntityDepthBlitPass();
-            addPostProcessPass();
+            m_frame.only2D = drawsOnly2D();
+            if (m_frame.only2D)
+            {
+                // The tables other passes write into still take this frame's changes, so nothing is missing once 3D content appears.
+                addGpuSceneUpdatePass();
+                addGeometryPagesUpdatePass();
+                add2DBackgroundPass();
+            }
+            else
+            {
+                addProceduralSkyPass(); // before anything reads the environment
+                addPreviewEnvironmentPass(); // (the asset previews' own, before their views)
+                addCloudShadowPass();
+                addGpuSceneUpdatePass();
+                addGeometryPagesUpdatePass();
+                addGeometryFeedbackPass();
+                addComputeSkinningPass();
+                addRayTracingOffsetPass();
+                addAnimatedBLASPass();
+                addBLASBuildPass();
+                addTLASBuildPass();
+                addEmissiveLightGridPass();
+                addInstanceCullingPass();
+                addVisibilityPass();
+                // The voxel world into the same visibility buffer and depth (Passes/VoxelPasses.cpp): before the Hi-Z build, so the depth
+                // pyramid -- the meshes' phase 2 and next frame's phase 1 -- holds the voxels too.
+                addVoxelCullingPass();
+                addVoxelBrickPass(false);
+                addVoxelRayPasses();
+                addHiZBuildPass();
+                addInstanceCullingLatePass();
+                addVoxelCullingLatePass();
+                addVisibilityLatePass();
+                addVoxelBrickPass(true);
+                addClusterStatsReadbackPass();
+                addGBufferPass();
+                // The GI right after what it reads (the G-buffer, the TLAS, DDGI's atlases for its second bounce): with async compute the
+                // screen probes then run on the compute queue beside the passes below, which neither read nor write what they use.
+                addDDGIPasses();
+                addScreenProbeGIPasses();
+                addSSAOPass();
+                addRTAOPass();
+                addOcclusionBlurPass();
+                addNRDGuidesPass();
+                // The sun's shadow mask: its cascaded shadow maps (Settings > Sun Shadows) or, without them, its RT shadow rays.
+                addShadowMapPasses();
+                addLocalShadowPasses(); // local lights' shadow maps (the rest keep their rays in the lighting passes)
+                addRTShadowPasses();
+                // After the GI: reflection hits on screen take its light (SceneGI.slang), off screen this frame's DDGI.
+                addRTReflectionPasses();
+                addSSRPass(); // where the RT reflections do not run (last frame's lit scene)
+                addSSGIPasses(); // with the environment / raster probe volume GI (last frame's lit scene)
+                addReflectionProbePasses(); // the probe table, and one probe's capture when one needs it
+                addIrradianceVolumePasses(); // Diffuse GI: Raster Probe Volume (a few probes' captures a frame)
+                addVolumetricFogPass(); // after the shadow maps it samples, before everything that looks through the fog
+                addLightPresamplingPasses();
+                addReSTIRGIPasses();
+                addReSTIRDIPasses();
+                addReSTIRPTPasses();
+                // All ReSTIR temporal passes must read the previous snapshot before this frame replaces it.
+                addPreviousFrameCopyPass();
+                addPathTracerPasses();
+                addDeferredLightingPass();
+                addVfxDecalPass(); // Projected VFX decals (step V3a) onto opaque surfaces before transparents & particles
+                addVfxSimulatePass(); // GPU compute particles (step V1): simulates and appends indirect batches before AVBOIT / Forward 3D / Particles
+                addForward3DPass();
+                addParticlePass(); // the alpha-blended ones into the OIT targets (with OIT), then their resolve, then the rest
+                addVfxMeshParticlePass(); // GPU-instanced 3D mesh particles (step V3b)
+                addVfxRibbonPass(); // Camera-facing VFX ribbons, trails & lightning beams (step V3a)
+                addHeterogeneousVolumePass(); // Heterogeneous .nvdb / OpenVDB volume ray-marcher (step N2)
+                addVfxDistortionPass(); // Screen-space shockwaves, heat haze & portal warping (step V3b)
+                addSSRHistoryPass(); // the lit scene the SSR reflect next frame
+                addSceneOutlinePass(); // outlines (Post Process Volume) into the lit scene, before TAA / DLSS smooth them
+                addDLSSPass();
+                addTAAPass();
+                addEntityDepthBlitPass();
+                addPostProcessPass();
+            }
             addWorldUIPasses();
             addEditorProxyPass();
+            addLight2DShadowPass();
             addOverlay2DPass();
             addGameUIPass();
             addSelectionMaskPass();
@@ -7241,6 +7268,18 @@ namespace Nox
     void Renderer::drawFrame()
     {
         NOX_PROFILE_SCOPE("Renderer::drawFrame");
+        // Also when the frame is given up below (shaders reloaded, the window's size changed): what was submitted for it must not be
+        // drawn a second time with the next one's.
+        struct EndFrame2D
+        {
+            Renderer2D& Target;
+            std::optional<glm::vec3>& Background;
+            ~EndFrame2D()
+            {
+                Target.EndFrame();
+                Background.reset();
+            }
+        } const endFrame2D{ *m_renderer2D, m_background2D };
 
         // Before any allocation of this frame: refreshes the VMA memory budget (VMA "Staying within budget").
         m_device.beginFrame(static_cast<uint32_t>(m_sceneFrameCounter));
@@ -7416,8 +7455,6 @@ namespace Nox
             framebufferResized = false;
             recreateSwapChain();
         }
-
-        m_renderer2D->EndFrame();
 
         frameIndex = (frameIndex + 1) % MAX_FRAMES_IN_FLIGHT;
         m_sceneFrameCounter++;
@@ -8417,7 +8454,7 @@ namespace Nox
 
     void Renderer::BeginScene(const Camera& camera, const glm::dmat4& cameraWorldMatrix)
     {
-        m_orthographic = false;
+        m_orthographic = camera.GetProjection()[2][3] == 0.0f;
         if (m_lastSceneFrameCounter != m_sceneFrameCounter)
             updateRenderOrigin(glm::dvec3(cameraWorldMatrix[3]));
         // The view must not inherit scale from the entity hierarchy: rigid camera transform only. In the GPU's world space.
@@ -8432,6 +8469,7 @@ namespace Nox
         // not just "DLSS enabled" (mode == Off means evaluateDLSS never runs, so jitter shouldn't
         // either - the "Camera Subpixel Jitter" toggle only has an effect while DLSS is genuinely off).
         const bool enableJitter =
+            !m_orthographic && // the jitter offsets the projection's perspective terms, which an ortho projection does not have
             (m_cameraJitterEnabled || isTAAActive() || doesUpscalerNeedJitter())
             && m_viewportSize.width > 0
             && m_viewportSize.height > 0;
@@ -8566,7 +8604,7 @@ namespace Nox
             uniformData.frozenFrustum = uniformData.frustum;
         }
 
-        m_renderer2D->BeginScene(camera, transform);
+        m_renderer2D->BeginScene(m_currentNonJitteredProj * m_currentView, m_cameraForward);
     }
 
     void Renderer::BeginScene(const EditorCamera& camera)
@@ -8708,7 +8746,7 @@ namespace Nox
             uniformData.frozenFrustum = uniformData.frustum;
         }
 
-        m_renderer2D->BeginScene(camera);
+        m_renderer2D->BeginScene(m_currentNonJitteredProj * m_currentView, m_cameraForward);
     }
 
     void Renderer::EndScene()
@@ -8785,6 +8823,8 @@ namespace Nox
         view.Preview = preview;
         view.Flags = flags;
         view.Submitted = true;
+        if ((flags & ExtraViewNoOverlay) == 0)
+            m_renderer2D->AddView(view.Projection * view.View);
     }
 
     void Renderer::SubmitExtraView(uint32_t index, const Camera& camera, const glm::dmat4& cameraWorldMatrix, nri::Extent2D size,
@@ -8850,6 +8890,8 @@ namespace Nox
         view.Preview = false;
         view.Flags = flags;
         view.Submitted = true;
+        if ((flags & ExtraViewNoOverlay) == 0)
+            m_renderer2D->AddView(view.Projection * view.View);
     }
 
     Ref<Texture2D> Renderer::TakeExtraViewTexture(uint32_t index)

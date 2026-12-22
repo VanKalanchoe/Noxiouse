@@ -714,6 +714,21 @@ namespace Nox
         Renderer::OnTextureSettingsChanged(); // (the materials and voxel worlds sample it with the new filter from the next frame)
     }
 
+    void EditorAssetManager::SetTexturePixelArt(AssetHandle handle, bool pixelArt)
+    {
+        const auto found = m_AssetRegistry.find(handle);
+        if (m_ReadOnly || found == m_AssetRegistry.end() || found->second.Type != AssetType::Texture2D || found->second.TextureSpec.pixelArt == pixelArt)
+            return;
+        TextureSpecification& spec = found->second.TextureSpec;
+        const bool defaultFilter = spec.filter == spec.DefaultFilter();
+        spec.pixelArt = pixelArt;
+        if (defaultFilter)
+            spec.filter = spec.DefaultFilter();
+        SerializeAssetRegistry();
+        ReimportAsset(handle, true);
+        Renderer::OnTextureSettingsChanged();
+    }
+
     void EditorAssetManager::OnAssetModifiedOnDisk(const std::filesystem::path& absolutePath)
     {
         // Runs on the watcher thread: only queue the path, Update() matches it against the registry.
@@ -1858,7 +1873,8 @@ namespace Nox
         {
             if ((metadata.Type == AssetType::Scene || metadata.Type == AssetType::Prefab || metadata.Type == AssetType::AnimationGraph ||
                  metadata.Type == AssetType::AudioGraph || metadata.Type == AssetType::AudioMixer || metadata.Type == AssetType::Timeline ||
-                 metadata.Type == AssetType::MaterialGraph || metadata.Type == AssetType::InputMappingContext) && !metadata.FilePath.empty())
+                 metadata.Type == AssetType::MaterialGraph || metadata.Type == AssetType::InputMappingContext || metadata.Type == AssetType::SpriteFrames ||
+                 metadata.Type == AssetType::TileSet) && !metadata.FilePath.empty())
                 files.push_back(Project::GetActiveAssetDirectory() / metadata.FilePath);
         }
         // World cells: a world's entities that are not in its scene file.
@@ -2503,8 +2519,10 @@ namespace Nox
             if (metadata.TextureSpec.virtualTexture != VirtualTextureMode::Auto)
                 out << YAML::Key << "VirtualTexture" << YAML::Value
                     << (metadata.TextureSpec.virtualTexture == VirtualTextureMode::On ? "On" : "Off");
-            if (metadata.TextureSpec.filter != TextureFilter::Linear)
-                out << YAML::Key << "Filter" << YAML::Value << "Nearest";
+            if (metadata.TextureSpec.pixelArt)
+                out << YAML::Key << "PixelArt" << YAML::Value << true;
+            if (metadata.TextureSpec.filter != metadata.TextureSpec.DefaultFilter())
+                out << YAML::Key << "Filter" << YAML::Value << (metadata.TextureSpec.filter == TextureFilter::Nearest ? "Nearest" : "Linear");
             out << YAML::EndMap;
         }
 
@@ -2894,9 +2912,14 @@ namespace Nox
                                                         : mode == "Off" ? VirtualTextureMode::Off
                                                                         : VirtualTextureMode::Auto;
                 }
+                metadata.TextureSpec.pixelArt = specNode["PixelArt"].as<bool>(false);
+                metadata.TextureSpec.filter = metadata.TextureSpec.DefaultFilter();
                 if (specNode["Filter"])
                     metadata.TextureSpec.filter = specNode["Filter"].as<std::string>() == "Nearest" ? TextureFilter::Nearest : TextureFilter::Linear;
             }
+            // A picture registered as it is (no import into Textures/): it is its own source, so a change on disk cooks it again.
+            if (metadata.Type == AssetType::Texture2D && metadata.SourceFilePath.empty() && metadata.FilePath.extension() != ".ntex")
+                metadata.SourceFilePath = metadata.FilePath;
 
             if (const YAML::Node surface = node["PhysicalSurface"])
                 metadata.PhysicalSurface = surface.as<std::string>();

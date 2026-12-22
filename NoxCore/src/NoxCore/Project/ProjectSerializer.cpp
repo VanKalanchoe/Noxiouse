@@ -48,6 +48,7 @@ namespace Nox
                 out << YAML::Key << "DisplayUnit" << YAML::Value << config.DisplayUnit;
                 out << YAML::Key << "RenderQuality" << YAML::Value << config.RenderQuality;
                 out << YAML::Key << "RenderingStyle" << YAML::Value << config.RenderingStyle;
+                out << YAML::Key << "SpriteFilter" << YAML::Value << config.SpriteFilter;
                 out << YAML::Key << "WindowMode" << YAML::Value << config.WindowMode;
                 out << YAML::Key << "AudioMixer" << YAML::Value << config.AudioMixer.generic_string();
                 out << YAML::Key << "PhysicalSurfaces" << YAML::Value << YAML::Flow << config.PhysicalSurfaces;
@@ -162,6 +163,8 @@ namespace Nox
             config.RenderQuality = projectNode["RenderQuality"].as<std::string>();
         if (projectNode["RenderingStyle"])
             config.RenderingStyle = projectNode["RenderingStyle"].as<std::string>();
+        if (projectNode["SpriteFilter"])
+            config.SpriteFilter = projectNode["SpriteFilter"].as<std::string>() == "Nearest" ? "Nearest" : "Linear";
         if (projectNode["WindowMode"])
             config.WindowMode = projectNode["WindowMode"].as<std::string>();
         if (projectNode["AudioMixer"])

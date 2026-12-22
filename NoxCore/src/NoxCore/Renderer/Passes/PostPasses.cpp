@@ -272,8 +272,62 @@ namespace Nox
             });
     }
 
+    bool Renderer::drawsOnly2D() const
+    {
+        return m_background2D && m_debugMode == 0 && !(m_mainViewFlags & ExtraViewNoSky) && m_drawList.empty() && m_rectLightCount == 0 && !m_voxelsDrawn &&
+               m_particleBatches.empty() && m_vfxRibbonBatches.empty() && m_vfxDecals.empty() && m_vfxMeshBatches.empty() && m_vfxDistortions.empty() &&
+               m_vfxVolumeSubmissions.empty() && std::ranges::none_of(m_extraViews, &ExtraView::Submitted);
+    }
+
+    void Renderer::add2DBackgroundPass()
+    {
+        const FrameGraphResources& resources = m_renderGraph.GetBlackboard().Get<FrameGraphResources>();
+        m_renderGraph.AddPass("2D Background", RGPassFlags::Raster,
+            [&](RGBuilder& builder)
+            {
+                builder.ColorTarget(resources.Scene, NRI_LOAD_OP_CLEAR, NRI_STORE_OP_STORE, { m_background2D->r, m_background2D->g, m_background2D->b, 1.0f });
+                builder.ColorTarget(resources.EntityHi, NRI_LOAD_OP_CLEAR, NRI_STORE_OP_STORE, { -1.0f, 0.0f, 0.0f, 0.0f }); // R32SINT
+                builder.DepthTarget(resources.DepthHi, NRI_LOAD_OP_CLEAR, NRI_STORE_OP_STORE, { 0.0f, 0 }); // reverse Z: far
+                builder.SetRenderArea(m_frame.outputExtent);
+            },
+            [](RGPassContext&) {});
+    }
+
+    shaderio::PushConstantSkybox Renderer::makeBackground2DPush(uint32_t autoExposureSlot, bool unlit) const
+    {
+        shaderio::PushConstantSkybox push{};
+        push.skyTransmittanceIndex = ~0u;
+        push.horizonBandIndex = ~0u;
+        push.solidColor = 1;
+        push.autoExposureIndex = autoExposureSlot;
+        push.sunDiscRadiance = *m_background2D;
+        push.sunDirection = glm::vec3(unlit ? 0.0f : m_exposureCompensation, m_autoExposureMinEV, m_autoExposureMaxEV);
+        push.moonDirection.x = static_cast<float>(m_tonemapMode);
+        return push;
+    }
+
+    void Renderer::addLight2DShadowPass()
+    {
+        FrameGraphResources& resources = m_renderGraph.GetBlackboard().Get<FrameGraphResources>();
+        if (m_renderer2D->GetShadowRowCount() == 0)
+            return;
+        resources.Light2DShadows = m_renderGraph.ImportBuffer("2D Light Shadows", m_renderer2D->GetShadowBuffer().handle());
+        m_renderGraph.AddPass("2D Light Shadows", RGPassFlags::None,
+            [&](RGBuilder& builder)
+            {
+                builder.Write(resources.Light2DShadows);
+            },
+            [this](RGPassContext& context)
+            {
+                m_renderer2D->DispatchShadows(context.Cmd(), frameIndex);
+            });
+    }
+
     void Renderer::addOverlay2DPass()
     {
+        // Sprites ask for the mips they show, as meshes do.
+        if (m_renderer2D->HasPictures())
+            addMipFeedbackClearPass();
         const FrameGraphResources& resources = m_renderGraph.GetBlackboard().Get<FrameGraphResources>();
 
         std::vector<RGTexture> worldUITargets;
@@ -289,6 +343,13 @@ namespace Nox
             {
                 for (const RGTexture tex : worldUITargets)
                     ReadIfValid(builder, tex);
+                if (resources.Light2DShadows.IsValid())
+                    builder.Read(resources.Light2DShadows);
+                if (m_frame.mipFeedbackCleared)
+                {
+                    builder.Read(resources.MipFeedback);
+                    builder.Write(resources.MipFeedback);
+                }
                 builder.ColorTarget(resources.Scene, NRI_LOAD_OP_LOAD, NRI_STORE_OP_STORE);
                 builder.ColorTarget(resources.EntityHi, NRI_LOAD_OP_LOAD, NRI_STORE_OP_STORE);
                 builder.DepthTarget(resources.DepthHi, NRI_LOAD_OP_LOAD, NRI_STORE_OP_STORE);

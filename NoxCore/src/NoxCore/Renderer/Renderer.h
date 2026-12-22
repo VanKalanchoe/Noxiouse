@@ -424,6 +424,9 @@ namespace Nox
         // misses). Called every frame while the scene wants it; a frame in which the settings changed updates the sky and
         // its IBL inside the frame (a few compute passes, no wait). SetEnvironmentMap switches back to a texture or none.
         void SetProceduralSky(const SkyAtmosphereSettings& settings);
+        // This frame's background instead of the sky (Environment 2D), as it looks on the screen, in linear light. A frame that shows
+        // nothing of a 3D world then leaves its passes out (drawsOnly2D).
+        void SetBackground2D(const glm::vec3& color) { m_background2D = color; }
         // The air's transmittance from the viewer (sky.AltitudeKm, scales of sky) towards a light in `direction` (normalized),
         // as SkyAtmosphere.slang's atmosphere has it: what reaches the ground of the sun's or the moon's light. Fades to 0 as a
         // disc of angularRadius (radians) sinks below the horizon.
@@ -1377,6 +1380,8 @@ namespace Nox
         }
         // Textures finished loading: materials resolve their texture paths again (they drew without them so far).
         static void MarkTexturesLoaded();
+        // What the shaders' material texture functions take for a loaded texture: its image's slot, marked when it is a virtual texture.
+        static uint32_t GetMaterialTextureIndex(const Texture2D& texture);
         Ref<Texture2D> createSolidColorTexture(uint8_t r, uint8_t g, uint8_t b, uint8_t a);
         void InitializeEnvironmentLighting(const std::filesystem::path& environmentPath, float rotation);
         void releaseEnvironmentTextures(bool keepBrdfLut);
@@ -1675,6 +1680,8 @@ namespace Nox
         void addVisibilityPass();
         void addGBufferPass();
         void addNRDGuidesPass();
+        // Empties the frame's mip feedback, once: before the first pass whose pixels report into it.
+        void addMipFeedbackClearPass();
         void addMipFeedbackReadbackPass();
         void addClusterStatsReadbackPass();
         // Geometry streaming (§5.7.2): the frame's page activations and evictions (cluster records, resident flags), right after the
@@ -1909,6 +1916,11 @@ namespace Nox
         void addPostProcessPass();
         void addWorldUIPasses();
         void addEditorProxyPass();
+        void add2DBackgroundPass();
+        bool drawsOnly2D() const;
+        // The background colour as a sky (3D content in front of it, or other views).
+        shaderio::PushConstantSkybox makeBackground2DPush(uint32_t autoExposureSlot, bool unlit) const;
+        void addLight2DShadowPass();
         void addOverlay2DPass();
         void addGameUIPass();
         // Editor: the selected instances drawn again without camera jitter into a display-resolution mask the outline reads.
@@ -2441,6 +2453,7 @@ namespace Nox
         bool m_oitEnabled = false;
         bool m_wireframeOverlay = false;
         uint32_t m_mainViewFlags = ExtraViewOutline;
+        std::optional<glm::vec3> m_background2D; // this frame's (SetBackground2D)
         nri::Pipeline m_wireframePipeline;
         bool m_rtRefractionEnabled = true;
         // NRD
@@ -2867,6 +2880,8 @@ namespace Nox
             bool nrdDIAdded = false;
             bool ptNRDAdded = false;
             bool deferredLightingAdded = false;
+            bool only2D = false; // the 3D passes are left out (drawsOnly2D)
+            bool mipFeedbackCleared = false;
             bool oitTargetsCreated = false; // resources.OITAccum / OITReveal exist this frame
             bool oitWritten = false;        // something was drawn into them (the next writer loads, the composite runs)
             bool avboitAdded = false;       // AVBOIT's volume is built this frame (the shading passes weight by it)
