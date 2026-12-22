@@ -182,6 +182,7 @@ namespace Nox
 
         Pose PoseOf(entt::entity entity) const; // from the transforms
         void PullTransforms(bool showingCurrent);
+        bool SleepAllowed(const Body& body) const;
         void PullTransform(Body& body, bool showingCurrent = true);
         void Place(Body& body, const Pose& pose); // at once
         void WritePose(Body& body, const Pose& pose, bool worldNow);

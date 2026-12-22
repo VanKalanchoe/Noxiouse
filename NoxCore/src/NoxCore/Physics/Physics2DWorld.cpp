@@ -506,7 +506,7 @@ namespace Nox
         b2Body_SetGravityScale(body.Handle, rigid ? rigid->GravityScale : 1.0f);
         b2Body_SetLinearDamping(body.Handle, rigid ? std::max(rigid->LinearDamping, 0.0f) : 0.0f);
         b2Body_SetAngularDamping(body.Handle, rigid ? std::max(rigid->AngularDamping, 0.0f) : 0.0f);
-        b2Body_EnableSleeping(body.Handle, !rigid || rigid->AllowSleeping);
+        b2Body_EnableSleeping(body.Handle, SleepAllowed(body) && !body.Drifts);
         b2Body_SetBullet(body.Handle, body.Continuous);
         EnsureMass(body);
         if (body.Motion == b2_dynamicBody)
@@ -925,6 +925,12 @@ namespace Nox
         b2Body_WakeTouching(body.Handle);
     }
 
+    bool Physics2DWorld::SleepAllowed(const Body& body) const
+    {
+        const auto* rigid = m_Registry.try_get<RigidBody2DComponent>(body.Entity);
+        return !rigid || rigid->AllowSleeping;
+    }
+
     void Physics2DWorld::PullTransforms(bool showingCurrent)
     {
         if (m_ListsDirty)
@@ -1097,6 +1103,16 @@ namespace Nox
             const glm::vec2 own = ToGlm(b2Body_GetLinearVelocity(body->Handle));
             const float ownAngular = b2Body_GetAngularVelocity(body->Handle);
             body->Drifts = own != glm::vec2(0.0f) || ownAngular != 0.0f;
+            // Box2D lets a slow body sleep (one without colliders counts as slow however fast it spins) and it forgets its velocity then:
+            // not one that is told to move. What lies on it may have fallen asleep and comes along.
+            if (body->Drifts)
+            {
+                if (b2Body_IsSleepingEnabled(body->Handle))
+                    b2Body_EnableSleeping(body->Handle, false);
+                b2Body_WakeTouching(body->Handle);
+            }
+            else if (!b2Body_IsSleepingEnabled(body->Handle))
+                b2Body_EnableSleeping(body->Handle, SleepAllowed(*body));
             const glm::vec2 moved(body->Current.Position - body->StepStart.Position);
             const float turned = static_cast<float>(AngleDelta(body->StepStart.Angle, body->Current.Angle));
             if (moved == glm::vec2(0.0f) && turned == 0.0f)
