@@ -129,6 +129,7 @@ static void TestGltfReferencedFiles()
 #include "GameUITests.inl"
 #include "Gameplay3DTests.inl"
 #include "FileWatcherTests.inl"
+#include "ModelCookTests.inl"
 #include "TilemapTests.inl"
 #include "Sprite2DTests.inl"
 #include "AudioTests.inl"
@@ -853,6 +854,7 @@ int main(int argc, char** argv)
     {
         TestGameplay3D();
         TestFileWatcher();
+        TestModelCook();
 #ifdef NOX_TOOLS_TEST_MCP
         TestMcp();
         TestMcpValidation();
@@ -963,6 +965,7 @@ int main(int argc, char** argv)
     TestModelNodeWorldTransforms();
     TestGameplay3D();
     TestFileWatcher();
+    TestModelCook();
     GameUITest::Run();
 #ifdef NOX_TOOLS_TEST_MCP
     TestMcp();
