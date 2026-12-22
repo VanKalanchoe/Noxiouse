@@ -23,8 +23,35 @@ namespace Nox::WorldUnits
     DisplayUnit GetDisplayUnit() { return s_DisplayUnit; }
     void SetDisplayUnit(DisplayUnit unit) { s_DisplayUnit = unit; }
 
+    const char* DisplayUnitName(DisplayUnit unit)
+    {
+        switch (unit)
+        {
+        case DisplayUnit::Meters: return "m";
+        case DisplayUnit::Auto: return "auto";
+        case DisplayUnit::Units: return "units";
+        case DisplayUnit::Centimeters: break;
+        }
+        return "cm";
+    }
+
+    DisplayUnit ParseDisplayUnit(const std::string& name)
+    {
+        for (const DisplayUnit unit : { DisplayUnit::Meters, DisplayUnit::Auto, DisplayUnit::Units })
+            if (name == DisplayUnitName(unit))
+                return unit;
+        return DisplayUnit::Centimeters;
+    }
+
+    const char* DefaultDisplayUnit(float unitsPerMeter)
+    {
+        return DisplayUnitName(unitsPerMeter == 1.0f || unitsPerMeter == 100.0f ? DisplayUnit::Centimeters : DisplayUnit::Units);
+    }
+
     std::string Format(float worldLength)
     {
+        if (s_DisplayUnit == DisplayUnit::Units)
+            return std::abs(worldLength - std::round(worldLength)) < 0.005f ? std::format("{:.0f} units", worldLength) : std::format("{:.2f} units", worldLength);
         const float meters = ToMeters(worldLength);
         const bool inMeters = s_DisplayUnit == DisplayUnit::Meters || (s_DisplayUnit == DisplayUnit::Auto && std::abs(meters) >= 1.0f);
         if (inMeters)

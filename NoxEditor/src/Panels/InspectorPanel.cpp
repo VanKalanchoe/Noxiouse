@@ -289,7 +289,7 @@ namespace Nox
                 }
 
                 // Whole-number pairs, layer masks, an animation's name (Inspector2D).
-                if (Inspector2D::AddField(c, field, rootDesc, entity, [entity, rootDesc, instance, offsetFromRoot]() mutable -> void*
+                if (Inspector2D::AddField(c, field, rootDesc, entity, scene, [entity, rootDesc, instance, offsetFromRoot]() mutable -> void*
                     {
                         if (!rootDesc || !rootDesc->EntityOps.Get)
                             return instance;

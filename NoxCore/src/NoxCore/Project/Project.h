@@ -54,8 +54,8 @@ namespace Nox
         // 1 (meters) was the default through U1-U5 while the tools were being built; existing scenes/prefabs built under it are not
         // converted (no compatibility tooling) -- re-place / re-tune them by hand after re-importing assets.
         float WorldUnitsPerMeter = 100.0f;
-        // How the editor writes lengths in its readouts (Inspector, Content Browser, Measure Tool): "cm", "m" or "auto" (cm below one
-        // metre, m above). Project Settings > Editor > Units.
+        // How the editor writes lengths in its readouts (Inspector, Content Browser, Measure Tool): "cm", "m", "auto" (cm below one
+        // metre, m above) or "units" (the world's own, a 2D game's pixels). Project Settings > Editor > Units.
         std::string DisplayUnit = "cm";
 
         // The renderer's quality preset the project opens with (Renderer::RenderQuality by name): "Auto" picks the one this GPU

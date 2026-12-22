@@ -31,11 +31,7 @@ namespace Nox
             project->m_IsRuntime = runtime;
             s_ActiveProject = project;
             WorldUnits::SetPerMeter(project->GetConfig().WorldUnitsPerMeter);
-            {
-                const std::string& unit = project->GetConfig().DisplayUnit;
-                WorldUnits::SetDisplayUnit(unit == "m" ? WorldUnits::DisplayUnit::Meters
-                                         : unit == "auto" ? WorldUnits::DisplayUnit::Auto : WorldUnits::DisplayUnit::Centimeters);
-            }
+            WorldUnits::SetDisplayUnit(WorldUnits::ParseDisplayUnit(project->GetConfig().DisplayUnit));
             // RuntimeAssetManager is the editor's pipeline in read-only mode, so both are reached through GetEditorAssetManager().
             // A packaged game's assets are in pack files next to its project (GamePackager): mounted over the asset directory
             // before the registry (which is in them too) is read.

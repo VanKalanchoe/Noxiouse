@@ -5,6 +5,7 @@
 
 #include "NoxCore/Core/Log.h"
 #include "NoxCore/Core/Version.h"
+#include "NoxCore/Core/WorldUnits.h"
 
 namespace Nox
 {
@@ -157,8 +158,7 @@ namespace Nox
         }
         if (projectNode["WorldUnitsPerMeter"])
             config.WorldUnitsPerMeter = projectNode["WorldUnitsPerMeter"].as<float>();
-        if (projectNode["DisplayUnit"])
-            config.DisplayUnit = projectNode["DisplayUnit"].as<std::string>();
+        config.DisplayUnit = projectNode["DisplayUnit"] ? projectNode["DisplayUnit"].as<std::string>() : WorldUnits::DefaultDisplayUnit(config.WorldUnitsPerMeter);
         if (projectNode["RenderQuality"])
             config.RenderQuality = projectNode["RenderQuality"].as<std::string>();
         if (projectNode["RenderingStyle"])

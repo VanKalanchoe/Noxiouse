@@ -14,6 +14,7 @@
 #include <NoxUI/Core/UIContext.h>
 #include <NoxUI/Widgets/UIDropdown.h>
 #include <NoxUI/Widgets/UIPopup.h>
+#include <NoxUI/Widgets/UISearchPicker.h>
 #include <NoxUI/Widgets/UIVectorEdit.h>
 
 namespace Nox::Inspector2D
@@ -191,7 +192,7 @@ namespace Nox::Inspector2D
         return field.Get();
     }
 
-    bool AddField(InspectorCardBuilder& c, const FieldDesc& field, const TypeDesc* component, Entity entity, std::function<void*()> target,
+    bool AddField(InspectorCardBuilder& c, const FieldDesc& field, const TypeDesc* component, Entity entity, Scene* scene, std::function<void*()> target,
                   std::function<void()> onChange)
     {
         auto changed = [onChange = std::move(onChange), mutate = c.OnMutate]()
@@ -228,6 +229,61 @@ namespace Nox::Inspector2D
                 if (const void* instance = target())
                     raw->SetValue(glm::vec4(glm::vec2(desc->ConstRef<glm::ivec2>(instance)), 0.0f, 0.0f), false);
             });
+            return true;
+        }
+
+        // Another entity of the scene, by name.
+        if (field.Kind == FieldKind::EntityUUID && entity && scene)
+        {
+            const auto name = [desc, target, scene]() -> std::string
+            {
+                const void* instance = target();
+                const UUID id = instance ? desc->ConstRef<UUID>(instance) : UUID(0);
+                if (id == 0)
+                    return "None";
+                Entity other = scene->GetEntityByUUID(id);
+                return other ? other.GetName() : "Missing entity"; // (deleted: the reference stays until another is picked)
+            };
+            auto pick = NoxUI::Button(name());
+            pick->AutoIcon = false;
+            pick->Chevron = true;
+            pick->AlignStart = true;
+            pick->WidthMode = NoxUI::UISizeMode::Fill;
+            NoxUI::UIButton* raw = pick.Get().get();
+            NoxUI::AppendSync(*raw, [raw, name]()
+            {
+                if (const std::string text = name(); raw->GetText() != text)
+                    raw->SetText(text);
+            });
+            raw->OnClick = [raw, desc, target, changed, self = static_cast<uint64_t>(entity.GetUUID()), scene]()
+            {
+                NoxUI::UIContext* context = NoxUI::UIContext::GetCurrent();
+                const void* instance = target();
+                if (!context || !instance)
+                    return;
+                std::vector<NoxUI::UISearchPickerOption> options;
+                for (auto handle : scene->GetAllEntitiesWith<IDComponent, TagComponent>())
+                {
+                    Entity other(handle, scene);
+                    if (const uint64_t id = other.GetUUID(); id != self)
+                        options.push_back({ other.GetName(), "", id });
+                }
+                std::sort(options.begin(), options.end(), [](const auto& a, const auto& b) { return a.Label < b.Label; });
+                NoxUI::UISearchPickerSettings settings;
+                settings.Placeholder = "Search entities";
+                settings.NoneLabel = "None";
+                settings.NoMatches = "No entity of that name";
+                NoxUI::UISearchPicker::Show(*context, raw->GetBounds(), std::move(options), static_cast<uint64_t>(desc->ConstRef<UUID>(instance)),
+                    [desc, target, changed](uint64_t id)
+                    {
+                        if (void* instance = target())
+                        {
+                            desc->Ref<UUID>(instance) = UUID(id);
+                            changed();
+                        }
+                    }, std::move(settings));
+            };
+            c.AddRow(label, pick, field.Tooltip);
             return true;
         }
 
