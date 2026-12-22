@@ -6,6 +6,7 @@
 #include "NoxCore/Asset/AssetManager.h"
 #include "NoxCore/Math/Math.h"
 #include "NoxCore/Physics/Physics2DWorld.h"
+#include "NoxCore/Profiling/Profiler.h"
 #include "NoxCore/Renderer/Renderer.h"
 #include "NoxCore/Renderer/Renderer2D.h"
 #include "NoxCore/Tilemap/TileGrid.h"
@@ -14,6 +15,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <unordered_set>
 
 namespace Nox
 {
@@ -296,11 +298,28 @@ namespace Nox
 
         // ---- colliders ----
 
+        // The cells of a chunk that its neighbours' colliders look at (BuildTileCollision reads at most two cells over the border).
+        uint64_t BorderHash(const TilemapData::Chunk& chunk)
+        {
+            constexpr int32_t size = TilemapData::kChunkSize, reach = 2;
+            uint64_t hash = 0xCBF29CE484222325ull;
+            for (int32_t y = 0; y < size; ++y)
+                for (int32_t x = 0; x < size; ++x)
+                {
+                    if (x >= reach && x < size - reach && y >= reach && y < size - reach)
+                        continue;
+                    const TileCell& cell = chunk.Cells[static_cast<size_t>(y * size + x)];
+                    hash = (hash ^ (static_cast<uint64_t>(cell.Id) << 8 | cell.Flags)) * 0x100000001B3ull;
+                }
+            return hash;
+        }
+
         struct TileColliders final : TilemapData::RuntimeCache
         {
             struct Chunk
             {
                 uint64_t Version = 0;
+                uint64_t Border = 0; // BorderHash when it was made
                 std::vector<b2ChainId> Chains;
                 std::vector<b2ShapeId> Shapes;
             };
@@ -405,6 +424,7 @@ namespace Nox
 
     void Scene::SubmitTilemaps()
     {
+        NOX_PROFILE_SCOPE("Tilemaps");
         if (m_FrameInput.StepAnimation)
             m_TileAnimationTime += m_FrameInput.Timestep;
         std::vector<AssetHandle>& missingAssets = m_MissingAssets.Local();
@@ -541,6 +561,7 @@ namespace Nox
         Physics2DWorld* physics = GetPhysics2D();
         if (!physics)
             return;
+        NOX_PROFILE_SCOPE("Tilemap Colliders");
         auto view = m_Registry.view<TransformComponent, TilemapComponent>(entt::exclude<InactiveInHierarchyComponent>);
         for (auto entity : view)
         {
@@ -591,6 +612,15 @@ namespace Nox
                 continue;
             colliders.DataVersion = data.GetVersion();
 
+            // The chunks whose cells changed, and those around them when it was near the border: joined edges reach over it.
+            std::unordered_set<glm::ivec2, CoordHash> renew;
+            const auto changed = [&](glm::ivec2 key)
+            {
+                for (int32_t y = -1; y <= 1; ++y)
+                    for (int32_t x = -1; x <= 1; ++x)
+                        if (data.GetChunks().contains(key + glm::ivec2(x, y)))
+                            renew.insert(key + glm::ivec2(x, y));
+            };
             for (auto it = colliders.Chunks.begin(); it != colliders.Chunks.end();)
             {
                 if (data.GetChunks().contains(it->first))
@@ -598,29 +628,38 @@ namespace Nox
                     ++it;
                     continue;
                 }
+                changed(it->first);
                 TileColliders::Remove(it->second);
                 it = colliders.Chunks.erase(it);
             }
             struct Job
             {
                 glm::ivec2 Key{ 0 };
-                uint64_t Version = 0;
                 TileCollisionMesh Mesh;
             };
             std::vector<Job> jobs;
             for (const auto& [key, chunk] : data.GetChunks())
             {
-                const uint64_t version = NeighborhoodVersion(data, key);
-                if (const auto it = colliders.Chunks.find(key); it == colliders.Chunks.end() || it->second.Version != version)
-                    jobs.push_back({ key, version, {} });
+                const auto it = colliders.Chunks.find(key);
+                if (it != colliders.Chunks.end() && it->second.Version == chunk.Version)
+                    continue;
+                if (it != colliders.Chunks.end() && it->second.Border == BorderHash(chunk))
+                    renew.insert(key);
+                else
+                    changed(key);
             }
+            jobs.reserve(renew.size());
+            for (const glm::ivec2& key : renew)
+                jobs.push_back({ key, {} });
             NoxTasks::JobSystem::Get().Dispatch("Tile Colliders", static_cast<uint32_t>(jobs.size()), 4,
                                                 [&](uint32_t i) { jobs[i].Mesh = BuildTileCollision(data, tileSet->Data, grid, jobs[i].Key); });
             for (Job& job : jobs)
             {
                 TileColliders::Chunk& chunk = colliders.Chunks[job.Key];
                 TileColliders::Remove(chunk);
-                chunk.Version = job.Version;
+                const TilemapData::Chunk& cells = data.GetChunks().at(job.Key);
+                chunk.Version = cells.Version;
+                chunk.Border = BorderHash(cells);
                 AddShapes(*physics, entity, tilemap, job.Mesh, colliders.Scale, chunk);
             }
         }
