@@ -4,15 +4,22 @@
 #include "NoxCore/UI/GameUIManager.h"
 
 #include <NoxUI/Core/UIMarkup.h>
+#include <NoxUI/Widgets/UICheckBox.h>
 #include <NoxUI/Widgets/UIImage.h>
 #include <NoxUI/Widgets/UIItemsRepeater.h>
 #include <NoxUI/Widgets/UILabel.h>
+#include <NoxUI/Widgets/UISlider.h>
+
+// (<windows.h> comes in with the user interface and takes these words)
+#undef near
+#undef far
+#undef small
 
 namespace GameUITest
 {
     using namespace Nox;
 
-#define UI_CHECK(...) CHECK((__VA_ARGS__), "GameUI: " #__VA_ARGS__)
+#define UI_CHECK(...) CHECK((__VA_ARGS__), "{}", "GameUI: " #__VA_ARGS__)
     void ImagePatches()
     {
         NoxUI::UIDrawList::ImagePatch patches[9];
@@ -34,9 +41,9 @@ namespace GameUITest
         UI_CHECK(std::abs(area - 100.0f * 40.0f) < 0.01f); // (they cover the box, no overlap)
 
         // A box smaller than its corners: they shrink, nothing leaves the box, the empty middle is not drawn.
-        const uint32_t small = NoxUI::UIDrawList::BuildImagePatches({ 0, 0 }, { 8, 8 }, { 24, 24 }, glm::vec4(0.0f), NoxUI::UIThickness::All(8.0f), patches);
-        UI_CHECK(small == 4);
-        for (uint32_t i = 0; i < small; ++i)
+        const uint32_t tight = NoxUI::UIDrawList::BuildImagePatches({ 0, 0 }, { 8, 8 }, { 24, 24 }, glm::vec4(0.0f), NoxUI::UIThickness::All(8.0f), patches);
+        UI_CHECK(tight == 4);
+        for (uint32_t i = 0; i < tight; ++i)
             UI_CHECK(patches[i].Bounds.x >= 0.0f && patches[i].Bounds.z <= 8.0f && patches[i].Bounds.w <= 8.0f);
         // No size, no picture; an unknown texture size draws the whole picture.
         UI_CHECK(NoxUI::UIDrawList::BuildImagePatches({ 0, 0 }, { 0, 8 }, { 24, 24 }, glm::vec4(0.0f), {}, patches) == 0);
@@ -59,7 +66,7 @@ namespace GameUITest
   <ItemsRepeater Name="List" ItemsSource="Items" ItemTemplate="&lt;Label Text=&quot;{Binding Name}&quot; /&gt;" />
 </Overlay>)";
         GameUIManager ui;
-        const UUID entity(42);
+        const Nox::UUID entity(42);
 
         // Set before the document is there: kept, and applied with it.
         UI_CHECK(ui.SetElementProperty(entity, "Icon", "Region", "16, 0, 16, 16"));
@@ -97,6 +104,26 @@ namespace GameUITest
         UI_CHECK(list && list->GetChildren().size() == 2);
     }
 
+    void ValueCommands()
+    {
+        // A widget with a value and a Command tells the script its new value.
+        GameUIManager ui;
+        const Nox::UUID entity(43);
+        std::string last;
+        ui.BindCommand(entity, "Volume", [&last](const std::string& value) { last = value; });
+        NoxUI::UIDocument document = Document(R"(<VStack><Slider Name="Music" Command="Volume" CommandParameter="Music" /><CheckBox Name="On" Command="Volume" /></VStack>)");
+        NoxUI::Ref<NoxUI::UIElement> root = document.Root;
+        ui.InstallDocument(entity, std::move(document));
+        auto* slider = NoxUI::UIMarkup::FindByName<NoxUI::UISlider>(*root, "Music");
+        UI_CHECK(slider && slider->OnChanged);
+        slider->OnChanged(0.25f);
+        UI_CHECK(last == "Music=0.25");
+        auto* check = NoxUI::UIMarkup::FindByName<NoxUI::UICheckBox>(*root, "On");
+        UI_CHECK(check && check->OnChanged);
+        check->OnChanged(true);
+        UI_CHECK(last == "true");
+    }
+
     void WholeNumberScale()
     {
         // Laid out at 1280 x 720 for a 426 x 240 document: 3 with whole numbers (3.004 without), 4 at 1080p instead of 4.5.
@@ -132,6 +159,7 @@ namespace GameUITest
         SECTION("Game UI documents");
         ImagePatches();
         Documents();
+        ValueCommands();
         WholeNumberScale();
         Quit();
     }
