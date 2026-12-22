@@ -1,4 +1,5 @@
 #include "TextureImporter.h"
+#include <cctype>
 
 #include <algorithm>
 #include <cmath>
@@ -699,6 +700,20 @@ namespace Nox
         return texture;
     }
     
+    Ref<Texture2D> TextureImporter::LoadProbeMap(const std::filesystem::path& path, Renderer& renderer)
+    {
+        auto ext = path.extension().string();
+        for (auto& ch : ext) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+        if (ext == ".hdr") return LoadWithSTBHDR(path, {}, &renderer);
+        TextureData data{};
+        if (ext != ".dds" || !DecodeDDS(path, {}, data)) return nullptr;
+        Ref<Texture2D> image;
+        if (data.IsCubeMap && data.ArrayLayers == 6 && data.Width == data.Height)
+            image = renderer.UploadTexture(data);
+        data.Data.Release();
+        return image;
+    }
+
     Ref<Texture2D> TextureImporter::LoadWithDDS(const std::filesystem::path& path, const TextureSpecification& spec, Renderer* renderer)
     {
         TextureData cpuData{};

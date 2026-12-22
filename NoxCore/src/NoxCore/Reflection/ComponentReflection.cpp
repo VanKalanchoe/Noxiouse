@@ -18,6 +18,10 @@ namespace Nox
                 { "ProceduralSky", "Procedural Sky", static_cast<int64_t>(EnvironmentSource::ProceduralSky) }
             });
 
+            reg.RegisterEnum("ReflectionProbeSource", {
+                { "CapturedScene", "Captured Scene", static_cast<int64_t>(ReflectionProbeSource::CapturedScene) },
+                { "SpecifiedCubemap", "Specified Cubemap", static_cast<int64_t>(ReflectionProbeSource::SpecifiedCubemap) }
+            });
             reg.RegisterEnum("ReflectionProbeResolution", {
                 { "64",  "64",  64 },
                 { "128", "128", 128 },
@@ -292,12 +296,22 @@ namespace Nox
                 .Field("CastShadows", &DiscLightComponent::CastShadows).DisplayName("Cast Shadows").RebuildsInspector()
                     .Tooltip("Allow the light to cast shadows when renderer shadows are enabled.");
 
+            auto sceneCapture = [](const ReflectionProbeComponent& c) { return c.Source == ReflectionProbeSource::CapturedScene; };
+            auto suppliedCube = [](const ReflectionProbeComponent& c) { return c.Source == ReflectionProbeSource::SpecifiedCubemap; };
             ReflectComponent<ReflectionProbeComponent>("ReflectionProbeComponent", "Reflection Probe", "Lighting")
                 .Flags(TypeFlags::Removable | TypeFlags::McpEditable)
-                .Field("Extents",       &ReflectionProbeComponent::Extents).Unit(FieldUnit::Length)
-                .Field("BlendDistance", &ReflectionProbeComponent::BlendDistance).DisplayName("Blend Distance").Unit(FieldUnit::Length)
+                .Field("Extents",       &ReflectionProbeComponent::Extents).Unit(FieldUnit::Length).Tooltip("Half size on each local axis. The viewport shows the scaled box.")
+                .Field("BlendDistance", &ReflectionProbeComponent::BlendDistance).DisplayName("Blend Distance").Unit(FieldUnit::Length).Tooltip("Fade inward from each box face.")
                 .Field("Intensity",     &ReflectionProbeComponent::Intensity).Speed(0.02f).Range(0.0, 16.0).Animatable()
-                .Field("Resolution",    &ReflectionProbeComponent::Resolution).Enum(reg.FindEnum("ReflectionProbeResolution"));
+                .Field("Source", &ReflectionProbeComponent::Source).Enum(reg.FindEnum("ReflectionProbeSource")).RebuildsInspector()
+                .Field("CaptureOffset", &ReflectionProbeComponent::CaptureOffset).DisplayName("Offset").Unit(FieldUnit::Length).VisibleIf(sceneCapture)
+                    .Tooltip("Capture position relative to the box center, in local space.")
+                .Field("Resolution", &ReflectionProbeComponent::Resolution).Enum(reg.FindEnum("ReflectionProbeResolution")).VisibleIf(sceneCapture)
+                    .Tooltip("Pixels per face. Also sets the filtered output resolution when switching to a supplied map.")
+                .Field("CubemapPath", &ReflectionProbeComponent::CubemapPath).DisplayName("Cubemap").VisibleIf(suppliedCube).RebuildsInspector()
+                    .Tooltip("Select a DDS cubemap or an HDR panorama in the project Assets folder.")
+                .Field("CubemapRotation", &ReflectionProbeComponent::CubemapRotation).DisplayName("Rotation").VisibleIf(suppliedCube)
+                    .Speed(.5f).Format("{:.2f}").Tooltip("Degrees around the world Y axis.");
 
             ReflectComponent<IrradianceVolumeComponent>("IrradianceVolumeComponent", "Irradiance Volume", "Lighting")
                 .Flags(TypeFlags::Removable | TypeFlags::McpEditable)

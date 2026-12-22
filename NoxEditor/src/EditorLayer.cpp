@@ -3942,6 +3942,19 @@ namespace Nox
                 if (!isSel)
                     continue;
                 const glm::mat4 world = m_Renderer->ToRenderSpace(wtc.WorldMatrix);
+                if (probe.Source == ReflectionProbeSource::CapturedScene && glm::dot(probe.CaptureOffset, probe.CaptureOffset) > 0.f)
+                {
+                    const auto origin = glm::vec3(world[3]);
+                    const auto center = glm::vec3(world * glm::vec4(probe.CaptureOffset, 1.f));
+                    const glm::vec4 marker(1.f, .75f, .3f, .95f);
+                    m_Renderer2D->DrawXRayLine(origin, center, marker);
+                    for (int axis = 0; axis < 3; ++axis)
+                    {
+                        glm::vec3 arm(0.f);
+                        arm[axis] = WorldUnits::FromMeters(.12f);
+                        m_Renderer2D->DrawXRayLine(center - arm, center + arm, marker);
+                    }
+                }
                 glm::vec3 corners[8];
                 for (int i = 0; i < 8; ++i)
                     corners[i] = glm::vec3(world * glm::vec4((i & 1) ? probe.Extents.x : -probe.Extents.x, (i & 2) ? probe.Extents.y : -probe.Extents.y,

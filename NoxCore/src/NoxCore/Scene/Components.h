@@ -435,6 +435,8 @@ namespace Nox
     // cubemap; inside its box (Extents: half size along the entity's axes, scaled with it) the specular environment comes from it,
     // box-projected, fading in over BlendDistance from the box's sides. Captured when added, moved or changed, or with Recapture (one
     // probe a frame); Resolution texels per cube face.
+    enum class ReflectionProbeSource : uint32_t { CapturedScene, SpecifiedCubemap };
+
     struct ReflectionProbeComponent
     {
         glm::vec3 Extents{ WorldUnits::FromMeters(5.0f), WorldUnits::FromMeters(3.0f), WorldUnits::FromMeters(5.0f) };
@@ -442,6 +444,11 @@ namespace Nox
         float Intensity = 1.0f;
         uint32_t Resolution = 128;
         uint32_t Revision = 0; // not saved: Recapture bumps it
+
+        ReflectionProbeSource Source = ReflectionProbeSource::CapturedScene;
+        glm::vec3 CaptureOffset{ 0.0f }; // local coordinates, does not move the influence box
+        std::string CubemapPath;         // relative to the project asset directory
+        float CubemapRotation = 0.f;    // degrees around Y
 
         ReflectionProbeComponent() = default;
         ReflectionProbeComponent(const ReflectionProbeComponent&) = default;
