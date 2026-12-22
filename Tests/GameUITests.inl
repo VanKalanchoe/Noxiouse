@@ -126,7 +126,7 @@ namespace GameUITest
 
     void WholeNumberScale()
     {
-        // Laid out at 1280 x 720 for a 426 x 240 document: 3 with whole numbers (3.004 without), 4 at 1080p instead of 4.5.
+        // A 426 x 240 document: 3 at 1280 x 720, 4 at 1080p instead of 4.5; without whole numbers 1366 x 768 gives 3.2.
         NoxUI::UIContext context;
         context.SetTheme(NoxUI::UITheme::CreateDefault());
         context.SetRoot(NoxUI::UIMarkup::LoadXmlString("<Overlay Width=\"Fill\" Height=\"Fill\" />"));
@@ -139,8 +139,9 @@ namespace GameUITest
         UI_CHECK(scaleAt(2560, 1440) == 6.0f);
         UI_CHECK(scaleAt(3840, 2160) == 9.0f);
         UI_CHECK(scaleAt(300, 200) == 1.0f);
+        UI_CHECK(scaleAt(1366, 768) == 3.0f);
         context.SetWholeNumberScale(false);
-        UI_CHECK(std::abs(scaleAt(1280, 720) - 3.0f) < 0.01f && scaleAt(1280, 720) != 3.0f);
+        UI_CHECK(std::abs(scaleAt(1366, 768) - 3.2f) < 0.001f);
     }
 
     void Quit()
