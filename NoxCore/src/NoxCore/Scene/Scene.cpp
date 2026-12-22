@@ -71,6 +71,22 @@ namespace Nox
         float AngularRadius = 0.004675f;
     };
 
+    glm::vec3 DirectionalLightComponent::EffectiveColor() const
+    {
+        if (!UseTemperature) return Color;
+        // Planckian locus in CIE 1960 UCS (Krystek), then XYZ with Y=1 to linear sRGB.
+        // Keep luminance, including channels above 1. Intensity remains independent of tint.
+        const double t = glm::clamp(double(Temperature), 1700.0, 12000.0);
+        const double u = (0.860117757 + 1.54118254e-4*t + 1.28641212e-7*t*t) /
+                         (1.0 + 8.42420235e-4*t + 7.08145163e-7*t*t);
+        const double v = (0.317398726 + 4.22806245e-5*t + 4.20481691e-8*t*t) /
+                         (1.0 - 2.89741816e-5*t + 1.61456053e-7*t*t);
+        const double x = 1.5*u/v, z = (2.0 - 0.5*u - 5.0*v)/v;
+        return Color * glm::max(glm::vec3(3.2404542*x - 1.5371385 - 0.4985314*z,
+                                          -0.969266*x + 1.8760108 + 0.041556*z,
+                                          0.0556434*x - 0.2040259 + 1.0572252*z), glm::vec3(0.f));
+    }
+
     static SceneSun FindSun(entt::registry& registry)
     {
         SceneSun sun;
@@ -80,7 +96,7 @@ namespace Nox
             auto [wtc, light] = lights.get<WorldTransformComponent, DirectionalLightComponent>(entity);
             // Renderer::SubmitLight's convention: the light shines along its local -Z, the sun is the other way.
             sun.Direction = -(Math::Basis(wtc.WorldMatrix) * glm::vec3(0.0f, 0.0f, -1.0f));
-            sun.Illuminance = light.Color * light.Intensity;
+            sun.Illuminance = light.EffectiveColor() * light.Intensity;
             sun.AngularRadius = glm::radians(glm::max(light.AngularDiameter, 0.0f)) * 0.5f;
             break;
         }

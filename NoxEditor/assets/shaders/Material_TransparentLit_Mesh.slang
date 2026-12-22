@@ -890,7 +890,7 @@ FSOutput shadeSurface(VSOutput vertIn, bool isFrontFace, PushConstantMeshlets pu
                 directLighting += contribution;
                 if (!facing)
                     continue;
-                if (traceShadows && !shadowMapped)
+                if (traceShadows && !shadowMapped && light_casts_shadows(light))
                 {
                     float weight = dot(contribution, float3(0.2126, 0.7152, 0.0722));
                     uint weakest = 0;
@@ -954,7 +954,7 @@ FSOutput shadeSurface(VSOutput vertIn, bool isFrontFace, PushConstantMeshlets pu
         }
         directLighting += contribution;
 
-        if (traceShadows && !shadowMapped)
+        if (traceShadows && !shadowMapped && light_casts_shadows(light))
         {
             float weight = dot(contribution, float3(0.2126, 0.7152, 0.0722));
             uint weakest = 0;

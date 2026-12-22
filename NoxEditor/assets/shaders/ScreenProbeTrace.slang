@@ -110,7 +110,7 @@ float3 screen_probe_shade_hit(UniformBufferObject ubo, uint instanceSlot, uint p
     const float3 shadowOrigin = position + faceNormal * (0.02 * ubo.unitsPerMeter);
     uint rng = seed | 1u;
     const LightSelection lights = select_lights(ubo, position, normal, 0.1 * ubo.unitsPerMeter, rng);
-    float3 irradiance = float3(0.0);
+    float3 irradiance = lights.unshadowed;
     for (uint i = 0; i < lights.count; ++i)
         irradiance += lights.irradiance[i] *
                       ray_transmittance(ubo, shadowOrigin, lights.direction[i], 0.0, max(lights.distance[i] - 0.02 * ubo.unitsPerMeter, 0.0));

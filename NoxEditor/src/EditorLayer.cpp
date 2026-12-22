@@ -6128,7 +6128,7 @@ namespace Nox
                 m_InspectorPanel.BuildUI(),
                 NoxUI::UIDockDropZone::Right,
                 "Viewports",
-                0.22f
+                0.29f
             );
         }
 
@@ -6392,7 +6392,7 @@ namespace Nox
                     {
                         if (m_ShowInspector)
                         {
-                            dock->AddPanel("Inspector", m_InspectorPanel.BuildUI(), NoxUI::UIDockDropZone::Right, "Viewports", 0.22f);
+                            dock->AddPanel("Inspector", m_InspectorPanel.BuildUI(), NoxUI::UIDockDropZone::Right, "Viewports", 0.29f);
                             m_InspectorPanel.MarkDirty();
                             m_InspectorPanel.Update();
                         }
