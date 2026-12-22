@@ -1292,6 +1292,10 @@ styles:
       value_min_width: 36
       trim_integer: 1
 
+  ".TransformAxis":
+    metrics:
+      value_min_width: 26
+
   "DragScalar:hover":
     fill: "$FieldHover"
     border_color: "$FieldEdgeHover"
@@ -1419,11 +1423,30 @@ styles:
       pad_y: 2
       stack_cramped: 1
 
+  "PropertyRow.sun":
+    gap: 6
+    metrics:
+      label_min: 150
+      label_max: 150
+      pad_y: 4
+      stack_cramped: 1
+  ".SunSettingsLink":
+    fill: "#00000000"
+    border_thickness: 0
+    height: 34
+    text_color: "$Text"
+  ".SunSettingsLink:hover":
+    fill: "$ControlHover"
+  ".LightValue":
+    metrics:
+      value_right: 1
+      value_inset: 7
+      trim_integer: 1
   "PropertyRow.transform":
     gap: 6
     metrics:
-      label_min: 78
-      label_max: 78
+      label_min: 90
+      label_max: 90
       pad_y: 4
       stack_cramped: 1
 

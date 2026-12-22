@@ -6111,6 +6111,16 @@ namespace Nox
             );
         }
 
+        auto openRendererSettings = [this, uiLayer]()
+        {
+            if (!m_RendererSettings.GetRoot())
+                m_RendererSettings.BuildUI(&uiLayer->GetContext());
+            OpenToolWindow("Renderer Settings", m_RendererSettings.GetRoot(), { 1400.0f, 900.0f }, { 1100.0f, 700.0f });
+        };
+        m_InspectorPanel.SetRendererSettingsCallback([this, openRendererSettings]() {
+            openRendererSettings();
+            m_RendererSettings.ShowShadows();
+        });
         if (m_ShowInspector)
         {
             uiLayer->AddPanel(
@@ -6319,7 +6329,7 @@ namespace Nox
             return items;
         });
 
-        menuBar->AddDynamicMenu("Window", [this, uiLayer]() -> std::vector<NoxUI::UIMenuItem>
+        menuBar->AddDynamicMenu("Window", [this, uiLayer, openRendererSettings]() -> std::vector<NoxUI::UIMenuItem>
         {
             std::vector<NoxUI::UIMenuItem> viewportItems = {
                 {"1 Viewport", "", [this]() { ApplyViewportLayout(ViewportLayout::One); }},
@@ -6398,12 +6408,7 @@ namespace Nox
                     if (m_ToolBar)
                         m_ToolBar->Visible = m_ShowToolBar;
                 }, false, true, m_ShowToolBar},
-                {"Renderer Settings", "", [this, uiLayer]()
-                {
-                    if (!m_RendererSettings.GetRoot())
-                        m_RendererSettings.BuildUI(&uiLayer->GetContext());
-                    OpenToolWindow("Renderer Settings", m_RendererSettings.GetRoot(), { 1400.0f, 900.0f }, { 1100.0f, 700.0f });
-                }, false, true, false, false, "How this session renders: debug views, exposure, upscaling, shadows, ray tracing, GI, denoisers, streaming, post effects (not saved)."},
+                {"Renderer Settings", "", openRendererSettings, false, true, false, false, "How this session renders: debug views, exposure, upscaling, shadows, ray tracing, GI, denoisers, streaming, post effects (not saved)."},
                 {"Project Settings", "", [this, uiLayer]()
                 {
                     if (!m_ProjectSettings.GetRoot())

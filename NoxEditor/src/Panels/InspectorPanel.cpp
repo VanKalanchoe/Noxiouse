@@ -3,6 +3,7 @@
 #include "EditorSelection.h"
 #include "Panels/RendererSettingsPanel.h"
 #include <NoxUI/Widgets/UIPropertyRows.h>
+#include "NoxCore/Core/Application.h"
 #include "InspectorWidgets.h"
 #include "Panels/AssetPreviewRenderer.h"
 
@@ -1120,6 +1121,16 @@ namespace Nox
 
     void InspectorPanel::Update()
     {
+        if (const auto* renderer = Application::Get().GetRenderer())
+        {
+            const auto mode = !renderer->getShadowsEnabled() ? SunMode::Off :
+                renderer->getSunShadowMapsActive() ? SunMode::Maps : SunMode::Rays;
+            if (m_SunMode != mode)
+            {
+                m_SunMode = mode;
+                m_Dirty = true;
+            }
+        }
         if (m_PendingSplit != 0 && m_Context)
         {
             if (Entity root = m_Context->GetEntityByUUID(m_PendingSplit))
@@ -1359,10 +1370,35 @@ namespace Nox
                     continue;
                 }
                 if (title == "Mesh" || title == "Material") row->StyleVariant = m_Options.Map["CompactAssets"] ? "compactAssignment" : "assignment";
+                const bool light = title == "Directional Light";
+                if (light && label->Text == "Shadow Samples" && m_SunMode != SunMode::Rays)
+                {
+                    child->Visible = false;
+                    continue;
+                }
+                if (light)
+                {
+                    row->StyleVariant = "sun";
+                    if (label->Text == "Sun Shadows")
+                    {
+                        auto space = NoxUI::MakeUI<NoxUI::UIElement>();
+                        space->StyleClasses = { "InspectorAction" };
+                        space->HitTestMode = NoxUI::UIHitTestMode::None;
+                        row->SetLeadingAction(space);
+                    }
+                }
+                if (light)
+                    for (auto& widget : row->ValueWidget()->GetChildren())
+                        if (auto* drag = dynamic_cast<NoxUI::UIDragScalar*>(widget.get()))
+                        {
+                            drag->StyleClasses.emplace_back("LightValue");
+                            drag->TrimZeros = true;
+                        }
                 const std::string name = label->Text;
                 const bool part = title == "Material" && partIndices.contains(name);
                 const std::string key = part ? "Material/Slot " + std::to_string(partIndices.at(name)) :
-                    title == "Mesh" && name == "Asset" ? "Mesh/Mesh Asset" : title + "/" + name;
+                    title == "Mesh" && name == "Asset" ? "Mesh/Mesh Asset" :
+                    light && name == "Source Angle" ? "Directional Light/Angular Diameter" : title + "/" + name;
                 const auto base = name.substr(0, name.find(" ("));
                 const FieldDesc* field = nullptr;
                 if (type && initial)
@@ -1410,10 +1446,10 @@ namespace Nox
                 if (field && !(title == "Mesh" && name == "Asset"))
                 {
                     auto button = InspectorAction("lucide:rotate-ccw", "Reset to component default", reset);
-                    // Reserve the action width on Transform so a reset never shifts XYZ.
-                    auto sync = [this, changed, button, reserve = title == "Transform"]() {
+                    // Keep the leading column stable when a field changes.
+                    auto sync = [this, changed, button]() {
                         const bool show = changed();
-                        button->Visible = show || reserve;
+                        button->Visible = true;
                         button->Opacity = show ? 1.f : 0.f;
                         button->HitTestMode = show ? NoxUI::UIHitTestMode::Self : NoxUI::UIHitTestMode::None;
                         button->SetEnabled(show);
@@ -1421,7 +1457,7 @@ namespace Nox
                     };
                     sync();
                     NoxUI::AppendSync(*row, sync);
-                    row->ValueWidget()->AddChild(button);
+                    row->SetLeadingAction(button);
                 }
             }
             if (!any && (!match || m_FavoritesOnly || m_ModifiedOnly)) return;
@@ -1680,6 +1716,7 @@ namespace Nox
                              for (int i = 0; i < 3; ++i)
                              {
                                  auto* axis = edit->Axis(i);
+                                 axis->StyleClasses.emplace_back("TransformAxis");
                                  axis->ResetOnPrefixClick = true;
                                  axis->OnPrefixClick = [apply, i, kind]() { apply(i, kind == 2 ? 1.f : 0.f, true); };
                                  axis->OnCommitted = [previous, i, offset, axis](float) {
@@ -1698,6 +1735,20 @@ namespace Nox
                                      });
                                  }
                                  raw->SetValue(values, false);
+                                 // Measure the formatted text before the scalar would reduce its displayed precision.
+                                 float widths[3], total = 0.f, widest = 0.f;
+                                 for (int i = 0; i < 3; ++i)
+                                 {
+                                     auto* axis = raw->Axis(i);
+                                     widths[i] = std::ceil(std::max(axis->MinimumWidth(), axis->FormattedWidth()));
+                                     widest = std::max(widest, widths[i]);
+                                     total += widths[i];
+                                 }
+                                 // Borrow spare space from short axes before wrapping the whole vector.
+                                 raw->StackBelowWidth = total + raw->Spacing * 2.f;
+                                 const bool equal = raw->GetBounds().Width() >= widest * 3.f + raw->Spacing * 2.f;
+                                 for (int i = 0; i < 3; ++i)
+                                     raw->Axis(i)->FlexWeight = equal ? 1.f : std::max(1.f, widths[i]);
                              };
                              sync();
                              NoxUI::AppendSync(*Raw(edit), sync);
@@ -1980,7 +2031,17 @@ namespace Nox
         }
 
         // Lights & Environment
-        makeReflectedCard(TypeRegistry::Get().Find<DirectionalLightComponent>());
+        makeReflectedCard(TypeRegistry::Get().Find<DirectionalLightComponent>(), [this](CardBuilder& c)
+        {
+            if (m_SunMode == SunMode::Rays) return;
+            auto link = NoxUI::MakeUI<NoxUI::UIButton>(m_SunMode == SunMode::Maps ? "Shadow Maps" : "Off", m_OpenRendererSettings);
+            link->Icon = "lucide:external-link";
+            link->AutoIcon = false;
+            link->WidthMode = NoxUI::UISizeMode::Fill;
+            link->StyleClasses = { "SunSettingsLink" };
+            link->Tooltip = "Open Renderer Settings > Shadows. Sun shadows apply across the scene.";
+            c.AddRow("Sun Shadows", link);
+        });
         makeReflectedCard(TypeRegistry::Get().Find<PointLightComponent>());
         makeReflectedCard(TypeRegistry::Get().Find<SpotLightComponent>());
         makeReflectedCard(TypeRegistry::Get().Find<RectLightComponent>());
