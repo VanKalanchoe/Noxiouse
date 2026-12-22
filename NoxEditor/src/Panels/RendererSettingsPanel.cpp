@@ -925,6 +925,10 @@ namespace Nox
                 []() { StatsOverlayLayer* stats = Application::Get().GetLayer<StatsOverlayLayer>(); return stats && stats->IsVisible(); },
                 [](bool v) { if (StatsOverlayLayer* stats = Application::Get().GetLayer<StatsOverlayLayer>()) stats->SetVisible(v); },
                 "Frame times, memory, then Audio, GPU passes, CPU scopes, Memory and Counters.");
+            diag.Check("FPS Counter (Alt+F3)",
+                []() { StatsOverlayLayer* stats = Application::Get().GetLayer<StatsOverlayLayer>(); return stats && stats->IsFpsVisible(); },
+                [](bool v) { if (StatsOverlayLayer* stats = Application::Get().GetLayer<StatsOverlayLayer>()) stats->SetFpsVisible(v); },
+                "Frames a second and the frame's milliseconds at the right edge of the picture: green at 60 or more, yellow at 30 or more, red below.");
             diag.Button("Reset Stats", []() { Profiler::Get().ResetStats(); });
             diag.Button("Save Stats Report", [r]() { SaveStatsReport(*r); }, "Writes the stats report next to Nox.log.");
 #endif

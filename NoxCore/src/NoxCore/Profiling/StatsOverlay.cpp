@@ -1,5 +1,6 @@
 #include "StatsOverlay.h"
 
+#include <algorithm>
 #include <array>
 #include <iterator>
 
@@ -36,6 +37,8 @@ namespace Nox
         constexpr glm::vec4 TitleColor{ 1.0f, 0.85f, 0.35f, 1.0f };
         constexpr glm::vec4 DimColor{ 0.65f, 0.65f, 0.65f, 1.0f };
         constexpr glm::vec4 WarningColor{ 1.0f, 0.4f, 0.4f, 1.0f };
+        constexpr glm::vec4 GoodColor{ 0.45f, 0.95f, 0.5f, 1.0f };
+        constexpr glm::vec4 FpsBackgroundColor{ 0.03f, 0.03f, 0.04f, 0.9f };
 
         constexpr double BytesPerMegabyte = 1024.0 * 1024.0;
 
@@ -54,11 +57,11 @@ namespace Nox
         return m_Text;
     }
 
-    void StatsOverlay::Draw(Renderer& renderer)
+    bool StatsOverlay::Begin(Renderer& renderer, glm::vec2& outputSize)
     {
         const nri::Extent2D outputExtent = renderer.getOutputSize();
         if (outputExtent.width == 0 || outputExtent.height == 0)
-            return;
+            return false;
 
         if (!m_Font)
             m_Font = Font::GetDefault();
@@ -67,12 +70,46 @@ namespace Nox
         // Output pixels, not a plane in front of the camera: the overlay used to be world-space quads at NDC depth 0.5,
         // which put it inside the scene in the ortho views (their depth range is thousands of units) and let float
         // precision near a far-from-origin camera bend the glyphs.
-        m_Renderer2D->BeginScreenSpace(glm::vec2(static_cast<float>(outputExtent.width), static_cast<float>(outputExtent.height)));
+        outputSize = glm::vec2(static_cast<float>(outputExtent.width), static_cast<float>(outputExtent.height));
+        m_Renderer2D->BeginScreenSpace(outputSize);
+        return true;
+    }
+
+    void StatsOverlay::Draw(Renderer& renderer)
+    {
+        glm::vec2 outputSize;
+        if (!Begin(renderer, outputSize))
+            return;
         m_Cursor = Origin;
 
         DrawBasic(renderer);
         if (m_Detailed)
             DrawDetailed();
+        m_Renderer2D->EndScreenSpace();
+    }
+
+    void StatsOverlay::DrawFps(Renderer& renderer)
+    {
+        const auto now = std::chrono::steady_clock::now();
+        if (now >= m_FpsNextRead)
+        {
+            m_FpsFrameMs = Profiler::Get().GetFrameTime().Avg;
+            m_FpsNextRead = now + std::chrono::milliseconds(250);
+        }
+        glm::vec2 outputSize;
+        if (m_FpsFrameMs <= 0.0 || !Begin(renderer, outputSize))
+            return;
+
+        const double fps = 1000.0 / m_FpsFrameMs;
+        const glm::vec4 color = fps >= 59.5 ? GoodColor : fps >= 29.5 ? TitleColor : WarningColor; // (59.5: what is shown as 60)
+        const std::string rate = std::format("{:.0f} FPS", fps), time = std::format("{:.1f} ms", m_FpsFrameMs);
+        const float rateWidth = MeasureText(rate), timeWidth = MeasureText(time);
+        // Below the top right corner, where games keep the score and their buttons.
+        const float right = outputSize.x - Origin.x - BackgroundPadding, top = 0.2f * outputSize.y;
+        const float width = std::max(rateWidth, timeWidth);
+        DrawPanel({ right - width - BackgroundPadding, top - BackgroundPadding }, { width + 2.0f * BackgroundPadding, 2.0f * LineStep + BackgroundPadding }, FpsBackgroundColor);
+        DrawLabel(rate, { right - rateWidth, top }, color);
+        DrawLabel(time, { right - timeWidth, top + LineStep }, color);
         m_Renderer2D->EndScreenSpace();
     }
 

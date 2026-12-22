@@ -14,6 +14,8 @@ namespace Nox
         Console& console = Console::Get();
         m_ConsoleCommands.push_back(console.RegisterCommand({ "stats.Show", "stats.Show", "Shows or hides Nox Stats (F3)", ConsoleAccess::Write,
             [this](const std::vector<std::string>&, ConsoleOutput&) { m_Visible = !m_Visible; } }));
+        m_ConsoleCommands.push_back(console.RegisterCommand({ "stats.FPS", "stats.FPS", "Shows or hides the small FPS counter (Alt+F3)", ConsoleAccess::Write,
+            [this](const std::vector<std::string>&, ConsoleOutput&) { m_FpsVisible = !m_FpsVisible; } }));
         m_ConsoleCommands.push_back(console.RegisterCommand({ "stats.Reset", "stats.Reset", "Starts the averages of Nox Stats again (Shift+F3)", ConsoleAccess::Write,
             [](const std::vector<std::string>&, ConsoleOutput&) { Profiler::Get().ResetStats(); } }));
         m_ConsoleCommands.push_back(console.RegisterCommand({ "stats.Save", "stats.Save", "Writes Nox Stats into a text file next to Nox.log (Ctrl+F3)", ConsoleAccess::Write,
@@ -28,12 +30,15 @@ namespace Nox
 
     void StatsOverlayLayer::OnRender()
     {
-        if (!m_Visible)
+        if (!m_Visible && !m_FpsVisible)
             return;
 
         // The overlay measures its own CPU cost with this row (GPU cost is part of the "2D Overlay" pass).
         NOX_PROFILE_SCOPE("Stats Overlay");
-        m_Overlay.Draw(m_Renderer);
+        if (m_FpsVisible)
+            m_Overlay.DrawFps(m_Renderer);
+        if (m_Visible)
+            m_Overlay.Draw(m_Renderer);
     }
 
     bool StatsOverlayLayer::OnKeyPressed(KeyPressedEvent& event)
@@ -46,6 +51,8 @@ namespace Nox
             SaveStatsReport(m_Renderer);
         else if (modifiers & SDL_KMOD_SHIFT)
             Profiler::Get().ResetStats();
+        else if (modifiers & SDL_KMOD_ALT)
+            m_FpsVisible = !m_FpsVisible;
         else
             m_Visible = !m_Visible;
 
