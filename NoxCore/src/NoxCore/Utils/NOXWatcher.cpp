@@ -2,6 +2,11 @@
 
 #include "NoxCore/Core/Log.h"
 
+#include <cstdio>
+#ifdef _WIN32
+#include <share.h>
+#endif
+
 namespace Utils
 {
 #ifdef __APPLE__
@@ -48,7 +53,6 @@ namespace Utils
         {
             std::scoped_lock lock(m_mutex);
             const std::string key = absPath.string();
-            m_fileTimestamps.try_emplace(key, std::chrono::steady_clock::now());
             if (!isDir)
                 m_lastWriteTimes.try_emplace(key, initialWrite);
             m_entries.push_back(PollEntry{ absPath, isDir, std::move(onModified), watchStart });
@@ -81,20 +85,26 @@ namespace Utils
                 if (ec)
                     return;
 
+                const uintmax_t size = std::filesystem::file_size(filePath, ec);
+                if (ec)
+                    return;
+
                 const std::string key = filePath.string();
                 {
                     std::scoped_lock lock(m_mutex);
                     auto writeIt = m_lastWriteTimes.find(key);
                     const auto lastWrite = writeIt != m_lastWriteTimes.end() ? writeIt->second : entry.WatchStart;
-                    if (writeTime <= lastWrite)
+                    if (writeIt != m_lastWriteTimes.end() ? writeTime == lastWrite : writeTime <= lastWrite)
                         return;
 
-                    const auto now = std::chrono::steady_clock::now();
-                    auto& lastTime = m_fileTimestamps[key];
-                    if (std::chrono::duration_cast<std::chrono::milliseconds>(now - lastTime).count() < 300)
+                    // Written once two looks in a row find the same: a large file arrives in pieces.
+                    const auto [seen, first] = m_seen.try_emplace(key, writeTime, size);
+                    if (first || seen->second != std::pair(writeTime, size))
+                    {
+                        seen->second = { writeTime, size };
                         return;
-
-                    lastTime = now;
+                    }
+                    m_seen.erase(seen);
                     m_lastWriteTimes[key] = writeTime;
                 }
 
@@ -135,7 +145,40 @@ namespace Utils
         }
     }
 #else
-    NOXWatcher::~NOXWatcher() = default;
+    namespace
+    {
+        // How long a file's size and write time have to stand still before it counts as written, and how often that is looked at.
+        constexpr auto QuietTime = std::chrono::milliseconds(300);
+        constexpr auto SettleInterval = std::chrono::milliseconds(50);
+        // A file that was moved away again, or that a program never lets go of, is given up after this long.
+        constexpr auto SettleLimit = std::chrono::seconds(60);
+
+        // False while a program still has it open for writing.
+        bool IsFinished(const std::filesystem::path& path)
+        {
+#ifdef _WIN32
+            FILE* file = _wfsopen(path.c_str(), L"rb", _SH_DENYWR);
+#else
+            FILE* file = std::fopen(path.c_str(), "rb");
+#endif
+            if (!file)
+                return false;
+            std::fclose(file);
+            return true;
+        }
+    }
+
+    NOXWatcher::~NOXWatcher()
+    {
+        m_activeWatches.clear(); // no more events
+        {
+            std::scoped_lock lock(m_mutex);
+            m_stop = true;
+        }
+        m_wake.notify_all();
+        if (m_settleThread.joinable())
+            m_settleThread.join();
+    }
 
     void NOXWatcher::watch(std::filesystem::path path, std::function<void(const std::filesystem::path&)> onModified)
     {
@@ -155,14 +198,18 @@ namespace Utils
 
         {
             std::scoped_lock lock(m_mutex);
-            m_fileTimestamps[absolutePathStr] = std::chrono::steady_clock::now();
+            if (!m_settleThread.joinable())
+                m_settleThread = std::thread([this]() { SettleLoop(); });
         }
 
         m_activeWatches.push_back(std::make_unique<filewatch::FileWatch<std::string>>(
             absolutePathStr,
             [this, onModified, absPath, isDir, watchStart](const std::string& pathStr, const filewatch::Event change_type)
             {
-                if (change_type != filewatch::Event::modified)
+                // Many programs write a new file and move it over the old one, so that nobody ever sees half of it: no "modified" comes
+                // for that, only the new name (or, across volumes, a file added).
+                const bool moved = change_type == filewatch::Event::renamed_new || change_type == filewatch::Event::added;
+                if (!moved && change_type != filewatch::Event::modified)
                     return;
 
                 // Tool folders inside the watched one (.idea, .vs, .git, .vscode): an IDE rewrites its workspace files there
@@ -179,8 +226,7 @@ namespace Utils
 
                 // If directory: pathStr is relative to it.
                 // If single file: the modified path is the file itself!
-                std::filesystem::path modifiedPath = isDir ? (absPath / pathStr) : absPath;
-                std::string key = modifiedPath.string();
+                const std::filesystem::path modifiedPath = isDir ? (absPath / pathStr) : absPath;
 
                 // If the file was deleted or removed, do not trigger reimport!
                 std::error_code ec;
@@ -189,37 +235,87 @@ namespace Utils
                 const std::filesystem::file_time_type writeTime = std::filesystem::last_write_time(modifiedPath, ec);
                 if (ec)
                     return;
+                const uintmax_t size = std::filesystem::file_size(modifiedPath, ec);
+                if (ec)
+                    return;
 
+                const auto now = std::chrono::steady_clock::now();
+                std::scoped_lock lock(m_mutex);
+                const std::string key = modifiedPath.string();
+                const auto known = m_reported.find(key);
+                // On Windows FileWatch listens for last-access, attribute and security changes too, and reports all of them as
+                // "modified" - so merely READING a file (an IDE, git, the search indexer, antivirus, grep) queued a
+                // hot-reload/reimport. Only another write time or size means the content actually changed. One moved here may be
+                // older than what it replaces.
+                if (known != m_reported.end() ? known->second.WriteTime == writeTime && known->second.Size == size : !moved && writeTime <= watchStart)
+                    return;
+                // Reported once it stands still (SettleLoop): a large file arrives in pieces, with an event for each.
+                Unsettled& entry = m_unsettled[key];
+                if (!entry.Callback)
+                    entry.Since = now;
+                entry.Path = modifiedPath;
+                entry.Callback = onModified;
+                if (entry.Seen.WriteTime != writeTime || entry.Seen.Size != size)
                 {
-                    std::scoped_lock lock(m_mutex);
-
-                    // On Windows FileWatch listens for last-access, attribute and security changes too, and
-                    // reports all of them as "modified" - so merely READING a file (an IDE, git, the search
-                    // indexer, antivirus, grep) queued a hot-reload/reimport. Only a newer write time means
-                    // the content actually changed.
-                    auto writeIt = m_lastWriteTimes.find(key);
-                    const std::filesystem::file_time_type lastWrite = writeIt != m_lastWriteTimes.end() ? writeIt->second : watchStart;
-                    if (writeTime <= lastWrite)
-                        return;
-
-                    auto currentTime = std::chrono::steady_clock::now();
-                    auto& lastTime = m_fileTimestamps[key];
-                    auto elapsedTime = std::chrono::duration_cast<std::chrono::milliseconds>(currentTime - lastTime).count();
-                    if (elapsedTime < 300)
-                        return;
-
-                    lastTime = currentTime;
-                    m_lastWriteTimes[key] = writeTime;
+                    entry.Seen = { writeTime, size };
+                    entry.QuietSince = now;
                 }
-
-                NOX_CORE_INFO("NOXWatcher: {}", modifiedPath.string());
-
-                if (onModified)
-                {
-                    onModified(modifiedPath);
-                }
+                m_wake.notify_all();
             }
         ));
+    }
+
+    void NOXWatcher::SettleLoop()
+    {
+        std::unique_lock lock(m_mutex);
+        while (!m_stop)
+        {
+            if (m_unsettled.empty())
+            {
+                m_wake.wait(lock, [this]() { return m_stop || !m_unsettled.empty(); });
+                continue;
+            }
+            m_wake.wait_for(lock, SettleInterval, [this]() { return m_stop; });
+
+            const auto now = std::chrono::steady_clock::now();
+            std::vector<Unsettled> settled;
+            for (auto it = m_unsettled.begin(); it != m_unsettled.end();)
+            {
+                Unsettled& entry = it->second;
+                std::error_code timeError, sizeError;
+                const FileState state{ std::filesystem::last_write_time(entry.Path, timeError), std::filesystem::file_size(entry.Path, sizeError) };
+                if (timeError || sizeError || state.WriteTime != entry.Seen.WriteTime || state.Size != entry.Seen.Size)
+                {
+                    entry.QuietSince = now; // still being written, or gone for a moment while it is replaced
+                    if (!timeError && !sizeError)
+                        entry.Seen = state;
+                }
+                else if (now - entry.QuietSince >= QuietTime && IsFinished(entry.Path))
+                {
+                    m_reported[it->first] = entry.Seen;
+                    settled.push_back(std::move(entry));
+                    it = m_unsettled.erase(it);
+                    continue;
+                }
+                if (now - entry.Since > SettleLimit && (timeError || now - entry.QuietSince >= QuietTime))
+                {
+                    if (!timeError)
+                        NOX_CORE_WARN("NOXWatcher: {} was changed but another program keeps it open; it is not read again", entry.Path.string());
+                    it = m_unsettled.erase(it);
+                    continue;
+                }
+                ++it;
+            }
+
+            lock.unlock();
+            for (const Unsettled& entry : settled)
+            {
+                NOX_CORE_INFO("NOXWatcher: {}", entry.Path.string());
+                if (entry.Callback)
+                    entry.Callback(entry.Path);
+            }
+            lock.lock();
+        }
     }
 #endif
 }

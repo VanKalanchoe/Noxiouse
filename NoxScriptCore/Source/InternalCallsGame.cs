@@ -42,6 +42,7 @@ internal static unsafe class InternalCallsGame
     private static delegate*<ulong, NativeString, int, uint> Mesh_SetSlotMaterial;
     private static delegate*<ulong, int, float, float, float, int, void> Mesh_SetMaterialValue;
     private static delegate*<ulong, int, int, void> Mesh_ClearMaterialValue;
+    private static delegate*<ulong, NativeString, int> Mesh_FindMaterialSlot;
 #pragma warning restore CS0649
 
     internal static void Log(int level, string message)
@@ -126,5 +127,10 @@ internal static unsafe class InternalCallsGame
 
     internal static void SetMaterialValue(ulong entityID, int value, float x, float y, float z, int slot) =>
         Mesh_SetMaterialValue(entityID, value, x, y, z, slot);
+    internal static int FindMaterialSlot(ulong entityID, string name)
+    {
+        using NativeString native = new(name);
+        return Mesh_FindMaterialSlot(entityID, native);
+    }
     internal static void ClearMaterialValue(ulong entityID, int value, int slot) => Mesh_ClearMaterialValue(entityID, value, slot);
 }
