@@ -23,7 +23,7 @@ namespace Nox::Inspector2D
     std::vector<const TypeDesc*> Cards();
 
     // A field's own row: true when it was made. `target` gives the component (or nested struct) now, null when it is gone.
-    bool AddField(InspectorCardBuilder& c, const FieldDesc& field, const TypeDesc* component, Entity entity, std::function<void*()> target,
+    bool AddField(InspectorCardBuilder& c, const FieldDesc& field, const TypeDesc* component, Entity entity, Scene* scene, std::function<void*()> target,
                   std::function<void()> onChange);
 
     // Under the fields of a component's card.

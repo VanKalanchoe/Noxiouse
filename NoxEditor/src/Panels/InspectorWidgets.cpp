@@ -86,6 +86,8 @@ namespace Nox
     LengthUnitInfo GetLengthUnitInfo(float representativeWorldValue)
     {
         const WorldUnits::DisplayUnit displayUnit = WorldUnits::GetDisplayUnit();
+        if (displayUnit == WorldUnits::DisplayUnit::Units)
+            return { 1.0f, "units", false };
         bool useMeters = displayUnit == WorldUnits::DisplayUnit::Meters;
         if (displayUnit == WorldUnits::DisplayUnit::Auto)
             useMeters = WorldUnits::ToMeters(std::abs(representativeWorldValue)) >= 1.0f;

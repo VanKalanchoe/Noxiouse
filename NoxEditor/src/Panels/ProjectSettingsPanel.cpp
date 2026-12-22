@@ -659,20 +659,20 @@ namespace Nox
             NoxUI::UIPropertyRows units = BeginPage("editor", "Units", "How the editor writes lengths.",
                 "The size readouts (Inspector, Content Browser) and the Measure Tool. The world's own unit (1 unit = 1 cm here) does not change.");
             NoxUI::UIPropertyRows card = units.Card("Display Units", "lucide:ruler");
-            card.Choice("Lengths", { "Centimeters (cm)", "Meters (m)", "Auto (cm below 1 m, m above)" },
+            card.Choice("Lengths", { "Centimeters (cm)", "Meters (m)", "Auto (cm below 1 m, m above)", "World units (pixels in a 2D game)" },
                 []()
                 {
                     const ProjectConfig* c = Config();
-                    return !c ? 0 : c->DisplayUnit == "m" ? 1 : c->DisplayUnit == "auto" ? 2 : 0;
+                    return !c ? 0 : static_cast<int>(WorldUnits::ParseDisplayUnit(c->DisplayUnit));
                 },
                 [](int index)
                 {
                     ProjectConfig* c = Config();
                     if (!c)
                         return;
-                    static constexpr const char* kUnits[] = { "cm", "m", "auto" };
-                    c->DisplayUnit = kUnits[std::clamp(index, 0, 2)];
-                    WorldUnits::SetDisplayUnit(static_cast<WorldUnits::DisplayUnit>(std::clamp(index, 0, 2)));
+                    const auto unit = static_cast<WorldUnits::DisplayUnit>(std::clamp(index, 0, 3));
+                    c->DisplayUnit = WorldUnits::DisplayUnitName(unit);
+                    WorldUnits::SetDisplayUnit(unit);
                     Project::SaveActive();
                 });
         }

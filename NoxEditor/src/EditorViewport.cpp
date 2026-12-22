@@ -279,7 +279,8 @@ namespace Nox
         // The 2D view: whole pixels, the grid's cells with Snapping on.
         if (Editor2D::Get().SnapsToPixels())
             return SnapEnabled ? Editor2D::Get().GridUnits() : 1.0f;
-        return WorldUnits::FromCentimeters(kLocationSnapsCm[std::clamp(LocationSnapIndex, 0, static_cast<int>(std::size(kLocationSnapsCm)) - 1)]);
+        // (the list's numbers are centimetres, or the world's units when the project shows those)
+        return (WorldUnits::GetDisplayUnit() == WorldUnits::DisplayUnit::Units ? 1.0f : WorldUnits::FromCentimeters(1.0f)) * (kLocationSnapsCm[std::clamp(LocationSnapIndex, 0, static_cast<int>(std::size(kLocationSnapsCm)) - 1)]);
     }
 
     glm::dvec3 ViewportToolState::SnapLocation(const glm::dvec3& point) const
@@ -2765,7 +2766,9 @@ namespace Nox
             else
             {
                 const float cm = ViewportToolState::kLocationSnapsCm[std::clamp(tools.LocationSnapIndex, 0, static_cast<int>(std::size(ViewportToolState::kLocationSnapsCm)) - 1)];
-                if (cm >= 100.0f)
+                if (WorldUnits::GetDisplayUnit() == WorldUnits::DisplayUnit::Units)
+                    std::snprintf(text, sizeof(text), "%g", cm);
+                else if (cm >= 100.0f)
                     std::snprintf(text, sizeof(text), "%g m", cm / 100.0f);
                 else
                     std::snprintf(text, sizeof(text), "%g cm", cm);
