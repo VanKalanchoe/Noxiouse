@@ -5,6 +5,7 @@
 #include "NoxCore/Scene/Components.h"
 #include "NoxCore/Scene/Entity.h"
 #include "NoxCore/Scene/Scene.h"
+#include <NoxTasks/NoxTasks.h>
 
 namespace Physics2DTest
 {
@@ -974,6 +975,7 @@ namespace Physics2DTest
 static void TestPhysics2D()
 {
     const float before = Nox::WorldUnits::PerMeter();
+    const NoxTasks::JobSystem jobs; // (the scene's update systems run on it, as in the application)
     SECTION("2D physics: units, gravity, mass, sleep");
     Physics2DTest::Units();
     SECTION("2D physics: shapes");
