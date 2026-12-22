@@ -258,3 +258,11 @@ Keep the name and search controls aligned at both edges. Put Active above the se
 Use a shared label column and the same value edge for Mesh, Material, Part and Look. Reserve the trailing 60 px for Open and Actions even when an enum has neither icon. Standard asset rows use 40 px thumbnails and compact rows use 32 px thumbnails with a 34 px field. Amber text identifies changed assignments. Keep asset actions in a compact menu anchored to the control. Names open a filtered picker. Thumbnails and external-link buttons open the full asset editor. Accept compatible drops on the row.
 
 Give picker results a distinct PanelSurface row, 34 px thumbnail, narrow separating gap, hover fill and check on the current choice. Keep labels and folder details searchable. Show material assignments as rows by default. Focused Material shows one part at a time. Use imported names with numbered fallback labels. Only show Look for imported sets. Keep global rendering controls outside component cards. Edit shared materials in the Material Editor.
+
+### Inline Transform and Directional Light A
+
+Keep reset actions on the left before the label. Reserve the same 30 by 32 px action space when unchanged. Hidden resets must ignore input. Restore a whole property from its arrow and a single axis from its colored prefix. Preserve the label context menu. Keep the component menu on the right.
+
+Transform uses a 90 px label column including the reset, a 6 px gap and three 34 px fields of equal width when space permits. Use full-height 21 px axis colors and right-aligned values. Keep labels inline. Allow long numbers to borrow spare width from shorter axes. When their combined widths cannot fit with prefixes, gaps and insets, stack XYZ for that property only. Preserve the precision and reveal the inline layout again when it fits.
+
+Directional Light uses a 150 px label column, a 6 px gap and direct fields in the order Color, Intensity, Source Angle and Shadow Samples. Trim trailing zeros and preserve four decimal places when needed for Source Angle. Put degrees in its tooltip. If sun shadows use maps or are disabled, replace the sample count with a Renderer Settings shortcut that names the effective mode. Keep environment and global renderer properties in their own panels.

@@ -203,8 +203,8 @@ namespace Nox
                 .Flags(TypeFlags::Removable | TypeFlags::McpEditable)
                 .Field("Color",           &DirectionalLightComponent::Color, FieldKind::Color3).Animatable()
                 .Field("Intensity",       &DirectionalLightComponent::Intensity).Speed(0.1f).Range(0.0, 100.0).Animatable()
-                .Field("AngularDiameter", &DirectionalLightComponent::AngularDiameter).DisplayName("Angular Diameter").Speed(0.05f).Range(0.0, 20.0).Format("{:.2f}").Unit(FieldUnit::Degrees)
-                .Field("ShadowSamples",   &DirectionalLightComponent::ShadowSamples).DisplayName("Shadow Samples").Range(1.0, 16.0);
+                .Field("AngularDiameter", &DirectionalLightComponent::AngularDiameter).DisplayName("Source Angle").Tooltip("Angular diameter in degrees. Larger angles soften ray-traced and PCSS shadows.").Speed(0.05f).Range(0.0, 20.0).Format("{:.4f}").Unit(FieldUnit::Degrees)
+                .Field("ShadowSamples",   &DirectionalLightComponent::ShadowSamples).DisplayName("Shadow Samples").Tooltip("Samples for stochastic ray-traced shadows. Higher counts cost more.").Range(1.0, 16.0);
 
             ReflectComponent<PointLightComponent>("PointLightComponent", "Point Light", "Lighting")
                 .Flags(TypeFlags::Removable | TypeFlags::McpEditable)

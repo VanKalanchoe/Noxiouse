@@ -48,6 +48,7 @@ namespace Nox
         };
 
         void SetHooks(Hooks hooks) { m_Hooks = std::move(hooks); }
+        void ShowShadows();
         const Ref<NoxUI::UIElement>& BuildUI(NoxUI::UIContext* context);
         const Ref<NoxUI::UIElement>& GetRoot() const { return m_Root; }
         // Once a frame while it is shown: the rows follow the renderer.

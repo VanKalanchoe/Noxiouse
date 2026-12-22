@@ -113,6 +113,7 @@ file-reference
 
 ## What's New (November 2026)
 
+- **Inline Transform and Directional Light.** Left resets, adaptive XYZ fields, Source Angle and a shortcut for the active shadow mode.
 - **Mesh and Material assignments.** Pick or drop assets on aligned rows, open the full editors from thumbnails, and switch between Material Rows and Focused Material. Add is flat and asset search results use separated thumbnail rows.
 - **Inspector views and editing.** Switch between Stack and Navigator, lock the Inspector, favorite properties, search components and edit mixed Transform axes. Mesh and material previews stay visible at 40 px.
 - **Document workspace.** Document tabs keep scenes, prefabs and UI screens together. Search open documents with Ctrl+K. Active tabs have a top line. Floating editor windows remember their last size and position.

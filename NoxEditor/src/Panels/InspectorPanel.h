@@ -49,6 +49,7 @@ namespace Nox
         void SetSceneMutatedCallback(std::function<void()> cb) { m_OnSceneMutated = std::move(cb); }
         void SetTagChangedCallback(std::function<void()> cb) { m_OnTagChanged = std::move(cb); }
         void SetSelectEntityCallback(std::function<void(Entity)> cb) { m_OnSelectEntity = std::move(cb); }
+        void SetRendererSettingsCallback(std::function<void()> cb) { m_OpenRendererSettings = std::move(cb); }
         void SetOpenAssetCallback(std::function<void(AssetHandle)> cb) { m_OnOpenAsset = std::move(cb); }
         // The Voxel World card's Brush Tool box was ticked or cleared (the editor turns the Measure Tool off and syncs the toolbar).
         void SetVoxelBrushToggledCallback(std::function<void()> cb) { m_OnVoxelBrushToggled = std::move(cb); }
@@ -86,6 +87,9 @@ namespace Nox
         void InspectComponent(std::string title);
         void SyncHeader();
 
+        std::function<void()> m_OpenRendererSettings;
+        enum class SunMode { Off, Maps, Rays };
+        SunMode m_SunMode = SunMode::Rays;
         bool m_Dirty = true;
         size_t m_MaterialPart = 0;
         AssetHandle m_CopiedMaterial = 0;
