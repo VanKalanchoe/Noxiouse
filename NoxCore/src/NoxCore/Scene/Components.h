@@ -422,6 +422,11 @@ namespace Nox
         float Radius = WorldUnits::FromMeters(0.15f);
         float Range = 0.0f; // world units; 0 = unlimited
 
+        bool CastShadows = true;
+        bool UseTemperature = false;
+        float Temperature = 6500.f;
+
+        glm::vec3 EffectiveColor() const;
         DiscLightComponent() = default;
         DiscLightComponent(const DiscLightComponent&) = default;
     };

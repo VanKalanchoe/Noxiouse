@@ -344,7 +344,8 @@ namespace Nox
                     {
                         const bool localRadius = &desc == TypeRegistry::Get().Find<PointLightComponent>() ||
                                                  &desc == TypeRegistry::Get().Find<SpotLightComponent>() ||
-                                                 &desc == TypeRegistry::Get().Find<RectLightComponent>();
+                                                 &desc == TypeRegistry::Get().Find<RectLightComponent>() ||
+                                                 &desc == TypeRegistry::Get().Find<DiscLightComponent>();
                         c.AddLength(label, &field.Ref<float>(instance),
                                     field.HasMin ? static_cast<float>(field.Min) : 0.0f,
                                     localRadius ? std::numeric_limits<float>::max() :
@@ -1378,7 +1379,7 @@ namespace Nox
                     continue;
                 }
                 if (title == "Mesh" || title == "Material") row->StyleVariant = m_Options.Map["CompactAssets"] ? "compactAssignment" : "assignment";
-                const bool local = title == "Point Light" || title == "Spot Light" || title == "Rect Light";
+                const bool local = title == "Point Light" || title == "Spot Light" || title == "Rect Light" || title == "Disc Light";
                 const bool light = title == "Directional Light" || local;
                 if (light && label->Text == "Shadow Samples" && (local ? m_LocalMode : m_SunMode) != ShadowMode::Rays)
                 {
@@ -1398,6 +1399,7 @@ namespace Nox
                 const std::string key = part ? "Material/Slot " + std::to_string(partIndices.at(name)) :
                     title == "Mesh" && name == "Asset" ? "Mesh/Mesh Asset" :
                     local && name == "Attenuation Radius" ? title + "/Range" :
+                    title == "Disc Light" && name == "Source Radius" ? "Disc Light/Radius" :
                     title == "Rect Light" && name == "Source Width" ? "Rect Light/Width" :
                     title == "Rect Light" && name == "Source Height" ? "Rect Light/Height" :
                     local && name == "Inner Cone Angle" ? title + "/Inner Angle" :
@@ -2060,7 +2062,10 @@ namespace Nox
         {
             shadowLink(c, m_LocalMode, entity.GetComponent<RectLightComponent>().CastShadows, "Local Shadows", true);
         });
-        makeReflectedCard(TypeRegistry::Get().Find<DiscLightComponent>());
+        makeReflectedCard(TypeRegistry::Get().Find<DiscLightComponent>(), [&, entity](CardBuilder& c) mutable
+        {
+            shadowLink(c, m_LocalMode, entity.GetComponent<DiscLightComponent>().CastShadows, "Local Shadows", true);
+        });
         makeReflectedCard(TypeRegistry::Get().Find<ReflectionProbeComponent>(), [entity](CardBuilder& c) mutable
         {
             auto recapBtn = NoxUI::Button("Recapture", [entity]() mutable

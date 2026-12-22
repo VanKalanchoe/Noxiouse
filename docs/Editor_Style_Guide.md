@@ -282,3 +282,7 @@ Spot Light uses the same columns as Directional Light. Show Color, Intensity, Us
 ### Rect Light A
 
 Use the same direct layout and draggable values as Point Light and Spot Light. Order the rows Color, Intensity, Use Temperature, Temperature (K) when enabled, Source Width, Source Height, Attenuation Radius, Cast Shadows and Local Shadows. Show the current local shadow method as a link only when casting is enabled. Area shadow sampling is fixed, so omit Shadow Samples. Keep length units in tooltips.
+
+### Disc Light A
+
+Use the Rect Light A layout with a single Source Radius row in place of width and height. Show Color, Intensity, Use Temperature, Temperature (K) when enabled, Source Radius, Attenuation Radius, Cast Shadows and the Local Shadows settings link when casting. Preserve horizontal dragging, click-to-type, the trailing reset column and length tooltips. Keep the existing color control until the shared color design is approved.
