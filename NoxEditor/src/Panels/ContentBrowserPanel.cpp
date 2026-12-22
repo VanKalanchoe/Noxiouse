@@ -15,6 +15,7 @@
 #include <SDL3/SDL_scancode.h>
 
 #include "AssetPreviewRenderer.h"
+#include "Assets2D.h"
 #include "NoxCore/Animation/AnimationGraphNodes.h"
 #include "NoxCore/Animation/Timeline.h"
 #include "NoxCore/Asset/AssetManager.h"
@@ -91,6 +92,8 @@ namespace Nox
         case AssetType::UIDocument:        return { "UI Screen",      NoxUI::ThemeColor("AssetUI", { 0.24f, 0.68f, 0.98f, 1.0f }) };
         case AssetType::InputAction:       return { "Input Action",   NoxUI::ThemeColor("AssetInputAction", { 0.98f, 0.40f, 0.40f, 1.0f }) };
         case AssetType::InputMappingContext: return { "Input Context", NoxUI::ThemeColor("AssetInputContext", { 0.98f, 0.56f, 0.46f, 1.0f }) };
+        case AssetType::SpriteFrames:      return { "Sprite Frames", NoxUI::ThemeColor("AssetSpriteFrames", { 0.96f, 0.50f, 0.62f, 1.0f }) };
+        case AssetType::TileSet:           return { "Tile Set",       NoxUI::ThemeColor("AssetTileSet", { 0.56f, 0.80f, 0.50f, 1.0f }) };
         default:                           return { "File",           NoxUI::ThemeColor("AssetFile", { 0.62f, 0.66f, 0.74f, 1.0f }) };
         }
     }
@@ -301,6 +304,10 @@ namespace Nox
             }
             break;
         }
+        case AssetType::SpriteFrames:
+        case AssetType::TileSet:
+            Assets2D::DrawIcon(d, type, c, s, t, color);
+            break;
         case AssetType::MaterialShader:
         default:
         {
@@ -1551,7 +1558,7 @@ namespace Nox
         {
         case 1: return type == AssetType::Mesh || type == AssetType::StaticMesh || type == AssetType::MeshSource || type == AssetType::SkeletalMesh;
         case 2: return type == AssetType::Material || type == AssetType::MaterialGraph || type == AssetType::MaterialShader;
-        case 3: return type == AssetType::Texture2D;
+        case 3: return type == AssetType::Texture2D || type == AssetType::SpriteFrames || type == AssetType::TileSet;
         case 4: return type == AssetType::Prefab;
         case 5: return type == AssetType::Scene;
         case 6: return type == AssetType::AnimationSequence || type == AssetType::AnimationGraph || type == AssetType::Skeleton || type == AssetType::Timeline;
@@ -2087,7 +2094,7 @@ namespace Nox
             const AssetType userType = found != typeByPath.end() ? found->second : AssetType::None;
             const bool text = file.extension() == ".noxcell" || userType == AssetType::Scene || userType == AssetType::Prefab || userType == AssetType::AnimationGraph ||
                               userType == AssetType::AudioGraph || userType == AssetType::AudioMixer || userType == AssetType::Timeline || userType == AssetType::MaterialGraph ||
-                              userType == AssetType::InputMappingContext;
+                              userType == AssetType::InputMappingContext || userType == AssetType::SpriteFrames || userType == AssetType::TileSet;
             (text ? rewritten : kept).push_back(file.generic_string());
         }
 
@@ -2335,6 +2342,53 @@ namespace Nox
             return;
         }
         AdoptNewFile(path);
+    }
+
+    void ContentBrowserPanel::CreateAsset2D(AssetType type, AssetHandle texture)
+    {
+        // Beside its texture, named after it; without one: a new, empty asset.
+        std::string stem = type == AssetType::TileSet ? "NewTileSet" : "NewSpriteFrames";
+        std::filesystem::path folder = m_CurrentDirectory;
+        if (EditorAssetManager* assets = Assets(); assets && texture != 0)
+        {
+            const std::filesystem::path file = m_BaseDirectory / assets->GetMetadata(texture).FilePath;
+            stem = file.stem().string();
+            folder = file.parent_path();
+        }
+        const std::filesystem::path path = UniquePath(folder, stem, type == AssetType::TileSet ? ".ntileset" : ".nspriteframes");
+        if (!Assets2D::CreateFile(path, type, texture))
+        {
+            Notify(NoxUI::UINotificationSeverity::Error, type == AssetType::TileSet ? "Tile Set not created" : "Sprite Frames not created", path.generic_string());
+            return;
+        }
+        AdoptNewFile(path);
+    }
+
+    void ContentBrowserPanel::AddTextureItems2D(std::vector<NoxUI::UIMenuItem>& items, AssetHandle handle, const AssetMetadata& metadata)
+    {
+        items.push_back({ "Pixel Art", "", [this, handle, on = !metadata.TextureSpec.pixelArt]()
+        {
+            EditorAssetManager* assets = Assets();
+            if (!assets)
+                return;
+            std::vector<AssetHandle> handles{ handle };
+            if (m_Tiles && m_Tiles->m_Selected.contains(handle))
+                handles.assign(m_Tiles->m_Selected.begin(), m_Tiles->m_Selected.end());
+            size_t changed = 0;
+            for (AssetHandle selected : handles)
+                if (assets->GetMetadata(selected).Type == AssetType::Texture2D)
+                {
+                    assets->SetTexturePixelArt(selected, on);
+                    ++changed;
+                }
+            Notify(NoxUI::UINotificationSeverity::Info, on ? "Pixel Art: On" : "Pixel Art: Off",
+                   changed == 1 ? assets->GetMetadata(handle).FilePath.filename().string() : std::format("{} textures", changed));
+        }, false, true, metadata.TextureSpec.pixelArt, false,
+            "Cooked without compression and mips, drawn with hard pixels: sprites, tiles, pixel fonts. Cooks the selected textures again." });
+        items.push_back({ "Create Sprite Frames", "", [this, handle]() { CreateAsset2D(AssetType::SpriteFrames, handle); }, false, true, false, false,
+                          "Frame animations cut from this texture, beside it." });
+        items.push_back({ "Create Tile Set", "", [this, handle]() { CreateAsset2D(AssetType::TileSet, handle); }, false, true, false, false,
+                          "A tile set with this texture as its first source, beside it." });
     }
 
     void ContentBrowserPanel::CreateInputAction()
@@ -2940,6 +2994,10 @@ namespace Nox
                           "Keyed positions, lights, camera and events over time, played by a Timeline Player." });
         items.push_back({ "VFX System", "", [this]() { CreateVfx(); }, false, true, false, false,
                           "Multi-layer GPU VFX asset (.nvfx): particles, trails, beams, decals, distortion, volumes, fog, lights." });
+        items.push_back({ "Sprite Frames", "", [this]() { CreateAsset2D(AssetType::SpriteFrames, 0); }, false, true, false, false,
+                          "Frame animations cut from sprite sheets, played by an Animated Sprite." });
+        items.push_back({ "Tile Set", "", [this]() { CreateAsset2D(AssetType::TileSet, 0); }, false, true, false, false,
+                          "Pictures cut into tiles with collision, terrains and animation, painted with a Tilemap." });
         items.push_back({ "UI Screen (.nui)", "", [this]() { CreateUIDocument(); }, false, true, false, false,
                           "NoxUI declarative screen (.nui): edited visually in UI Studio and auto-cooked to .nuib binary on package." });
         items.push_back({ "", "", {}, true });
@@ -3046,6 +3104,7 @@ namespace Nox
             filterMenu.SubItems.push_back({ "Smooth (Linear)", "", [setFilter]() { setFilter(TextureFilter::Linear); }, false, true, !nearest });
             filterMenu.SubItems.push_back({ "Pixel (Nearest)", "", [setFilter]() { setFilter(TextureFilter::Nearest); }, false, true, nearest });
             items.push_back(std::move(filterMenu));
+            AddTextureItems2D(items, handle, metadata);
         }
         items.push_back({ "", "", {}, true });
         items.push_back({ "Copy Path", "", [this, path = entry.Path]()

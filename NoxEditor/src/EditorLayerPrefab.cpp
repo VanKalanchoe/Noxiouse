@@ -55,7 +55,7 @@ namespace Nox
         {
             return type == AssetType::Scene || type == AssetType::Prefab || type == AssetType::AnimationGraph || type == AssetType::AudioGraph ||
                    type == AssetType::AudioMixer || type == AssetType::Timeline || type == AssetType::MaterialGraph ||
-                   type == AssetType::InputMappingContext;
+                   type == AssetType::InputMappingContext || type == AssetType::SpriteFrames || type == AssetType::TileSet;
         }
     }
 

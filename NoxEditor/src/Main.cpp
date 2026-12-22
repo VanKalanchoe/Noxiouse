@@ -29,6 +29,10 @@ namespace Nox
         spec.isEditor = true;
 
         RegisterEditorButtonIcons(); // every editor button gets an icon chosen from its text (EditorButtonIcons.h)
+        // --user-settings=<folder>: recent projects, templates and window places are read and written there instead of in the user's own
+        // folder (a test of the editor leaves no trace in what the person at it opened last).
+        if (const char* settings = args.Value("--user-settings"))
+            ProjectLibrary::SetSettingsFolderOverride(std::filesystem::absolute(args.LaunchDirectory / settings));
         auto* application = new Application(spec);
         std::filesystem::path project;
         if (args.ProjectFile())

@@ -4,6 +4,7 @@
 #include <cctype>
 #include <cstdio>
 
+#include "Entities2D.h"
 #include "NoxCore/Asset/AssetManager.h"
 #include "NoxCore/Project/Project.h"
 #include "NoxCore/Scene/Components.h"
@@ -94,6 +95,8 @@ namespace Nox
                 return "lucide:box";
             if (entity.HasComponent<TextComponent>())
                 return "lucide:type";
+            if (const char* icon = Entities2D::Icon(entity))
+                return icon;
             if (entity.HasComponent<SpriteRendererComponent>() || entity.HasComponent<CircleRendererComponent>())
                 return "lucide:image";
             if (entity.HasComponent<UIDocumentComponent>())
@@ -1170,6 +1173,13 @@ namespace Nox
             }
             items.push_back({"Shapes", "", {}, false, true, false, false, "", std::move(shapeItems)});
         }
+        items.push_back(Entities2D::Menu(*m_Context, [this](Entities2D::Kind kind)
+        {
+            SetSelectedEntity(Entities2D::Create(*m_Context, kind, m_PlacePoint2D ? m_PlacePoint2D() : glm::dvec3(0.0)));
+            m_Dirty = true;
+            if (m_OnSceneMutated)
+                m_OnSceneMutated();
+        }));
 
         items.push_back({"", "", {}, true});
         items.push_back({"Expand All", "", [this]()

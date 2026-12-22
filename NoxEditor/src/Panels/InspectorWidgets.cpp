@@ -229,6 +229,19 @@ namespace Nox
             { "Irradiance Volume", "lucide:grid-3x3" },
             { "Sprite Renderer", "lucide:image" },
             { "Circle Renderer", "lucide:image" },
+            { "Animated Sprite", "lucide:film" },
+            { "Camera 2D", "lucide:video" },
+            { "Parallax 2D", "lucide:layers" },
+            { "Light 2D", "lucide:lightbulb" },
+            { "Light Occluder 2D", "lucide:square-dashed" },
+            { "Environment 2D", "lucide:cloud-sun" },
+            { "Line Renderer 2D", "lucide:spline" },
+            { "Particles 2D", "lucide:sparkles" },
+            { "Tilemap", "lucide:grid-3x3" },
+            { "Capsule Collider 2D", "lucide:pill" },
+            { "Polygon Collider 2D", "lucide:square-dashed" },
+            { "Character Body 2D", "lucide:footprints" },
+            { "Joint 2D", "lucide:link" },
             { "Trail Renderer", "lucide:spline" },
             { "Beam Renderer", "lucide:spline" },
             { "Text Renderer", "lucide:type" },
@@ -814,6 +827,8 @@ namespace Nox
             case AssetType::UIDocument: return "lucide:app-window";
             case AssetType::InputAction: return "lucide:gamepad-2";
             case AssetType::InputMappingContext: return "lucide:keyboard";
+            case AssetType::SpriteFrames: return "lucide:film";
+            case AssetType::TileSet: return "lucide:grid-2x2";
             default: return "lucide:file";
         }
     }

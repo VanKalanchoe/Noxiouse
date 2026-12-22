@@ -1,9 +1,13 @@
 #include "CameraProxyMesh.h"
 #include "EditorLayer.h"
+#include "NoxCore/Core/GameControl.h"
 #include "Panels/AssetWindowLayout.h"
 #include "EditorUIState.h"
 #include "VoxelBrushTool.h"
+#include "Editor2D.h"
+#include "Entities2D.h"
 #include "SplineEditTool.h"
+#include "NoxCore/Audio/GameMusic.h"
 #include "NoxCore/Input/InputSystem.h"
 #include "NoxCore/Project/PlayerSettings.h"
 #include "NoxCore/Input/InputAssets.h"
@@ -20,6 +24,8 @@
 #include "Panels/MaterialEditor.h"
 #include "Panels/MeshEditor.h"
 #include "Panels/InputAssetEditors.h"
+#include "Panels/SpriteFramesEditor.h"
+#include "Panels/TileSetEditor.h"
 #include "Panels/MaterialEdits.h"
 
 #include <algorithm>
@@ -344,6 +350,11 @@ namespace Nox
         m_SceneHierarchyPanel.SetFocusEntityCallback([this](Entity entity) { FocusOnEntity(entity); });
         m_SceneHierarchyPanel.SetCreateShapeCallback([this](PrimitiveShape shape, const std::string& folder) { CreateShape(shape, folder); });
         m_SceneHierarchyPanel.SetSceneMutatedCallback([this]() { m_HistoryCheckRequested = true; });
+        m_SceneHierarchyPanel.SetPlacePoint2DCallback([this]()
+        {
+            const glm::dvec3 focus = m_EditorCamera.GetFocalPoint();
+            return Editor2D::Get().View2D ? glm::dvec3(glm::round(glm::dvec2(focus)), 0.0) : glm::dvec3(0.0);
+        });
         m_SceneHierarchyPanel.SetSelection(&m_Selection);
         m_InspectorPanel.SetSelection(&m_Selection);
 
@@ -752,6 +763,8 @@ namespace Nox
             CreateBasicScene();
         else if (basicPending)
             ProjectLibrary::ClearPendingBasicScene(Project::GetActiveProjectDirectory()); // (it has a Start Scene: nothing to build)
+        else if (project && project->GetConfig().StartScene == 0 && ProjectLibrary::HasPending2DScene(Project::GetActiveProjectDirectory()))
+            Create2DScene();
         m_CreateBasicScene = false;
 
         {
@@ -905,6 +918,7 @@ namespace Nox
         RefreshSceneLoadOverlay();
 
         const bool cameraRestored = RestoreEditorCameras();
+        UpdateView2D(cameraRestored);
         if (!cameraRestored && !m_FocusOnOpen && !m_Parked.empty() && m_Parked.back().Prefab.Active)
             for (auto it = m_Parked.rbegin(); it != m_Parked.rend(); ++it)
                 if (!it->Prefab.Active)
@@ -1097,6 +1111,13 @@ namespace Nox
                 prefabRoot.MarkTransformDirty();
                 AssetManager::RequestAsset(handle);
                 lastCreated = prefabRoot;
+                continue;
+            }
+            if (Entities2D::CanPlace(type))
+            {
+                lastCreated = Entities2D::CreateFromAsset(*m_ActiveScene, handle, point);
+                if (lastCreated && !folder.empty())
+                    lastCreated.AddComponent<FolderComponent>(folder);
                 continue;
             }
             if (type != AssetType::Mesh && type != AssetType::StaticMesh)
@@ -1662,6 +1683,22 @@ namespace Nox
         ApplyBasicSceneView();
     }
 
+    void EditorLayer::Create2DScene()
+    {
+        NewScene();
+        Entities2D::BuildTemplate(*m_EditorScene);
+        const std::filesystem::path path = Project::GetActiveAssetDirectory() / "Scenes" / "Main.nox";
+        std::error_code error;
+        std::filesystem::create_directories(path.parent_path(), error);
+        SerializeScene(m_EditorScene, path);
+        m_EditorScenePath = path;
+        AdoptStartSceneIfNone(path);
+        ProjectLibrary::ClearPendingBasicScene(Project::GetActiveProjectDirectory());
+        SetSceneContext(m_ActiveScene);
+        m_HistoryCheckRequested = true;
+        UpdateView2D(false);
+    }
+
     AssetHandle EditorLayer::GetWorldGridMaterial()
     {
         Ref<Project> project = Project::GetActive();
@@ -1981,7 +2018,7 @@ namespace Nox
         if (m_SceneState != SceneState::Edit || !m_ActiveScene || !Project::GetActive())
             return;
         EditorHistory::FrameInfo frame;
-        frame.InteractionActive = m_ViewportTools.GizmoUsing;
+        frame.InteractionActive = m_ViewportTools.GizmoUsing || Editor2D::Get().IsStroking();
         frame.InteractionEnded = m_HistoryCheckRequested || (m_ViewportTools.GizmoWasUsing && !m_ViewportTools.GizmoUsing);
         // A timeline preview poses its targets (not edits): nothing is taken while it runs; when it ends (what they had back) the
         // scene is checked once, so an edit made meanwhile to something else becomes a step then.
@@ -2759,6 +2796,7 @@ namespace Nox
 
         m_SceneState = SceneState::Edit;
         InputSystem::EndPlay();
+        GameMusic::EndPlay();
         PlayerSettings::EndPlay(); // (the next Play reads Settings.yaml again)
         if (Input::IsRelativeMouseMode())
             Input::SetRelativeMouseMode(false);
@@ -3324,9 +3362,34 @@ namespace Nox
 
     void EditorLayer::SetViewMode(EditorViewMode mode)
     {
+        Editor2D::Get().View2D = false; // (the 2D view is the front view: who wants it says so after this)
         const bool wasOrthographic = m_EditorCamera.IsOrthographic();
         m_EditorCamera.SetViewMode(mode);
         SyncOrthoRenderSettings(wasOrthographic);
+    }
+
+    void EditorLayer::UpdateView2D(bool cameraRestored)
+    {
+        // A scene of sprites opens in the 2D view: on its game camera's picture the first time, as it was left after that.
+        Editor2D& tools = Editor2D::Get();
+        const bool is2D = m_ActiveScene && Entities2D::IsScene2D(*m_ActiveScene);
+        if (is2D && !cameraRestored)
+        {
+            SetViewMode(EditorViewMode::Front);
+            for (auto handle : m_ActiveScene->GetAllEntitiesWith<CameraComponent, TransformComponent>())
+            {
+                Entity entity(handle, m_ActiveScene.get());
+                const auto& camera = entity.GetComponent<CameraComponent>();
+                if (!camera.Primary || camera.Camera.GetProjectionType() != SceneCamera::ProjectionType::Orthographic)
+                    continue;
+                m_EditorCamera.SetFocalPoint(glm::dvec3(glm::dvec2(entity.GetComponent<TransformComponent>().Translation), 0.0));
+                m_EditorCamera.SetOrthoHalfHeight(camera.Camera.GetOrthographicSize() * 0.6f);
+                break;
+            }
+        }
+        tools.View2D = is2D && m_EditorCamera.GetViewMode() == EditorViewMode::Front;
+        if (m_ViewportCanvas) // (the first scene opens before the UI is built)
+            SyncViewportBars();
     }
 
     void EditorLayer::SyncOrthoRenderSettings(bool wasOrthographic)
@@ -3354,7 +3417,7 @@ namespace Nox
     {
         if (!m_Renderer2D || !m_Renderer)
             return;
-        const float cell = std::max(m_ViewportTools.LocationSnapWorldUnits(), WorldUnits::FromMeters(1.0f));
+        const float cell = Editor2D::Get().View2D ? Editor2D::Get().GridUnits() : std::max(m_ViewportTools.LocationSnapWorldUnits(), WorldUnits::FromMeters(1.0f));
         if (m_EditorCamera.IsOrthographic())
             m_Renderer2D->DrawGrid(m_EditorCamera.GetFocalPoint(), m_Renderer->GetRenderOrigin(), cell, GridPlaneAxis(), m_EditorCamera.GetOrthoHalfHeight());
         else
@@ -4557,6 +4620,7 @@ namespace Nox
         m_EditorScene = m_ActiveScene = d.World;
         m_EditorScenePath = d.Path;
         m_EditorCamera = d.Camera;
+        UpdateView2D(true);
         m_History = std::move(d.History);
         m_PrefabMode = std::move(d.Prefab);
         m_SceneDirty = d.Dirty;
@@ -5452,6 +5516,11 @@ namespace Nox
             }
             if (!m_PlayWaitingForServer)
                 m_ActiveScene->OnUpdateRuntime(ts);
+            if (GameControl::TakeQuitRequest()) // (Game.Quit in a script: the game ends, the editor stays)
+            {
+                OnSceneStop();
+                break;
+            }
             if (m_PlaySession)
             {
                 m_PlaySession->AfterScene(static_cast<float>(ts));
@@ -5503,6 +5572,8 @@ namespace Nox
         }
 
         m_Selection.Prune(); // (entities destroyed this frame -- by a script, a shortcut, the hierarchy -- are not selected)
+        if (m_ViewportCanvas)
+            Editor2D::Get().Update(m_ViewportCanvas->View2D());
         if (m_ShowSceneHierarchy)
             m_SceneHierarchyPanel.Update();
         if (m_ShowInspector)
@@ -5793,6 +5864,20 @@ namespace Nox
                     Notify(NoxUI::UINotificationSeverity::Info, "Voxel Brush", message);
             }
         });
+        Editor2D::Get().OnEdited = [this](const std::string& step)
+        {
+            m_HistoryExternalStep = step;
+            m_HistoryCheckRequested = true;
+        };
+        m_TilePalette.Target = [this]() { return m_Selection.GetEntities().size() == 1 ? m_Selection.GetEntities().front() : Entity{}; };
+        m_TilePalette.OpenAsset = [this](AssetHandle handle) { OpenAsset(handle); };
+        Editor2D::Get().ShowPalette = [this]()
+        {
+            if (!m_TilePalette.GetRoot())
+                m_TilePalette.Build();
+            OpenToolWindow("Tile Palette", m_TilePalette.GetRoot(), { 560.0f, 640.0f }, { 360.0f, 320.0f });
+        };
+        Editor2D::Get().Say = [this](const std::string& message) { Notify(NoxUI::UINotificationSeverity::Info, "2D Tools", message); };
         // Assets dragged from the Content Browser: meshes and prefabs are placed where the pointer is (on the surface under it,
         // else on the ground plane); a scene opens.
         m_ViewportCanvas->OnDrop = [this](const NoxUI::UIDragPayload& payload) -> bool
@@ -5814,16 +5899,19 @@ namespace Nox
                     OpenScene(handle);
                     return true;
                 }
-                if (type == AssetType::Mesh || type == AssetType::StaticMesh || type == AssetType::Prefab)
+                if (type == AssetType::Mesh || type == AssetType::StaticMesh || type == AssetType::Prefab || Entities2D::CanPlace(type))
                     place.push_back(handle);
             }
             if (place.empty())
             {
-                Notify(NoxUI::UINotificationSeverity::Info, "Nothing to place", "Meshes, prefabs and scenes can be dropped into the viewport.");
+                Notify(NoxUI::UINotificationSeverity::Info, "Nothing to place", "Meshes, prefabs, textures, sprite frames, tile sets and scenes can be dropped into the viewport.");
                 return true;
             }
             glm::dvec3 point{ 0.0 };
-            if (!m_ViewportCanvas->PickWorldPoint(point))
+            const NoxUI::UIContext* dropContext = NoxUI::UIContext::GetCurrent();
+            const bool on2D = Editor2D::Get().View2D && dropContext &&
+                              Editor2D::Get().PlanePoint(m_ViewportCanvas->View2D(), dropContext->GetLastMousePos(), point);
+            if (!on2D && !m_ViewportCanvas->PickWorldPoint(point))
                 point = m_EditorCamera.GetFocalPoint();
             PlaceAssets(place, point, {});
             return true;
@@ -6411,6 +6499,7 @@ namespace Nox
                     OpenToolWindow("Project Settings", m_ProjectSettings.GetRoot(), { 1400.0f, 900.0f }, { 1100.0f, 700.0f });
                 }, false, true, false, false, "What the project keeps: start scene, render quality and its saved settings, game window, physical surfaces."},
                 {"Render Graph", "", [this]() { OpenRenderGraphWindow(); }, false, true, false, false, "The frame's passes, resources, validation and a texture inspector; culling and LOD switches."},
+                {"Tile Palette", "", []() { if (Editor2D::Get().ShowPalette) Editor2D::Get().ShowPalette(); }, false, true, false, false, "The tiles to paint the selected Tilemap with."},
                 {"Preview Scene Settings", "", []() { OpenPreviewSceneSettingsWindow(); }, false, true, false, false,
                  "The asset windows' preview scene: floor, grid, light, environment, sky lighting and profiles (Unreal's Preview Scene Settings)."},
                 {"Content Browser", m_Commands.ShortcutText("Window.ContentDrawer"), [this]() { ShowPage(DrawerPage::Content); }, false, true, false, false,
@@ -6596,6 +6685,8 @@ namespace Nox
         registry.Register(AssetType::AnimationSequence, [](AssetHandle handle) -> std::unique_ptr<AssetEditor> { return std::make_unique<AnimationClipEditor>(handle); });
         registry.Register(AssetType::InputAction, [](AssetHandle handle) -> std::unique_ptr<AssetEditor> { return std::make_unique<InputActionEditor>(handle); });
         registry.Register(AssetType::InputMappingContext, [](AssetHandle handle) -> std::unique_ptr<AssetEditor> { return std::make_unique<InputMappingContextEditor>(handle); });
+        registry.Register(AssetType::SpriteFrames, [](AssetHandle handle) -> std::unique_ptr<AssetEditor> { return std::make_unique<SpriteFramesEditor>(handle); });
+        registry.Register(AssetType::TileSet, [](AssetHandle handle) -> std::unique_ptr<AssetEditor> { return std::make_unique<TileSetEditor>(handle); });
         registry.Register(AssetType::Timeline, [this](AssetHandle handle) -> std::unique_ptr<AssetEditor>
         {
             TimelineEditor::Hooks timelineHooks;
@@ -6866,6 +6957,8 @@ namespace Nox
             m_WorldPartitionPanel.Update();
         if (m_MixerPanel.GetRoot() && dock->HasPanel("Mixer"))
             m_MixerPanel.Update();
+        if (m_TilePalette.GetRoot() && dock->HasPanel("Tile Palette"))
+            m_TilePalette.Update();
         if (m_PreviewSceneWindow.GetRoot() && dock->HasPanel("Preview Scene Settings"))
             m_PreviewSceneWindow.Update();
         // (every frame: closed, it stops the profiler keeping frames)

@@ -56,6 +56,8 @@ namespace Nox
 
         void SetFocusEntityCallback(std::function<void(Entity)> callback) { m_FocusEntity = std::move(callback); }
         void SetCreateShapeCallback(std::function<void(PrimitiveShape, const std::string&)> callback) { m_CreateShape = std::move(callback); }
+        // Where a new 2D entity goes (the middle of the 2D view).
+        void SetPlacePoint2DCallback(std::function<glm::dvec3()> callback) { m_PlacePoint2D = std::move(callback); }
         void SetCreatePrefabCallback(std::function<void(UUID)> callback) { m_CreatePrefab = std::move(callback); }
         void SetSceneMutatedCallback(std::function<void()> callback) { m_OnSceneMutated = std::move(callback); }
 
@@ -117,6 +119,7 @@ namespace Nox
 
         std::function<void(Entity)> m_FocusEntity;
         std::function<void(PrimitiveShape, const std::string&)> m_CreateShape;
+        std::function<glm::dvec3()> m_PlacePoint2D;
         std::function<void(UUID)> m_CreatePrefab;
         std::function<void()> m_OnSceneMutated;
     };

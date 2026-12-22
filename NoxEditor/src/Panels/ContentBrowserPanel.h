@@ -152,6 +152,9 @@ namespace Nox
         void CreateMaterialShader();
         void CreateTimeline();
         void CreateVfx();
+        // 2D assets (Assets2D.h): a new Sprite Frames / Tile Set, from `texture` when given; a texture's menu entries for 2D.
+        void CreateAsset2D(AssetType type, AssetHandle texture);
+        void AddTextureItems2D(std::vector<NoxUI::UIMenuItem>& items, AssetHandle handle, const AssetMetadata& metadata);
         void CreateUIDocument();
         void CreateInputAction();
         void CreateInputMappingContext();
