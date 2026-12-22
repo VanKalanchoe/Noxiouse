@@ -53,7 +53,7 @@ namespace Nox
         using ReflectionStats = NoxAudio::AudioEngine::ReflectionStats;
 
         static void Init(bool openDevice = true);
-        static void Shutdown() { NoxAudio::AudioEngine::Shutdown(); }
+        static void Shutdown();
         static bool IsAvailable() { return NoxAudio::AudioEngine::IsAvailable(); }
 
         static NoxAudio::AudioVoiceHandle Play(const AudioPlayDesc& desc);
