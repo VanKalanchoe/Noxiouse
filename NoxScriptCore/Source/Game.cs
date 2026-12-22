@@ -24,6 +24,19 @@ public static class Game
     /// Play &lt;Project&gt;/Saved/Player. Made when missing.
     /// </summary>
     public static string PlayerDataFolder => InternalCalls.GetGameInfo(4);
+
+    /// <summary>Ends the game after this frame: NoxRuntime and a packaged game close, the editor's Play stops (the editor stays open).</summary>
+    public static void Quit() => InternalCallsUI.Quit();
+
+    /// <summary>
+    /// On (the default): Esc quits the game (and stops the editor's Play). Set it to false in OnCreate for a game whose Esc opens a pause
+    /// menu, and give the menu a button that calls <see cref="Quit"/>. On again when Play stops.
+    /// </summary>
+    public static bool QuitOnEscape
+    {
+        get => InternalCallsUI.GetQuitOnEscape();
+        set => InternalCallsUI.SetQuitOnEscape(value);
+    }
 }
 
 /// <summary>How the game's window is shown.</summary>
