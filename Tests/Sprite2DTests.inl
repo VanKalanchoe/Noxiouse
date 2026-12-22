@@ -1,9 +1,10 @@
-// The 2D sprites' logic without a scene or a GPU: Sprite Frames files, animated sprites (timing, loops, events), Camera 2D and Parallax 2D
-// maths, the 2D particles' simulation. Included by ToolsTest.cpp.
+// The 2D sprites' logic without a GPU: Sprite Frames files, animated sprites (timing, loops, events), Camera 2D and Parallax 2D
+// maths, the 2D particles' simulation, and a scene that plays with a camera and a repeating layer. Included by ToolsTest.cpp.
 #include "NoxCore/Sprite2D/CameraMotion2D.h"
 #include "NoxCore/Sprite2D/ParticleSimulation2D.h"
 #include "NoxCore/Sprite2D/SpriteAnimator.h"
 #include "NoxCore/Sprite2D/SpriteFramesAsset.h"
+#include <NoxTasks/NoxTasks.h>
 
 namespace Sprite2DTest
 {
@@ -371,6 +372,65 @@ namespace Sprite2DTest
             Expect(std::abs(inner / static_cast<double>(circle.Particles.size()) - 0.25) < 0.05, "particles 2D: evenly spread over the circle");
         }
     }
+
+    // The same through a scene that plays: its clock, a camera that follows and is limited, a layer that repeats.
+    void Playing()
+    {
+        const NoxTasks::JobSystem jobs; // (the scene's update systems run on it, as in the application)
+        Scene scene;
+        Entity target = scene.CreateEntity("Target");
+        Entity eye = scene.CreateEntity("Camera");
+        eye.GetComponent<TransformComponent>().Translation = { 0.0, 0.0, 100.0 };
+        auto& camera = eye.AddComponent<CameraComponent>();
+        camera.Primary = true;
+        camera.Camera.SetOrthographic(100.0f, -1000.0f, 1000.0f);
+        auto& follow = eye.AddComponent<Camera2DComponent>();
+        follow.Target = target.GetUUID();
+        follow.Smoothing = false;
+        follow.LimitEnabled = true;
+        follow.LimitMin = { -200.0f, -50.0f };
+        follow.LimitMax = { 1000.0f, 50.0f };
+        Entity layer = scene.CreateEntity("Layer");
+        auto& parallax = layer.AddComponent<Parallax2DComponent>();
+        parallax.ScrollScale = { 0.5f, 1.0f };
+        parallax.RepeatSize = { 64.0f, 0.0f };
+        scene.OnViewportResize(200, 100);
+        scene.OnRuntimeStart();
+        const auto shown = [](Entity entity) { return glm::dvec2(entity.GetComponent<WorldTransformComponent>().WorldMatrix[3]); };
+
+        scene.OnUpdateRuntime(Timestep(6.0f)); // (the loading before Play's first frame)
+        Expect(scene.GetClock().Elapsed < 0.02 && scene.GetClock().UnscaledElapsed < 0.02, "playing: the loading before the first frame is not the game's time");
+        scene.OnUpdateRuntime(Timestep(2.0f));
+        Expect(std::abs(scene.GetClock().DeltaTime - 0.1f) < 1e-5f && scene.GetClock().UnscaledDeltaTime == 2.0f, "playing: a hitch moves the world a tenth of a second at most, the unscaled clock says all of it");
+
+        bool follows = true, steady = true;
+        double lastX = 0.0, lastLayer = 0.0;
+        for (int frame = 0; frame < 600; ++frame)
+        {
+            const double x = frame * 1.5;
+            target.GetComponent<TransformComponent>().Translation = { x, 0.0, 0.0 };
+            target.MarkTransformDirty();
+            scene.OnUpdateRuntime(Timestep(1.0f / 60.0f));
+            const glm::dvec2 view = shown(eye), picture = shown(layer);
+            follows = follows && std::abs(view.x - std::min(x, 900.0)) < 1e-3 && std::abs(view.y) < 1e-3;
+            // On the screen the layer moves by half of the camera's way, or by that and whole repeats: which looks the same.
+            const double moved = (picture.x - view.x) - lastLayer + 0.5 * (view.x - lastX);
+            steady = steady && (frame == 0 || std::abs(std::remainder(moved, 64.0)) < 1e-3) && std::abs(picture.x - view.x) <= 64.0 + 1e-3;
+            lastX = view.x;
+            lastLayer = picture.x - view.x;
+        }
+        Expect(follows, "playing: the camera is on its target to the limit, never a frame behind");
+        Expect(steady && lastX > 890.0, "playing: a repeating layer never jumps and stays near the view");
+        target.GetComponent<TransformComponent>().Translation = { -5000.0, 0.0, 0.0 };
+        target.MarkTransformDirty();
+        scene.OnUpdateRuntime(Timestep(1.0f / 60.0f));
+        Expect(std::abs(shown(eye).x + 100.0) < 1e-3, "playing: the left limit holds the view's edge");
+        scene.DestroyEntity(target);
+        scene.OnUpdateRuntime(Timestep(1.0f / 60.0f));
+        Expect(std::abs(shown(eye).x + 100.0) < 1e-3, "playing: its target destroyed, the camera stays");
+        Expect(std::abs(eye.GetComponent<CameraComponent>().Camera.GetOrthographicSize() - 100.0f) < 1e-4f, "playing: the camera's size is as it was");
+        scene.OnRuntimeStop();
+    }
 }
 
 static void TestSprites2D()
@@ -379,4 +439,5 @@ static void TestSprites2D()
     Sprite2DTest::Animations();
     Sprite2DTest::Cameras();
     Sprite2DTest::Particles();
+    Sprite2DTest::Playing();
 }

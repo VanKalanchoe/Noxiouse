@@ -1688,12 +1688,20 @@ namespace Nox
         OnPhysics3DStop();
     }
 
-    void Scene::OnUpdateRuntime(Timestep realTime)
+    void Scene::OnUpdateRuntime(Timestep frameTime)
     {
+        // What a frame may move the world by. A long first frame is the loading before it: nobody saw the world stand there, so the game
+        // begins with one tick, not with seconds of timers and tweens already gone. A later hitch moves the world a tenth of a second at most
+        // (the ticks have such a limit too, SimScheduler): nothing jumps through a wall or skips its animation. The unscaled clock keeps the
+        // hitch's real time. A networked game's time belongs to its session and is left alone.
+        constexpr float kLongestFrame = 0.1f;
+        const bool standalone = m_NetMode == NetMode::Standalone;
+        const Timestep realTime = standalone && m_Clock.Frame == 0 && static_cast<float>(frameTime) > kLongestFrame ? Timestep(TickSeconds) : frameTime;
+        const Timestep worldTime = standalone ? Timestep(std::min(static_cast<float>(realTime), kLongestFrame)) : realTime;
         const bool step = !m_IsPaused || m_StepFrames-- > 0;
         GetGameUI().DispatchInjectedInput(*this, m_ViewportWidth, m_ViewportHeight);
         // The world's time (Time.Scale); what a script sets now counts from the next frame, so one frame has one speed.
-        const Timestep ts(static_cast<float>(realTime) * GetTimeScale());
+        const Timestep ts(static_cast<float>(worldTime) * GetTimeScale());
         if (step)
         {
             m_Clock.DeltaTime = ts;
@@ -1726,7 +1734,7 @@ namespace Nox
             }
             // The frame's fixed ticks (AdvanceTicks -> SimScheduler): OnFixedUpdate and PrePhysics for each,
             // 3D physics steps as many in RunUpdateSystems; then OnUpdate once.
-            frameTicks = AdvanceTicks(static_cast<float>(realTime)); // (the scheduler scales it)
+            frameTicks = AdvanceTicks(static_cast<float>(worldTime)); // (the scheduler scales it)
             frameTickBase = frameTicks > 0 ? (m_SimScheduler.GetLastStepFirstTick() - 1) : m_SimScheduler.GetCurrentTick();
             const bool hasCppSim = m_SimScheduler.GetRegisteredSystemCount() > 0;
             const bool hasCsSim = ScriptEngine::GetSimulationSystemCount() > 0;
