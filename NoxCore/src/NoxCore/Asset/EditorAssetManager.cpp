@@ -333,6 +333,14 @@ namespace Nox
         for (LoadedAsset& loaded : finished)
         {
             const AssetMetadata& metadata = m_AssetRegistry.at(loaded.Handle);
+            if (m_RereadWhenLoaded.erase(loaded.Handle) > 0)
+            {
+                // Its model was cooked again while it was being read: what was read may be the file from before.
+                if (loaded.Loaded)
+                    Renderer::DeferAssetRelease(std::move(loaded.Loaded));
+                RequestAsset(loaded.Handle);
+                continue;
+            }
             // However it ends, materials that asked for the texture while it loaded drew without it: re-pack them.
             texturesLoaded |= metadata.Type == AssetType::Texture2D;
             if (loaded.NeedsImport)
@@ -372,7 +380,10 @@ namespace Nox
                 ImportMeshMaterials(loaded.Loaded, metadata);
                 // New files appear next to a model only when it is cooked (skeleton, clips, extracted textures).
                 if (loaded.Cooked && !m_ReadOnly)
+                {
                     ScanAndRegisterNewAssets(metadata.FilePath.parent_path().parent_path());
+                    RereadCookedWith(metadata);
+                }
                 LinkImportedAssets(loaded.Loaded, metadata);
             }
 
@@ -524,6 +535,57 @@ namespace Nox
         // 4. Scan and register any new .nanim / .nskel files generated during cooking (they land
         // next to the model: <Model>/Meshes, <Model>/Materials, <Model>/Textures).
         ScanAndRegisterNewAssets(metadata.FilePath.parent_path().parent_path());
+        if (reimportedAsset && (metadata.Type == AssetType::Mesh || metadata.Type == AssetType::StaticMesh || metadata.Type == AssetType::MeshSource))
+        {
+            RereadCookedWith(metadata);
+            LinkImportedAssets(reimportedAsset, metadata); // (a clip added in the source is one of the model's from now on)
+        }
+    }
+
+    void EditorAssetManager::RereadCookedWith(const AssetMetadata& mesh)
+    {
+        const std::filesystem::path& base = mesh.MeshSettings.MaterialBasePath.empty() ? mesh.FilePath : mesh.MeshSettings.MaterialBasePath;
+        std::filesystem::path skeletonPath = base;
+        skeletonPath.replace_extension(".nskel");
+        const std::string clipPrefix = base.stem().string() + "_";
+        const std::string texturePrefix = mesh.SourceFilePath.stem().string() + "_tex_"; // (what MeshImporter names a .glb's own pictures)
+
+        std::vector<AssetHandle> files;
+        for (const auto& [handle, metadata] : m_AssetRegistry)
+        {
+            if ((metadata.Type == AssetType::Skeleton && metadata.FilePath == skeletonPath) ||
+                (metadata.Type == AssetType::AnimationSequence && metadata.FilePath.parent_path() == base.parent_path() &&
+                 metadata.FilePath.filename().string().starts_with(clipPrefix)) ||
+                (metadata.Type == AssetType::Texture2D && metadata.SourceFilePath.filename().string().starts_with(texturePrefix)))
+                files.push_back(handle);
+        }
+        for (AssetHandle handle : files)
+        {
+            m_FailedAssets.erase(handle); // (asked for before the first cook wrote it)
+            if (m_Loader.IsLoading(handle))
+            {
+                m_RereadWhenLoaded.insert(handle);
+                continue;
+            }
+            if (!m_LoadedAssets.contains(handle))
+                continue;
+            const AssetMetadata& metadata = m_AssetRegistry.at(handle);
+            if (metadata.Type == AssetType::Texture2D)
+            {
+                ReimportAsset(handle); // (nothing when the picture is the same)
+                continue;
+            }
+            const std::filesystem::path path = Project::GetActiveAssetDirectory() / metadata.FilePath;
+            std::error_code error;
+            if (!std::filesystem::exists(path, error))
+                continue; // a clip the source no longer has: what plays it keeps it
+            if (Ref<Asset> read = AssetImporter::ImportAsset(handle, metadata))
+            {
+                read->Handle = handle;
+                m_LoadedAssets[handle] = std::move(read);
+                m_LastKnownSourceHash[handle] = Utility::calcul_hash_streaming(path.string());
+            }
+        }
     }
 
     void EditorAssetManager::SetAudioImportSettings(AssetHandle handle, const AudioImportSettings& settings)
