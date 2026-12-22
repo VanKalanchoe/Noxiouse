@@ -271,8 +271,8 @@ namespace Nox
             for (size_t i = 0; i < buses.size() && i < AudioEngine::MaxBuses; ++i)
             {
                 const AudioBusMeter meter = AudioEngine::GetBusMeter(static_cast<uint32_t>(i));
-                output.Info(std::format("  {}: peak {}, average {}", buses[i].Name, decibels(std::max(meter.PeakLeft, meter.PeakRight)),
-                                        decibels(std::max(meter.RmsLeft, meter.RmsRight))));
+                output.Info(std::format("  {}: peak {} left, {} right; average {} left, {} right", buses[i].Name, decibels(meter.PeakLeft),
+                                        decibels(meter.PeakRight), decibels(meter.RmsLeft), decibels(meter.RmsRight)));
             }
         }
 

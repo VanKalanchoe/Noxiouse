@@ -1,5 +1,6 @@
 // The 2D renderer's data (docs/2D_Systems_Plan_2026-12.md, R1-R5): pixel art cooking, the project's 2D filter, the sprite, text and
 // circle fields in a scene file, and the structs the shaders share.
+#include <NoxTasks/NoxTasks.h>
 #include "NoxCore/Asset/TextureImporter.h"
 #include "NoxCore/Project/ProjectSerializer.h"
 #include "NoxCore/Reflection/ComponentReflection.h"
@@ -30,6 +31,7 @@ static void TestRendering2D()
 {
     SECTION("2D rendering data");
     namespace fs = std::filesystem;
+    const NoxTasks::JobSystem jobs; // (textures are compressed on it, as in the application)
     const fs::path root = fs::temp_directory_path() / "NoxRendering2DTest";
     std::error_code error;
     fs::remove_all(root, error);

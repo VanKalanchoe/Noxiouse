@@ -1338,13 +1338,26 @@ namespace Nox
     {
         if (const AssetHandle found = FindHandleByPath(path, type))
             return found;
-        const std::filesystem::path relativePath = path.lexically_normal();
+        std::filesystem::path relativePath = path.lexically_normal();
         if (!relativePath.has_extension() || relativePath.is_absolute() || GetAssetTypeFromExtension(relativePath.extension()) != type)
             return 0;
         if (m_HandleByPath.contains(relativePath.generic_string()))
             return 0; // (registered as another type)
         if (!VFS::Exists(Project::GetActiveAssetDirectory() / relativePath))
             return 0;
+        // Windows finds a file in any letter case: "audio/night.flac" is Audio/Night.flac, and must not become a second asset of it.
+        std::error_code error;
+        const std::filesystem::path spelled = std::filesystem::canonical(Project::GetActiveAssetDirectory() / relativePath, error);
+        const std::filesystem::path folder = error ? std::filesystem::path() : std::filesystem::canonical(Project::GetActiveAssetDirectory(), error);
+        if (!error)
+            if (const std::filesystem::path real = spelled.lexically_relative(folder); !real.empty() && *real.begin() != ".." && real != relativePath)
+            {
+                relativePath = real;
+                if (const AssetHandle found = FindHandleByPath(relativePath, type))
+                    return found;
+                if (m_HandleByPath.contains(relativePath.generic_string()))
+                    return 0;
+            }
         AssetHandle handle = HandleForPath(relativePath);
         if (m_AssetRegistry.contains(handle))
             handle = AssetHandle(); // (another path with the same hash: a random handle)
