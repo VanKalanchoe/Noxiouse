@@ -1,5 +1,5 @@
 #include "McpHost.h"
-#include <NoxMcp/McpInputPlayer.h>
+#include "McpInputAutomation.h"
 #include "McpSceneHelpers.h"
 #include <NoxMcp/McpValidation.h>
 
@@ -60,32 +60,6 @@ namespace Nox::Mcp
             default: return 3;
             }
         }
-
-        int MouseButton(const std::string& name)
-        {
-            const std::string lower = Lower(name);
-            return lower == "left" ? 1 : lower == "middle" ? 2 : lower == "right" ? 3 : 0;
-        }
-
-        // inject_input's holds, shared by its calls: one poll a frame while any is going.
-        struct InputDriver
-        {
-            InputPlayer Player;
-            std::map<uint64_t, std::pair<ToolDone, Json>> Waiting; // the call to answer when the hold ends, and what it held
-            bool Polling = false;
-
-            static void Apply(const InputPlayer::Frame& frame)
-            {
-                for (const auto& [key, down] : frame.Keys)
-                    Input::SetInjectedKey(static_cast<Key>(static_cast<uint16_t>(key)), down);
-                for (const auto& [button, down] : frame.Buttons)
-                    Input::SetInjectedMouseButton(button, down);
-                if (frame.MoveX != 0.0f || frame.MoveY != 0.0f)
-                    Input::AddInjectedMouseMotion(frame.MoveX, frame.MoveY);
-                if (frame.Scroll != 0.0f)
-                    Input::AddInjectedScroll(frame.Scroll);
-            }
-        };
 
         std::string Mode(const HostContext& context)
         {
@@ -648,101 +622,54 @@ namespace Nox::Mcp
         // (only where a player plays: a dedicated server's scripts have no local input)
         if (context.HasLocalPlayer)
         {
-            auto driver = std::make_shared<InputDriver>();
             Tool tool;
             tool.Name = "inject_input";
-            tool.Title = "Press keys and move the mouse in the game";
-            tool.Description = "In Play: holds keys and mouse buttons for 'duration' seconds and moves the mouse / wheel over that time, as "
-                               "the game's scripts read them (C# Input) -- the window does not have to be in front. Keys by the C# "
-                               "KeyCode names: W, A, S, D, Space, LeftShift, LeftControl, Return, Escape, Alpha1, F1, Up ... Answers when "
-                               "it lets go; calls that overlap combine (W for 2 s while another call taps Space). Then look with "
-                               "screenshot / get_entity.";
-            tool.InputSchema = Schema()
-                                   .Array("keys", "Keys to hold, e.g. [\"W\", \"LeftShift\"]", "string")
-                                   .Array("mouse_buttons", "left, right, middle", "string")
-                                   .Array("mouse_move", "[dx, dy]: pixels moved in all over the duration (x right, y down)", "number")
-                                   .Number("scroll", "Wheel notches in all (positive: away from you)")
-                                   .Number("duration", "How long to hold, seconds (default 0.1; 0: one frame)", false, 0.0, 10.0);
+            tool.Title = "Press keys and use the mouse in the game";
+            tool.Description = "In Play: holds keys and mouse buttons for 'duration' seconds, puts the cursor at a place, moves the mouse / wheel "
+                               "and types text, as the game's scripts (C# Input) and its UI documents read them -- the window does not have to "
+                               "be in front, and the real mouse does not take the cursor away meanwhile. Keys by the C# KeyCode names: W, A, S, "
+                               "D, Space, LeftShift, LeftControl, Return, Escape, Alpha1, F1, Up ... 'mouse_position' clicks a button or aims: "
+                               "pixels of the game's view as screenshot shows it, or 0..1. 'sequence' plays steps one after the other in one call "
+                               "(click here, wait, press E, drag there); what is given beside it is held all along. Answers when everything is "
+                               "let go; calls that overlap combine (W for 2 s while another call clicks). Then look with screenshot / get_entity.";
+            Json schema = Schema()
+                              .Array("keys", "Keys to hold, e.g. [\"W\", \"LeftShift\"]", "string")
+                              .Array("mouse_buttons", "left, right, middle", "string")
+                              .Array("mouse_position", "[x, y]: where the cursor is meanwhile -- pixels of the game's view from its top-left corner, or parts "
+                                                       "of it when both are 0..1", "number")
+                              .Array("mouse_move", "[dx, dy]: pixels the mouse moves in all over the duration (x right, y down): turns a camera; does not "
+                                                   "move the cursor", "number")
+                              .Number("scroll", "Wheel notches in all (positive: away from you)")
+                              .String("text", "Typed into the focused text field of the game's UI")
+                              .Number("duration", "How long to hold, seconds (default 0.1; 0: one frame; with a sequence: its whole length)", false, 0.0, 50.0)
+                              .Array("sequence", "Steps, each with the fields above and 'wait' (seconds after the step before it ended, default 0.05) or 'at' "
+                                                 "(seconds from the start), e.g. [{\"mouse_position\": [640, 400], \"mouse_buttons\": [\"left\"]}, "
+                                                 "{\"wait\": 0.5, \"keys\": [\"E\"]}]; 50 s in all", "object");
+            tool.InputSchema = std::move(schema);
             tool.Access = NoxMcp::ToolAccess::Write;
-            tool.Handler = [context, driver](const Json& arguments, ToolDone done)
+            tool.Handler = [context](const Json& arguments, ToolDone done)
             {
-                if (Mode(context) != "play" || (context.PlayRunning && !context.PlayRunning()))
+                Ref<Scene> scene = context.ActiveScene ? context.ActiveScene() : nullptr;
+                if (Mode(context) != "play" || (context.PlayRunning && !context.PlayRunning()) || !scene)
                 {
                     done(ToolResult::Error("input goes to the game: start Play first (play)"));
                     return;
                 }
-                InputPlayer::Hold hold;
-                Json held = Json::object();
-                for (const Json& key : arguments.value("keys", Json::array()))
+                const glm::vec2 view(scene->GetViewportSize());
+                std::vector<InputPlayer::Hold> holds;
+                double seconds = 0.0;
+                std::string error;
+                if (!ParseInput(arguments, view, holds, seconds, error))
                 {
-                    const int scancode = KeyScancode(key.get<std::string>());
-                    if (scancode == 0)
-                    {
-                        std::string names;
-                        for (const std::string& name : KeyNames())
-                            names += (names.empty() ? "" : ", ") + name;
-                        done(ToolResult::Error(std::format("unknown key '{}' (keys: {})", key.get<std::string>(), names)));
-                        return;
-                    }
-                    hold.Keys.push_back(scancode);
-                }
-                for (const Json& button : arguments.value("mouse_buttons", Json::array()))
-                {
-                    const int index = MouseButton(button.get<std::string>());
-                    if (index == 0)
-                    {
-                        done(ToolResult::Error(std::format("unknown mouse button '{}' (left, right, middle)", button.get<std::string>())));
-                        return;
-                    }
-                    hold.Buttons.push_back(index);
-                }
-                if (arguments.contains("mouse_move"))
-                {
-                    const Json& move = arguments["mouse_move"];
-                    if (move.size() != 2)
-                    {
-                        done(ToolResult::Error("'mouse_move' must be [dx, dy]"));
-                        return;
-                    }
-                    hold.MoveX = move[0].get<float>();
-                    hold.MoveY = move[1].get<float>();
-                }
-                hold.Scroll = arguments.value("scroll", 0.0f);
-                hold.Duration = arguments.value("duration", 0.1);
-                if (hold.Keys.empty() && hold.Buttons.empty() && hold.MoveX == 0.0f && hold.MoveY == 0.0f && hold.Scroll == 0.0f)
-                {
-                    done(ToolResult::Error("nothing to do: give keys, mouse_buttons, mouse_move or scroll"));
+                    done(ToolResult::Error(error));
                     return;
                 }
-                for (const char* name : { "keys", "mouse_buttons", "mouse_move", "scroll" })
-                    if (arguments.contains(name))
-                        held[name] = arguments[name];
-                held["duration"] = hold.Duration;
-                const uint64_t id = driver->Player.Add(std::move(hold));
-                driver->Waiting[id] = { done, held };
-                if (driver->Polling)
-                    return;
-                driver->Polling = true;
-                context.EveryFrame([context, driver]()
+                Json played = arguments;
+                played["duration"] = seconds;
+                Json answer{ { "released", std::move(played) }, { "view", { view.x, view.y } } };
+                InputAutomation::Get().Play(std::move(holds), [done, answer = std::move(answer)](bool finished)
                 {
-                    const bool playing = Mode(context) == "play";
-                    const InputPlayer::Frame frame = playing ? driver->Player.Advance(Now()) : driver->Player.Clear();
-                    InputDriver::Apply(frame);
-                    for (uint64_t finished : frame.Finished)
-                    {
-                        auto it = driver->Waiting.find(finished);
-                        if (it == driver->Waiting.end())
-                            continue;
-                        if (playing)
-                            it->second.first(ToolResult::Data(Json{ { "released", it->second.second } }));
-                        else
-                            it->second.first(ToolResult::Error("Play ended before the input was let go"));
-                        driver->Waiting.erase(it);
-                    }
-                    if (!driver->Player.Empty())
-                        return false;
-                    driver->Polling = false;
-                    return true;
+                    done(finished ? ToolResult::Data(answer) : ToolResult::Error("Play ended before the input was let go"));
                 });
             };
             tools.push_back(std::move(tool));

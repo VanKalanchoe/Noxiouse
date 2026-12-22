@@ -5426,7 +5426,8 @@ namespace Nox
         if (!m_Renderer || !m_ActiveScene || !m_ViewportImage)
             return;
 
-        const bool wantHideCursor = m_EditorCamera.ShouldHideCursor() || (m_SceneState != SceneState::Edit && Input::IsRelativeMouseMode());
+        const bool wantHideCursor = m_EditorCamera.ShouldHideCursor() || (m_SceneState != SceneState::Edit &&
+                                    (Input::IsRelativeMouseMode() || (!Input::IsGameCursorVisible() && Input::GameCursorInView())));
         if (wantHideCursor != m_CursorHidden)
         {
             if (wantHideCursor)

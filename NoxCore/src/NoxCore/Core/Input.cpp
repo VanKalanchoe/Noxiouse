@@ -110,9 +110,33 @@ namespace Nox
             s_Injected.OnKey(key, down);
     }
 
+    void Input::SetInjectedCursor(const glm::vec2& normalized)
+    {
+        s_InjectedCursor = normalized;
+        s_InjectedCursorActive = true;
+        s_InjectedCursorHeld = true;
+        s_InjectedCursorRealMouse = s_GameCursor;
+    }
+
+    void Input::SetGameCursor(const glm::vec2& normalized, bool inView)
+    {
+        s_GameCursor = normalized;
+        s_GameCursorInView = inView;
+        if (!s_InjectedCursorActive)
+            return;
+        // The person at the machine takes the mouse back by moving it over the view: more than a jitter (about 5 pixels).
+        if (s_InjectedCursorHeld || !inView)
+            s_InjectedCursorRealMouse = normalized;
+        else if (glm::length(normalized - s_InjectedCursorRealMouse) > 0.004f)
+            s_InjectedCursorActive = false;
+    }
+
     void Input::ClearInjected()
     {
         s_Injected.ReleaseAll();
+        s_InjectedCursorActive = false;
+        s_InjectedCursorHeld = false;
+        s_InjectedText.clear();
         s_InjectedFrameMouseDelta = glm::vec2(0.0f);
         s_InjectedFrameScroll = 0.0f;
     }

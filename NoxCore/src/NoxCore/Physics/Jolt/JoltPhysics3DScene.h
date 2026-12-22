@@ -66,13 +66,16 @@ namespace Nox
         virtual void RemoveVoxelColliders(Entity owner) override;
 
         virtual bool RayCast(const glm::dvec3& origin, const glm::vec3& direction, float maxDistance,
-                             RayCastHit& outHit, uint16_t layerMask = PhysicsLayers::MASK_ALL) override;
+                             RayCastHit& outHit, uint16_t layerMask = PhysicsLayers::MASK_ALL, bool triggers = false) override;
 
         virtual bool SphereCast(const glm::dvec3& origin, float radius, const glm::vec3& direction,
-                                float maxDistance, ShapeCastHit& outHit, uint16_t layerMask = PhysicsLayers::MASK_ALL) override;
+                                float maxDistance, ShapeCastHit& outHit, uint16_t layerMask = PhysicsLayers::MASK_ALL,
+                                bool triggers = false) override;
 
         virtual std::vector<Entity> OverlapSphere(const glm::dvec3& center, float radius,
-                                                  uint16_t layerMask = PhysicsLayers::MASK_ALL) override;
+                                                  uint16_t layerMask = PhysicsLayers::MASK_ALL, bool triggers = false) override;
+        virtual std::vector<Entity> OverlapBox(const glm::dvec3& center, const glm::vec3& halfExtents, const glm::quat& rotation,
+                                               uint16_t layerMask = PhysicsLayers::MASK_ALL, bool triggers = false) override;
 
         virtual void AddForce(Entity entity, const glm::vec3& force) override;
         virtual void AddImpulse(Entity entity, const glm::vec3& impulse) override;
@@ -82,6 +85,8 @@ namespace Nox
         virtual glm::vec3 GetAngularVelocity(Entity entity) const override;
 
         virtual void TakeContacts(std::vector<PhysicsContact3D>& out) override;
+        virtual void TakeContactEnds(std::vector<std::pair<UUID, UUID>>& out) override;
+        virtual void GetTriggerOverlaps(std::vector<std::pair<Entity, Entity>>& out) override;
 
         JPH::PhysicsSystem& GetPhysicsSystem() { return *m_PhysicsSystem; }
         const JPH::PhysicsSystem& GetPhysicsSystem() const { return *m_PhysicsSystem; }
@@ -135,6 +140,13 @@ namespace Nox
         std::unique_ptr<JoltFilterData> m_FilterData;
 
         std::unordered_map<uint32_t, JPH::BodyID> m_EntityToBodyMap;
+        std::unordered_set<uint32_t> m_Triggers; // the entities whose body is a sensor
+        std::vector<std::pair<JPH::BodyID, JPH::BodyID>> m_TakenEnds;
+        std::vector<std::pair<UUID, UUID>> m_DestroyedEnds; // pairs that ended because one of them was destroyed (TakeContactEnds)
+        // The entities a shape touches, each once: bodies by the mask, and characters.
+        std::vector<Entity> OverlapShape(const JPH::Shape& shape, const JPH::RMat44& transform, uint16_t layerMask, bool triggers) const;
+        // The characters a shape at a centre of mass transform touches.
+        void CollectCharacters(const JPH::Shape& shape, const JPH::RMat44& transform, std::vector<Entity>& out) const;
         std::unordered_map<uint32_t, float> m_SuspendedGravity; // suspended bodies -> their gravity factor before
         // Bodies that follow their entity's transform instead of moving it: the kinematic ones (a script or the network moves the
         // entity -- a network client's proxies of the server's entities are made kinematic, Scene::IsNetProxy), swept to it before

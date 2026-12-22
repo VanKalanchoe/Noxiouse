@@ -34,7 +34,7 @@ namespace Nox {
         int32_t Submesh = -1;
     };
 
-    // A contact that began between two bodies, one of which reports them (an Impact Sound on it): Unreal's hit event.
+    // A contact that began between two bodies, one of which reports them (an Impact Sound or a script on it): Unreal's hit event.
     struct PhysicsContact3D
     {
         Entity A{};                 // the bodies' entities (A: the first, or invalid for one without)
@@ -42,6 +42,7 @@ namespace Nox {
         glm::dvec3 Position{ 0.0 }; // world (double precision)
         glm::vec3 Normal{ 0.0f, 1.0f, 0.0f }; // out of A, into B
         float ApproachSpeed = 0.0f; // m/s: how fast they closed in along the normal (before the solver stopped them)
+        bool Began = false;         // the pair's first contact: they did not touch before (OnCollisionEnter)
     };
 
     struct ShapeCastHit
