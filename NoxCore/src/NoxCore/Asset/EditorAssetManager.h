@@ -207,6 +207,9 @@ namespace Nox
         void ImportMeshTextures(const Ref<Asset>& meshAsset);
         void ImportMeshMaterials(const Ref<Asset>& meshAsset, const AssetMetadata& meshMetadata);
         void PublishLoadedAssets();
+        // A model was cooked: its skeleton, clips and pictures that were loaded (or asked for and missing) are read again now, before
+        // anything draws the new mesh. A mesh with the bones of the file before it is torn apart.
+        void RereadCookedWith(const AssetMetadata& mesh);
         // Registers the per-mesh static assets of finished ImportModel split cooks (Do Not Combine).
         void PublishSplitImports();
         // Adds a registry entry without loading anything (the caller writes the registry file).
@@ -277,6 +280,8 @@ namespace Nox
         // Loads that failed are not retried on every request (entities keep requesting what they miss); a reimport
         // clears the entry.
         std::unordered_set<AssetHandle> m_FailedAssets;
+        // Loads that began before their model was cooked again (RereadCookedWith): asked for once more when they finish.
+        std::unordered_set<AssetHandle> m_RereadWhenLoaded;
         bool m_SweepDuringLoads = false;
 
         // Last content-hash seen for each asset's source file. Lets ReimportAsset tell a genuine
