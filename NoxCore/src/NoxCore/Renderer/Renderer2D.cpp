@@ -120,6 +120,7 @@ namespace Nox
         m_GridMeshPipeline = graphics("assets/shaders/GridMesh.slang", "taskMain", "meshMain");
 
         nri::PipelineDesc shadows{};
+        shadows.type = NRI_PIPELINE_COMPUTE;
         shadows.forceCompile = forceCompile;
         shadows.shaders.push_back({ NRI_SHADER_STAGE_COMPUTE, "computeMain", "assets/shaders/Light2DShadows.slang" });
         m_ShadowPipeline = m_context.device.createPipeline(shadows, m_context.shaderCompiler.handle());
@@ -231,10 +232,15 @@ namespace Nox
             picture.Size = glm::max(glm::vec2(texture->GetFullWidth(), texture->GetFullHeight()), glm::vec2(1.0f));
             if (texture->Handle != 0) // an asset (render targets and font atlases are not)
             {
-                const TextureSpecification& spec = AssetManager::GetMetadata(texture->Handle).TextureSpec;
+                const AssetMetadata& metadata = AssetManager::GetMetadata(texture->Handle);
+                const TextureSpecification& spec = metadata.TextureSpec;
                 const Ref<Project> project = Project::GetActive();
                 picture.Nearest = spec.filter == TextureFilter::Nearest || (project && project->GetConfig().SpriteFilter == "Nearest");
-                picture.Flipped = spec.flip;
+                // Stored bottom row first; a DDS is kept as it is whatever the setting says (TextureImporter::DecodeDDS).
+                const std::filesystem::path& source = metadata.SourceFilePath.empty() ? metadata.FilePath : metadata.SourceFilePath;
+                std::string extension = source.extension().string();
+                std::ranges::transform(extension, extension.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+                picture.Flipped = spec.flip && extension != ".dds";
             }
         }
         m_LastTexture = texture;
@@ -369,8 +375,9 @@ namespace Nox
         sprite.axisX = glm::vec3(transform[0]);
         sprite.axisY = glm::vec3(transform[1]);
         sprite.origin = glm::vec3(transform[3]) - (sprite.axisX + sprite.axisY) * 0.5f;
-        sprite.flags = commonFlags({}, SpriteBlend::Alpha, true) | shaderio::SPRITE2D_TEXTURED | shaderio::SPRITE2D_FLIP_V |
-                       filterFlag(picture, SpriteFilter::ProjectDefault);
+        // World-space UI canvases: rendered with their first row at the top, where the pointer's rays look for it, too
+        // (GameUIManager::RaycastWorldQuad). Smooth whatever the project's 2D filter is: their text needs it.
+        sprite.flags = commonFlags({}, SpriteBlend::Alpha, true) | shaderio::SPRITE2D_TEXTURED | filterFlag(picture, SpriteFilter::Linear);
         sprite.texture = picture.Index;
         sprite.region = glm::vec4(0.0f, 0.0f, 1.0f, 1.0f);
         sprite.repeats = glm::vec2(1.0f);
