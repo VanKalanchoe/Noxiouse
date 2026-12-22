@@ -95,16 +95,17 @@ namespace GameUITest
         // The other setters are kept as well, set before a document or on the one before.
         {
             const Nox::UUID late(4243);
-            UI_CHECK(ui.SetElementText(late, "Coins", "none") && ui.SetElementVisible(late, "Icon", false) && ui.SetElementOpacity(late, "Coins", 0.5f));
+            UI_CHECK(ui.SetElementText(late, "Coins", "none") && ui.SetElementVisible(late, "Icon", false) && ui.SetElementOpacity(late, "Coins", 0.5f) && ui.SetElementVisible(late, "Menu", true));
             for (int load = 0; load < 2; ++load)
             {
-                NoxUI::UIDocument page = Document(R"(<VStack><Image Name="Icon" /><Label Name="Coins" Text="7" /><ProgressBar Name="Bar" /></VStack>)");
+                NoxUI::UIDocument page = Document(R"(<VStack><Image Name="Icon" /><Label Name="Coins" Text="7" /><ProgressBar Name="Bar" /><Label Name="Menu" Visibility="Hidden" /></VStack>)");
                 NoxUI::Ref<NoxUI::UIElement> tree = page.Root;
                 ui.InstallDocument(late, std::move(page));
                 auto* text = NoxUI::UIMarkup::FindByName<NoxUI::UILabel>(*tree, "Coins");
                 auto* picture = NoxUI::UIMarkup::FindByName<NoxUI::UIImage>(*tree, "Icon");
                 auto* bar = NoxUI::UIMarkup::FindByName<NoxUI::UIProgressBar>(*tree, "Bar");
                 UI_CHECK(text && text->Text == "none" && text->Opacity == 0.5f && picture && !picture->Visible);
+                UI_CHECK(NoxUI::UIMarkup::FindByName<NoxUI::UILabel>(*tree, "Menu")->IsPaintVisible());
                 UI_CHECK(bar && (load == 0 || bar->GetFraction() == 0.25f));
                 UI_CHECK(ui.SetElementProgress(late, "Bar", 0.25f) && !ui.SetElementVisible(late, "Nobody", true));
             }

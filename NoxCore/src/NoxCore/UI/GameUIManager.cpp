@@ -786,15 +786,20 @@ namespace Nox
     {
         UIInstance& inst = GetOrCreateInstance(entityId);
         inst.PendingProperties[{ elementName, "Visible" }] = visible ? "true" : "false";
+        if (visible)
+            inst.PendingProperties[{ elementName, "Visibility" }] = "Visible"; // (shown is shown, also when the document begins with it Hidden)
         if (!inst.Document.Root)
             return true; // (applied when the document is there)
         NoxUI::UIElement* el = NoxUI::UIMarkup::FindByName(*inst.Document.Root, elementName);
         if (!el)
         {
             inst.PendingProperties.erase({ elementName, "Visible" });
+            inst.PendingProperties.erase({ elementName, "Visibility" });
             return false;
         }
         el->Visible = visible;
+        if (visible)
+            el->Visibility = NoxUI::UIVisibility::Visible;
         return true;
     }
 
