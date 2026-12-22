@@ -9,6 +9,34 @@ namespace Nox;
 public static class Audio
 {
     /// <summary>
+    /// Plays a sound and gives a handle to change or stop it: <c>Audio.Play("Audio/Hit", new SoundParams { PitchRandom = 0.06f })</c>.
+    /// Repeats are kept in check (<see cref="SoundParams.MaxInstances"/>, <see cref="SoundParams.MinGap"/>); a sound that was left out
+    /// gives a handle that is not playing. Ends when Play stops.
+    /// </summary>
+    public static SoundHandle Play(string path, in SoundParams parameters)
+    {
+        SoundParams p = parameters.OrDefaults;
+        InternalCallsAudio.NativeSoundParams native = new()
+        {
+            X = p.Position?.X ?? 0.0, Y = p.Position?.Y ?? 0.0, Z = p.Position?.Z ?? 0.0,
+            Volume = p.Volume, Pitch = p.Pitch, VolumeRandom = p.VolumeRandom, PitchRandom = p.PitchRandom,
+            FadeIn = p.FadeIn, Delay = p.Delay, StartTime = p.StartTime, Priority = p.Priority,
+            MinDistance = p.MinDistance, MaxDistance = p.MaxDistance, MinGap = p.MinGap, MaxInstances = p.MaxInstances,
+            Spatial = p.Position.HasValue ? 1u : 0u, Loop = p.Loop ? 1u : 0u
+        };
+        return new SoundHandle(InternalCallsAudio.PlaySound(path, p.Bus ?? "SFX", native));
+    }
+
+    /// <summary>Plays a sound as it is on the <c>"SFX"</c> bus.</summary>
+    public static SoundHandle Play(string path) => Play(path, new SoundParams());
+
+    /// <summary>Loads a sound now, so that its first <see cref="Play(string)"/> starts at once.</summary>
+    public static void Preload(string path) => InternalCallsAudio.PreloadSound(path);
+
+    /// <summary>Stops every sound started with <see cref="Play(string)"/> (not the music, not Audio Sources).</summary>
+    public static void StopAll(float fadeOut = 0.1f) => InternalCallsAudio.StopAllSounds(fadeOut);
+
+    /// <summary>
     /// Plays a sound once at a point in the world (3D: panned and attenuated around the listener, full volume within 1 m, silent
     /// from 50 m) -- an explosion, an impact. Plays as soon as it is loaded. An audio graph played this way should end by itself
     /// (its Output's On Finished).

@@ -276,6 +276,7 @@ namespace Nox
         d.Spatialization = desc.Spatialization;
         d.StartTime = desc.StartTime;
         d.FadeIn = desc.FadeIn;
+        d.Delay = desc.Delay;
         d.Environment = desc.Environment;
         d.SoundAsset = desc.SoundAsset;
         d.Sound = desc.Sound;

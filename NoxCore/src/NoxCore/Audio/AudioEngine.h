@@ -38,6 +38,7 @@ namespace Nox
         AudioSpatialSettings Spatialization;
         float StartTime = 0.0f;
         float FadeIn = 0.0f;
+        float Delay = 0.0f; // seconds until its first frame
         AudioVoiceEnvironment Environment;
         uint64_t SoundAsset = 0;
         NoxAudio::AudioSoundSettings Sound;
@@ -59,6 +60,9 @@ namespace Nox
         static void Stop(NoxAudio::AudioVoiceHandle voice, float fadeOutSeconds = 0.0f) { NoxAudio::AudioEngine::Stop(voice, fadeOutSeconds); }
         static bool IsPlaying(NoxAudio::AudioVoiceHandle voice) { return NoxAudio::AudioEngine::IsPlaying(voice); }
         static void SetVolume(NoxAudio::AudioVoiceHandle voice, float volume) { NoxAudio::AudioEngine::SetVolume(voice, volume); }
+        static void FadeTo(NoxAudio::AudioVoiceHandle voice, float volume, float seconds) { NoxAudio::AudioEngine::FadeTo(voice, volume, seconds); }
+        static float GetVolume(NoxAudio::AudioVoiceHandle voice) { return NoxAudio::AudioEngine::GetVolume(voice); }
+        static float GetPlaybackTime(NoxAudio::AudioVoiceHandle voice) { return NoxAudio::AudioEngine::GetPlaybackTime(voice); }
         static void SetPitch(NoxAudio::AudioVoiceHandle voice, float pitch) { NoxAudio::AudioEngine::SetPitch(voice, pitch); }
         static void SetPosition(NoxAudio::AudioVoiceHandle voice, const glm::dvec3& position) { NoxAudio::AudioEngine::SetPosition(voice, position); }
         static void SetSpatialization(NoxAudio::AudioVoiceHandle voice, const AudioSpatialSettings& settings) { NoxAudio::AudioEngine::SetSpatialization(voice, settings); }
