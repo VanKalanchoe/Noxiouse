@@ -203,8 +203,16 @@ namespace Nox
                 .Flags(TypeFlags::Removable | TypeFlags::McpEditable)
                 .Field("Color",           &DirectionalLightComponent::Color, FieldKind::Color3).Animatable()
                 .Field("Intensity",       &DirectionalLightComponent::Intensity).Speed(0.1f).Range(0.0, 100.0).Animatable()
+                .Field("UseTemperature", &DirectionalLightComponent::UseTemperature).DisplayName("Use Temperature").RebuildsInspector()
+                    .Tooltip("Multiply Color by a blackbody tint. Turning this off keeps the Kelvin value.")
+                .Field("Temperature", &DirectionalLightComponent::Temperature).DisplayName("Temperature (K)").Speed(10.f).Range(1700.0, 12000.0)
+                    .Format("{:.0f}").Tooltip("Color temperature in kelvin. Lower values are warmer.")
+                    .VisibleIf([](const DirectionalLightComponent& light) { return light.UseTemperature; })
                 .Field("AngularDiameter", &DirectionalLightComponent::AngularDiameter).DisplayName("Source Angle").Tooltip("Angular diameter in degrees. Larger angles soften ray-traced and PCSS shadows.").Speed(0.05f).Range(0.0, 20.0).Format("{:.4f}").Unit(FieldUnit::Degrees)
-                .Field("ShadowSamples",   &DirectionalLightComponent::ShadowSamples).DisplayName("Shadow Samples").Tooltip("Samples for stochastic ray-traced shadows. Higher counts cost more.").Range(1.0, 16.0);
+                .Field("CastShadows", &DirectionalLightComponent::CastShadows).DisplayName("Cast Shadows").RebuildsInspector()
+                    .Tooltip("Allow this light to cast shadows when the renderer supports them.")
+                .Field("ShadowSamples",   &DirectionalLightComponent::ShadowSamples).DisplayName("Shadow Samples").Tooltip("Samples for stochastic ray-traced shadows. Higher counts cost more.").Range(1.0, 16.0)
+                    .VisibleIf([](const DirectionalLightComponent& light) { return light.CastShadows; });
 
             ReflectComponent<PointLightComponent>("PointLightComponent", "Point Light", "Lighting")
                 .Flags(TypeFlags::Removable | TypeFlags::McpEditable)

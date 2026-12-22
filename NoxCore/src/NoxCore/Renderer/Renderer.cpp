@@ -6916,7 +6916,9 @@ namespace Nox
         // The light the RT shadow pass (soft, NRD SIGMA) works for: the first directional light, the sun. That pass used to take light
         // 0, which the partition above makes the first point light whenever there is one -- the sun then lost its soft shadow
         // and SIGMA got a point light's zero direction. None: every light gets its shadow rays in the deferred lighting.
-        m_shadowMaskLightIndex = m_restirDINumInfiniteLights > 0 ? m_restirDIFirstInfiniteLight : ~0u;
+        // Do not promote the moon or another directional light when the sun opts out.
+        m_shadowMaskLightIndex = m_restirDINumInfiniteLights > 0 && m_lightBufferObjects[m_restirDIFirstInfiniteLight].spotParams.x == 0.f
+            ? m_restirDIFirstInfiniteLight : ~0u;
         m_rectLightCount = static_cast<uint32_t>(std::count_if(m_lightBufferObjects.begin(), m_lightBufferObjects.end(),
             [](const shaderio::LightData& light) { return light.position.w == static_cast<float>(shaderio::LightType::Rect) ||
                                                           light.position.w == static_cast<float>(shaderio::LightType::Disc); }));
@@ -9351,9 +9353,9 @@ namespace Nox
         shaderio::LightData l{};
         l.position = glm::vec4(0.0f, 0.0f, 0.0f, (float)shaderio::LightType::Directional);
         l.direction = glm::vec4(towardLight, 0.0f);
-        l.color = glm::vec4(light.Color, light.Intensity);
+        l.color = glm::vec4(light.EffectiveColor(), light.Intensity);
         // spotParams.z: half-angle angular radius in radians; spotParams.w: shadow samples
-        l.spotParams = glm::vec4(0.0f, 0.0f, glm::radians(glm::max(0.0f, light.AngularDiameter) * 0.5f), (float)glm::max(1u, light.ShadowSamples));
+        l.spotParams = glm::vec4(light.CastShadows ? 0.f : 1.f, 0.0f, glm::radians(glm::max(0.0f, light.AngularDiameter) * 0.5f), (float)glm::max(1u, light.ShadowSamples));
 
         m_lightBufferObjects.push_back(l);
     }

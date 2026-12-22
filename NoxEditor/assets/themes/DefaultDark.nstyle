@@ -1294,7 +1294,17 @@ styles:
 
   ".TransformAxis":
     metrics:
-      value_min_width: 26
+      value_min_width: 0
+
+  ".InspectorNumericField":
+    fill: "$Chrome"
+    gap: 0
+    corner_radius: 4
+  ".InspectorNumericValue":
+    border_thickness: 0
+    fill: "#00000000"
+  ".InspectorNumericValue:hover":
+    fill: "$FieldHover"
 
   "DragScalar:hover":
     fill: "$FieldHover"
@@ -1445,10 +1455,11 @@ styles:
   "PropertyRow.transform":
     gap: 6
     metrics:
-      label_min: 90
-      label_max: 90
+      label_min: 68
+      label_max: 68
       pad_y: 4
-      stack_cramped: 1
+      stack_below: 0
+      stack_cramped: 0
 
   "PropertyRow.page":
     gap: 20

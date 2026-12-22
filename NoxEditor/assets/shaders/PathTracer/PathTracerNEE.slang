@@ -15,6 +15,7 @@ namespace PathTracer
         float bsdfPdf;
         float weight;
         bool valid;
+        bool unshadowed;
     };
 
     NEECandidate generateNEECandidate(ShadingData sd, StandardBSDF bsdf,
@@ -64,6 +65,7 @@ namespace PathTracer
             const LightPointSample lightPoint = sample_light_point(lights[lightIndex], sd.posW,
                                                                    float2(Bridge::rand(rngState), Bridge::rand(rngState)));
             c.L = lightPoint.direction;
+            c.unshadowed = !light_casts_shadows(lights[lightIndex]);
             const bool directional = uint(lights[lightIndex].position.w) == LightType::Directional;
             c.distance = directional ? 1e8 : lightPoint.distance;
             Li = lightPoint.radiance;
@@ -98,6 +100,7 @@ namespace PathTracer
     float3 visibleNEECandidate(NEECandidate c, ShadingData sd,
         RaytracingAccelerationStructure as, UniformBufferObject ubo, inout uint rngState)
     {
+        if (c.unshadowed) return float3(1.0);
         const float offset = 0.002 * ubo.unitsPerMeter;
         RayDesc shadowRay;
         shadowRay.Origin = sd.posW + sd.N * (dot(sd.N, c.L) >= 0 ? offset : -offset);

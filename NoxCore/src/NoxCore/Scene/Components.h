@@ -347,6 +347,11 @@ namespace Nox
         float AngularDiameter = 0.5357f; // In degrees (UE5 default: 0.5357 deg = astronomical Sun diameter)
         uint32_t ShadowSamples = 1;      // 1 for fast stochastic + DLSS/NRD, 2-8 for high quality
 
+        bool CastShadows = true;
+        bool UseTemperature = false;
+        float Temperature = 6500.f; // kelvin
+
+        glm::vec3 EffectiveColor() const;
         DirectionalLightComponent() = default;
         DirectionalLightComponent(const DirectionalLightComponent&) = default;
     };

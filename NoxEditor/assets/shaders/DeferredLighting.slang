@@ -146,7 +146,7 @@
         uint candidates = 0;
         for (uint i = 0; i < ubo.lightCount; i++)
         {
-            if (i == ubo.shadowMaskLightIndex)
+            if (i == ubo.shadowMaskLightIndex || !light_casts_shadows(lights[i]))
                 continue;
             float priority = light_shadow_priority(lights[i], position);
             if (priority <= 0.0)
@@ -609,7 +609,7 @@
                     // A local light's shadow map (Settings > Local Light Shadows: Shadow Maps) instead of its shadow ray.
                     shadowMapped = true;
                 }
-                else if (rtShadows)
+                else if (rtShadows && light_casts_shadows(light))
                 {
                     if (backLit && i == ubo.shadowMaskLightIndex)
                     {

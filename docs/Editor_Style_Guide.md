@@ -249,7 +249,7 @@ Panels name a class, never a size or a colour. The ones added for U9 (all in `De
 
 ### Inspector views
 
-Use Stack by default. Navigator adds a compact component list below the same search row. Keep lock and view options in the tab strip. Use the existing top active line. Keep 20 px below the header and 36 px component bands. Use 32 px navigator rows and 30 by 32 px icon actions. Reserve the reset column across Transform so the 34 px axis controls stay aligned. Keep the colored prefixes, right-aligned values and units in tooltips. Use 40 px square Inspector asset previews with the original open and browse actions. Review each component layout as a concept before changing it.
+Use Stack by default. Navigator adds a compact component list below the same search row. Keep lock and view options in the tab strip. Use the existing top active line. Keep 20 px below the header and 36 px component bands. Use 32 px navigator rows and 30 by 32 px icon actions. Keep the 34 px Transform axes equal in width, with reset on the colored badge. Keep the colored prefixes, right-aligned values and units in tooltips. Use 40 px square Inspector asset previews with the original open and browse actions. Review each component layout as a concept before changing it.
 
 ### Inspector assignment rows · revision 3
 
@@ -259,10 +259,10 @@ Use a shared label column and the same value edge for Mesh, Material, Part and L
 
 Give picker results a distinct PanelSurface row, 34 px thumbnail, narrow separating gap, hover fill and check on the current choice. Keep labels and folder details searchable. Show material assignments as rows by default. Focused Material shows one part at a time. Use imported names with numbered fallback labels. Only show Look for imported sets. Keep global rendering controls outside component cards. Edit shared materials in the Material Editor.
 
-### Inline Transform and Directional Light A
+### Fixed inline Transform and Directional Light A
 
-Keep reset actions on the left before the label. Reserve the same 30 by 32 px action space when unchanged. Hidden resets must ignore input. Restore a whole property from its arrow and a single axis from its colored prefix. Preserve the label context menu. Keep the component menu on the right.
+Start every property label at the same left edge. Never put a reset icon before a property label. Reserve the leading 30 px inside numeric and color inputs for the reset action, visible only when modified. Use the same Chrome fill across the field and the action, with a transparent button at rest. A switch needs no second click target. Preserve Reset to Default on the modified label context menu.
 
-Transform uses a 90 px label column including the reset, a 6 px gap and three 34 px fields of equal width when space permits. Use full-height 21 px axis colors and right-aligned values. Keep labels inline. Allow long numbers to borrow spare width from shorter axes. When their combined widths cannot fit with prefixes, gaps and insets, stack XYZ for that property only. Preserve the precision and reveal the inline layout again when it fits.
+Position, Rotation and Scale use a 68 px label column, a 6 px gap and three equal 34 px fields. Keep XYZ on one line. The numbers must never change field widths, split a row or shift a neighboring control. Use full-height 21 px axis badges as independent resets, zero for Position and Rotation and one for Scale. Keep values right-aligned. Allocate 29 percent of the remaining horizontal split to the Inspector on new layouts. Preserve user resizing and saved layouts.
 
-Directional Light uses a 150 px label column, a 6 px gap and direct fields in the order Color, Intensity, Source Angle and Shadow Samples. Trim trailing zeros and preserve four decimal places when needed for Source Angle. Put degrees in its tooltip. If sun shadows use maps or are disabled, replace the sample count with a Renderer Settings shortcut that names the effective mode. Keep environment and global renderer properties in their own panels.
+Directional Light uses a 150 px label column and a 6 px gap. In order show Color, Intensity, Use Temperature, Temperature (K) when enabled, Source Angle and Cast Shadows. Use a direct Kelvin field from 1700 to 12000 with a default of 6500. Preserve the Kelvin value when disabled. Show the applicable shadow field only while casting. Keep the Source Angle degree unit in its tooltip and show up to four decimal places. Global settings stay in Renderer Settings.

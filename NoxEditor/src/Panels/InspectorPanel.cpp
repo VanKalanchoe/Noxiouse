@@ -1376,17 +1376,7 @@ namespace Nox
                     child->Visible = false;
                     continue;
                 }
-                if (light)
-                {
-                    row->StyleVariant = "sun";
-                    if (label->Text == "Sun Shadows")
-                    {
-                        auto space = NoxUI::MakeUI<NoxUI::UIElement>();
-                        space->StyleClasses = { "InspectorAction" };
-                        space->HitTestMode = NoxUI::UIHitTestMode::None;
-                        row->SetLeadingAction(space);
-                    }
-                }
+                if (light) row->StyleVariant = "sun";
                 if (light)
                     for (auto& widget : row->ValueWidget()->GetChildren())
                         if (auto* drag = dynamic_cast<NoxUI::UIDragScalar*>(widget.get()))
@@ -1443,10 +1433,22 @@ namespace Nox
                     if (field && changed()) items.push_back({"Reset to Default", "", reset});
                     return items;
                 });
-                if (field && !(title == "Mesh" && name == "Asset"))
+                // Axis badges own Transform resets. Switches already change in one click.
+                // Keep Reset to Default in every modified label menu, including custom editors.
+                auto value = row->ValueWidget();
+                if (field && title != "Transform" && value->GetChildren().size() == 1 &&
+                    (dynamic_cast<NoxUI::UIDragScalar*>(value->GetChildren().front().get()) ||
+                     field->Kind == FieldKind::Color3 || field->Kind == FieldKind::Color4))
                 {
                     auto button = InspectorAction("lucide:rotate-ccw", "Reset to component default", reset);
-                    // Keep the leading column stable when a field changes.
+                    auto editor = value->GetChildren().front();
+                    value->RemoveChild(editor);
+                    value->DrawBackground = true;
+                    value->StyleClasses.emplace_back("InspectorNumericField");
+                    if (dynamic_cast<NoxUI::UIDragScalar*>(editor.get()))
+                        editor->StyleClasses.emplace_back("InspectorNumericValue");
+                    value->AddChild(button);
+                    value->AddChild(editor);
                     auto sync = [this, changed, button]() {
                         const bool show = changed();
                         button->Visible = true;
@@ -1457,7 +1459,6 @@ namespace Nox
                     };
                     sync();
                     NoxUI::AppendSync(*row, sync);
-                    row->SetLeadingAction(button);
                 }
             }
             if (!any && (!match || m_FavoritesOnly || m_ModifiedOnly)) return;
@@ -1735,20 +1736,6 @@ namespace Nox
                                      });
                                  }
                                  raw->SetValue(values, false);
-                                 // Measure the formatted text before the scalar would reduce its displayed precision.
-                                 float widths[3], total = 0.f, widest = 0.f;
-                                 for (int i = 0; i < 3; ++i)
-                                 {
-                                     auto* axis = raw->Axis(i);
-                                     widths[i] = std::ceil(std::max(axis->MinimumWidth(), axis->FormattedWidth()));
-                                     widest = std::max(widest, widths[i]);
-                                     total += widths[i];
-                                 }
-                                 // Borrow spare space from short axes before wrapping the whole vector.
-                                 raw->StackBelowWidth = total + raw->Spacing * 2.f;
-                                 const bool equal = raw->GetBounds().Width() >= widest * 3.f + raw->Spacing * 2.f;
-                                 for (int i = 0; i < 3; ++i)
-                                     raw->Axis(i)->FlexWeight = equal ? 1.f : std::max(1.f, widths[i]);
                              };
                              sync();
                              NoxUI::AppendSync(*Raw(edit), sync);
@@ -2031,9 +2018,9 @@ namespace Nox
         }
 
         // Lights & Environment
-        makeReflectedCard(TypeRegistry::Get().Find<DirectionalLightComponent>(), [this](CardBuilder& c)
+        makeReflectedCard(TypeRegistry::Get().Find<DirectionalLightComponent>(), [this, entity](CardBuilder& c) mutable
         {
-            if (m_SunMode == SunMode::Rays) return;
+            if (m_SunMode == SunMode::Rays || !entity.GetComponent<DirectionalLightComponent>().CastShadows) return;
             auto link = NoxUI::MakeUI<NoxUI::UIButton>(m_SunMode == SunMode::Maps ? "Shadow Maps" : "Off", m_OpenRendererSettings);
             link->Icon = "lucide:external-link";
             link->AutoIcon = false;

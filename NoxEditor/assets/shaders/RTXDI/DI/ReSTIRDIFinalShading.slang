@@ -468,7 +468,7 @@ PSOutput fragMain(
 
         // One stochastic shadow ray, matching RTXPT. The old soft-shadow loop issued up to 16
         // rays per light per pixel and was the source of the severe Bistro regression.
-        if (!trace_visibility(worldPos + shadowNormal * (0.02 * g_UBO.unitsPerMeter), dir, dist - 0.02 * g_UBO.unitsPerMeter))
+        if (light_casts_shadows(light.light) && !trace_visibility(worldPos + shadowNormal * (0.02 * g_UBO.unitsPerMeter), dir, dist - 0.02 * g_UBO.unitsPerMeter))
             continue;
 
         float NdotL = clamp(NdotLRaw, 0.001, 1.0);

@@ -248,7 +248,8 @@ float3 sample_direct_light(
     }
 
     float3 shadowNormal = doubleSided && signedNdotL < 0.0 ? -normal : normal;
-    bool visible = trace_visibility_alpha(
+    const RAB_LightInfo selected = RAB_LoadLightInfo(RTXDI_GetDIReservoirLightIndex(reservoir), false);
+    bool visible = !light_casts_shadows(selected.light) || trace_visibility_alpha(
         ubo, instanceLUTBuffer, textureSampler,
         worldPos + shadowNormal * (0.02 * ubo.unitsPerMeter), lightDir, lightDist - 0.02 * ubo.unitsPerMeter);
     if (!visible)

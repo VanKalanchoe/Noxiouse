@@ -894,6 +894,14 @@ struct LightData
                        // (rect / disc: xyz the half-width axis, w the half height)
 };
 
+// Directional lights reuse the unused cone X as a shadow opt-out. Zero preserves legacy and preview lights.
+#ifdef __SLANG__
+bool light_casts_shadows(LightData light)
+{
+    return light.position.w != 0.0 || light.spotParams.x == 0.0;
+}
+#endif
+
 // GPU instance culling (§5.6): per view, the draw list (instance slots in bucket order) is tested against the view and
 // compacted per bucket into the visible instance list and one indirect command per visible instance, without atomics:
 // visibility flags in parallel, visible counts per block of entries, block offsets and bucket counts, then each block

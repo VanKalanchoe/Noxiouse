@@ -288,7 +288,7 @@ float3 shadeRayHit(UniformBufferObject ubo, uint instanceSlot, uint primitive, f
     // Lights closer than 10 cm count as 10 cm away (as the screen probes' rays do): a hit right next to a lamp otherwise gets an
     // inverse-square spike that a 1-sample reflection shows as fireflies, worst at night where lamps are most of the light.
     const LightSelection selectedLights = select_lights(ubo, hitPos, hitNormal, 0.1 * ubo.unitsPerMeter, lightRng);
-    float3 directIrradiance = float3(0.0);
+    float3 directIrradiance = selectedLights.unshadowed;
     [loop]
     for (uint i = 0; i < selectedLights.count; ++i)
     {
