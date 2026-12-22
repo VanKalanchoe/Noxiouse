@@ -26,6 +26,17 @@ namespace Nox
 
         float GetOrthographicSize() const { return m_OrthographicSize; }
         void SetOrthographicSize(float size) { m_OrthographicSize = size; RecalculateProjection(); }
+        // A Camera 2D's zoom (2 shows half as much): on top of the size or field of view, which keep their values. Runtime, not saved.
+        float GetZoom() const { return m_Zoom; }
+        void SetZoom(float zoom)
+        {
+            zoom = zoom > 1e-4f ? zoom : 1e-4f;
+            if (zoom == m_Zoom)
+                return;
+            m_Zoom = zoom;
+            RecalculateProjection();
+        }
+        float GetAspectRatio() const { return m_AspectRatio; }
         float GetOrthographicNearClip() const { return m_OrthographicNear; }
         float GetOrthographicFarClip() const { return m_OrthographicFar; }
         void SetOrthographicNearClip(float nearClip) { m_OrthographicNear = nearClip; RecalculateProjection(); }
@@ -51,5 +62,6 @@ namespace Nox
         float m_OrthographicNear = -1.0f, m_OrthographicFar = 1.0f;
         
         float m_AspectRatio = 0.0f;
+        float m_Zoom = 1.0f;
     };
 }

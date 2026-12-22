@@ -50,6 +50,11 @@ namespace Nox
         static void OnSimTick(SimPhase phase, const SimTickContext& ctx);
         static void OnSimStop();
         static void OnCreateEntity(Entity entity);
+        // One more script on an entity of the running scene (Scene::AddScript): its instance is made and its OnCreate called.
+        static void OnAddScript(Entity entity, const std::string& className);
+        // The scripts' timers and tweens: before the frame's OnUpdate calls, and after them (what they started shows at once).
+        static void OnScriptClock(float scaledDelta, float unscaledDelta);
+        static void OnScriptClockShowNew();
         static void OnDestroyEntity(Entity entity);
         static void OnUpdateEntity(Entity entity, float deltaTime);
         // The optional callbacks; false when none of the entity's scripts implements it (nothing was called).
@@ -57,6 +62,11 @@ namespace Nox
         static bool OnLateUpdateEntity(Entity entity, float deltaTime);
         // An animation notify (AnimationSequence::Notifies) the entity's animator crossed: OnAnimationEvent(name) on its scripts.
         static void OnAnimationEvent(Entity entity, const std::string& name);
+        // A physics callback on the entity's scripts that implement it: what it touches or entered (`other`; at an exit it may be destroyed
+        // already), and for a collision's begin the contact's world point (2D: z 0), the normal (pointing at this entity) and how fast
+        // they hit (world units per second).
+        static void OnPhysicsEvent(Entity entity, PhysicsScriptEvent event, UUID other, const glm::dvec3& point = glm::dvec3(0.0),
+                                   const glm::vec3& normal = glm::vec3(0.0f), float impactSpeed = 0.0f);
         static bool EntityClassExists(std::string_view fullName);
         // Networking (NET2): an entity's script instances (in the order of its ScriptComponent's scripts; null: none), and the
         // backend that reads and writes their replicated fields and calls their RPCs.
@@ -75,6 +85,7 @@ namespace Nox
         // Exposed field values of an entity's script instances: class -> field -> value (kept across a hot reload).
         using FieldSnapshot = std::unordered_map<std::string, std::unordered_map<std::string, ScriptValue>>;
         static void CreateInstances(Entity entity, const FieldSnapshot* restore);
+        static void CreateInstance(Entity entity, const std::string& className, const FieldSnapshot* restore);
 
         static std::unique_ptr<IScriptBackend> s_Backend;
         static std::unordered_map<UUID, std::vector<ScriptInstanceHandle>> s_Instances;

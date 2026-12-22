@@ -13,6 +13,13 @@ namespace Nox
 {
     enum class ScriptLanguage : uint8_t { DotNet, Lua };
     enum class ScriptCallback : uint8_t { Create, Update, Destroy, AfterReload, FixedUpdate, LateUpdate };
+    // Physics callbacks of EntityBehaviour (their numbers are Nox.PhysicsScriptEvent's; an instance's callback mask has bit 8 + number
+    // when its class implements it).
+    enum class PhysicsScriptEvent : uint8_t
+    {
+        CollisionEnter2D, CollisionExit2D, TriggerEnter2D, TriggerExit2D,
+        CollisionEnter, CollisionExit, TriggerEnter, TriggerExit
+    };
     enum class ScriptFieldType : uint8_t { Bool, Int, UInt, Long, ULong, Float, Double, String, Vector3, Entity, Enum };
 
     struct ScriptInstanceHandle

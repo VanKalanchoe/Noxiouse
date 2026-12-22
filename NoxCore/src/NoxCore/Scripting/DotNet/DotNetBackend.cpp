@@ -30,6 +30,7 @@
 #include "NoxCore/Utils/PlatformUtils.h"
 #include "NoxCore/Audio/AudioMixer.h"
 #include "NoxCore/Scene/Entity.h"
+#include "NoxCore/Scene/WorldTransforms.h"
 #include "NoxCore/Navigation/NavWorld.h"
 #include "NoxCore/Network/NetReplication.h"
 #include "NoxCore/Scene/MaterialVariants.h"
@@ -1346,6 +1347,9 @@ namespace Nox
                 case 36: return entity.HasComponent<CameraComponent>();
                 case 37: return entity.HasComponent<BoxCollider2DComponent>();
                 case 38: return entity.HasComponent<CircleCollider2DComponent>();
+                case 39: return entity.HasComponent<PointLightComponent>() || entity.HasComponent<SpotLightComponent>() ||
+                                entity.HasComponent<DirectionalLightComponent>() || entity.HasComponent<RectLightComponent>() ||
+                                entity.HasComponent<DiscLightComponent>();
                 default: return false;
             }
         }
@@ -2942,9 +2946,8 @@ namespace Nox
             if (!s_Scene || !value) return;
             Entity entity = s_Scene->GetEntityByUUID(UUID(entityID));
             if (!entity || !entity.HasComponent<TransformComponent>()) return;
-            const glm::dmat4 world = entity.HasComponent<WorldTransformComponent>()
-                ? entity.GetComponent<WorldTransformComponent>().WorldMatrix
-                : entity.GetComponent<TransformComponent>().GetTransform();
+            // As it is now, not as last propagated: a script may have made or moved it (or a parent) this frame.
+            const glm::dmat4 world = ComposeWorldMatrix(entity);
             TransformComponent transform;
             Math::DecomposeTransform(world, transform.Translation, transform.Rotation, transform.Scale);
             *value = ToManagedTransform(transform);
@@ -2955,6 +2958,7 @@ namespace Nox
             if (!s_Scene || !value) return;
             Entity entity = s_Scene->GetEntityByUUID(UUID(entityID));
             if (!entity || !entity.HasComponent<TransformComponent>()) return;
+            RefreshWorldMatrix(entity.GetParent());
             entity.SetWorldTransform(FromManagedTransform(*value).GetTransform());
         }
     }
@@ -3394,6 +3398,7 @@ namespace Nox
 
         if (oldLoadContext)
             m_Host.UnloadAssemblyLoadContext(*oldLoadContext);
+        RegisterScriptConsoleCommands();
 
         NOX_CORE_INFO("Loaded {} C# script types ({} simulation systems)", m_Types.size(), m_SimulationSystemCount);
         return true;
@@ -3435,6 +3440,7 @@ namespace Nox
     void DotNetBackend::ClearModule()
     {
         StopSimulationSystems();
+        m_ScriptCommands.clear();
         for (auto& [_, instance] : m_Instances)
             if (instance->Object.IsValid()) instance->Object.Destroy();
         m_Instances.clear();
@@ -3464,6 +3470,21 @@ namespace Nox
             return;
         if (Coral::Type& simHost = m_CoreAssembly->GetLocalType("Nox.SimulationSystemHost"); simHost)
             simHost.InvokeStaticMethod("StartAll");
+    }
+
+    void DotNetBackend::StepScriptClock(ScriptClockStep step, float scaledDelta, float unscaledDelta)
+    {
+        if (!m_CoreAssembly)
+            return;
+        if (Coral::Type& clock = m_CoreAssembly->GetLocalType("Nox.ScriptClock"); clock)
+        {
+            switch (step)
+            {
+            case ScriptClockStep::Tick: clock.InvokeStaticMethod("Tick", scaledDelta, unscaledDelta); break;
+            case ScriptClockStep::ShowNew: clock.InvokeStaticMethod("ShowNew"); break;
+            case ScriptClockStep::Clear: clock.InvokeStaticMethod("Clear"); break;
+            }
+        }
     }
 
     void DotNetBackend::TickSimulationSystems(SimPhase phase, const SimTickContext& ctx)
@@ -3779,11 +3800,15 @@ namespace Nox
         ScriptBindings::RegisterPhysics2D(assembly);
         ScriptBindings::RegisterAudioExtras(assembly);
         ScriptBindings::RegisterEntityExtras(assembly);
+        ScriptBindings::RegisterUIExtras(assembly);
+        ScriptBindings::RegisterGame(assembly);
         assembly.UploadInternalCalls();
     }
 
     Scene* ScriptBindings::GetScene() { return s_Scene; }
     bool ScriptBindings::OnMainThread(const char* call) { return Nox::OnMainThread(call); }
+    AssetHandle ScriptBindings::FindSound(const std::string& path, const char* call) { return Nox::FindSound(path, call); }
+    bool ScriptBindings::FindAudioBus(const std::string& name, uint64_t& outBus, const char* call) { return Nox::FindAudioBus(name, outBus, call); }
 
     bool DotNetBackend::HasType(std::string_view fullName) const
     {
@@ -3848,6 +3873,7 @@ namespace Nox
         if (mask == m_CallbackMasks.end())
             mask = m_CallbackMasks.emplace(instance->ClassName, instance->Object.InvokeMethod<int32_t>("GetCallbackMask")).first;
         instance->CallbackMask = mask->second;
+        instance->Object.InvokeMethod("RegisterScript"); // (Entity.GetScript finds it from here on, also in its own OnCreate)
         const uint64_t id = m_NextInstanceID++;
         m_Instances.emplace(id, std::move(instance));
         return { id, m_Generation };
@@ -3966,6 +3992,7 @@ namespace Nox
         auto it = m_Instances.find(handle.ID);
         if (it == m_Instances.end()) return;
         it->second->Object.InvokeMethod("OnDestroy");
+        it->second->Object.InvokeMethod("UnregisterScript");
         it->second->Object.Destroy();
         m_Instances.erase(it);
     }
@@ -4010,6 +4037,64 @@ namespace Nox
         Coral::String value = Coral::String::New(argument);
         it->second->Object.InvokeMethod(method, value);
         Coral::String::Free(value);
+    }
+
+    void DotNetBackend::InvokePhysicsEvent(ScriptInstanceHandle handle, PhysicsScriptEvent event, UUID other, const glm::dvec3& point,
+                                           const glm::vec3& normal, float impactSpeed)
+    {
+        auto it = m_Instances.find(handle.ID);
+        if (it == m_Instances.end() || handle.Generation != m_Generation || (it->second->CallbackMask & (1 << (8 + static_cast<int32_t>(event)))) == 0)
+            return;
+        it->second->Object.InvokeMethod("DispatchPhysicsEvent", static_cast<int32_t>(event), static_cast<uint64_t>(other), point.x, point.y, point.z,
+                                        normal.x, normal.y, normal.z, impactSpeed);
+    }
+
+    void DotNetBackend::RegisterScriptConsoleCommands()
+    {
+        m_ScriptCommands.clear();
+        if (!m_CoreAssembly)
+            return;
+        const Coral::Type& commands = static_cast<const Coral::ManagedAssembly*>(m_CoreAssembly)->GetLocalType("Nox.ConsoleCommands");
+        if (!commands)
+            return;
+        // One line each: name, usage, help, separated by tabs.
+        Coral::String encoded = commands.InvokeStaticMethod<Coral::String>("Discover");
+        const std::string text = encoded.Data() ? std::string(encoded) : std::string();
+        Coral::String::Free(encoded);
+        std::istringstream lines(text);
+        for (std::string line; std::getline(lines, line);)
+        {
+            const size_t first = line.find('\t'), second = first == std::string::npos ? first : line.find('\t', first + 1);
+            if (second == std::string::npos)
+                continue;
+            const std::string name = line.substr(0, first);
+            m_ScriptCommands.push_back(Console::Get().RegisterCommand({ name, line.substr(first + 1, second - first - 1), line.substr(second + 1),
+                ConsoleAccess::Write, [this, name](const std::vector<std::string>& arguments, ConsoleOutput& output)
+                {
+                    if (!s_Scene || !m_CoreAssembly)
+                    {
+                        output.Error(std::format("{} is a command of the game's scripts: start Play first", name));
+                        return;
+                    }
+                    // The arguments as one string (0x1F between them), the answer as one: its first character says error or not.
+                    std::string joined;
+                    for (size_t index = 0; index < arguments.size(); ++index)
+                        joined += (index > 0 ? "\x1f" : "") + arguments[index];
+                    const Coral::Type& host = static_cast<const Coral::ManagedAssembly*>(m_CoreAssembly)->GetLocalType("Nox.ConsoleCommands");
+                    Coral::String nameText = Coral::String::New(name), argumentText = Coral::String::New(joined);
+                    Coral::String answer = host.InvokeStaticMethod<Coral::String>("Run", nameText, static_cast<int32_t>(arguments.size()), argumentText);
+                    Coral::String::Free(nameText);
+                    Coral::String::Free(argumentText);
+                    const std::string said = answer.Data() ? std::string(answer) : std::string();
+                    Coral::String::Free(answer);
+                    if (said.size() <= 1)
+                        return;
+                    if (said[0] == '!')
+                        output.Error(said.substr(1));
+                    else
+                        output.Info(said.substr(1));
+                } }));
+        }
     }
 
     void DotNetBackend::SetSceneContext(Scene* scene)

@@ -54,6 +54,9 @@ namespace Nox
         virtual bool Implements(ScriptInstanceHandle instance, ScriptCallback callback) const = 0;
         // A method of the script taking one string (e.g. OnAnimationEvent(string name)).
         virtual void InvokeWithString(ScriptInstanceHandle instance, std::string_view method, std::string_view argument) = 0;
+        // OnCollisionEnter, OnTriggerExit2D, ...: only classes that implement it are called. The point is in world units.
+        virtual void InvokePhysicsEvent(ScriptInstanceHandle instance, PhysicsScriptEvent event, UUID other, const glm::dvec3& point,
+                                        const glm::vec3& normal, float impactSpeed) = 0;
         virtual void SetSceneContext(Scene* scene) = 0;
 
         // Networking (docs/Networking_Plan_2026-11.md, NET2): the scripts encode and decode their own values (Nox.NetCodec); the
@@ -71,6 +74,10 @@ namespace Nox
 
         // Project-level ISimulationSystem lifecycle hooks (GS0 / GS1).
         virtual uint32_t GetSimulationSystemCount() const { return 0; }
+        // Timer and Tween of the scripts (Nox.ScriptClock): Tick before the scripts' OnUpdate with the frame's seconds in the game's and in real
+        // time, ShowNew after it, Clear when Play starts and stops.
+        enum class ScriptClockStep { Tick = 0, ShowNew, Clear };
+        virtual void StepScriptClock(ScriptClockStep step, float scaledDelta = 0.0f, float unscaledDelta = 0.0f) {}
         virtual void StartSimulationSystems() {}
         virtual void TickSimulationSystems(SimPhase phase, const SimTickContext& ctx) {}
         virtual void StopSimulationSystems() {}

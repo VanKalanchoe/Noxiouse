@@ -364,7 +364,11 @@ namespace Nox
     void ScriptEngine::OnRuntimeStart(Scene* scene)
     {
         s_Scene = scene;
-        if (s_Backend) s_Backend->SetSceneContext(scene);
+        if (s_Backend)
+        {
+            s_Backend->SetSceneContext(scene);
+            s_Backend->StepScriptClock(IScriptBackend::ScriptClockStep::Clear);
+        }
         if (s_Backend && s_WaitForDebugger && !s_Backend->WaitForDebugger(60000))
             NOX_CORE_WARN("Scripts: no debugger attached within 60 s, playing on");
         OnSimStart();
@@ -378,6 +382,7 @@ namespace Nox
             for (auto instance : instances)
                 s_Backend->DestroyInstance(instance);
         s_Instances.clear();
+        s_Backend->StepScriptClock(IScriptBackend::ScriptClockStep::Clear); // (after OnDestroy, which may start some)
         s_Backend->SetSceneContext(nullptr);
         s_Scene = nullptr;
     }
@@ -412,12 +417,22 @@ namespace Nox
 
     void ScriptEngine::CreateInstances(Entity entity, const FieldSnapshot* restore)
     {
-        const auto& component = entity.GetComponent<ScriptComponent>();
         if (!s_Backend) return;
-        auto& instances = s_Instances[entity.GetUUID()];
-        for (const auto& className : component.ClassNames)
+        // (a copy: a script's OnCreate may add components, which moves them in memory)
+        const std::vector<std::string> classNames = entity.GetComponent<ScriptComponent>().ClassNames;
+        for (const std::string& className : classNames)
         {
-            if (!s_Backend->HasType(className)) continue;
+            if (entity)
+                CreateInstance(entity, className, restore);
+        }
+    }
+
+    void ScriptEngine::CreateInstance(Entity entity, const std::string& className, const FieldSnapshot* restore)
+    {
+        const auto& component = entity.GetComponent<ScriptComponent>();
+        const UUID entityID = entity.GetUUID();
+        {
+            if (!s_Backend->HasType(className)) return;
             auto instance = s_Backend->CreateInstance(className, entity.GetUUID());
             if (instance)
             {
@@ -453,11 +468,34 @@ namespace Nox
                             s_Backend->SetFieldValue(instance, field.Name, saved->second);
                     }
                 }
-                instances.push_back(instance);
+                s_Instances[entityID].push_back(instance);
                 s_Backend->Invoke(instance, ScriptCallback::Create);
             }
         }
-        if (instances.empty()) s_Instances.erase(entity.GetUUID());
+    }
+
+    void ScriptEngine::OnAddScript(Entity entity, const std::string& className)
+    {
+        if (!s_Backend)
+            return;
+        if (!s_Backend->HasType(className))
+        {
+            NOX_CORE_ERROR("[C#] AddScript: the game's scripts have no class '{}' (a public EntityBehaviour)", className);
+            return;
+        }
+        CreateInstance(entity, className, nullptr);
+    }
+
+    void ScriptEngine::OnScriptClock(float scaledDelta, float unscaledDelta)
+    {
+        if (s_Backend)
+            s_Backend->StepScriptClock(IScriptBackend::ScriptClockStep::Tick, scaledDelta, unscaledDelta);
+    }
+
+    void ScriptEngine::OnScriptClockShowNew()
+    {
+        if (s_Backend)
+            s_Backend->StepScriptClock(IScriptBackend::ScriptClockStep::ShowNew);
     }
 
     void ScriptEngine::OnDestroyEntity(Entity entity)
@@ -518,6 +556,18 @@ namespace Nox
         if (s_Backend && it != s_Instances.end())
             for (auto instance : it->second)
                 s_Backend->InvokeWithString(instance, "OnAnimationEvent", name);
+    }
+
+    void ScriptEngine::OnPhysicsEvent(Entity entity, PhysicsScriptEvent event, UUID other, const glm::dvec3& point, const glm::vec3& normal,
+                                      float impactSpeed)
+    {
+        const auto it = s_Instances.find(entity.GetUUID());
+        if (!s_Backend || it == s_Instances.end())
+            return;
+        // (a copy: a callback may add or destroy scripts; the backend skips an instance that is gone)
+        const std::vector<ScriptInstanceHandle> instances = it->second;
+        for (ScriptInstanceHandle instance : instances)
+            s_Backend->InvokePhysicsEvent(instance, event, other, point, normal, impactSpeed);
     }
 
     bool ScriptEngine::EntityClassExists(std::string_view fullName)

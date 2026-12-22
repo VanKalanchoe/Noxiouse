@@ -174,10 +174,38 @@ namespace Nox
 
     bool SpriteFramesAsset::Save(const std::filesystem::path& path, const SpriteFramesData& data)
     {
-        std::ofstream out(path, std::ios::binary | std::ios::trunc);
-        if (!out)
+        // A file that does not read (a merge conflict, a newer version) may hold work: it is not written over.
+        std::error_code status;
+        if (std::filesystem::exists(path, status))
+        {
+            std::ifstream in(path, std::ios::binary);
+            const std::string text{ std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>() };
+            SpriteFramesData existing;
+            std::string error = "it could not be opened";
+            if (!in || (!text.empty() && !DeserializeSpriteFrames(text, existing, &error)))
+            {
+                NOX_CORE_ERROR("Sprite frames {} not saved: the file there does not read ({}) and is kept. Repair or move it, then save again.",
+                               path.generic_string(), error);
+                return false;
+            }
+        }
+        // Into a file beside it first: a crash or a full disk leaves the old one whole.
+        std::filesystem::path temporary = path;
+        temporary += ".tmp";
+        {
+            std::ofstream out(temporary, std::ios::binary | std::ios::trunc);
+            out << SerializeSpriteFrames(data);
+            out.flush();
+            if (!out)
+                return false;
+        }
+        std::filesystem::rename(temporary, path, status);
+        if (status)
+        {
+            NOX_CORE_ERROR("Sprite frames {} could not be saved: {}", path.generic_string(), status.message());
+            std::filesystem::remove(temporary, status);
             return false;
-        out << SerializeSpriteFrames(data);
-        return static_cast<bool>(out);
+        }
+        return true;
     }
 }

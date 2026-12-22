@@ -28,6 +28,8 @@
   <ItemGroup>
     <Compile Remove="Editor/**" />
     <ProjectReference Include="../../NoxScriptCore/Nox.ScriptCore.csproj" />
+    <!-- Timer is Nox's in the scripts (with ImplicitUsings, System.Threading has one too). -->
+    <Using Include="Nox.Timer" Alias="Timer" />
   </ItemGroup>
   <Import Project="Sdk.targets" Sdk="Microsoft.NET.Sdk" />
 </Project>

@@ -778,6 +778,15 @@ namespace Nox
         uint32_t Random = 0x9E3779B9u;
         bool BurstDone = false;
         uint32_t PendingBurst = 0;      // Emit(count) from scripts, spawned on the next update
+        // EmitAt from scripts: bursts at places of their own (world space, the emitter's +Y turned to Direction), so one emitter serves
+        // every spark of its kind. Spawned on the next update.
+        struct BurstAt
+        {
+            glm::dvec3 Position{ 0.0 };
+            glm::vec3 Direction{ 0.0f, 1.0f, 0.0f };
+            uint32_t Count = 0;
+        };
+        std::vector<BurstAt> PendingBurstsAt;
         uint32_t BurstEvents = 0;       // bursts spawned by the last Simulate (a loop's Burst, an Emit): the burst sound plays
         bool Started = false;
         // GPU Compute VFX (VFX_And_Volumes_Plan_2026-11.md step V1): per-frame spawn count computed by StepGpuTimeline.
@@ -1173,6 +1182,7 @@ namespace Nox
         bool PlayOnStart = true;
         bool AutoScale = true;
         glm::vec2 ReferenceResolution{ 1920.0f, 1080.0f };
+        bool WholeNumberScale = false;                // Auto Scale only by 1, 2, 3 ... (pixel-art UI: every texel the same size)
         glm::vec2 WorldSize{ 2.0f, 1.125f };          // Meters (WorldSpace only)
         glm::ivec2 WorldPixelSize{ 1024, 576 };       // Offscreen render resolution (WorldSpace only)
         bool DoubleSided = true;                      // WorldSpace only
@@ -1217,6 +1227,12 @@ namespace Nox
         // Flashes the picture towards a colour (hits); 0: not at all.
         glm::vec4 FlashColor{ 1.0f, 1.0f, 1.0f, 0.0f };
 
+        // Runtime (Scene::UpdateSprites2D), not saved: what the Animated Sprite of the entity shows now, drawn instead of Texture and its
+        // region / frame. Apart from them, so an animation never changes what the scene file says.
+        bool Animated = false;
+        AssetHandle AnimatedTexture = 0;   // 0 while Animated: still loading, nothing is drawn
+        glm::vec4 AnimatedRegion{ 0.0f };  // x, y from the top left, width, height in pixels
+
         SpriteRendererComponent() = default;
         SpriteRendererComponent(const SpriteRendererComponent&) = default;
         SpriteRendererComponent(const glm::vec4& color) : Color(color) {}
@@ -1227,6 +1243,10 @@ namespace Nox
         glm::vec4 Color{ 1.0f, 1.0f, 1.0f, 1.0f };
         float Thickness = 0.5f;
         float Fade = 0.005f;
+        bool Unlit = false; // not touched by 2D lights
+        // Drawing order among the sprites (SpriteRendererComponent).
+        int32_t SortingLayer = 0;
+        int32_t OrderInLayer = 0;
 
         CircleRendererComponent() = default;
         CircleRendererComponent(const CircleRendererComponent&) = default;
@@ -1559,6 +1579,10 @@ namespace Nox
 
     struct TextComponent
     {
+        // Which part of each line, and of the whole text, is at the entity's position (Baseline: the first line's).
+        enum class HAlign : uint8_t { Left = 0, Center, Right };
+        enum class VAlign : uint8_t { Baseline = 0, Top, Middle, Bottom };
+
         std::string TextString;
         AssetHandle Font = 0; // a Font asset (.ttf / .otf); 0 = the default font, which also stands in until it has loaded
         glm::vec4 Color{ 1.0f };
@@ -1570,6 +1594,15 @@ namespace Nox
         float OutlineThickness = 0.0f;
         glm::vec4 BackgroundColor{ 0.0f };
         float BackgroundPadding = 0.1f;
+        HAlign HorizontalAlign = HAlign::Left;
+        VAlign VerticalAlign = VAlign::Baseline;
+        float Size = 1.0f;      // world units a line is high, times the transform's scale
+        float WrapWidth = 0.0f; // world units, 0: no wrapping
+        SpriteFilter Filter = SpriteFilter::ProjectDefault; // Nearest: hard glyph edges (pixel fonts)
+        bool Unlit = false;     // not touched by 2D lights
+        // Drawing order among the sprites (SpriteRendererComponent).
+        int32_t SortingLayer = 0;
+        int32_t OrderInLayer = 0;
     };
     
     // The level (a scene asset) a streamed-in entity belongs to (Scene::LoadLevel): what Scene::UnloadLevel removes. Runtime only:

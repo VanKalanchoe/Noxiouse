@@ -50,12 +50,15 @@ namespace Nox
         if (m_ProjectionType == ProjectionType::Perspective)
         {
             m_Projection = perspectiveProjection(m_PerspectiveFOV, m_AspectRatio, m_PerspectiveNear);
+            m_Projection[0][0] *= m_Zoom;
+            m_Projection[1][1] *= m_Zoom;
         } else 
         {
-            float orthoLeft = -m_OrthographicSize * m_AspectRatio * 0.5f;
-            float orthoRight = m_OrthographicSize * m_AspectRatio * 0.5f;
-            float orthoBottom = -m_OrthographicSize  * 0.5f;
-            float orthoTop = m_OrthographicSize  * 0.5f;
+            const float size = m_OrthographicSize / m_Zoom;
+            float orthoLeft = -size * m_AspectRatio * 0.5f;
+            float orthoRight = size * m_AspectRatio * 0.5f;
+            float orthoBottom = -size * 0.5f;
+            float orthoTop = size * 0.5f;
         
             // Reversed depth like the perspective one: 1 at the near plane, 0 at the far one. A near plane behind the camera is fine.
             const float orthoFar = m_OrthographicFar > m_OrthographicNear ? m_OrthographicFar : m_OrthographicNear + 1.0f;
