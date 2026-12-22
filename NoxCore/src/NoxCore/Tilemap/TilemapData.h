@@ -1,12 +1,13 @@
 #pragma once
 #include "TileSetAsset.h"
 
+#include <array>
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <string>
 #include <string_view>
 #include <unordered_map>
-#include <array>
 
 namespace Nox
 {
@@ -15,7 +16,7 @@ namespace Nox
     {
         static constexpr uint8_t kFlipH = 1, kFlipV = 2, kTranspose = 4;
         TileId Id = kNoTile;
-        uint8_t Flags = 0;
+        uint8_t Flags = 0; // the picture is transposed first (mirrored at the diagonal from its top left), then flipped
         bool IsEmpty() const { return Id == kNoTile; }
         bool operator==(const TileCell&) const = default;
     };
@@ -45,8 +46,12 @@ namespace Nox
         TileCell Get(glm::ivec2 cell) const;
         void Set(glm::ivec2 cell, TileCell tile); // an empty one removes it
         void Clear();
+        void Assign(const TilemapData& other); // the other's cells; versions go on, so whoever follows this map sees the change
         bool Empty() const { return m_Chunks.empty(); }
         size_t Count() const;
+        // Cells Decode could not read, as they were in the file. Kept through edits (the scene saves them beside the new cells).
+        const std::string& GetUnreadText() const { return m_UnreadText; }
+        void SetUnreadText(std::string text) { m_UnreadText = std::move(text); }
         bool HasUnreadText() const { return !m_UnreadText.empty(); }
         // The smallest rectangle holding every tile (min, max inclusive); false when empty.
         bool GetBounds(glm::ivec2& outMin, glm::ivec2& outMax) const;
@@ -57,11 +62,29 @@ namespace Nox
 
         // Text for the scene file: base64 of zstd-compressed little-endian chunks, "" when empty.
         std::string Encode() const;
+        // False: not readable; the map is empty then and GetUnreadText holds the text.
         bool Decode(std::string_view text);
+
+        // What the scene made from the cells (GPU instances, colliders). Belongs to this map alone: a copy starts without.
+        struct RuntimeCache
+        {
+            virtual ~RuntimeCache() = default;
+        };
+        struct RuntimeSlot
+        {
+            std::unique_ptr<RuntimeCache> Cache;
+            RuntimeSlot() = default;
+            RuntimeSlot(const RuntimeSlot&) {}
+            RuntimeSlot& operator=(const RuntimeSlot&) { Cache.reset(); return *this; }
+            RuntimeSlot(RuntimeSlot&&) = default;
+            RuntimeSlot& operator=(RuntimeSlot&&) = default;
+        };
+        RuntimeSlot Drawing;
+        RuntimeSlot Colliders;
 
     private:
         ChunkMap m_Chunks;
         uint64_t m_Version = 1;
-        std::string m_UnreadText; // cells Decode could not read: written back unchanged until the map is edited
+        std::string m_UnreadText;
     };
 }

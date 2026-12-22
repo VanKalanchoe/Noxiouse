@@ -63,6 +63,9 @@ namespace Nox
             const auto& tilemap = entity.GetComponent<TilemapComponent>();
             if (tilemap.Data && !tilemap.Data->Empty())
                 out << YAML::Key << "TilemapCells" << YAML::Value << tilemap.Data->Encode();
+            // Cells this build could not read go back as they were, beside whatever was painted since.
+            if (tilemap.Data && tilemap.Data->HasUnreadText())
+                out << YAML::Key << (tilemap.Data->Empty() ? "TilemapCells" : "TilemapCellsUnread") << YAML::Value << tilemap.Data->GetUnreadText();
         }
     }
 
@@ -82,8 +85,11 @@ namespace Nox
             if (const YAML::Node cells = node["TilemapCells"]; cells && cells.IsScalar())
             {
                 if (!tilemap.Data->Decode(cells.as<std::string>()))
-                    NOX_CORE_ERROR("Tilemap '{}': its cells in the scene file could not be read", entity.GetName());
+                    NOX_CORE_ERROR("Tilemap '{}': its cells in the scene file could not be read (made by a newer version, or damaged). They are "
+                                   "kept in the file as they are.", entity.GetName());
             }
+            if (const YAML::Node unread = node["TilemapCellsUnread"]; unread && unread.IsScalar() && !tilemap.Data->HasUnreadText())
+                tilemap.Data->SetUnreadText(unread.as<std::string>());
         }
     }
 }
