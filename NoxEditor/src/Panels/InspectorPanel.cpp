@@ -6,6 +6,8 @@
 #include <NoxUI/Widgets/UIPropertyRows.h>
 #include "NoxCore/Core/Application.h"
 #include "InspectorWidgets.h"
+#include "NoxCore/Utils/Utils.h"
+#include <NoxUI/Widgets/UIPickerField.h>
 #include "Panels/AssetPreviewRenderer.h"
 
 #include <algorithm>
@@ -147,6 +149,137 @@ namespace Nox
             }
         }
 
+        // Editor-only projections. Serialization, animation and prefab keys keep the original
+        // vector fields. Edits, multi-selection and resets operate on just the displayed scalar.
+        const TypeDesc* EnvironmentInspector(const TypeDesc* source)
+        {
+            if (!source || source != TypeRegistry::Get().Find<EnvironmentLightComponent>()) return source;
+            static const TypeDesc view = [source]() {
+                TypeDesc result = *source;
+                result.Fields.clear();
+                using Env = EnvironmentLightComponent;
+                auto sky = [](const void* ptr) { return static_cast<const Env*>(ptr)->Source == EnvironmentSource::ProceduralSky; };
+                auto moon = [sky](const void* ptr) { return sky(ptr) && static_cast<const Env*>(ptr)->Moon; };
+                auto clouds = [sky](const void* ptr) { return sky(ptr) && static_cast<const Env*>(ptr)->Clouds; };
+                auto manual = [moon](const void* ptr) { return moon(ptr) && !static_cast<const Env*>(ptr)->MoonOppositeSun; };
+                for (auto f : source->Fields)
+                {
+                    const std::string key = f.Name;
+                    f.Flags &= ~(FieldFlags::HiddenInInspector | FieldFlags::Slider);
+                    f.Category = "Light";
+                    auto number = [&](const char* title, float speed, float low, float high, const char* tip) {
+                        f.DisplayName = title;
+                        f.Tooltip = tip;
+                        f.Speed = speed;
+                        f.HasMin = f.HasMax = true;
+                        f.Min = low;
+                        f.Max = high;
+                    };
+                    if (key == "RadianceScale")
+                    {
+                        f.Kind = FieldKind::Float;
+                        f.Size = sizeof(float);
+                        f.Offset += offsetof(glm::vec3, x);
+                        number("Intensity", .02f, 0.f, std::numeric_limits<float>::max(), "Ambient lighting multiplier. Stored in Radiance Scale X.");
+                    }
+                    else if (key == "Source" && f.Enum)
+                    {
+                        static const EnumDesc choices = [&]() {
+                            EnumDesc options = *f.Enum;
+                            for (auto& entry : options.Entries)
+                                if (entry.Name == "Texture") entry.DisplayName = "HDR Texture";
+                            return options;
+                        }();
+                        f.Enum = &choices;
+                    }
+                    else if (key == "TexturePath")
+                    {
+                        f.DisplayName = "Texture";
+                        f.Tooltip = "Choose an HDR or DDS environment from the project Assets folder.";
+                        f.Flags |= FieldFlags::RebuildsInspector;
+                    }
+                    else if (key == "Rotation") f.Tooltip = "Degrees around the world Y axis.";
+                    else if (key.starts_with("Cloud"))
+                    {
+                        f.Category = "Clouds";
+                        if (key != "Clouds") f.VisibleIf = clouds;
+                        if (key == "CloudBottomKm") number("Base Altitude", .01f, 0.f, 90.f, "Cloud base in kilometers.");
+                        if (key == "CloudThicknessKm") number("Thickness", .01f, .05f, 20.f, "Cloud layer depth in kilometers.");
+                        if (key == "CloudScaleKm") number("Cloud Scale", .05f, .1f, 100.f, "Cloud feature size in kilometers.");
+                        if (key == "CloudWind" || key == "CloudOffsetKm")
+                        {
+                            const bool wind = key == "CloudWind";
+                            f.Kind = FieldKind::Float;
+                            f.Size = sizeof(float);
+                            number(wind ? "Wind X" : "Offset X", wind ? .1f : .01f, -std::numeric_limits<float>::max(),
+                                   std::numeric_limits<float>::max(), wind ? "Wind speed in meters per second." : "Cloud offset in kilometers.");
+                            f.Name = key + ".X";
+                            result.Fields.push_back(f);
+                            f.Name = key + ".Z";
+                            f.DisplayName = wind ? "Wind Z" : "Offset Z";
+                            f.Offset += offsetof(glm::vec2, y);
+                        }
+                    }
+                    else if (key.starts_with("Moon") || key.starts_with("Star"))
+                    {
+                        f.Category = "Night";
+                        if (key == "Moon" || key == "Stars" || key == "MoonOppositeSun") f.Flags |= FieldFlags::RebuildsInspector;
+                        if (key.starts_with("Moon") && key != "Moon") f.VisibleIf = moon;
+                        if (key == "MoonIntensity")
+                        {
+                            number("Moon Intensity", .0001f, 0.f, std::numeric_limits<float>::max(), "Illuminance at full moon.");
+                            f.Format = "{:.4f}";
+                        }
+                        if (key == "MoonColor") f.DisplayName = "Moon Color";
+                        if (key == "MoonAngularDiameter") number("Angular Diameter", .01f, .01f, 180.f, "Moon diameter in degrees.");
+                        if (key == "MoonOppositeSun") f.DisplayName = "Opposite Sun";
+                        if (key == "MoonElevation" || key == "MoonAzimuth")
+                        {
+                            f.VisibleIf = manual;
+                            if (key == "MoonElevation") number("Elevation", .5f, -90.f, 90.f, "Degrees above the horizon.");
+                            else number("Azimuth", .5f, 0.f, 360.f, "Degrees from positive Z towards positive X.");
+                        }
+                        if (key == "StarIntensity")
+                        {
+                            f.VisibleIf = [sky](const void* ptr) { return sky(ptr) && static_cast<const Env*>(ptr)->Stars; };
+                            number("Star Intensity", .01f, 0.f, std::numeric_limits<float>::max(), "Brightness after sunset.");
+                        }
+                    }
+                    else if (key == "HeightFog" || key.starts_with("Fog"))
+                    {
+                        f.Category = "Fog";
+                        if (key == "FogSunExponent")
+                        {
+                            f.VisibleIf = [](const void* ptr) { return static_cast<const Env*>(ptr)->HeightFog; };
+                            number("Glow Exponent", .1f, 0.f, 100.f, "Concentrates the fog glow around the sun.");
+                        }
+                    }
+                    else if (key != "Enabled" && key != "Source")
+                    {
+                        f.Category = "Atmosphere";
+                        f.VisibleIf = sky;
+                        if (key == "AltitudeKm") number("Altitude", .01f, 0.f, 99.f, "Observer altitude in kilometers.");
+                        if (key == "AerialPerspectiveScale") number("Aerial Perspective", .01f, 0.f, 10.f, "Atmospheric distance multiplier.");
+                        if (key == "SunThroughAtmosphere") f.DisplayName = "Sun Through Atmosphere";
+                    }
+                    result.Fields.push_back(std::move(f));
+                }
+                auto order = [](const FieldDesc& f) {
+                    if (f.Category == "Light") return f.Name == "Enabled" ? 0 : f.Name == "Source" ? 1 : f.Name == "RadianceScale" ? 2 : 3;
+                    return f.Category == "Atmosphere" ? 4 : f.Category == "Clouds" ? 5 : f.Category == "Night" ? 6 : 7;
+                };
+                std::stable_sort(result.Fields.begin(), result.Fields.end(), [&](const auto& a, const auto& b) { return order(a) < order(b); });
+                return result;
+            }();
+            return &view;
+        }
+
+        bool EnvironmentAdvanced(const FieldDesc& field)
+        {
+            const auto* original = TypeRegistry::Get().Find<EnvironmentLightComponent>()->FindField(field.Name.substr(0, field.Name.find('.')));
+            return original && original->HasFlag(FieldFlags::HiddenInInspector);
+        }
+
         bool MatchesFieldFilter(const std::string& filterLower, const FieldDesc& field)
         {
             if (filterLower.empty())
@@ -185,11 +318,12 @@ namespace Nox
 
         void PopulateReflectedFields(InspectorCardBuilder& c, const TypeDesc& desc, void* instance, Entity entity, Scene* scene,
                                      const TypeDesc* rootDesc, const std::vector<Entity>& selection,
-                                     const std::string& fieldFilterLower, size_t offsetFromRoot = 0)
+                                     const std::string& fieldFilterLower, size_t offsetFromRoot = 0, bool showAdvanced = false)
         {
             if (!instance)
                 return;
 
+            const bool environment = desc.Name == "EnvironmentLightComponent";
             const bool multiEdit = selection.size() > 1 && rootDesc && rootDesc->EntityOps.Has && rootDesc->EntityOps.Get;
             std::string lastCategory;
             for (const FieldDesc& field : desc.Fields)
@@ -213,12 +347,24 @@ namespace Nox
                     continue;
                 }
 
+                if (environment && !showAdvanced && fieldFilterLower.empty() && EnvironmentAdvanced(field))
+                    continue;
                 if (!fieldFilterLower.empty() && !MatchesFieldFilter(fieldFilterLower, field))
                     continue;
 
                 if (!field.Category.empty() && field.Category != lastCategory)
                 {
-                    c.AddSubheader(field.Category);
+                    if (environment && fieldFilterLower.empty())
+                    {
+                        auto band = NoxUI::Label(field.Category);
+                        band->StyleClass = "EnvironmentBand";
+                        band->DrawBackground = true;
+                        band->PaddingFromStyle = true;
+                        band->WidthMode = NoxUI::UISizeMode::Fill;
+                        band->VAlign = NoxUI::UIAlignment::Center;
+                        c.Body->AddChild(band);
+                    }
+                    else c.AddSubheader(field.Category);
                     lastCategory = field.Category;
                 }
 
@@ -340,14 +486,31 @@ namespace Nox
                     }
                     break;
                 case FieldKind::Float:
-                    if (field.Unit == FieldUnit::Length)
+                    if (environment && field.Name == "Rotation")
                     {
-                        const bool localRadius = &desc == TypeRegistry::Get().Find<PointLightComponent>() ||
+                        auto* radians = &field.Ref<float>(instance);
+                        auto angle = NoxUI::MakeUI<NoxUI::UIDragScalar>(glm::degrees(*radians), .5f,
+                            [radians, onChange, mutate = c.OnMutate](float degrees) {
+                                *radians = glm::radians(degrees);
+                                if (onChange) onChange();
+                                if (mutate) mutate(false);
+                            });
+                        angle->WidthMode = NoxUI::UISizeMode::Fill;
+                        angle->Format = "{:.2f}";
+                        NoxUI::AppendSync(*angle, [raw = angle.get(), radians]() {
+                            if (!raw->IsInteracting()) raw->Value = glm::degrees(*radians);
+                        });
+                        c.AddRow(label, angle, field.Tooltip);
+                    }
+                    else if (field.Unit == FieldUnit::Length)
+                    {
+                        const bool localRadius = environment || &desc == TypeRegistry::Get().Find<PointLightComponent>() ||
                                                  &desc == TypeRegistry::Get().Find<SpotLightComponent>() ||
                                                  &desc == TypeRegistry::Get().Find<RectLightComponent>() ||
                                                  &desc == TypeRegistry::Get().Find<DiscLightComponent>();
                         c.AddLength(label, &field.Ref<float>(instance),
-                                    field.HasMin ? static_cast<float>(field.Min) : 0.0f,
+                                    environment && field.Name == "FogHeight" ? -std::numeric_limits<float>::max() :
+                                        field.HasMin ? static_cast<float>(field.Min) : 0.0f,
                                     localRadius ? std::numeric_limits<float>::max() :
                                         field.HasMax ? static_cast<float>(field.Max) : 0.0f,
                                     "", std::move(onChange), field.Tooltip, localRadius);
@@ -451,6 +614,31 @@ namespace Nox
                     c.AddColor4(label, &field.Ref<glm::vec4>(instance), std::move(onChange));
                     break;
                 case FieldKind::String:
+                    if (environment && field.Name == "TexturePath")
+                    {
+                        const auto& path = field.ConstRef<std::string>(instance);
+                        auto picker = NoxUI::MakeUI<NoxUI::UIPickerField>(std::filesystem::path(path).filename().string());
+                        picker->ShowTile = false;
+                        picker->OnOpen = [entity, scene, onChange, anchor = std::make_shared<int>(0)](const NoxUI::UIRect&) {
+                            Utility::OpenFileAsync("Environment map\0hdr;dds\0", [entity, scene, onChange, alive = std::weak_ptr<int>(anchor)](std::string chosen) mutable {
+                                if (alive.expired() || chosen.empty() || !Project::GetActive() || !entity ||
+                                    !entity.HasComponent<EnvironmentLightComponent>() || scene->IsEntityLocked(entity)) return;
+                                std::error_code ec;
+                                const auto relative = std::filesystem::relative(chosen, Project::GetActiveAssetDirectory(), ec);
+                                const auto ext = ToLowerStr(relative.extension().string());
+                                if (ec || relative.empty() || *relative.begin() == ".." || (ext != ".hdr" && ext != ".dds"))
+                                {
+                                    if (auto* ui = NoxUI::UIContext::GetCurrent())
+                                        NoxUI::UIModal::ShowCustom(*ui, "Environment texture", NoxUI::Label("Choose an HDR or DDS file inside the project Assets folder."), {{"Close", {}}}, 520.f);
+                                    return;
+                                }
+                                entity.GetComponent<EnvironmentLightComponent>().TexturePath = relative.generic_string();
+                                if (onChange) onChange();
+                            });
+                        };
+                        c.AddRow(label, picker, path.empty() ? field.Tooltip : path);
+                        break;
+                    }
                     c.AddString(label, &field.Ref<std::string>(instance), field.Placeholder, std::move(onChange), field.Tooltip);
                     break;
                 case FieldKind::Enum:
@@ -634,7 +822,7 @@ namespace Nox
         void SetMarked(NoxUI::UIButton& b, bool value)
         {
             if ((b.StyleClasses.size() > 1) == value) return;
-            b.StyleClasses = { "InspectorAction" };
+            b.StyleClasses.resize(1);
             if (value) b.StyleClasses.emplace_back("InspectorChosen");
         }
 
@@ -760,6 +948,8 @@ namespace Nox
         SetMarked(*m_Star, m_FavoritesOnly);
         SetMarked(*m_Changed, m_ModifiedOnly);
         SetMarked(*m_Jump, !m_Isolate.empty());
+        m_Advanced->Visible = m_Primary && m_Primary.HasComponent<EnvironmentLightComponent>();
+        SetMarked(*m_Advanced, m_Options.Map["Advanced"]);
         m_Jump->Visible = true;
     }
 
@@ -924,7 +1114,11 @@ namespace Nox
                 ctx->SetFocus(m_FilterBar->GetChildren().front().get());
         });
         searchIcon->StyleClasses = {"InspectorSearchIcon"};
-        auto filterActions = NoxUI::HStack(2.f, {m_Jump, m_Star, m_Changed});
+        m_Advanced = NoxUI::Button("Advanced", [this]() { m_Options.Map["Advanced"] = !m_Options.Map["Advanced"]; m_Dirty = true; });
+        m_Advanced->AutoIcon = false;
+        m_Advanced->StyleClasses = { "InspectorNav" };
+        m_Advanced->Tooltip = "Show advanced properties. Search includes hidden advanced values.";
+        auto filterActions = NoxUI::HStack(2.f, {m_Jump, m_Star, m_Changed, m_Advanced});
         auto filters = NoxUI::HStack(0.f, {searchIcon, m_FilterBar, filterActions}).FillWidth();
         filters->StyleClass = "InspectorNameRow";
         m_Navigator = NoxUI::MakeUI<NoxUI::UIScrollView>();
@@ -1278,6 +1472,7 @@ namespace Nox
                     break;
                 }
             const void* initial = type ? InspectorDefaults(type, AllComponents{}) : nullptr;
+            type = EnvironmentInspector(type);
             auto write = [this, type, entity](const std::unordered_map<std::string, std::string>& values) {
                 auto set = [&](Entity e) {
                     if (!e || !type || !type->EntityOps.Has(e) || m_Context->IsEntityLocked(e)) return;
@@ -1380,7 +1575,7 @@ namespace Nox
                 }
                 if (title == "Mesh" || title == "Material") row->StyleVariant = m_Options.Map["CompactAssets"] ? "compactAssignment" : "assignment";
                 const bool local = title == "Point Light" || title == "Spot Light" || title == "Rect Light" || title == "Disc Light";
-                const bool light = title == "Directional Light" || local;
+                const bool light = title == "Directional Light" || title == "Environment Light" || local;
                 if (light && label->Text == "Shadow Samples" && (local ? m_LocalMode : m_SunMode) != ShadowMode::Rays)
                 {
                     child->Visible = false;
@@ -1397,6 +1592,8 @@ namespace Nox
                 const std::string name = label->Text;
                 const bool part = title == "Material" && partIndices.contains(name);
                 const std::string key = part ? "Material/Slot " + std::to_string(partIndices.at(name)) :
+                    title == "Environment Light" && name == "Intensity" ? "Environment Light/Radiance Scale" :
+                    title == "Environment Light" && name == "Texture" ? "Environment Light/Texture Path" :
                     title == "Mesh" && name == "Asset" ? "Mesh/Mesh Asset" :
                     local && name == "Attenuation Radius" ? title + "/Range" :
                     title == "Disc Light" && name == "Source Radius" ? "Disc Light/Radius" :
@@ -1509,7 +1706,7 @@ namespace Nox
                      [this, entity, desc, fieldFilter, extra = std::move(extraRows)](CardBuilder& c) mutable
                      {
                          if (void* comp = desc->EntityOps.Get ? desc->EntityOps.Get(entity) : nullptr)
-                             PopulateReflectedFields(c, *desc, comp, entity, m_Context.get(), desc, m_Selection, fieldFilter);
+                             PopulateReflectedFields(c, *desc, comp, entity, m_Context.get(), desc, m_Selection, fieldFilter, 0, m_Options.Map["Advanced"] || m_ModifiedOnly || m_FavoritesOnly);
                          if (extra)
                              extra(c);
                      },
@@ -2084,7 +2281,7 @@ namespace Nox
             });
             c.AddRow("Capture", recapBtn);
         });
-        makeReflectedCard(TypeRegistry::Get().Find<EnvironmentLightComponent>());
+        makeReflectedCard(EnvironmentInspector(TypeRegistry::Get().Find<EnvironmentLightComponent>()));
 
         // Camera
         if (entity.HasComponent<CameraComponent>())

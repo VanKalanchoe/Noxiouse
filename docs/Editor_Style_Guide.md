@@ -116,8 +116,7 @@ JetBrains Mono 15 on FieldFill.
 - **Asset field** (`UIPickerField`): a field with a 20 px tile at its left (the asset type's Lucide icon on PickerTile, or the
   colour), the name (a long one loses its middle) and a chevron at the right; a click opens the searchable list, whose first row
   "None" clears it. No separate "x" button.
-- **Colour:** an asset-field look with the colour on the tile and its hex value (`B8B2A6`, `  50%` when see-through); a click opens
-  the colour picker.
+- **Color A** fills the complete 34 px field with the swatch. Retain the trailing reset column. Put hex and RGB in the tooltip and picker. Show alpha over a checkerboard.
 - **Number with an axis** uses NoxUI .VectorFields and .VectorAxis. Allow 6 px between fields. Fill the height with a 21 px colored prefix and center the 13 px white letter. Align the number to the right with 9 px total padding. Trim trailing fractional zeros for display only.
 - **Slider: one field that fills with the value** (slider B, decided 2026-12-12): SliderFill from the left up to the value, the
   number in it; drag across it to change, click to type. Every ranged value is drawn this way.
@@ -285,4 +284,8 @@ Use the same direct layout and draggable values as Point Light and Spot Light. O
 
 ### Disc Light A
 
-Use the Rect Light A layout with a single Source Radius row in place of width and height. Show Color, Intensity, Use Temperature, Temperature (K) when enabled, Source Radius, Attenuation Radius, Cast Shadows and the Local Shadows settings link when casting. Preserve horizontal dragging, click-to-type, the trailing reset column and length tooltips. Keep the existing color control until the shared color design is approved.
+Use the Rect Light A layout with a single Source Radius row in place of width and height. Show Color, Intensity, Use Temperature, Temperature (K) when enabled, Source Radius, Attenuation Radius, Cast Shadows and the Local Shadows settings link when casting. Preserve horizontal dragging, click-to-type, the trailing reset column and length tooltips. Use Color A.
+
+### Environment Light A
+
+Use one continuous Inspector with flat Light, Atmosphere, Clouds, Night and Fog bands. Use the existing Advanced option beside search for additional environment controls. Source and parent switches determine which fields apply. Keep the compact core controls visible without Advanced. Search also includes applicable advanced controls. Show Intensity as one draggable number. Use degrees for texture rotation, kilometers for cloud layers and meters per second for wind, with units in tooltips. Keep the native picker for HDR and DDS assets.

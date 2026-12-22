@@ -113,6 +113,7 @@ file-reference
 
 ## What's New (November 2026)
 
+- **Color A and Environment Light A.** Full-width swatches show transparency and open the color picker. Adjust ambient Intensity, select an environment texture or edit procedural clouds, moonlight and fog in the Inspector.
 - **Disc Light A.** Adjust a circular emitter with Source Radius, temperature and per-light shadow casting.
 - **Rect Light A and Inspector resets.** Adjust emitter size, temperature and shadow casting. Reset modified properties to the right of their controls. Transform keeps its axis badges.
 - **Spot Light A.** Drag or type light values, adjust temperature, set attenuation and switch shadow casting per spot light.

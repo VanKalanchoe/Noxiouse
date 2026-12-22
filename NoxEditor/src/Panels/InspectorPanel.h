@@ -81,7 +81,7 @@ namespace Nox
         std::unordered_map<std::string, std::string> m_Clipboard;
         Ref<NoxUI::UIStackBox> m_TabActions;
         Ref<NoxUI::UIScrollView> m_Navigator;
-        Ref<NoxUI::UIButton> m_Pin, m_Star, m_Changed, m_Jump, m_Mode;
+        Ref<NoxUI::UIButton> m_Pin, m_Star, m_Changed, m_Jump, m_Mode, m_Advanced;
         void ShowOptions();
         void ShowJump();
         void InspectComponent(std::string title);
