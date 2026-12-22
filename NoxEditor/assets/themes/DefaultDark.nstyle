@@ -1004,6 +1004,15 @@ styles:
     fill: "$Surface0"
   ".InspectorNav:hover":
     fill: "$ControlHover"
+  EnvironmentBand:
+    height: 36
+    padding: [12, 0]
+    fill: "$SectionSurface"
+    text_color: "$Text"
+    font_size: 16
+    font: SemiBold
+    border_thickness: 0
+    corner_radius: 0
   InspectorHeader:
     padding: [14, 10, 14, 20]
     gap: 14
