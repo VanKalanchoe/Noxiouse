@@ -9477,8 +9477,8 @@ namespace Nox
         shaderio::LightData l{};
         l.position = glm::vec4(glm::vec3(transform[3]), (float)shaderio::LightType::Disc);
         l.direction = glm::vec4(front, glm::max(light.Range, 0.0f) * TransformScale(transform));
-        l.color = glm::vec4(light.Color, light.Intensity);
-        l.spotParams = glm::vec4(right * radius, radius);
+        l.color = glm::vec4(light.EffectiveColor(), light.Intensity);
+        l.spotParams = glm::vec4(right * radius, light.CastShadows ? radius : -radius);
 
         m_lightBufferObjects.push_back(l);
     }

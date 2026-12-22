@@ -280,8 +280,17 @@ namespace Nox
                 .Flags(TypeFlags::Removable | TypeFlags::McpEditable)
                 .Field("Color",     &DiscLightComponent::Color, FieldKind::Color3).Animatable()
                 .Field("Intensity", &DiscLightComponent::Intensity).Speed(0.25f).Range(0.0, 10000.0).Animatable()
-                .Field("Radius",    &DiscLightComponent::Radius).Unit(FieldUnit::Length)
-                .Field("Range",     &DiscLightComponent::Range).Unit(FieldUnit::Length);
+                .Field("UseTemperature", &DiscLightComponent::UseTemperature).DisplayName("Use Temperature").RebuildsInspector()
+                    .Tooltip("Multiply Color by a blackbody tint. Turning this off keeps the Kelvin value.")
+                .Field("Temperature", &DiscLightComponent::Temperature).DisplayName("Temperature (K)").Speed(10.f).Range(1700.0, 12000.0)
+                    .Format("{:.0f}").Tooltip("Color temperature in kelvin. Lower values are warmer.")
+                    .VisibleIf([](const DiscLightComponent& light) { return light.UseTemperature; })
+                .Field("Radius", &DiscLightComponent::Radius).DisplayName("Source Radius").Unit(FieldUnit::Length).Animatable()
+                    .Tooltip("Radius in the local XY plane. The larger axis scale applies. Zero disables emission.")
+                .Field("Range", &DiscLightComponent::Range).DisplayName("Attenuation Radius").Unit(FieldUnit::Length).Animatable()
+                    .Tooltip("Distance at which the light fades out. Zero means unlimited.")
+                .Field("CastShadows", &DiscLightComponent::CastShadows).DisplayName("Cast Shadows").RebuildsInspector()
+                    .Tooltip("Allow the light to cast shadows when renderer shadows are enabled.");
 
             ReflectComponent<ReflectionProbeComponent>("ReflectionProbeComponent", "Reflection Probe", "Lighting")
                 .Flags(TypeFlags::Removable | TypeFlags::McpEditable)
