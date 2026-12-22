@@ -5,6 +5,7 @@
 #include <unordered_map>
 #include <Coral/HostInstance.hpp>
 
+#include "NoxCore/Console/Console.h"
 #include "NoxCore/Scripting/IScriptBackend.h"
 
 namespace Nox
@@ -38,6 +39,8 @@ namespace Nox
         void Invoke(ScriptInstanceHandle instance, ScriptCallback callback, float argument = 0.0f) override;
         bool Implements(ScriptInstanceHandle instance, ScriptCallback callback) const override;
         void InvokeWithString(ScriptInstanceHandle instance, std::string_view method, std::string_view argument) override;
+        void InvokePhysicsEvent(ScriptInstanceHandle instance, PhysicsScriptEvent event, UUID other, const glm::dvec3& point,
+                                const glm::vec3& normal, float impactSpeed) override;
         void SetSceneContext(Scene* scene) override;
         uint32_t GetReplicatedFieldCount(ScriptInstanceHandle instance) override;
         void WriteReplicated(ScriptInstanceHandle instance, std::vector<std::vector<uint8_t>>& fields) override;
@@ -45,6 +48,7 @@ namespace Nox
         void InvokeRpc(ScriptInstanceHandle instance, uint8_t kind, uint32_t method, std::span<const uint8_t> arguments) override;
         void RaiseNetworkEvent(int32_t event, uint32_t client) override;
         uint32_t GetSimulationSystemCount() const override { return m_SimulationSystemCount; }
+        void StepScriptClock(ScriptClockStep step, float scaledDelta, float unscaledDelta) override;
         void StartSimulationSystems() override;
         void TickSimulationSystems(SimPhase phase, const SimTickContext& ctx) override;
         void StopSimulationSystems() override;
@@ -69,6 +73,9 @@ namespace Nox
         std::unordered_map<std::string, std::vector<ScriptFieldInfo>> m_ExposedFields;
         std::unordered_map<std::string, std::vector<ScriptEventInfo>> m_ExposedEvents;
         std::unordered_map<std::string, std::vector<std::string>> m_CallableMethods;
+        // The scripts' [ConsoleCommand] methods in the engine console (Nox.ConsoleCommands), while their module is loaded.
+        void RegisterScriptConsoleCommands();
+        std::vector<Console::Registration> m_ScriptCommands;
         std::unordered_map<std::string, int32_t> m_CallbackMasks; // per class (EntityBehaviour.GetCallbackMask)
         std::unordered_map<std::string, uint32_t> m_ReplicatedFieldCounts; // per class (EntityBehaviour.NetReplicatedFieldCount)
         std::vector<uint8_t> m_NetBuffer = std::vector<uint8_t>(4096); // the scripts write their replicated fields into it

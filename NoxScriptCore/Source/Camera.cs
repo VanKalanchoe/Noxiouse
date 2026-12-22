@@ -4,7 +4,7 @@ namespace Nox;
 /// The scene's primary camera seen from the screen (Unreal's DeprojectScreenPositionToWorld): the ray through a pixel of the game's view
 /// -- to pick, dig or shoot where the player clicks (<see cref="Input.MousePosition"/>) or where the view's centre is.
 /// </summary>
-public static class Camera
+public static partial class Camera
 {
     /// <summary>The game's view in pixels (the editor's viewport, the game's window); (0, 0) before the first frame.</summary>
     public static Vector2 ViewSize => InternalCalls.CameraViewSize();
@@ -16,4 +16,13 @@ public static class Camera
     /// </summary>
     public static bool ScreenPointToRay(Vector2 screenPosition, out Vector3d origin, out Vector3 direction) =>
         InternalCalls.CameraScreenPointToRay(screenPosition, out origin, out direction);
+
+    /// <summary>
+    /// The primary camera's vertical field of view in degrees (a perspective camera): a zoom when aiming, a wider view when running.
+    /// </summary>
+    public static float FieldOfView
+    {
+        get => InternalCallsGame.GetFieldOfView();
+        set => InternalCallsGame.SetFieldOfView(value);
+    }
 }

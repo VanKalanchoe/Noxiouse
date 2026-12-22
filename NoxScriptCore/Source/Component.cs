@@ -39,7 +39,8 @@ internal enum ComponentType
     CircleRenderer = 35,
     Camera = 36,
     BoxCollider2D = 37,
-    CircleCollider2D = 38
+    CircleCollider2D = 38,
+    Light = 39
 }
 
 public abstract class Component

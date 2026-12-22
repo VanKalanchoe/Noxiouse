@@ -21,7 +21,7 @@ public class SaveData
 public class SaveDataV1 { public int Coins; public int Removed; }
 public class SaveDataV2 { public int Coins; public int Added = 5; }
 
-public static class Program
+public static partial class Program
 {
     static int s_Checks, s_Failed;
 
@@ -38,6 +38,9 @@ public static class Program
         try
         {
             Run(folder);
+            RunTweens();
+            RunTimers();
+            RunMaths();
         }
         finally
         {

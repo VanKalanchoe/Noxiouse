@@ -1385,7 +1385,7 @@ internal static unsafe class InternalCalls
     // Matches Coral::String without making the public Nox API depend on
     // Coral.Managed. The allocation lives only for the duration of the call.
     [StructLayout(LayoutKind.Explicit, Size = 16)]
-    private struct NativeString : IDisposable
+    internal struct NativeString : IDisposable
     {
         [FieldOffset(0)] private IntPtr _data;
         [FieldOffset(8)] private uint _isDisposed;

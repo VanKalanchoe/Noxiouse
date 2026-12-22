@@ -20,6 +20,16 @@ public abstract class EntityBehaviour
     public bool TryGetComponent<T>(out T? component) where T : Component, new() =>
         new Entity(EntityID).TryGetComponent(out component);
 
+    public T AddComponent<T>() where T : Component, new() => Self.AddComponent<T>();
+    /// <summary>Another script on this entity (<see cref="Entity.GetScript{T}"/>).</summary>
+    public T? GetScript<T>() where T : class => Self.GetScript<T>();
+    /// <summary>This entity's transform.</summary>
+    public TransformComponent Transform => Self.Transform;
+
+    // The engine, before OnCreate and after OnDestroy.
+    internal void RegisterScript() => ScriptRegistry.Add(this);
+    internal void UnregisterScript() => ScriptRegistry.Remove(this);
+
     public Entity FindChild(string path) => new(InternalCalls.FindChild(EntityID, path));
 
     // ---------------------------------------------------------------------------------------------------------------- multiplayer
@@ -273,13 +283,60 @@ public abstract class EntityBehaviour
     /// </summary>
     protected virtual void OnAnimationEvent(string name) { }
 
-    // Which of the optional callbacks the script's class implements (1: OnFixedUpdate, 2: OnLateUpdate): the engine calls only
+    /// <summary>A 3D body began to touch this entity's (both solid). Called on both entities' scripts, before OnUpdate.</summary>
+    protected virtual void OnCollisionEnter(Collision collision) { }
+    /// <summary>They no longer touch. <paramref name="other"/> may be destroyed already (<see cref="Entity.Exists"/>).</summary>
+    protected virtual void OnCollisionExit(Entity other) { }
+    /// <summary>
+    /// A moving 3D body or a character went into a trigger (a Rigid Body 3D with <b>Is Sensor</b>): called on the trigger's scripts with
+    /// what entered, and on what entered with the trigger.
+    /// </summary>
+    protected virtual void OnTriggerEnter(Entity other) { }
+    /// <summary>It left the trigger again, or was destroyed inside it (<see cref="Entity.Exists"/>).</summary>
+    protected virtual void OnTriggerExit(Entity other) { }
+    /// <summary>A 2D body or character began to touch this entity's (both solid). Called on both entities' scripts, after the frame's physics, before OnLateUpdate.</summary>
+    protected virtual void OnCollisionEnter2D(Collision2D collision) { }
+    /// <summary>They no longer touch. <paramref name="other"/> may be destroyed already.</summary>
+    protected virtual void OnCollisionExit2D(Entity other) { }
+    /// <summary>A 2D body went into a 2D trigger: called on both entities' scripts with the other.</summary>
+    protected virtual void OnTriggerEnter2D(Entity other) { }
+    /// <summary>It left the 2D trigger again, or was destroyed inside it (<see cref="Entity.Exists"/>).</summary>
+    protected virtual void OnTriggerExit2D(Entity other) { }
+
+    // The engine's PhysicsScriptEvent, in its order (ScriptTypes.h).
+    internal void DispatchPhysicsEvent(int kind, ulong otherID, double pointX, double pointY, double pointZ, float normalX, float normalY, float normalZ,
+                                       float impactSpeed)
+    {
+        var other = new Entity(otherID);
+        switch (kind)
+        {
+            case 0: OnCollisionEnter2D(new Collision2D(other, new Vector2((float)pointX, (float)pointY), new Vector2(normalX, normalY), impactSpeed)); break;
+            case 1: OnCollisionExit2D(other); break;
+            case 2: OnTriggerEnter2D(other); break;
+            case 3: OnTriggerExit2D(other); break;
+            case 4: OnCollisionEnter(new Collision(other, new Vector3d(pointX, pointY, pointZ), new Vector3(normalX, normalY, normalZ), impactSpeed)); break;
+            case 5: OnCollisionExit(other); break;
+            case 6: OnTriggerEnter(other); break;
+            case 7: OnTriggerExit(other); break;
+        }
+    }
+
+    // Which of the optional callbacks the script's class implements (1: OnFixedUpdate, 2: OnLateUpdate, 1 << (8 + n): physics event n): the engine calls only
     // those, once per class.
     internal int GetCallbackMask()
     {
         int mask = 0;
         if (Overrides(nameof(OnFixedUpdate))) mask |= 1;
         if (Overrides(nameof(OnLateUpdate))) mask |= 2;
+        // (from bit 8 on: DispatchPhysicsEvent's kinds)
+        string[] physics =
+        {
+            nameof(OnCollisionEnter2D), nameof(OnCollisionExit2D), nameof(OnTriggerEnter2D), nameof(OnTriggerExit2D),
+            nameof(OnCollisionEnter), nameof(OnCollisionExit), nameof(OnTriggerEnter), nameof(OnTriggerExit),
+        };
+        for (int kind = 0; kind < physics.Length; ++kind)
+            if (Overrides(physics[kind]))
+                mask |= 1 << (8 + kind);
         return mask;
     }
 

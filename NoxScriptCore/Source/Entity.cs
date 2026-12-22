@@ -1,9 +1,12 @@
 namespace Nox;
 
-public readonly struct Entity
+public readonly struct Entity : IEquatable<Entity>
 {
     public ulong ID { get; }
+    /// <summary>Names an entity (found, created...). It may be destroyed since: <see cref="Exists"/>.</summary>
     public bool IsValid => ID != 0;
+    /// <summary>In the scene now. An entity destroyed this frame still is until the frame's script update ends.</summary>
+    public bool Exists => ID != 0 && InternalCallsEntity.Exists(ID);
 
     internal Entity(ulong id) => ID = id;
 
@@ -37,6 +40,67 @@ public readonly struct Entity
         return true;
     }
 
+    /// <summary>
+    /// Gives the entity a component with its default settings and returns it; one it has already is returned as it is. It works at once: a
+    /// Rigidbody 2D has its body, a sprite is drawn this frame.
+    /// </summary>
+    public T AddComponent<T>() where T : Component, new()
+    {
+        T component = new();
+        if (!InternalCallsEntity.AddComponent(ID, component.Type))
+            throw new InvalidOperationException($"Entity {ID}: {typeof(T).Name} could not be added (the entity is gone, or not called from the main thread).");
+        component.Bind(ID);
+        return component;
+    }
+
+    /// <summary>Takes a component away. False when it has none.</summary>
+    public bool RemoveComponent<T>() where T : Component, new() => InternalCallsEntity.RemoveComponent(ID, new T().Type);
+
+    /// <summary>Its transform (<see cref="GetComponent{T}"/> of the Transform).</summary>
+    public TransformComponent Transform => GetComponent<TransformComponent>();
+
+    /// <summary>
+    /// A script running on the entity by its class, a base class or an interface; null when there is none:
+    /// <c>hit.Entity.GetScript&lt;IDamageable&gt;()?.Damage(1);</c>
+    /// </summary>
+    public T? GetScript<T>() where T : class => ScriptRegistry.Find<T>(ID);
+
+    public bool TryGetScript<T>([System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out T? script) where T : class =>
+        (script = ScriptRegistry.Find<T>(ID)) != null;
+
+    /// <summary>Puts a script on the entity. Its OnCreate runs when this frame's script update ends; until then <see cref="GetScript{T}"/> does not find it.</summary>
+    public void AddScript<T>() where T : EntityBehaviour, new() => InternalCallsEntity.AddScript(ID, typeof(T).FullName!);
+
+    public string Name
+    {
+        get => InternalCallsEntity.GetName(ID);
+        set => InternalCallsEntity.SetName(ID, value);
+    }
+
+    /// <summary>The entity it is under in the hierarchy; an invalid one at the top.</summary>
+    public Entity Parent => new(InternalCallsEntity.GetParent(ID));
+
+    /// <summary>
+    /// Puts it under another entity (<c>default</c>: to the top) and leaves it where it is in the world. With
+    /// <paramref name="keepWorldTransform"/> off it keeps its local position, rotation and scale: a thing put into a hand.
+    /// </summary>
+    public void SetParent(Entity parent, bool keepWorldTransform = true) => InternalCallsEntity.SetParent(ID, parent.ID, keepWorldTransform);
+
+    public int ChildCount => InternalCallsEntity.GetChildCount(ID);
+    /// <summary>A child by its place (0 to <see cref="ChildCount"/> - 1); an invalid entity outside.</summary>
+    public Entity GetChild(int index) => new(InternalCallsEntity.GetChild(ID, index));
+
+    /// <summary>Destroys it and what is under it at the end of this frame's script update.</summary>
+    public void Destroy() => InternalCalls.DestroyEntity(ID);
+
+    public static bool operator ==(Entity a, Entity b) => a.ID == b.ID;
+    public static bool operator !=(Entity a, Entity b) => a.ID != b.ID;
+    public bool Equals(Entity other) => ID == other.ID;
+    public override bool Equals(object? other) => other is Entity entity && ID == entity.ID;
+    public override int GetHashCode() => ID.GetHashCode();
+    public override string ToString() => IsValid ? $"{Name} ({ID})" : "no entity";
+
+    /// <summary>A child by its name, or a path of names below it ("Arm/Hand"); an invalid entity when there is none.</summary>
     public Entity FindChild(string path) => new(InternalCalls.FindChild(ID, path));
 
     /// <summary>

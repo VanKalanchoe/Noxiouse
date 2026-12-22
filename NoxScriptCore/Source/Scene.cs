@@ -14,6 +14,25 @@ public static class Scene
     /// <summary>An empty entity (just a transform) at a position, e.g. to show a <see cref="Mesh"/> on.</summary>
     public static Entity CreateEntity(string name, Vector3d position) => new(InternalCalls.CreateEntity(name, position));
 
+    /// <summary>
+    /// An entity with a Sprite Renderer showing a texture ("Sprites/Coin.png") at its own size: one pixel is one world unit
+    /// (<see cref="SpriteRendererComponent.PixelsPerUnit"/> 1). "": a plain square of one unit to scale and tint.
+    /// </summary>
+    public static Entity CreateSprite(string name, string texturePath, Vector3d position) =>
+        new(InternalCallsEntity.CreateSprite(name, texturePath, position));
+
+    /// <summary>
+    /// An entity of the scene by its name; an invalid one when there is none. It looks through the whole scene: keep what it returns
+    /// (or give the script an [Expose] Entity field).
+    /// </summary>
+    public static Entity FindEntity(string name) => new(InternalCallsEntity.FindEntity(name));
+
+    /// <summary>The same as <see cref="Entity.AddComponent{T}"/>.</summary>
+    public static T AddComponent<T>(Entity entity) where T : Component, new() => entity.AddComponent<T>();
+
+    /// <summary>Every running script of a class, base class or interface, in no order (a new list: not for every frame).</summary>
+    public static List<T> FindScripts<T>() where T : class => ScriptRegistry.FindAll<T>();
+
     /// <summary>Destroys the entity (and its children) at the end of this frame's script update.</summary>
     public static void Destroy(Entity entity) => InternalCalls.DestroyEntity(entity.ID);
 
