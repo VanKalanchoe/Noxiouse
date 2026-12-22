@@ -1,5 +1,7 @@
 #include "Scene.h"
 #include "NoxCore/UI/GameUIManager.h"
+#include "NoxCore/Core/GameControl.h"
+#include "WorldTransforms.h"
 
 #include <atomic>
 #include "ModelInstance.h"
@@ -26,6 +28,7 @@
 #include "NoxCore/Audio/AudioEngine.h"
 #include "NoxCore/Audio/AudioGraph.h"
 #include "NoxCore/Audio/AudioMixer.h"
+#include "NoxCore/Audio/GameMusic.h"
 #include "NoxCore/Audio/SpatialAudio.h"
 #include "NoxCore/Asset/Material.h"
 #include "NoxCore/Asset/VolumeAsset.h"
@@ -33,6 +36,7 @@
 #include "NoxCore/Renderer/Mesh.h"
 #include "NoxCore/NodeGraph/NodeGraphAsset.h"
 #include "NoxCore/Physics/Physics2D.h"
+#include "NoxCore/Physics/Physics2DWorld.h"
 #include "NoxCore/Tilemap/TilemapData.h"
 #include "NoxCore/Physics/Physics3DScene.h"
 #include "NoxCore/Profiling/Profiler.h"
@@ -567,7 +571,7 @@ namespace Nox
         // too -- the parallel Submit systems exclude InactiveInHierarchy / EditorHiddenInHierarchy: without these storages two
         // workers created them at once in a scene where nothing was hidden yet (a crash in SubmitParticles' trail view).
         CreateComponentStorages(ComponentGroup<InactiveInHierarchyComponent, EditorHiddenInHierarchyComponent, EditorHiddenComponent, LevelComponent,
-                                               VoxelPieceComponent>{}, m_Registry);
+                                               VoxelPieceComponent, Repeat2DComponent>{}, m_Registry);
 
         // The GPU scene follows mesh entities through their components' signals: added, replaced or patched, removed.
         m_SceneID = s_NextSceneID++;
@@ -605,6 +609,25 @@ namespace Nox
         m_Registry.on_destroy<CollisionFilter3DComponent>().connect<&Scene::OnPhysics3DComponentChanged>(*this);
         m_Registry.on_construct<CharacterController3DComponent>().connect<&Scene::OnPhysics3DComponentChanged>(*this);
         m_Registry.on_destroy<CharacterController3DComponent>().connect<&Scene::OnPhysics3DComponentChanged>(*this);
+        m_Registry.on_construct<RigidBody2DComponent>().connect<&Scene::OnPhysics2DComponentChanged>(*this);
+        m_Registry.on_destroy<RigidBody2DComponent>().connect<&Scene::OnPhysics2DComponentChanged>(*this);
+        m_Registry.on_construct<CharacterBody2DComponent>().connect<&Scene::OnPhysics2DComponentChanged>(*this);
+        m_Registry.on_destroy<CharacterBody2DComponent>().connect<&Scene::OnPhysics2DComponentChanged>(*this);
+        m_Registry.on_construct<BoxCollider2DComponent>().connect<&Scene::OnPhysics2DComponentChanged>(*this);
+        m_Registry.on_destroy<BoxCollider2DComponent>().connect<&Scene::OnPhysics2DComponentChanged>(*this);
+        m_Registry.on_construct<CircleCollider2DComponent>().connect<&Scene::OnPhysics2DComponentChanged>(*this);
+        m_Registry.on_destroy<CircleCollider2DComponent>().connect<&Scene::OnPhysics2DComponentChanged>(*this);
+        m_Registry.on_construct<CapsuleCollider2DComponent>().connect<&Scene::OnPhysics2DComponentChanged>(*this);
+        m_Registry.on_destroy<CapsuleCollider2DComponent>().connect<&Scene::OnPhysics2DComponentChanged>(*this);
+        m_Registry.on_construct<PolygonCollider2DComponent>().connect<&Scene::OnPhysics2DComponentChanged>(*this);
+        m_Registry.on_destroy<PolygonCollider2DComponent>().connect<&Scene::OnPhysics2DComponentChanged>(*this);
+        m_Registry.on_construct<SplineCollider2DComponent>().connect<&Scene::OnPhysics2DComponentChanged>(*this);
+        m_Registry.on_destroy<SplineCollider2DComponent>().connect<&Scene::OnPhysics2DComponentChanged>(*this);
+        m_Registry.on_construct<Joint2DComponent>().connect<&Scene::OnPhysics2DComponentChanged>(*this);
+        m_Registry.on_destroy<Joint2DComponent>().connect<&Scene::OnPhysics2DComponentChanged>(*this);
+        m_Registry.on_construct<InactiveInHierarchyComponent>().connect<&Scene::OnPhysics2DComponentChanged>(*this);
+        m_Registry.on_destroy<InactiveInHierarchyComponent>().connect<&Scene::OnPhysics2DComponentChanged>(*this);
+        m_Registry.on_destroy<TilemapComponent>().connect<&Scene::OnPhysics2DComponentChanged>(*this);
         m_Registry.on_destroy<AudioSourceComponent>().connect<&Scene::OnAudioSourceDestroyed>(*this);
         m_Registry.on_destroy<SplineMeshComponent>().connect<&Scene::OnSplineMeshDestroyed>(*this);
         m_Registry.on_destroy<SplineInstancerComponent>().connect<&Scene::OnSplineInstancerDestroyed>(*this);
@@ -911,8 +934,9 @@ namespace Nox
                 m_Physics3DScene->DestroyCharacter(entity);
             m_Physics3DScene->RemoveMeshCollider(entity);
         }
-        // Its 2D body (it stayed in the Box2D world, still colliding, after its entity was gone).
-        Destroy2DBodies(entity);
+        // Its 2D body, and what touched it hears of the end.
+        if (m_Physics2D)
+            m_Physics2D->OnEntityDestroyed(entity);
         if (m_IsRunning && entity.HasComponent<ScriptComponent>())
             ScriptEngine::OnDestroyEntity(entity);
 
@@ -1025,11 +1049,6 @@ namespace Nox
             return {};
 
         // The entities of a prefab placed while the scene runs start like the ones it began with.
-        if (b2World_IsValid(m_PhysicsWorldID))
-        {
-            for (Entity entity : spawned)
-                CreatePhysics2DBody(entity);
-        }
         if (m_Physics3DScene)
         {
             for (Entity entity : spawned)
@@ -1192,13 +1211,14 @@ namespace Nox
         // (SyncPendingPhysics3D), 2D bodies, particles, timelines, and the scripts after the script loop.
         for (UUID id : heldPhysics)
             m_PendingPhysics3D.insert(id);
+        if (m_Physics2D)
+            m_Physics2D->AddPending(streamed.HeldPhysics2D);
+        streamed.HeldPhysics2D.clear();
         for (UUID id : created)
         {
             Entity entity = GetEntityByUUID(id);
             if (!entity)
                 continue;
-            if (b2World_IsValid(m_PhysicsWorldID))
-                CreatePhysics2DBody(entity);
             if (entity.HasComponent<ParticleEmitterComponent>())
                 ParticleSystem::Restart(entity.GetComponent<ParticleEmitterComponent>());
             if (entity.HasComponent<TimelinePlayerComponent>() && m_TimelinesRunning)
@@ -1425,6 +1445,14 @@ namespace Nox
         //    are held until the level is complete: a crate made before the floor below it fell through. A world cell is built, then
         //    -- its target activated -- waits for its assets (Play / Simulate) and goes into the world (StepWorldCell).
         const auto start = std::chrono::steady_clock::now();
+        auto takePending2D = [&] { return m_Physics2D ? m_Physics2D->TakePending() : std::vector<entt::entity>(); };
+        auto holdPending2D = [&](StreamedLevel& level, const std::vector<entt::entity>& before)
+        {
+            const std::vector<entt::entity> held = takePending2D();
+            level.HeldPhysics2D.insert(level.HeldPhysics2D.end(), held.begin(), held.end());
+            if (m_Physics2D)
+                m_Physics2D->AddPending(before);
+        };
         for (size_t index = 0; index < m_Levels.size(); ++index)
         {
             StreamedLevel& streamed = m_Levels[index];
@@ -1437,9 +1465,11 @@ namespace Nox
             {
                 std::unordered_set<UUID> pendingBefore = std::move(m_PendingPhysics3D);
                 m_PendingPhysics3D.clear();
+                const std::vector<entt::entity> pending2DBefore = takePending2D();
                 const CellStep step = StepWorldCell(streamed, LevelStreamingBudgetMs - spent, deltaTime, m_WorldStreaming);
                 streamed.HeldPhysics.insert(streamed.HeldPhysics.end(), m_PendingPhysics3D.begin(), m_PendingPhysics3D.end());
                 m_PendingPhysics3D = std::move(pendingBefore);
+                holdPending2D(streamed, pending2DBefore);
                 if (step == CellStep::Failed)
                 {
                     RemoveWorldCellFromWorld(streamed);
@@ -1459,9 +1489,11 @@ namespace Nox
                 // A sub-level from the editor's copy (StartLevelLoad): its entities copied in, a slice a frame.
                 std::unordered_set<UUID> pendingBefore = std::move(m_PendingPhysics3D);
                 m_PendingPhysics3D.clear();
+                const std::vector<entt::entity> pending2DBefore = takePending2D();
                 const bool activated = ActivateWorldCellEntities(streamed, LevelStreamingBudgetMs - spent);
                 streamed.HeldPhysics.insert(streamed.HeldPhysics.end(), m_PendingPhysics3D.begin(), m_PendingPhysics3D.end());
                 m_PendingPhysics3D = std::move(pendingBefore);
+                holdPending2D(streamed, pending2DBefore);
                 if (!activated)
                     continue;
                 FinishLevelLoad(streamed, streamed.ActivatedEntities, streamed.HeldPhysics);
@@ -1474,9 +1506,11 @@ namespace Nox
             }
             std::unordered_set<UUID> pendingBefore = std::move(m_PendingPhysics3D);
             m_PendingPhysics3D.clear();
+            const std::vector<entt::entity> pending2DBefore = takePending2D();
             const bool done = streamed.Loader->Step(LevelStreamingBudgetMs - spent);
             streamed.HeldPhysics.insert(streamed.HeldPhysics.end(), m_PendingPhysics3D.begin(), m_PendingPhysics3D.end());
             m_PendingPhysics3D = std::move(pendingBefore);
+            holdPending2D(streamed, pending2DBefore);
             if (!done)
                 continue;
             if (streamed.Loader->Failed())
@@ -1511,6 +1545,24 @@ namespace Nox
             if (entity && entity.HasComponent<ScriptComponent>())
                 ScriptEngine::OnCreateEntity(entity);
         }
+        const std::vector<std::pair<UUID, std::string>> added = std::move(m_PendingScriptAdds);
+        m_PendingScriptAdds.clear();
+        for (const auto& [id, className] : added)
+        {
+            Entity entity = GetEntityByUUID(id);
+            if (!entity)
+                continue;
+            if (!entity.HasComponent<ScriptComponent>())
+                entity.AddComponent<ScriptComponent>();
+            entity.GetComponent<ScriptComponent>().ClassNames.push_back(className);
+            ScriptEngine::OnAddScript(entity, className);
+        }
+    }
+
+    void Scene::AddScript(Entity entity, const std::string& className)
+    {
+        if (entity && m_IsRunning)
+            m_PendingScriptAdds.emplace_back(entity.GetUUID(), className);
     }
 
     void Scene::FlushPendingDestroy()
@@ -1537,6 +1589,8 @@ namespace Nox
         ApplyActiveChanges();        // switched-off entities make no bodies
         UpdateWorldTransformsNow();  // the bodies and characters are made where the entities are
         m_IsRunning = true;
+        m_Clock = {};
+        m_InsideTriggers3D.clear();
         OnPhysics2DStart();
         OnPhysics3DStart();
         StartTimelines();
@@ -1581,6 +1635,7 @@ namespace Nox
 
     void Scene::OnRuntimeStop()
     {
+        GameControl::Reset(); // (Esc quits again; a quit asked for in the last frame is done with)
         m_IsRunning = false;
         m_WorldStreaming = false;
         m_TimelinesRunning = false;
@@ -1632,9 +1687,20 @@ namespace Nox
         OnPhysics3DStop();
     }
 
-    void Scene::OnUpdateRuntime(Timestep ts)
+    void Scene::OnUpdateRuntime(Timestep realTime)
     {
         const bool step = !m_IsPaused || m_StepFrames-- > 0;
+        GetGameUI().DispatchInjectedInput(*this, m_ViewportWidth, m_ViewportHeight);
+        // The world's time (Time.Scale); what a script sets now counts from the next frame, so one frame has one speed.
+        const Timestep ts(static_cast<float>(realTime) * GetTimeScale());
+        if (step)
+        {
+            m_Clock.DeltaTime = ts;
+            m_Clock.UnscaledDeltaTime = realTime;
+            m_Clock.Elapsed += static_cast<double>(m_Clock.DeltaTime);
+            m_Clock.UnscaledElapsed += static_cast<double>(m_Clock.UnscaledDeltaTime);
+            ++m_Clock.Frame;
+        }
         uint32_t frameTicks = 0;
         uint64_t frameTickBase = m_SimScheduler.GetCurrentTick();
         if (step)
@@ -1659,13 +1725,18 @@ namespace Nox
             }
             // The frame's fixed ticks (AdvanceTicks -> SimScheduler): OnFixedUpdate and PrePhysics for each,
             // 3D physics steps as many in RunUpdateSystems; then OnUpdate once.
-            frameTicks = AdvanceTicks(static_cast<float>(ts));
+            frameTicks = AdvanceTicks(static_cast<float>(realTime)); // (the scheduler scales it)
             frameTickBase = frameTicks > 0 ? (m_SimScheduler.GetLastStepFirstTick() - 1) : m_SimScheduler.GetCurrentTick();
             const bool hasCppSim = m_SimScheduler.GetRegisteredSystemCount() > 0;
             const bool hasCsSim = ScriptEngine::GetSimulationSystemCount() > 0;
             const float fixedDeltaF = static_cast<float>(m_SimScheduler.GetFixedDelta());
+            // (2D physics steps between the ticks' OnFixedUpdates, the last tick after OnUpdate: UpdatePhysics2D)
+            if (m_Physics2D)
+                m_Physics2D->BeginFrame(frameTicks);
             for (uint32_t tick = 0; tick < frameTicks; ++tick)
             {
+                if (m_Physics2D)
+                    m_Physics2D->BeginTick();
                 if (hasCppSim || hasCsSim)
                 {
                     const SimTickContext ctx = m_SimScheduler.MakeContext(frameTickBase + tick + 1);
@@ -1677,7 +1748,12 @@ namespace Nox
                     if (m_Registry.valid(handle) && IsActiveInHierarchy(handle))
                         ScriptEngine::OnFixedUpdateEntity(Entity(handle, this), fixedDeltaF);
                 }
+                if (m_Physics2D)
+                    m_Physics2D->EndFixedUpdate();
             }
+            if (m_Physics2D && frameTicks > 0)
+                m_Physics2D->ShowDrawnPoses();
+            ScriptEngine::OnScriptClock(m_Clock.DeltaTime, m_Clock.UnscaledDeltaTime); // timers and tweens
             for (entt::entity handle : scriptEntities)
             {
                 if (m_Registry.valid(handle) && IsActiveInHierarchy(handle))
@@ -1685,10 +1761,13 @@ namespace Nox
             }
             // Both run here, outside every script call: they call into managed code (OnCreate / OnDestroy).
             StartPendingScripts();
+            ScriptEngine::OnScriptClockShowNew(); // (a fade-in begun this frame is not seen at full strength for one)
             FlushPendingDestroy();
         }
         UpdateVoxelWorld();
         UpdateVoxelPieces(step ? static_cast<float>(ts) : 0.0f);
+        if (step)
+            UpdatePhysics2D();
         RunUpdateSystems(ts, step, step);
         if (step)
         {
@@ -1740,6 +1819,7 @@ namespace Nox
             }
 
             DispatchPhysics2DEvents(); // OnCollisionEnter2D, OnTriggerEnter2D, ... of this frame's steps
+            DispatchPhysics3DEvents(frameTicks);
 
             // OnLateUpdate: after physics, animation and the transforms of this frame. What it moves is propagated again, so
             // a following camera shows where its target is this frame, not the one before.
@@ -1791,7 +1871,8 @@ namespace Nox
         {
             m_renderer->BeginScene(*mainCamera, cameraTransform);
             RunSubmitSystems();
-            GetGameUI().SyncAndUpdate(*this, m_renderer, m_renderer2D, static_cast<float>(ts), true, m_ViewportWidth, m_ViewportHeight);
+            // (real time: menus move while the world stands still)
+            GetGameUI().SyncAndUpdate(*this, m_renderer, m_renderer2D, static_cast<float>(realTime), true, m_ViewportWidth, m_ViewportHeight);
             m_renderer->EndScene();
         }
     }
@@ -1807,6 +1888,9 @@ namespace Nox
             AdvanceTicks(static_cast<float>(ts)); // the physics' ticks (no scripts run in Simulate)
         }
         UpdateVoxelWorld();
+        Update2DView();
+        if (step)
+            UpdatePhysics2D();
         RunUpdateSystems(ts, step, step);
         SyncGpuScene();
         UpdateAudio(glm::translate(glm::dmat4(1.0), camera.GetPosition()) * glm::dmat4(glm::toMat4(camera.GetOrientation())));
@@ -1827,6 +1911,7 @@ namespace Nox
                 UpdateLevelStreaming(nullptr, static_cast<float>(ts));
         }
         UpdateVoxelWorld();
+        Update2DView();
         RunUpdateSystems(ts, false, true);
         SyncGpuScene();
 
@@ -1839,10 +1924,7 @@ namespace Nox
     void Scene::RegisterSystems()
     {
         using NoxTasks::ComponentAccess;
-        // Game Update. Declared access orders them: Physics 2D/3D and Animation write transforms, propagation reads them.
-        m_UpdateSystems.AddSystem("Physics 2D",
-            ComponentAccess().Read<RigidBody2DComponent>().Write<CharacterBody2DComponent, TransformComponent, DirtyTransformComponent>(),
-            [this]() { UpdatePhysics2D(); });
+        // Game Update. (2D physics ran just before: UpdatePhysics2D.) Declared access orders them: Physics 3D and Animation write transforms, propagation reads them.
         m_UpdateSystems.AddSystem("Physics 3D",
             ComponentAccess().Read<RigidBody3DComponent>().Write<CharacterController3DComponent, TransformComponent, DirtyTransformComponent>(),
             [this]() { UpdatePhysics3D(); });
@@ -5591,6 +5673,7 @@ namespace Nox
         m_AcousticBatches.clear();
         m_PendingOneShots.clear();
         m_OneShotVoices.clear();
+        m_GameSounds.clear();
         for (auto handle : m_Registry.view<AudioSourceComponent>())
         {
             auto& source = m_Registry.get<AudioSourceComponent>(handle);
@@ -5871,9 +5954,11 @@ namespace Nox
         // Impacts: each body with an Impact Sound that began a contact at Min Speed or faster (once per Cooldown).
         if (m_Physics3DScene)
         {
+            // (in Play, DispatchPhysics3DEvents has taken this frame's for the scripts already)
             std::vector<PhysicsContact3D> contacts;
             m_Physics3DScene->TakeContacts(contacts);
-            for (const PhysicsContact3D& contact : contacts)
+            m_FrameContacts3D.insert(m_FrameContacts3D.end(), contacts.begin(), contacts.end());
+            for (const PhysicsContact3D& contact : m_FrameContacts3D)
             {
                 for (Entity entity : { contact.A, contact.B })
                 {
@@ -5893,6 +5978,7 @@ namespace Nox
                     PlayOneShot(impact->Sound, desc);
                 }
             }
+            m_FrameContacts3D.clear();
         }
 
         // Play Sound notifies the animators crossed this frame (only a frame the animations stepped: a paused one keeps last frame's).
@@ -5969,6 +6055,7 @@ namespace Nox
         NOX_PROFILE_SCOPE("Update Audio");
         // Paused, the game's voices hold where they are (the UI bus plays on).
         AudioEngine::SetGroupPaused(NoxAudio::AudioVoiceGroup::Game, m_IsPaused);
+        AudioEngine::SetGroupPaused(NoxAudio::AudioVoiceGroup::Music, m_IsPaused);
 
         glm::dmat4 listener = cameraWorld;
         for (auto handle : m_Registry.view<AudioListenerComponent, WorldTransformComponent>(entt::exclude<InactiveInHierarchyComponent>))
@@ -6004,6 +6091,8 @@ namespace Nox
         };
 
         PlayEventSounds();
+        GameMusic::Update();
+        UpdateGameSounds(blend);
 
         // One-shots whose sound has come in since.
         std::erase_if(m_PendingOneShots, [this](PendingOneShot& shot) { return StartOneShot(shot); });
@@ -7364,9 +7453,7 @@ namespace Nox
         if (!camera || !camera.HasComponent<TransformComponent>())
             return false;
         // The camera's world matrix as it is now (a script may have moved it this frame, before the transforms are propagated).
-        const glm::dmat4 world = camera.HasComponent<WorldTransformComponent>() && camera.GetParent()
-                                     ? camera.GetComponent<WorldTransformComponent>().WorldMatrix
-                                     : camera.GetComponent<TransformComponent>().GetTransform();
+        const glm::dmat4 world = CurrentWorldMatrix(camera);
         const SceneCamera& projection = camera.GetComponent<CameraComponent>().Camera;
         const float ndcX = normalized.x * 2.0f - 1.0f;
         const float ndcY = 1.0f - normalized.y * 2.0f;

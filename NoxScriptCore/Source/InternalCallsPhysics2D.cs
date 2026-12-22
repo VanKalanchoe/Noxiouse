@@ -8,7 +8,7 @@ internal static unsafe class InternalCallsPhysics2D
     internal enum BodyAction { Force = 0, ForceAtPoint, Impulse, ImpulseAtPoint, Torque, AngularImpulse }
     internal enum Character { Velocity = 0, OnFloor, OnWall, OnCeiling, FloorNormal, WallNormal, PlatformVelocity, Mode, MaxSlopeDegrees, SnapDistance, MaxSlides, PushBodies, PushForce, CollisionCount, Position }
     internal enum Collider { Offset = 0, Size, Radius, Height, Horizontal, Density, Friction, Restitution, IsTrigger, OneWay }
-    internal enum Joint { Type = 0, Anchor, ConnectedAnchor, Axis, EnableLimit, Limit, EnableMotor, MotorSpeed, MaxMotorForce, EnableSpring, SpringHertz, SpringDamping, CollideConnected }
+    internal enum Joint { Type = 0, Anchor, ConnectedAnchor, Axis, EnableLimit, Limit, EnableMotor, MotorSpeed, MaxMotorForce, EnableSpring, SpringHertz, SpringDamping, CollideConnected, AutoConnectedAnchor }
 
 #pragma warning disable CS0649 // Assigned by Coral when the assembly is loaded.
     private static delegate*<ulong, int, Vector2*, void> Body_Get;

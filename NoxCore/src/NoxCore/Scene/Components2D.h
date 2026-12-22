@@ -39,9 +39,10 @@ namespace Nox
         bool Started = false;
         bool Finished = false;
         int32_t Frame = 0;
-        float FrameTime = 0.0f; // seconds into the frame
+        float FrameTime = 0.0f; // into the frame, in frames (SpriteFrame::Duration's unit)
         int32_t Direction = 1;  // ping-pong
-        std::string AppliedAnimation;
+        bool FrameEntered = false; // the frame came up and its event was not sent yet
+        std::string AppliedAnimation; // the one Frame belongs to: another name in Animation starts that one
         std::vector<std::string> FiredEvents; // this frame's: frame events and "finished:<animation>"
     };
 
@@ -67,8 +68,12 @@ namespace Nox
         // Runtime
         float Trauma = 0.0f;
         float ShakeTime = 0.0f;
-        glm::dvec2 Position{ 0.0 };         // without shake and snapping
+        glm::dvec2 Position{ 0.0 };         // the view's centre in the world, without shake and snapping
+        glm::dvec2 Rest{ 0.0 };             // without a target: where scripts or the scene put it (its own space)
+        glm::dvec2 Applied{ 0.0 };          // what was last written to the transform (a different value there: a script moved it)
+        glm::dvec2 LastGoal{ 0.0 };         // where it was gliding to in the last update
         bool Initialized = false;
+        bool SnapNext = false;              // Camera2DComponent.Snap: no smoothing in the next update
     };
 
     // Scrolls with the camera at its own speed and repeats (Godot's Parallax2D). Children move with it.
@@ -80,9 +85,20 @@ namespace Nox
         glm::vec2 ScrollOffset{ 0.0f };
 
         // Runtime
-        glm::dvec2 Origin{ 0.0 };
+        glm::dvec2 Origin{ 0.0 };     // where it was placed: how it looks with the camera at (0, 0)
         glm::dvec2 AutoOffset{ 0.0 };
+        glm::dvec2 Applied{ 0.0 };    // what was last written to the transform (a different value there: a script moved it)
         bool Initialized = false;
+    };
+
+    // On everything drawn under a Parallax 2D that repeats (Scene::UpdateParallax2D adds and removes it): drawn once per copy, at its
+    // place + Step * (x, y) for x in First.x..Last.x and y in First.y..Last.y; (0, 0) is the entity itself. Not saved, not copied.
+    struct Repeat2DComponent
+    {
+        glm::dvec2 Step{ 0.0 };
+        glm::ivec2 First{ 0 };
+        glm::ivec2 Last{ 0 };
+        uint32_t Seen = 0; // the update that set it last
     };
 
     // A 2D light on sprites, tiles and text (Godot's PointLight2D). Only does something in a scene with an Environment 2D.
@@ -90,6 +106,7 @@ namespace Nox
     {
         enum class Kind : uint8_t { Point = 0, Spot, Directional };
         enum class Mode : uint8_t { Add = 0, Subtract };
+        bool Enabled = true;
         Kind Type = Kind::Point;
         Mode Blend = Mode::Add;
         glm::vec3 Color{ 1.0f };
@@ -133,6 +150,9 @@ namespace Nox
         bool Closed = false;
         bool RoundJoints = true;
         AssetHandle Texture = 0;           // repeated along the line
+        SpriteFilter Filter = SpriteFilter::ProjectDefault;
+        SpriteBlend Blend = SpriteBlend::Alpha;
+        bool Unlit = false;                // not touched by 2D lights
         int32_t SortingLayer = 0;
         int32_t OrderInLayer = 0;
     };
@@ -169,6 +189,7 @@ namespace Nox
         bool AnimateFrames = false;         // through its frames over the lifetime; off: a random one each
         SpriteFilter Filter = SpriteFilter::ProjectDefault;
         SpriteBlend Blend = SpriteBlend::Alpha;
+        bool Unlit = false;                 // not touched by 2D lights
         int32_t SortingLayer = 0;
         int32_t OrderInLayer = 0;
 
@@ -184,7 +205,12 @@ namespace Nox
         float EmitTime = 0.0f;
         int32_t Emitted = 0; // of the current cycle
         bool Started = false;
-        uint32_t Seed = 0;
+        uint32_t Seed = 0;   // 0: another run every time; else always the same particles
+        uint32_t Random = 0; // the generator's state
+        int32_t Burst = 0;   // Emit(count): born in the next update
+        bool Finished = false;          // One Shot: its cycle is over (Emitting stays as saved)
+        bool WasEmitting = false;       // switched on again: a new cycle
+        glm::dvec2 LastOrigin{ 0.0 };   // where the emitter was in the last update (particles are born along the way)
     };
 
     // One layer of tiles (Godot's TileMapLayer). Several layers are several entities, usually under one parent.
@@ -198,6 +224,7 @@ namespace Nox
         bool Collision = true;                  // static colliders from the tiles' shapes
         uint32_t CollisionLayer = 1;
         uint32_t CollisionMask = 0xFFFFFFFFu;
+        bool Unlit = false;                     // not touched by 2D lights
         bool YSort = false;                     // each row sorts by its y with the sprites of the layer
         int32_t SortingLayer = 0;
         int32_t OrderInLayer = 0;
@@ -260,6 +287,9 @@ namespace Nox
         UUID ConnectedBody = 0; // 0: the world
         glm::vec2 Anchor{ 0.0f };
         glm::vec2 ConnectedAnchor{ 0.0f };
+        // The connected side is held where the anchor is when the joint starts (Distance: at the connected body's own place; the world:
+        // at Connected Anchor). Off: at Connected Anchor, in the connected body's space.
+        bool AutoConnectedAnchor = true;
         glm::vec2 Axis{ 1.0f, 0.0f }; // Slider, Wheel
         bool EnableLimit = false;
         glm::vec2 Limit{ 0.0f };      // Pin: degrees; Distance / Slider / Wheel: world units
