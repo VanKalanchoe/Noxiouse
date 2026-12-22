@@ -37,7 +37,7 @@ namespace Nox
             const TextureSpecification spec = AssetManager::GetMetadata(handle).TextureSpec;
             const Ref<Project> project = Project::GetActive();
             out.Nearest = spec.pixelArt || spec.filter == TextureFilter::Nearest || (project && project->GetConfig().SpriteFilter == "Nearest");
-            out.Flipped = spec.flip;
+            out.Flipped = Assets2D::TextureFlipped(handle);
         }
         return out;
     }

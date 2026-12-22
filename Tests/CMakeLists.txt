@@ -16,6 +16,9 @@ set_target_properties(NoxToolsTest PROPERTIES RUNTIME_OUTPUT_DIRECTORY "$<TARGET
 add_dependencies(NoxToolsTest NoxEditor)
 # The Project Manager's file side (ProjectLibrary: New Project, templates, the scripts project's engine reference) -- files only.
 target_sources(NoxToolsTest PRIVATE "${CMAKE_SOURCE_DIR}/NoxEditor/src/ProjectManager/ProjectLibrary.cpp")
+# The 2D tools (Editor2DTests.inl): tile painting, ready-made entities, new assets.
+target_sources(NoxToolsTest PRIVATE "${CMAKE_SOURCE_DIR}/NoxEditor/src/Editor2D.cpp" "${CMAKE_SOURCE_DIR}/NoxEditor/src/EditorSelection.cpp"
+                                    "${CMAKE_SOURCE_DIR}/NoxEditor/src/Entities2D.cpp" "${CMAKE_SOURCE_DIR}/NoxEditor/src/Assets2D.cpp")
 # The packaged executable's Windows resources (icon, version info): built as plain data, compared with the resource compiler's bytes.
 target_sources(NoxToolsTest PRIVATE "${CMAKE_SOURCE_DIR}/NoxEditor/src/Packaging/ExecutableResources.cpp")
 # Which editor sections are open, saved per project (EditorUIState): files only.

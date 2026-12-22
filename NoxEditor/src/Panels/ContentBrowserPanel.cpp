@@ -1134,12 +1134,13 @@ namespace Nox
                 const Texture2D* texture = AssetManager::FindLoadedAsset<Texture2D>(entry.Handle);
                 if (!texture || texture->GetDescriptorIndexSlot() == ~0u)
                     return false;
-                // Kept in its proportions, centred; imported textures are stored bottom row first.
+                // Kept in its proportions, centred, the right way up.
                 const float w = static_cast<float>(std::max(texture->GetWidth(), 1u)), h = static_cast<float>(std::max(texture->GetHeight(), 1u));
                 const float scale = std::min(pic.Width() / w, pic.Height() / h);
                 const UIVec2 size{ w * scale, h * scale };
                 const UIVec2 min = pic.Center() - size * 0.5f;
-                d.AddTexturedQuad(min, min + size, texture->GetDescriptorIndexSlot(), { 0.0f, 1.0f }, { 1.0f, 0.0f });
+                const float top = Assets2D::TextureFlipped(entry.Handle) ? 1.0f : 0.0f;
+                d.AddTexturedQuad(min, min + size, texture->GetDescriptorIndexSlot(), { 0.0f, top }, { 1.0f, 1.0f - top });
                 return true;
             }
             return false;

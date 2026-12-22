@@ -18,6 +18,9 @@ namespace Nox::Assets2D
     // A picture's size in pixels as it was imported (0, 0: not known).
     glm::ivec2 TextureSize(AssetHandle texture);
 
+    // Whether its rows are stored bottom first (the texture's Flip setting): v runs up then.
+    bool TextureFlipped(AssetHandle texture);
+
     // The cell size a sheet most likely has: 16, or for a strip of one row its height; the whole picture when it is smaller.
     glm::ivec2 GuessCell(glm::ivec2 textureSize);
 
