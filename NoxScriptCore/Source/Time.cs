@@ -17,7 +17,10 @@ public static class Time
         set => InternalCallsGame.SetTimeScale(value);
     }
 
-    /// <summary>This frame's seconds of the world (what OnUpdate gets).</summary>
+    /// <summary>
+    /// This frame's seconds of the world (what OnUpdate gets). A frame that took long (a hitch) counts a tenth of a second at most, and the first
+    /// frame of Play one tick: loading is not the game's time. (Not in a networked game: its time is the session's.)
+    /// </summary>
     public static float DeltaTime => InternalCallsGame.GetClock().DeltaTime;
     /// <summary>This frame's real seconds, whatever <see cref="Scale"/> is: for menus, and for what must end a time stop.</summary>
     public static float UnscaledDeltaTime => InternalCallsGame.GetClock().UnscaledDeltaTime;
