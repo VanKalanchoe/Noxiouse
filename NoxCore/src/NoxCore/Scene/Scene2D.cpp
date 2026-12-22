@@ -118,7 +118,8 @@ namespace Nox
                     params.Mode = sprite.DrawMode;
                     params.DrawnPixels = params.Size / perPixel;
                     params.SliceBorder = sprite.SliceBorder;
-                    if (sprite.DrawMode == SpriteDrawMode::Simple && sprite.TilingFactor > 0.0f && sprite.TilingFactor != 1.0f)
+                    // (A 1 x 1 quad never repeated its picture, whatever its Tiling said: scenes from then look the same.)
+                    if (sprite.PixelsPerUnit > 0.0f && sprite.DrawMode == SpriteDrawMode::Simple && sprite.TilingFactor > 0.0f && sprite.TilingFactor != 1.0f)
                     {
                         params.Mode = SpriteDrawMode::Tiled;
                         params.DrawnPixels = pixels * sprite.TilingFactor;
