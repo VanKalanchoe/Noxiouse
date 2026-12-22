@@ -5,7 +5,9 @@
 #include <functional>
 #include <memory>
 #include <string>
+#include <map>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 #include <glm/glm.hpp>
@@ -68,6 +70,11 @@ namespace Nox
         bool DispatchKeyUp(NoxUI::UIKey key, uint16_t mods);
         bool DispatchTextInput(const std::string& utf8);
 
+        // The injected input (Input::SetInjectedCursor, SetInjectedKey, ...: an automation tool's) to the documents, as the window's
+        // events would bring it: the pointer moves, presses, releases and scrolls at the game's cursor, keys and text go to the focused
+        // element. The scene calls it at the start of its update. While there is an injected cursor the real pointer events are left out.
+        void DispatchInjectedInput(Scene& scene, uint32_t viewportW, uint32_t viewportH);
+
         // Returns true if any active screen-space or world-space game UI currently wants pointer focus.
         bool WantsCaptureMouse() const { return m_LastPointerConsumed; }
         bool WantsCaptureKeyboard() const;
@@ -79,6 +86,21 @@ namespace Nox
         std::string GetBinding(UUID entityId, const std::string& key) const;
         void BindCommand(UUID entityId, const std::string& commandName, std::function<void(const std::string&)> handler);
         void OnClick(UUID entityId, const std::string& elementName, std::function<void()> handler);
+
+        // Any reflected attribute of a named element (the .nui file's names). Kept and applied when the document is not loaded yet or is
+        // loaded again. An unknown element or attribute, or a value that does not parse: false, and an error once.
+        bool SetElementProperty(UUID entityId, const std::string& elementName, const std::string& property, const std::string& value);
+        void SetItems(UUID entityId, const std::string& key, std::vector<NoxUI::UIDataContext::DataRow> rows);
+        // The nearest named element at a viewport position ("" for none), where a named element is (min, max in viewport pixels), and
+        // the document's scale (viewport pixels per unit).
+        std::string GetElementAt(UUID entityId, float x, float y) const;
+        bool GetElementRect(UUID entityId, const std::string& elementName, glm::vec4& outMinMax) const;
+        float GetScale(UUID entityId) const;
+
+        // Gives an entity's instance a document (SyncAndUpdate does it from the component's asset).
+        void InstallDocument(UUID entityId, NoxUI::UIDocument document);
+        // Values set since the last call reach the elements: once a frame, however many were set. Counts the documents written.
+        uint32_t ApplyPendingBindings();
 
         bool SetElementText(UUID entityId, const std::string& elementName, const std::string& text);
         bool SetElementVisible(UUID entityId, const std::string& elementName, bool visible);
@@ -121,6 +143,8 @@ namespace Nox
 
             // Persisted across hot-reloads so C# bindings survive live editing in NoxStudio!
             std::unordered_map<std::string, std::string> PendingScalars;
+            std::unordered_map<std::string, std::vector<NoxUI::UIDataContext::DataRow>> PendingItems;
+            std::map<std::pair<std::string, std::string>, std::string> PendingProperties; // (element, attribute) -> value
             std::unordered_map<std::string, std::function<void(const std::string&)>> CommandHandlers;
             std::unordered_map<std::string, std::function<void()>> ClickHandlers;
         };
@@ -130,6 +154,9 @@ namespace Nox
         UIInstance* FindInstance(UUID entityId);
         const UIInstance* FindInstance(UUID entityId) const;
         void RebindHandlers(UIInstance& inst);
+        void Install(UIInstance& inst, NoxUI::UIDocument document);
+        bool ApplyProperty(UIInstance& inst, const std::string& elementName, const std::string& property, const std::string& value);
+        void ReportOnce(const std::string& message);
         bool RaycastWorldQuad(const UIInstance& inst, const glm::dvec3& rayOrigin, const glm::vec3& rayDir,
                               float& outDist, float& outPxX, float& outPxY) const;
         void SortActiveLists();
@@ -137,9 +164,13 @@ namespace Nox
         std::unordered_map<uint64_t, std::unique_ptr<UIInstance>> m_Instances;
         std::vector<UIInstance*> m_ScreenOrder; // Sorted ascending by SortOrder
         std::vector<UIInstance*> m_WorldList;
+        std::unordered_set<std::string> m_Reported;
         uint32_t m_NextWorldSlot = 2000u;
         uint32_t m_LastViewportW = 1280u;
         uint32_t m_LastViewportH = 720u;
         bool m_LastPointerConsumed = false;
+        bool m_DispatchingInjected = false;
+        // A real pointer event while an automation tool has the cursor.
+        bool IgnoresRealPointer() const;
     };
 }

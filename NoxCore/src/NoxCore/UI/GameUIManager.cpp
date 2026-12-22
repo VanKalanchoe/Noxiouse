@@ -4,7 +4,10 @@
 #include <cmath>
 #include <unordered_set>
 
+#include <SDL3/SDL_keyboard.h>
+
 #include <NoxUI/Core/UIMarkup.h>
+#include <NoxUI/Core/UIReflection.h>
 #include <NoxUI/Widgets/UIButton.h>
 #include <NoxUI/Widgets/UILabel.h>
 #include <NoxUI/Widgets/UIProgressBar.h>
@@ -13,6 +16,7 @@
 
 #include "NoxCore/Asset/AssetManager.h"
 #include "NoxCore/Asset/UIDocumentAsset.h"
+#include "NoxCore/Core/Input.h"
 #include "NoxCore/Core/Log.h"
 #include "NoxCore/Core/WorldUnits.h"
 #include "NoxCore/Math/Math.h"
@@ -80,6 +84,8 @@ namespace Nox
         // Re-apply scalar overrides set from C#/C++ scripts
         for (const auto& [k, v] : inst.PendingScalars)
             inst.Document.SampleData.Set(k, v);
+        for (const auto& [k, rows] : inst.PendingItems)
+            inst.Document.SampleData.SetItems(k, rows);
 
         // Re-apply MVVM Command handlers
         for (const auto& [cmd, fn] : inst.CommandHandlers)
@@ -94,6 +100,112 @@ namespace Nox
 
         inst.Document.SampleData.ApplyToTree(inst.Document.Root.get());
         inst.BindingsDirty = false;
+    }
+
+    void GameUIManager::Install(UIInstance& inst, NoxUI::UIDocument document)
+    {
+        inst.Document = std::move(document);
+        inst.Started = false;
+        inst.Theme = NoxUI::UITheme::CreateDefault();
+        if (!inst.Document.Css.empty())
+            inst.Theme->LoadFromCssString(inst.Document.Css);
+        inst.Context.SetTheme(inst.Theme);
+        inst.Context.SetRoot(inst.Document.Root);
+        RebindHandlers(inst);
+        for (const auto& [target, value] : inst.PendingProperties)
+            ApplyProperty(inst, target.first, target.second, value);
+    }
+
+    void GameUIManager::InstallDocument(UUID entityId, NoxUI::UIDocument document)
+    {
+        Install(GetOrCreateInstance(entityId), std::move(document));
+    }
+
+    uint32_t GameUIManager::ApplyPendingBindings()
+    {
+        uint32_t written = 0;
+        for (auto& [_, inst] : m_Instances)
+        {
+            if (!inst->BindingsDirty || !inst->Document.Root)
+                continue;
+            RebindHandlers(*inst);
+            ++written;
+        }
+        return written;
+    }
+
+    void GameUIManager::ReportOnce(const std::string& message)
+    {
+        if (m_Reported.insert(message).second)
+            NOX_CORE_ERROR("{}", message);
+    }
+
+    bool GameUIManager::ApplyProperty(UIInstance& inst, const std::string& elementName, const std::string& property, const std::string& value)
+    {
+        NoxUI::UIElement* element = NoxUI::UIMarkup::FindByName(*inst.Document.Root, elementName);
+        if (!element)
+        {
+            ReportOnce("UI Document: no element is named '" + elementName + "' (SetProperty " + property + ")");
+            return false;
+        }
+        if (!NoxUI::UIRegistry::Get().SetProperty(*element, property, value))
+        {
+            ReportOnce("UI Document: '" + elementName + "' has no attribute '" + property + "' that takes '" + value + "'");
+            return false;
+        }
+        return true;
+    }
+
+    bool GameUIManager::SetElementProperty(UUID entityId, const std::string& elementName, const std::string& property, const std::string& value)
+    {
+        UIInstance& inst = GetOrCreateInstance(entityId);
+        if (!inst.Document.Root)
+        {
+            inst.PendingProperties[{ elementName, property }] = value; // (applied, and checked, when the document is there)
+            return true;
+        }
+        if (!ApplyProperty(inst, elementName, property, value))
+            return false;
+        inst.PendingProperties[{ elementName, property }] = value;
+        return true;
+    }
+
+    void GameUIManager::SetItems(UUID entityId, const std::string& key, std::vector<NoxUI::UIDataContext::DataRow> rows)
+    {
+        UIInstance& inst = GetOrCreateInstance(entityId);
+        inst.PendingItems[key] = std::move(rows);
+        inst.BindingsDirty = true;
+    }
+
+    std::string GameUIManager::GetElementAt(UUID entityId, float x, float y) const
+    {
+        const UIInstance* inst = FindInstance(entityId);
+        if (!inst || !inst->Document.Root || !inst->Visible)
+            return {};
+        const float scale = std::max(inst->Context.GetEffectiveUIScale(), 0.001f);
+        for (const NoxUI::UIElement* element = inst->Document.Root->HitTest({ x / scale, y / scale }); element; element = element->GetParent())
+            if (!element->Name.empty())
+                return element->Name;
+        return {};
+    }
+
+    bool GameUIManager::GetElementRect(UUID entityId, const std::string& elementName, glm::vec4& outMinMax) const
+    {
+        const UIInstance* inst = FindInstance(entityId);
+        if (!inst || !inst->Document.Root)
+            return false;
+        const NoxUI::UIElement* element = NoxUI::UIMarkup::FindByName(*inst->Document.Root, elementName);
+        if (!element || element->GetBounds().Width() <= 0.0f)
+            return false;
+        const NoxUI::UIRect& bounds = element->GetBounds();
+        outMinMax = glm::vec4(bounds.Min.x, bounds.Min.y, bounds.Max.x, bounds.Max.y) * inst->Context.GetEffectiveUIScale();
+        return true;
+    }
+
+    float GameUIManager::GetScale(UUID entityId) const
+    {
+        const UIInstance* inst = FindInstance(entityId);
+        return inst ? inst->Context.GetEffectiveUIScale() : 1.0f;
     }
 
     void GameUIManager::SortActiveLists()
@@ -136,7 +248,11 @@ namespace Nox
             seenEntities.insert(key);
 
             if (uiComp.Document == 0 || !uiComp.Visible)
+            {
+                if (UIInstance* hidden = FindInstance(idComp.ID))
+                    hidden->Visible = false; // (nothing of it is under the mouse)
                 continue;
+            }
 
             // Screen-Space HUDs only render during Play / Runtime so they don't obstruct the Editor scene viewport.
             // World-Space 3D UI canvases render in BOTH Edit preview and Play / Runtime!
@@ -163,17 +279,9 @@ namespace Nox
                 NoxUI::UIDocument freshDoc;
                 if (asset->Instantiate(freshDoc, &err) && freshDoc.Root)
                 {
-                    inst.Document = std::move(freshDoc);
                     inst.LoadedHandle = uiComp.Document;
                     inst.LoadedVersion = asset->GetVersion();
-                    inst.Started = false;
-
-                    inst.Theme = NoxUI::UITheme::CreateDefault();
-                    if (!inst.Document.Css.empty())
-                        inst.Theme->LoadFromCssString(inst.Document.Css);
-                    inst.Context.SetTheme(inst.Theme);
-                    inst.Context.SetRoot(inst.Document.Root);
-                    RebindHandlers(inst);
+                    Install(inst, std::move(freshDoc));
                 }
                 else
                 {
@@ -198,7 +306,10 @@ namespace Nox
             if (uiComp.RenderSpace == UIRenderSpace::ScreenSpace)
             {
                 if (uiComp.AutoScale && uiComp.ReferenceResolution.x > 1.0f && uiComp.ReferenceResolution.y > 1.0f)
+                {
                     inst.Context.SetReferenceResolution({ uiComp.ReferenceResolution.x, uiComp.ReferenceResolution.y });
+                    inst.Context.SetWholeNumberScale(uiComp.WholeNumberScale);
+                }
                 else
                     inst.Context.SetReferenceResolution({ 0.0f, 0.0f });
                 m_ScreenOrder.push_back(&inst);
@@ -338,8 +449,71 @@ namespace Nox
         return true;
     }
 
+    bool GameUIManager::IgnoresRealPointer() const
+    {
+        return !m_DispatchingInjected && Input::HasInjectedCursor();
+    }
+
+    void GameUIManager::DispatchInjectedInput(Scene& scene, uint32_t viewportW, uint32_t viewportH)
+    {
+        const std::string text = Input::TakeInjectedText();
+        const InputDeviceState& devices = Input::GetInjectedDevices();
+        const float scroll = Input::GetInjectedScroll();
+        if (m_ScreenOrder.empty() && m_WorldList.empty())
+            return;
+
+        const glm::vec2 cursor = Input::GetGameCursor();
+        const float x = cursor.x * static_cast<float>(viewportW), y = cursor.y * static_cast<float>(viewportH);
+        // (a ray only when a document stands in the world: it may be what is pointed at)
+        glm::dvec3 origin{};
+        glm::vec3 direction{};
+        const bool hasRay = !m_WorldList.empty() && scene.ScreenPointToRay(cursor, origin, direction);
+        const glm::dvec3* rayOrigin = hasRay ? &origin : nullptr;
+        const glm::vec3* rayDirection = hasRay ? &direction : nullptr;
+
+        m_DispatchingInjected = true;
+        // Every frame, not only when it moved: a menu that opens under a cursor at rest is hovered too.
+        if (Input::HasInjectedCursor())
+            DispatchPointerMove(x, y, rayOrigin, rayDirection);
+        for (int button = 1; button <= 5; ++button)
+        {
+            const Key key = Input::MouseButtonKey(button);
+            if (devices.WasPressed(key))
+                DispatchPointerDown(x, y, button, rayOrigin, rayDirection);
+            if (devices.WasReleased(key))
+                DispatchPointerUp(x, y, button, rayOrigin, rayDirection);
+        }
+        if (scroll != 0.0f)
+            DispatchScroll(x, y, 0.0f, scroll, rayOrigin, rayDirection);
+        if (WantsCaptureKeyboard())
+        {
+            uint16_t mods = SDL_KMOD_NONE;
+            for (const auto& [key, mod] : { std::pair{ Key::LeftShift, SDL_KMOD_LSHIFT }, std::pair{ Key::RightShift, SDL_KMOD_RSHIFT },
+                                            std::pair{ Key::LeftControl, SDL_KMOD_LCTRL }, std::pair{ Key::RightControl, SDL_KMOD_RCTRL },
+                                            std::pair{ Key::LeftAlt, SDL_KMOD_LALT }, std::pair{ Key::RightAlt, SDL_KMOD_RALT } })
+                if (devices.IsDown(key))
+                    mods = static_cast<uint16_t>(mods | mod);
+            for (Key key : AllKeys())
+            {
+                if (GetKeyDevice(key) != KeyDevice::Keyboard || (!devices.WasPressed(key) && !devices.WasReleased(key)))
+                    continue;
+                // (a key's number is its scancode; the documents know keys by what the keyboard layout has there, as the events do)
+                const auto uiKey = static_cast<NoxUI::UIKey>(SDL_GetKeyFromScancode(static_cast<SDL_Scancode>(key), SDL_KMOD_NONE, true));
+                if (devices.WasPressed(key))
+                    DispatchKeyDown(uiKey, mods);
+                if (devices.WasReleased(key))
+                    DispatchKeyUp(uiKey, mods);
+            }
+            if (!text.empty())
+                DispatchTextInput(text);
+        }
+        m_DispatchingInjected = false;
+    }
+
     bool GameUIManager::DispatchPointerMove(float x, float y, const glm::dvec3* rayOrigin, const glm::vec3* rayDir)
     {
+        if (IgnoresRealPointer())
+            return false;
         bool consumed = false;
         for (auto it = m_ScreenOrder.rbegin(); it != m_ScreenOrder.rend(); ++it)
         {
@@ -378,6 +552,8 @@ namespace Nox
 
     bool GameUIManager::DispatchPointerDown(float x, float y, int button, const glm::dvec3* rayOrigin, const glm::vec3* rayDir)
     {
+        if (IgnoresRealPointer())
+            return false;
         for (auto it = m_ScreenOrder.rbegin(); it != m_ScreenOrder.rend(); ++it)
         {
             UIInstance* inst = *it;
@@ -421,6 +597,8 @@ namespace Nox
 
     bool GameUIManager::DispatchPointerUp(float x, float y, int button, const glm::dvec3* rayOrigin, const glm::vec3* rayDir)
     {
+        if (IgnoresRealPointer())
+            return false;
         bool consumed = false;
         for (auto it = m_ScreenOrder.rbegin(); it != m_ScreenOrder.rend(); ++it)
         {
@@ -449,6 +627,8 @@ namespace Nox
 
     bool GameUIManager::DispatchScroll(float x, float y, float deltaX, float deltaY, const glm::dvec3* rayOrigin, const glm::vec3* rayDir)
     {
+        if (IgnoresRealPointer())
+            return false;
         for (auto it = m_ScreenOrder.rbegin(); it != m_ScreenOrder.rend(); ++it)
         {
             UIInstance* inst = *it;
@@ -541,12 +721,10 @@ namespace Nox
     void GameUIManager::SetBinding(UUID entityId, const std::string& key, const std::string& value)
     {
         UIInstance& inst = GetOrCreateInstance(entityId);
+        if (const auto it = inst.PendingScalars.find(key); it != inst.PendingScalars.end() && it->second == value)
+            return; // (a HUD that sets the same value every frame costs nothing)
         inst.PendingScalars[key] = value;
-        inst.Document.SampleData.Set(key, value);
-        if (inst.Document.Root)
-            inst.Document.SampleData.ApplyToTree(inst.Document.Root.get());
-        else
-            inst.BindingsDirty = true;
+        inst.BindingsDirty = true; // written once, at the frame's SyncAndUpdate
     }
 
     std::string GameUIManager::GetBinding(UUID entityId, const std::string& key) const
@@ -562,12 +740,8 @@ namespace Nox
     void GameUIManager::BindCommand(UUID entityId, const std::string& commandName, std::function<void(const std::string&)> handler)
     {
         UIInstance& inst = GetOrCreateInstance(entityId);
-        inst.CommandHandlers[commandName] = handler;
-        inst.Document.SampleData.BindCommand(commandName, std::move(handler));
-        if (inst.Document.Root)
-            inst.Document.SampleData.ApplyToTree(inst.Document.Root.get());
-        else
-            inst.BindingsDirty = true;
+        inst.CommandHandlers[commandName] = std::move(handler);
+        inst.BindingsDirty = true;
     }
 
     void GameUIManager::OnClick(UUID entityId, const std::string& elementName, std::function<void()> handler)

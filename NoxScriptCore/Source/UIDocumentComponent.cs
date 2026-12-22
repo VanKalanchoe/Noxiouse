@@ -98,6 +98,53 @@ public sealed class UIDocumentComponent : Component
     public bool SetElementVisible(string elementName, bool visible) => InternalCalls.SetUIElementVisible(EntityID, elementName, visible);
     public bool SetOpacity(string elementName, float opacity) => InternalCalls.SetUIOpacity(EntityID, elementName, opacity);
     public bool SetProgress(string elementName, float value) => InternalCalls.SetUIProgress(EntityID, elementName, value);
+
+    /// <summary>
+    /// Any attribute of an element, by the names the .nui file uses: <c>SetProperty("Icon3", "FillImageRegion", "32, 0, 16, 16")</c>,
+    /// <c>SetProperty("Panel", "TranslateX", "12")</c>. Set before the document is loaded (OnCreate) it is applied when it is.
+    /// False (and an error in the log, once) when the document has no such element or the element no such attribute.
+    /// </summary>
+    public bool SetProperty(string elementName, string property, string value) =>
+        InternalCallsUI.SetProperty(EntityID, elementName, property, value);
+    public bool SetProperty(string elementName, string property, float value) =>
+        SetProperty(elementName, property, value.ToString(CultureInfo.InvariantCulture));
+    public bool SetProperty(string elementName, string property, bool value) => SetProperty(elementName, property, value ? "true" : "false");
+
+    /// <summary>
+    /// The rows of an ItemsRepeater (<c>ItemsSource="Quests"</c>): each row's values are what its ItemTemplate binds (<c>{Binding Title}</c>).
+    /// </summary>
+    public void SetItems(string key, IEnumerable<IReadOnlyDictionary<string, string>> rows)
+    {
+        var text = new System.Text.StringBuilder();
+        foreach (IReadOnlyDictionary<string, string> row in rows)
+        {
+            bool first = true;
+            foreach (KeyValuePair<string, string> pair in row)
+            {
+                if (!first)
+                    text.Append('\x1f');
+                first = false;
+                text.Append(pair.Key).Append('\x1f').Append(pair.Value);
+            }
+            text.Append('\x1e');
+        }
+        InternalCallsUI.SetItems(EntityID, key, text.ToString());
+    }
+
+    /// <summary>
+    /// The name of the element under a point of the game's view (<see cref="Input.MousePosition"/>): the topmost one that takes the mouse
+    /// (a button, or HitTest="Self"), or the nearest named one around it; "" when there is none. For drag and drop, right clicks and
+    /// tooltips, and to leave the world alone while the mouse is over the UI.
+    /// </summary>
+    public string GetElementAt(Vector2 screenPosition) => InternalCallsUI.GetElementAt(EntityID, screenPosition.X, screenPosition.Y);
+
+    /// <summary>Where an element is in the game's view, in pixels from the top left; false when there is none (or it was never laid out).</summary>
+    public bool GetElementRect(string elementName, out Vector2 min, out Vector2 max) =>
+        InternalCallsUI.GetElementRect(EntityID, elementName, out min, out max);
+
+    /// <summary>Screen pixels per unit of the document (Auto Scale): divide a mouse position by it to place an element there.</summary>
+    public float Scale => InternalCallsUI.GetScale(EntityID);
+
     public bool PlayStoryboard(string storyboardName = "", bool restart = true) => InternalCalls.PlayUIStoryboard(EntityID, storyboardName, restart);
     public bool StopStoryboard(string storyboardName = "") => InternalCalls.StopUIStoryboard(EntityID, storyboardName);
 }
