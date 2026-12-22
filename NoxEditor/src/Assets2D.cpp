@@ -17,7 +17,7 @@ namespace Nox::Assets2D
         if (texture == 0)
             return { 0, 0 };
         const Ref<Texture2D> asset = AssetManager::GetAsset<Texture2D>(texture);
-        return asset ? glm::ivec2(asset->GetWidth(), asset->GetHeight()) : glm::ivec2(0);
+        return asset ? glm::ivec2(asset->GetFullWidth(), asset->GetFullHeight()) : glm::ivec2(0);
     }
 
     glm::ivec2 GuessCell(glm::ivec2 size)

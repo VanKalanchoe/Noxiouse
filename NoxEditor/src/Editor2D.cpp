@@ -199,7 +199,7 @@ namespace Nox
                 half = glm::vec2(0.5f); // (the 1 x 1 quad)
             else if (sprite.Texture != 0)
                 if (const Ref<Texture2D> texture = AssetManager::GetAsset<Texture2D>(sprite.Texture))
-                    half = glm::vec2(static_cast<float>(texture->GetWidth()), static_cast<float>(texture->GetHeight())) / sprite.PixelsPerUnit * 0.5f;
+                    half = glm::vec2(static_cast<float>(texture->GetFullWidth()), static_cast<float>(texture->GetFullHeight())) / sprite.PixelsPerUnit * 0.5f;
         }
         if (which == PointsOf::Line)
             return { { -half.x, 0.0f }, { half.x, 0.0f } };

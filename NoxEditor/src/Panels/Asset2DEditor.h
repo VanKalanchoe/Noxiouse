@@ -31,6 +31,7 @@ namespace Nox
         uint32_t Slot = ~0u;
         glm::ivec2 Size{ 0 };
         bool Nearest = false;
+        bool Flipped = false; // imported upside down (its Flip setting): the bottom row is stored first
 
         static SheetTexture Find(AssetHandle handle); // asks for it to be loaded; nothing waits
         bool Ready() const { return Slot != ~0u && Size.x > 0 && Size.y > 0; }
