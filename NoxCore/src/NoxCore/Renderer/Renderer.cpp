@@ -39,6 +39,7 @@
 #include "Passes/FrameGraphResources.h"
 
 #include <NoxUI/Backends/noxui_impl_noxrhi.h>
+#include <NoxUI/Rendering/UIFont.h>
 #include <NoxUI/Rendering/UISvg.h>
 #include <NoxUI/Widgets/UILottie.h>
 #include <NoxUI/Widgets/UIVideo.h>
@@ -8196,6 +8197,17 @@ namespace Nox
                 return true;
             });
 
+            // A label's Font may be a file of the project: Font="Fonts/Pixel.ttf" (from the packed files in a shipped game).
+            NoxUI::UIFont::SetPathResolver(resolveMediaPath);
+            NoxUI::UIFont::SetBytesLoader([resolveMediaPath](const std::string& path, std::vector<uint8_t>& outBytes) -> bool
+            {
+                std::vector<char> bytes;
+                if (!VFS::ReadBytes(resolveMediaPath(std::filesystem::path(path)), bytes))
+                    return false;
+                outBytes.assign(bytes.begin(), bytes.end());
+                return true;
+            });
+
             NoxUI::UILottie::SetPathResolver(resolveMediaPath);
             NoxUI::UILottie::SetBytesLoader([resolveMediaPath](const std::string& path, std::string& outBytes) -> bool
             {
@@ -8226,6 +8238,8 @@ namespace Nox
         NoxUI_VideoFFmpeg_Shutdown();
 #endif
         NoxUI::UIImage::SetTextureLoader({});
+        NoxUI::UIFont::SetPathResolver({});
+        NoxUI::UIFont::SetBytesLoader({});
         NoxUI::UILottie::SetPathResolver({});
         NoxUI::UILottie::SetBytesLoader({});
         NoxUI::UIVideo::SetPathResolver({});
