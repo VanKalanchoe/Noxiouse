@@ -342,12 +342,13 @@ namespace Nox
                 case FieldKind::Float:
                     if (field.Unit == FieldUnit::Length)
                     {
-                        const bool pointRadius = &desc == TypeRegistry::Get().Find<PointLightComponent>();
+                        const bool localRadius = &desc == TypeRegistry::Get().Find<PointLightComponent>() ||
+                                                 &desc == TypeRegistry::Get().Find<SpotLightComponent>();
                         c.AddLength(label, &field.Ref<float>(instance),
                                     field.HasMin ? static_cast<float>(field.Min) : 0.0f,
-                                    pointRadius ? std::numeric_limits<float>::max() :
+                                    localRadius ? std::numeric_limits<float>::max() :
                                         field.HasMax ? static_cast<float>(field.Max) : 0.0f,
-                                    "", std::move(onChange), field.Tooltip, pointRadius);
+                                    "", std::move(onChange), field.Tooltip, localRadius);
                     }
                     else if (field.Unit == FieldUnit::MetersPerSecond)
                     {
@@ -1376,9 +1377,9 @@ namespace Nox
                     continue;
                 }
                 if (title == "Mesh" || title == "Material") row->StyleVariant = m_Options.Map["CompactAssets"] ? "compactAssignment" : "assignment";
-                const bool point = title == "Point Light";
-                const bool light = title == "Directional Light" || point;
-                if (light && label->Text == "Shadow Samples" && (point ? m_LocalMode : m_SunMode) != ShadowMode::Rays)
+                const bool local = title == "Point Light" || title == "Spot Light";
+                const bool light = title == "Directional Light" || local;
+                if (light && label->Text == "Shadow Samples" && (local ? m_LocalMode : m_SunMode) != ShadowMode::Rays)
                 {
                     child->Visible = false;
                     continue;
@@ -1395,7 +1396,9 @@ namespace Nox
                 const bool part = title == "Material" && partIndices.contains(name);
                 const std::string key = part ? "Material/Slot " + std::to_string(partIndices.at(name)) :
                     title == "Mesh" && name == "Asset" ? "Mesh/Mesh Asset" :
-                    point && name == "Attenuation Radius" ? "Point Light/Range" :
+                    local && name == "Attenuation Radius" ? title + "/Range" :
+                    local && name == "Inner Cone Angle" ? title + "/Inner Angle" :
+                    local && name == "Outer Cone Angle" ? title + "/Outer Angle" :
                     light && name == "Source Angle" ? "Directional Light/Angular Diameter" : title + "/" + name;
                 const auto base = name.substr(0, name.find(" ("));
                 const FieldDesc* field = nullptr;
@@ -2045,7 +2048,10 @@ namespace Nox
         {
             shadowLink(c, m_LocalMode, entity.GetComponent<PointLightComponent>().CastShadows, "Local Shadows");
         });
-        makeReflectedCard(TypeRegistry::Get().Find<SpotLightComponent>());
+        makeReflectedCard(TypeRegistry::Get().Find<SpotLightComponent>(), [&, entity](CardBuilder& c) mutable
+        {
+            shadowLink(c, m_LocalMode, entity.GetComponent<SpotLightComponent>().CastShadows, "Local Shadows");
+        });
         makeReflectedCard(TypeRegistry::Get().Find<RectLightComponent>());
         makeReflectedCard(TypeRegistry::Get().Find<DiscLightComponent>());
         makeReflectedCard(TypeRegistry::Get().Find<ReflectionProbeComponent>(), [entity](CardBuilder& c) mutable
