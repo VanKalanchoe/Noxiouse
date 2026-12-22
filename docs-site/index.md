@@ -113,6 +113,7 @@ file-reference
 
 ## What's New (November 2026)
 
+- **FPS counter (2026-12-22).** **Alt+F3** in NoxRuntime or NoxEditor shows a small counter at the right edge of the picture: frames a second and milliseconds, green, yellow or red. Also the console command `stats.FPS` and a check box in Renderer Settings, Diagnostics.
 - **Inspector views and editing.** Switch between Stack and Navigator, lock the Inspector, favorite properties, search components and edit mixed Transform axes. Mesh and material previews stay visible at 40 px.
 - **Document workspace.** Document tabs keep scenes, prefabs and UI screens together. Search open documents with Ctrl+K. Active tabs have a top line. Floating editor windows remember their last size and position.
 - **Unified Slate (2026-12-20).** NoxEditor now shares surface colors, aligns Transform values, shows units on hover and removes World Size. Scene Hierarchy shows counts in the footer. Log counters moved to the right.

@@ -1,4 +1,5 @@
 #pragma once
+#include <chrono>
 #include <format>
 #include <string>
 #include <string_view>
@@ -24,10 +25,14 @@ namespace Nox
     {
     public:
         void Draw(Renderer& renderer);
+        // The small counter by itself (Unreal's "stat fps"): frames a second and the frame's milliseconds at the right edge,
+        // green at 60 or more, yellow at 30 or more, red below.
+        void DrawFps(Renderer& renderer);
         bool IsDetailed() const { return m_Detailed; }
         void SetDetailed(bool detailed) { m_Detailed = detailed; }
 
     private:
+        bool Begin(Renderer& renderer, glm::vec2& outputSize);
         glm::mat4 PixelTransform(const glm::vec2& pixel, const glm::vec2& pixelScale) const;
         float MeasureText(std::string_view text) const;
         void DrawPanel(const glm::vec2& pixel, const glm::vec2& size, const glm::vec4& color);
@@ -49,6 +54,10 @@ namespace Nox
         bool m_Detailed = false;
 
         glm::vec2 m_Cursor{ 0.0f }; // next line's top-left, output pixels
+
+        // The counter's number changes four times a second: one that changes every frame cannot be read.
+        double m_FpsFrameMs = 0.0;
+        std::chrono::steady_clock::time_point m_FpsNextRead{};
 
         // Reused every frame: formatted text and the rows read from Profiler.
         std::string m_Text;
