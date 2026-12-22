@@ -509,6 +509,7 @@ ScriptComponent:
 #ifdef NOX_TOOLS_TEST_MCP
 // inject_input's timing (McpInputPlayer): holds per frame, shared keys, motion spread over the time.
 #include <NoxMcp/McpInputPlayer.h>
+#include "McpInputAutomation.h"
 
 static void TestMcpInputPlayer()
 {
@@ -572,6 +573,58 @@ static void TestMcpInputPlayer()
         CHECK(has(end.Keys, 26, false) && player.Empty(), "W released when the last hold ends");
     }
 
+    // A sequence: holds with delays start after them, each for its own time.
+    {
+        InputPlayer player;
+        InputPlayer::Hold click, key;
+        click.Buttons = { 1 };
+        click.Duration = 0.1;
+        click.HasPosition = true;
+        click.X = 0.25f;
+        click.Y = 0.75f;
+        click.Text = "Ann";
+        key.Keys = { 26 };
+        key.Duration = 0.2;
+        key.Delay = 0.5;
+        const uint64_t first = player.Add(click), second = player.Add(key);
+        double clickEnd = -1.0, keyStart = -1.0, keyEnd = -1.0;
+        int positioned = 0;
+        std::string typed;
+        std::vector<uint64_t> finished;
+        for (int i = 0; i < 60; ++i)
+        {
+            const InputPlayer::Frame step = player.Advance(100.0 + i * frame);
+            positioned += step.HasPosition && step.X == 0.25f && step.Y == 0.75f;
+            typed += step.Text;
+            if (has(step.Buttons, 1, false)) clickEnd = i * frame;
+            if (has(step.Keys, 26, true)) keyStart = i * frame;
+            if (has(step.Keys, 26, false)) keyEnd = i * frame;
+            finished.insert(finished.end(), step.Finished.begin(), step.Finished.end());
+        }
+        CHECK(std::abs(clickEnd - 0.1) < 0.02 && std::abs(keyStart - 0.5) < 0.02 && std::abs(keyEnd - 0.7) < 0.02,
+              "a sequence: the click ends at {:.2f} s, the key goes down at {:.2f} s and up at {:.2f} s", clickEnd, keyStart, keyEnd);
+        CHECK(positioned >= 6 && positioned <= 7, "the cursor is held as long as the click: {} frames", positioned);
+        CHECK(typed == "Ann", "text is typed once");
+        CHECK(finished == std::vector<uint64_t>({ first, second }) && player.Empty(), "both holds are answered, in order");
+    }
+
+    // Two positions at once: the one that started last holds the cursor; then the first has it back.
+    {
+        InputPlayer player;
+        InputPlayer::Hold aim, click;
+        aim.HasPosition = click.HasPosition = true;
+        aim.X = 0.1f;
+        click.X = 0.9f;
+        aim.Duration = 1.0;
+        click.Duration = 0.2;
+        click.Delay = 0.5;
+        player.Add(aim);
+        player.Add(click);
+        const float before = player.Advance(0.0).X, during = player.Advance(0.6).X, after = player.Advance(0.9).X;
+        CHECK(before == 0.1f && during == 0.9f && after == 0.1f, "two cursor holds: {} {} {}", before, during, after);
+        CHECK(!player.Advance(1.1).HasPosition && player.Empty(), "nobody holds the cursor at the end");
+    }
+
     // Clear (Play ended): everything down comes back as a release; every hold is finished.
     {
         InputPlayer player;
@@ -583,6 +636,35 @@ static void TestMcpInputPlayer()
         CHECK(has(cleared.Keys, 4, false) && has(cleared.Keys, 7, false) && has(cleared.Keys, 22, false) && has(cleared.Buttons, 3, false) &&
               !has(cleared.Keys, 26, false) && cleared.Finished.size() == 3 && player.Empty(),
               "clear: the started holds' keys released, all three holds finished");
+    }
+
+    // inject_input's arguments: the cursor in pixels or parts of the view, sequences, what is wrong named.
+    {
+        const glm::vec2 view(1600.0f, 900.0f);
+        std::vector<InputPlayer::Hold> holds;
+        double seconds = 0.0;
+        std::string error;
+        auto parse = [&](const char* text)
+        {
+            error.clear();
+            return ParseInput(Json::parse(text), view, holds, seconds, error);
+        };
+        CHECK(parse(R"({ "mouse_position": [400, 450], "mouse_buttons": ["left"], "duration": 0.5 })") && holds.size() == 1 && holds[0].HasPosition &&
+              holds[0].X == 0.25f && holds[0].Y == 0.5f && holds[0].Buttons == std::vector<int>({ 1 }) && seconds == 0.5, "a click at pixels: {}", error);
+        CHECK(parse(R"({ "mouse_position": [0.5, 1] })") && holds[0].X == 0.5f && holds[0].Y == 1.0f && holds[0].Duration == 0.1, "a place as parts of the view");
+        CHECK(!parse(R"({ "mouse_position": [1700, 20] })") && error.find("1600 x 900") != std::string::npos, "outside the view: {}", error);
+        CHECK(!parse(R"({ "mouse_position": [1] })") && !parse(R"({ "keys": ["Banana"] })") && !parse(R"({ "duration": 1 })"), "wrong arguments are refused");
+
+        CHECK(parse(R"({ "keys": ["W"], "sequence": [ { "mouse_position": [160, 90], "mouse_buttons": ["left"] },
+                         { "wait": 0.4, "keys": ["E"], "duration": 0.2 }, { "at": 2, "mouse_position": [0.9, 0.9], "duration": 1 } ] })"), "a sequence: {}", error);
+        const auto step = [&](auto&& matches) { return std::ranges::find_if(holds, matches); };
+        const auto key = step([](const auto& hold) { return !hold.Keys.empty() && hold.Delay > 0.0; });
+        const auto cursor = step([](const auto& hold) { return hold.HasPosition && hold.Buttons.empty() && hold.X == 0.1f; });
+        CHECK(seconds == 3.0 && holds[0].Keys.size() == 1 && holds[0].Duration == 3.0, "what stands beside the sequence is held all along: {} s", seconds);
+        CHECK(key != holds.end() && std::abs(key->Delay - 0.5) < 1e-9 && key->Duration == 0.2, "a step starts 'wait' after the one before it");
+        CHECK(cursor != holds.end() && cursor->Delay == 0.0 && cursor->Duration == 2.0, "the cursor stays until the next step that moves it");
+        CHECK(!parse(R"({ "sequence": [ { "keys": ["E"] }, { "keys": ["Q", 3] } ] })") && error.find("step 2") != std::string::npos, "the wrong step is named: {}", error);
+        CHECK(!parse(R"({ "sequence": [ { "keys": ["E"], "duration": 40 }, { "keys": ["E"], "duration": 20 } ] })"), "longer than a call may take: {}", error);
     }
 
     // The tool schemas: number and list arguments are checked.

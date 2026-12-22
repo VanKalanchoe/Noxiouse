@@ -609,6 +609,7 @@ namespace Nox
         }
 
         SerializeReflectedComponent<TimelinePlayerComponent>(out, entity);
+        SerializeReflectedComponent<UIDocumentComponent>(out, entity);
 
         if (entity.HasComponent<AudioSourceComponent>())
         {
@@ -1914,6 +1915,7 @@ namespace Nox
         DeserializeReflectedComponent<DiscLightComponent>(entity, deserializedEntity);
         DeserializeReflectedComponent<EnvironmentLightComponent>(entity, deserializedEntity);
         DeserializeReflectedComponent<TimelinePlayerComponent>(entity, deserializedEntity);
+        DeserializeReflectedComponent<UIDocumentComponent>(entity, deserializedEntity);
 
         if (auto audioSource = entity["AudioSourceComponent"])
         {
