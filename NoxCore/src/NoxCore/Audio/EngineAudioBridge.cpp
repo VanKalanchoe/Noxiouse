@@ -6,6 +6,9 @@
 #include "AudioMixer.h"
 #include "SpatialAudio.h"
 
+#include <algorithm>
+#include <cmath>
+#include <format>
 #include <mutex>
 
 #include <NoxAudio/AudioHooks.h>
@@ -14,6 +17,7 @@
 #include <NoxAudio/NodeType.h>
 
 #include "NoxCore/Asset/AssetManager.h"
+#include "NoxCore/Console/Console.h"
 #include "NoxCore/Core/Log.h"
 #include "NoxCore/Core/VirtualFileSystem.h"
 #include "NoxCore/Core/WorldUnits.h"
@@ -246,11 +250,48 @@ namespace Nox
         return out;
     }
 
+    namespace
+    {
+        // audio.Stats: is anything playing, does it reach its bus, does the mixer keep up.
+        void PrintAudioStats(ConsoleOutput& output)
+        {
+            if (!AudioEngine::IsAvailable())
+            {
+                output.Info("No sound: no output device could be opened.");
+                return;
+            }
+            const auto decibels = [](float peak) { return peak > 1.0e-5f ? std::format("{:.1f} dB", 20.0f * std::log10(peak)) : std::string("silent"); };
+            const AudioStats stats = AudioEngine::GetStats();
+            output.Info(std::format("{} ({} Hz)", stats.DeviceName, stats.SampleRate));
+            output.Info(std::format("Voices: {} ({} real, {} virtual, {} streaming), {} given up for more important ones", stats.Voices, stats.RealVoices,
+                                    stats.VirtualVoices, stats.StreamingVoices, stats.StolenVoices));
+            output.Info(std::format("Mixer: {:.2f} ms of {:.2f} ms a block, {} underruns, {} stream starvations", stats.MixBlockMilliseconds,
+                                    stats.BlockMilliseconds, stats.Underruns, stats.StreamStarvations));
+            const auto& buses = AudioMixer::GetData().Buses;
+            for (size_t i = 0; i < buses.size() && i < AudioEngine::MaxBuses; ++i)
+            {
+                const AudioBusMeter meter = AudioEngine::GetBusMeter(static_cast<uint32_t>(i));
+                output.Info(std::format("  {}: peak {}, average {}", buses[i].Name, decibels(std::max(meter.PeakLeft, meter.PeakRight)),
+                                        decibels(std::max(meter.RmsLeft, meter.RmsRight))));
+            }
+        }
+
+        Console::Registration s_StatsCommand;
+    }
+
     void AudioEngine::Init(bool openDevice)
     {
         InstallAudioHooksOnce();
         NoxAudio::SetMetersPerUnit(WorldUnits::ToMeters(1.0f));
         NoxAudio::AudioEngine::Init(openDevice);
+        s_StatsCommand = Console::Get().RegisterCommand({ "audio.Stats", "audio.Stats", "Sounds playing, how busy the mixer is, and every bus's level",
+            ConsoleAccess::Read, [](const std::vector<std::string>&, ConsoleOutput& output) { PrintAudioStats(output); } });
+    }
+
+    void AudioEngine::Shutdown()
+    {
+        s_StatsCommand = {};
+        NoxAudio::AudioEngine::Shutdown();
     }
 
     void AudioEngine::Update(float deltaSeconds)

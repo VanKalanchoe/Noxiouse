@@ -89,7 +89,7 @@ set(NOXNET_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 add_subdirectory(NoxCore/vendors/NoxNet)
 
 # Standalone NoxAudio library (NoxCore/vendors/NoxAudio), reusing NoxCore/vendors/{miniaudio,steamaudio}.
-set(NOXAUDIO_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+set(NOXAUDIO_BUILD_TESTS "${NOX_BUILD_TESTS}" CACHE BOOL "" FORCE) # NoxAudioTest comes with the engine's own tests
 set(NOXAUDIO_MINIAUDIO_DIR "${CMAKE_SOURCE_DIR}/NoxCore/vendors/miniaudio" CACHE PATH "" FORCE)
 set(NOXAUDIO_STEAMAUDIO_DIR "${CMAKE_SOURCE_DIR}/NoxCore/vendors/steamaudio" CACHE PATH "" FORCE)
 add_subdirectory(NoxCore/vendors/NoxAudio)
