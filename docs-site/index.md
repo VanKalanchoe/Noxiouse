@@ -113,6 +113,7 @@ file-reference
 
 ## What's New (November 2026)
 
+- **Rect Light A and Inspector resets.** Adjust emitter size, temperature and shadow casting. Reset modified properties to the right of their controls. Transform keeps its axis badges.
 - **Spot Light A.** Drag or type light values, adjust temperature, set attenuation and switch shadow casting per spot light.
 - **Point Light A.** Drag or type light values, adjust temperature, set attenuation and switch shadow casting per point light.
 - **Fixed inline Transform and Directional Light.** Reset individual axes with XYZ, edit Kelvin temperature and control shadow casting per directional light.
