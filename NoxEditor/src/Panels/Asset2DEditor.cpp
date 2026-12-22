@@ -35,7 +35,9 @@ namespace Nox
             out.Slot = texture->GetDescriptorIndexSlot();
             out.Size = Assets2D::TextureSize(handle);
             const TextureSpecification spec = AssetManager::GetMetadata(handle).TextureSpec;
-            out.Nearest = spec.pixelArt || spec.filter == TextureFilter::Nearest;
+            const Ref<Project> project = Project::GetActive();
+            out.Nearest = spec.pixelArt || spec.filter == TextureFilter::Nearest || (project && project->GetConfig().SpriteFilter == "Nearest");
+            out.Flipped = spec.flip;
         }
         return out;
     }
@@ -45,8 +47,12 @@ namespace Nox
         if (!Ready())
             return;
         const glm::vec2 size(Size);
-        // (imported pictures are stored bottom row first)
-        glm::vec2 a(region.x / size.x, 1.0f - region.y / size.y), b((region.x + region.z) / size.x, 1.0f - (region.y + region.w) / size.y);
+        glm::vec2 a = glm::vec2(region.x, region.y) / size, b = glm::vec2(region.x + region.z, region.y + region.w) / size;
+        if (Flipped)
+        {
+            a.y = 1.0f - a.y;
+            b.y = 1.0f - b.y;
+        }
         const bool transpose = (flags & TileCell::kTranspose) != 0;
         bool flipH = (flags & TileCell::kFlipH) != 0, flipV = (flags & TileCell::kFlipV) != 0;
         if (!transpose)
