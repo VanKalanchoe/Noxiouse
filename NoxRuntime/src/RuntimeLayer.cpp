@@ -1,5 +1,6 @@
 #include "RuntimeLayer.h"
 #include "NoxCore/Audio/AudioMixer.h"
+#include "NoxCore/Audio/GameMusic.h"
 #include "NoxCore/Input/InputSystem.h"
 #include "NoxCore/Project/PlayerSettings.h"
 #include <stb_image.h>
@@ -40,10 +41,12 @@
 #include "NoxCore/Scene/Entity.h"
 #include "NoxCore/Scene/Scene.h"
 #include "NoxCore/Scripting/ScriptEngine.h"
+#include "NoxCore/Core/GameControl.h"
 #include "NoxCore/UI/GameUIManager.h"
 #include "NoxCore/UI/EngineUIAssets.h"
 
 #if NOX_RUNTIME_MCP
+#include "McpInputAutomation.h"
 #include "McpRuntime.h"
 #endif
 
@@ -290,6 +293,13 @@ namespace Nox
             } }));
         m_ConsoleCommands.push_back(console.RegisterCommand({ "exit", "exit", "Same as quit", ConsoleAccess::Execute,
             [](const std::vector<std::string>&, ConsoleOutput&) { Quit(); } }));
+#if NOX_RUNTIME_MCP
+        // input.mouse, input.click, input.key ... (--exec "input.wait 2; input.key W 1"); they start once the scene runs.
+        if (!m_Headless)
+            for (Console::Registration& command : Mcp::RegisterInputCommands([]() { return true; }, [this]()
+                 { return m_Scene ? glm::vec2(m_Scene->GetViewportSize()) : glm::vec2(0.0f); }))
+                m_ConsoleCommands.push_back(std::move(command));
+#endif
         if (m_NetRole != NetRole::DedicatedServer && m_NetRole != NetRole::ListenServer)
             return;
         m_ConsoleCommands.push_back(console.RegisterCommand({ "status", "status", "The server's tick rate, load, entities, clients and bandwidth",
@@ -344,6 +354,7 @@ namespace Nox
             m_Scene->OnRuntimeStop();
         m_Scene = nullptr;
         InputSystem::EndPlay();
+        GameMusic::EndPlay();
         ScriptEngine::Shutdown();
 
         Font::ReleaseDefault(); // the stats overlay's font, before the renderer goes (same as the editor)
@@ -407,11 +418,23 @@ namespace Nox
                     if (!Input::IsRelativeMouseMode()) // (locked: it stays where it was locked)
                         Input::SetGameCursor(normalized, inside);
                 }
+                if (Input::IsGameCursorVisible() != SDL_CursorVisible()) // (C# Input.CursorVisible)
+                {
+                    if (Input::IsGameCursorVisible())
+                        SDL_ShowCursor();
+                    else
+                        SDL_HideCursor();
+                }
             }
         }
         {
             NOX_PROFILE_SCOPE("Scene Update");
+#if NOX_RUNTIME_MCP
+            Mcp::InputAutomation::Get().Update(!m_Headless); // (inject_input and the console's input.* commands)
+#endif
             m_Scene->OnUpdateRuntime(ts);
+            if (GameControl::TakeQuitRequest()) // (Game.Quit in a script)
+                Quit();
         }
 
         {
@@ -578,7 +601,7 @@ namespace Nox
                 Application::Get().getWindow()->ToggleFullscreen();
                 return true;
             }
-            if (pressed.GetKey() == Key::Escape && !pressed.IsRepeat())
+            if (pressed.GetKey() == Key::Escape && !pressed.IsRepeat() && GameControl::QuitsOnEscape())
             {
                 Quit();
                 return true;

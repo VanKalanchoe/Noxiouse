@@ -30,6 +30,8 @@
 #include <Jolt/Physics/Constraints/SixDOFConstraint.h>
 #include <Jolt/Physics/Collision/Shape/MeshShape.h>
 #include <Jolt/Physics/Collision/RayCast.h>
+#include <Jolt/Physics/Collision/CollideShape.h>
+#include <Jolt/Physics/Collision/CollisionDispatch.h>
 #include <Jolt/Physics/Collision/ShapeCast.h>
 #include <Jolt/Physics/Collision/CastResult.h>
 #include <Jolt/Physics/Collision/CollisionCollectorImpl.h>
@@ -144,6 +146,56 @@ namespace Nox {
             }
         }
     };
+
+    namespace
+    {
+        // Queries: the bodies whose layer is in a mask, and triggers only when asked for.
+        class QueryLayerFilter final : public JPH::ObjectLayerFilter
+        {
+        public:
+            explicit QueryLayerFilter(uint16_t mask) : m_Mask(mask) {}
+            bool ShouldCollide(JPH::ObjectLayer layer) const override { return layer >= 16 || ((m_Mask >> layer) & 1) != 0; }
+
+        private:
+            uint16_t m_Mask;
+        };
+        class QueryBodyFilter final : public JPH::BodyFilter
+        {
+        public:
+            explicit QueryBodyFilter(bool triggers) : m_Triggers(triggers) {}
+            bool ShouldCollideLocked(const JPH::Body& body) const override { return m_Triggers || !body.IsSensor(); }
+
+        private:
+            bool m_Triggers;
+        };
+        // What a trigger senses: bodies that move and that its collision filter lets it meet.
+        class TriggerBodyFilter final : public JPH::BodyFilter
+        {
+        public:
+            TriggerBodyFilter(JPH::BodyID trigger, const JPH::CollisionGroup& group) : m_Trigger(trigger), m_Group(group) {}
+            bool ShouldCollide(const JPH::BodyID& body) const override { return body != m_Trigger; }
+            bool ShouldCollideLocked(const JPH::Body& body) const override
+            {
+                return !body.IsStatic() && !body.IsSensor() && m_Group.CanCollide(body.GetCollisionGroup());
+            }
+
+        private:
+            JPH::BodyID m_Trigger;
+            const JPH::CollisionGroup& m_Group;
+        };
+        // The bodies hit, each once, however many of its shapes or triangles are.
+        class BodyOnlyCollector final : public JPH::CollideShapeCollector
+        {
+        public:
+            void AddHit(const JPH::CollideShapeResult& hit) override
+            {
+                const uint32_t body = hit.mBodyID2.GetIndexAndSequenceNumber();
+                if (std::find(Bodies.begin(), Bodies.end(), body) == Bodies.end())
+                    Bodies.push_back(body);
+            }
+            std::vector<uint32_t> Bodies;
+        };
+    }
 
     struct JoltPhysics3DScene::JoltFilterData
     {
@@ -556,6 +608,8 @@ namespace Nox {
             if (objectLayer == PhysicsLayers::NON_MOVING)
                 objectLayer = PhysicsLayers::MOVING;
         }
+        if (rb.IsSensor) // (however it moves: what queries find triggers by)
+            objectLayer = PhysicsLayers::TRIGGER;
 
         JPH::BodyCreationSettings bodySettings(
             shape,
@@ -636,7 +690,10 @@ namespace Nox {
         // kinematic bodies. (Its transform used to be overwritten by its unmoving body each step.)
         if (motionType == JPH::EMotionType::Kinematic)
             m_FollowTransform.insert(entIdVal);
-        if (entity.HasComponent<ImpactSoundComponent>())
+        if (rb.IsSensor)
+            m_Triggers.insert(entIdVal);
+        // (a script: its OnCollisionEnter / Exit)
+        if (entity.HasComponent<ImpactSoundComponent>() || entity.HasComponent<ScriptComponent>())
             m_ContactEvents->SetReporting(body->GetID(), true);
     }
 
@@ -841,6 +898,12 @@ namespace Nox {
             JPH::BodyID bodyId = it->second;
             if (!bodyId.IsInvalid())
             {
+                std::vector<JPH::BodyID> touching;
+                m_ContactEvents->TakeTouching(bodyId, touching);
+                for (JPH::BodyID other : touching)
+                    if (const auto found = m_BodyToEntityMap.find(other.GetIndexAndSequenceNumber()); found != m_BodyToEntityMap.end())
+                        m_DestroyedEnds.emplace_back(entity.GetUUID(), found->second.GetUUID());
+
                 JPH::BodyInterface& bodyInterface = m_PhysicsSystem->GetBodyInterface();
                 bodyInterface.RemoveBody(bodyId);
                 bodyInterface.DestroyBody(bodyId);
@@ -850,6 +913,7 @@ namespace Nox {
                 m_BodyToEntityMap.erase(bodyId.GetIndexAndSequenceNumber());
             }
             m_EntityToBodyMap.erase(it);
+            m_Triggers.erase(entIdVal);
             m_BodyPoses.erase(entIdVal);
             m_FollowTransform.erase(entIdVal);
             m_ReplicationTargets.erase(entIdVal);
@@ -1490,7 +1554,7 @@ namespace Nox {
             {
                 const JPH::RRayCast ray(character->GetPosition() + up * 0.05f, -up * (stepHeight + 0.05f));
                 JPH::RayCastResult hit;
-                if (m_PhysicsSystem->GetNarrowPhaseQuery().CastRay(ray, hit))
+                if (m_PhysicsSystem->GetNarrowPhaseQuery().CastRay(ray, hit, {}, {}, QueryBodyFilter(false))) // (a trigger is no floor)
                 {
                     JPH::BodyLockRead lock(m_PhysicsSystem->GetBodyLockInterface(), hit.mBodyID);
                     if (lock.Succeeded())
@@ -1765,7 +1829,7 @@ namespace Nox {
     }
 
     bool JoltPhysics3DScene::RayCast(const glm::dvec3& origin, const glm::vec3& direction, float maxDistance,
-                                     RayCastHit& outHit, uint16_t layerMask)
+                                     RayCastHit& outHit, uint16_t layerMask, bool triggers)
     {
         if (!m_PhysicsSystem)
             return false;
@@ -1775,7 +1839,7 @@ namespace Nox {
         JPH::RRayCast ray(JoltUtils::ToJoltPosition(ToNative(origin)), JoltUtils::ToJolt(direction * ToNative(maxDistance)));
         JPH::RayCastResult hit;
 
-        if (m_PhysicsSystem->GetNarrowPhaseQuery().CastRay(ray, hit))
+        if (m_PhysicsSystem->GetNarrowPhaseQuery().CastRay(ray, hit, {}, QueryLayerFilter(layerMask), QueryBodyFilter(triggers)))
         {
             outHit.Hit = true;
             outHit.Fraction = hit.mFraction;
@@ -1802,18 +1866,19 @@ namespace Nox {
     }
 
     bool JoltPhysics3DScene::SphereCast(const glm::dvec3& origin, float radius, const glm::vec3& direction,
-                                        float maxDistance, ShapeCastHit& outHit, uint16_t layerMask)
+                                        float maxDistance, ShapeCastHit& outHit, uint16_t layerMask, bool triggers)
     {
         if (!m_PhysicsSystem)
             return false;
 
         JPH::SphereShape sphere(ToNative(radius));
+        sphere.SetEmbedded(); // (on the stack: the query's references must not delete it)
         // The contact points come back relative to the base offset: the cast's own origin, so they keep their precision.
         const JPH::RVec3 base = JoltUtils::ToJoltPosition(ToNative(origin));
         JPH::RShapeCast shapeCast(&sphere, JPH::Vec3::sReplicate(1.0f), JPH::RMat44::sTranslation(base), JoltUtils::ToJolt(direction * ToNative(maxDistance)));
 
         JPH::ClosestHitCollisionCollector<JPH::CastShapeCollector> collector;
-        m_PhysicsSystem->GetNarrowPhaseQuery().CastShape(shapeCast, JPH::ShapeCastSettings(), base, collector);
+        m_PhysicsSystem->GetNarrowPhaseQuery().CastShape(shapeCast, JPH::ShapeCastSettings(), base, collector, {}, QueryLayerFilter(layerMask), QueryBodyFilter(triggers));
 
         if (collector.HadHit())
         {
@@ -1822,7 +1887,7 @@ namespace Nox {
             outHit.Fraction = hit.mFraction;
             outHit.Distance = hit.mFraction * maxDistance;
             outHit.ContactPosition = origin + glm::dvec3(ToWorld(JoltUtils::ToGLM(hit.mContactPointOn2)));
-            outHit.ContactNormal = JoltUtils::ToGLM(-hit.mPenetrationAxis.Normalized());
+            outHit.ContactNormal = JoltUtils::ToGLM(-hit.mPenetrationAxis.NormalizedOr(JPH::Vec3::sZero())); // (it may start inside)
 
             auto it = m_BodyToEntityMap.find(hit.mBodyID2.GetIndexAndSequenceNumber());
             if (it != m_BodyToEntityMap.end())
@@ -1835,26 +1900,97 @@ namespace Nox {
         return false;
     }
 
-    std::vector<Entity> JoltPhysics3DScene::OverlapSphere(const glm::dvec3& center, float radius, uint16_t layerMask)
+    std::vector<Entity> JoltPhysics3DScene::OverlapSphere(const glm::dvec3& center, float radius, uint16_t layerMask, bool triggers)
+    {
+        if (!m_PhysicsSystem || radius <= 0.0f)
+            return {};
+        JPH::SphereShape sphere(ToNative(radius));
+        sphere.SetEmbedded();
+        return OverlapShape(sphere, JPH::RMat44::sTranslation(JoltUtils::ToJoltPosition(ToNative(center))), layerMask, triggers);
+    }
+
+    std::vector<Entity> JoltPhysics3DScene::OverlapBox(const glm::dvec3& center, const glm::vec3& halfExtents, const glm::quat& rotation,
+                                                       uint16_t layerMask, bool triggers)
+    {
+        if (!m_PhysicsSystem)
+            return {};
+        const glm::vec3 half = glm::max(ToNative(glm::abs(halfExtents)), glm::vec3(1e-3f));
+        JPH::BoxShape box(JoltUtils::ToJolt(half), 0.0f);
+        box.SetEmbedded();
+        return OverlapShape(box, JPH::RMat44::sRotationTranslation(JoltUtils::ToJolt(glm::normalize(rotation)), JoltUtils::ToJoltPosition(ToNative(center))),
+                            layerMask, triggers);
+    }
+
+    std::vector<Entity> JoltPhysics3DScene::OverlapShape(const JPH::Shape& shape, const JPH::RMat44& transform, uint16_t layerMask, bool triggers) const
     {
         std::vector<Entity> results;
-        if (!m_PhysicsSystem)
-            return results;
-
-        JPH::SphereShape sphere(ToNative(radius));
-        JPH::AllHitCollisionCollector<JPH::CollideShapeCollector> collector;
-        m_PhysicsSystem->GetNarrowPhaseQuery().CollideShape(&sphere, JPH::Vec3::sReplicate(1.0f), JPH::RMat44::sTranslation(JoltUtils::ToJoltPosition(ToNative(center))), JPH::CollideShapeSettings(),
-                                                        JoltUtils::ToJoltPosition(ToNative(center)), collector);
-
-        results.reserve(collector.mHits.size());
-        for (const JPH::CollideShapeResult& hit : collector.mHits)
-        {
-            auto it = m_BodyToEntityMap.find(hit.mBodyID2.GetIndexAndSequenceNumber());
-            if (it != m_BodyToEntityMap.end())
-                results.push_back(it->second);
-        }
-
+        BodyOnlyCollector collector;
+        m_PhysicsSystem->GetNarrowPhaseQuery().CollideShape(&shape, JPH::Vec3::sReplicate(1.0f), transform, JPH::CollideShapeSettings(), transform.GetTranslation(),
+                                                            collector, {}, QueryLayerFilter(layerMask), QueryBodyFilter(triggers));
+        results.reserve(collector.Bodies.size());
+        for (uint32_t body : collector.Bodies)
+            if (const auto found = m_BodyToEntityMap.find(body); found != m_BodyToEntityMap.end())
+                results.push_back(found->second);
+        if ((layerMask & (1u << PhysicsLayers::CHARACTER)) != 0)
+            CollectCharacters(shape, transform, results);
         return results;
+    }
+
+    void JoltPhysics3DScene::CollectCharacters(const JPH::Shape& shape, const JPH::RMat44& transform, std::vector<Entity>& out) const
+    {
+        const JPH::Vec3 one = JPH::Vec3::sReplicate(1.0f);
+        const JPH::RVec3 base = transform.GetTranslation();
+        const JPH::Mat44 local = transform.PreTranslated(-base).ToMat44();
+        const JPH::AABox bounds = shape.GetWorldSpaceBounds(local, one);
+        for (const auto& [entityId, state] : m_EntityToCharacterMap)
+        {
+            const JPH::Shape* other = state.Character->GetShape();
+            const JPH::Mat44 otherLocal = state.Character->GetCenterOfMassTransform().PreTranslated(-base).ToMat44();
+            if (!bounds.Overlaps(other->GetWorldSpaceBounds(otherLocal, one)))
+                continue;
+            JPH::AnyHitCollisionCollector<JPH::CollideShapeCollector> hit;
+            JPH::CollisionDispatch::sCollideShapeVsShape(&shape, other, one, one, local, otherLocal, {}, {}, JPH::CollideShapeSettings(), hit);
+            if (hit.HadHit())
+                out.push_back(Entity{ static_cast<entt::entity>(entityId), m_Scene });
+        }
+    }
+
+    void JoltPhysics3DScene::GetTriggerOverlaps(std::vector<std::pair<Entity, Entity>>& out)
+    {
+        out.clear();
+        if (!m_PhysicsSystem)
+            return;
+        std::vector<Entity> inside;
+        for (uint32_t entityId : m_Triggers)
+        {
+            const auto body = m_EntityToBodyMap.find(entityId);
+            if (body == m_EntityToBodyMap.end())
+                continue;
+            JPH::RefConst<JPH::Shape> shape;
+            JPH::RMat44 transform;
+            JPH::CollisionGroup group;
+            {
+                JPH::BodyLockRead lock(m_PhysicsSystem->GetBodyLockInterface(), body->second);
+                if (!lock.Succeeded())
+                    continue;
+                shape = lock.GetBody().GetShape();
+                transform = lock.GetBody().GetCenterOfMassTransform();
+                group = lock.GetBody().GetCollisionGroup();
+            }
+            inside.clear();
+            BodyOnlyCollector collector;
+            // Everything that moves: which layers a trigger body is in is what queries find it by, not what it senses.
+            m_PhysicsSystem->GetNarrowPhaseQuery().CollideShape(shape, JPH::Vec3::sReplicate(1.0f), transform, JPH::CollideShapeSettings(),
+                                                                transform.GetTranslation(), collector, {}, {}, TriggerBodyFilter(body->second, group));
+            for (uint32_t other : collector.Bodies)
+                if (const auto found = m_BodyToEntityMap.find(other); found != m_BodyToEntityMap.end())
+                    inside.push_back(found->second);
+            CollectCharacters(*shape, transform, inside);
+            const Entity trigger{ static_cast<entt::entity>(entityId), m_Scene };
+            for (Entity entity : inside)
+                if (entity != trigger)
+                    out.emplace_back(trigger, entity);
+        }
     }
 
     void JoltPhysics3DScene::AddForce(Entity entity, const glm::vec3& force)
@@ -1965,6 +2101,27 @@ namespace Nox {
             result.Position = ToWorld(JoltUtils::ToGLMPosition(contact.Position));
             result.Normal = JoltUtils::ToGLM(contact.Normal);
             result.ApproachSpeed = contact.ApproachSpeed / NativeUnitsPerMeter();
+            result.Began = contact.Began;
+        }
+    }
+
+    void JoltPhysics3DScene::TakeContactEnds(std::vector<std::pair<UUID, UUID>>& out)
+    {
+        out = std::move(m_DestroyedEnds);
+        m_DestroyedEnds.clear();
+        if (!m_ContactEvents || !m_PhysicsSystem)
+            return;
+        const JPH::BodyInterface& bodies = m_PhysicsSystem->GetBodyInterface();
+        m_ContactEvents->TakeEnds(m_TakenEnds, [&](JPH::BodyID body1, JPH::BodyID body2)
+        {
+            return bodies.IsAdded(body1) && bodies.IsAdded(body2) && !bodies.IsActive(body1) && !bodies.IsActive(body2);
+        });
+        for (const auto& [body1, body2] : m_TakenEnds)
+        {
+            const auto first = m_BodyToEntityMap.find(body1.GetIndexAndSequenceNumber());
+            const auto second = m_BodyToEntityMap.find(body2.GetIndexAndSequenceNumber());
+            if (first != m_BodyToEntityMap.end() && second != m_BodyToEntityMap.end())
+                out.emplace_back(first->second.GetUUID(), second->second.GetUUID());
         }
     }
 

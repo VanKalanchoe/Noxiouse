@@ -257,6 +257,16 @@ public static class Input
         set => InternalCalls.SetCursorLocked(value);
     }
 
+    /// <summary>
+    /// False hides the system's cursor over the game's view, for a crosshair or a hand the game draws itself at
+    /// <see cref="MousePosition"/>. It keeps moving (unlike <see cref="CursorLocked"/>), and comes back when the game stops.
+    /// </summary>
+    public static bool CursorVisible
+    {
+        get => InternalCallsGame.IsCursorVisible();
+        set => InternalCallsGame.SetCursorVisible(value);
+    }
+
     // ---- Key names ----
 
     /// <summary>The key's name as files and scripts write it ("W", "LeftShift", "GamepadSouth").</summary>

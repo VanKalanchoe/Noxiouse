@@ -1,6 +1,7 @@
 #include "Scene.h"
 #include "NoxCore/UI/GameUIManager.h"
 #include "NoxCore/Core/GameControl.h"
+#include "NoxCore/Core/Input.h"
 #include "WorldTransforms.h"
 
 #include <atomic>
@@ -5667,6 +5668,7 @@ namespace Nox
         AudioEngine::StopGroup(NoxAudio::AudioVoiceGroup::Game);
         AudioEngine::SetGroupPaused(NoxAudio::AudioVoiceGroup::Game, false);
         AudioMixer::ResetGameState(); // the snapshot and the bus volumes the game set: back to the mix
+        Input::SetGameCursorVisible(true);
         SpatialAudio::ClearInstances(); // the acoustic scene goes with the running scene
         SpatialAudio::ClearProbeBatches();
         m_AcousticEntries.clear();

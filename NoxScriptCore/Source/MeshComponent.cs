@@ -1,5 +1,15 @@
 namespace Nox;
 
+/// <summary>What <see cref="MeshComponent.SetMaterialValue(MaterialValue, float, float, float, int)"/> sets (names as in the Material Editor).</summary>
+public enum MaterialValue
+{
+    BaseColor = 0,
+    EmissiveColor = 1,
+    EmissiveStrength = 2,
+    Metallic = 3,
+    Roughness = 4
+}
+
 /// <summary>
 /// The entity's mesh. Its morph targets (blend shapes: a face's smile, a door's dent) by name: a weight set here wins over the
 /// animation's and the sequencer's for that target until it is cleared; a target never set keeps the animated or imported weight.
@@ -29,6 +39,24 @@ public sealed class MeshComponent : Component
 
     /// <summary>Gives every target back to the animation.</summary>
     public void ClearMorphWeights() => InternalCalls.ClearMorphWeight(EntityID, string.Empty);
+
+    /// <summary>
+    /// Another material on this entity (the mesh keeps its own for every other one): the .nmat's path in the project's Assets folder,
+    /// "" for the mesh's own again. Slot -1: every slot. False (and an error in the log) when there is no such material.
+    /// </summary>
+    public bool SetMaterial(string materialPath, int slot = -1) => InternalCallsGame.SetMaterial(EntityID, materialPath, slot);
+
+    /// <summary>
+    /// One value of its material on this entity alone (Unreal's dynamic material instance): a hit's white flash, a team's colour, a glow
+    /// that pulses. Until Play stops or <see cref="ClearMaterialValue"/>. Slot -1: every slot. Red, green and blue for a colour (HDR
+    /// above 1); <paramref name="r"/> alone for a number.
+    /// </summary>
+    public void SetMaterialValue(MaterialValue value, float r, float g = 0.0f, float b = 0.0f, int slot = -1) =>
+        InternalCallsGame.SetMaterialValue(EntityID, (int)value, r, g, b, slot);
+    public void SetMaterialValue(MaterialValue value, Color color, int slot = -1) => SetMaterialValue(value, color.R, color.G, color.B, slot);
+
+    /// <summary>Gives the value back to the material.</summary>
+    public void ClearMaterialValue(MaterialValue value, int slot = -1) => InternalCallsGame.ClearMaterialValue(EntityID, (int)value, slot);
 
     /// <summary>Sets a material graph's Scalar Parameter on this entity.</summary>
     public void SetScalarParameter(string name, float value, int slot = -1) =>

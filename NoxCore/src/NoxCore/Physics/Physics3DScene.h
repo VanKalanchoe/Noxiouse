@@ -132,18 +132,28 @@ namespace Nox {
         virtual void SetCharacterSuspended(Entity entity, bool suspended) {}
         virtual void RemoveVoxelColliders(Entity owner) {}
 
-        // Queries
+        // Queries: against the bodies whose layer is in the mask (1 << PhysicsLayers::...); triggers (Is Sensor: always in the
+        // TRIGGER layer) only when asked for.
         virtual bool RayCast(const glm::dvec3& origin, const glm::vec3& direction, float maxDistance,
-                             RayCastHit& outHit, uint16_t layerMask = PhysicsLayers::MASK_ALL) = 0;
+                             RayCastHit& outHit, uint16_t layerMask = PhysicsLayers::MASK_ALL, bool triggers = false) = 0;
 
-        virtual bool SphereCast(const glm::dvec3& origin, float radius, const glm::vec3& direction,
-                                float maxDistance, ShapeCastHit& outHit, uint16_t layerMask = PhysicsLayers::MASK_ALL) = 0;
+        virtual bool SphereCast(const glm::dvec3& origin, float radius, const glm::vec3& direction, float maxDistance, ShapeCastHit& outHit,
+                                uint16_t layerMask = PhysicsLayers::MASK_ALL, bool triggers = false) = 0;
 
+        // Every entity whose body -- or character (PhysicsLayers::CHARACTER) -- touches the shape, each once.
         virtual std::vector<Entity> OverlapSphere(const glm::dvec3& center, float radius,
-                                                  uint16_t layerMask = PhysicsLayers::MASK_ALL) = 0;
+                                                  uint16_t layerMask = PhysicsLayers::MASK_ALL, bool triggers = false) = 0;
+        virtual std::vector<Entity> OverlapBox(const glm::dvec3& center, const glm::vec3& halfExtents, const glm::quat& rotation,
+                                               uint16_t layerMask = PhysicsLayers::MASK_ALL, bool triggers = false) = 0;
 
-        // The contacts begun since the last call by bodies whose entity has an Impact Sound (ImpactSoundComponent), after Step.
+        // The contacts begun since the last call by bodies whose entity has an Impact Sound (ImpactSoundComponent) or a script, after Step.
         virtual void TakeContacts(std::vector<PhysicsContact3D>& out) { out.clear(); }
+        // The pairs of those bodies (their entities' IDs) that no longer touch since the last call, one of them possibly because it was
+        // destroyed. Two bodies fallen asleep on each other still touch.
+        virtual void TakeContactEnds(std::vector<std::pair<UUID, UUID>>& out) { out.clear(); }
+        // What is inside every trigger (a body with Is Sensor) right now: (trigger, dynamic or kinematic body or character). Static
+        // bodies and other triggers do not count.
+        virtual void GetTriggerOverlaps(std::vector<std::pair<Entity, Entity>>& out) { out.clear(); }
 
         // Forces & Velocities
         virtual void AddForce(Entity entity, const glm::vec3& force) = 0;

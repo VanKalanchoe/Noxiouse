@@ -39,7 +39,8 @@ namespace Nox::ParticleSystem
             return rotation;
         }
 
-        void Spawn(ParticleEmitterComponent& emitter, const glm::mat4& world, uint32_t count)
+        // `place`: spawns there instead of at the emitter (`world`), in the same space.
+        void Spawn(ParticleEmitterComponent& emitter, const glm::mat4& world, uint32_t count, const glm::mat4* place = nullptr)
         {
             ParticleSimulation& simulation = emitter.Simulation;
             const size_t room = emitter.MaxParticles > simulation.Particles.size() ? emitter.MaxParticles - simulation.Particles.size() : 0;
@@ -48,7 +49,10 @@ namespace Nox::ParticleSystem
                 return;
 
             const float unit = WorldUnits::PerMeter();
-            const glm::mat3 rotation = RotationOf(world);
+            // What takes a new particle's local place into the simulation's space.
+            const bool stay = emitter.LocalSpace && !place;
+            const glm::mat4 toSimulation = !place ? world : emitter.LocalSpace ? glm::inverse(world) * *place : *place;
+            const glm::mat3 rotation = RotationOf(toSimulation);
             uint32_t& random = simulation.Random;
             simulation.Particles.reserve(simulation.Particles.size() + count);
             for (uint32_t index = 0; index < count; ++index)
@@ -91,14 +95,14 @@ namespace Nox::ParticleSystem
                 local *= unit;
                 velocity *= unit;
 
-                if (emitter.LocalSpace)
+                if (stay)
                 {
                     particle.Position = local;
                     particle.Velocity = velocity;
                 }
                 else
                 {
-                    particle.Position = glm::vec3(world * glm::vec4(local, 1.0f));
+                    particle.Position = glm::vec3(toSimulation * glm::vec4(local, 1.0f));
                     particle.Velocity = rotation * velocity;
                 }
                 particle.Lifetime = std::max(Range(random, emitter.LifetimeMin, emitter.LifetimeMax), 0.01f);
@@ -177,6 +181,18 @@ namespace Nox::ParticleSystem
             simulation.PendingBurst = 0;
             ++simulation.BurstEvents;
         }
+        for (const ParticleSimulation::BurstAt& burst : simulation.PendingBurstsAt)
+        {
+            // The emitter's scale (it sizes the shape), turned so that its +Y is the burst's direction.
+            const float length = glm::length(burst.Direction);
+            const glm::vec3 up = length > 1e-6f ? burst.Direction / length : glm::vec3(0.0f, 1.0f, 0.0f);
+            const glm::vec3 side = glm::normalize(glm::cross(std::abs(up.x) < 0.9f ? glm::vec3(1.0f, 0.0f, 0.0f) : glm::vec3(0.0f, 0.0f, 1.0f), up));
+            const glm::vec3 scale(glm::length(glm::vec3(world[0])), glm::length(glm::vec3(world[1])), glm::length(glm::vec3(world[2])));
+            const glm::mat4 place(glm::vec4(side * scale.x, 0.0f), glm::vec4(up * scale.y, 0.0f), glm::vec4(glm::cross(side, up) * scale.z, 0.0f),
+                                  glm::vec4(glm::vec3(burst.Position - simulation.Origin), 1.0f));
+            Spawn(emitter, world, burst.Count, &place);
+        }
+        simulation.PendingBurstsAt.clear();
         if (!emitter.Emitting)
             return;
         const float duration = std::max(emitter.Duration, 0.01f);

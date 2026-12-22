@@ -20,6 +20,24 @@ namespace Nox
         m_Reporting.clear();
         std::lock_guard lock(m_Mutex);
         m_Contacts.clear();
+        m_Touching.clear();
+    }
+
+    void JoltContactEvents::TakeTouching(JPH::BodyID body, std::vector<JPH::BodyID>& others)
+    {
+        others.clear();
+        std::lock_guard lock(m_Mutex);
+        for (auto it = m_Touching.begin(); it != m_Touching.end();)
+        {
+            const JPH::BodyID body1(static_cast<uint32_t>(it->first >> 32)), body2(static_cast<uint32_t>(it->first));
+            if (body1 != body && body2 != body)
+            {
+                ++it;
+                continue;
+            }
+            others.push_back(body1 == body ? body2 : body1);
+            it = m_Touching.erase(it);
+        }
     }
 
     void JoltContactEvents::Take(std::vector<Contact>& out)
@@ -53,8 +71,10 @@ namespace Nox
         const JPH::Vec3 relative = body2.GetPointVelocity(position) - body1.GetPointVelocity(position);
         const float approach = std::max(-relative.Dot(manifold.mWorldSpaceNormal), 0.0f);
         std::lock_guard lock(m_Mutex);
+        const auto [touching, began] = m_Touching.try_emplace(PairKey(body1.GetID(), body2.GetID()), 0u);
+        ++touching->second;
         if (m_Contacts.size() < kMaxContacts)
-            m_Contacts.push_back({ body1.GetID(), body2.GetID(), position, manifold.mWorldSpaceNormal, approach });
+            m_Contacts.push_back({ body1.GetID(), body2.GetID(), position, manifold.mWorldSpaceNormal, approach, began });
     }
 
     void JoltContactEvents::OnContactPersisted(const JPH::Body& body1, const JPH::Body& body2, const JPH::ContactManifold& manifold,
@@ -68,5 +88,8 @@ namespace Nox
     {
         if (m_Next)
             m_Next->OnContactRemoved(pair);
+        std::lock_guard lock(m_Mutex);
+        if (const auto touching = m_Touching.find(PairKey(pair.GetBody1ID(), pair.GetBody2ID())); touching != m_Touching.end() && touching->second > 0)
+            --touching->second;
     }
 }

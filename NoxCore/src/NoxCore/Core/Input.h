@@ -1,6 +1,8 @@
 #pragma once
 
 #include <cstdint>
+#include <string>
+#include <utility>
 
 #include <glm/glm.hpp>
 
@@ -93,9 +95,35 @@ namespace Nox
         // of everything: leaving Play, the MCP server stopping). Keyboard and mouse keys only (no virtual gamepad yet).
         static void SetInjectedKey(Key key, bool down);
         static void SetInjectedMouseButton(int button, bool down); // 1 left, 2 middle, 3 right, 4 X1, 5 X2 (C# MouseButton)
-        static void AddInjectedMouseMotion(float dx, float dy) { s_InjectedFrameMouseDelta += glm::vec2(dx, dy); }
-        static void AddInjectedScroll(float dy) { s_InjectedFrameScroll += dy; }
+        // (motion and wheel: this frame for MouseDelta / ScrollDelta and the game's UI, the next one for input actions)
+        static void AddInjectedMouseMotion(float dx, float dy)
+        {
+            s_InjectedFrameMouseDelta += glm::vec2(dx, dy);
+            s_Injected.OnMouseMotion(dx, dy);
+        }
+        static void AddInjectedScroll(float dy)
+        {
+            s_InjectedFrameScroll += dy;
+            s_Injected.OnMouseWheel(dy);
+        }
+        // An injected cursor: the game's view has its cursor there (0..1 from the top-left corner, as SetGameCursor) instead of where
+        // the real mouse is -- for C# Input.MousePosition and the game's UI documents (GameUIManager::DispatchInjectedInput), whose
+        // real pointer events are left out meanwhile. While held nothing else moves it; after ReleaseInjectedCursor it stays until
+        // the real mouse moves over the view, so a click that comes later still lands there.
+        static void SetInjectedCursor(const glm::vec2& normalized);
+        static void ReleaseInjectedCursor() { s_InjectedCursorHeld = false; }
+        static bool HasInjectedCursor() { return s_InjectedCursorActive; }
+        // Typed text for the focused field of the game's UI documents (they take it at the start of the scene's update).
+        static void AddInjectedText(const std::string& utf8) { s_InjectedText += utf8; }
+        static std::string TakeInjectedText() { return std::exchange(s_InjectedText, std::string()); }
+        static const InputDeviceState& GetInjectedDevices() { return s_Injected; }
+        static float GetInjectedScroll() { return s_InjectedFrameScroll; }
         static void ClearInjected();
+
+        // The game draws a cursor of its own (C# Input.CursorVisible = false): the system's is hidden over the game's view. The
+        // runtime and the editor's Play ask each frame; the end of the game shows it again. Not a lock: the cursor keeps moving.
+        static void SetGameCursorVisible(bool visible) { s_GameCursorVisible = visible; }
+        static bool IsGameCursorVisible() { return s_GameCursorVisible; }
 
         // The game's devices this frame (what input actions evaluate): see the class comment.
         static const InputDeviceState& GetGameDevices() { return s_GameDevices; }
@@ -117,13 +145,9 @@ namespace Nox
         // The game view's cursor (C# Input.MousePosition): where the mouse is over the view the game draws into -- 0..1 from its
         // top-left corner (the editor's viewport, NoxRuntime's window) -- and whether it is over it. Set every frame by whoever shows the
         // game (EditorLayer, RuntimeLayer). While the cursor is locked (relative mode) it stays where it was locked.
-        static void SetGameCursor(const glm::vec2& normalized, bool inView)
-        {
-            s_GameCursor = normalized;
-            s_GameCursorInView = inView;
-        }
-        static glm::vec2 GetGameCursor() { return s_GameCursor; }
-        static bool GameCursorInView() { return s_GameCursorInView && s_GameMouseEnabled; }
+        static void SetGameCursor(const glm::vec2& normalized, bool inView);
+        static glm::vec2 GetGameCursor() { return s_InjectedCursorActive ? s_InjectedCursor : s_GameCursor; }
+        static bool GameCursorInView() { return s_InjectedCursorActive || (s_GameCursorInView && s_GameMouseEnabled); }
         static glm::vec2 GetGameMouseDelta() { return (s_GameMouseEnabled ? s_FrameMouseDelta : glm::vec2(0.0f)) + s_InjectedFrameMouseDelta; }
         static float GetGameScroll() { return (s_GameMouseEnabled ? s_FrameScroll : 0.0f) + s_InjectedFrameScroll; }
 
@@ -133,8 +157,14 @@ namespace Nox
         static inline InputDeviceState s_GameDevices; // the game's view, rebuilt in BeginFrame
         static inline bool s_GameKeysEnabled = true;
         static inline bool s_GameMouseEnabled = true;
+        static inline bool s_GameCursorVisible = true;
         static inline glm::vec2 s_GameCursor{ 0.5f };
         static inline bool s_GameCursorInView = false;
+        static inline bool s_InjectedCursorActive = false;
+        static inline bool s_InjectedCursorHeld = false;
+        static inline glm::vec2 s_InjectedCursor{ 0.5f };
+        static inline glm::vec2 s_InjectedCursorRealMouse{ 0.5f }; // where the real mouse was while it was held
+        static inline std::string s_InjectedText;
         static inline glm::vec2 s_RelativeModeStart{ 0.0f };
         static inline glm::vec2 s_PendingMouseDelta{ 0.0f };
         static inline glm::vec2 s_FrameMouseDelta{ 0.0f };

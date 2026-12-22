@@ -29,11 +29,11 @@ namespace Nox::Mcp
         // Pause / step (the editor's Play and Simulate; NoxRuntime's game); unset: pause answers that it cannot.
         std::function<bool(bool paused, int stepFrames, std::string& error)> Pause;
         std::function<bool()> Paused;
-        // Runs `poll` at the start of every frame (main thread) until it returns true -- tools that answer later (wait_for,
-        // inject_input). The host fills it in; polls still going when its server stops are dropped (their calls were answered).
+        // Runs `poll` at the start of every frame (main thread) until it returns true -- tools that answer later (wait_for).
+        // The host fills it in; polls still going when its server stops are dropped (their calls were answered).
         std::function<void(std::function<bool()> poll)> EveryFrame;
         // A local player reads input here (false: a dedicated server -- inject_input is left out, as screenshot is without
-        // CaptureViewport).
+        // CaptureViewport). The host updates InputAutomation (McpInputAutomation.h) once a frame before the scene's.
         bool HasLocalPlayer = true;
     };
 
