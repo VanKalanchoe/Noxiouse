@@ -11,6 +11,7 @@
 #include "AssetManager.h"
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include "AssetImporter.h"
 #include "MeshImporter.h"
@@ -1338,7 +1339,7 @@ namespace Nox
         if (const AssetHandle found = FindHandleByPath(path, type))
             return found;
         const std::filesystem::path relativePath = path.lexically_normal();
-        if (relativePath.empty() || relativePath.is_absolute() || GetAssetTypeFromExtension(relativePath.extension()) != type)
+        if (!relativePath.has_extension() || relativePath.is_absolute() || GetAssetTypeFromExtension(relativePath.extension()) != type)
             return 0;
         if (m_HandleByPath.contains(relativePath.generic_string()))
             return 0; // (registered as another type)
@@ -1977,8 +1978,19 @@ namespace Nox
         {
             byPath[NormalizeReferencePath(metadata.FilePath.lexically_normal().generic_string())].push_back(handle);
             // Scripts name sounds with the extension optional (Audio.PlayOneShot("Sounds/Explosion")).
-            if (metadata.Type == AssetType::AudioClip)
-                byPath[NormalizeReferencePath(std::filesystem::path(metadata.FilePath).replace_extension().lexically_normal().generic_string())].push_back(handle);
+            if (metadata.Type == AssetType::AudioClip || metadata.Type == AssetType::AudioGraph)
+            {
+                const std::filesystem::path sound = std::filesystem::path(metadata.FilePath).replace_extension().lexically_normal();
+                byPath[NormalizeReferencePath(sound.generic_string())].push_back(handle);
+                // A piece of music brings its layers: Music.Play("Audio/Night") plays Night.combat.flac too, which nothing names.
+                const std::string name = sound.filename().string();
+                if (const size_t dot = name.find('.'); dot != std::string::npos && dot > 0)
+                {
+                    const std::string piece = (sound.parent_path() / name.substr(0, dot)).generic_string();
+                    byPath[NormalizeReferencePath(piece)].push_back(handle);
+                    byPath[NormalizeReferencePath(piece + metadata.FilePath.extension().string())].push_back(handle);
+                }
+            }
             // ... and input actions and contexts by their file name alone (Input.Action("Jump"), Input.AddMappingContext("Vehicle")).
             if (metadata.Type == AssetType::InputAction || metadata.Type == AssetType::InputMappingContext)
                 byPath[NormalizeReferencePath(metadata.FilePath.stem().generic_string())].push_back(handle);
@@ -2017,8 +2029,31 @@ namespace Nox
         for (const std::filesystem::path& file : extraTokenFiles)
         {
             addTokens(ReadReferenceTokens(file));
-            // A script's bare quoted names ("Jump"): input actions and contexts are named by their file name alone (indexed above).
             const std::string content = ReadReferenceContent(file);
+            // A path put together while the game runs ("Audio/" + name, $"Audio/{name}.wav"): which files it will name is not in the
+            // script, so all that it can name are taken -- a sound too many in the package, never one too few. (From every quote on,
+            // opening or closing: an escaped one in between does not turn the rest of the file inside out.)
+            for (size_t quote = content.find('"'); quote != std::string::npos; quote = content.find('"', quote + 1))
+            {
+                const std::string_view text = std::string_view(content).substr(quote + 1, 130);
+                const size_t end = text.find_first_of("\"{\n");
+                if (end == std::string_view::npos || end == 0 || text[end] == '\n')
+                    continue;
+                if (text[end] == '"' && text[end - 1] != '/') // ("Audio/Smg" + number goes on, "Audio/Smg" is whole: a token above)
+                {
+                    const size_t next = content.find_first_not_of(" \t\r\n", quote + 1 + end + 1);
+                    if (next == std::string::npos || content[next] != '+')
+                        continue;
+                }
+                const std::string start = NormalizeReferencePath(text.substr(0, end));
+                if (start.size() < 2 || start.find('/') == std::string::npos)
+                    continue;
+                for (const auto& [path, handles] : byPath)
+                    if (path.starts_with(start))
+                        for (AssetHandle handle : handles)
+                            add(handle);
+            }
+            // A script's bare quoted names ("Jump"): input actions and contexts are named by their file name alone (indexed above).
             for (size_t open = content.find('"'); open != std::string::npos; open = content.find('"', open + 1))
             {
                 const size_t close = content.find('"', open + 1);
@@ -2804,9 +2839,15 @@ namespace Nox
             std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
             if (ext == ".nox" || ext == ".nanim" || ext == ".nskel" || ext == ".nmat" ||
                 ext == ".ntex" || ext == ".nanimgraph" || ext == ".naudiograph" || ext == ".nprefab" || ext == ".ntimeline" ||
-                ext == ".ttf" || ext == ".otf" || ext == ".wav" || ext == ".ogg" || ext == ".flac" || ext == ".mp3" || ext == ".slang" || ext == ".nmatgraph" || ext == ".nvdb" || ext == ".vdb" || ext == ".nvfx" || ext == ".nui" || ext == ".nuib")
+                ext == ".ttf" || ext == ".otf" || ext == ".wav" || ext == ".ogg" || ext == ".flac" || ext == ".mp3" || ext == ".slang" || ext == ".nmatgraph" || ext == ".nvdb" || ext == ".vdb" || ext == ".nvfx" || ext == ".nui" || ext == ".nuib" ||
+                ext == ".nspriteframes" || ext == ".ntileset")
             {
                 std::filesystem::path relativePath = entry.path().lexically_relative(assetDir).lexically_normal();
+
+                // What a registered picture beside it was cooked into (Hero.png -> Hero.ntex) is that texture, not one of its own.
+                if (ext == ".ntex" && std::ranges::any_of(std::array{ ".png", ".jpg", ".jpeg", ".tga", ".bmp", ".hdr", ".dds", ".ktx2" }, [&](const char* source)
+                    { return registeredPaths.contains(std::filesystem::path(relativePath).replace_extension(source).generic_string()); }))
+                    continue;
 
                 // insert() returning false means it was already registered.
                 if (registeredPaths.insert(relativePath.generic_string()).second)
