@@ -149,6 +149,7 @@ namespace Nox
         glm::vec2 velocity = character.Velocity;
         if (!std::isfinite(velocity.x) || !std::isfinite(velocity.y))
             velocity = glm::vec2(0.0f);
+        const glm::vec2 asked = velocity;
         const bool wasOnFloor = grounded && character.OnFloor;
         const bool goingUp = velocity.y > 1e-4f * upm;
         const glm::vec2 oldFloorNormal = character.FloorNormal;
@@ -180,9 +181,12 @@ namespace Nox
         // ---- the platform it stands on: how far that has moved since the last move and will in the coming step ----
         glm::vec2 carried(0.0f), platformVelocity(0.0f);
         Body* platform = nullptr;
+        Affine2 platformAhead;
         if (wasOnFloor && body.Platform != entt::null)
         {
             const auto it = m_ByEntity.find(body.Platform);
+            if (it != m_ByEntity.end())
+                PullTransform(*it->second); // (a script may have moved it a moment ago, in this tick)
             if (it != m_ByEntity.end() && it->second->IsMoving())
             {
                 platform = it->second;
@@ -204,18 +208,18 @@ namespace Nox
                     angular += platform->HandAngular;
                 }
                 const float ahead = m_InFixedUpdate ? m_FixedDelta : 0.0f; // (moved once a frame it goes where the platform is)
-                const Affine2 pose = [&]
-                {
-                    Affine2 affine = Affine2::Rotation(platform->Current.Angle + angular * ahead);
-                    affine.T = platform->Current.Position + glm::dvec2(linear * ahead);
-                    return affine;
-                }();
-                carried = glm::vec2(pose.Point(body.PlatformAnchor) - body.PlatformPlace);
+                platformAhead = Affine2::Rotation(platform->Current.Angle + angular * ahead);
+                platformAhead.T = platform->Current.Position + glm::dvec2(linear * ahead);
+                carried = glm::vec2(platformAhead.Point(body.PlatformAnchor) - body.PlatformPlace);
                 const glm::vec2 arm(start - platform->Current.Position);
                 platformVelocity = linear + (movedAlready ? platform->HandVelocity : glm::vec2(0.0f)) +
                                    glm::vec2(-arm.y, arm.x) * (angular + (movedAlready ? platform->HandAngular : 0.0f));
                 if (glm::length(carried) > 2.0f * upm) // (the platform was put somewhere else)
+                {
                     carried = glm::vec2(0.0f);
+                    platformAhead = Affine2::Rotation(platform->Current.Angle);
+                    platformAhead.T = platform->Current.Position;
+                }
             }
         }
 
@@ -226,6 +230,21 @@ namespace Nox
             // A one-way platform coming up may have passed the feet by its last step.
             const glm::vec2 speed = ToGlm(b2Body_GetLinearVelocity(candidate.Owner->Handle)) + candidate.Owner->HandVelocity;
             candidate.OneWayTolerance = skin * 1.5f + std::max(glm::dot(speed, candidate.Up), 0.0f) * m_FixedDelta * 1.5f;
+        }
+        if (platform)
+        {
+            // The character goes along to where its platform will be after the coming step: its floor is there too, however fast it is.
+            Affine2 now = Affine2::Rotation(platform->Current.Angle);
+            now.T = platform->Current.Position;
+            for (Candidate& candidate : mover.Candidates)
+            {
+                if (candidate.Owner != platform)
+                    continue;
+                for (int i = 0; i < candidate.Shape.Count; ++i)
+                    candidate.Shape.Points[i] = glm::vec2(platformAhead.Point(now.InversePoint(glm::dvec2(candidate.Shape.Points[i] + base))) - glm::dvec2(base));
+                candidate.Shape.Front = glm::vec2(platformAhead.Vector(glm::dvec2(now.InversePoint(glm::dvec2(candidate.Shape.Front) + now.T))));
+                candidate.Up = glm::vec2(platformAhead.Vector(glm::dvec2(now.InversePoint(glm::dvec2(candidate.Up) + now.T))));
+            }
         }
 
         body.Slides.clear();
@@ -265,8 +284,7 @@ namespace Nox
             return std::clamp(glm::dot(ToGlm(b2Body_GetLinearVelocity(other->Handle)), away), 0.0f, std::max(mine, 0.0f));
         };
 
-        mover.Recover();
-
+        // Carried first: the platform has come up under it already or will, which is no wall to be pushed out of.
         if (glm::length(carried) > 0.0f)
         {
             glm::vec2 motion = carried;
@@ -279,6 +297,8 @@ namespace Nox
                 motion = Slide(motion * (1.0f - hit.Fraction), hit.Normal);
             }
         }
+
+        mover.Recover();
 
         std::array<glm::vec2, 33> normals; // the surfaces of this move so far
         int normalCount = 0;
@@ -463,6 +483,29 @@ namespace Nox
             }
         }
         character.Velocity = velocity;
+
+        // A body it pushes runs ahead by a part of a tick's way now and then: as long as the character follows, that is one touch.
+        for (const Body::Touch& touch : body.Touching)
+        {
+            const auto same = [&](const auto& entry) { return entry.first.Entity == touch.Entity; };
+            if (std::ranges::any_of(body.NewTouches, same))
+                continue;
+            for (const Candidate& candidate : mover.Candidates)
+            {
+                if (candidate.Shape.Info->Owner->Entity != touch.Entity || candidate.Owner->Motion != b2_dynamicBody)
+                    continue;
+                const bool follows = std::ranges::any_of(mover.Shapes, [&](const PlacedShape& shape)
+                {
+                    const SeparationResult gap = Separation(candidate.Shape, shape, mover.Offset);
+                    return gap.Distance <= glm::length(asked) * dt + skin * 2.0f && glm::dot(asked, gap.Normal) < 0.0f;
+                });
+                if (follows)
+                {
+                    body.NewTouches.push_back({ touch, {} }); // (known already: no enter, so no point is needed)
+                    break;
+                }
+            }
+        }
 
         // ---- done: where it is now ----
         body.Current.Position = start + glm::dvec2(mover.Offset);

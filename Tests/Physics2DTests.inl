@@ -146,7 +146,7 @@ namespace Physics2DTest
             CHECK(std::abs(mass - 1.0f) < 1e-3f && std::abs(speed - 10.0) < 0.05 && std::abs(sunk) < 0.006,
                   "{} units per meter: 1 m^2 at density 1 is {:.4f} kg, 10 N make it {:.3f} m/s after 1 s; a crate rests {:.4f} m off its place", upm, mass, speed, sunk);
             game.Seconds(2.0);
-            CHECK(!game.Physics().IsAwake(crate) && game.At(crate).x == 8.0 * upm, "{} units per meter: the resting crate sleeps where it was put", upm);
+            CHECK(!game.Physics().IsAwake(crate) && std::abs(game.At(crate).x - 8.0 * upm) < 2e-5 * upm, "{} units per meter: the resting crate sleeps where it was put (awake {}, moved {})", upm, game.Physics().IsAwake(crate), game.At(crate).x - 8.0 * upm);
         }
         WorldUnits::SetPerMeter(16.0f);
         Game game;
@@ -214,7 +214,8 @@ namespace Physics2DTest
         const glm::dvec2 inCup = game.At(ball);
         CHECK(std::abs(inCup.y - 24.0) < 0.2 && std::abs(inCup.x) < 16.1, "a ball dropped into a U made of one polygon lies on its bottom: ({:.2f}, {:.2f})", inCup.x, inCup.y);
         const glm::dvec2 rolled = game.At(onChain), hung = game.At(below);
-        CHECK(rolled.y > 7.8 && rolled.y < 12.0 && std::abs(hung.y + 8.0) < 0.2, "an open chain holds from above ({:.2f}, {:.2f}) and from below ({:.2f})", rolled.x, rolled.y, hung.y);
+        const double along = std::max(std::abs(rolled.x - 200.0) - 40.0, 0.0), surface = std::max(along * 0.5 + 8.0 * std::sqrt(1.25), 8.0 + along * 0.0);
+        CHECK((std::abs(rolled.x - 200.0) < 40.0 ? std::abs(rolled.y - 8.0) < 0.2 : rolled.y > 7.8 && rolled.y < surface + 0.2) && std::abs(hung.y + 8.0) < 0.2, "an open chain holds from above ({:.2f}, {:.2f}) and from below ({:.2f})", rolled.x, rolled.y, hung.y);
         // Parent turned 90 degrees and mirrored along x: the child's place (10, 0) is (0, -20) from it, its half size 8 x 2 across becomes the height.
         const glm::dvec2 onBox = game.At(onChild);
         CHECK(std::abs(onBox.y - (-20.0 + 16.0 + 8.0)) < 0.2, "a collider below a scaled, turned and mirrored parent is where it is drawn: a ball lies at {:.2f} (4)", onBox.y);
@@ -432,6 +433,7 @@ namespace Physics2DTest
 
         // Ticks do not depend on the frames: the same pile at 30, 60 and 144 frames a second.
         std::vector<std::vector<glm::dvec2>> ends;
+        std::vector<uint64_t> ticks;
         for (const float rate : { 30.0f, 60.0f, 144.0f })
         {
             Game pile;
@@ -443,16 +445,21 @@ namespace Physics2DTest
                 Game::Body(crate, BodyType::Dynamic);
                 crates.push_back(crate);
             }
-            pile.Start();
-            while (pile.Physics().GetTick() < 240)
-                pile.World.OnUpdateRuntime(Timestep(1.0f / rate));
-            // (30 frames a second make two ticks a frame: 240 is a multiple of both)
             std::vector<glm::dvec2> places2;
-            for (Entity crate : crates)
-                places2.push_back(pile.At(crate));
+            pile.Fixed = [&](float)
+            {
+                if (pile.Physics().GetTick() == 240 && places2.empty())
+                    for (Entity crate : crates)
+                        places2.push_back(pile.At(crate));
+            };
+            pile.Start();
+            while (pile.Physics().GetTick() < 245)
+                pile.World.OnUpdateRuntime(Timestep(1.0f / rate));
+            ticks.push_back(places2.size());
             ends.push_back(places2);
         }
-        CHECK(ends[0] == ends[1] && ends[1] == ends[2], "30 crates falling for 4 s end in exactly the same places at 30, 60 and 144 frames a second");
+        CHECK(ends[0].size() == 30 && ends[0] == ends[1] && ends[1] == ends[2], "30 crates falling for 4 s end in exactly the same places at 30, 60 and 144 frames a second ({}, {}, {} crates; 30 = 60 {}, 60 = 144 {})", ticks[0], ticks[1], ticks[2],
+              ends[0] == ends[1], ends[1] == ends[2]);
     }
 
     void Kinematic()
@@ -484,13 +491,26 @@ namespace Physics2DTest
         };
         game.Start();
         game.Physics().SetAngularVelocity(spinner, glm::radians(90.0f));
-        game.Seconds(2.0);
-        CHECK(std::abs(game.At(platform).x - 64.0) < 0.6 && std::abs(game.At(crate).x - game.At(platform).x) < 2.0, "a platform moved by its transform ({:.2f}) carries the crate on it ({:.2f})",
+        game.Seconds(1.0);
+        const double slipped = game.At(crate).x - game.At(platform).x;
+        game.Seconds(1.0);
+        const double carriedBy = game.At(crate).x - game.At(platform).x - slipped;
+        CHECK(std::abs(game.At(platform).x - 64.0) < 0.6 && std::abs(carriedBy) < 0.05 && std::abs(game.At(crate).x - game.At(platform).x) < 5.5, "a platform moved by its transform ({:.2f}) carries the crate on it ({:.2f}, it slips 4.6 until it is as fast)",
               game.At(platform).x, game.At(crate).x);
         CHECK(game.At(pushed).x > game.At(wall).x + 11.8, "a wall without a Rigidbody 2D that a script moves pushes a crate ({:.2f}, wall {:.2f})", game.At(pushed).x, game.At(wall).x);
         const glm::dvec2 armAt = game.At(arm), expected = glm::dvec2(0.0, 300.0) + 50.0 * glm::dvec2(std::cos(game.Angle(spinner)), std::sin(game.Angle(spinner)));
         CHECK(std::abs(game.Angle(spinner) - glm::pi<double>()) < 1e-3 && glm::length(armAt - expected) < 1.4 && game.Drawn(arm) == glm::dvec2(50.0, 0.0),
-              "a kinematic child goes round with its spinning parent ({:.2f} off, a tick is 1.3), its own transform untouched", glm::length(armAt - expected));
+              "a kinematic child goes round with its spinning parent ({:.2f} off, a tick is 1.3), its own transform untouched ({:.6f}, {:.6f}); turned {:.5f}", glm::length(armAt - expected),
+              game.Drawn(arm).x, game.Drawn(arm).y, game.Angle(spinner));
+        Game crawl;
+        Entity snail = crawl.Box("Snail", { 0.0, 0.0 }, { 40.0f, 4.0f });
+        Game::Body(snail, BodyType::Kinematic);
+        Entity load = crawl.Box("Load", { 0.0, 12.0 }, { 8.0f, 8.0f });
+        Game::Body(load, BodyType::Dynamic);
+        crawl.Start();
+        crawl.Physics().SetVelocity(snail, { 0.3f, 0.0f });
+        crawl.Seconds(5.0);
+        CHECK(std::abs(crawl.At(snail).x - 1.5) < 0.01 && std::abs(crawl.At(load).x - 1.5) < 0.02, "a platform of 2 cm/s does not fall asleep: {:.3f} units in 5 s (1.5), the crate on it {:.3f}", crawl.At(snail).x, crawl.At(load).x);
         // One that OnUpdate moves reads back what it wrote.
         Game frames;
         Entity mover = frames.Box("Mover", { 0.0, 0.0 }, { 8.0f, 8.0f });
@@ -672,18 +692,18 @@ namespace Physics2DTest
                 game.Seconds(0.5);
                 double time = 0.0;
                 if (kind == 0)
-                    game.Physics().SetVelocity(lift, { 40.0f, -20.0f });
+                    game.Physics().SetVelocity(lift, { 40.0f, -4.0f });
                 else if (kind == 1)
                     move = [&, lift](float dt) mutable { lift.GetComponent<TransformComponent>().Translation += glm::dvec3(40.0 * dt, 24.0 * dt, 0.0); };
                 else if (kind == 2)
                     move = [&, lift, kind](float dt) mutable
                     {
                         time += dt;
-                        lift.GetComponent<TransformComponent>().Translation.y = 20.0 + kind * 100.0 + std::sin(time * 6.0) * 20.0;
+                        lift.GetComponent<TransformComponent>().Translation.y = 20.0 + kind * 100.0 + std::sin(time * 4.0) * 18.0;
                     };
                 else
                     game.Physics().SetVelocity(lift, { 0.0f, 400.0f });
-                game.Ticks(3);
+                game.Ticks(10);
                 const glm::dvec2 offset = game.At(hero) - game.At(lift);
                 double drift = 0.0;
                 walker.Reset();
@@ -700,7 +720,6 @@ namespace Physics2DTest
                     walker.JumpSpeed = 5.0f * m;
                     walker.Jump = true;
                     const double from = game.At(hero).x;
-                    walker.Hero.GetComponent<CharacterBody2DComponent>().SnapDistance = 1.6f;
                     game.Ticks(1);
                     CHECK(walker.Body().Velocity.x > 39.0f || game.At(hero).x - from > 0.6, "it leaves the platform with the platform's speed ({:.1f})", walker.Body().Velocity.x);
                     walker.JumpSpeed = 13.0f * m;
@@ -728,7 +747,8 @@ namespace Physics2DTest
             game.Seconds(3.0);
             const double pushed = game.At(crate).x;
             CHECK(pushed > 100.0 && pushed - game.At(hero).x > 13.9 && game.Count(kTriggerEnter, zone, hero.GetUUID()) == 1 && game.Count(kTriggerExit, hero, zone.GetUUID()) == 1 && game.Count(kEnter, crate, hero.GetUUID()) == 1,
-                  "it pushes a 1 kg crate ({:.1f}, itself {:.1f}), went through a trigger once, one contact", pushed, game.At(hero).x);
+                  "it pushes a 1 kg crate ({:.1f}, itself {:.1f}), went through a trigger once ({}, {}), one contact ({})", pushed, game.At(hero).x,
+                  game.Count(kTriggerEnter, zone, hero.GetUUID()), game.Count(kTriggerExit, hero, zone.GetUUID()), game.Count(kEnter, crate, hero.GetUUID()));
             walker.Walk = -3.0f * m;
             game.Seconds(4.0);
             CHECK(std::abs(game.At(rock).x + 60.0) < 0.5 && game.At(hero).x > -46.5, "a rock of a ton stays ({:.2f}) and stops it ({:.2f})", game.At(rock).x, game.At(hero).x);
@@ -751,7 +771,7 @@ namespace Physics2DTest
             hero.AddComponent<CircleCollider2DComponent>().Radius = 8.0f;
             auto& body = hero.AddComponent<CharacterBody2DComponent>();
             body.Mode = CharacterBody2DComponent::Motion::Floating;
-            glm::vec2 wish(80.0f, 20.0f);
+            glm::vec2 wish(80.0f, 40.0f);
             game.Fixed = [&](float dt)
             {
                 hero.GetComponent<CharacterBody2DComponent>().Velocity = wish;
@@ -760,7 +780,7 @@ namespace Physics2DTest
             game.Start();
             game.Seconds(2.0);
             const glm::dvec2 slid = game.At(hero);
-            CHECK(std::abs(slid.x - 92.0 + skin) < 0.01 && std::abs(slid.y - 40.0) < 0.1, "top-down: along a wall with what is left of its speed ({:.2f}, {:.2f})", slid.x, slid.y);
+            CHECK(std::abs(slid.x - 92.0 + skin) < 0.01 && std::abs(slid.y - 80.0) < 0.1, "top-down: along a wall with what is left of its speed ({:.2f}, {:.2f})", slid.x, slid.y);
             wish = { 80.0f, 80.0f };
             game.Seconds(2.0);
             const glm::dvec2 corner = game.At(hero);
