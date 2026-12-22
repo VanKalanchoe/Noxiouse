@@ -624,7 +624,7 @@
                         float3 shadowNormal = (dot(n, l) < 0.0) ? -n : n;
                         float3 shadowOrigin = worldPos + shadowNormal * raster_surface_bias(ubo, worldPos, 0.02 * ubo.unitsPerMeter);
                         // Keep the single center ray for the default. Sample the source disc only on request.
-                        uint count = lightType == 1u ? clamp(uint(light.spotParams.w), 1u, 16u) : 1u;
+                        uint count = (lightType == 1u || lightType == 2u) ? clamp(uint(light.spotParams.w), 1u, 16u) : 1u;
                         if (count > 1u)
                         {
                             float visible = 0.0;

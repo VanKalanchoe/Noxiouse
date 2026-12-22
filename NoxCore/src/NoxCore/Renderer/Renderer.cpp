@@ -9418,8 +9418,9 @@ namespace Nox
         shaderio::LightData l{};
         l.position = glm::vec4(worldPos, (float)shaderio::LightType::Spot);
         l.direction = glm::vec4(forward, glm::max(light.Range, 0.0f) * TransformScale(transform));
-        l.color = glm::vec4(light.Color, PunctualIntensity(light.Intensity));
-        l.spotParams = glm::vec4(lightAngleScale, lightAngleOffset, SourceRadius(light.Radius), (float)glm::max(1u, light.ShadowSamples));
+        l.color = glm::vec4(light.EffectiveColor(), PunctualIntensity(light.Intensity));
+        // The cone scale is strictly positive. Its sign encodes the shadow opt-out without enlarging LightData.
+        l.spotParams = glm::vec4(light.CastShadows ? lightAngleScale : -lightAngleScale, lightAngleOffset, SourceRadius(light.Radius), (float)glm::max(1u, light.ShadowSamples));
 
         m_lightBufferObjects.push_back(l);
     }

@@ -789,7 +789,7 @@ float light_spot_attenuation(LightData light, float3 toLight)
 {
     if ((uint)light.position.w != 2u)
         return 1.0;
-    const float cone = saturate(dot(normalize(light.direction.xyz), -toLight) * light.spotParams.x + light.spotParams.y);
+    const float cone = saturate(dot(normalize(light.direction.xyz), -toLight) * abs(light.spotParams.x) + light.spotParams.y);
     return cone * cone;
 }
 
