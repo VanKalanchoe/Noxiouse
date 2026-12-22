@@ -1,3 +1,4 @@
+import Tonemapping;
 #include "shaderIO.h"
 #include "SkyAtmosphereCommon.slang"
 #include "HeightFog.slang"
@@ -214,6 +215,21 @@
         return color * flux * spread * pushConstant.starIntensity * skyTransmittanceTowards(pushConstant, direction);
     }
 
+    // The light that the tonemapper turns into the wanted colour: guessed by its inverse, then corrected by what the curve makes of
+    // the guess (some curves have no closed inverse, and some mix the channels).
+    float3 solidBackground(UniformBufferObject ubo, PushConstantSkybox pushConstant)
+    {
+        TonemapParameters parameters;
+        parameters.exposure = 1.0;
+        parameters.gamma = ubo.gamma;
+        parameters.mode = int(pushConstant.moonDirection.x);
+        const float3 wanted = clamp(pushConstant.sunDiscRadiance, 0.0, 0.995);
+        float3 light = max(wanted, float3(1e-4));
+        for (int i = 0; i < 24; ++i)
+            light *= clamp((wanted + 1e-5) / (toneMap(light, parameters) + 1e-5), 0.25, 4.0);
+        return light / scene_exposure(ubo, pushConstant.autoExposureIndex, pushConstant.sunDirection.x, pushConstant.sunDirection.y, pushConstant.sunDirection.z);
+    }
+
     struct FSOutput
     {
         float4 color : SV_TARGET0;
@@ -230,6 +246,12 @@
         // reading whatever happens to sit at the raw, un-offset slot in the descriptor heap
         // instead of the actual environment cubemap.
         UniformBufferObject ubo = loadUbo(pushConstant.matrixReference);
+        if (pushConstant.solidColor != 0)
+        {
+            output.color = float4(solidBackground(ubo, pushConstant), 1.0);
+            output.entityID = -1;
+            return output;
+        }
         TextureCube texHandle = TextureCube.Handle(uint2(ubo.imageHeapIndexOffset + pushConstant.cubemapIndex, 0));
         SamplerState sampHandle = SamplerState.Handle(uint2(SamplerIndex::SAMPLER_PREFILTER, 0));
 

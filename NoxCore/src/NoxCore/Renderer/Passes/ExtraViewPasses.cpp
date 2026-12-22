@@ -142,6 +142,7 @@ namespace Nox
             // (the cluster LOD colours are drawn by the unlit pipeline: Material_Unlit_Mesh.slang, LOD_SHOW_LEVELS)
             const bool unlit = (flags & (ExtraViewUnlit | ExtraViewClusterLod)) != 0;
             const bool autoExposure = cameraAutoExposure && !view.Preview && !unlit;
+            const bool background2D = m_background2D && !view.Preview && !(view.Flags & ExtraViewNoSky);
 
             // What this camera sees of the draw list: the frustum test only (no depth pyramid of its own).
             ViewDrawResources draws;
@@ -247,8 +248,10 @@ namespace Nox
                         builder.Read(resources.MipFeedback);
                         builder.Write(resources.MipFeedback);
                     }
+                    if (background2D && autoExposure)
+                        builder.Read(resources.AutoExposure);
                 },
-                [this, draws, uniformBuffer, skyboxSun, preview = view.Preview, flags, unlit, viewVoxels, eye = view.Position, backdropCube, backdropScale](RGPassContext& context)
+                [this, background2D, autoExposure, exposureTexture = resources.AutoExposure, draws, uniformBuffer, skyboxSun, preview = view.Preview, flags, unlit, viewVoxels, eye = view.Position, backdropCube, backdropScale](RGPassContext& context)
                 {
                     nri::CommandBuffer& cmd = context.Cmd();
                     const uint64_t uniforms = bufferReadRef(*uniformBuffer);
@@ -308,7 +311,8 @@ namespace Nox
                         cmd.setDepthWriteEnable(false);
                         cmd.setColorBlendEnable(0, false);
 
-                        shaderio::PushConstantSkybox skyboxPush = skyboxSun;
+                        shaderio::PushConstantSkybox skyboxPush = background2D ? makeBackground2DPush(autoExposure ? context.Slot(exposureTexture) : ~0u, unlit)
+                                                                               : skyboxSun;
                         skyboxPush.matrixReference = uniforms;
                         skyboxPush.cubemapIndex = m_environmentCubemap->GetDescriptorIndexSlot();
                         cmd.pushData(&skyboxPush, sizeof(shaderio::PushConstantSkybox));
@@ -531,6 +535,13 @@ namespace Nox
             m_renderGraph.AddPass(kOverlayNames[index], RGPassFlags::Raster,
                 [&](RGBuilder& builder)
                 {
+                    if (resources.Light2DShadows.IsValid())
+                        builder.Read(resources.Light2DShadows);
+                    if (m_frame.mipFeedbackCleared)
+                    {
+                        builder.Read(resources.MipFeedback);
+                        builder.Write(resources.MipFeedback);
+                    }
                     builder.ColorTarget(output, NRI_LOAD_OP_LOAD, NRI_STORE_OP_STORE);
                     builder.ColorTarget(entity, NRI_LOAD_OP_LOAD, NRI_STORE_OP_STORE);
                     builder.DepthTarget(depth, NRI_LOAD_OP_LOAD, NRI_STORE_OP_STORE);

@@ -64,6 +64,9 @@ namespace Nox
         // Rendering style (docs/Stylized_Rendering_And_Material_Graph_Plan_2026-11.md step 6): "Physical" (PBR default, flags Toon /
         // Custom Lit materials in Project Settings and the Material Editor) or "Stylized".
         std::string RenderingStyle = "Physical";
+        // How sprites, tiles and 2D particles read their textures when neither they nor the texture say (SpriteFilter::ProjectDefault):
+        // "Linear" (smooth) or "Nearest" (hard pixels). Pixel art textures are read with hard pixels either way.
+        std::string SpriteFilter = "Linear";
         // Settings kept on top of the preset (ray tracing resolution, GI, ...), and the packaged game's window mode.
         ProjectRendererSettings Renderer;
         std::string WindowMode = kDefaultWindowMode;

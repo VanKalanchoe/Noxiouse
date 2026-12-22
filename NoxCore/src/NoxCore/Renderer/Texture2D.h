@@ -30,6 +30,10 @@ namespace Nox
 
         uint32_t GetWidth() const { return m_Texture ? m_Texture.getWidth() : 0; }
         uint32_t GetHeight() const { return m_Texture ? m_Texture.getHeight() : 0; }
+        // The whole picture's size: a streamed texture's image starts at the finest mip that is loaded, and is smaller until then.
+        uint32_t GetFullWidth() const { return m_FullWidth != 0 ? m_FullWidth : GetWidth(); }
+        uint32_t GetFullHeight() const { return m_FullHeight != 0 ? m_FullHeight : GetHeight(); }
+        void SetFullSize(uint32_t width, uint32_t height) { m_FullWidth = width; m_FullHeight = height; }
         uint32_t GetDescriptorIndexSlot() const { return m_Texture ? m_Texture.getDescriptorSlot() : ~0u; }
         uint32_t getMipLevels() const { return m_Texture ? m_Texture.getMipLevels() : 0; }
         uint32_t getArrayLayers() const { return m_Texture ? m_Texture.getArrayLayers() : 0; }
@@ -79,5 +83,7 @@ namespace Nox
 
     private:
         nri::Texture m_Texture;
+        uint32_t m_FullWidth = 0; // 0: the image's
+        uint32_t m_FullHeight = 0;
     };
 }

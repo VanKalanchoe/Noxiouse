@@ -61,6 +61,9 @@ namespace Nox
         void SetPhysicalSurface(AssetHandle handle, const std::string& surface);
         // A texture's Filter (Linear / Nearest): saved in the registry; the renderer re-packs the materials using it (no reimport).
         void SetTextureFilter(AssetHandle handle, TextureFilter filter);
+        // A texture's Pixel Art setting (TextureSpecification::pixelArt), with the filter that goes with it: saved in the registry, the
+        // texture is cooked again.
+        void SetTexturePixelArt(AssetHandle handle, bool pixelArt);
         // A mesh's material slots set on the asset (the Mesh window, AssetMetadata::MaterialSlots), all of them: per submesh the material
         // it uses in place of its imported .nmat (0: the imported one). Kept in the registry (written within a second); a loaded mesh
         // takes them at once (the scenes then register the entities drawing it again: Scene::RefreshMeshEntities).

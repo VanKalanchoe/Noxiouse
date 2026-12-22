@@ -84,6 +84,7 @@ namespace Nox
             // In what was padding (zeroed by the value-initialization below): Default hashes as every cook before it did.
             uint8_t compression;
             uint8_t virtualTexture; // padding before too: Auto hashes as before
+            uint8_t pixelArt;       // and this: off hashes as before
         };
         TextureCookSettings cookSettings{};
         cookSettings.source = Utility::calcul_hash_streaming(sourcePath.string());
@@ -92,6 +93,7 @@ namespace Nox
         cookSettings.format = static_cast<uint16_t>(spec.format);
         cookSettings.compression = static_cast<uint8_t>(spec.compression);
         cookSettings.virtualTexture = static_cast<uint8_t>(spec.virtualTexture);
+        cookSettings.pixelArt = static_cast<uint8_t>(spec.pixelArt);
         return XXH3_128bits(&cookSettings, sizeof(cookSettings));
     }
 
@@ -153,6 +155,12 @@ namespace Nox
         // The tiles are cut from mips laid out as an .ntex lays them out.
         uint64_t total = 0;
         return texture.MipOffsets == TightMipOffsets(texture.Width, texture.Height, texture.MipLevels, layout.BlockSize, layout.BlockBytes, total);
+    }
+
+    // A pixel art texture is never one: its texels are read as they are.
+    static bool WantsVirtualTexture(const TextureSpecification& spec, const TextureData& texture)
+    {
+        return !spec.pixelArt && TextureImporter::ResolveVirtualTexture(spec.virtualTexture, texture);
     }
 
     // An RGBA8 mip chain to 4x4 blocks of `blockSize` bytes, each encoded by `encodeBlock` from its 16 RGBA texels: every mip,
@@ -345,7 +353,7 @@ namespace Nox
             return std::nullopt;
         // Cooked before its virtual texture setting resolved the other way (Auto decides by the size the cook found).
         if (!IsCookedTextureSource(sourcePath) && VFS::Exists(sourcePath) &&
-            ResolveVirtualTexture(metadata.TextureSpec.virtualTexture, header.Texture) != (header.Virtual != nullptr))
+            WantsVirtualTexture(metadata.TextureSpec, header.Texture) != (header.Virtual != nullptr))
         {
             return std::nullopt;
         }
@@ -421,7 +429,7 @@ namespace Nox
         std::unique_ptr<std::istream> file = VFS::Open(cookedPath);
         CookedTextureHeader header;
         header.Path = cookedPath;
-        return file && ReadCookedHeader(*file, header) && ResolveVirtualTexture(spec.virtualTexture, header.Texture) == (header.Virtual != nullptr);
+        return file && ReadCookedHeader(*file, header) && WantsVirtualTexture(spec, header.Texture) == (header.Virtual != nullptr);
     }
 
     Ref<Texture2D> TextureImporter::ImportTexture2D(AssetHandle handle, const AssetMetadata& metadata)
@@ -473,7 +481,9 @@ namespace Nox
             return false;
         // PNG/JPG decode to RGBA8 with generated mips, compressed as the texture's settings say (BC7, normal maps BC5, grayscale
         // BC4: always linear), as do a Basis or RGBA8 KTX2; DDS and other KTX2 keep the format they ship in.
-        if (cpuData.DirectFormat == UINT32_MAX && (cpuData.Format == NRI_FORMAT_SRGBA8 || cpuData.Format == NRI_FORMAT_RGBA8))
+        // Pixel art stays as it was drawn: block compression changes its colours.
+        if (!metadata.TextureSpec.pixelArt && cpuData.DirectFormat == UINT32_MAX &&
+            (cpuData.Format == NRI_FORMAT_SRGBA8 || cpuData.Format == NRI_FORMAT_RGBA8))
         {
             if (metadata.TextureSpec.compression == TextureCompression::Default)
                 EncodeBC7(cpuData);
@@ -483,7 +493,7 @@ namespace Nox
 
         std::error_code error;
         std::filesystem::create_directories(cookedPath.parent_path(), error);
-        const bool isVirtual = ResolveVirtualTexture(metadata.TextureSpec.virtualTexture, cpuData);
+        const bool isVirtual = WantsVirtualTexture(metadata.TextureSpec, cpuData);
         const bool saved = isVirtual ? SaveNTV(cookedPath, cpuData) : SaveNTEX(cookedPath, cpuData);
         cpuData.Data.Release();
         if (!saved)
@@ -546,7 +556,7 @@ namespace Nox
 
         cpuData.Width = texWidth;
         cpuData.Height = texHeight;
-        cpuData.MipLevels = spec.generateMips
+        cpuData.MipLevels = spec.CooksMips()
                                 ? static_cast<uint32_t>(std::floor(std::log2(std::max(texWidth, texHeight)))) + 1
                                 : 1;
         cpuData.Data = Buffer::Copy(Buffer(pixels, static_cast<uint64_t>(texWidth) * texHeight * 4));
@@ -602,7 +612,7 @@ namespace Nox
         uint64_t imageSize = static_cast<uint64_t>(texWidth) * texHeight * 4;
         
         uint32_t mipLevels;
-        if (spec.generateMips)
+        if (spec.CooksMips())
             mipLevels = static_cast<uint32_t>(std::floor(std::log2(std::max(texWidth, texHeight)))) + 1;
         else
             mipLevels = 1;
@@ -677,7 +687,7 @@ namespace Nox
         }
         
         uint32_t mipLevels;
-        if (spec.generateMips)
+        if (spec.CooksMips())
             mipLevels = static_cast<uint32_t>(std::floor(std::log2(std::max(texWidth, texHeight)))) + 1;
         else
             mipLevels = 1;
@@ -959,7 +969,7 @@ namespace Nox
         }
 
         // An RGBA8 image that ships without its mip chain gets one made here, as a PNG does.
-        if (rgba8 && kTexture->numLevels == 1 && spec.generateMips)
+        if (rgba8 && kTexture->numLevels == 1 && spec.CooksMips())
         {
             const size_t size = static_cast<size_t>(cpuData.Width) * cpuData.Height * 4;
             cpuData.Data = Buffer::Copy(Buffer(kTexture->pData + cpuData.MipOffsets[0], size));

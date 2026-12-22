@@ -47,6 +47,13 @@ namespace Nox
         TextureCompression compression = TextureCompression::Default;
         VirtualTextureMode virtualTexture = VirtualTextureMode::Auto;
         TextureFilter filter = TextureFilter::Linear;
+        // Pixel art (Godot's Lossless import): cooked exactly as drawn -- uncompressed RGBA8, one level, never a virtual texture, whatever the
+        // settings above say -- and read with hard pixels unless its filter says otherwise.
+        bool pixelArt = false;
+
+        bool CooksMips() const { return generateMips && !pixelArt; }
+        // The filter a texture has when nothing else was chosen for it.
+        TextureFilter DefaultFilter() const { return pixelArt ? TextureFilter::Nearest : TextureFilter::Linear; }
     };
     
     // Unreal Interchange: merge the imported meshes of a kind into fewer submeshes (one per material). glTF has no

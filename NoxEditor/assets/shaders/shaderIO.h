@@ -1558,8 +1558,11 @@ struct PushConstantSkybox
     // The environment's brightness here (an asset preview's Sky Light Intensity, which shows its environment also with its sky
     // lighting off); 0: the uniforms' scaleIBLAmbient (Radiance Scale).
     float environmentScale;
-    uint32_t skyboxPad1;
-    uint32_t skyboxPad2;
+    // 1: one colour instead of a sky (the Environment 2D's background): sunDiscRadiance is that colour as it should look on the screen,
+    // and sunDirection.x / .y / .z, moonDirection.x are the exposure compensation, the auto exposure's darkest / brightest EV and the
+    // tonemapper's mode it is worked back through.
+    uint32_t solidColor;
+    uint32_t autoExposureIndex;     // of that: the exposure's texture, ~0: none
 };
 
 // The procedural sky's horizon band: the sky and its clouds near the horizon at about the screen's resolution, where the
@@ -2996,62 +2999,148 @@ struct PushConstantOutline
     uint32_t pad0;
 };
 
-struct PushConstantQuad
+// ---- 2D (Renderer2D, Sprite2D.slang) ----
+// Everything 2D that is sorted by layer / order -- pictures, circles, glyphs, line pieces, particles -- is one kind of instance: a
+// parallelogram in the world and what fills it. SPRITE2D_GROUP of them per mesh workgroup.
+STATIC_CONST uint32_t SPRITE2D_GROUP = 32;
+STATIC_CONST uint32_t SPRITE2D_KIND = 0x3;        // flags: what fills it
+STATIC_CONST uint32_t SPRITE2D_PICTURE = 0;
+STATIC_CONST uint32_t SPRITE2D_CIRCLE = 1;        // param0 / param1: thickness, fade (floats)
+STATIC_CONST uint32_t SPRITE2D_GLYPH = 2;         // param0: outline thickness (float), accent: the outline's colour
+STATIC_CONST uint32_t SPRITE2D_LINE = 3;          // region.xy: the texture's u at the start and the end, accent: the colour at the end
+STATIC_CONST uint32_t SPRITE2D_NEAREST = 0x4;
+STATIC_CONST uint32_t SPRITE2D_UNLIT = 0x8;
+STATIC_CONST uint32_t SPRITE2D_ADDITIVE = 0x10;
+STATIC_CONST uint32_t SPRITE2D_MULTIPLY = 0x20;
+STATIC_CONST uint32_t SPRITE2D_REPEAT = 0x40;     // the region again and again, `repeats` times
+STATIC_CONST uint32_t SPRITE2D_SLICED = 0x80;     // nine-slice: param0 / param1 the borders (left, top, right, bottom as halves, of the region)
+STATIC_CONST uint32_t SPRITE2D_TEXTURED = 0x100;
+STATIC_CONST uint32_t SPRITE2D_FLIP_H = 0x200;
+STATIC_CONST uint32_t SPRITE2D_FLIP_V = 0x400;
+STATIC_CONST uint32_t SPRITE2D_LINE_FAN = 0x800;  // a joint's piece: region.zw where corner 0 and the others are across the line
+STATIC_CONST uint32_t SPRITE2D_LAYER_SHIFT = 24;  // the sorting layer + 16 (2D lights' layer masks)
+
+struct GpuSprite2D
+{
+    vec3 origin;       // the corner at the picture's bottom left
+    uint32_t flags;
+    vec3 axisX;        // along its bottom edge
+    uint32_t texture;  // a material texture index
+    vec3 axisY;        // along its left edge
+    int32_t entityID;  // editor picking
+    vec4 region;       // the part of the texture: left, top, right, bottom (0..1)
+    uint32_t colorRG;  // halves
+    uint32_t colorBA;
+    uint32_t accentRG; // the flash colour and its amount, a glyph's outline, a line's end colour
+    uint32_t accentBA;
+    vec2 repeats;      // Repeat / Sliced: the size drawn in sizes of the region; Line: the corner opposite the origin, in axisX and axisY
+    uint32_t param0;
+    uint32_t param1;
+};
+
+// Tilemaps: the tiles stay in GPU memory (Renderer2D::CreateTileBatch), a frame only lists which of them to draw.
+STATIC_CONST uint32_t TILE2D_FLIP_H = 1;
+STATIC_CONST uint32_t TILE2D_FLIP_V = 2;
+STATIC_CONST uint32_t TILE2D_TRANSPOSE = 4;
+struct GpuTile2D
+{
+    vec2 position; // the tile's centre in the map's space
+    uint32_t tile; // which of the draw's definitions
+    uint32_t flags;
+};
+struct GpuTileDefinition2D
+{
+    vec4 region;
+    vec2 size;
+    vec2 offset;
+    uint32_t colorRG;
+    uint32_t colorBA;
+    uint32_t texture;
+    uint32_t flags;
+};
+struct GpuTileDraw2D
+{
+    vec3 origin;
+    uint32_t flags;
+    vec3 axisX;
+    int32_t entityID;
+    vec3 axisY;
+    uint32_t firstDefinition;
+    uint32_t colorRG;
+    uint32_t colorBA;
+    uint32_t definitionCount;
+    uint32_t pad0;
+};
+struct GpuTileGroup2D // one mesh workgroup: up to SPRITE2D_GROUP neighbouring tiles of a batch
+{
+    uint64_t tilesReference;
+    uint32_t first;
+    uint32_t countAndDraw; // count | draw << 8
+};
+
+// 2D lights (Light2DComponent) of a scene with an Environment 2D: lists of lights per cell of a grid over what the cameras see, and a
+// row of SHADOW2D_TEXELS distances per light that casts shadows (Light2DShadows.slang): how far it sees in each direction.
+STATIC_CONST uint32_t LIGHT2D_POINT = 0;
+STATIC_CONST uint32_t LIGHT2D_SPOT = 1;
+STATIC_CONST uint32_t LIGHT2D_DIRECTIONAL = 2;
+STATIC_CONST uint32_t SHADOW2D_TEXELS = 2048;
+STATIC_CONST uint32_t SHADOW2D_NONE = 0xFFFFFFFF;
+struct GpuLight2D
+{
+    vec2 position;     // directional: the start of its shadow row across the light and 1 / its length
+    float radius;
+    float innerRadius;
+    vec3 color;        // times the energy; negative: subtracts
+    float falloff;
+    vec2 direction;    // where it shines (spot, directional)
+    float cosOuter;
+    float cosInner;
+    uint32_t kind;
+    uint32_t layerMask;
+    uint32_t shadowRow;
+    float shadowStrength;
+    float shadowSoftness;
+    float shadowBias;
+};
+struct GpuLighting2D
+{
+    uint64_t lightsReference;  // GpuLight2D; the first globalCount light everything
+    uint64_t cellsReference;   // two uints per cell: first, count
+    uint64_t indicesReference; // uint
+    uint64_t shadowsReference; // float, SHADOW2D_TEXELS per row
+    vec3 ambient;
+    uint32_t globalCount;
+    vec2 gridOrigin;
+    vec2 gridScale;            // cells per world unit
+    uint32_t gridWidth;
+    uint32_t gridHeight;
+};
+struct GpuShadow2D // a row's light, for the compute pass
+{
+    vec2 position;  // directional: the row's start and length across the light
+    vec2 direction; // directional: where it shines
+    uint32_t firstSegment;
+    uint32_t segmentCount;
+    uint32_t directional;
+    float radius;
+};
+struct PushConstantShadow2D
+{
+    uint64_t rowsReference;     // GpuShadow2D
+    uint64_t segmentsReference; // vec4: x0, y0, x1, y1
+    uint64_t shadowsReference;  // float, written
+};
+
+struct PushConstantSprite2D
 {
     uint64_t matrixReference;
-    uint64_t quadDataReference;
-    uint numOfElements;
-    uint firstElement;
-};
-struct QuadData
-{
-    mat4 modelMatrix;
-    vec4 color;
-    uint32_t materialIndex;
-
-    // Editor-only
-    int entityID;
-};
-
-struct PushConstantCircle
-{
-    uint64_t matrixReference;
-    uint64_t circleDataReference;
-    uint numOfElements;
-};
-struct CircleData
-{
-    mat4 worldPosition;
-    vec4 color;
-    float thickness;
-    float fade;
-    
-    // Editor-only
-    int entityID;
-};
-
-struct PushConstantText
-{
-    uint64_t matrixReference;
-    uint64_t textDataReference;
-    uint numOfElements;
-    uint firstElement;
-};
-struct TextData
-{
-    mat4 transform;
-    vec2 quadMin;
-    vec2 quadMax;
-    vec2 texMin;
-    vec2 texMax;
-    vec4 color;
-    vec4 outlineColor;
-    uint32_t materialIndex;
-    float outlineThickness; // 0..1 of the atlas' distance range, 0 = no outline
-
-    // Editor-only
-    int entityID;
-    int pad0;
+    uint64_t lightingReference; // GpuLighting2D; 0: everything at full brightness
+    uint64_t spritesReference;
+    uint64_t tileGroupsReference;
+    uint64_t tileDrawsReference;
+    uint64_t tileDefinitionsReference;
+    uint32_t first;             // sprite, or tile group
+    uint32_t count;
 };
 
 struct PushConstantLine
