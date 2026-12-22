@@ -171,7 +171,7 @@ namespace Nox
         void AddInt32(const std::string& label, int32_t* target, int32_t minV = 0, int32_t maxV = 0,
                       std::function<void()> onChange = {}, const std::string& tooltip = {});
         void AddLength(const std::string& label, float* worldValue, float minWorld = 0.0f, float maxWorld = 0.0f,
-                       const char* rateSuffix = "", std::function<void()> onChange = {}, const std::string& tooltip = {});
+                       const char* rateSuffix = "", std::function<void()> onChange = {}, const std::string& tooltip = {}, bool unitInTooltip = false);
         void AddVec2(const std::string& label, glm::vec2* target, float speed = 0.05f,
                      std::function<void()> onChange = {}, const std::string& tooltip = {});
         void AddVec3(const std::string& label, glm::vec3* target, float speed = 0.05f,

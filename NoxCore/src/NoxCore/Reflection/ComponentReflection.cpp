@@ -218,9 +218,20 @@ namespace Nox
                 .Flags(TypeFlags::Removable | TypeFlags::McpEditable)
                 .Field("Color",         &PointLightComponent::Color, FieldKind::Color3).Animatable()
                 .Field("Intensity",     &PointLightComponent::Intensity).Speed(0.5f).Range(0.0, 1000.0).Animatable()
-                .Field("Range",         &PointLightComponent::Range).Unit(FieldUnit::Length).Animatable()
-                .Field("Radius",        &PointLightComponent::Radius).DisplayName("Source Radius").Unit(FieldUnit::Length)
-                .Field("ShadowSamples", &PointLightComponent::ShadowSamples).DisplayName("Shadow Samples").Range(1.0, 16.0);
+                .Field("UseTemperature", &PointLightComponent::UseTemperature).DisplayName("Use Temperature").RebuildsInspector()
+                    .Tooltip("Multiply Color by a blackbody tint. Turning this off keeps the Kelvin value.")
+                .Field("Temperature", &PointLightComponent::Temperature).DisplayName("Temperature (K)").Speed(10.f).Range(1700.0, 12000.0)
+                    .Format("{:.0f}").Tooltip("Color temperature in kelvin. Lower values are warmer.")
+                    .VisibleIf([](const PointLightComponent& light) { return light.UseTemperature; })
+                .Field("Range", &PointLightComponent::Range).DisplayName("Attenuation Radius").Unit(FieldUnit::Length).Animatable()
+                    .Tooltip("Distance where the light fades out. Scales with the entity. Zero is unlimited.")
+                .Field("Radius", &PointLightComponent::Radius).DisplayName("Source Radius").Unit(FieldUnit::Length)
+                    .Tooltip("Emitter radius. The renderer uses at least one centimeter.")
+                .Field("CastShadows", &PointLightComponent::CastShadows).DisplayName("Cast Shadows").RebuildsInspector()
+                    .Tooltip("Allow the light to cast shadows when renderer shadows are enabled.")
+                .Field("ShadowSamples", &PointLightComponent::ShadowSamples).DisplayName("Shadow Samples").Range(1.0, 16.0)
+                    .Tooltip("Shadow rays per shaded pixel in deferred ray-traced lighting. More samples cost more.")
+                    .VisibleIf([](const PointLightComponent& light) { return light.CastShadows; });
 
             ReflectComponent<SpotLightComponent>("SpotLightComponent", "Spot Light", "Lighting")
                 .Flags(TypeFlags::Removable | TypeFlags::McpEditable)

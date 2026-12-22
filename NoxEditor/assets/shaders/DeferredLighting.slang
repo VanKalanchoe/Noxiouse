@@ -623,10 +623,22 @@
                         // Any additional directional lights (moon, secondary suns) or any punctual light within range
                         float3 shadowNormal = (dot(n, l) < 0.0) ? -n : n;
                         float3 shadowOrigin = worldPos + shadowNormal * raster_surface_bias(ubo, worldPos, 0.02 * ubo.unitsPerMeter);
-                        if (trace_shadow_ray(ubo, shadowOrigin, l, maxDist, allowRayQuery))
+                        // Keep the single center ray for the default. Sample the source disc only on request.
+                        uint count = lightType == 1u ? clamp(uint(light.spotParams.w), 1u, 16u) : 1u;
+                        if (count > 1u)
                         {
-                            lightShadow = 0.0;
+                            float visible = 0.0;
+                            [loop]
+                            for (uint j = 0; j < count; ++j)
+                            {
+                                const float2 uv = float2((float(j) + 0.5) / float(count), frac(shadowMapNoise + float(j) * 0.618033989));
+                                const LightPointSample sample = sample_light_point(light, shadowOrigin, uv);
+                                visible += trace_shadow_ray(ubo, shadowOrigin, sample.direction, sample.distance, allowRayQuery) ? 0.0 : 1.0;
+                            }
+                            lightShadow = visible / float(count);
                         }
+                        else if (trace_shadow_ray(ubo, shadowOrigin, l, maxDist, allowRayQuery))
+                            lightShadow = 0.0;
                     }
                 }
 

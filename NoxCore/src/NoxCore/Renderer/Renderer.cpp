@@ -9392,9 +9392,9 @@ namespace Nox
         shaderio::LightData l{};
         l.position = glm::vec4(worldPos, (float)shaderio::LightType::Point);
         l.direction = glm::vec4(0.0f, 0.0f, 0.0f, glm::max(light.Range, 0.0f) * TransformScale(transform));
-        l.color = glm::vec4(light.Color, PunctualIntensity(light.Intensity));
+        l.color = glm::vec4(light.EffectiveColor(), PunctualIntensity(light.Intensity));
         // spotParams.z: light source radius (world units); spotParams.w: shadow samples
-        l.spotParams = glm::vec4(0.0f, 0.0f, SourceRadius(light.Radius), (float)glm::max(1u, light.ShadowSamples));
+        l.spotParams = glm::vec4(light.CastShadows ? 0.f : 1.f, 0.0f, SourceRadius(light.Radius), (float)glm::max(1u, light.ShadowSamples));
 
         m_lightBufferObjects.push_back(l);
     }

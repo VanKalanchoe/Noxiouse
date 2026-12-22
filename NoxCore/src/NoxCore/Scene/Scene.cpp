@@ -71,20 +71,29 @@ namespace Nox
         float AngularRadius = 0.004675f;
     };
 
-    glm::vec3 DirectionalLightComponent::EffectiveColor() const
+    static glm::vec3 LightTemperatureTint(float temperature)
     {
-        if (!UseTemperature) return Color;
         // Planckian locus in CIE 1960 UCS (Krystek), then XYZ with Y=1 to linear sRGB.
         // Keep luminance, including channels above 1. Intensity remains independent of tint.
-        const double t = glm::clamp(double(Temperature), 1700.0, 12000.0);
+        const double t = glm::clamp(double(temperature), 1700.0, 12000.0);
         const double u = (0.860117757 + 1.54118254e-4*t + 1.28641212e-7*t*t) /
                          (1.0 + 8.42420235e-4*t + 7.08145163e-7*t*t);
         const double v = (0.317398726 + 4.22806245e-5*t + 4.20481691e-8*t*t) /
                          (1.0 - 2.89741816e-5*t + 1.61456053e-7*t*t);
         const double x = 1.5*u/v, z = (2.0 - 0.5*u - 5.0*v)/v;
-        return Color * glm::max(glm::vec3(3.2404542*x - 1.5371385 - 0.4985314*z,
+        return glm::max(glm::vec3(3.2404542*x - 1.5371385 - 0.4985314*z,
                                           -0.969266*x + 1.8760108 + 0.041556*z,
                                           0.0556434*x - 0.2040259 + 1.0572252*z), glm::vec3(0.f));
+    }
+
+    glm::vec3 DirectionalLightComponent::EffectiveColor() const
+    {
+        return UseTemperature ? Color * LightTemperatureTint(Temperature) : Color;
+    }
+
+    glm::vec3 PointLightComponent::EffectiveColor() const
+    {
+        return UseTemperature ? Color * LightTemperatureTint(Temperature) : Color;
     }
 
     static SceneSun FindSun(entt::registry& registry)

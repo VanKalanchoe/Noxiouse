@@ -1,3 +1,4 @@
+#include <limits>
 #include "InspectorWidgets.h"
 #include "MaterialEdits.h"
 
@@ -495,7 +496,7 @@ namespace Nox
     }
 
     void InspectorCardBuilder::AddLength(const std::string& label, float* worldValue, float minWorld, float maxWorld,
-                                         const char* rateSuffix, std::function<void()> onChange, const std::string& tooltip)
+                                         const char* rateSuffix, std::function<void()> onChange, const std::string& tooltip, bool unitInTooltip)
     {
         const LengthUnitInfo unit = GetLengthUnitInfo(*worldValue);
         const float displayVal = *worldValue / unit.Factor;
@@ -508,8 +509,10 @@ namespace Nox
         });
         drag->WidthMode = NoxUI::UISizeMode::Fill;
         drag->Min = minWorld / unit.Factor;
-        drag->Max = maxWorld / unit.Factor;
-        AddRow(label + " (" + unit.Suffix + rateSuffix + ")", drag, tooltip);
+        drag->Max = maxWorld == std::numeric_limits<float>::max() ? maxWorld : maxWorld / unit.Factor;
+        const std::string units = std::string(" (") + unit.Suffix + rateSuffix + ")";
+        if (unitInTooltip) drag->Tooltip = tooltip + units;
+        AddRow(unitInTooltip ? label : label + units, drag, unitInTooltip ? drag->Tooltip : tooltip);
         NoxUI::AppendSync(*Raw(drag), [drag = Raw(drag), worldValue, factor = unit.Factor]()
         {
             if (!drag->IsInteracting())

@@ -88,8 +88,8 @@ namespace Nox
         void SyncHeader();
 
         std::function<void()> m_OpenRendererSettings;
-        enum class SunMode { Off, Maps, Rays };
-        SunMode m_SunMode = SunMode::Rays;
+        enum class ShadowMode { Off, Maps, Rays };
+        ShadowMode m_SunMode = ShadowMode::Rays, m_LocalMode = ShadowMode::Rays;
         bool m_Dirty = true;
         size_t m_MaterialPart = 0;
         AssetHandle m_CopiedMaterial = 0;

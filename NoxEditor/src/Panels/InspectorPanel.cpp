@@ -1,3 +1,4 @@
+#include <limits>
 #include "InspectorPanel.h"
 
 #include "EditorSelection.h"
@@ -341,10 +342,12 @@ namespace Nox
                 case FieldKind::Float:
                     if (field.Unit == FieldUnit::Length)
                     {
+                        const bool pointRadius = &desc == TypeRegistry::Get().Find<PointLightComponent>();
                         c.AddLength(label, &field.Ref<float>(instance),
                                     field.HasMin ? static_cast<float>(field.Min) : 0.0f,
-                                    field.HasMax ? static_cast<float>(field.Max) : 0.0f,
-                                    "", std::move(onChange), field.Tooltip);
+                                    pointRadius ? std::numeric_limits<float>::max() :
+                                        field.HasMax ? static_cast<float>(field.Max) : 0.0f,
+                                    "", std::move(onChange), field.Tooltip, pointRadius);
                     }
                     else if (field.Unit == FieldUnit::MetersPerSecond)
                     {
@@ -1123,10 +1126,13 @@ namespace Nox
     {
         if (const auto* renderer = Application::Get().GetRenderer())
         {
-            const auto mode = !renderer->getShadowsEnabled() ? SunMode::Off :
-                renderer->getSunShadowMapsActive() ? SunMode::Maps : SunMode::Rays;
-            if (m_SunMode != mode)
+            const auto mode = !renderer->getShadowsEnabled() ? ShadowMode::Off :
+                renderer->getSunShadowMapsActive() ? ShadowMode::Maps : ShadowMode::Rays;
+            const auto localMode = !renderer->getShadowsEnabled() ? ShadowMode::Off :
+                renderer->getLocalShadowMapsActive() ? ShadowMode::Maps : ShadowMode::Rays;
+            if (m_SunMode != mode || m_LocalMode != localMode)
             {
+                m_LocalMode = localMode;
                 m_SunMode = mode;
                 m_Dirty = true;
             }
@@ -1370,8 +1376,9 @@ namespace Nox
                     continue;
                 }
                 if (title == "Mesh" || title == "Material") row->StyleVariant = m_Options.Map["CompactAssets"] ? "compactAssignment" : "assignment";
-                const bool light = title == "Directional Light";
-                if (light && label->Text == "Shadow Samples" && m_SunMode != SunMode::Rays)
+                const bool point = title == "Point Light";
+                const bool light = title == "Directional Light" || point;
+                if (light && label->Text == "Shadow Samples" && (point ? m_LocalMode : m_SunMode) != ShadowMode::Rays)
                 {
                     child->Visible = false;
                     continue;
@@ -1388,6 +1395,7 @@ namespace Nox
                 const bool part = title == "Material" && partIndices.contains(name);
                 const std::string key = part ? "Material/Slot " + std::to_string(partIndices.at(name)) :
                     title == "Mesh" && name == "Asset" ? "Mesh/Mesh Asset" :
+                    point && name == "Attenuation Radius" ? "Point Light/Range" :
                     light && name == "Source Angle" ? "Directional Light/Angular Diameter" : title + "/" + name;
                 const auto base = name.substr(0, name.find(" ("));
                 const FieldDesc* field = nullptr;
@@ -2018,18 +2026,25 @@ namespace Nox
         }
 
         // Lights & Environment
-        makeReflectedCard(TypeRegistry::Get().Find<DirectionalLightComponent>(), [this, entity](CardBuilder& c) mutable
+        auto shadowLink = [this](CardBuilder& c, ShadowMode mode, bool casts, const char* label)
         {
-            if (m_SunMode == SunMode::Rays || !entity.GetComponent<DirectionalLightComponent>().CastShadows) return;
-            auto link = NoxUI::MakeUI<NoxUI::UIButton>(m_SunMode == SunMode::Maps ? "Shadow Maps" : "Off", m_OpenRendererSettings);
+            if (mode == ShadowMode::Rays || !casts) return;
+            auto link = NoxUI::MakeUI<NoxUI::UIButton>(mode == ShadowMode::Maps ? "Shadow Maps" : "Off", m_OpenRendererSettings);
             link->Icon = "lucide:external-link";
             link->AutoIcon = false;
             link->WidthMode = NoxUI::UISizeMode::Fill;
             link->StyleClasses = { "SunSettingsLink" };
-            link->Tooltip = "Open Renderer Settings > Shadows. Sun shadows apply across the scene.";
-            c.AddRow("Sun Shadows", link);
+            link->Tooltip = "Open Renderer Settings > Shadows. The renderer setting applies across the scene.";
+            c.AddRow(label, link);
+        };
+        makeReflectedCard(TypeRegistry::Get().Find<DirectionalLightComponent>(), [&, entity](CardBuilder& c) mutable
+        {
+            shadowLink(c, m_SunMode, entity.GetComponent<DirectionalLightComponent>().CastShadows, "Sun Shadows");
         });
-        makeReflectedCard(TypeRegistry::Get().Find<PointLightComponent>());
+        makeReflectedCard(TypeRegistry::Get().Find<PointLightComponent>(), [&, entity](CardBuilder& c) mutable
+        {
+            shadowLink(c, m_LocalMode, entity.GetComponent<PointLightComponent>().CastShadows, "Local Shadows");
+        });
         makeReflectedCard(TypeRegistry::Get().Find<SpotLightComponent>());
         makeReflectedCard(TypeRegistry::Get().Find<RectLightComponent>());
         makeReflectedCard(TypeRegistry::Get().Find<DiscLightComponent>());

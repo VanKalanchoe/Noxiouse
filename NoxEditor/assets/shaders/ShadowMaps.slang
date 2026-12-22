@@ -178,7 +178,7 @@ float shadow_atlas_bilinear(Texture2D<float> atlas, SamplerState pointClamp, flo
 bool local_light_shadow_map(UniformBufferObject ubo, uint lightIndex, LightData light, float3 worldPos, float3 n, float3 L, float noise, out float visibility)
 {
     visibility = 1.0;
-    if (ubo.localShadowsReference == 0 || ubo.localShadowLightViewsReference == 0)
+    if (!light_casts_shadows(light) || ubo.localShadowsReference == 0 || ubo.localShadowLightViewsReference == 0)
         return false;
     const uint entry = BufferRef<uint>(ubo.localShadowLightViewsReference)[lightIndex];
     if (entry == LOCAL_SHADOW_NONE)

@@ -364,6 +364,11 @@ namespace Nox
         float Radius = WorldUnits::FromMeters(0.05f); // light source radius (UE5 default: 0.05 m = 5 cm bulb)
         uint32_t ShadowSamples = 1;
 
+        bool CastShadows = true;
+        bool UseTemperature = false;
+        float Temperature = 6500.f; // kelvin
+
+        glm::vec3 EffectiveColor() const;
         PointLightComponent() = default;
         PointLightComponent(const PointLightComponent&) = default;
     };
