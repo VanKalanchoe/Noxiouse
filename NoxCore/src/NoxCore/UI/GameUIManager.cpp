@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <format>
 #include <unordered_set>
 
 #include <SDL3/SDL_keyboard.h>
@@ -114,6 +115,8 @@ namespace Nox
         RebindHandlers(inst);
         for (const auto& [target, value] : inst.PendingProperties)
             ApplyProperty(inst, target.first, target.second, value);
+        for (const auto& [element, value] : inst.PendingProgress)
+            ApplyProgress(inst, element, value);
     }
 
     void GameUIManager::InstallDocument(UUID entityId, NoxUI::UIDocument document)
@@ -759,14 +762,20 @@ namespace Nox
         }
     }
 
+    // What a script sets on an element is kept like SetElementProperty's values: a script may run before the document is loaded, and a
+    // document saved again while the game runs is a new tree. (Without it a game's title screen was missing when the page came late.)
     bool GameUIManager::SetElementText(UUID entityId, const std::string& elementName, const std::string& text)
     {
-        UIInstance* inst = FindInstance(entityId);
-        if (!inst || !inst->Document.Root)
-            return false;
-        NoxUI::UIElement* el = NoxUI::UIMarkup::FindByName(*inst->Document.Root, elementName);
+        UIInstance& inst = GetOrCreateInstance(entityId);
+        inst.PendingProperties[{ elementName, "Text" }] = text;
+        if (!inst.Document.Root)
+            return true; // (applied when the document is there)
+        NoxUI::UIElement* el = NoxUI::UIMarkup::FindByName(*inst.Document.Root, elementName);
         if (!el)
+        {
+            inst.PendingProperties.erase({ elementName, "Text" });
             return false;
+        }
         if (auto* lbl = dynamic_cast<NoxUI::UILabel*>(el)) { lbl->Text = text; return true; }
         if (auto* btn = dynamic_cast<NoxUI::UIButton*>(el)) { btn->SetText(text); return true; }
         if (auto* inp = dynamic_cast<NoxUI::UITextInput*>(el)) { inp->Text = text; return true; }
@@ -775,36 +784,52 @@ namespace Nox
 
     bool GameUIManager::SetElementVisible(UUID entityId, const std::string& elementName, bool visible)
     {
-        UIInstance* inst = FindInstance(entityId);
-        if (!inst || !inst->Document.Root)
-            return false;
-        if (NoxUI::UIElement* el = NoxUI::UIMarkup::FindByName(*inst->Document.Root, elementName))
+        UIInstance& inst = GetOrCreateInstance(entityId);
+        inst.PendingProperties[{ elementName, "Visible" }] = visible ? "true" : "false";
+        if (!inst.Document.Root)
+            return true; // (applied when the document is there)
+        NoxUI::UIElement* el = NoxUI::UIMarkup::FindByName(*inst.Document.Root, elementName);
+        if (!el)
         {
-            el->Visible = visible;
-            return true;
+            inst.PendingProperties.erase({ elementName, "Visible" });
+            return false;
         }
-        return false;
+        el->Visible = visible;
+        return true;
     }
 
     bool GameUIManager::SetElementOpacity(UUID entityId, const std::string& elementName, float opacity)
     {
-        UIInstance* inst = FindInstance(entityId);
-        if (!inst || !inst->Document.Root)
-            return false;
-        if (NoxUI::UIElement* el = NoxUI::UIMarkup::FindByName(*inst->Document.Root, elementName))
+        opacity = std::clamp(opacity, 0.0f, 1.0f);
+        UIInstance& inst = GetOrCreateInstance(entityId);
+        inst.PendingProperties[{ elementName, "Opacity" }] = std::format("{}", opacity);
+        if (!inst.Document.Root)
+            return true; // (applied when the document is there)
+        NoxUI::UIElement* el = NoxUI::UIMarkup::FindByName(*inst.Document.Root, elementName);
+        if (!el)
         {
-            el->Opacity = std::clamp(opacity, 0.0f, 1.0f);
-            return true;
+            inst.PendingProperties.erase({ elementName, "Opacity" });
+            return false;
         }
-        return false;
+        el->Opacity = opacity;
+        return true;
     }
 
     bool GameUIManager::SetElementProgress(UUID entityId, const std::string& elementName, float value)
     {
-        UIInstance* inst = FindInstance(entityId);
-        if (!inst || !inst->Document.Root)
-            return false;
-        NoxUI::UIElement* el = NoxUI::UIMarkup::FindByName(*inst->Document.Root, elementName);
+        UIInstance& inst = GetOrCreateInstance(entityId);
+        inst.PendingProgress[elementName] = value;
+        if (!inst.Document.Root)
+            return true; // (applied when the document is there)
+        if (ApplyProgress(inst, elementName, value))
+            return true;
+        inst.PendingProgress.erase(elementName);
+        return false;
+    }
+
+    bool GameUIManager::ApplyProgress(UIInstance& inst, const std::string& elementName, float value)
+    {
+        NoxUI::UIElement* el = NoxUI::UIMarkup::FindByName(*inst.Document.Root, elementName);
         if (!el)
             return false;
         if (auto* bar = dynamic_cast<NoxUI::UIProgressBar*>(el)) { bar->SetFraction(value); return true; }
