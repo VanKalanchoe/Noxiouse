@@ -107,6 +107,8 @@ namespace Nox
         // Reads file directly from filesystem
         // (i.e. path has to be relative / absolute to working directory)
         static Ref<Texture2D> LoadTexture2D(const std::filesystem::path& path, const TextureSpecification& spec = TextureSpecification(), Renderer* renderer = nullptr);
+        // An HDR panorama or one six-face DDS cube. Reject 2D arrays before descriptor creation.
+        static Ref<Texture2D> LoadProbeMap(const std::filesystem::path& path, Renderer& renderer);
         static Ref<Texture2D> LoadTexture2DFromMemory(TextureData& cpuData, const TextureSpecification& spec  = TextureSpecification(), Renderer* renderer = nullptr);
         
     private:

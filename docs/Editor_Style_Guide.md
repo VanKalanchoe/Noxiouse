@@ -289,3 +289,7 @@ Use the Rect Light A layout with a single Source Radius row in place of width an
 ### Environment Light A
 
 Use one continuous Inspector with flat Light, Atmosphere, Clouds, Night and Fog bands. Use the existing Advanced option beside search for additional environment controls. Source and parent switches determine which fields apply. Keep the compact core controls visible without Advanced. Search also includes applicable advanced controls. Show Intensity as one draggable number. Use degrees for texture rotation, kilometers for cloud layers and meters per second for wind, with units in tooltips. Keep the native picker for HDR and DDS assets.
+
+### Reflection Probe A
+
+Keep the influence box and capture marker in the viewport. Use inline Extents and Offset with colored per-axis reset badges. Follow Intensity with a read-only Full Size in world units. Keep the trailing reset column for scalar and source fields. Captured Scene shows Offset, Resolution and Recapture. Specified Cubemap shows the project file picker, Rotation and Reload. Preserve inactive values when switching sources.

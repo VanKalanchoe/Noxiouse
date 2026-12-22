@@ -1716,7 +1716,7 @@ struct GpuReflectionProbe
     mat4 localToWorld;
     vec4 extents;           // xyz: the box's half size (local units), w: intensity
     vec4 blend;             // xyz: the blend distance per axis (local units), w: the cubemap's mip count
-    vec4 center;            // xyz: where it was captured (render space)
+    vec4 center;            // xyz: capture origin in render space, w: supplied map rotation in radians
     uint32_t cubeTextureIndex;
     uint32_t padding[3];
 };

@@ -324,6 +324,7 @@ namespace Nox
                 return;
 
             const bool environment = desc.Name == "EnvironmentLightComponent";
+            const bool probe = desc.Name == "ReflectionProbeComponent";
             const bool multiEdit = selection.size() > 1 && rootDesc && rootDesc->EntityOps.Has && rootDesc->EntityOps.Get;
             std::string lastCategory;
             for (const FieldDesc& field : desc.Fields)
@@ -504,7 +505,7 @@ namespace Nox
                     }
                     else if (field.Unit == FieldUnit::Length)
                     {
-                        const bool localRadius = environment || &desc == TypeRegistry::Get().Find<PointLightComponent>() ||
+                        const bool localRadius = probe || environment || &desc == TypeRegistry::Get().Find<PointLightComponent>() ||
                                                  &desc == TypeRegistry::Get().Find<SpotLightComponent>() ||
                                                  &desc == TypeRegistry::Get().Find<RectLightComponent>() ||
                                                  &desc == TypeRegistry::Get().Find<DiscLightComponent>();
@@ -544,6 +545,24 @@ namespace Nox
                                    field.HasMax ? static_cast<float>(field.Max) : 0.0f,
                                    fmt, std::move(onChange), field.Tooltip);
                     }
+                    if (probe && field.Name == "Intensity" && fieldFilterLower.empty())
+                    {
+                        auto dimensions = NoxUI::Label("");
+                        dimensions->StyleClass = "InspectorReadonly";
+                        dimensions->WordWrap = true;
+                        dimensions->WidthMode = NoxUI::UISizeMode::Fill;
+                        auto update = [raw = Raw(dimensions), entity]() mutable {
+                            if (!entity || !entity.HasComponent<ReflectionProbeComponent>() || !entity.HasComponent<WorldTransformComponent>()) return;
+                            const auto& e = entity.GetComponent<ReflectionProbeComponent>().Extents;
+                            const auto& world = entity.GetComponent<WorldTransformComponent>().WorldMatrix;
+                            const glm::vec3 size = 2.f * e * glm::vec3(glm::length(glm::dvec3(world[0])), glm::length(glm::dvec3(world[1])), glm::length(glm::dvec3(world[2])));
+                            auto unit = GetLengthUnitInfo(std::max({size.x, size.y, size.z}));
+                            raw->Text = std::format("{:.2f} × {:.2f} × {:.2f} {}", size.x / unit.Factor, size.y / unit.Factor, size.z / unit.Factor, unit.Suffix);
+                        };
+                        update();
+                        NoxUI::AppendSync(*dimensions, update);
+                        c.AddRow("Full Size", dimensions, "Scaled width, height and depth of the influence box.");
+                    }
                     break;
                 case FieldKind::Vec2:
                     if (field.Unit == FieldUnit::Length)
@@ -558,7 +577,53 @@ namespace Nox
                     }
                     break;
                 case FieldKind::Vec3:
-                    if (field.Unit == FieldUnit::Length)
+                    if (probe)
+                    {
+                        const bool offset = field.Name == "CaptureOffset";
+                        const auto member = offset ? &ReflectionProbeComponent::CaptureOffset : &ReflectionProbeComponent::Extents;
+                        const auto& vector = static_cast<ReflectionProbeComponent*>(instance)->*member;
+                        const auto unit = GetLengthUnitInfo(std::max({std::abs(vector.x), std::abs(vector.y), std::abs(vector.z)}));
+                        auto edit = NoxUI::MakeUI<NoxUI::UIVectorEdit>(3, glm::vec4(vector / unit.Factor, 0.f), unit.Meters ? .05f : 5.f);
+                        auto apply = [member, selection, entity, scene, mutate = c.OnMutate](int axis, float value) {
+                            auto set = [&](Entity e) {
+                                if (e && e.HasComponent<ReflectionProbeComponent>() && !scene->IsEntityLocked(e))
+                                    (e.GetComponent<ReflectionProbeComponent>().*member)[axis] = value;
+                            };
+                            if (selection.size() > 1) for (Entity e : selection) set(e);
+                            else set(entity);
+                            if (mutate) mutate(false);
+                        };
+                        edit->OnAxisChanged = [apply, unit](int axis, float value) { apply(axis, value * unit.Factor); };
+                        for (int j = 0; j < 3; ++j)
+                        {
+                            auto* axis = edit->Axis(j);
+                            axis->StyleClasses.emplace_back("TransformAxis");
+                            if (!offset)
+                            {
+                                axis->Min = WorldUnits::FromMeters(.001f) / unit.Factor;
+                                axis->Max = std::numeric_limits<float>::max();
+                            }
+                            axis->ResetOnPrefixClick = true;
+                            axis->OnPrefixClick = [apply, member, j]() { apply(j, (ReflectionProbeComponent{}.*member)[j]); };
+                        }
+                        auto sync = [raw = edit.get(), member, entity, selection, unit]() mutable {
+                            if (!entity || !entity.HasComponent<ReflectionProbeComponent>() || raw->IsEditing()) return;
+                            const auto& value = entity.GetComponent<ReflectionProbeComponent>().*member;
+                            for (int j = 0; j < 3; ++j)
+                                raw->Axis(j)->Mixed = std::any_of(selection.begin(), selection.end(), [&](Entity e) {
+                                    return e && e.HasComponent<ReflectionProbeComponent>() && (e.GetComponent<ReflectionProbeComponent>().*member)[j] != value[j];
+                                });
+                            raw->SetValue(glm::vec4(value / unit.Factor, 0.f), false);
+                        };
+                        sync();
+                        NoxUI::AppendSync(*edit, sync);
+                        NoxUI::UIPropertyRows rows(c.Body, c.Context);
+                        auto style = rows.GetStyle();
+                        style.Variant = "transform";
+                        rows.SetStyle(style);
+                        rows.Row(label, edit, field.Tooltip + " (" + unit.Suffix + ")");
+                    }
+                    else if (field.Unit == FieldUnit::Length)
                         c.AddLengthVec3(label, &field.Ref<glm::vec3>(instance), std::move(onChange), field.Tooltip);
                     else
                         c.AddVec3(label, &field.Ref<glm::vec3>(instance), field.Speed, std::move(onChange), field.Tooltip);
@@ -614,15 +679,16 @@ namespace Nox
                     c.AddColor4(label, &field.Ref<glm::vec4>(instance), std::move(onChange));
                     break;
                 case FieldKind::String:
-                    if (environment && field.Name == "TexturePath")
+                    if ((environment && field.Name == "TexturePath") || (probe && field.Name == "CubemapPath"))
                     {
                         const auto& path = field.ConstRef<std::string>(instance);
                         auto picker = NoxUI::MakeUI<NoxUI::UIPickerField>(std::filesystem::path(path).filename().string());
                         picker->ShowTile = false;
-                        picker->OnOpen = [entity, scene, onChange, anchor = std::make_shared<int>(0)](const NoxUI::UIRect&) {
-                            Utility::OpenFileAsync("Environment map\0hdr;dds\0", [entity, scene, onChange, alive = std::weak_ptr<int>(anchor)](std::string chosen) mutable {
+                        picker->OnOpen = [entity, scene, probe, onChange, anchor = std::make_shared<int>(0)](const NoxUI::UIRect&) {
+                            Utility::OpenFileAsync("Environment map\0hdr;dds\0", [entity, scene, probe, onChange, alive = std::weak_ptr<int>(anchor)](std::string chosen) mutable {
                                 if (alive.expired() || chosen.empty() || !Project::GetActive() || !entity ||
-                                    !entity.HasComponent<EnvironmentLightComponent>() || scene->IsEntityLocked(entity)) return;
+                                    scene->IsEntityLocked(entity)) return;
+                                if (probe ? !entity.HasComponent<ReflectionProbeComponent>() : !entity.HasComponent<EnvironmentLightComponent>()) return;
                                 std::error_code ec;
                                 const auto relative = std::filesystem::relative(chosen, Project::GetActiveAssetDirectory(), ec);
                                 const auto ext = ToLowerStr(relative.extension().string());
@@ -632,7 +698,13 @@ namespace Nox
                                         NoxUI::UIModal::ShowCustom(*ui, "Environment texture", NoxUI::Label("Choose an HDR or DDS file inside the project Assets folder."), {{"Close", {}}}, 520.f);
                                     return;
                                 }
-                                entity.GetComponent<EnvironmentLightComponent>().TexturePath = relative.generic_string();
+                                if (probe)
+                                {
+                                    auto& component = entity.GetComponent<ReflectionProbeComponent>();
+                                    component.CubemapPath = relative.generic_string();
+                                    ++component.Revision;
+                                }
+                                else entity.GetComponent<EnvironmentLightComponent>().TexturePath = relative.generic_string();
                                 if (onChange) onChange();
                             });
                         };
@@ -1575,7 +1647,8 @@ namespace Nox
                 }
                 if (title == "Mesh" || title == "Material") row->StyleVariant = m_Options.Map["CompactAssets"] ? "compactAssignment" : "assignment";
                 const bool local = title == "Point Light" || title == "Spot Light" || title == "Rect Light" || title == "Disc Light";
-                const bool light = title == "Directional Light" || title == "Environment Light" || local;
+                const bool probeAxes = title == "Reflection Probe" && (label->Text == "Offset" || label->Text == "Extents");
+                const bool light = title == "Directional Light" || title == "Environment Light" || (title == "Reflection Probe" && !probeAxes) || local;
                 if (light && label->Text == "Shadow Samples" && (local ? m_LocalMode : m_SunMode) != ShadowMode::Rays)
                 {
                     child->Visible = false;
@@ -1648,7 +1721,7 @@ namespace Nox
                 });
                 // Keep the action column outside the editor even when no reset is available.
                 // Transform has per-axis resets and needs the full width for its three values.
-                if (field && EditableField(*field) && title != "Transform")
+                if (field && EditableField(*field) && title != "Transform" && !probeAxes)
                 {
                     auto button = InspectorAction("lucide:rotate-ccw", "Reset to component default", reset);
                     auto value = row->ValueWidget();
@@ -2263,14 +2336,23 @@ namespace Nox
         {
             shadowLink(c, m_LocalMode, entity.GetComponent<DiscLightComponent>().CastShadows, "Local Shadows", true);
         });
-        makeReflectedCard(TypeRegistry::Get().Find<ReflectionProbeComponent>(), [entity](CardBuilder& c) mutable
+        makeReflectedCard(TypeRegistry::Get().Find<ReflectionProbeComponent>(), [this, entity](CardBuilder& c) mutable
         {
-            auto recapBtn = NoxUI::Button("Recapture", [entity]() mutable
+            const bool supplied = entity.GetComponent<ReflectionProbeComponent>().Source == ReflectionProbeSource::SpecifiedCubemap;
+            if (supplied && entity.GetComponent<ReflectionProbeComponent>().CubemapPath.empty()) return;
+            auto refresh = NoxUI::Button(supplied ? "Reload" : "Recapture", [this, entity]() mutable
             {
-                if (entity && entity.HasComponent<ReflectionProbeComponent>())
-                    ++entity.GetComponent<ReflectionProbeComponent>().Revision;
+                auto request = [&](Entity e) {
+                    if (e && e.HasComponent<ReflectionProbeComponent>() && !m_Context->IsEntityLocked(e))
+                        ++e.GetComponent<ReflectionProbeComponent>().Revision;
+                };
+                if (m_Selection.size() > 1) for (Entity e : m_Selection) request(e);
+                else request(entity);
             });
-            c.AddRow("Capture", recapBtn);
+            refresh->Icon = "lucide:rotate-cw";
+            refresh->WidthMode = NoxUI::UISizeMode::Fill;
+            refresh->StyleClasses = { "SunSettingsLink" };
+            c.AddRow("Capture", refresh);
         });
         makeReflectedCard(TypeRegistry::Get().Find<IrradianceVolumeComponent>(), [entity](CardBuilder& c) mutable
         {

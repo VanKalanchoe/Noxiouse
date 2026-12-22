@@ -2534,6 +2534,9 @@ namespace Nox
             float Intensity = 1.0f;
             uint32_t Resolution = 128;
             uint32_t Revision = 0;
+            glm::dvec3 Center{ 0.0 };
+            std::filesystem::path Map;
+            float Rotation = 0.f;
         };
         struct ReflectionProbeCapture
         {
@@ -2545,6 +2548,9 @@ namespace Nox
             bool Captured = false;
             glm::dmat4 CapturedWorld{ 0.0 };
             glm::vec3 CapturedExtents{ 0.0f };
+            glm::dvec3 CapturedCenter{ 0.0 };
+            std::filesystem::path Map;
+            bool MapFailed = false;
             uint32_t CapturedRevision = ~0u;
             uint64_t CapturedVoxelRevision = 0; // voxelShadowRevision() it was captured with (another: captured again)
             bool VoxelsChanged = false;         // a voxel edit or streamed column within its box since it was captured
