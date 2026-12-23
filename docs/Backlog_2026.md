@@ -11,7 +11,7 @@ tested since 2026-11-15 moved to "Closed" (the 2026-11-26 entry).
 
 ### Open -- can be built
 
-- **Underwater view** (asked for by the user, 2026-12-23): with the camera below a water surface nothing changes, as if there were no water. Wanted: tint and haze that thicken with distance, softer light, the surface seen from below. The voxel test world's water is a plain see-through sheet, so the engine has nothing yet that says where water is.
+- **Underwater view** (asked for by the user, 2026-12-23): with the camera below a water surface nothing changes, as if there were no water. Wanted: tint and haze that thicken with distance, softer light, the surface seen from below. The voxel test world's water is a plain see-through sheet, so the engine has nothing yet that says where water is. From above too: sunlight reaches the river bed unchanged (warm, bright patches); water should take the red out of it with depth.
 - 2D (`docs/2D_Systems_Plan_2026-12.md`): use every tool of Sprite Frames, Tile Set and Tile Palette by hand; test 2D on Direct3D 12; the look of its panels (`handoff.md`).
 
 | # | Item | What the code has today |
