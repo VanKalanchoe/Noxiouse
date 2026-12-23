@@ -114,6 +114,7 @@ file-reference
 
 ## What's New (November 2026)
 
+- **Many moving objects no longer slow down 3D sound (2026-12-23).** Sound rays use Steam Audio's Embree ray tracer, and things narrower than 1 m block sound only while they stand still. A test room with 300 moving monsters went from 15.3 to 7.5 ms a frame, with 600 from 38 to 11 ms.
 - **2D systems (2026-12-23).** Sprites and sprite sheets, animated sprites, tilemaps with terrains, a 2D camera with parallax, 2D lights with shadows, 2D particles, lines, and 2D physics with a character body. In NoxEditor: the 2D template, the 2D view, and the windows Sprite Frames, Tile Set and Tile Palette. See [2D Systems](2d-systems.md).
 - **For scripts (2026-12-23).** Tween, Timer, Rng, Noise, Color; Audio.Play with sound handles, Music with cross-fades and layers; 3D collision and trigger events; Time.Scale; console commands of a game's own; game UI driven from C#.
 - **FPS counter (2026-12-22).** **Alt+F3** in NoxRuntime or NoxEditor shows a small counter at the right edge of the picture: frames a second and milliseconds, green, yellow or red. Also the console command `stats.FPS` and a check box in Renderer Settings, Diagnostics.
