@@ -6,7 +6,7 @@ Approved direction, 2026-12-20. Use this file with Editor_Style_Guide.md. The ba
 |---|---|---|
 | 1 | Unified Slate and main editor | Approved and built. Shared surface tokens, full-height XYZ, right-aligned values, units in tooltips, no World Size. Counts live in the Hierarchy footer and log counters on the right. |
 | 2 | Shared document host and layout persistence | Scene, prefab and UI documents share a stable tab row with search and restoration. Asset editors open floating, with remembered geometry. |
-| 3 | Main editor refinements | Inspector passes 1 and 2 built. Review individual component concepts starting with Mesh before changing their layouts. Leave Hierarchy and Content Drawer layouts alone unless requested. |
+| 3 | Main editor refinements | Inspector passes 1 and 2 built. Mesh and Material revision 3 built. Fixed inline Transform and Directional Light A with Cast Shadows and Temperature built. Point Light A built. Spot Light A built. Inspector reset A and Rect Light A built. Disc Light A built. Color A and Environment Light A built. Reflection Probe A built. Review Irradiance Volume next. Continue component by component before revisiting Prefab and UI Studio. Leave Hierarchy and Content Drawer layouts alone unless requested. |
 | 4 | Timeline and Animation Clip | Complete redesign. Scene Timeline appears below the viewport only while open. Closing removes its tab. No permanent status bar entry. Clip tracks stay in their own document. |
 | 5 | Prefab and UI Studio | Peer documents beside the level, preserving scene state and save behavior. |
 | 6 | Texture and Sound | Preview documents and tile audition. Preserve source files. |

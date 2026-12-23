@@ -726,7 +726,11 @@ namespace Nox
         {
             const shaderio::LightData& light = m_lightBufferObjects[index];
             const uint32_t type = static_cast<uint32_t>(light.position.w);
-            if (type == static_cast<uint32_t>(shaderio::LightType::Directional) || light.color.w <= 0.0f)
+            if (type == static_cast<uint32_t>(shaderio::LightType::Directional) || light.color.w <= 0.0f ||
+                (type == static_cast<uint32_t>(shaderio::LightType::Point) && light.spotParams.x != 0.f) ||
+                (type == static_cast<uint32_t>(shaderio::LightType::Spot) && light.spotParams.x < 0.f) ||
+                ((type == static_cast<uint32_t>(shaderio::LightType::Rect) ||
+                  type == static_cast<uint32_t>(shaderio::LightType::Disc)) && light.spotParams.w < 0.f))
                 continue;
             const glm::vec3 position(light.position);
             const float range = light.direction.w; // 0: infinite

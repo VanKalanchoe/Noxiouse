@@ -19,6 +19,10 @@ namespace Nox
                 { "ProceduralSky", "Procedural Sky", static_cast<int64_t>(EnvironmentSource::ProceduralSky) }
             });
 
+            reg.RegisterEnum("ReflectionProbeSource", {
+                { "CapturedScene", "Captured Scene", static_cast<int64_t>(ReflectionProbeSource::CapturedScene) },
+                { "SpecifiedCubemap", "Specified Cubemap", static_cast<int64_t>(ReflectionProbeSource::SpecifiedCubemap) }
+            });
             reg.RegisterEnum("ReflectionProbeResolution", {
                 { "64",  "64",  64 },
                 { "128", "128", 128 },
@@ -204,52 +208,111 @@ namespace Nox
                 .Flags(TypeFlags::Removable | TypeFlags::McpEditable)
                 .Field("Color",           &DirectionalLightComponent::Color, FieldKind::Color3).Animatable()
                 .Field("Intensity",       &DirectionalLightComponent::Intensity).Speed(0.1f).Range(0.0, 100.0).Animatable()
-                .Field("AngularDiameter", &DirectionalLightComponent::AngularDiameter).DisplayName("Angular Diameter").Speed(0.05f).Range(0.0, 20.0).Format("{:.2f}").Unit(FieldUnit::Degrees)
-                .Field("ShadowSamples",   &DirectionalLightComponent::ShadowSamples).DisplayName("Shadow Samples").Range(1.0, 16.0);
+                .Field("UseTemperature", &DirectionalLightComponent::UseTemperature).DisplayName("Use Temperature").RebuildsInspector()
+                    .Tooltip("Multiply Color by a blackbody tint. Turning this off keeps the Kelvin value.")
+                .Field("Temperature", &DirectionalLightComponent::Temperature).DisplayName("Temperature (K)").Speed(10.f).Range(1700.0, 12000.0)
+                    .Format("{:.0f}").Tooltip("Color temperature in kelvin. Lower values are warmer.")
+                    .VisibleIf([](const DirectionalLightComponent& light) { return light.UseTemperature; })
+                .Field("AngularDiameter", &DirectionalLightComponent::AngularDiameter).DisplayName("Source Angle").Tooltip("Angular diameter in degrees. Larger angles soften ray-traced and PCSS shadows.").Speed(0.05f).Range(0.0, 20.0).Format("{:.4f}").Unit(FieldUnit::Degrees)
+                .Field("CastShadows", &DirectionalLightComponent::CastShadows).DisplayName("Cast Shadows").RebuildsInspector()
+                    .Tooltip("Allow this light to cast shadows when the renderer supports them.")
+                .Field("ShadowSamples",   &DirectionalLightComponent::ShadowSamples).DisplayName("Shadow Samples").Tooltip("Samples for stochastic ray-traced shadows. Higher counts cost more.").Range(1.0, 16.0)
+                    .VisibleIf([](const DirectionalLightComponent& light) { return light.CastShadows; });
 
             ReflectComponent<PointLightComponent>("PointLightComponent", "Point Light", "Lighting")
                 .Flags(TypeFlags::Removable | TypeFlags::McpEditable)
                 .Field("Color",         &PointLightComponent::Color, FieldKind::Color3).Animatable()
                 .Field("Intensity",     &PointLightComponent::Intensity).Speed(0.5f).Range(0.0, 1000.0).Animatable()
-                .Field("Range",         &PointLightComponent::Range).Unit(FieldUnit::Length).Animatable()
-                .Field("Radius",        &PointLightComponent::Radius).DisplayName("Source Radius").Unit(FieldUnit::Length)
-                .Field("ShadowSamples", &PointLightComponent::ShadowSamples).DisplayName("Shadow Samples").Range(1.0, 16.0);
+                .Field("UseTemperature", &PointLightComponent::UseTemperature).DisplayName("Use Temperature").RebuildsInspector()
+                    .Tooltip("Multiply Color by a blackbody tint. Turning this off keeps the Kelvin value.")
+                .Field("Temperature", &PointLightComponent::Temperature).DisplayName("Temperature (K)").Speed(10.f).Range(1700.0, 12000.0)
+                    .Format("{:.0f}").Tooltip("Color temperature in kelvin. Lower values are warmer.")
+                    .VisibleIf([](const PointLightComponent& light) { return light.UseTemperature; })
+                .Field("Range", &PointLightComponent::Range).DisplayName("Attenuation Radius").Unit(FieldUnit::Length).Animatable()
+                    .Tooltip("Distance where the light fades out. Scales with the entity. Zero is unlimited.")
+                .Field("Radius", &PointLightComponent::Radius).DisplayName("Source Radius").Unit(FieldUnit::Length)
+                    .Tooltip("Emitter radius. The renderer uses at least one centimeter.")
+                .Field("CastShadows", &PointLightComponent::CastShadows).DisplayName("Cast Shadows").RebuildsInspector()
+                    .Tooltip("Allow the light to cast shadows when renderer shadows are enabled.")
+                .Field("ShadowSamples", &PointLightComponent::ShadowSamples).DisplayName("Shadow Samples").Range(1.0, 16.0)
+                    .Tooltip("Shadow rays per shaded pixel in deferred ray-traced lighting. More samples cost more.")
+                    .VisibleIf([](const PointLightComponent& light) { return light.CastShadows; });
 
             ReflectComponent<SpotLightComponent>("SpotLightComponent", "Spot Light", "Lighting")
                 .Flags(TypeFlags::Removable | TypeFlags::McpEditable)
                 .Field("Color",         &SpotLightComponent::Color, FieldKind::Color3).Animatable()
                 .Field("Intensity",     &SpotLightComponent::Intensity).Speed(0.5f).Range(0.0, 1000.0).Animatable()
-                .Field("Range",         &SpotLightComponent::Range).Unit(FieldUnit::Length).Animatable()
+                .Field("UseTemperature", &SpotLightComponent::UseTemperature).DisplayName("Use Temperature").RebuildsInspector()
+                    .Tooltip("Multiply Color by a blackbody tint. Turning this off keeps the Kelvin value.")
+                .Field("Temperature", &SpotLightComponent::Temperature).DisplayName("Temperature (K)").Speed(10.f).Range(1700.0, 12000.0)
+                    .Format("{:.0f}").Tooltip("Color temperature in kelvin. Lower values are warmer.")
+                    .VisibleIf([](const SpotLightComponent& light) { return light.UseTemperature; })
+                .Field("Range", &SpotLightComponent::Range).DisplayName("Attenuation Radius").Unit(FieldUnit::Length).Animatable()
+                    .Tooltip("Distance where the light fades out. Scales with the entity. Zero is unlimited.")
                 .Field("InnerAngle",    &SpotLightComponent::InnerAngle)
-                    .DisplayName("Inner Angle").Speed(0.5f).Range(0.0, 89.0).Format("{:.1f}").Unit(FieldUnit::Degrees).Animatable()
+                    .DisplayName("Inner Cone Angle").Tooltip("Half-angle in degrees at full brightness. Raising it past the outer angle pushes that angle out.").Speed(0.5f).Range(0.0, 89.0).Format("{:.1f}").Unit(FieldUnit::Degrees).Animatable()
                     .OnChanged([](SpotLightComponent& c) { c.OuterAngle = std::max(c.OuterAngle, c.InnerAngle); })
                 .Field("OuterAngle",    &SpotLightComponent::OuterAngle)
-                    .DisplayName("Outer Angle").Speed(0.5f).Range(0.0, 89.0).Format("{:.1f}").Unit(FieldUnit::Degrees).Animatable()
+                    .DisplayName("Outer Cone Angle").Tooltip("Half-angle in degrees at the edge of the beam. Lowering it below the inner angle pulls that angle in.").Speed(0.5f).Range(0.0, 89.0).Format("{:.1f}").Unit(FieldUnit::Degrees).Animatable()
                     .OnChanged([](SpotLightComponent& c) { c.InnerAngle = std::min(c.InnerAngle, c.OuterAngle); })
-                .Field("Radius",        &SpotLightComponent::Radius).DisplayName("Source Radius").Unit(FieldUnit::Length)
-                .Field("ShadowSamples", &SpotLightComponent::ShadowSamples).DisplayName("Shadow Samples").Range(1.0, 16.0);
+                .Field("Radius", &SpotLightComponent::Radius).DisplayName("Source Radius").Unit(FieldUnit::Length)
+                    .Tooltip("Emitter radius. The renderer uses at least one centimeter.")
+                .Field("CastShadows", &SpotLightComponent::CastShadows).DisplayName("Cast Shadows").RebuildsInspector()
+                    .Tooltip("Allow the light to cast shadows when renderer shadows are enabled.")
+                .Field("ShadowSamples", &SpotLightComponent::ShadowSamples).DisplayName("Shadow Samples").Range(1.0, 16.0)
+                    .Tooltip("Shadow rays per shaded pixel in deferred ray-traced lighting. More samples cost more.")
+                    .VisibleIf([](const SpotLightComponent& light) { return light.CastShadows; });
 
             ReflectComponent<RectLightComponent>("RectLightComponent", "Rect Light", "Lighting")
                 .Flags(TypeFlags::Removable | TypeFlags::McpEditable)
                 .Field("Color",     &RectLightComponent::Color, FieldKind::Color3).Animatable()
                 .Field("Intensity", &RectLightComponent::Intensity).Speed(0.25f).Range(0.0, 10000.0).Animatable()
-                .Field("Width",     &RectLightComponent::Width).Unit(FieldUnit::Length)
-                .Field("Height",    &RectLightComponent::Height).Unit(FieldUnit::Length)
-                .Field("Range",     &RectLightComponent::Range).Unit(FieldUnit::Length);
+                .Field("UseTemperature", &RectLightComponent::UseTemperature).DisplayName("Use Temperature").RebuildsInspector()
+                    .Tooltip("Multiply Color by a blackbody tint. Turning this off keeps the Kelvin value.")
+                .Field("Temperature", &RectLightComponent::Temperature).DisplayName("Temperature (K)").Speed(10.f).Range(1700.0, 12000.0)
+                    .Format("{:.0f}").Tooltip("Color temperature in kelvin. Lower values are warmer.")
+                    .VisibleIf([](const RectLightComponent& light) { return light.UseTemperature; })
+                .Field("Width", &RectLightComponent::Width).DisplayName("Source Width").Unit(FieldUnit::Length).Animatable()
+                    .Tooltip("Width along local X. Zero disables emission.")
+                .Field("Height", &RectLightComponent::Height).DisplayName("Source Height").Unit(FieldUnit::Length).Animatable()
+                    .Tooltip("Height along local Y. Zero disables emission.")
+                .Field("Range", &RectLightComponent::Range).DisplayName("Attenuation Radius").Unit(FieldUnit::Length).Animatable()
+                    .Tooltip("Distance at which the light fades out. Zero means unlimited.")
+                .Field("CastShadows", &RectLightComponent::CastShadows).DisplayName("Cast Shadows").RebuildsInspector()
+                    .Tooltip("Allow the light to cast shadows when renderer shadows are enabled.");
 
             ReflectComponent<DiscLightComponent>("DiscLightComponent", "Disc Light", "Lighting")
                 .Flags(TypeFlags::Removable | TypeFlags::McpEditable)
                 .Field("Color",     &DiscLightComponent::Color, FieldKind::Color3).Animatable()
                 .Field("Intensity", &DiscLightComponent::Intensity).Speed(0.25f).Range(0.0, 10000.0).Animatable()
-                .Field("Radius",    &DiscLightComponent::Radius).Unit(FieldUnit::Length)
-                .Field("Range",     &DiscLightComponent::Range).Unit(FieldUnit::Length);
+                .Field("UseTemperature", &DiscLightComponent::UseTemperature).DisplayName("Use Temperature").RebuildsInspector()
+                    .Tooltip("Multiply Color by a blackbody tint. Turning this off keeps the Kelvin value.")
+                .Field("Temperature", &DiscLightComponent::Temperature).DisplayName("Temperature (K)").Speed(10.f).Range(1700.0, 12000.0)
+                    .Format("{:.0f}").Tooltip("Color temperature in kelvin. Lower values are warmer.")
+                    .VisibleIf([](const DiscLightComponent& light) { return light.UseTemperature; })
+                .Field("Radius", &DiscLightComponent::Radius).DisplayName("Source Radius").Unit(FieldUnit::Length).Animatable()
+                    .Tooltip("Radius in the local XY plane. The larger axis scale applies. Zero disables emission.")
+                .Field("Range", &DiscLightComponent::Range).DisplayName("Attenuation Radius").Unit(FieldUnit::Length).Animatable()
+                    .Tooltip("Distance at which the light fades out. Zero means unlimited.")
+                .Field("CastShadows", &DiscLightComponent::CastShadows).DisplayName("Cast Shadows").RebuildsInspector()
+                    .Tooltip("Allow the light to cast shadows when renderer shadows are enabled.");
 
+            auto sceneCapture = [](const ReflectionProbeComponent& c) { return c.Source == ReflectionProbeSource::CapturedScene; };
+            auto suppliedCube = [](const ReflectionProbeComponent& c) { return c.Source == ReflectionProbeSource::SpecifiedCubemap; };
             ReflectComponent<ReflectionProbeComponent>("ReflectionProbeComponent", "Reflection Probe", "Lighting")
                 .Flags(TypeFlags::Removable | TypeFlags::McpEditable)
-                .Field("Extents",       &ReflectionProbeComponent::Extents).Unit(FieldUnit::Length)
-                .Field("BlendDistance", &ReflectionProbeComponent::BlendDistance).DisplayName("Blend Distance").Unit(FieldUnit::Length)
+                .Field("Extents",       &ReflectionProbeComponent::Extents).Unit(FieldUnit::Length).Tooltip("Half size on each local axis. The viewport shows the scaled box.")
+                .Field("BlendDistance", &ReflectionProbeComponent::BlendDistance).DisplayName("Blend Distance").Unit(FieldUnit::Length).Tooltip("Fade inward from each box face.")
                 .Field("Intensity",     &ReflectionProbeComponent::Intensity).Speed(0.02f).Range(0.0, 16.0).Animatable()
-                .Field("Resolution",    &ReflectionProbeComponent::Resolution).Enum(reg.FindEnum("ReflectionProbeResolution"));
+                .Field("Source", &ReflectionProbeComponent::Source).Enum(reg.FindEnum("ReflectionProbeSource")).RebuildsInspector()
+                .Field("CaptureOffset", &ReflectionProbeComponent::CaptureOffset).DisplayName("Offset").Unit(FieldUnit::Length).VisibleIf(sceneCapture)
+                    .Tooltip("Capture position relative to the box center, in local space.")
+                .Field("Resolution", &ReflectionProbeComponent::Resolution).Enum(reg.FindEnum("ReflectionProbeResolution")).VisibleIf(sceneCapture)
+                    .Tooltip("Pixels per face. Also sets the filtered output resolution when switching to a supplied map.")
+                .Field("CubemapPath", &ReflectionProbeComponent::CubemapPath).DisplayName("Cubemap").VisibleIf(suppliedCube).RebuildsInspector()
+                    .Tooltip("Select a DDS cubemap or an HDR panorama in the project Assets folder.")
+                .Field("CubemapRotation", &ReflectionProbeComponent::CubemapRotation).DisplayName("Rotation").VisibleIf(suppliedCube)
+                    .Speed(.5f).Format("{:.2f}").Tooltip("Degrees around the world Y axis.");
 
             ReflectComponent<IrradianceVolumeComponent>("IrradianceVolumeComponent", "Irradiance Volume", "Lighting")
                 .Flags(TypeFlags::Removable | TypeFlags::McpEditable)

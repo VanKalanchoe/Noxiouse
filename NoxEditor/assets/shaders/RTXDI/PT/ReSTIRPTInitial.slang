@@ -1178,7 +1178,7 @@ void CalculateNEE(RAB_Surface surface, inout RTXDI_RandomSamplerState rng,
     float3 visTestPos = (lightSample.lightType == 0)
         ? surface.worldPos + L * RAB_DISTANT_LIGHT_DISTANCE
         : lightSample.position;
-    if (!RAB_GetConservativeVisibility(surface, visTestPos))
+    if (light_casts_shadows(lightInfo) && !RAB_GetConservativeVisibility(surface, visTestPos))
         return;
 
     radianceFromLights = lightSample.radiance * bsdfTimesNoL;

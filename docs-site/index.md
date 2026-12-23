@@ -88,6 +88,7 @@ shaders
 
 scene-ecs-world
 assets-streaming
+2d-systems
 physics
 animation-nodegraph
 scripting
@@ -113,7 +114,17 @@ file-reference
 
 ## What's New (November 2026)
 
+- **2D systems (2026-12-23).** Sprites and sprite sheets, animated sprites, tilemaps with terrains, a 2D camera with parallax, 2D lights with shadows, 2D particles, lines, and 2D physics with a character body. In NoxEditor: the 2D template, the 2D view, and the windows Sprite Frames, Tile Set and Tile Palette. See [2D Systems](2d-systems.md).
+- **For scripts (2026-12-23).** Tween, Timer, Rng, Noise, Color; Audio.Play with sound handles, Music with cross-fades and layers; 3D collision and trigger events; Time.Scale; console commands of a game's own; game UI driven from C#.
 - **FPS counter (2026-12-22).** **Alt+F3** in NoxRuntime or NoxEditor shows a small counter at the right edge of the picture: frames a second and milliseconds, green, yellow or red. Also the console command `stats.FPS` and a check box in Renderer Settings, Diagnostics.
+- **Reflection Probe A.** Move a scene capture inside the viewport bounds or choose a project cubemap and rotate it in the Inspector.
+- **Color A and Environment Light A.** Full-width swatches show transparency and open the color picker. Adjust ambient Intensity, select an environment texture or edit procedural clouds, moonlight and fog in the Inspector.
+- **Disc Light A.** Adjust a circular emitter with Source Radius, temperature and per-light shadow casting.
+- **Rect Light A and Inspector resets.** Adjust emitter size, temperature and shadow casting. Reset modified properties to the right of their controls. Transform keeps its axis badges.
+- **Spot Light A.** Drag or type light values, adjust temperature, set attenuation and switch shadow casting per spot light.
+- **Point Light A.** Drag or type light values, adjust temperature, set attenuation and switch shadow casting per point light.
+- **Fixed inline Transform and Directional Light.** Reset individual axes with XYZ, edit Kelvin temperature and control shadow casting per directional light.
+- **Mesh and Material assignments.** Pick or drop assets on aligned rows, open the full editors from thumbnails, and switch between Material Rows and Focused Material. Add is flat and asset search results use separated thumbnail rows.
 - **Inspector views and editing.** Switch between Stack and Navigator, lock the Inspector, favorite properties, search components and edit mixed Transform axes. Mesh and material previews stay visible at 40 px.
 - **Document workspace.** Document tabs keep scenes, prefabs and UI screens together. Search open documents with Ctrl+K. Active tabs have a top line. Floating editor windows remember their last size and position.
 - **Unified Slate (2026-12-20).** NoxEditor now shares surface colors, aligns Transform values, shows units on hover and removes World Size. Scene Hierarchy shows counts in the footer. Log counters moved to the right.

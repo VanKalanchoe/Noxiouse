@@ -178,7 +178,14 @@ float3 reflection_probe_radiance(UniformBufferObject ubo, float3 worldPos, float
         const float t = min(min(tFar.x, tFar.y), tFar.z);
         const float3 boxHit = mul(probe.localToWorld, float4(local + localDirection * t, 1.0)).xyz;
         TextureCube cube = TextureCube.Handle(uint2(ubo.imageHeapIndexOffset + probe.cubeTextureIndex, 0));
-        const float3 probeRadiance = cube.SampleLevel(samplerPrefiltered, boxHit - probe.center.xyz, perceptualRoughness * max(probe.blend.w - 1.0, 0.0)).rgb *
+        float3 lookup = boxHit - probe.center.xyz;
+        if (probe.center.w != 0.0)
+        {
+            float s, c;
+            sincos(probe.center.w, s, c);
+            lookup.xz = float2(lookup.x * c - lookup.z * s, lookup.x * s + lookup.z * c);
+        }
+        const float3 probeRadiance = cube.SampleLevel(samplerPrefiltered, lookup, perceptualRoughness * max(probe.blend.w - 1.0, 0.0)).rgb *
                                      probe.extents.w;
         radiance += probeRadiance * weight * (1.0 - coverage);
         coverage += weight * (1.0 - coverage);

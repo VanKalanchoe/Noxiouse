@@ -146,7 +146,7 @@
         uint candidates = 0;
         for (uint i = 0; i < ubo.lightCount; i++)
         {
-            if (i == ubo.shadowMaskLightIndex)
+            if (i == ubo.shadowMaskLightIndex || !light_casts_shadows(lights[i]))
                 continue;
             float priority = light_shadow_priority(lights[i], position);
             if (priority <= 0.0)
@@ -525,7 +525,9 @@
                     const float3 rectLight = hasLobes ? evaluateRectLightLobes(rectInputs, lobeShading, light, worldPos, n, v)
                                                       : evaluateRectLight(rectInputs, light, worldPos, n, v);
                     float rectMapVisibility;
-                    if (allowLocalShadows && any(rectLight > 0.0) && local_light_shadow_map(ubo, i, light, worldPos, n, normalize(light.position.xyz - worldPos),
+                    if (!light_casts_shadows(light))
+                        directLighting += rectLight;
+                    else if (allowLocalShadows && any(rectLight > 0.0) && local_light_shadow_map(ubo, i, light, worldPos, n, normalize(light.position.xyz - worldPos),
                                                                        shadowMapNoise, rectMapVisibility))
                         directLighting += rectLight * rectMapVisibility *
                                           contact_shadow(ubo, depthTex, pushConstant.viewportSize, worldPos, n, normalize(light.position.xyz - worldPos),
@@ -609,7 +611,7 @@
                     // A local light's shadow map (Settings > Local Light Shadows: Shadow Maps) instead of its shadow ray.
                     shadowMapped = true;
                 }
-                else if (rtShadows)
+                else if (rtShadows && light_casts_shadows(light))
                 {
                     if (backLit && i == ubo.shadowMaskLightIndex)
                     {
@@ -623,10 +625,22 @@
                         // Any additional directional lights (moon, secondary suns) or any punctual light within range
                         float3 shadowNormal = (dot(n, l) < 0.0) ? -n : n;
                         float3 shadowOrigin = worldPos + shadowNormal * raster_surface_bias(ubo, worldPos, 0.02 * ubo.unitsPerMeter);
-                        if (trace_shadow_ray(ubo, shadowOrigin, l, maxDist, allowRayQuery))
+                        // Keep the single center ray for the default. Sample the source disc only on request.
+                        uint count = (lightType == 1u || lightType == 2u) ? clamp(uint(light.spotParams.w), 1u, 16u) : 1u;
+                        if (count > 1u)
                         {
-                            lightShadow = 0.0;
+                            float visible = 0.0;
+                            [loop]
+                            for (uint j = 0; j < count; ++j)
+                            {
+                                const float2 uv = float2((float(j) + 0.5) / float(count), frac(shadowMapNoise + float(j) * 0.618033989));
+                                const LightPointSample sample = sample_light_point(light, shadowOrigin, uv);
+                                visible += trace_shadow_ray(ubo, shadowOrigin, sample.direction, sample.distance, allowRayQuery) ? 0.0 : 1.0;
+                            }
+                            lightShadow = visible / float(count);
                         }
+                        else if (trace_shadow_ray(ubo, shadowOrigin, l, maxDist, allowRayQuery))
+                            lightShadow = 0.0;
                     }
                 }
 

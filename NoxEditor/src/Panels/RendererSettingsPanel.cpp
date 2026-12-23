@@ -1,3 +1,4 @@
+#include <NoxUI/Widgets/UICategorySidebar.h>
 #include "RendererSettingsPanel.h"
 
 #include <algorithm>
@@ -177,6 +178,13 @@ namespace Nox
                     "format), applied after the tonemapper.");
         Ref<NoxUI::UIElement> lutStrength = slider(rows, "LUT Strength", &PostProcessSettings::LutStrength, 0.0f, 1.0f, "{:.2f}");
         rows.EnableWhen(lutStrength, [p]() { return !p->LutPath.empty(); });
+    }
+
+    void RendererSettingsPanel::ShowShadows()
+    {
+        if (!m_View) return;
+        m_View->GetSidebar()->SetQuery("", true);
+        m_View->SetSelected("shadows");
     }
 
     const Ref<NoxUI::UIElement>& RendererSettingsPanel::BuildUI(NoxUI::UIContext* context)

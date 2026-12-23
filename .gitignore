@@ -320,3 +320,6 @@ Facerun/Assets/VFX/TornadoVDB
 *.mp4
 # Engine / validation logs (Nox.log, NoxDx12.log, ...)
 *.log
+
+# Game projects made with the engine: they stay on the disk, never in the engine's repository
+/GameProjects/

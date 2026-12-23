@@ -13,6 +13,7 @@ static const uint LightSelectionMax = LightSelectionExact + 1;
 // The lights to shadow-test at a hit: irradiance at the surface (unshadowed, already weighted), and the shadow ray to it.
 struct LightSelection
 {
+    float3 unshadowed;
     uint count;
     float3 irradiance[LightSelectionMax];
     float3 direction[LightSelectionMax];
@@ -34,6 +35,7 @@ LightSelection select_lights(UniformBufferObject ubo, float3 position, float3 no
 {
     LightSelection selection;
     selection.count = 0;
+    selection.unshadowed = float3(0.0);
     float keys[LightSelectionExact];
     for (uint slot = 0; slot < LightSelectionMax; ++slot)
     {
@@ -70,6 +72,11 @@ LightSelection select_lights(UniformBufferObject ubo, float3 position, float3 no
         float weight = dot(irradiance, luma);
         if (!(weight > 0.0))
             continue;
+        if (!light_casts_shadows(light))
+        {
+            selection.unshadowed += irradiance;
+            continue;
+        }
         // Directional lights (the sun, the moon) are always traced: they are most of the light where they reach.
         float key = type == 0u ? 1e30 : weight;
 
