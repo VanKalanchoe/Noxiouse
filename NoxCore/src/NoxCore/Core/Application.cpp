@@ -253,8 +253,11 @@ namespace Nox
             const double updateMs = lap();
             // After the scene set the listener and its sources' positions: the mixer's values and snapshot blend, then voices that
             // ended are released and the rest sent to the mixer thread.
-            AudioMixer::Update(timestep);
-            AudioEngine::Update(timestep);
+            {
+                NOX_PROFILE_SCOPE("Audio Engine Update");
+                AudioMixer::Update(timestep);
+                AudioEngine::Update(timestep);
+            }
             const double audioMs = lap();
 
             // NOTE: rendering can be done elsewhere (eg. render thread)

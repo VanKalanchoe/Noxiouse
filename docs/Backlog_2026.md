@@ -186,6 +186,7 @@ Built items many of which the user has not tested yet (marked "untested"); the p
 
 ## Done (recent)
 
+- 2026-12-23: 3D sound with hundreds of moving meshes: Embree ray tracing, narrow meshes only while they stand still (`Audio_Architecture_Plan_2026.md`, A4a); `Audio Engine Update` in Nox Stats.
 - 2026-12-23: 2D systems (sprites, tilemaps, lights, camera, particles, physics), Tween / Timer / Rng, game audio with handles and music layers, 3D events for scripts, FPS counter; merged with the Inspector overhaul. Games made with the engine live in `GameProjects/`, ignored by git.
 
 - 2026-12-18 (waiting for the user's test): **Music step 2c, polyphony (option A)** -- a Notes wire from the Note Clip to the new

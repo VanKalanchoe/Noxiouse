@@ -502,6 +502,10 @@ probes and pathing with a Bake button).
   Air Absorption (released beyond Max Distance), volumetric occlusion (16 rays to points over the Source Radius sphere: half hidden is half
   occluded), up to 3 surfaces passed through for transmission, the simulator's air absorption model; the results go to the mixer with the
   voice's update.
+- **Since 2026-12-23:** both simulators trace with Embree (`iplEmbreeDeviceCreate`; Steam Audio's built-in ray tracer, which tests every ray
+  against every placed mesh, only where Embree is missing). Meshes narrower than 1 m (their second largest side) are out of the scenes while
+  they move and placed again 0.5 s after they stopped (`Counts` in `SpatialAudio.cpp`): spawning, moving and destroying hundreds of them
+  rebuilt the scenes every frame. Measured in a game: 300 moving meshes 15.3 -> 7.5 ms a frame, 600: 38 -> 11 ms.
 - **Acoustic scene:** the running scene's static meshes (skinned / animated ones left out, as HLODs leave them). Each mesh asset + its
   submeshes' acoustic materials is one sub-scene: its cooked file read on a worker (the LOD 0 cluster triangles, welded, as physics' mesh
   colliders read them), each submesh simplified to about a quarter (meshoptimizer, at most 1 % of its size moved, borders locked), then built
