@@ -12,6 +12,7 @@ character walking on the terrain): collision and footsteps** (VX4 status after t
 day): digging and building from scripts in Play; part 2 built (2026-12-03, tested offline, not yet run in the editor): the editor's
 Voxel Brush and edit logs saved with the scene; part 3 built (2026-12-03, tested offline): edits in multiplayer** (VX5 status after the
 VX4 status). Backlog item **VX** (`Backlog_2026.md`).
+**The land itself comes from a World Generator asset since 2026-12-23** (biomes, rivers, scattered models, landmarks, ores): `Voxel_World_Generator_Plan_2026-12.md`.
 
 Goal: tiny voxels (10 cm by default) in Noxiouse, two ways at once:
 

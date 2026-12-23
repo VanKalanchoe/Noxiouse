@@ -710,6 +710,8 @@ namespace Nox::Mcp
                                    .Boolean("animations", "Models: also import its animation clips (default true)")
                                    .Number("voxel_size_cm", ".vox models: the edge of one voxel in centimetres (default 10)", false, 0.5, 100.0)
                                    .Enum("voxel_pivot", ".vox models: the mesh's origin (default bottom_center)", { "bottom_center", "center", "file_origin" })
+                                   .Boolean("combine", ".vox models with several parts: one mesh with them all (default true), or false: a mesh per part, "
+                                                       "each with its own pivot (a character's limbs)")
                                    .Number("voxel_emission_scale", ".vox models: multiplies the palette's emission (default 1)", false, 0.0, 1000.0);
             tool.Access = NoxMcp::ToolAccess::Write;
             tool.Handler = [context](const Json& arguments, ToolDone done)
@@ -809,10 +811,10 @@ namespace Nox::Mcp
                     std::filesystem::path destination = relativeSource.parent_path() / "Meshes" / (relativeSource.stem().string() + ".nmesh");
                     if (VoxImporter::IsVoxFile(relativeSource))
                     {
-                        // The voxel import dialog's defaults: static meshes, the models combined, 10 cm voxels.
+                        // The voxel import dialog's defaults: static meshes, the models combined (unless told otherwise), 10 cm voxels.
                         settings.ImportSkeletalMeshes = false;
                         settings.ImportAnimations = false;
-                        settings.StaticCombine = MeshCombineMode::CombineAll;
+                        settings.StaticCombine = arguments.value("combine", true) ? MeshCombineMode::CombineAll : MeshCombineMode::DoNotCombine;
                         settings.ImportScale = WorldUnits::FromCentimeters(arguments.value("voxel_size_cm", 10.0f));
                         const std::string pivot = arguments.value("voxel_pivot", std::string("bottom_center"));
                         settings.VoxelOrigin = pivot == "center" ? VoxelPivot::Center : pivot == "file_origin" ? VoxelPivot::FileOrigin : VoxelPivot::BottomCenter;

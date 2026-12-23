@@ -20,6 +20,7 @@ namespace Nox::Voxel
         float EmissionStrength = 0.0f; // the emissive colour's multiplier (as a mesh material's Emissive Strength)
         float Hardness = 1.0f;         // how long a brush takes to remove it (VX5); 0: removed at once
         std::string FootstepSurface;   // the footstep / impact sound surface (VX4)
+        bool Passable = false;         // no collision: characters and bodies pass through it (grass, flowers)
         // Block textures (AssetHandles of textures; 0: the base colour instead) for block-style worlds, sampled at the hit point on the
         // voxel face: top (+Y), side, bottom (-Y).
         uint64_t TopTexture = 0;

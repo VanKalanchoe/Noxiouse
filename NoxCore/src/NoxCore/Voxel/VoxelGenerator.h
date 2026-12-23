@@ -67,12 +67,17 @@ namespace Nox::Voxel
     // Adds Grass, Dirt, Stone and Iron Ore to `table` (or finds them by name) and returns settings using them: a ready terrain.
     VoxelGeneratorSettings MakeDefaultTerrain(VoxelMaterialTable& table);
 
-    // A chunk column's 64 x 64 surface heights (index x + z * 64; the topmost solid voxel's Y) and their range.
+    struct VoxelColumnContent;
+    class VoxelBiomeTerrain;
+
+    // A chunk column's 64 x 64 surface heights (index x + z * 64; the topmost ground voxel's Y) and their range.
     struct ColumnHeights
     {
         std::vector<int32_t> Heights;
         int32_t MinSurface = 0;
         int32_t MaxSurface = 0;
+        int32_t MaxContent = 0; // the topmost voxel of anything in the column: a tree's top (without models: MaxSurface)
+        std::shared_ptr<const VoxelColumnContent> Content; // a World Generator's: ground colours, models
     };
 
     // The CPU instruction set FastNoise2 uses: the best this CPU has, or one forced (the determinism tests compare them). FastSIMD builds
@@ -92,6 +97,8 @@ namespace Nox::Voxel
     {
     public:
         VoxelGenerator(const VoxelGeneratorSettings& settings, float voxelSize, int32_t seed, SimdLevel simd = SimdLevel::Best);
+        // A World Generator asset's terrain (VoxelBiomeTerrain.h: biomes, models, landmarks); Settings() are then unused.
+        VoxelGenerator(std::shared_ptr<const VoxelBiomeTerrain> biomes, float voxelSize, int32_t seed);
         ~VoxelGenerator();
         VoxelGenerator(const VoxelGenerator&) = delete;
         VoxelGenerator& operator=(const VoxelGenerator&) = delete;
@@ -102,6 +109,7 @@ namespace Nox::Voxel
         const VoxelGeneratorSettings& Settings() const { return m_Settings; }
         float VoxelSize() const { return m_VoxelSize; }
         int32_t Seed() const { return m_Seed; }
+        const VoxelBiomeTerrain* Biomes() const { return m_Biomes.get(); } // null: the default terrain
 
         ColumnHeights Column(int32_t chunkX, int32_t chunkZ) const;
         // `column`: this chunk's column (Column(chunk.x, chunk.z)); secretLayer: the ore pockets too (the server, single player).
@@ -114,6 +122,7 @@ namespace Nox::Voxel
         float m_VoxelSize = 0.1f;
         int32_t m_Seed = 0;
         std::unique_ptr<Nodes> m_Nodes;
+        std::shared_ptr<const VoxelBiomeTerrain> m_Biomes;
         std::string m_Error;
     };
 }

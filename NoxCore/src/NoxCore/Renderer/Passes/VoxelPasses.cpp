@@ -464,6 +464,7 @@ namespace Nox
                 uploadTables(0);
                 uploadAppended();
                 m_voxels.ResidentChunks = chunkCount;
+                m_voxels.Filled = true;
                 if (wasShown)
                     NOX_CORE_INFO("Voxel World: another world shown -- everything uploaded ({:.1f} MB) in {:.0f} ms", m_voxels.UploadedBytes / (1024.0 * 1024.0),
                                   std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - wholeStart).count());
@@ -526,8 +527,16 @@ namespace Nox
                     spheres.reserve(m_voxels.PendingBoxes.size());
                     for (const auto& [min, max] : m_voxels.PendingBoxes)
                     {
-                        const glm::dvec3 lo = glm::dvec3(min) * voxelSize, hi = glm::dvec3(max) * voxelSize;
-                        spheres.emplace_back(glm::vec3((lo + hi) * 0.5 - origin), static_cast<float>(glm::length(hi - lo) * 0.5));
+                        // (A tall column in pieces as high as it is wide: one sphere around it would reach far to its sides, and land
+                        // streaming in anywhere near would draw every sun cascade again.)
+                        const int32_t width = std::max({ max.x - min.x, max.z - min.z, 64 });
+                        const int32_t pieces = std::max((max.y - min.y + width - 1) / width, 1);
+                        for (int32_t piece = 0; piece < pieces; ++piece)
+                        {
+                            const glm::dvec3 lo = glm::dvec3(min.x, min.y + piece * width, min.z) * voxelSize;
+                            const glm::dvec3 hi = glm::dvec3(max.x, std::min(min.y + (piece + 1) * width, max.y), max.z) * voxelSize;
+                            spheres.emplace_back(glm::vec3((lo + hi) * 0.5 - origin), static_cast<float>(glm::length(hi - lo) * 0.5));
+                        }
                     }
                     // (static changes come first in m_frameChangedBounds, deformed instances after them)
                     m_frameChangedBounds.insert(m_frameChangedBounds.begin() + m_frameChangedBoundsStatic, spheres.begin(), spheres.end());
@@ -549,8 +558,10 @@ namespace Nox
                 if (free >= 0) // (none: the edit waits a frame)
                 {
                     // The boxes the revisions since the last upload changed (all of the world when still filling or the log is behind).
+                    // (Filling, not merely more chunks than before: streaming adds some nearly every frame, and taking that for a world
+                    // still filling drew every sun cascade and probe again each time, 2026-12-23.)
                     const uint64_t uploadedRevision = m_voxels.EditRevision;
-                    m_voxels.PendingLost = m_voxels.ResidentChunks < chunkCount || uploadedRevision < submission.World->OldestChangedRevision();
+                    m_voxels.PendingLost = !m_voxels.Filled || uploadedRevision < submission.World->OldestChangedRevision();
                     m_voxels.PendingBoxes.clear();
                     if (!m_voxels.PendingLost)
                         for (const Voxel::VoxelSceneWorld::ChangedBox& box : submission.World->ChangedBoxes())
@@ -558,12 +569,13 @@ namespace Nox
                                 m_voxels.PendingBoxes.emplace_back(box.Min, box.Max);
                     m_voxels.EditRevision = submission.World->EditRevision();
                     // (still filling chunk by chunk: everything now)
-                    if (m_voxels.ResidentChunks < chunkCount)
+                    if (!m_voxels.Filled)
                         uploadTables(static_cast<uint32_t>(free));
                     else
                         uploadChangedTables(static_cast<uint32_t>(free));
                     uploadAppended();
                     m_voxels.ResidentChunks = chunkCount;
+                    m_voxels.Filled = true;
                     m_voxels.Pending = free;
                     m_voxels.PendingFrame = frame;
                 }
@@ -571,7 +583,7 @@ namespace Nox
         }
 
         // The next chunks within this frame's budget (at least one): every buffer's prefix grows by their data.
-        const uint32_t first = m_voxels.ResidentChunks;
+        const uint32_t first = m_voxels.Filled ? chunkCount : m_voxels.ResidentChunks;
         if (first < chunkCount)
         {
             const uint64_t budget = static_cast<uint64_t>(m_voxelUploadBudgetMB * 1024.0f * 1024.0f);
@@ -612,6 +624,7 @@ namespace Nox
             m_voxels.CopySurface[t] = packed.SurfaceEnd[last - 1];
             // Drawn from the next frame on: this frame's copies complete before it (Commit with nextFrameReads), not before this one.
             m_voxels.ResidentChunks = last;
+            m_voxels.Filled = last == chunkCount;
             if (first == 0)
                 return;
         }
@@ -903,7 +916,7 @@ namespace Nox
         // and streaming, VX6: they redraw only where they changed -- their boxes are in m_frameChangedBounds the frame they are drawn.)
         if (!voxelShadowsActive()) // (also: no voxel world at all -- m_voxels.World is null then)
             return 0ull;
-        const bool filling = m_voxels.ResidentChunks < m_voxels.World->Packed().Chunks.size() && m_voxels.World->PrefixLayoutValid();
+        const bool filling = !m_voxels.Filled;
         return (reinterpret_cast<uintptr_t>(m_voxels.World->GpuSource()) * 0x9E3779B97F4A7C15ull) ^ ((filling ? uint64_t(m_voxels.ResidentChunks) : ~0ull) << 1) ^
                (m_voxels.Generation * 0xC2B2AE3D27D4EB4Full) ^ (m_voxelContentEpoch * 0x165667B19E3779F9ull) ^ 1ull;
     }

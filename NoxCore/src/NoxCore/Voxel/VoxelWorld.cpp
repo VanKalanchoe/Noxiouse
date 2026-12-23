@@ -153,6 +153,7 @@ namespace Nox::Voxel
     {
         auto copy = std::make_unique<VoxelWorld>(m_Settings, m_Generator);
         copy->m_SecretLayer = m_SecretLayer;
+        copy->m_Passable = m_Passable;
         copy->m_Chunks.reserve(m_Chunks.size());
         for (const auto& [key, chunk] : m_Chunks)
             copy->m_Chunks.emplace(key, std::make_unique<VoxelChunk>(*chunk));

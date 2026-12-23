@@ -31,6 +31,7 @@
 #include "NoxCore/Project/ProjectSerializer.h"
 #include "NoxCore/Renderer/Renderer.h"
 #include "NoxCore/Scripting/ScriptEngine.h"
+#include "NoxCore/Voxel/VoxelWorldGen.h"
 #include "Packaging/ExecutableResources.h"
 
 namespace Nox
@@ -808,6 +809,18 @@ namespace Nox
                                 listAsset(relMedia);
                         }
                     }
+                    break;
+                }
+                case AssetType::VoxelWorldGenerator:
+                {
+                    listWithCompanions(metadata.FilePath);
+                    std::string text, readError;
+                    Voxel::VoxelWorldGen generator;
+                    if (VFS::ReadText(assetDirectory / metadata.FilePath, text) && Voxel::VoxelWorldGen::Deserialize(text, generator, readError))
+                        for (const std::string& model : generator.ModelFiles()) // (named by path: no asset of the game refers to them)
+                            listAsset(std::filesystem::u8path(model));
+                    else
+                        report.Warnings.push_back("World generator not readable, its models were left out: " + metadata.FilePath.generic_string());
                     break;
                 }
                 default:

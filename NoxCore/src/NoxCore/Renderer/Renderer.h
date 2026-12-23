@@ -1697,10 +1697,18 @@ namespace Nox
         // view's side planes) and its depth pass into `map`, through `uniformBuffer` (the view's copy of the uniforms).
         void addSunDepthPasses(const char* cullName, const char* depthName, const char* voxelCullName, RGTexture map, uint32_t resolution,
                                const glm::mat4& viewProj, const glm::vec3& lightForward, nri::Buffer* uniformBuffer, nri::Buffer* cullViewBuffer,
-                               float slopeBiasClamp, bool voxels = true, bool depthClamp = true);
+                               float slopeBiasClamp, bool voxels = true, bool depthClamp = true, SunVoxelLayer layer = {});
         // An asset preview's shadow map (ExtraViewScene::Shadows): its view, the depth pass, the table the forward pass looks it up
         // through (Passes/ExtraViewPasses.cpp). Invalid when the view has none this frame.
         RGTexture addExtraViewShadowPasses(uint32_t index);
+        // A map of the voxel world alone, kept from frame to frame (the sun cascades): Draw fills it again, else its contents stay; the
+        // meshes go over a copy of it.
+        struct SunVoxelLayer
+        {
+            RGTexture Map;
+            bool Draw;
+            const char* PassName;
+        };
         void createShadowMapPipelines(bool forceCompile = false);
         // Local lights' shadow maps (Passes/ShadowMapPasses.cpp): which lights, their views and tiles, culling per light, one depth pass
         // into the atlas; after Compile the atlas slot, the per-light view table and each view's copy of the uniforms.
@@ -2257,6 +2265,7 @@ namespace Nox
             // every frame halved the frame rate and filled the pool). Grows with a quarter of headroom, shrinks below half.
             uint32_t ListEntries = 0;
             // The world's changed boxes (VoxelSceneWorld::ChangedBoxes) the pending copy holds: views that keep what they drew redraw
+            bool Filled = false; // the first upload is done: chunks added since (streaming) come with the edits' uploads
             // there from the frame it is drawn (PendingLost: the log no longer reached back -- everything counts as changed).
             std::vector<std::pair<glm::ivec3, glm::ivec3>> PendingBoxes;
             bool PendingLost = false;
@@ -2500,6 +2509,7 @@ namespace Nox
         uint64_t m_sunCascadeFrame = 0;
         uint64_t m_sunCascadePageEvents = 0; // geometry pages loaded + evicted when last checked
         bool m_shadowCascadeCaching = true;
+            bool WholeDirty = true; // ... with a new view or changed voxels (Dirty alone, with a voxel world: only its meshes)
         uint32_t m_shadowCascadesDrawn = 0;
         // This frame's changed regions of the drawn scene (GpuScene::TakeChangedBounds, in updateGpuScene): the first
         // m_frameChangedBoundsStatic changed, the rest are deformed instances.

@@ -43,8 +43,9 @@ namespace Nox::Voxel
     // The quads of part `part` (each component 0 or 1) of chunk `chunk`; appended to `out`. Nothing when the chunk is not loaded.
     // `cornerLevels`: each quad's corner light levels (VoxelQuad::Corners; faces with other levels do not merge) -- the chunk meshes'
     // corner occlusion; off (collision): every face 0xFF, the fewest quads.
+    // `collision`: the world's passable materials (VoxelWorld::SetPassable: grass, flowers) count as air.
     void MeshChunkPart(const VoxelWorld& world, const glm::ivec3& chunk, const glm::ivec3& part, std::vector<VoxelQuad>& out,
-                       bool cornerLevels = false);
+                       bool cornerLevels = false, bool collision = false);
 
     // Level of detail for chunk meshes (VX6 part 4): the quads of a whole chunk's coarse cells -- level 1: cells of 2^3 voxels (32^3
     // cells), level 2: 4^3 voxels (16^3 cells) -- in cell units, the chunk as one part. A cell is solid where any of its voxels is (as

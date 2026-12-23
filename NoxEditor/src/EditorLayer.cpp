@@ -26,6 +26,7 @@
 #include "Panels/InputAssetEditors.h"
 #include "Panels/SpriteFramesEditor.h"
 #include "Panels/TileSetEditor.h"
+#include "Panels/WorldGeneratorEditor.h"
 #include "Panels/MaterialEdits.h"
 
 #include <algorithm>
@@ -6791,6 +6792,25 @@ namespace Nox
             m_ScriptBuilder.RequestBuild();
             const std::string where = Project::GetActive()->GetConfig().ScriptsDirectory.generic_string() + "/";
             Notify(message.empty() ? NoxUI::UINotificationSeverity::Success : NoxUI::UINotificationSeverity::Warning, "Scripts folder moved",
+        registry.Register(AssetType::VoxelWorldGenerator, [this](AssetHandle handle) -> std::unique_ptr<AssetEditor>
+        {
+            // The map shows the open scene's world: its seed and voxel size.
+            return std::make_unique<WorldGeneratorEditor>(handle, [this, handle](int32_t& seed, float& voxelSize)
+            {
+                if (!m_ActiveScene)
+                    return false;
+                for (const auto entity : m_ActiveScene->GetAllEntitiesWith<VoxelWorldComponent>())
+                {
+                    const VoxelWorldComponent& world = Entity{ entity, m_ActiveScene.get() }.GetComponent<VoxelWorldComponent>();
+                    if (world.Generator != handle)
+                        continue;
+                    seed = world.Seed;
+                    voxelSize = world.VoxelSize;
+                    return true;
+                }
+                return false;
+            });
+        });
                    message.empty() ? "The C# scripts are in " + where + " now; building them." : message);
             return message.empty() ? "Moved to " + where + "." : message;
         };

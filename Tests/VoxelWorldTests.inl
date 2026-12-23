@@ -3263,21 +3263,25 @@ static void TestVoxelDebris()
 // each client its own (2026-12-05): a player far away does not learn the ores of another's tunnels. A client never holds an ore the server
 // has not revealed to it (what an X-ray client could draw), and holds every one revealed to it. Then the game's own rules for a client's
 // brushes (VoxelNetSync::SetEditFilter / SetEditApplied: the scripts' VoxelWorld.EditFilter / EditApplied).
-static void TestVoxelNetSecrets()
+// With `generator`: on a World Generator's land (its ore named "Iron") instead of the default terrain.
+static void TestVoxelNetSecrets(const std::shared_ptr<const Nox::Voxel::VoxelWorldGen>& generator = nullptr)
 {
     using namespace VoxelWorldTest;
     using namespace VoxelNetTest;
-    SECTION("voxel secret layer in multiplayer (VX5)");
+    SECTION(generator ? "voxel secret layer in multiplayer, a World Generator's land" : "voxel secret layer in multiplayer (VX5)");
 
     Nox::Voxel::VoxelSceneWorldDesc desc;
     desc.RegionRadius = 2;
+    desc.Generator = generator;
     auto serverBase = std::make_shared<Nox::Voxel::VoxelSceneWorld>(desc);
     Nox::Voxel::VoxelSceneWorldDesc publicDesc = desc;
     publicDesc.SecretLayer = false;
     auto clientBase = std::make_shared<Nox::Voxel::VoxelSceneWorld>(publicDesc);
     while (!serverBase->IsReady() || !clientBase->IsReady())
         std::this_thread::sleep_for(std::chrono::milliseconds(5));
-    const MaterialId ore = serverBase->MaterialTable().Find("Iron Ore");
+    const MaterialId ore = serverBase->MaterialTable().Find(generator ? "Iron" : "Iron Ore");
+    if (generator)
+        CHECK(serverBase->GeneratorHash() == clientBase->GeneratorHash() && serverBase->GeneratorHash() != 0 && ore != Air, "server and client: the same generator ({:016x})", serverBase->GeneratorHash());
     const double unitsPerVoxel = desc.VoxelSize * 100.0;
 
     int tick = 0;

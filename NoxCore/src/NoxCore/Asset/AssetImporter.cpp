@@ -18,6 +18,7 @@
 #include "UIDocumentAsset.h"
 #include "NoxCore/Sprite2D/SpriteFramesAsset.h"
 #include "NoxCore/Tilemap/TileSetAsset.h"
+#include "NoxCore/Voxel/VoxelWorldGenAsset.h"
 #include "NoxCore/Input/InputAssets.h"
 #include "NoxCore/Core/Log.h"
 #include "NoxCore/Project/Project.h"
@@ -130,6 +131,9 @@ namespace Nox
         }},
         { AssetType::TileSet, [](AssetHandle h, const AssetMetadata& meta) -> Ref<Asset> {
             return Ref<Asset>(TileSetAsset::Import(h, meta));
+        }},
+        { AssetType::VoxelWorldGenerator, [](AssetHandle h, const AssetMetadata& meta) -> Ref<Asset> {
+            return Ref<Asset>(VoxelWorldGenAsset::Import(h, meta));
         }}
     };
     

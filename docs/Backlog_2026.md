@@ -11,6 +11,7 @@ tested since 2026-11-15 moved to "Closed" (the 2026-11-26 entry).
 
 ### Open -- can be built
 
+- **Underwater view** (asked for by the user, 2026-12-23): with the camera below a water surface nothing changes, as if there were no water. Wanted: tint and haze that thicken with distance, softer light, the surface seen from below. The voxel test world's water is a plain see-through sheet, so the engine has nothing yet that says where water is.
 - 2D (`docs/2D_Systems_Plan_2026-12.md`): use every tool of Sprite Frames, Tile Set and Tile Palette by hand; test 2D on Direct3D 12; the look of its panels (`handoff.md`).
 
 | # | Item | What the code has today |
@@ -186,6 +187,10 @@ Built items many of which the user has not tested yet (marked "untested"); the p
 
 ## Done (recent)
 
+- 2026-12-23: **World Generator for voxel worlds** (`Voxel_World_Generator_Plan_2026-12.md`): `.nvoxgen` asset with biomes by share, rivers,
+  scattered `.vox` models, landmarks, caves and ores (secret layer kept); NoxEditor window with a live map whose biome borders are dragged.
+  On the way: endless voxel worlds drew every sun cascade and probe again while streaming (`VoxelGpuState::Filled`): walking 30 -> 131 fps. Moving meshes draw over kept
+  voxel shadow maps (`SunVoxelLayer`): 62 -> 95 fps with a character in view.
 - 2026-12-23: 3D sound with hundreds of moving meshes: Embree ray tracing, narrow meshes only while they stand still (`Audio_Architecture_Plan_2026.md`, A4a); `Audio Engine Update` in Nox Stats.
 - 2026-12-23: 2D systems (sprites, tilemaps, lights, camera, particles, physics), Tween / Timer / Rng, game audio with handles and music layers, 3D events for scripts, FPS counter; merged with the Inspector overhaul. Games made with the engine live in `GameProjects/`, ignored by git.
 

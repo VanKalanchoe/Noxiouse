@@ -22,7 +22,7 @@ namespace Nox::Voxel
             const auto start = std::chrono::steady_clock::now();
             if (m_World && m_World->IsReady() && m_World->World())
             {
-                m_State = std::make_unique<VoxelMeshState>();
+                m_State = std::make_unique<VoxelMeshState>(false, true);
                 m_VoxelSize = WorldUnits::FromMeters(m_World->Desc().VoxelSize);
                 m_Chunks = Build(*m_World->World(), m_VoxelSize, &m_Cancel, m_State.get());
                 IndexChunks();
@@ -43,7 +43,7 @@ namespace Nox::Voxel
         m_Thread = std::thread([this, keep = std::move(keep)]()
         {
             const auto start = std::chrono::steady_clock::now();
-            m_State = std::make_unique<VoxelMeshState>();
+            m_State = std::make_unique<VoxelMeshState>(false, true);
             m_Chunks = Build(*m_Snapshot, m_VoxelSize, &m_Cancel, m_State.get());
             ankerl::unordered_dense::set<uint64_t> wanted;
             for (const glm::ivec3& chunk : keep)
@@ -102,7 +102,7 @@ namespace Nox::Voxel
         auto cancelled = [cancel]() { return cancel && cancel->load(std::memory_order_relaxed); };
         // Every part of every chunk with voxels meshed, one corner set over all of them (VoxelMeshState: a rectangle's edge is split
         // where any neighbour's corner lies on it, across chunks too); then each chunk's parts into its mesh, on worker threads.
-        VoxelMeshState local;
+        VoxelMeshState local(false, true);
         VoxelMeshState& meshing = state ? *state : local;
         if (!meshing.Build(voxels, cancel))
             return {};

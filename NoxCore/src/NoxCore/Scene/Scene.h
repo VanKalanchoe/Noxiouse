@@ -29,7 +29,7 @@
 namespace Nox
 {
     class Entity; // Forward declaration
-    namespace Voxel { class VoxelSceneWorld; class VoxelCollision; struct VoxelBrush; struct VoxelSceneWorldDesc; struct BrushResult; class VoxelDebris;
+    namespace Voxel { struct VoxelWorldGen; class VoxelSceneWorld; class VoxelCollision; struct VoxelBrush; struct VoxelSceneWorldDesc; struct BrushResult; class VoxelDebris;
                       struct LoosePiece; struct VoxelEditOptions; }
     class VoxelChunkMeshes;
     class NavWorld;
@@ -835,6 +835,9 @@ namespace Nox
         // and each chunk's triangles' hash in the physics scene (what changed is sent).
         std::shared_ptr<Voxel::VoxelCollision> m_VoxelNearBuild;
         uint64_t m_VoxelNearKey = 0, m_VoxelNearBuildKey = 0;
+        uint64_t VoxelModelRevision(const Voxel::VoxelWorldGen& generator, const std::filesystem::path& folder);
+        uint64_t m_VoxelModelTimes = 0; // (0: not looked yet)
+        std::chrono::steady_clock::time_point m_VoxelModelsNextLook{};
         // The columns (x, z chunk) the endless world's collision covers -- those of its chunks (the applied build), and the build in
         // flight's; bodies and characters outside wait in place (UpdateVoxelSuspension).
         ankerl::unordered_dense::set<uint64_t> m_VoxelNearColumns, m_VoxelNearBuildColumns;

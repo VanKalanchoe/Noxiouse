@@ -141,11 +141,16 @@ namespace Nox::Voxel
         }
     }
 
-    void MeshChunkPart(const VoxelWorld& world, const glm::ivec3& chunkPos, const glm::ivec3& part, std::vector<VoxelQuad>& out, bool cornerLevels)
+    void MeshChunkPart(const VoxelWorld& world, const glm::ivec3& chunkPos, const glm::ivec3& part, std::vector<VoxelQuad>& out, bool cornerLevels,
+                       bool collision)
     {
         const VoxelChunk* chunk = world.Find(chunkPos);
         if (!chunk)
             return;
+
+        const std::vector<uint8_t>* passable = collision ? world.Passable() : nullptr;
+        auto passes = [passable](MaterialId material) { return passable && material < passable->size() && (*passable)[material] != 0; };
+        const bool filtered = passable && std::any_of(chunk->Palette().begin(), chunk->Palette().end(), passes);
 
         // Column masks: per axis d, for each (u, v) of the padded square a 64-bit column whose bit i says whether the voxel at i along d
         // is solid (u = (d + 1) % 3, v = (d + 2) % 3). The x columns come straight from the bricks' occupancy masks (8 bits a row), the
@@ -163,9 +168,19 @@ namespace Nox::Voxel
                         continue;
                     std::array<uint64_t, BrickSize> mask;
                     if (kind == BrickKind::Uniform)
-                        mask.fill(~0ull);
+                        mask.fill(filtered && passes(chunk->GetBrickMaterial(brick)) ? 0ull : ~0ull);
                     else
+                    {
                         mask = chunk->BrickOccupancy(brick);
+                        if (filtered)
+                            for (int32_t z = 0; z < BrickSize; ++z)
+                                for (uint64_t bits = mask[z]; bits != 0; bits &= bits - 1)
+                                {
+                                    const int32_t bit = std::countr_zero(bits);
+                                    if (passes(chunk->Get(local0.x + bx * BrickSize + bit % 8, local0.y + by * BrickSize + bit / 8, local0.z + bz * BrickSize + z)))
+                                        mask[z] &= ~(1ull << bit);
+                                }
+                    }
                     for (int32_t z = 0; z < BrickSize; ++z)
                         for (int32_t y = 0; y < BrickSize; ++y)
                             xColumns[(by * BrickSize + y + 1) + Padded * (bz * BrickSize + z + 1)] |= ((mask[z] >> (y * 8)) & 0xffull) << (bx * BrickSize + 1);
@@ -188,7 +203,8 @@ namespace Nox::Voxel
                 if (!cached)
                     return false;
                 const glm::ivec3 l = LocalOf(voxel);
-                return cached->Get(l.x, l.y, l.z) != Air;
+                const MaterialId material = cached->Get(l.x, l.y, l.z);
+                return material != Air && !passes(material);
             };
             for (int32_t side : { 0, Padded - 1 })
                 for (int32_t b = 1; b <= Part; ++b)

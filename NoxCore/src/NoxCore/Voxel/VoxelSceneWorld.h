@@ -15,6 +15,7 @@
 #include "VoxelEdits.h"
 #include "VoxelGpuData.h"
 #include "VoxelMaterialTable.h"
+#include "VoxelWorldGen.h"
 
 #include <ankerl/unordered_dense.h>
 
@@ -35,6 +36,11 @@ namespace Nox::Voxel
     {
         float VoxelSize = 0.1f;         // metres
         int32_t Seed = 1337;
+        // A World Generator asset's data (VoxelWorldGen.h) for the terrain; null: the default terrain. Its models are read from AssetFolder;
+        // ModelRevision: raised by the scene when one of them changed on disk (the world is built again).
+        std::shared_ptr<const VoxelWorldGen> Generator;
+        std::filesystem::path AssetFolder;
+        uint64_t ModelRevision = 0;
         bool Terrain = true;            // the default terrain generator (MakeDefaultTerrain); off: an empty world (only the stamp)
         int32_t RegionRadius = 4;       // chunks: x and z in [-radius, radius - 1]
         std::filesystem::path StampFile; // a .vox (absolute); empty: none
@@ -54,7 +60,8 @@ namespace Nox::Voxel
         {
             const bool editsEqual = Edits == other.Edits || ((!Edits || Edits->Empty()) && (!other.Edits || other.Edits->Empty())) ||
                                     (Edits && other.Edits && Edits->Hash() == other.Edits->Hash());
-            return VoxelSize == other.VoxelSize && Seed == other.Seed && Terrain == other.Terrain && RegionRadius == other.RegionRadius &&
+            const bool generatorEqual = Generator == other.Generator || (Generator && other.Generator && *Generator == *other.Generator);
+            return generatorEqual && AssetFolder == other.AssetFolder && ModelRevision == other.ModelRevision && VoxelSize == other.VoxelSize && Seed == other.Seed && Terrain == other.Terrain && RegionRadius == other.RegionRadius &&
                    StampFile == other.StampFile && StampPosition == other.StampPosition && StampOnTerrain == other.StampOnTerrain && StampSurface == other.StampSurface && editsEqual &&
                    SecretLayer == other.SecretLayer && Streaming == other.Streaming && ViewDistance == other.ViewDistance &&
                    BlockTextures == other.BlockTextures && CornerOcclusion == other.CornerOcclusion;

@@ -518,7 +518,12 @@ namespace Nox
                     .Tooltip("The terrain's random seed: the same seed makes the same world")
                 .Field("GenerateTerrain", &VoxelWorldComponent::GenerateTerrain)
                     .DisplayName("Generate Terrain")
-                    .Tooltip("The default terrain (grass, dirt, stone, iron ore, caves); off: only the stamped model")
+                    .Tooltip("Make land from the seed; off: only the stamped model")
+                .Field("Generator",       &VoxelWorldComponent::Generator)
+                    .DisplayName("World Generator").AssetTypes({ AssetType::VoxelWorldGenerator }).RebuildsInspector()
+                    .SerializeIf([](const VoxelWorldComponent& c) { return c.Generator != 0; })
+                    .Tooltip("What the land is made of: biomes, colours, trees, landmarks, ores. None: the default terrain (grass, dirt, "
+                             "stone, iron ore, caves)")
                 .Field("RegionRadius",    &VoxelWorldComponent::RegionRadius)
                     .DisplayName("Region Radius (chunks)").Range(1.0, 32.0)
                     .Tooltip("Chunks of 64 voxels generated around the world origin in X and Z (4: 8 x 8 chunks)")
