@@ -1,4 +1,5 @@
 #include "VoxelGenerator.h"
+#include "VoxelBiomeTerrain.h"
 #include "VoxelMaterialTable.h"
 
 #include <FastNoise/FastNoise.h>
@@ -228,10 +229,18 @@ namespace Nox::Voxel
             m_Error = "the surface, subsurface and bulk materials must not be air";
     }
 
+    VoxelGenerator::VoxelGenerator(std::shared_ptr<const VoxelBiomeTerrain> biomes, float voxelSize, int32_t seed)
+        : m_VoxelSize(voxelSize), m_Seed(seed), m_Nodes(std::make_unique<Nodes>()), m_Biomes(std::move(biomes)),
+          m_Error(m_Biomes ? m_Biomes->Error() : "no world generator")
+    {
+    }
+
     VoxelGenerator::~VoxelGenerator() = default;
 
     ColumnHeights VoxelGenerator::Column(int32_t chunkX, int32_t chunkZ) const
     {
+        if (m_Biomes)
+            return m_Biomes->Column(chunkX, chunkZ);
         ColumnHeights column;
         column.Heights.assign(ChunkSize * ChunkSize, 0);
         if (!IsValid())
@@ -251,6 +260,7 @@ namespace Nox::Voxel
             column.MinSurface = std::min(column.MinSurface, height);
             column.MaxSurface = std::max(column.MaxSurface, height);
         }
+        column.MaxContent = column.MaxSurface;
         return column;
     }
 
@@ -264,6 +274,11 @@ namespace Nox::Voxel
         if (!IsValid())
         {
             out.Fill(Air);
+            return;
+        }
+        if (m_Biomes)
+        {
+            m_Biomes->Generate(chunk, column, secretLayer, out);
             return;
         }
         const int32_t y0 = chunk.y * ChunkSize;

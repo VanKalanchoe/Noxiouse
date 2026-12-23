@@ -15,6 +15,10 @@
 //     ones at most one a frame, the one waiting longest for its interval (the second every other frame, the rest every fourth).
 //     A cascade not drawn this frame is looked up through its own older view (consistent with its map); where that no longer
 //     reaches, the lookup takes the next cascade (ShadowMaps.slang). A still camera and scene draw nothing.
+//     With a voxel world in the maps (its bricks cost several ms a cascade) each cascade is drawn a little larger than the view
+//     needs and kept until the camera leaves that margin: walking draws one now and then instead of two every frame. And its
+//     voxels are kept in a map of their own (UE's cached whole scene shadows: the still world apart from what moves): a mesh that
+//     moves -- a walking character -- draws the meshes over a copy of it, not the voxels again.
 //   - The resolve (ShadowMapResolve.slang) writes the RT shadow mask's format into RawShadowMask; the deferred lighting reads it as
 //     it reads the ray traced one. The forward and particle passes look the cascades up themselves (ShadowMaps.slang).
 #include "NoxCore/Renderer/Renderer.h"
@@ -34,6 +38,10 @@ namespace Nox
         constexpr const char* kCullNames[shaderio::MaxShadowCascades] = { "Sun Shadow Cascade 0 Culling", "Sun Shadow Cascade 1 Culling", "Sun Shadow Cascade 2 Culling", "Sun Shadow Cascade 3 Culling" };
         constexpr const char* kDepthNames[shaderio::MaxShadowCascades] = { "Sun Shadow Cascade 0", "Sun Shadow Cascade 1", "Sun Shadow Cascade 2", "Sun Shadow Cascade 3" };
         constexpr const char* kMapNames[shaderio::MaxShadowCascades] = { "Sun Shadow Map 0", "Sun Shadow Map 1", "Sun Shadow Map 2", "Sun Shadow Map 3" };
+        constexpr const char* kVoxelMapNames[shaderio::MaxShadowCascades] = { "Sun Shadow Voxels 0", "Sun Shadow Voxels 1", "Sun Shadow Voxels 2",
+                                                                              "Sun Shadow Voxels 3" };
+        constexpr const char* kVoxelDepthNames[shaderio::MaxShadowCascades] = { "Sun Shadow Cascade 0 Voxels", "Sun Shadow Cascade 1 Voxels",
+                                                                                "Sun Shadow Cascade 2 Voxels", "Sun Shadow Cascade 3 Voxels" };
         constexpr const char* kVoxelCullNames[shaderio::MaxShadowCascades] = { "Sun Shadow Cascade 0 Voxel Culling", "Sun Shadow Cascade 1 Voxel Culling",
                                                                              "Sun Shadow Cascade 2 Voxel Culling", "Sun Shadow Cascade 3 Voxel Culling" };
 
@@ -156,6 +164,10 @@ namespace Nox
         cascades.lightDirection = glm::vec4(towardsSun, std::tan(std::max(sun.spotParams.z, 0.0f)));
 
         std::array<float, shaderio::MaxShadowCascades> slopeBiasClamp{};
+        // The sphere the view needs of each cascade: its centre (render space) and radius; the cascade is `margin` times as large.
+        std::array<glm::vec4, shaderio::MaxShadowCascades> needed{};
+        const bool voxelLayers = m_shadowCascadeCaching && voxelShadowsActive();
+        const float margin = voxelLayers ? 1.12f : 1.0f;
         float splitNear = nearDistance;
         for (uint32_t cascade = 0; cascade < count; ++cascade)
         {
@@ -185,10 +197,12 @@ namespace Nox
                     radius = std::sqrt((splitFar - centerDistance) * (splitFar - centerDistance) + splitFar * splitFar * lateralSq);
                 }
             }
+            const glm::vec3 center = cameraPosition + cameraForward * centerDistance;
+            needed[cascade] = glm::vec4(center, radius);
+            radius *= margin;
             const float texelWorld = 2.0f * radius / static_cast<float>(resolution);
 
             // Whole texels in the light's space, counted from the world origin.
-            const glm::vec3 center = cameraPosition + cameraForward * centerDistance;
             glm::dvec3 centerInLight = lightRotationD * (m_renderOrigin + glm::dvec3(center));
             centerInLight.x = std::floor(centerInLight.x / texelWorld) * texelWorld;
             centerInLight.y = std::floor(centerInLight.y / texelWorld) * texelWorld;
@@ -233,7 +247,8 @@ namespace Nox
         const uint64_t pageEvents = streaming.PageLoads + streaming.PageEvictions;
         const bool geometryChanged = std::exchange(m_sunCascadePageEvents, pageEvents) != pageEvents;
         std::array<RGTexture, shaderio::MaxShadowCascades> maps{};
-        std::array<bool, shaderio::MaxShadowCascades> draw{};
+        std::array<RGTexture, shaderio::MaxShadowCascades> layers{}; // the voxels alone
+        std::array<bool, shaderio::MaxShadowCascades> draw{}, whole{}; // drawn; with a new view and its voxels, not only the meshes
         for (uint32_t cascade = 0; cascade < count; ++cascade)
         {
             SunCascadeCache& cache = m_sunCascadeCache[cascade];
@@ -241,59 +256,73 @@ namespace Nox
             maps[cascade] = history.Textures[0];
             if (history.WasReset || invalidateAll)
                 cache.Valid = false;
+            if (voxelLayers)
+            {
+                const RGTextureHistory layer = m_renderGraph.GetHistoryTexture(kVoxelMapNames[cascade], mapDesc, 1);
+                layers[cascade] = layer.Textures[0];
+                if (layer.WasReset)
+                    cache.Valid = false;
+            }
             if (!m_shadowCascadeCaching || !cache.Valid)
             {
-                cache.Dirty = true;
-                draw[cascade] = true;
+                cache.Dirty = cache.WholeDirty = true;
+                draw[cascade] = whole[cascade] = true;
                 continue;
             }
-            // Something that moved (or deforms) where this cascade shades -- its stretch of view depth -- is drawn this frame: a map drawn a
-            // few frames ago holds it where it was, and it would shadow itself there (a falling piece's top dark and flickering, reported
-            // 2026-12-10). Elsewhere the far cascades still take turns; what moves where another cascade shades leaves this one cached.
-            {
-                const float rangeNear = cascade == 0 ? nearDistance : cascades.splitFar[cascade - 1];
-                const float rangeFar = cascades.splitFar[cascade];
-                const float halfSize = 1.0f / cache.Projection[0][0];
-                bool moverHere = false;
-                for (size_t index = 0; index < m_frameChangedBounds.size() && !moverHere; ++index)
-                {
-                    const glm::vec4& sphere = m_frameChangedBounds[index];
-                    const float depth = glm::dot(glm::vec3(sphere) - cameraPosition, cameraForward);
-                    if (depth + sphere.w < rangeNear || depth - sphere.w > rangeFar)
-                        continue;
-                    const glm::vec3 p(cache.View * glm::vec4(glm::vec3(sphere), 1.0f));
-                    moverHere = std::abs(p.x) - sphere.w <= halfSize && std::abs(p.y) - sphere.w <= halfSize;
-                }
-                if (moverHere)
-                {
-                    cache.Dirty = true;
-                    draw[cascade] = true;
-                    continue;
-                }
-            }
-            if (cache.Dirty)
-                continue;
-            cache.Dirty = geometryChanged || m_shadowCascadeViews[cascade] != cache.View || m_shadowCascadeProjections[cascade] != cache.Projection;
-            // Something drawn inside its box changed (the box open towards the sun: casters in front of it are flattened onto it).
             const float halfSize = 1.0f / cache.Projection[0][0];
-            for (size_t index = 0; index < m_frameChangedBounds.size() && !cache.Dirty; ++index)
+            const auto across = [&](const glm::vec4& sphere, const glm::vec3& p) { return std::abs(p.x) - sphere.w <= halfSize && std::abs(p.y) - sphere.w <= halfSize; };
+            // Drawn inside its box (the box open towards the sun: casters in front of it are flattened onto it).
+            const auto touches = [&](const glm::vec4& sphere)
             {
-                const glm::vec4& sphere = m_frameChangedBounds[index];
                 const glm::vec3 p(cache.View * glm::vec4(glm::vec3(sphere), 1.0f));
-                cache.Dirty = std::abs(p.x) - sphere.w <= halfSize && std::abs(p.y) - sphere.w <= halfSize && p.z - sphere.w <= cache.DepthRange;
+                return across(sphere, p) && p.z - sphere.w <= cache.DepthRange;
+            };
+            // Where this cascade shades: its stretch of view depth. (Within the cascade itself, not anywhere towards the sun: voxel land
+            // streaming in far away under a low sun drew all cascades every frame.)
+            const auto shadedHere = [&](const glm::vec4& sphere)
+            {
+                const float depth = glm::dot(glm::vec3(sphere) - cameraPosition, cameraForward);
+                if (depth + sphere.w < (cascade == 0 ? nearDistance : cascades.splitFar[cascade - 1]) || depth - sphere.w > cascades.splitFar[cascade])
+                    return false;
+                const glm::vec3 p(cache.View * glm::vec4(glm::vec3(sphere), 1.0f));
+                return across(sphere, p) && p.z + sphere.w >= casterReach && p.z - sphere.w <= cache.DepthRange;
+            };
+
+            // Another view than the map's?
+            bool viewChanged = m_shadowCascadeProjections[cascade] != cache.Projection;
+            if (!voxelLayers)
+                viewChanged = viewChanged || m_shadowCascadeViews[cascade] != cache.View;
+            else
+            {
+                // Still around what the view needs, and the same sun?
+                const float drawn = 1.0f / cache.Projection[0][0], room = drawn - needed[cascade].w;
+                const glm::vec3 p = glm::abs(glm::vec3(cache.View * glm::vec4(glm::vec3(needed[cascade]), 1.0f)) - glm::vec3(0.0f, 0.0f, casterReach + drawn));
+                viewChanged = viewChanged || glm::mat3(m_shadowCascadeViews[cascade]) != glm::mat3(cache.View) || std::max({ p.x, p.y, p.z }) > room;
             }
+            cache.WholeDirty = cache.WholeDirty || viewChanged || (voxelLayers && std::ranges::any_of(m_voxelFrameSpheres, touches));
+            cache.Dirty = cache.Dirty || cache.WholeDirty || geometryChanged || std::ranges::any_of(m_frameChangedBounds, touches);
+
+            // Something that moved (or deforms) where this cascade shades is drawn this frame: a map drawn a few frames ago holds it where it
+            // was, and it would shadow itself there (a falling piece's top dark and flickering, reported 2026-12-10). Elsewhere the far
+            // cascades still take turns; what moves where another cascade shades leaves this one cached. A mesh that moved: only the meshes,
+            // over the voxels kept (in the view they were drawn with, though the whole cascade may wait for its turn).
+            draw[cascade] = std::ranges::any_of(m_frameChangedBounds, shadedHere);
+            whole[cascade] = draw[cascade] && (!voxelLayers || std::ranges::any_of(m_voxelFrameSpheres, shadedHere));
         }
         if (m_shadowCascadeCaching)
         {
             if (m_sunCascadeCache[0].Dirty)
+            {
                 draw[0] = true;
+                whole[0] = whole[0] || !voxelLayers || m_sunCascadeCache[0].WholeDirty;
+            }
             // One farther cascade a frame: the one longest past its interval (the second every other frame, the rest every fourth).
             uint32_t best = count;
             float bestScore = 0.0f;
             for (uint32_t cascade = 1; cascade < count; ++cascade)
             {
                 const SunCascadeCache& cache = m_sunCascadeCache[cascade];
-                if (draw[cascade] || !cache.Dirty)
+                if (!cache.Dirty || (draw[cascade] && (whole[cascade] || !cache.WholeDirty)))
                     continue;
                 const float score = static_cast<float>(frame - cache.DrawnFrame) / (cascade == 1 ? 2.0f : 4.0f);
                 if (score > bestScore)
@@ -303,12 +332,21 @@ namespace Nox
                 }
             }
             if (best < count)
+            {
                 draw[best] = true;
+                whole[best] = !voxelLayers || m_sunCascadeCache[best].WholeDirty;
+            }
         }
         for (uint32_t cascade = 0; cascade < count; ++cascade)
         {
             SunCascadeCache& cache = m_sunCascadeCache[cascade];
-            if (draw[cascade])
+            if (draw[cascade] && !whole[cascade])
+            {
+                cache.Dirty = cache.WholeDirty; // (the whole cascade still waits for its turn)
+                if (!cache.Dirty)
+                    cache.DrawnFrame = frame;
+            }
+            else if (draw[cascade])
             {
                 cache.View = m_shadowCascadeViews[cascade];
                 cache.Projection = m_shadowCascadeProjections[cascade];
@@ -316,7 +354,7 @@ namespace Nox
                 cache.DepthRange = cascades.depthRangeWorld[cascade];
                 cache.DrawnFrame = frame;
                 cache.Valid = true;
-                cache.Dirty = false;
+                cache.Dirty = cache.WholeDirty = false;
                 ++m_shadowCascadesDrawn;
             }
             // The lookup goes through the view the map holds (this frame's split distances choose the cascade).
@@ -331,7 +369,8 @@ namespace Nox
             if (draw[cascade])
                 addSunDepthPasses(kCullNames[cascade], kDepthNames[cascade], kVoxelCullNames[cascade], maps[cascade], resolution, cascades.viewProj[cascade], lightForward,
                                   &m_shadowCascadeUniforms[frameIndex][cascade], &m_shadowCascadeCullViews[frameIndex][cascade],
-                                  slopeBiasClamp[cascade]);
+                                  slopeBiasClamp[cascade], true, true,
+                                  { voxelLayers ? layers[cascade] : RGTexture{}, whole[cascade], kVoxelDepthNames[cascade] });
         }
 
         // The cascades into the shadow mask (the RT shadow mask's format; NRD does not run on it).
@@ -371,7 +410,7 @@ namespace Nox
 
     void Renderer::addSunDepthPasses(const char* cullName, const char* depthName, const char* voxelCullName, RGTexture map, uint32_t resolution,
                                      const glm::mat4& viewProj, const glm::vec3& lightForward, nri::Buffer* uniformBuffer, nri::Buffer* cullViewBuffer,
-                                     float slopeBiasClamp, bool drawVoxels, bool depthClamp)
+                                     float slopeBiasClamp, bool drawVoxels, bool depthClamp, SunVoxelLayer layer)
     {
         FrameGraphResources& resources = m_renderGraph.GetBlackboard().Get<FrameGraphResources>();
         const uint32_t entryCount = static_cast<uint32_t>(m_drawList.size());
@@ -408,7 +447,8 @@ namespace Nox
         // The voxel world's surface bricks in this cascade (VX3; Voxel.slang cullMain in its shadow phase: the cascade's side planes, no
         // occlusion, no near bricks), drawn after the meshes into the same map.
         RGBuffer voxelCounts, voxelBricks;
-        const bool voxels = drawVoxels && voxelShadowsActive();
+        const bool layered = layer.Map.IsValid();
+        const bool voxels = drawVoxels && voxelShadowsActive() && (!layered || layer.Draw);
         // The map's texel in world units (an orthographic view: its half size is 1 / the length of the projection's first row).
         const float voxelTexel = 2.0f / (glm::length(glm::vec3(viewProj[0][0], viewProj[1][0], viewProj[2][0])) * static_cast<float>(resolution));
         const uint32_t surface = m_voxels.ResidentSurface;
@@ -454,50 +494,90 @@ namespace Nox
                 });
         }
 
+        const auto drawBricks = [this, uniformBuffer, slopeBias, voxelCounts, voxelBricks, lightForward, voxelTexel](RGPassContext& context)
+        {
+            nri::CommandBuffer& cmd = context.Cmd();
+            // The voxel bricks first (no depth bias: the shader writes their depth; the lookup's normal and depth bias apply).
+            cmd.setDepthBiasEnable(false);
+            cmd.setCullMode(NRI_CULL_MODE_NONE);
+            shaderio::PushConstantVoxelBricks push{};
+            push.matrixReference = bufferReadRef(*uniformBuffer);
+            push.countsReference = context.BufferReadRef(voxelCounts);
+            push.bricksReference = context.BufferReadRef(voxelBricks);
+            push.list = 0;
+            push.shadow = 1;
+            push.lightDirectionX = lightForward.x;
+            push.lightDirectionY = lightForward.y;
+            push.lightDirectionZ = lightForward.z;
+            push.shadowTexel = voxelTexel;
+            push.shadowSlopeBias = slopeBias;
+            cmd.bindPipeline(NRI_PIPELINE_BIND_POINT_GRAPHICS, m_voxelShadowPipeline);
+            cmd.pushData(&push, sizeof(push));
+            nriCmdDrawMeshTasksIndirect(cmd.handle(), context.Buffer(voxelCounts), 0, 1, 3 * sizeof(uint32_t));
+        };
+        const auto readBricks = [&](RGBuilder& builder)
+        {
+            builder.Read(voxelCounts, RGBufferAccess::IndirectRead);
+            builder.Read(voxelCounts); // (and the task / mesh shaders' list length)
+            builder.Read(voxelBricks);
+        };
+        if (layered)
+        {
+            // The voxels alone into their own map when they changed, then a copy of it under the meshes.
+            if (voxels)
+                m_renderGraph.AddPass(layer.PassName, RGPassFlags::Raster | RGPassFlags::NeverCull,
+                    [&](RGBuilder& builder)
+                    {
+                        builder.DepthTarget(layer.Map, NRI_LOAD_OP_CLEAR, NRI_STORE_OP_STORE, { 0.0f, 0 }); // reverse Z
+                        builder.SetRenderArea(mapExtent);
+                        readBricks(builder);
+                    },
+                    [drawBricks, depthClamp](RGPassContext& context)
+                    {
+                        nri::CommandBuffer& cmd = context.Cmd();
+                        cmd.setDepthTestEnable(true);
+                        cmd.setDepthWriteEnable(true);
+                        cmd.setDepthCompareOp(NRI_COMPARE_GREATER_OR_EQUAL);
+                        cmd.setDepthClampEnable(depthClamp);
+                        drawBricks(context);
+                        cmd.setDepthClampEnable(false);
+                    });
+            m_renderGraph.AddPass("Sun Shadow Voxel Copy", RGPassFlags::NeverCull,
+                [&](RGBuilder& builder)
+                {
+                    builder.Read(layer.Map, RGTextureAccess::CopySource);
+                    builder.Write(map, RGTextureAccess::CopyDestination);
+                },
+                [map, source = layer.Map, resolution](RGPassContext& context)
+                {
+                    nriCmdCopyTexture(context.Cmd().handle(), context.Texture(source), context.Texture(map), resolution, resolution);
+                });
+            if (entryCount == 0)
+                return;
+        }
+
         // Never culled: the callers keep the map (cached) and count it as drawn.
         m_renderGraph.AddPass(depthName, RGPassFlags::Raster | RGPassFlags::NeverCull,
             [&](RGBuilder& builder)
             {
-                builder.DepthTarget(map, NRI_LOAD_OP_CLEAR, NRI_STORE_OP_STORE, { 0.0f, 0 }); // reverse Z
+                builder.DepthTarget(map, layered ? NRI_LOAD_OP_LOAD : NRI_LOAD_OP_CLEAR, NRI_STORE_OP_STORE, { 0.0f, 0 }); // reverse Z
                 builder.SetRenderArea(mapExtent);
                 ReadGpuScene(builder, resources);
                 ReadIfValid(builder, resources.SkinnedVertices);
                 if (entryCount > 0)
                     ReadViewDraws(builder, draws);
-                if (voxels)
-                {
-                    builder.Read(voxelCounts, RGBufferAccess::IndirectRead);
-                    builder.Read(voxelCounts); // (and the task / mesh shaders' list length)
-                    builder.Read(voxelBricks);
-                }
+                if (voxels && !layered)
+                    readBricks(builder);
             },
-            [this, draws, uniformBuffer, slopeBias, slopeBiasClamp, entryCount, voxels, voxelCounts, voxelBricks, lightForward, voxelTexel, depthClamp](RGPassContext& context)
+            [this, draws, uniformBuffer, slopeBias, slopeBiasClamp, entryCount, voxels, layered, drawBricks, depthClamp](RGPassContext& context)
             {
                 nri::CommandBuffer& cmd = context.Cmd();
                 cmd.setDepthTestEnable(true);
                 cmd.setDepthWriteEnable(true);
                 cmd.setDepthCompareOp(NRI_COMPARE_GREATER_OR_EQUAL);
                 cmd.setDepthClampEnable(depthClamp);
-                if (voxels)
-                {
-                    // The voxel bricks first (no depth bias: the shader writes their depth; the lookup's normal and depth bias apply).
-                    cmd.setDepthBiasEnable(false);
-                    cmd.setCullMode(NRI_CULL_MODE_NONE);
-                    shaderio::PushConstantVoxelBricks push{};
-                    push.matrixReference = bufferReadRef(*uniformBuffer);
-                    push.countsReference = context.BufferReadRef(voxelCounts);
-                    push.bricksReference = context.BufferReadRef(voxelBricks);
-                    push.list = 0;
-                    push.shadow = 1;
-                    push.lightDirectionX = lightForward.x;
-                    push.lightDirectionY = lightForward.y;
-                    push.lightDirectionZ = lightForward.z;
-                    push.shadowTexel = voxelTexel;
-                    push.shadowSlopeBias = slopeBias;
-                    cmd.bindPipeline(NRI_PIPELINE_BIND_POINT_GRAPHICS, m_voxelShadowPipeline);
-                    cmd.pushData(&push, sizeof(push));
-                    nriCmdDrawMeshTasksIndirect(cmd.handle(), context.Buffer(voxelCounts), 0, 1, 3 * sizeof(uint32_t));
-                }
+                if (voxels && !layered)
+                    drawBricks(context);
                 if (entryCount == 0)
                 {
                     cmd.setDepthClampEnable(false);

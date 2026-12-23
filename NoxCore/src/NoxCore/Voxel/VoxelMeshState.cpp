@@ -149,7 +149,7 @@ namespace Nox::Voxel
         VoxelParallelFor(quads.size(), threads == 0 ? VoxelBuildThreads() : threads, [&](size_t i)
         {
             if (!cancelled())
-                MeshChunkPart(voxels, chunks[i / 8], VoxelPart{ chunks[i / 8], static_cast<int>(i % 8) }.Offset(), quads[i], m_CornerLevels);
+                MeshChunkPart(voxels, chunks[i / 8], VoxelPart{ chunks[i / 8], static_cast<int>(i % 8) }.Offset(), quads[i], m_CornerLevels, m_Collision);
         });
         if (cancelled())
             return false;
@@ -252,7 +252,7 @@ namespace Nox::Voxel
         for (const VoxelPart& part : candidates)
         {
             std::vector<VoxelQuad> fresh;
-            MeshChunkPart(voxels, part.Chunk, part.Offset(), fresh, m_CornerLevels);
+            MeshChunkPart(voxels, part.Chunk, part.Offset(), fresh, m_CornerLevels, m_Collision);
             SetPartQuads(part, std::move(fresh), changedCorners, markDirty);
         }
         // 3. A corner that came or went splits (or no longer splits) the edges of every part whose closed box holds it -- also across

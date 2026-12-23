@@ -114,6 +114,8 @@ file-reference
 
 ## What's New (November 2026)
 
+- **World Generator (2026-12-23).** Voxel worlds with biomes, rivers, trees, flowers and houses from a `.nvoxgen` asset; a window in NoxEditor with a live map whose biome borders can be dragged, and a slider for each biome's share. The same world on every machine; ores stay the server's secret. Manual: *World Generator*.
+- **Endless voxel worlds run smoothly while they load (2026-12-23).** New land no longer makes the renderer draw every sun shadow and light probe again: walking through a generated world went from 30 to 131 frames a second on the test computer. A walking character no longer slows the shadows down either.
 - **Many moving objects no longer slow down 3D sound (2026-12-23).** Sound rays use Steam Audio's Embree ray tracer, and things narrower than 1 m block sound only while they stand still. A test room with 300 moving monsters went from 15.3 to 7.5 ms a frame, with 600 from 38 to 11 ms.
 - **2D systems (2026-12-23).** Sprites and sprite sheets, animated sprites, tilemaps with terrains, a 2D camera with parallax, 2D lights with shadows, 2D particles, lines, and 2D physics with a character body. In NoxEditor: the 2D template, the 2D view, and the windows Sprite Frames, Tile Set and Tile Palette. See [2D Systems](2d-systems.md).
 - **For scripts (2026-12-23).** Tween, Timer, Rng, Noise, Color; Audio.Play with sound handles, Music with cross-fades and layers; 3D collision and trigger events; Time.Scale; console commands of a game's own; game UI driven from C#.

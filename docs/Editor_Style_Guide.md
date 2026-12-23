@@ -293,3 +293,7 @@ Use one continuous Inspector with flat Light, Atmosphere, Clouds, Night and Fog 
 ### Reflection Probe A
 
 Keep the influence box and capture marker in the viewport. Use inline Extents and Offset with colored per-axis reset badges. Follow Intensity with a read-only Full Size in world units. Keep the trailing reset column for scalar and source fields. Captured Scene shows Offset, Resolution and Recapture. Specified Cubemap shows the project file picker, Rotation and Reload. Preserve inactive values when switching sources.
+
+### World Generator map
+
+Picked by the user (2026-12-23, `docs/ui-concepts/world-generator-window.png` shows the layout; the shares are set on the map instead of the bar drawn there). Map in the middle, World panel left, Biome panel right. Over a border of two areas: a round grip of 18 px (text colour, 3 px WorkArea ring) with an arrow to each side, the resize cursor of the way across, and a 30 px label below with both biomes' colour chip (12 px, radius 3), name and whole per cent. Each biome is one row in a scrolling list: chip, name button, share slider. Buildings are a house icon of 16 px on a 28 px disc. Bars over the map are the viewport's (`ViewportBar`).

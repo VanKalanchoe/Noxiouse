@@ -917,6 +917,7 @@ namespace Nox
             case AssetType::InputMappingContext: return "lucide:keyboard";
             case AssetType::SpriteFrames: return "lucide:film";
             case AssetType::TileSet: return "lucide:grid-2x2";
+            case AssetType::VoxelWorldGenerator: return "lucide:mountain";
             default: return "lucide:file";
         }
     }

@@ -1,9 +1,11 @@
 #include "VoxelSceneWorld.h"
 
 #include "VoxReader.h"
+#include "VoxelBiomeTerrain.h"
 #include "VoxelGenerator.h"
 #include "VoxelMeshState.h"
 #include "VoxelStamp.h"
+#include "NoxCore/Core/VirtualFileSystem.h"
 
 #include <algorithm>
 #include <array>
@@ -43,13 +45,42 @@ namespace Nox::Voxel
         settings.Seed = m_Desc.Seed;
 
         std::shared_ptr<const VoxelGenerator> generator;
-        if (m_Desc.Terrain)
+        std::shared_ptr<const std::vector<uint8_t>> passableMaterials;
+        if (m_Desc.Terrain && m_Desc.Generator)
         {
+            auto biomes = std::make_shared<VoxelBiomeTerrain>(*m_Desc.Generator, settings.VoxelSize, settings.Seed, m_Table,
+                [folder = m_Desc.AssetFolder](const std::string& file, Vox::Scene& scene, std::string& error)
+                {
+                    std::vector<char> data; // (from the packaged game's pack too)
+                    if (!VFS::ReadBytes(folder / std::filesystem::u8path(file), data))
+                    {
+                        error = "the file is not there";
+                        return false;
+                    }
+                    return Vox::ReadVox(reinterpret_cast<const uint8_t*>(data.data()), data.size(), scene, error);
+                });
+            if (biomes->Error().empty())
+            {
+                m_GeneratorHash = biomes->Hash();
+                generator = std::make_shared<VoxelGenerator>(biomes, settings.VoxelSize, settings.Seed);
+                auto passable = std::make_shared<std::vector<uint8_t>>(m_Table.Size(), uint8_t(0));
+                for (size_t id = 0; id < m_Table.Size(); ++id)
+                    (*passable)[id] = m_Table.Get(static_cast<MaterialId>(id)).Passable;
+                passableMaterials = std::move(passable);
+                m_Warning = biomes->Warning();
+            }
+            else
+                m_Warning = "the World Generator cannot be used, the default terrain is shown: " + biomes->Error();
+        }
+        if (m_Desc.Terrain && !generator)
+        {
+            m_Table = {};
             const VoxelGeneratorSettings terrain = MakeDefaultTerrain(m_Table);
             m_GeneratorHash = terrain.Hash();
             generator = std::make_shared<VoxelGenerator>(terrain, settings.VoxelSize, settings.Seed);
         }
         m_World = std::make_unique<VoxelWorld>(settings, generator);
+        m_World->SetPassable(passableMaterials);
         m_World->SetSecretLayer(m_Desc.SecretLayer); // (a client that hides underground content: the public layer only, §3b)
 
         // The region: every column of it, from one chunk below its lowest surface to its highest (chunks above are empty, chunks further
@@ -64,7 +95,7 @@ namespace Nox::Voxel
                     if (const ColumnHeights* column = m_World->Column(x, z))
                     {
                         lowest = std::min(lowest, column->MinSurface);
-                        highest = std::max(highest, column->MaxSurface);
+                        highest = std::max(highest, column->MaxContent);
                     }
             if (lowest <= highest)
                 m_World->LoadRegion(glm::ivec3(-radius, FloorDiv(lowest, ChunkSize) - 1, -radius),
@@ -77,7 +108,7 @@ namespace Nox::Voxel
             Vox::Scene scene;
             std::string error;
             if (!Vox::ReadVoxFile(m_Desc.StampFile, scene, error))
-                m_Warning = "the stamp " + m_Desc.StampFile.filename().string() + " could not be read: " + error;
+                m_Warning += (m_Warning.empty() ? "" : "; ") + ("the stamp " + m_Desc.StampFile.filename().string() + " could not be read: " + error);
             else
             {
                 StampOptions options;
@@ -1315,7 +1346,7 @@ namespace Nox::Voxel
                         return chunks; // (the world is going away)
                     const ColumnHeights heights = generator->Column(column.x, column.y);
                     const int32_t low = std::max(FloorDiv(heights.MinSurface, ChunkSize) - 1, minY);
-                    const int32_t high = std::min(FloorDiv(heights.MaxSurface, ChunkSize), maxY);
+                    const int32_t high = std::min(FloorDiv(heights.MaxContent, ChunkSize), maxY);
                     VoxelWorld local(settings); // (the column alone: its chunks see each other, the rest is air to the surface test)
                     for (int32_t y = low; y <= high; ++y)
                     {

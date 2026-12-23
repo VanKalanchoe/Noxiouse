@@ -57,6 +57,7 @@
 #include "NoxCore/Voxel/VoxelEdits.h"
 #include "NoxCore/Core/Hash.h"
 #include "NoxCore/Voxel/VoxelWorld.h"
+#include "NoxCore/Voxel/VoxelWorldGenAsset.h"
 #include "NoxCore/Voxel/VoxelChunk.h"
 #include "NoxCore/Voxel/VoxelDebris.h"
 #include "NoxCore/Voxel/VoxelGpuData.h"
@@ -777,6 +778,7 @@ namespace Nox
         // The voxel world is built from the components alone: Play keeps drawing the editor's instead of building it again.
         newScene->m_VoxelWorld = other->m_VoxelWorld;
         newScene->m_VoxelChunkMeshes = other->m_VoxelChunkMeshes;
+        newScene->m_VoxelModelTimes = other->m_VoxelModelTimes;
         newScene->m_VoxelWorldEntity = other->m_VoxelWorldEntity;
         newScene->m_VoxelCollision = other->m_VoxelCollision;
         newScene->m_Folders = other->m_Folders;
@@ -1067,6 +1069,7 @@ namespace Nox
             const auto& world = m_Registry.get<VoxelWorldComponent>(entity);
             outHandles.insert(world.StampModel);
             for (const Voxel::VoxelBlockTexture& block : world.BlockTextures)
+            outHandles.insert(world.Generator);
                 outHandles.insert({ block.Top, block.Side, block.Bottom });
         }
         for (auto entity : m_Registry.view<UIDocumentComponent>())
@@ -3649,6 +3652,24 @@ namespace Nox
     }
 
     void Scene::UpdateVoxelWorld(bool wait)
+    // Counts the times a generator's model files changed on disk (a tree saved in MagicaVoxel): looked at once a second in the editor
+    // while nothing runs -- a running game keeps the world it started with.
+    uint64_t Scene::VoxelModelRevision(const Voxel::VoxelWorldGen& generator, const std::filesystem::path& folder)
+    {
+        const auto now = std::chrono::steady_clock::now();
+        if (m_VoxelModelTimes != 0 && (m_IsRunning || now < m_VoxelModelsNextLook))
+            return m_VoxelModelTimes;
+        m_VoxelModelsNextLook = now + std::chrono::seconds(1);
+        uint64_t times = 0xcbf29ce484222325ull;
+        for (const std::string& file : generator.ModelFiles())
+        {
+            std::error_code error;
+            const auto written = std::filesystem::last_write_time(folder / std::filesystem::path(std::u8string(file.begin(), file.end())), error);
+            times = (times ^ (error ? 0ull : static_cast<uint64_t>(written.time_since_epoch().count()))) * 0x100000001b3ull;
+        }
+        return m_VoxelModelTimes = times | 1ull;
+    }
+
     {
         NOX_PROFILE_SCOPE("Voxel World");
         std::erase_if(m_VoxelWorldsRetiring, [](const std::shared_ptr<Voxel::VoxelSceneWorld>& world) { return world->IsReady(); });
@@ -3686,6 +3707,17 @@ namespace Nox
         desc.Seed = component->Seed;
         desc.Terrain = component->GenerateTerrain;
         desc.RegionRadius = std::clamp(component->RegionRadius, 1, 32);
+        if (desc.Terrain && component->Generator != 0 && AssetManager::IsAssetHandleValid(component->Generator))
+        {
+            if (const Ref<VoxelWorldGenAsset> generator = AssetManager::GetAsset<VoxelWorldGenAsset>(component->Generator))
+            {
+                desc.Generator = generator->Data;
+                desc.AssetFolder = Project::GetActiveAssetDirectory();
+                desc.ModelRevision = VoxelModelRevision(*generator->Data, desc.AssetFolder);
+            }
+            else if (AssetManager::RequestAsset(component->Generator) == AssetState::Loading)
+                return; // (its file is being read: the world is built once it is there, never the default terrain first)
+        }
         desc.StampPosition = component->StampPosition;
         desc.StampOnTerrain = component->StampOnTerrain;
         desc.StampSurface = component->StampFootstepSurface;
@@ -3905,6 +3937,7 @@ namespace Nox
             NOX_PROFILE_SCOPE("Voxel Near Collision Snapshot");
             auto snapshot = std::make_unique<Voxel::VoxelWorld>(voxels.Settings());
             for (const glm::ivec3& chunk : chunksOf(columnsAround(radius + 1)))
+            snapshot->SetPassable(voxels.PassableShared());
                 snapshot->Insert(chunk, std::make_unique<Voxel::VoxelChunk>(*voxels.Find(chunk)));
             m_VoxelNearBuild = std::make_shared<Voxel::VoxelCollision>(m_VoxelWorld, std::move(snapshot), nearChunks, WorldUnits::FromMeters(voxelSize));
             m_VoxelNearBuildKey = key;

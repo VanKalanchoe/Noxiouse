@@ -55,7 +55,10 @@ namespace Nox
         InputMappingContext, // Input/InputAssets.h: an input mapping context (.ninputcontext, YAML): keys bound to actions (by handle)
 
         SpriteFrames, // Sprite2D/SpriteFramesAsset.h: named frame animations of sprite sheets (.nspriteframes, YAML)
-        TileSet       // Tilemap/TileSetAsset.h: tiles with collision, animation, terrains (.ntileset, YAML), placed by TilemapComponent
+        TileSet,      // Tilemap/TileSetAsset.h: tiles with collision, animation, terrains (.ntileset, YAML), placed by TilemapComponent
+
+        VoxelWorldGenerator // Voxel/VoxelWorldGenAsset.h: a voxel world's biomes, colours, models and ores (.nvoxgen, YAML), used by a
+                            // Voxel World component
     };
 
     // Where an asset is on its way into memory (§5.11.2). A request starts the load once; the asset is usable when Ready.

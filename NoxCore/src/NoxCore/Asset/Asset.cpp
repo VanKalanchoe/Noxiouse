@@ -35,6 +35,7 @@ namespace Nox
         case AssetType::InputMappingContext: return "AssetType::InputMappingContext";
         case AssetType::SpriteFrames: return "AssetType::SpriteFrames";
         case AssetType::TileSet: return "AssetType::TileSet";
+        case AssetType::VoxelWorldGenerator: return "AssetType::VoxelWorldGenerator";
         }
 
         return "AssetType::<Invalid>";
@@ -71,6 +72,7 @@ namespace Nox
         if (assetType == "AssetType::InputMappingContext") return AssetType::InputMappingContext;
         if (assetType == "AssetType::SpriteFrames") return AssetType::SpriteFrames;
         if (assetType == "AssetType::TileSet") return AssetType::TileSet;
+        if (assetType == "AssetType::VoxelWorldGenerator") return AssetType::VoxelWorldGenerator;
 
         return AssetType::None;
     }

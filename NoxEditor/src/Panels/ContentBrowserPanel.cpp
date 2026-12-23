@@ -1,4 +1,5 @@
 #include "ContentBrowserPanel.h"
+#include "NoxCore/Voxel/VoxelWorldGenAsset.h"
 #include "Panels/PanelSplit.h"
 #include <NoxUI/Rendering/UIFont.h>
 
@@ -95,6 +96,7 @@ namespace Nox
         case AssetType::SpriteFrames:      return { "Sprite Frames", NoxUI::ThemeColor("AssetSpriteFrames", { 0.96f, 0.50f, 0.62f, 1.0f }) };
         case AssetType::TileSet:           return { "Tile Set",       NoxUI::ThemeColor("AssetTileSet", { 0.56f, 0.80f, 0.50f, 1.0f }) };
         default:                           return { "File",           NoxUI::ThemeColor("AssetFile", { 0.62f, 0.66f, 0.74f, 1.0f }) };
+        case AssetType::VoxelWorldGenerator: return { "World Generator", NoxUI::ThemeColor("AssetWorldGenerator", { 0.46f, 0.76f, 0.40f, 1.0f }) };
         }
     }
 
@@ -309,6 +311,15 @@ namespace Nox
             Assets2D::DrawIcon(d, type, c, s, t, color);
             break;
         case AssetType::MaterialShader:
+        case AssetType::VoxelWorldGenerator:
+        {
+            // Two peaks on the ground, the sun above them.
+            const glm::vec2 peaks[] = { { -0.44f, 0.32f }, { -0.14f, -0.22f }, { 0.08f, 0.14f }, { 0.22f, -0.06f }, { 0.44f, 0.32f }, { -0.44f, 0.32f } };
+            for (size_t i = 0; i + 1 < std::size(peaks); ++i)
+                Line(d, { c.x + s * peaks[i].x, c.y + s * peaks[i].y }, { c.x + s * peaks[i + 1].x, c.y + s * peaks[i + 1].y }, t, color);
+            d.AddRoundedRect({ c.x + s * 0.18f, c.y - s * 0.36f }, { c.x + s * 0.34f, c.y - s * 0.20f }, color, glm::vec4(s * 0.08f));
+            break;
+        }
         default:
         {
             // A page with "</>" (shader code, a script) or folded corner lines (any other file).
@@ -2366,6 +2377,17 @@ namespace Nox
     }
 
     void ContentBrowserPanel::AddTextureItems2D(std::vector<NoxUI::UIMenuItem>& items, AssetHandle handle, const AssetMetadata& metadata)
+    void ContentBrowserPanel::CreateWorldGenerator()
+    {
+        const std::filesystem::path path = UniquePath(m_CurrentDirectory, "NewWorldGenerator", ".nvoxgen");
+        if (!VoxelWorldGenAsset::Save(path, Voxel::VoxelWorldGen::Starter()))
+        {
+            Notify(NoxUI::UINotificationSeverity::Error, "World Generator not created", path.generic_string());
+            return;
+        }
+        AdoptNewFile(path);
+    }
+
     {
         items.push_back({ "Pixel Art", "", [this, handle, on = !metadata.TextureSpec.pixelArt]()
         {
@@ -3006,6 +3028,8 @@ namespace Nox
                           "Something the player does (Jump, Move, Look): its value type, triggers and modifiers. Scripts read it by its name." });
         items.push_back({ "Input Mapping Context", "", [this]() { CreateInputMappingContext(); }, false, true, false, false,
                           "Keys, mouse and gamepad bound to Input Actions; turned on with a priority (Project Settings > Input, or a script)." });
+        items.push_back({ "World Generator", "", [this]() { CreateWorldGenerator(); }, false, true, false, false,
+                          "A Voxel World's land: its biomes and their share, colours, plants, rivers and houses." });
         items.push_back({ "", "", {}, true });
         items.push_back({ "C# Script", "", [this]() { CreateScript(); }, false, true, false, false,
                           "A behaviour class from the template, in the project's scripts folder." });

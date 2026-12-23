@@ -55,6 +55,11 @@ namespace Nox::Voxel
         // The chunk out of the world, handed over (null: not loaded) -- freed where the caller likes (VoxelSceneWorld: on a worker).
         std::unique_ptr<VoxelChunk> Take(const glm::ivec3& chunk);
 
+        // Which materials have no collision (by id, 1: characters and bodies pass through); null: every one is solid. Clones copy it.
+        void SetPassable(std::shared_ptr<const std::vector<uint8_t>> passable) { m_Passable = std::move(passable); }
+        const std::vector<uint8_t>* Passable() const { return m_Passable.get(); }
+        std::shared_ptr<const std::vector<uint8_t>> PassableShared() const { return m_Passable; }
+
         // World voxel coordinates. Get: Air where no chunk is loaded. Set: loads the chunk first; ignored outside the vertical limits.
         MaterialId GetVoxel(const glm::ivec3& voxel) const;
         void SetVoxel(const glm::ivec3& voxel, MaterialId material);
@@ -76,6 +81,7 @@ namespace Nox::Voxel
         int32_t m_MinChunkY = 0;
         int32_t m_MaxChunkY = 0;
         bool m_SecretLayer = true;
+        std::shared_ptr<const std::vector<uint8_t>> m_Passable;
         ankerl::unordered_dense::map<uint64_t, std::unique_ptr<VoxelChunk>> m_Chunks;
         ankerl::unordered_dense::map<uint64_t, std::unique_ptr<ColumnHeights>> m_Columns; // key: ChunkKey(x, 0, z)
     };

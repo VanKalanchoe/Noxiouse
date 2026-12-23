@@ -1092,7 +1092,8 @@ namespace Nox
         bool Enabled = true;
         float VoxelSize = 0.1f;          // metres, 0.05 .. 1 (10 cm: tiny voxels; 0.5 - 1 m: block worlds)
         int32_t Seed = 1337;
-        bool GenerateTerrain = true;     // the default terrain (grass, dirt, stone, iron ore, caves); off: only the stamped model
+        bool GenerateTerrain = true;     // the Generator's terrain; off: only the stamped model
+        AssetHandle Generator = 0;       // a World Generator asset (.nvoxgen); 0: the default terrain (grass, dirt, stone, iron ore, caves)
         int32_t RegionRadius = 4;        // chunks (64 voxels each) around the origin in x and z: 2r x 2r columns
         AssetHandle StampModel = 0;      // a mesh imported from a .vox (its source file is stamped); 0: none
         glm::ivec3 StampPosition{ 0 };   // voxels: where the model's bottom centre goes
