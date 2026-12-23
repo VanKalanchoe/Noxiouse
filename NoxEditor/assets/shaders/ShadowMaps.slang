@@ -178,7 +178,7 @@ float shadow_atlas_bilinear(Texture2D<float> atlas, SamplerState pointClamp, flo
 bool local_light_shadow_map(UniformBufferObject ubo, uint lightIndex, LightData light, float3 worldPos, float3 n, float3 L, float noise, out float visibility)
 {
     visibility = 1.0;
-    if (ubo.localShadowsReference == 0 || ubo.localShadowLightViewsReference == 0)
+    if (!light_casts_shadows(light) || ubo.localShadowsReference == 0 || ubo.localShadowLightViewsReference == 0)
         return false;
     const uint entry = BufferRef<uint>(ubo.localShadowLightViewsReference)[lightIndex];
     if (entry == LOCAL_SHADOW_NONE)
@@ -236,7 +236,7 @@ bool local_light_shadow_map(UniformBufferObject ubo, uint lightIndex, LightData 
 
     // PCSS: the light's size (a sphere's radius; a rect / disc's mean half extent) over the distance to the casters.
     const uint lightType = (uint)light.position.w;
-    const float sourceRadius = is_area_light(lightType) ? 0.5 * (length(light.spotParams.xyz) + light.spotParams.w) : light.spotParams.z;
+    const float sourceRadius = is_area_light(lightType) ? 0.5 * (length(light.spotParams.xyz) + abs(light.spotParams.w)) : light.spotParams.z;
     if (filterMode == SHADOW_FILTER_PCSS && sourceRadius > 0.0)
     {
         float blockerDepthSum = 0.0;

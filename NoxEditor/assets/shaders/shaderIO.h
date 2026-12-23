@@ -894,6 +894,17 @@ struct LightData
                        // (rect / disc: xyz the half-width axis, w the half height)
 };
 
+// Directional and point lights reuse the unused cone X as a shadow opt-out. Zero preserves legacy and preview lights.
+#ifdef __SLANG__
+bool light_casts_shadows(LightData light)
+{
+    // A spot uses the magnitude for cone attenuation and the sign for casting.
+    if (light.position.w == 3.0 || light.position.w == 4.0) return light.spotParams.w >= 0.0; // signed half height or radius
+    if (light.position.w == 2.0) return light.spotParams.x >= 0.0;
+    return light.position.w > 1.0 || light.spotParams.x == 0.0;
+}
+#endif
+
 // GPU instance culling (§5.6): per view, the draw list (instance slots in bucket order) is tested against the view and
 // compacted per bucket into the visible instance list and one indirect command per visible instance, without atomics:
 // visibility flags in parallel, visible counts per block of entries, block offsets and bucket counts, then each block
@@ -1708,7 +1719,7 @@ struct GpuReflectionProbe
     mat4 localToWorld;
     vec4 extents;           // xyz: the box's half size (local units), w: intensity
     vec4 blend;             // xyz: the blend distance per axis (local units), w: the cubemap's mip count
-    vec4 center;            // xyz: where it was captured (render space)
+    vec4 center;            // xyz: capture origin in render space, w: supplied map rotation in radians
     uint32_t cubeTextureIndex;
     uint32_t padding[3];
 };

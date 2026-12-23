@@ -23,7 +23,7 @@ static void TestReflection()
     CHECK(reg.FindByName("PointLightComponent") == pointDesc && reg.FindByName("pointlightcomponent") == pointDesc,
           "FindByName matches exact and case-insensitive names");
     CHECK(reg.FindById(HashTypeName("SpotLightComponent")) == spotDesc, "FindById matches stable 64-bit FNV-1a TypeId");
-    CHECK(pointDesc && pointDesc->Fields.size() == 5 && spotDesc && spotDesc->Fields.size() == 7,
+    CHECK(pointDesc && pointDesc->Fields.size() == 8 && spotDesc && spotDesc->Fields.size() == 10,
           "idempotent registration keeps exact field counts (Point={}, Spot={})",
           pointDesc ? pointDesc->Fields.size() : 0, spotDesc ? spotDesc->Fields.size() : 0);
     CHECK(pointDesc && pointDesc->HasFlag(TypeFlags::Component) && pointDesc->HasFlag(TypeFlags::Removable) && pointDesc->HasFlag(TypeFlags::McpEditable),

@@ -789,7 +789,7 @@ float light_spot_attenuation(LightData light, float3 toLight)
 {
     if ((uint)light.position.w != 2u)
         return 1.0;
-    const float cone = saturate(dot(normalize(light.direction.xyz), -toLight) * light.spotParams.x + light.spotParams.y);
+    const float cone = saturate(dot(normalize(light.direction.xyz), -toLight) * abs(light.spotParams.x) + light.spotParams.y);
     return cone * cone;
 }
 
@@ -802,13 +802,13 @@ float3 rect_light_axis_y(LightData light)
 {
     const float3 x = light.spotParams.xyz;
     const float lengthX = length(x);
-    return lengthX > 1e-12 ? normalize(cross(x / lengthX, normalize(light.direction.xyz))) * light.spotParams.w : float3(0.0);
+    return lengthX > 1e-12 ? normalize(cross(x / lengthX, normalize(light.direction.xyz))) * abs(light.spotParams.w) : float3(0.0);
 }
 
 float rect_light_area(LightData light)
 {
     const float halfX = length(light.spotParams.xyz);
-    return (uint)light.position.w == 4u ? 3.14159265 * halfX * light.spotParams.w : 4.0 * halfX * light.spotParams.w;
+    return (uint)light.position.w == 4u ? 3.14159265 * halfX * abs(light.spotParams.w) : 4.0 * halfX * abs(light.spotParams.w);
 }
 
 // How much a light lights a point, roughly (luminance; a ranking for UniformBufferObject::shadowRayLightLimit, not a shading term):

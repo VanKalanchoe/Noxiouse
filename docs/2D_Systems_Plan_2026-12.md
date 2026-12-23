@@ -1,6 +1,6 @@
-# 2D systems and the games in Projects/ -- plan (2026-12-21)
+# 2D systems and the games made with them -- plan (2026-12-21)
 
-Goal: make 2D games in Nox the way Godot 4.7 does, and prove it with games in `Projects/`: **FlappyBird**, **Farmstead** (a farming
+Goal: make 2D games in Nox the way Godot 4.7 does, and prove it with games in `GameProjects/` (on the disk, not in this repository): **FlappyBird**, **Farmstead** (a farming
 game with RPG parts) and **Nightfall** (a 3D top-down wave shooter). Compared with Godot 4.7.1's own class reference (`--doctool`).
 
 ## 1. Compared with Godot
@@ -33,7 +33,7 @@ Not planned here: Skeleton2D / Polygon2D meshes, 2D multiplayer replication of t
 - Scenes from before stay as they were: `PixelsPerUnit` 0 is the old 1 x 1 quad.
 - A file that cannot be read is never overwritten.
 
-## 3. C# API (Nox.ScriptCore, script API 31)
+## 3. C# API (Nox.ScriptCore, script API 32)
 
 ```csharp
 // --- Sprites (S1/S2) ---
@@ -113,4 +113,11 @@ Positions and velocities are world units (and units / s); forces are SI, convert
 | Phase | What | Status |
 |---|---|---|
 | F0 | components, assets, saving, hooks | built |
+| S1-S3 | sprites, frames, camera, parallax, lines, particles, lights | built; offline tests, seen in the games |
+| T1-T3 | tile sets, tilemaps, terrains, isometric and hexagonal grids | built; offline tests |
+| P1-P2 | bodies, triggers, layers, characters, joints, queries | built; offline tests |
+| E1-E3 | editor: template, 2D view, cards, Sprite Frames, Tile Set, Tile Palette | built; open: every tool by hand in the windows |
+| A | Audio.Play, Music, songs and effects as text | built; offline tests |
+
+Open: 2D on Direct3D 12 and a gamepad in the 2D games are not tested.
 

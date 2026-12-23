@@ -116,8 +116,7 @@ JetBrains Mono 15 on FieldFill.
 - **Asset field** (`UIPickerField`): a field with a 20 px tile at its left (the asset type's Lucide icon on PickerTile, or the
   colour), the name (a long one loses its middle) and a chevron at the right; a click opens the searchable list, whose first row
   "None" clears it. No separate "x" button.
-- **Colour:** an asset-field look with the colour on the tile and its hex value (`B8B2A6`, `  50%` when see-through); a click opens
-  the colour picker.
+- **Color A** fills the complete 34 px field with the swatch. Retain the trailing reset column. Put hex and RGB in the tooltip and picker. Show alpha over a checkerboard.
 - **Number with an axis** uses NoxUI .VectorFields and .VectorAxis. Allow 6 px between fields. Fill the height with a 21 px colored prefix and center the 13 px white letter. Align the number to the right with 9 px total padding. Trim trailing fractional zeros for display only.
 - **Slider: one field that fills with the value** (slider B, decided 2026-12-12): SliderFill from the left up to the value, the
   number in it; drag across it to change, click to type. Every ranged value is drawn this way.
@@ -249,4 +248,48 @@ Panels name a class, never a size or a colour. The ones added for U9 (all in `De
 
 ### Inspector views
 
-Use Stack by default. Navigator adds a compact component list below the same search row. Keep lock and view options in the tab strip. Use the existing top active line. Keep 20 px below the header and 36 px component bands. Use 32 px navigator rows and 30 by 32 px icon actions. Reserve the reset column across Transform so the 34 px axis controls stay aligned. Keep the colored prefixes, right-aligned values and units in tooltips. Use 40 px square Inspector asset previews with the original open and browse actions. Review each component layout as a concept before changing it.
+Use Stack by default. Navigator adds a compact component list below the same search row. Keep lock and view options in the tab strip. Use the existing top active line. Keep 20 px below the header and 36 px component bands. Use 32 px navigator rows and 30 by 32 px icon actions. Keep the 34 px Transform axes equal in width, with reset on the colored badge. Keep the colored prefixes, right-aligned values and units in tooltips. Use 40 px square Inspector asset previews with the original open and browse actions. Review each component layout as a concept before changing it.
+
+### Inspector assignment rows · revision 3
+
+Keep the name and search controls aligned at both edges. Put Active above the search icon and Add above the three search actions. Omit the redundant Entity label. Keep action icons and Add transparent at rest with ControlHover feedback. Reserve Chrome for inputs, PanelSurface for the panel and SectionSurface for heading bands. Keep the 2 px active line on top.
+
+Use a shared label column and the same value edge for Mesh, Material, Part and Look. Reserve the trailing 60 px for Open and Actions even when an enum has neither icon. Standard asset rows use 40 px thumbnails and compact rows use 32 px thumbnails with a 34 px field. Amber text identifies changed assignments. Keep asset actions in a compact menu anchored to the control. Names open a filtered picker. Thumbnails and external-link buttons open the full asset editor. Accept compatible drops on the row.
+
+Give picker results a distinct PanelSurface row, 34 px thumbnail, narrow separating gap, hover fill and check on the current choice. Keep labels and folder details searchable. Show material assignments as rows by default. Focused Material shows one part at a time. Use imported names with numbered fallback labels. Only show Look for imported sets. Keep global rendering controls outside component cards. Edit shared materials in the Material Editor.
+
+### Fixed inline Transform and Directional Light A
+
+Start every property label at the same left edge. Never put a reset icon before a property label. Use a fixed trailing action column outside each editable property, including switches and color swatches. Keep inputs aligned at their full assigned width. Show the curved arrow only on a changed value and disable hit testing when hidden. Transform uses its own axis badges. Preserve Reset to Default on the modified label context menu.
+
+Position, Rotation and Scale use a 68 px label column, a 6 px gap and three equal 34 px fields. Keep XYZ on one line. The numbers must never change field widths, split a row or shift a neighboring control. Use full-height 21 px axis badges as independent resets, zero for Position and Rotation and one for Scale. Keep values right-aligned. Allocate 29 percent of the remaining horizontal split to the Inspector on new layouts. Preserve user resizing and saved layouts.
+
+Directional Light uses a 150 px label column and a 6 px gap. In order show Color, Intensity, Use Temperature, Temperature (K) when enabled, Source Angle and Cast Shadows. Use a direct Kelvin field from 1700 to 12000 with a default of 6500. Preserve the Kelvin value when disabled. Show the applicable shadow field only while casting. Keep the Source Angle degree unit in its tooltip and show up to four decimal places. Global settings stay in Renderer Settings.
+
+### Point Light A and numeric editing
+
+Use the same numeric control throughout a light component. Keep NoxUI UIDragScalar with its horizontal double-arrow cursor, horizontal drag adjustment and click-to-type entry. Preserve the existing axis badge actions and reset after the input. Avoid a separate slider beside a numeric field in these components. Interactive concepts must support dragging and typing, including the Transform fields.
+
+Point Light uses the same columns as Directional Light. Show Color, Intensity, Use Temperature, Temperature (K) when enabled, Attenuation Radius, Source Radius and Cast Shadows. Put length units in the tooltip and preserve the project display unit. Use Shadow Samples for deferred ray-traced local shadows and the Local Shadows settings link for maps or disabled shadows. Hide shadow details when casting is off. Keep the point and sun settings independent.
+
+### Spot Light A and numeric editing
+
+Use the same numeric control throughout a light component. Keep NoxUI UIDragScalar with its horizontal double-arrow cursor, horizontal drag adjustment and click-to-type entry. Preserve the existing axis badge actions and reset after the input. Avoid a separate slider beside a numeric field in these components. Interactive concepts must support dragging and typing, including the Transform fields.
+
+Spot Light uses the same columns as Directional Light. Show Color, Intensity, Use Temperature, Temperature (K) when enabled, Attenuation Radius, Inner Cone Angle, Outer Cone Angle, Source Radius and Cast Shadows. Put length units in the tooltip and preserve the project display unit. Use Shadow Samples for deferred ray-traced local shadows and the Local Shadows settings link for maps or disabled shadows. Hide shadow details when casting is off. Keep both angles in line with the numeric column. Show degrees in tooltips. Use the shared trailing reset column.
+
+### Rect Light A
+
+Use the same direct layout and draggable values as Point Light and Spot Light. Order the rows Color, Intensity, Use Temperature, Temperature (K) when enabled, Source Width, Source Height, Attenuation Radius, Cast Shadows and Local Shadows. Show the current local shadow method as a link only when casting is enabled. Area shadow sampling is fixed, so omit Shadow Samples. Keep length units in tooltips.
+
+### Disc Light A
+
+Use the Rect Light A layout with a single Source Radius row in place of width and height. Show Color, Intensity, Use Temperature, Temperature (K) when enabled, Source Radius, Attenuation Radius, Cast Shadows and the Local Shadows settings link when casting. Preserve horizontal dragging, click-to-type, the trailing reset column and length tooltips. Use Color A.
+
+### Environment Light A
+
+Use one continuous Inspector with flat Light, Atmosphere, Clouds, Night and Fog bands. Use the existing Advanced option beside search for additional environment controls. Source and parent switches determine which fields apply. Keep the compact core controls visible without Advanced. Search also includes applicable advanced controls. Show Intensity as one draggable number. Use degrees for texture rotation, kilometers for cloud layers and meters per second for wind, with units in tooltips. Keep the native picker for HDR and DDS assets.
+
+### Reflection Probe A
+
+Keep the influence box and capture marker in the viewport. Use inline Extents and Offset with colored per-axis reset badges. Follow Intensity with a read-only Full Size in world units. Keep the trailing reset column for scalar and source fields. Captured Scene shows Offset, Resolution and Recapture. Specified Cubemap shows the project file picker, Rotation and Reload. Preserve inactive values when switching sources.

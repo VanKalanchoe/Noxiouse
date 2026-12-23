@@ -93,6 +93,10 @@ namespace Nox
         std::vector<AssetType> Types;          // what it accepts (the list, drops, Use Selected); the first names its icon
         std::string Name;                      // the name shown; empty: the asset's name
         std::string Placeholder = "None";      // shown when Current is 0
+        bool AssignmentRow = false;
+        bool Compact = false;
+        bool Overridden = false;
+        std::function<std::vector<NoxUI::UIMenuItem>()> ExtraActions;
         std::string EmptyText = "None";        // the list's first row (picks 0)
         std::string Tooltip;
         std::function<void(AssetHandle)> OnAssign;              // a pick, a drop, Use Selected (0: cleared)
@@ -167,7 +171,7 @@ namespace Nox
         void AddInt32(const std::string& label, int32_t* target, int32_t minV = 0, int32_t maxV = 0,
                       std::function<void()> onChange = {}, const std::string& tooltip = {});
         void AddLength(const std::string& label, float* worldValue, float minWorld = 0.0f, float maxWorld = 0.0f,
-                       const char* rateSuffix = "", std::function<void()> onChange = {}, const std::string& tooltip = {});
+                       const char* rateSuffix = "", std::function<void()> onChange = {}, const std::string& tooltip = {}, bool unitInTooltip = false);
         void AddVec2(const std::string& label, glm::vec2* target, float speed = 0.05f,
                      std::function<void()> onChange = {}, const std::string& tooltip = {});
         void AddVec3(const std::string& label, glm::vec3* target, float speed = 0.05f,

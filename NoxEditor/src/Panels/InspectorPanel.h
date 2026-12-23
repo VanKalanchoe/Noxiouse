@@ -49,6 +49,7 @@ namespace Nox
         void SetSceneMutatedCallback(std::function<void()> cb) { m_OnSceneMutated = std::move(cb); }
         void SetTagChangedCallback(std::function<void()> cb) { m_OnTagChanged = std::move(cb); }
         void SetSelectEntityCallback(std::function<void(Entity)> cb) { m_OnSelectEntity = std::move(cb); }
+        void SetRendererSettingsCallback(std::function<void()> cb) { m_OpenRendererSettings = std::move(cb); }
         void SetOpenAssetCallback(std::function<void(AssetHandle)> cb) { m_OnOpenAsset = std::move(cb); }
         // The Voxel World card's Brush Tool box was ticked or cleared (the editor turns the Measure Tool off and syncs the toolbar).
         void SetVoxelBrushToggledCallback(std::function<void()> cb) { m_OnVoxelBrushToggled = std::move(cb); }
@@ -80,14 +81,18 @@ namespace Nox
         std::unordered_map<std::string, std::string> m_Clipboard;
         Ref<NoxUI::UIStackBox> m_TabActions;
         Ref<NoxUI::UIScrollView> m_Navigator;
-        Ref<NoxUI::UIButton> m_Pin, m_Star, m_Changed, m_Jump, m_Mode;
+        Ref<NoxUI::UIButton> m_Pin, m_Star, m_Changed, m_Jump, m_Mode, m_Advanced;
         void ShowOptions();
         void ShowJump();
         void InspectComponent(std::string title);
         void SyncHeader();
 
+        std::function<void()> m_OpenRendererSettings;
+        enum class ShadowMode { Off, Maps, Rays };
+        ShadowMode m_SunMode = ShadowMode::Rays, m_LocalMode = ShadowMode::Rays;
         bool m_Dirty = true;
-        bool m_MaterialShowAll = false;
+        size_t m_MaterialPart = 0;
+        AssetHandle m_CopiedMaterial = 0;
         bool m_AllAnimClips = false;
         UUID m_PendingSplit = 0;
 
@@ -104,7 +109,6 @@ namespace Nox
         Ref<NoxUI::UIStackBox> m_EmptyState;
 
         EditorSectionState m_ExpandedCards{ "Inspector" }; // component cards by title (saved per project)
-        std::unordered_map<std::string, bool> m_AssetSections; // a material slot's inline properties, by slot and asset (this session only)
 
         std::function<void()> m_OnSceneMutated;
         std::function<void()> m_OnTagChanged;

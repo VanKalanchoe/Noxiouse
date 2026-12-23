@@ -6,6 +6,9 @@
 #include "NoxCore/Renderer/Renderer.h"
 
 #include "FrameGraphResources.h"
+#include "NoxCore/Asset/TextureImporter.h"
+#include "NoxCore/Core/Log.h"
+#include "NoxCore/Project/Project.h"
 
 #include <algorithm>
 #include <bit>
@@ -390,7 +393,18 @@ namespace Nox
         submission.Intensity = std::max(probe.Intensity, 0.0f);
         submission.Resolution = std::clamp(std::bit_floor(std::max(probe.Resolution, 16u)), 16u, 1024u);
         submission.Revision = probe.Revision;
-        m_probeSubmissions.push_back(submission);
+        submission.Center = glm::dvec3(worldTransform[3]);
+        if (probe.Source == ReflectionProbeSource::SpecifiedCubemap)
+        {
+            const auto path = std::filesystem::path(probe.CubemapPath).lexically_normal();
+            if (path.empty() || path.has_root_path() || *path.begin() == ".." || !Project::GetActive())
+                return;
+            submission.Map = Project::GetActiveAssetDirectory() / path;
+            submission.Rotation = glm::radians(probe.CubemapRotation);
+        }
+        else
+            submission.Center = glm::dvec3(worldTransform * glm::dvec4(probe.CaptureOffset, 1.0));
+        m_probeSubmissions.push_back(std::move(submission));
     }
 
     void Renderer::createReflectionProbePipelines(bool forceCompile)
@@ -479,20 +493,62 @@ namespace Nox
                         break;
                     }
             }
+        Ref<Texture2D> sourceMap;
+        nri::Pipeline* conversion = nullptr;
         for (const ReflectionProbeSubmission& submission : m_probeSubmissions)
         {
-            const ReflectionProbeCapture& capture = m_probeCaptures[submission.Id];
-            if (!capture.Captured || capture.VoxelsChanged || capture.Resolution != submission.Resolution || capture.CapturedWorld != submission.World ||
-                capture.CapturedExtents != submission.Extents || capture.CapturedRevision != submission.Revision ||
-                capture.CapturedVoxelRevision != voxelRevision) // (another voxel world, more of it uploaded, or switched on / off)
+            ReflectionProbeCapture& capture = m_probeCaptures[submission.Id];
+            const bool sameSource = capture.Map == submission.Map && capture.CapturedRevision == submission.Revision;
+            if (!submission.Map.empty())
+            {
+                // A supplied map is independent of the scene, transform and voxel revisions.
+                // Rotation is applied at lookup, without regenerating the roughness chain.
+                if (sameSource && (capture.MapFailed || (capture.Captured && capture.Resolution == submission.Resolution)))
+                    continue;
+                sourceMap = TextureImporter::LoadProbeMap(submission.Map, *this);
+                if (sourceMap)
+                {
+                    const bool cube = sourceMap->getArrayLayers() == 6;
+                    conversion = cube ? &m_previewCubeResamplePipeline : &m_previewEquirectPipeline;
+                    if (!*conversion)
+                    {
+                        nri::PipelineDesc desc{};
+                        desc.type = NRI_PIPELINE_COMPUTE;
+                        desc.shaders.push_back({ .stage = NRI_SHADER_STAGE_COMPUTE, .entryPoint = "compMain",
+                            .sourcePath = cube ? "assets/shaders/CubemapResample.slang" : "assets/shaders/EquirectToCubemap.slang" });
+                        *conversion = m_device.createPipeline(desc, m_shaderCompiler.handle());
+                    }
+                }
+                if (!conversion || !*conversion)
+                {
+                    NOX_CORE_WARN("Reflection Probe: cannot use {}. Choose a six-face DDS cube or HDR panorama, then reload.", submission.Map.generic_string());
+                    if (sourceMap) deferTextureRelease(sourceMap);
+                    sourceMap = nullptr;
+                    conversion = nullptr;
+                    capture.Captured = false;
+                    capture.MapFailed = true;
+                    capture.Map = submission.Map;
+                    capture.CapturedRevision = submission.Revision;
+                    continue;
+                }
+                toCapture = &submission;
+                break;
+            }
+            if (cullingReady && (!sameSource || !capture.Captured || capture.VoxelsChanged ||
+                capture.Resolution != submission.Resolution || capture.CapturedWorld != submission.World ||
+                capture.CapturedCenter != submission.Center || capture.CapturedExtents != submission.Extents ||
+                capture.CapturedVoxelRevision != voxelRevision))
             {
                 toCapture = &submission;
                 break;
             }
         }
-        if (toCapture && cullingReady)
+        if (toCapture)
         {
             ReflectionProbeCapture& capture = m_probeCaptures[toCapture->Id];
+            capture.Map = toCapture->Map;
+            capture.MapFailed = false;
+            capture.CapturedCenter = toCapture->Center;
             if (capture.Resolution != toCapture->Resolution || !capture.Raw)
             {
                 for (uint32_t slot : capture.RawStorage)
@@ -522,158 +578,162 @@ namespace Nox
             capture.CapturedVoxelRevision = voxelRevision;
             capture.VoxelsChanged = false;
 
-            // The six faces: 90-degree views along the axes from the probe (its entity's position).
-            const glm::vec3 center = ToRenderSpace(glm::dvec3(toCapture->World[3]));
-            const float nearPlane = WorldUnits::FromMeters(0.05f);
-            m_probeCaptureFrame.Active = true;
-            m_probeCaptureFrame.Center = center;
-            m_probeCaptureFrame.Resolution = capture.Resolution;
-            glm::mat4* faceMatrices = static_cast<glm::mat4*>(m_probeFaceBuffersMapped[frameIndex]);
-            for (uint32_t face = 0; face < 6; ++face)
-            {
-                const glm::mat4 view = glm::scale(glm::mat4(1.0f), glm::vec3(1.0f, 1.0f, -1.0f)) *
-                                       glm::lookAt(center, center + kProbeDirections[face], kProbeUps[face]);
-                // The cameras' infinite reverse-Z perspective, 90 degrees, square.
-                const glm::mat4 projection(1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, nearPlane, 0.0f);
-                m_probeCaptureFrame.Views[face] = view;
-                m_probeCaptureFrame.Projections[face] = projection;
-                faceMatrices[face] = projection * view;
-            }
-            *reinterpret_cast<glm::vec4*>(faceMatrices + 6) = glm::vec4(center, 1.0f);
-
-            const FrameGraphResources& resources = m_renderGraph.GetBlackboard().Get<FrameGraphResources>();
-            const uint32_t blockCount = (entryCount + shaderio::CULL_BLOCK_SIZE - 1) / shaderio::CULL_BLOCK_SIZE;
-            const nri::Extent2D faceExtent{ capture.Resolution, capture.Resolution };
-            const shaderio::PushConstantSkybox skyboxSun = makeSkyboxSunPush();
-            const bool ddgi = m_frame.ddgiAdded;
-            const uint32_t ddgiIndex = m_frame.ddgiWriteIndex;
             std::array<RGTexture, 6> faceHdr{};
-            // The voxel world's surface bricks per face (addVoxelPointCulling: from the probe's centre, the face's frustum).
-            VoxelPointListArray voxelLists{};
-            if (voxels)
+            if (!conversion)
             {
-                std::array<VoxelPointView, 6> points{};
+                // The six faces: 90-degree views along the axes from the transformed capture offset.
+                const glm::vec3 center = ToRenderSpace(toCapture->Center);
+                const float nearPlane = WorldUnits::FromMeters(0.05f);
+                m_probeCaptureFrame.Active = true;
+                m_probeCaptureFrame.Center = center;
+                m_probeCaptureFrame.Resolution = capture.Resolution;
+                glm::mat4* faceMatrices = static_cast<glm::mat4*>(m_probeFaceBuffersMapped[frameIndex]);
                 for (uint32_t face = 0; face < 6; ++face)
-                    points[face] = { &m_probeFaceUniforms[frameIndex][face], &m_probeFaceCullViews[frameIndex][face], center };
-                static constexpr VoxelPointPassNames kProbeVoxelNames{ "Probe Capture Voxel Clear", "Probe Capture Voxel Culling", "Probe Capture Voxel Counts",
-                                                                       "Probe Capture Voxel Bricks", "Probe Capture Voxel Near Bricks", "Probe Capture Voxel Unused" };
-                voxelLists = addVoxelPointCulling(kProbeVoxelNames, points);
-            }
-            for (uint32_t face = 0; face < 6; ++face)
-            {
-                nri::Buffer* uniformBuffer = &m_probeFaceUniforms[frameIndex][face];
-                nri::Buffer* cullViewBuffer = &m_probeFaceCullViews[frameIndex][face];
-                shaderio::CullView cull{};
-                cull.frustum = shaderio::Frustum{ faceMatrices[face] };
-                cull.viewProj = faceMatrices[face];
-                cull.previousViewProj = faceMatrices[face];
-                std::copy(m_drawBucketStarts.begin(), m_drawBucketStarts.end(), cull.bucketStart);
-                cull.entryCount = entryCount;
-                cull.blockCount = blockCount;
-                cull.flags = m_instanceCullingEnabled ? shaderio::CULL_INSTANCES : 0u;
-                memcpy(cullViewBuffer->map(0, sizeof(cull)), &cull, sizeof(cull));
-                cullViewBuffer->unmap();
-
-                ViewDrawResources draws;
-                if (meshes)
                 {
-                    draws.VisibleInstances = m_renderGraph.CreateBuffer("Probe Visible Instances", { sizeof(uint32_t) * entryCount, NRI_BUFFER_USAGE_STORAGE });
-                    draws.Commands = m_renderGraph.CreateBuffer("Probe Draw Commands", { sizeof(shaderio::MeshTasksIndirectCommand) * entryCount, NRI_BUFFER_USAGE_INDIRECT });
-                    draws.Counts = m_renderGraph.CreateBuffer("Probe Draw Counts", { sizeof(shaderio::CullCounts), NRI_BUFFER_USAGE_INDIRECT });
-                    draws.LateInstances = m_renderGraph.CreateBuffer("Probe Late Instances", { sizeof(uint32_t) * entryCount, NRI_BUFFER_USAGE_STORAGE });
-                    const RGBuffer flags = m_renderGraph.CreateBuffer("Probe Cull Flags", { sizeof(uint32_t) * entryCount, NRI_BUFFER_USAGE_STORAGE });
-                    const RGBuffer blocks = m_renderGraph.CreateBuffer("Probe Cull Blocks", { sizeof(shaderio::CullBlock) * blockCount, NRI_BUFFER_USAGE_STORAGE });
-                    addCullingDispatchPass(kProbeCullNames[face], draws, flags, blocks, entryCount, RGTexture{}, uniformBuffer, cullViewBuffer);
+                    const glm::mat4 view = glm::scale(glm::mat4(1.0f), glm::vec3(1.0f, 1.0f, -1.0f)) *
+                                           glm::lookAt(center, center + kProbeDirections[face], kProbeUps[face]);
+                    // The cameras' infinite reverse-Z perspective, 90 degrees, square.
+                    const glm::mat4 projection(1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, nearPlane, 0.0f);
+                    m_probeCaptureFrame.Views[face] = view;
+                    m_probeCaptureFrame.Projections[face] = projection;
+                    faceMatrices[face] = projection * view;
                 }
-                const VoxelPointLists faceVoxels = voxelLists[face];
+                *reinterpret_cast<glm::vec4*>(faceMatrices + 6) = glm::vec4(center, 1.0f);
 
-                RGTextureDesc targetDesc;
-                targetDesc.Size = RGSize::Absolute;
-                targetDesc.Width = capture.Resolution;
-                targetDesc.Height = capture.Resolution;
-                targetDesc.Format = NRI_FORMAT_R16G16B16A16_SFLOAT;
-                const RGTexture hdr = m_renderGraph.CreateTexture(kProbeHdrNames[face], targetDesc);
-                faceHdr[face] = hdr;
-                targetDesc.Format = NRI_FORMAT_R32_SINT;
-                const RGTexture entity = m_renderGraph.CreateTexture("Probe Face Entity IDs", targetDesc);
-                targetDesc.Format = NRI_FORMAT_NONE;
-                targetDesc.Usage = NRI_TEXTURE_USAGE_DEPTH_STENCIL_ATTACHMENT;
-                const RGTexture depth = m_renderGraph.CreateTexture("Probe Face Depth", targetDesc);
+                const FrameGraphResources& resources = m_renderGraph.GetBlackboard().Get<FrameGraphResources>();
+                const uint32_t blockCount = (entryCount + shaderio::CULL_BLOCK_SIZE - 1) / shaderio::CULL_BLOCK_SIZE;
+                const nri::Extent2D faceExtent{ capture.Resolution, capture.Resolution };
+                const shaderio::PushConstantSkybox skyboxSun = makeSkyboxSunPush();
+                const bool ddgi = m_frame.ddgiAdded;
+                const uint32_t ddgiIndex = m_frame.ddgiWriteIndex;
+                // The voxel world's surface bricks per face (addVoxelPointCulling: from the probe's centre, the face's frustum).
+                VoxelPointListArray voxelLists{};
+                if (voxels)
+                {
+                    std::array<VoxelPointView, 6> points{};
+                    for (uint32_t face = 0; face < 6; ++face)
+                        points[face] = { &m_probeFaceUniforms[frameIndex][face], &m_probeFaceCullViews[frameIndex][face], center };
+                    static constexpr VoxelPointPassNames kProbeVoxelNames{ "Probe Capture Voxel Clear", "Probe Capture Voxel Culling", "Probe Capture Voxel Counts",
+                                                                           "Probe Capture Voxel Bricks", "Probe Capture Voxel Near Bricks", "Probe Capture Voxel Unused" };
+                    voxelLists = addVoxelPointCulling(kProbeVoxelNames, points);
+                }
+                for (uint32_t face = 0; face < 6; ++face)
+                {
+                    nri::Buffer* uniformBuffer = &m_probeFaceUniforms[frameIndex][face];
+                    nri::Buffer* cullViewBuffer = &m_probeFaceCullViews[frameIndex][face];
+                    shaderio::CullView cull{};
+                    cull.frustum = shaderio::Frustum{ faceMatrices[face] };
+                    cull.viewProj = faceMatrices[face];
+                    cull.previousViewProj = faceMatrices[face];
+                    std::copy(m_drawBucketStarts.begin(), m_drawBucketStarts.end(), cull.bucketStart);
+                    cull.entryCount = entryCount;
+                    cull.blockCount = blockCount;
+                    cull.flags = m_instanceCullingEnabled ? shaderio::CULL_INSTANCES : 0u;
+                    memcpy(cullViewBuffer->map(0, sizeof(cull)), &cull, sizeof(cull));
+                    cullViewBuffer->unmap();
 
-                // As the editor's extra views draw a camera: opaque and masked surfaces lit in the fragment shader, unlit ones, the sky.
-                m_renderGraph.AddPass(kProbeFaceNames[face], RGPassFlags::Raster,
-                    [&](RGBuilder& builder)
+                    ViewDrawResources draws;
+                    if (meshes)
                     {
-                        builder.ColorTarget(hdr, NRI_LOAD_OP_CLEAR, NRI_STORE_OP_STORE, { 0.0f, 0.0f, 0.0f, 1.0f });
-                        builder.ColorTarget(entity, NRI_LOAD_OP_CLEAR, NRI_STORE_OP_STORE, { -1.0f, 0.0f, 0.0f, 0.0f });
-                        builder.DepthTarget(depth, NRI_LOAD_OP_CLEAR, NRI_STORE_OP_STORE, { 0.0f, 0 });
-                        if (ddgi)
-                            ReadDDGI(builder, resources, ddgiIndex);
-                        if (resources.TLAS.IsValid())
-                            builder.Read(resources.TLAS, RGBufferAccess::AccelerationStructureRead);
-                        ReadShadowMaps(builder, resources); // the lit faces use the shadow maps the frame has
-                        builder.SetRenderArea(faceExtent);
-                        ReadGpuScene(builder, resources);
-                        if (meshes)
-                            ReadViewDraws(builder, draws);
-                        readVoxelPointLists(builder, faceVoxels);
-                        if (resources.MipFeedback.IsValid())
-                        {
-                            builder.Read(resources.MipFeedback);
-                            builder.Write(resources.MipFeedback);
-                        }
-                    },
-                    [this, draws, uniformBuffer, skyboxSun, meshes, faceVoxels, center](RGPassContext& context)
-                    {
-                        nri::CommandBuffer& cmd = context.Cmd();
-                        const uint64_t uniforms = bufferReadRef(*uniformBuffer);
-                        // The voxel world first, lit as meshes are (its own pipelines set the state they need).
-                        cmd.setColorBlendEnable(0, false);
-                        cmd.setColorWriteMask(0, nri::ColorComponent::All);
-                        cmd.setColorBlendEnable(1, false);
-                        cmd.setColorWriteMask(1, nri::ColorComponent::All);
-                        drawVoxelPointBricks(context, faceVoxels, uniforms, center, 0.0f, 0.0f, m_voxelForwardNearPipeline, m_voxelForwardPipeline);
-                        MeshletDrawCursor cursor = meshes ? beginMeshletDraws(context, draws) : MeshletDrawCursor{};
-                        cursor.references.matrixReference = uniforms;
-                        cursor.references.ssaoTextureIndex = 0xFFFFFFFF;
-                        cursor.taskFlags &= ~shaderio::MESHLET_COUNT_TRIANGLES;
-                        const uint32_t taskFlags = cursor.taskFlags;
-                        cmd.setDepthTestEnable(true);
-                        cmd.setDepthCompareOp(NRI_COMPARE_GREATER_OR_EQUAL);
-                        cmd.setColorBlendEnable(0, false);
-                        cmd.setColorWriteMask(0, nri::ColorComponent::All);
-                        cmd.setColorBlendEnable(1, false);
-                        cmd.setColorWriteMask(1, nri::ColorComponent::All);
+                        draws.VisibleInstances = m_renderGraph.CreateBuffer("Probe Visible Instances", { sizeof(uint32_t) * entryCount, NRI_BUFFER_USAGE_STORAGE });
+                        draws.Commands = m_renderGraph.CreateBuffer("Probe Draw Commands", { sizeof(shaderio::MeshTasksIndirectCommand) * entryCount, NRI_BUFFER_USAGE_INDIRECT });
+                        draws.Counts = m_renderGraph.CreateBuffer("Probe Draw Counts", { sizeof(shaderio::CullCounts), NRI_BUFFER_USAGE_INDIRECT });
+                        draws.LateInstances = m_renderGraph.CreateBuffer("Probe Late Instances", { sizeof(uint32_t) * entryCount, NRI_BUFFER_USAGE_STORAGE });
+                        const RGBuffer flags = m_renderGraph.CreateBuffer("Probe Cull Flags", { sizeof(uint32_t) * entryCount, NRI_BUFFER_USAGE_STORAGE });
+                        const RGBuffer blocks = m_renderGraph.CreateBuffer("Probe Cull Blocks", { sizeof(shaderio::CullBlock) * blockCount, NRI_BUFFER_USAGE_STORAGE });
+                        addCullingDispatchPass(kProbeCullNames[face], draws, flags, blocks, entryCount, RGTexture{}, uniformBuffer, cullViewBuffer);
+                    }
+                    const VoxelPointLists faceVoxels = voxelLists[face];
 
-                        if (meshes)
-                        {
-                            cursor.taskFlags = taskFlags | shaderio::MESHLET_SHADE_OPAQUE;
-                            // The forward shader with the project's Material Shaders and material graphs (their surface and Opacity Mask) once
-                            // built, as the editor's other viewports draw: a probe used to capture a dissolved graph surface whole.
-                            const nri::Pipeline& lit = *forwardLitPipeline();
-                            drawMeshletBucket(cmd, cursor, RenderBucket::Opaque, lit, NRI_CULL_MODE_BACK, true, false);
-                            drawMeshletBucket(cmd, cursor, RenderBucket::OpaqueDoubleSided, lit, NRI_CULL_MODE_NONE, true, false);
-                            drawMeshletBucket(cmd, cursor, RenderBucket::Mask, lit, NRI_CULL_MODE_BACK, true, false);
-                            drawMeshletBucket(cmd, cursor, RenderBucket::MaskDoubleSided, lit, NRI_CULL_MODE_NONE, true, false);
-                            cursor.taskFlags = taskFlags;
-                            drawMeshletBucket(cmd, cursor, RenderBucket::Unlit, m_unlitPipeline, NRI_CULL_MODE_BACK, true, false);
-                            drawMeshletBucket(cmd, cursor, RenderBucket::UnlitDoubleSided, m_unlitPipeline, NRI_CULL_MODE_NONE, true, false);
-                        }
+                    RGTextureDesc targetDesc;
+                    targetDesc.Size = RGSize::Absolute;
+                    targetDesc.Width = capture.Resolution;
+                    targetDesc.Height = capture.Resolution;
+                    targetDesc.Format = NRI_FORMAT_R16G16B16A16_SFLOAT;
+                    const RGTexture hdr = m_renderGraph.CreateTexture(kProbeHdrNames[face], targetDesc);
+                    faceHdr[face] = hdr;
+                    targetDesc.Format = NRI_FORMAT_R32_SINT;
+                    const RGTexture entity = m_renderGraph.CreateTexture("Probe Face Entity IDs", targetDesc);
+                    targetDesc.Format = NRI_FORMAT_NONE;
+                    targetDesc.Usage = NRI_TEXTURE_USAGE_DEPTH_STENCIL_ATTACHMENT;
+                    const RGTexture depth = m_renderGraph.CreateTexture("Probe Face Depth", targetDesc);
 
-                        if (m_skyboxPipeline && m_environmentCubemap)
+                    // As the editor's extra views draw a camera: opaque and masked surfaces lit in the fragment shader, unlit ones, the sky.
+                    m_renderGraph.AddPass(kProbeFaceNames[face], RGPassFlags::Raster,
+                        [&](RGBuilder& builder)
                         {
-                            cmd.bindPipeline(NRI_PIPELINE_BIND_POINT_GRAPHICS, m_skyboxPipeline);
-                            cmd.setCullMode(NRI_CULL_MODE_NONE);
-                            cmd.setDepthWriteEnable(false);
+                            builder.ColorTarget(hdr, NRI_LOAD_OP_CLEAR, NRI_STORE_OP_STORE, { 0.0f, 0.0f, 0.0f, 1.0f });
+                            builder.ColorTarget(entity, NRI_LOAD_OP_CLEAR, NRI_STORE_OP_STORE, { -1.0f, 0.0f, 0.0f, 0.0f });
+                            builder.DepthTarget(depth, NRI_LOAD_OP_CLEAR, NRI_STORE_OP_STORE, { 0.0f, 0 });
+                            if (ddgi)
+                                ReadDDGI(builder, resources, ddgiIndex);
+                            if (resources.TLAS.IsValid())
+                                builder.Read(resources.TLAS, RGBufferAccess::AccelerationStructureRead);
+                            ReadShadowMaps(builder, resources); // the lit faces use the shadow maps the frame has
+                            builder.SetRenderArea(faceExtent);
+                            ReadGpuScene(builder, resources);
+                            if (meshes)
+                                ReadViewDraws(builder, draws);
+                            readVoxelPointLists(builder, faceVoxels);
+                            if (resources.MipFeedback.IsValid())
+                            {
+                                builder.Read(resources.MipFeedback);
+                                builder.Write(resources.MipFeedback);
+                            }
+                        },
+                        [this, draws, uniformBuffer, skyboxSun, meshes, faceVoxels, center](RGPassContext& context)
+                        {
+                            nri::CommandBuffer& cmd = context.Cmd();
+                            const uint64_t uniforms = bufferReadRef(*uniformBuffer);
+                            // The voxel world first, lit as meshes are (its own pipelines set the state they need).
                             cmd.setColorBlendEnable(0, false);
-                            shaderio::PushConstantSkybox skyboxPush = skyboxSun;
-                            skyboxPush.matrixReference = uniforms;
-                            skyboxPush.cubemapIndex = m_environmentCubemap->GetDescriptorIndexSlot();
-                            cmd.pushData(&skyboxPush, sizeof(shaderio::PushConstantSkybox));
-                            nri::drawMeshTasks(cmd, 1, 1, 1);
-                            cmd.setDepthWriteEnable(true);
-                        }
-                    });
+                            cmd.setColorWriteMask(0, nri::ColorComponent::All);
+                            cmd.setColorBlendEnable(1, false);
+                            cmd.setColorWriteMask(1, nri::ColorComponent::All);
+                            drawVoxelPointBricks(context, faceVoxels, uniforms, center, 0.0f, 0.0f, m_voxelForwardNearPipeline, m_voxelForwardPipeline);
+                            MeshletDrawCursor cursor = meshes ? beginMeshletDraws(context, draws) : MeshletDrawCursor{};
+                            cursor.references.matrixReference = uniforms;
+                            cursor.references.ssaoTextureIndex = 0xFFFFFFFF;
+                            cursor.taskFlags &= ~shaderio::MESHLET_COUNT_TRIANGLES;
+                            const uint32_t taskFlags = cursor.taskFlags;
+                            cmd.setDepthTestEnable(true);
+                            cmd.setDepthCompareOp(NRI_COMPARE_GREATER_OR_EQUAL);
+                            cmd.setColorBlendEnable(0, false);
+                            cmd.setColorWriteMask(0, nri::ColorComponent::All);
+                            cmd.setColorBlendEnable(1, false);
+                            cmd.setColorWriteMask(1, nri::ColorComponent::All);
+
+                            if (meshes)
+                            {
+                                cursor.taskFlags = taskFlags | shaderio::MESHLET_SHADE_OPAQUE;
+                                // The forward shader with the project's Material Shaders and material graphs (their surface and Opacity Mask) once
+                                // built, as the editor's other viewports draw: a probe used to capture a dissolved graph surface whole.
+                                const nri::Pipeline& lit = *forwardLitPipeline();
+                                drawMeshletBucket(cmd, cursor, RenderBucket::Opaque, lit, NRI_CULL_MODE_BACK, true, false);
+                                drawMeshletBucket(cmd, cursor, RenderBucket::OpaqueDoubleSided, lit, NRI_CULL_MODE_NONE, true, false);
+                                drawMeshletBucket(cmd, cursor, RenderBucket::Mask, lit, NRI_CULL_MODE_BACK, true, false);
+                                drawMeshletBucket(cmd, cursor, RenderBucket::MaskDoubleSided, lit, NRI_CULL_MODE_NONE, true, false);
+                                cursor.taskFlags = taskFlags;
+                                drawMeshletBucket(cmd, cursor, RenderBucket::Unlit, m_unlitPipeline, NRI_CULL_MODE_BACK, true, false);
+                                drawMeshletBucket(cmd, cursor, RenderBucket::UnlitDoubleSided, m_unlitPipeline, NRI_CULL_MODE_NONE, true, false);
+                            }
+
+                            if (m_skyboxPipeline && m_environmentCubemap)
+                            {
+                                cmd.bindPipeline(NRI_PIPELINE_BIND_POINT_GRAPHICS, m_skyboxPipeline);
+                                cmd.setCullMode(NRI_CULL_MODE_NONE);
+                                cmd.setDepthWriteEnable(false);
+                                cmd.setColorBlendEnable(0, false);
+                                shaderio::PushConstantSkybox skyboxPush = skyboxSun;
+                                skyboxPush.matrixReference = uniforms;
+                                skyboxPush.cubemapIndex = m_environmentCubemap->GetDescriptorIndexSlot();
+                                cmd.pushData(&skyboxPush, sizeof(shaderio::PushConstantSkybox));
+                                nri::drawMeshTasks(cmd, 1, 1, 1);
+                                cmd.setDepthWriteEnable(true);
+                            }
+                        });
+                }
+
             }
 
             // The faces into the cubemap, its mips, then the prefiltered cubemap (roughness by mip) -- textures outside the graph: a
@@ -682,25 +742,38 @@ namespace Nox
             m_renderGraph.AddPass("Probe Capture Filter", RGPassFlags::NeverCull,
                 [&](RGBuilder& builder)
                 {
+                    if (conversion) return;
                     for (const RGTexture& hdr : faceHdr)
                         builder.Read(hdr);
                 },
-                [this, faceHdr, target](RGPassContext& context)
+                [this, faceHdr, target, conversion, sourceMap](RGPassContext& context)
                 {
                     nri::CommandBuffer& cmd = context.Cmd();
                     const uint32_t size = target->Resolution;
                     shaderio::PushConstantProbeAssemble push{};
-                    push.facesReference = bufferReadRef(m_probeFaceBuffers[frameIndex]);
-                    push.faceTextureIndex0 = uniformData.imageHeapIndexOffset + context.Slot(faceHdr[0]);
-                    push.faceTextureIndex1 = uniformData.imageHeapIndexOffset + context.Slot(faceHdr[1]);
-                    push.faceTextureIndex2 = uniformData.imageHeapIndexOffset + context.Slot(faceHdr[2]);
-                    push.faceTextureIndex3 = uniformData.imageHeapIndexOffset + context.Slot(faceHdr[3]);
-                    push.faceTextureIndex4 = uniformData.imageHeapIndexOffset + context.Slot(faceHdr[4]);
-                    push.faceTextureIndex5 = uniformData.imageHeapIndexOffset + context.Slot(faceHdr[5]);
-                    push.outputStorageIndex = target->RawStorage[0];
-                    push.outputSize = size;
-                    cmd.bindPipeline(NRI_PIPELINE_BIND_POINT_COMPUTE, m_probeAssemblePipeline);
-                    cmd.pushData(&push, sizeof(push));
+                    if (conversion)
+                    {
+                        shaderio::PushConstantEquirect convert{};
+                        convert.hdrTextureIndex = sourceMap->GetDescriptorIndexSlot();
+                        convert.cubemapStorageIndex = target->RawStorage[0];
+                        convert.cubemapSize = size;
+                        cmd.bindPipeline(NRI_PIPELINE_BIND_POINT_COMPUTE, *conversion);
+                        cmd.pushData(&convert, sizeof(convert));
+                    }
+                    else
+                    {
+                        push.facesReference = bufferReadRef(m_probeFaceBuffers[frameIndex]);
+                        push.faceTextureIndex0 = uniformData.imageHeapIndexOffset + context.Slot(faceHdr[0]);
+                        push.faceTextureIndex1 = uniformData.imageHeapIndexOffset + context.Slot(faceHdr[1]);
+                        push.faceTextureIndex2 = uniformData.imageHeapIndexOffset + context.Slot(faceHdr[2]);
+                        push.faceTextureIndex3 = uniformData.imageHeapIndexOffset + context.Slot(faceHdr[3]);
+                        push.faceTextureIndex4 = uniformData.imageHeapIndexOffset + context.Slot(faceHdr[4]);
+                        push.faceTextureIndex5 = uniformData.imageHeapIndexOffset + context.Slot(faceHdr[5]);
+                        push.outputStorageIndex = target->RawStorage[0];
+                        push.outputSize = size;
+                        cmd.bindPipeline(NRI_PIPELINE_BIND_POINT_COMPUTE, m_probeAssemblePipeline);
+                        cmd.pushData(&push, sizeof(push));
+                    }
                     cmd.dispatch((size + 15) / 16, (size + 15) / 16, 6);
                     cmd.executionBarrier();
 
@@ -737,6 +810,7 @@ namespace Nox
                     }
                     cmd.executionBarrier();
                 });
+            if (sourceMap) deferTextureRelease(sourceMap);
         }
 
         // The table: every captured probe, the smallest boxes first (the more specific one wins where boxes overlap).
@@ -749,7 +823,7 @@ namespace Nox
         for (const ReflectionProbeSubmission& submission : m_probeSubmissions)
         {
             const ReflectionProbeCapture& capture = m_probeCaptures[submission.Id];
-            if (!capture.Captured || !capture.Prefiltered)
+            if (!capture.Captured || !capture.Prefiltered || capture.Map != submission.Map)
                 continue;
             const glm::mat4 world = ToRenderSpace(submission.World);
             const glm::vec3 scale(glm::length(glm::vec3(world[0])), glm::length(glm::vec3(world[1])), glm::length(glm::vec3(world[2])));
@@ -759,8 +833,8 @@ namespace Nox
             entry.Probe.worldToLocal = glm::inverse(world);
             entry.Probe.extents = glm::vec4(submission.Extents, submission.Intensity);
             entry.Probe.blend = glm::vec4(submission.BlendDistance / glm::max(scale, glm::vec3(1e-6f)), static_cast<float>(CubeMips(capture.Resolution)));
-            // Captured at the entity's position then (the cubemap's directions are from there).
-            entry.Probe.center = glm::vec4(ToRenderSpace(glm::dvec3(capture.CapturedWorld[3])), 1.0f);
+            const auto origin = submission.Map.empty() ? capture.CapturedCenter : submission.Center;
+            entry.Probe.center = glm::vec4(ToRenderSpace(origin), submission.Rotation);
             entry.Probe.cubeTextureIndex = capture.Prefiltered->GetDescriptorIndexSlot();
             entries.push_back(entry);
         }

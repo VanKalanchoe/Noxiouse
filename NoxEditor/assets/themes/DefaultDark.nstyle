@@ -583,6 +583,52 @@ styles:
     height: 24
     padding: [4]
     corner_radius: 4
+  AssignmentRail:
+    min_width: 56
+  InspectorAsset:
+    gap: 4
+  ".AssignmentPicker":
+    height: 40
+    font_size: 14
+    padding: [7, 0]
+    metrics:
+      min_text: 2
+  ".CompactAssignment":
+    height: 34
+  ".CompactThumbnail":
+    width: 32
+    height: 32
+  ".AssignmentOverride":
+    text_color: "$Warning"
+  ".AssignmentAction":
+    width: 26
+    height: 32
+    padding: 0
+    fill: "#00000000"
+    text_color: "$TextMuted"
+    border_thickness: 0
+  ".AssignmentAction:hover":
+    fill: "$ControlHover"
+    text_color: "$Text"
+  AssetChoice:
+    fill: "$PanelSurface"
+    corner_radius: 0
+    padding: [4, 3]
+    gap: 6
+  "AssetChoice.current":
+    fill: "$SurfaceOn"
+  ".AssetChoicePicture":
+    width: 34
+    height: 34
+  AssetChoiceName:
+    height: 34
+    padding: [6, 0]
+    fill: "#00000000"
+    text_color: "$Text"
+    border_thickness: 0
+    font_size: 14
+  "AssetChoiceName:hover":
+    fill: "$ControlHover"
   ".InspectorThumbnail":
     width: 40
     height: 40
@@ -920,13 +966,31 @@ styles:
     min_width: 356
     divider: "$Border"
 
+  ".InspectorAdd":
+    width: 94
+    height: 34
+    padding: 0
+    fill: "#00000000"
+    border_thickness: 0
+    text_color: "$Text"
+  ".InspectorAdd:hover":
+    fill: "$ControlHover"
+  ".InspectorSearchIcon":
+    width: 47
+    height: 34
+    padding: 0
+    fill: "#00000000"
+    border_thickness: 0
+    text_color: "$TextMuted"
+  ".InspectorSearchIcon:hover":
+    fill: "$ControlHover"
   ".InspectorAction":
     width: 30
     height: 32
     padding: 0
     border_thickness: 0
     text_color: "$TextMuted"
-    fill: "$Surface0"
+    fill: "#00000000"
   ".InspectorAction:hover":
     fill: "$ControlHover"
     text_color: "$Text"
@@ -940,6 +1004,15 @@ styles:
     fill: "$Surface0"
   ".InspectorNav:hover":
     fill: "$ControlHover"
+  EnvironmentBand:
+    height: 36
+    padding: [12, 0]
+    fill: "$SectionSurface"
+    text_color: "$Text"
+    font_size: 16
+    font: SemiBold
+    border_thickness: 0
+    corner_radius: 0
   InspectorHeader:
     padding: [14, 10, 14, 20]
     gap: 14
@@ -1228,6 +1301,10 @@ styles:
       value_min_width: 36
       trim_integer: 1
 
+  ".TransformAxis":
+    metrics:
+      value_min_width: 0
+
   "DragScalar:hover":
     fill: "$FieldHover"
     border_color: "$FieldEdgeHover"
@@ -1337,13 +1414,51 @@ styles:
       stack_cramped: 1
 
   # A short label beside three axis fields.
+  "PropertyRow.assignment":
+    gap: 9
+    metrics:
+      label_ratio: 0.26
+      label_min: 91
+      label_max: 140
+      pad_y: 4
+      stack_cramped: 1
+
+  "PropertyRow.compactAssignment":
+    gap: 9
+    metrics:
+      label_ratio: 0.26
+      label_min: 91
+      label_max: 140
+      pad_y: 2
+      stack_cramped: 1
+
+  "PropertyRow.sun":
+    gap: 6
+    metrics:
+      label_min: 150
+      label_max: 150
+      pad_y: 4
+      stack_cramped: 1
+  ".SunSettingsLink":
+    fill: "#00000000"
+    border_thickness: 0
+    height: 34
+    text_color: "$Text"
+  ".SunSettingsLink:hover":
+    fill: "$ControlHover"
+  ".LightValue":
+    metrics:
+      value_right: 1
+      value_inset: 7
+      trim_integer: 1
   "PropertyRow.transform":
     gap: 6
     metrics:
-      label_min: 78
-      label_max: 78
+      label_min: 68
+      label_max: 68
       pad_y: 4
-      stack_cramped: 1
+      stack_below: 0
+      stack_cramped: 0
 
   "PropertyRow.page":
     gap: 20

@@ -1614,7 +1614,7 @@ float3 RTXDI_ComputeTargetFunctionWithLightPdf(const RTXDI_PTHybridShiftRuntimeP
     RAB_LightInfo lightInfo = RAB_LoadLightInfo(RTXDI_SampledLightData_GetLightIndex(sampledLightData), hsrParams.isPrevFrame);
     lightSample = RAB_SamplePolymorphicLight(lightInfo, surface, RTXDI_SampledLightData_GetUVDataFloat2(sampledLightData));
 
-    const bool isVisible = RAB_GetConservativeVisibility(surface, lightSample);
+    const bool isVisible = !light_casts_shadows(lightInfo) || RAB_GetConservativeVisibility(surface, lightSample);
 
     float3 targetFunction = isVisible ? RAB_GetReflectedBsdfRadianceForSurface(RAB_LightSamplePosition(lightSample), RAB_LightSampleRadiance(lightSample), surface) : float3(0.0f, 0.0f, 0.0f);
 

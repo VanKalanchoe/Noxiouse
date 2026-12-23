@@ -348,6 +348,11 @@ namespace Nox
         float AngularDiameter = 0.5357f; // In degrees (UE5 default: 0.5357 deg = astronomical Sun diameter)
         uint32_t ShadowSamples = 1;      // 1 for fast stochastic + DLSS/NRD, 2-8 for high quality
 
+        bool CastShadows = true;
+        bool UseTemperature = false;
+        float Temperature = 6500.f; // kelvin
+
+        glm::vec3 EffectiveColor() const;
         DirectionalLightComponent() = default;
         DirectionalLightComponent(const DirectionalLightComponent&) = default;
     };
@@ -360,6 +365,11 @@ namespace Nox
         float Radius = WorldUnits::FromMeters(0.05f); // light source radius (UE5 default: 0.05 m = 5 cm bulb)
         uint32_t ShadowSamples = 1;
 
+        bool CastShadows = true;
+        bool UseTemperature = false;
+        float Temperature = 6500.f; // kelvin
+
+        glm::vec3 EffectiveColor() const;
         PointLightComponent() = default;
         PointLightComponent(const PointLightComponent&) = default;
     };
@@ -374,6 +384,11 @@ namespace Nox
         float Radius = WorldUnits::FromMeters(0.05f); // light source radius (UE5 default: 0.05 m = 5 cm bulb)
         uint32_t ShadowSamples = 1;
 
+        bool CastShadows = true;
+        bool UseTemperature = false;
+        float Temperature = 6500.f; // kelvin
+
+        glm::vec3 EffectiveColor() const;
         SpotLightComponent() = default;
         SpotLightComponent(const SpotLightComponent&) = default;
     };
@@ -389,6 +404,11 @@ namespace Nox
         float Height = WorldUnits::FromMeters(0.5f);
         float Range = 0.0f; // world units; 0 = unlimited
 
+        bool CastShadows = true;
+        bool UseTemperature = false;
+        float Temperature = 6500.f;
+
+        glm::vec3 EffectiveColor() const;
         RectLightComponent() = default;
         RectLightComponent(const RectLightComponent&) = default;
     };
@@ -403,6 +423,11 @@ namespace Nox
         float Radius = WorldUnits::FromMeters(0.15f);
         float Range = 0.0f; // world units; 0 = unlimited
 
+        bool CastShadows = true;
+        bool UseTemperature = false;
+        float Temperature = 6500.f;
+
+        glm::vec3 EffectiveColor() const;
         DiscLightComponent() = default;
         DiscLightComponent(const DiscLightComponent&) = default;
     };
@@ -411,6 +436,8 @@ namespace Nox
     // cubemap; inside its box (Extents: half size along the entity's axes, scaled with it) the specular environment comes from it,
     // box-projected, fading in over BlendDistance from the box's sides. Captured when added, moved or changed, or with Recapture (one
     // probe a frame); Resolution texels per cube face.
+    enum class ReflectionProbeSource : uint32_t { CapturedScene, SpecifiedCubemap };
+
     struct ReflectionProbeComponent
     {
         glm::vec3 Extents{ WorldUnits::FromMeters(5.0f), WorldUnits::FromMeters(3.0f), WorldUnits::FromMeters(5.0f) };
@@ -418,6 +445,11 @@ namespace Nox
         float Intensity = 1.0f;
         uint32_t Resolution = 128;
         uint32_t Revision = 0; // not saved: Recapture bumps it
+
+        ReflectionProbeSource Source = ReflectionProbeSource::CapturedScene;
+        glm::vec3 CaptureOffset{ 0.0f }; // local coordinates, does not move the influence box
+        std::string CubemapPath;         // relative to the project asset directory
+        float CubemapRotation = 0.f;    // degrees around Y
 
         ReflectionProbeComponent() = default;
         ReflectionProbeComponent(const ReflectionProbeComponent&) = default;

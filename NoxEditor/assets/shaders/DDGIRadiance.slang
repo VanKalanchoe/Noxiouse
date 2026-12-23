@@ -257,7 +257,7 @@ float4 fragMain(
     // shadow ray; point and spot lights at most what they give 10 cm away.
     uint pickState = (probeIndex * 9781u + rayIndex * 6271u + pushConstant.frameIndex * 26699u) | 1u;
     const LightSelection selectedLights = select_lights(ubo, hitPos, hitNormal, 0.1 * ubo.unitsPerMeter, pickState);
-    float3 directIrradiance = float3(0.0);
+    float3 directIrradiance = selectedLights.unshadowed;
     for (uint i = 0; i < selectedLights.count; ++i)
     {
         if (!ddgiShadowed(accelerationStructure, ubo, hitPos + hitNormal * (0.02 * ubo.unitsPerMeter), selectedLights.direction[i],

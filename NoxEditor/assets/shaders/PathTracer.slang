@@ -209,7 +209,7 @@
             B_ortho = -B_ortho;
 
         float3x3 TBN = float3x3(T, B_ortho, N);
-        float3 tangentNormal = tangent_normal_from_map(SampleMaterialTextureLevel(ubo, lut.normalTextureIndex, textureSampler, hitUV, 0).xyz, lut.normalScale);
+        float3 tangentNormal = tangent_normal_from_map(SampleMaterialTextureLevel(*ubo, lut.normalTextureIndex, textureSampler, hitUV, 0).xyz, lut.normalScale);
         return normalize(mul(tangentNormal, TBN));
     }
 
@@ -271,7 +271,7 @@
             else
             {
                 const float2 uv = intersection_uv(lut, primIndex, sq.CandidateTriangleBarycentrics());
-                const float alpha = RayHitCoverage(ubo, lut, textureSampler, uv, 0, primIndex, sq.CandidateTriangleBarycentrics());
+                const float alpha = RayHitCoverage(*ubo, lut, textureSampler, uv, 0, primIndex, sq.CandidateTriangleBarycentrics());
                 if (lut.alphaMode == 2)
                     transmittance *= 1.0 - saturate(alpha);
                 else if (alpha >= lut.alphaCutoff)
@@ -324,7 +324,7 @@
         uint lobe = PT_LOBE_NONE;
         float3 surfaceDiffFactor, surfaceSpecFactor;
         float surfaceRoughness;
-        PT_SurfaceFactors(ubo, pixelCoord, pushConstant.depthTextureIndex, pushConstant.gbufferAlbedoIndex, pushConstant.gbufferNormalIndex,
+        PT_SurfaceFactors(*ubo, pixelCoord, pushConstant.depthTextureIndex, pushConstant.gbufferAlbedoIndex, pushConstant.gbufferNormalIndex,
                           pushConstant.gbufferMaterialIndex, surfaceDiffFactor, surfaceSpecFactor, surfaceRoughness);
         // NRD (NRDFrontEnd.slang): the hit distance of the first bounce -- from the primary surface, never including the
         // primary hit -- and the primary surface's view Z to normalize it. 0: no bounce left the primary surface.
@@ -363,7 +363,7 @@
                 else
                 {
                     float2 uvSample = intersection_uv(lut, primIndex, rq.CandidateTriangleBarycentrics());
-                    const float alpha = RayHitAlpha(ubo, lut, textureSampler, uvSample, 0, primIndex, rq.CandidateTriangleBarycentrics());
+                    const float alpha = RayHitAlpha(*ubo, lut, textureSampler, uvSample, 0, primIndex, rq.CandidateTriangleBarycentrics());
                     if ((lut.alphaMode == 2 && rand(rngState) < saturate(alpha)) ||
                         (lut.alphaMode != 2 && alpha >= lut.alphaCutoff))
                     {
@@ -436,7 +436,7 @@
             float3 albedo = lut.baseColorFactor.rgb;
             if (lut.baseColorTextureIndex != 0xFFFFFFFF)
             {
-                albedo *= SampleMaterialTextureLevel(ubo, lut.baseColorTextureIndex, textureSampler, hitUV, 0).rgb;
+                albedo *= SampleMaterialTextureLevel(*ubo, lut.baseColorTextureIndex, textureSampler, hitUV, 0).rgb;
             }
             albedo *= RayTracingVertexColor(lut, uint3(i0, i1, i2), bary).rgb; // glTF COLOR_0
 
@@ -445,7 +445,7 @@
             float roughness = clamp(lut.roughnessFactor, 0.04, 1.0);
             if (lut.metallicRoughnessTextureIndex != 0xFFFFFFFF)
             {
-                float4 mrSample = SampleMaterialTextureLevel(ubo, lut.metallicRoughnessTextureIndex, textureSampler, hitUV, 0);
+                float4 mrSample = SampleMaterialTextureLevel(*ubo, lut.metallicRoughnessTextureIndex, textureSampler, hitUV, 0);
                 roughness = clamp(roughness * mrSample.g, 0.04, 1.0);
                 metallic = clamp(metallic * mrSample.b, 0.0, 1.0);
             }
@@ -507,7 +507,7 @@
                     const LightPointSample lightPoint = sample_light_point(light, hitPos, float2(rand(rngState), rand(rngState)));
                     lightDir = lightPoint.direction;
                     maxDist = lightType == 0 ? maxDist : lightPoint.distance;
-                    const float3 sampledRadiance = lightPoint.radiance * (lightType == 0 ? cloud_shadow(ubo, hitPos, i, lightDir) : 1.0);
+                    const float3 sampledRadiance = lightPoint.radiance * (lightType == 0 ? cloud_shadow(*ubo, hitPos, i, lightDir) : 1.0);
                     if (!any(sampledRadiance > 0.0))
                         attenuation = 0.0;
 
@@ -522,7 +522,7 @@
                     {
                         // Robust offset along normal prevents self-shadowing on curved meshes (a world-unit-scaled 0.02 m)
                         float3 shadowOrigin = hitPos + hitNormal * (0.02 * ubo->unitsPerMeter);
-                        const float3 visibility = shadow_transmittance(ubo, shadowOrigin, lightDir, maxDist);
+                        const float3 visibility = light_casts_shadows(light) ? shadow_transmittance(ubo, shadowOrigin, lightDir, maxDist) : float3(1.0);
 
                         if (any(visibility > 0.0))
                         {
@@ -618,7 +618,7 @@
             float transFactor = lut.transmissionFactor;
             if (lut.transmissionTextureIndex != 0xFFFFFFFF)
             {
-                transFactor *= SampleMaterialTextureLevel(ubo, lut.transmissionTextureIndex, textureSampler, hitUV, 0).r;
+                transFactor *= SampleMaterialTextureLevel(*ubo, lut.transmissionTextureIndex, textureSampler, hitUV, 0).r;
             }
 
             // Branch 1: Transmission (Glass / Refraction)
