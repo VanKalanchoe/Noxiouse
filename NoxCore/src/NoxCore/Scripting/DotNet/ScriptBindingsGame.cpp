@@ -45,6 +45,7 @@ namespace Nox::ScriptBindings
             float Color[3];
             float Intensity;
             float Range;
+            float Scattering;
         };
 
         Entity Find(uint64_t entityID, const char* call)
@@ -168,6 +169,7 @@ namespace Nox::ScriptBindings
             glm::vec3* Color = nullptr;
             float* Intensity = nullptr;
             float* Range = nullptr;
+            float* Scattering = nullptr; // (null: a rect or disc light, which does not light the fog)
         };
         LightFields LightOf(Entity entity)
         {
@@ -176,12 +178,12 @@ namespace Nox::ScriptBindings
             if (entity.HasComponent<PointLightComponent>())
             {
                 auto& light = entity.GetComponent<PointLightComponent>();
-                return { &light.Color, &light.Intensity, &light.Range };
+                return { &light.Color, &light.Intensity, &light.Range, &light.VolumetricScattering };
             }
             if (entity.HasComponent<SpotLightComponent>())
             {
                 auto& light = entity.GetComponent<SpotLightComponent>();
-                return { &light.Color, &light.Intensity, &light.Range };
+                return { &light.Color, &light.Intensity, &light.Range, &light.VolumetricScattering };
             }
             if (entity.HasComponent<RectLightComponent>())
             {
@@ -196,7 +198,7 @@ namespace Nox::ScriptBindings
             if (entity.HasComponent<DirectionalLightComponent>())
             {
                 auto& light = entity.GetComponent<DirectionalLightComponent>();
-                return { &light.Color, &light.Intensity, nullptr };
+                return { &light.Color, &light.Intensity, nullptr, &light.VolumetricScattering };
             }
             return {};
         }
@@ -207,8 +209,48 @@ namespace Nox::ScriptBindings
             const LightFields light = LightOf(Find(entityID, "LightComponent"));
             if (!light.Color)
                 return false;
-            *out = { { light.Color->x, light.Color->y, light.Color->z }, *light.Intensity, light.Range ? *light.Range : 0.0f };
+            *out = { { light.Color->x, light.Color->y, light.Color->z }, *light.Intensity, light.Range ? *light.Range : 0.0f,
+                     light.Scattering ? *light.Scattering : 0.0f };
             return true;
+        }
+
+        // what: 1 Enabled, 2 Blend Weight, 3 Priority, 4 Saturation, 5 Contrast, 6 Vignette, 7 Film Grain, 8 Chromatic Aberration
+        float* PostProcessValue(PostProcessVolumeComponent& volume, int32_t what)
+        {
+            switch (what)
+            {
+                case 2: return &volume.BlendWeight;
+                case 4: return &volume.Settings.Saturation;
+                case 5: return &volume.Settings.Contrast;
+                case 6: return &volume.Settings.Vignette;
+                case 7: return &volume.Settings.FilmGrain;
+                case 8: return &volume.Settings.ChromaticAberration;
+                default: return nullptr;
+            }
+        }
+
+        float PostProcessGet(uint64_t entityID, int32_t what)
+        {
+            Entity entity = Find(entityID, "PostProcessVolumeComponent");
+            if (!entity || !entity.HasComponent<PostProcessVolumeComponent>())
+                return 0.0f;
+            auto& volume = entity.GetComponent<PostProcessVolumeComponent>();
+            const float* value = PostProcessValue(volume, what);
+            return value ? *value : what == 1 ? (volume.Enabled ? 1.0f : 0.0f) : what == 3 ? static_cast<float>(volume.Priority) : 0.0f;
+        }
+
+        void PostProcessSet(uint64_t entityID, int32_t what, float value)
+        {
+            Entity entity = Find(entityID, "PostProcessVolumeComponent");
+            if (!entity || !entity.HasComponent<PostProcessVolumeComponent>() || !std::isfinite(value))
+                return;
+            auto& volume = entity.GetComponent<PostProcessVolumeComponent>();
+            if (what == 1)
+                volume.Enabled = value != 0.0f;
+            else if (what == 3)
+                volume.Priority = static_cast<int32_t>(std::clamp(value, -100.0f, 100.0f));
+            else if (float* target = PostProcessValue(volume, what))
+                *target = what == 2 ? std::clamp(value, 0.0f, 1.0f) : std::max(value, 0.0f);
         }
 
         void LightSet(uint64_t entityID, int32_t what, float x, float y, float z)
@@ -233,6 +275,10 @@ namespace Nox::ScriptBindings
                         spot.InnerAngle = std::clamp(x, 0.0f, spot.OuterAngle);
                     }
                     break;
+                case 5:
+                    if (light.Scattering && std::isfinite(x))
+                        *light.Scattering = std::max(x, 0.0f);
+                    break;
                 default: break;
             }
         }
@@ -251,6 +297,34 @@ namespace Nox::ScriptBindings
         {
             if (SceneCamera* camera = PrimaryCamera(); camera && std::isfinite(degrees))
                 camera->SetPerspectiveVerticalFOV(glm::radians(std::clamp(degrees, 1.0f, 170.0f)));
+        }
+
+        // (what: 0 the First Person FOV, 1 the First Person Scale)
+        CameraComponent* PrimaryCameraComponent()
+        {
+            Entity camera = GetScene() && OnMainThread("Camera.FirstPersonFieldOfView") ? GetScene()->GetPrimaryCameraEntity() : Entity{};
+            return camera && camera.HasComponent<CameraComponent>() ? &camera.GetComponent<CameraComponent>() : nullptr;
+        }
+        float CameraGetFirstPerson(int32_t what)
+        {
+            const CameraComponent* camera = PrimaryCameraComponent();
+            return !camera ? 0.0f : what == 0 ? camera->FirstPersonFOV : camera->FirstPersonScale;
+        }
+        void CameraSetFirstPerson(int32_t what, float value)
+        {
+            CameraComponent* camera = PrimaryCameraComponent();
+            if (!camera || !std::isfinite(value))
+                return;
+            (what == 0 ? camera->FirstPersonFOV : camera->FirstPersonScale) = what == 0 ? std::clamp(value, 0.0f, 170.0f) : std::clamp(value, 0.01f, 1.0f);
+        }
+        void CameraToFirstPerson(double* x, double* y, double* z)
+        {
+            if (!GetScene() || !OnMainThread("Camera.ToFirstPerson"))
+                return;
+            const glm::dvec4 at = GetScene()->GetFirstPersonTransform() * glm::dvec4(*x, *y, *z, 1.0);
+            *x = at.x;
+            *y = at.y;
+            *z = at.z;
         }
 
         void ParticlesEmitAt(uint64_t entityID, double x, double y, double z, float directionX, float directionY, float directionZ, int32_t count)
@@ -387,8 +461,13 @@ namespace Nox::ScriptBindings
         add("Physics_OverlapBox", &PhysicsOverlapBox);
         add("Light_Get", &LightGet);
         add("Light_Set", &LightSet);
+        add("PostProcess_Get", &PostProcessGet);
+        add("PostProcess_Set", &PostProcessSet);
         add("Camera_GetFieldOfView", &CameraGetFieldOfView);
         add("Camera_SetFieldOfView", &CameraSetFieldOfView);
+        add("Camera_GetFirstPerson", &CameraGetFirstPerson);
+        add("Camera_SetFirstPerson", &CameraSetFirstPerson);
+        add("Camera_ToFirstPerson", &CameraToFirstPerson);
         add("Particles_EmitAt", &ParticlesEmitAt);
         add("Mesh_SetSlotMaterial", &MeshSetSlotMaterial);
         add("Mesh_SetMaterialValue", &MeshSetMaterialValue);

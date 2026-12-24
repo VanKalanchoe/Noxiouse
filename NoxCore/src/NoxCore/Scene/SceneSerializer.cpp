@@ -447,6 +447,8 @@ namespace Nox
             out << YAML::Key << "MeshHandle" << YAML::Value << meshComponent.Mesh;
             out << YAML::Key << "SubmeshIndex" << YAML::Value << meshComponent.SubmeshIndex;
             out << YAML::Key << "SubmeshCount" << YAML::Value << meshComponent.SubmeshCount;
+            if (meshComponent.FirstPerson)
+                out << YAML::Key << "FirstPerson" << YAML::Value << true;
             if (!meshComponent.MorphWeights.empty())
             {
                 out << YAML::Key << "MorphWeights" << YAML::Value << YAML::BeginMap;
@@ -884,6 +886,10 @@ namespace Nox
             out << YAML::Key << "ExposureCompensation" << YAML::Value << cameraComponent.ExposureCompensation;
             out << YAML::Key << "AutoExposureMinEV" << YAML::Value << cameraComponent.AutoExposureMinEV;
             out << YAML::Key << "AutoExposureMaxEV" << YAML::Value << cameraComponent.AutoExposureMaxEV;
+            if (cameraComponent.FirstPersonFOV != 0.0f)
+                out << YAML::Key << "FirstPersonFOV" << YAML::Value << cameraComponent.FirstPersonFOV;
+            if (cameraComponent.FirstPersonScale != 1.0f)
+                out << YAML::Key << "FirstPersonScale" << YAML::Value << cameraComponent.FirstPersonScale;
 
             out << YAML::EndMap; // CameraComponent
         }
@@ -1811,6 +1817,8 @@ namespace Nox
                 mc.SubmeshIndex = meshComponent["SubmeshIndex"].as<uint32_t>();
             if (meshComponent["SubmeshCount"])
                 mc.SubmeshCount = meshComponent["SubmeshCount"].as<uint32_t>();
+            if (meshComponent["FirstPerson"])
+                mc.FirstPerson = meshComponent["FirstPerson"].as<bool>();
             if (const YAML::Node weights = meshComponent["MorphWeights"]; weights && weights.IsMap())
             {
                 for (const auto& weight : weights)
@@ -2246,6 +2254,10 @@ namespace Nox
                 cc.AutoExposureMinEV = cameraComponent["AutoExposureMinEV"].as<float>();
             if (cameraComponent["AutoExposureMaxEV"])
                 cc.AutoExposureMaxEV = cameraComponent["AutoExposureMaxEV"].as<float>();
+            if (cameraComponent["FirstPersonFOV"])
+                cc.FirstPersonFOV = cameraComponent["FirstPersonFOV"].as<float>();
+            if (cameraComponent["FirstPersonScale"])
+                cc.FirstPersonScale = cameraComponent["FirstPersonScale"].as<float>();
         }
 
         auto scriptComponent = entity["ScriptComponent"];

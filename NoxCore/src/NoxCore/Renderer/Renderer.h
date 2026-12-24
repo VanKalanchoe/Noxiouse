@@ -32,6 +32,7 @@
 #include "MaterialGraph.h"
 #include "GpuScene.h"
 #include "NoxCore/Voxel/VoxelGpuData.h"
+#include "NoxCore/UI/UIScreenEffect.h"
 #include <NRIRenderGraph/RenderGraph.h>
 #include <NoxUI/Rendering/UIDrawList.h>
 #include <NoxUI/Rendering/UIFont.h>
@@ -318,7 +319,10 @@ namespace Nox
         ~Renderer();
 
         NoxUI::UIDrawList* GetUIDrawList() { return &m_uiDrawList; }
-        NoxUI::UIDrawList* GetGameUIDrawList() { return &m_gameUIDrawList; }
+        // The game's UI over the frame, a layer after the other: documents with a screen effect are a layer each (their own draw list, kept
+        // by the caller until the frame is drawn), what lies between them shares one the renderer keeps.
+        void SubmitGameUILayer(const NoxUI::UIDrawList* drawList, const UIScreenEffect& effect);
+        NoxUI::UIDrawList* AddGameUILayer(const glm::vec2& viewport);
 
         struct WorldUISurface
         {
@@ -1782,6 +1786,7 @@ namespace Nox
         PostEffectOutputs addPostEffectPasses(RGTexture hdrSource);
         // Outlines (PostProcessSettings::Outlines; SceneOutline.slang): over the lit scene at the render resolution, before TAA / DLSS.
         void createSceneOutlinePipeline(bool forceCompile = false);
+        void createUIScreenEffectPipelines(bool forceCompile = false);
         // The Custom Lit pass's and the forward variant's pipelines from the generated sources (CustomLitShaders.h); false when they fail.
         bool createCustomLitPipelines(bool forceCompile);
         // A pipeline built now (desc.buildNow) that throws when it does not build -- for the builds with a fallback of their own (Custom
@@ -1993,6 +1998,7 @@ namespace Nox
         void addLight2DShadowPass();
         void addOverlay2DPass();
         void addGameUIPass();
+        void addUIScreenEffectPasses(RGTexture layer, RGTexture scene, const UIScreenEffect& effect);
         // Editor: the selected instances drawn again without camera jitter into a display-resolution mask the outline reads.
         void addSelectionMaskPass();
         void addOutlinePass();
@@ -3772,6 +3778,7 @@ namespace Nox
 
         // Lighting
         std::vector<shaderio::LightData> m_lightBufferObjects;
+        std::vector<float> m_lightVolumetricScattering; // of each of them, for the volumetric fog
         std::vector<nri::Buffer> m_lightBuffers;
         std::vector<void*> m_lightBuffersMapped;
         uint64_t m_LightBufferCapacity = 0;
@@ -3843,7 +3850,16 @@ namespace Nox
         std::optional<nri::UpscalerType> m_upscalerRRType;
         nri::Denoiser m_denoiser{};
         NoxUI::UIDrawList m_uiDrawList;
-        NoxUI::UIDrawList m_gameUIDrawList;
+        struct GameUILayer
+        {
+            const NoxUI::UIDrawList* DrawList = nullptr;
+            UIScreenEffect Effect;
+        };
+        std::vector<GameUILayer> m_gameUILayers;
+        std::vector<std::unique_ptr<NoxUI::UIDrawList>> m_gameUILists; // the shared layers' (kept from frame to frame), the first m_gameUIListsUsed of them
+        size_t m_gameUIListsUsed = 0;
+        nri::Pipeline m_uiEffectDownPipeline; // UIScreenEffect.slang: the layer halved (glow and shade)
+        nri::Pipeline m_uiEffectPipeline;     // ... the layer over the screen
         std::vector<WorldUISurface> m_worldUISurfaces;
         bool m_noxUIInitialized = false;
         // The UI glyph cache's atlas (RendererGlyphAtlas.cpp): R8, created on first use. uploadGlyphAtlas copies the glyphs rasterized

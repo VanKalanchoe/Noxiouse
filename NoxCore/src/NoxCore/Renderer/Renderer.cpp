@@ -838,6 +838,7 @@ namespace Nox
         watchShader("assets/shaders/VolumetricFog.slang", "VolumetricFog", [this]() { createVolumetricFogPipelines(true); });
         watchShader("assets/shaders/PostEffects.slang", "PostEffects", [this]() { createPostEffectPipelines(true); });
         watchShader("assets/shaders/SceneOutline.slang", "SceneOutline", [this]() { createSceneOutlinePipeline(true); });
+        watchShader("assets/shaders/UIScreenEffect.slang", "UIScreenEffect", [this]() { createUIScreenEffectPipelines(true); });
         watchShader("assets/shaders/ComputeSkinning.slang", "ComputeSkinning", [this]() { createComputeSkinningPipeline(true); });
         // G-Buffer (Fix watcher to recompile m_gbufferPipeline)
         watchShader("assets/shaders/GBufferMaterial.slang", "GBuffer", [this]() { createGBufferPipeline(true); });
@@ -1222,6 +1223,7 @@ namespace Nox
         createVolumetricFogPipelines();
         createPostEffectPipelines();
         createSceneOutlinePipeline();
+        createUIScreenEffectPipelines();
         createNRDGuidesPipeline();
         createReflectionPipeline();
         // Path Tracer
@@ -7048,6 +7050,20 @@ namespace Nox
         // ReSTIR DI needs local (point/spot) and infinite (directional) lights in separate
         // contiguous regions (RTXDI_LightBufferRegion is just a {firstIndex, count} range) --
         // partition once here so callers don't need to insert lights in any particular order.
+        // (their fog scattering goes along, in the same new order)
+        if (m_lightVolumetricScattering.size() == m_lightBufferObjects.size())
+        {
+            std::vector<float> infinite;
+            size_t local = 0;
+            for (size_t i = 0; i < m_lightBufferObjects.size(); ++i)
+            {
+                if (m_lightBufferObjects[i].position.w != 0.0f)
+                    m_lightVolumetricScattering[local++] = m_lightVolumetricScattering[i];
+                else
+                    infinite.push_back(m_lightVolumetricScattering[i]);
+            }
+            std::ranges::copy(infinite, m_lightVolumetricScattering.begin() + static_cast<std::ptrdiff_t>(local));
+        }
         auto infiniteStart = std::stable_partition(m_lightBufferObjects.begin(), m_lightBufferObjects.end(),
             [](const shaderio::LightData& light) { return light.position.w != 0.0f; }); // != Directional
         m_restirDIFirstLocalLight = 0;
@@ -7586,6 +7602,7 @@ namespace Nox
         m_sceneFrameCounter++;
 
         m_lightBufferObjects.clear();
+        m_lightVolumetricScattering.clear();
         m_probeSubmissions.clear();
         m_irradianceVolumeSubmission.Valid = false;
         m_particles.clear();
@@ -7677,8 +7694,10 @@ namespace Nox
             // 1. This frame slot's instance buffer (the build reads it on the GPU)
             if (!m_rtInstanceBuffers[currentFrameIndex] || m_rtInstanceBuffers[currentFrameIndex].getSize() < instanceBufferSize)
             {
+                // With room to grow (twice the instances), so a scene that keeps adding instances does not make a new buffer
+                // every frame.
                 m_rtInstanceBuffers[currentFrameIndex] = m_device.createBuffer(nri::BufferDesc{
-                    .size = std::max(instanceBufferSize, static_cast<uint64_t>(64 * 1024)),
+                    .size = std::max(instanceBufferSize * 2, static_cast<uint64_t>(64 * 1024)),
                     .usage = NRI_BUFFER_USAGE_ACCELERATION_STRUCTURE_INSTANCE
                 });
             }
@@ -7712,6 +7731,14 @@ namespace Nox
                 m_tlasScratchBuffer.reset();
 
                 m_sceneTLASCapacity = std::max(instanceCount * 2, 64u);
+
+                // Storage and scratch for the capacity, not for this frame's count: sized to the count, every added instance
+                // that grew the structure's size went through here again -- a waitIdle and new buffers (a stall of 8-10 ms each
+                // time a game spawned meshes, measured with belts adding an item every half second).
+                ASBuildDesc capacityDesc = m_tlasBuildDesc;
+                capacityDesc.instances.instanceCount = m_sceneTLASCapacity;
+                const NriAccelerationStructureBuildDesc capacityDescC = capacityDesc.toNri();
+                tlasSizes = nriGetAccelerationStructureBuildSizes(m_device.handle(), &capacityDescC);
 
                 m_tlasBuffer = m_device.createBuffer(nri::BufferDesc{
                     .size = tlasSizes.accelerationStructureSize,
@@ -8236,7 +8263,7 @@ namespace Nox
         info.framesInFlight = MAX_FRAMES_IN_FLIGHT;
         info.linearColorOutput = true;
         if (const char* basePath = SDL_GetBasePath())
-            info.shaderPath = (std::filesystem::path(basePath) / "shader_cache_noxui" / "noxui_primitives_builtin.slang").string();
+            info.builtinShaderPath = (std::filesystem::path(basePath) / "shader_cache_noxui" / "noxui_primitives_builtin.slang").string();
         info.viewportManager = viewportManager;
         m_noxUIInitialized = NoxUI_ImplNoxRHI_Init(info);
 
@@ -8381,8 +8408,25 @@ namespace Nox
 
     void Renderer::ClearGameUISubmissions()
     {
-        m_gameUIDrawList.Clear({ 0.0f, 0.0f });
+        m_gameUILayers.clear();
+        m_gameUIListsUsed = 0;
         m_worldUISurfaces.clear();
+    }
+
+    void Renderer::SubmitGameUILayer(const NoxUI::UIDrawList* drawList, const UIScreenEffect& effect)
+    {
+        if (drawList)
+            m_gameUILayers.push_back(GameUILayer{ drawList, effect });
+    }
+
+    NoxUI::UIDrawList* Renderer::AddGameUILayer(const glm::vec2& viewport)
+    {
+        if (m_gameUIListsUsed == m_gameUILists.size())
+            m_gameUILists.push_back(std::make_unique<NoxUI::UIDrawList>());
+        NoxUI::UIDrawList* list = m_gameUILists[m_gameUIListsUsed++].get();
+        list->Clear(viewport);
+        SubmitGameUILayer(list, {});
+        return list;
     }
 
     Ref<Texture2D> Renderer::CreateWorldUITexture(uint32_t width, uint32_t height)
@@ -9538,6 +9582,7 @@ namespace Nox
         l.spotParams = glm::vec4(light.CastShadows ? 0.f : 1.f, 0.0f, glm::radians(glm::max(0.0f, light.AngularDiameter) * 0.5f), (float)glm::max(1u, light.ShadowSamples));
 
         m_lightBufferObjects.push_back(l);
+        m_lightVolumetricScattering.push_back(glm::max(light.VolumetricScattering, 0.0f));
     }
 
     namespace
@@ -9577,6 +9622,7 @@ namespace Nox
         l.spotParams = glm::vec4(light.CastShadows ? 0.f : 1.f, 0.0f, SourceRadius(light.Radius), (float)glm::max(1u, light.ShadowSamples));
 
         m_lightBufferObjects.push_back(l);
+        m_lightVolumetricScattering.push_back(glm::max(light.VolumetricScattering, 0.0f));
     }
 
     void Renderer::SubmitLight(const glm::dmat4& worldTransform, const SpotLightComponent& light)
@@ -9603,6 +9649,7 @@ namespace Nox
         l.spotParams = glm::vec4(light.CastShadows ? lightAngleScale : -lightAngleScale, lightAngleOffset, SourceRadius(light.Radius), (float)glm::max(1u, light.ShadowSamples));
 
         m_lightBufferObjects.push_back(l);
+        m_lightVolumetricScattering.push_back(glm::max(light.VolumetricScattering, 0.0f));
     }
 
     void Renderer::SubmitLight(const glm::dmat4& worldTransform, const RectLightComponent& light)
@@ -9634,6 +9681,7 @@ namespace Nox
         l.spotParams = glm::vec4(right * halfWidth, light.CastShadows ? halfHeight : -halfHeight);
 
         m_lightBufferObjects.push_back(l);
+        m_lightVolumetricScattering.push_back(0.0f); // (area lights do not light the fog)
     }
 
     void Renderer::SubmitLight(const glm::dmat4& worldTransform, const DiscLightComponent& light)
@@ -9661,5 +9709,6 @@ namespace Nox
         l.spotParams = glm::vec4(right * radius, light.CastShadows ? radius : -radius);
 
         m_lightBufferObjects.push_back(l);
+        m_lightVolumetricScattering.push_back(0.0f); // (area lights do not light the fog)
     }
 }

@@ -25,4 +25,16 @@ public static partial class Camera
         get => InternalCallsGame.GetFieldOfView();
         set => InternalCallsGame.SetFieldOfView(value);
     }
+
+    /// <summary>
+    /// The vertical field of view, in degrees, of the meshes marked First Person (the hands and the weapon of the one who plays), whatever
+    /// the camera's own is. Narrower than the camera's: bigger and less stretched. 0: the camera's.
+    /// </summary>
+    public static float FirstPersonFieldOfView { get => InternalCallsGame.GetFirstPerson(0); set => InternalCallsGame.SetFirstPerson(0, value); }
+
+    /// <summary>0.01 .. 1: how near those meshes are pulled to the camera. They look the same, but do not reach into walls.</summary>
+    public static float FirstPersonScale { get => InternalCallsGame.GetFirstPerson(1); set => InternalCallsGame.SetFirstPerson(1, value); }
+
+    /// <summary>Where a point of a First Person mesh is drawn: a muzzle's flash belongs here, not at the socket's own place.</summary>
+    public static Vector3d ToFirstPerson(Vector3d at) => InternalCallsGame.ToFirstPerson(at);
 }

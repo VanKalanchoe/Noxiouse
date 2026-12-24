@@ -102,13 +102,17 @@ namespace Nox
         push.previousCameraPos = glm::vec3(glm::inverse(uniformData.prevView)[3]);
         // A golden-ratio sequence of depths inside the froxels.
         push.jitter = static_cast<float>(std::fmod(static_cast<double>(m_sceneFrameCounter) * 0.6180339887498949, 1.0));
+        // Across the froxel another sequence (R2): the history then holds the light of the whole cell and not of its middle.
+        push.jitterX = static_cast<float>(std::fmod(static_cast<double>(m_sceneFrameCounter) * 0.7548776662466927, 1.0));
+        push.jitterY = static_cast<float>(std::fmod(static_cast<double>(m_sceneFrameCounter) * 0.5698402909980532, 1.0));
         push.albedo = m_volumetricFogAlbedo;
         push.localLights = m_volumetricFogLocalLights ? 1u : 0u;
         push.localFogVolumesReference = 0ull;
         push.localFogVolumeCount = 0u;
-        if (hasLocalFog)
         {
-            const uint64_t required = sizeof(shaderio::GpuLocalFogVolume) * m_localFogVolumes.size();
+            // The volumes and, after them, each light's scattering share one buffer.
+            const uint64_t volumeBytes = sizeof(shaderio::GpuLocalFogVolume) * m_localFogVolumes.size();
+            const uint64_t required = std::max<uint64_t>(volumeBytes + sizeof(float) * m_lightVolumetricScattering.size(), 1);
             if (required > m_localFogVolumeBufferCapacity || m_localFogVolumeBuffers.size() != MAX_FRAMES_IN_FLIGHT)
             {
                 for (auto& old : m_localFogVolumeBuffers)
@@ -133,8 +137,13 @@ namespace Nox
                     m_localFogVolumeBuffers.push_back(std::move(buf));
                 }
             }
-            std::memcpy(m_localFogVolumeBuffersMapped[frameIndex], m_localFogVolumes.data(), required);
+            auto* mapped = static_cast<std::byte*>(m_localFogVolumeBuffersMapped[frameIndex]);
+            if (volumeBytes > 0)
+                std::memcpy(mapped, m_localFogVolumes.data(), volumeBytes);
+            if (!m_lightVolumetricScattering.empty())
+                std::memcpy(mapped + volumeBytes, m_lightVolumetricScattering.data(), sizeof(float) * m_lightVolumetricScattering.size());
             push.localFogVolumesReference = bufferReadRef(m_localFogVolumeBuffers[frameIndex]);
+            push.lightScatteringOffset = static_cast<uint32_t>(volumeBytes / sizeof(float));
             push.localFogVolumeCount = static_cast<uint32_t>(m_localFogVolumes.size());
         }
         m_fogHistoryIndex = writeIndex;

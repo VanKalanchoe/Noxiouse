@@ -20,10 +20,11 @@ namespace Nox
                         const std::filesystem::path& gameAssembly,
                         const std::filesystem::path& editorAssembly = {}) override;
         bool HasEditorAssembly() const override { return m_EditorAssembly != nullptr; }
+        bool IsModuleOutdated() const override { return m_ModuleOutdated; }
         bool WaitForJobs(uint32_t timeoutMilliseconds) override;
         bool WaitForDebugger(uint32_t timeoutMilliseconds) override;
         // Nox.ScriptApi.Version (ScriptApi.cs) this engine's internal calls match.
-        static constexpr int32_t kScriptApiVersion = 32;
+        static constexpr int32_t kScriptApiVersion = 35;
         bool HasType(std::string_view fullName) const override;
         std::vector<ScriptFieldInfo> GetExposedFields(std::string_view fullName) const override;
         std::vector<ScriptEventInfo> GetExposedEvents(std::string_view fullName) const override;
@@ -82,6 +83,7 @@ namespace Nox
         std::unordered_map<uint64_t, std::unique_ptr<Instance>> m_Instances;
         std::filesystem::path m_CorePath, m_GamePath, m_EditorPath;
         uint32_t m_LoadContextCount = 0; // names each load context apart: the old one is still loaded while the new one loads
+        bool m_ModuleOutdated = false; // (IsModuleOutdated)
         Scene* m_Scene = nullptr;
         uint64_t m_NextInstanceID = 1;
         uint32_t m_Generation = 1;

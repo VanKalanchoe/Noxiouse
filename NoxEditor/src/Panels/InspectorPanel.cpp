@@ -2113,6 +2113,7 @@ namespace Nox
                              auto patch = [entity]() mutable { entity.PatchComponent<MeshComponent>(); };
                              c.AddUInt32("Submesh Index", &comp.SubmeshIndex, 0, 0, patch);
                              c.AddUInt32("Submesh Count", &comp.SubmeshCount, 0, 0, patch);
+                             c.AddBool("First Person", &comp.FirstPerson);
 
                              const auto targets = GetMeshMorphTargets(comp.Mesh);
                              for (const auto& [name, defaultWeight] : targets)
@@ -2416,6 +2417,8 @@ namespace Nox
                              fovDrag->Min = 5.0f;
                              fovDrag->Max = 175.0f;
                              c.AddRow("Vertical FOV", fovDrag);
+                             c.AddFloat("First Person FOV", &comp.FirstPersonFOV, 0.5f, 0.0f, 170.0f, "{:.1f}");
+                             c.AddFloat("First Person Scale", &comp.FirstPersonScale, 0.01f, 0.01f, 1.0f, "{:.2f}");
 
                              const float nearFactor = GetLengthUnitInfo(cam.GetPerspectiveNearClip()).Factor;
                              const char* nearSuffix = GetLengthUnitInfo(cam.GetPerspectiveNearClip()).Suffix;

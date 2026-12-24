@@ -217,7 +217,9 @@ namespace Nox
                 .Field("CastShadows", &DirectionalLightComponent::CastShadows).DisplayName("Cast Shadows").RebuildsInspector()
                     .Tooltip("Allow this light to cast shadows when the renderer supports them.")
                 .Field("ShadowSamples",   &DirectionalLightComponent::ShadowSamples).DisplayName("Shadow Samples").Tooltip("Samples for stochastic ray-traced shadows. Higher counts cost more.").Range(1.0, 16.0)
-                    .VisibleIf([](const DirectionalLightComponent& light) { return light.CastShadows; });
+                    .VisibleIf([](const DirectionalLightComponent& light) { return light.CastShadows; })
+                .Field("VolumetricScattering", &DirectionalLightComponent::VolumetricScattering).DisplayName("Volumetric Scattering Intensity").Speed(0.05f).Range(0.0, 100.0).Animatable()
+                    .Tooltip("How much this light brightens volumetric fog. Zero lights surfaces only: right for a lamp close to the camera, such as a flashlight.");
 
             ReflectComponent<PointLightComponent>("PointLightComponent", "Point Light", "Lighting")
                 .Flags(TypeFlags::Removable | TypeFlags::McpEditable)
@@ -236,7 +238,9 @@ namespace Nox
                     .Tooltip("Allow the light to cast shadows when renderer shadows are enabled.")
                 .Field("ShadowSamples", &PointLightComponent::ShadowSamples).DisplayName("Shadow Samples").Range(1.0, 16.0)
                     .Tooltip("Shadow rays per shaded pixel in deferred ray-traced lighting. More samples cost more.")
-                    .VisibleIf([](const PointLightComponent& light) { return light.CastShadows; });
+                    .VisibleIf([](const PointLightComponent& light) { return light.CastShadows; })
+                .Field("VolumetricScattering", &PointLightComponent::VolumetricScattering).DisplayName("Volumetric Scattering Intensity").Speed(0.05f).Range(0.0, 100.0).Animatable()
+                    .Tooltip("How much this light brightens volumetric fog. Zero lights surfaces only: right for a lamp close to the camera, such as a flashlight.");
 
             ReflectComponent<SpotLightComponent>("SpotLightComponent", "Spot Light", "Lighting")
                 .Flags(TypeFlags::Removable | TypeFlags::McpEditable)
@@ -261,7 +265,9 @@ namespace Nox
                     .Tooltip("Allow the light to cast shadows when renderer shadows are enabled.")
                 .Field("ShadowSamples", &SpotLightComponent::ShadowSamples).DisplayName("Shadow Samples").Range(1.0, 16.0)
                     .Tooltip("Shadow rays per shaded pixel in deferred ray-traced lighting. More samples cost more.")
-                    .VisibleIf([](const SpotLightComponent& light) { return light.CastShadows; });
+                    .VisibleIf([](const SpotLightComponent& light) { return light.CastShadows; })
+                .Field("VolumetricScattering", &SpotLightComponent::VolumetricScattering).DisplayName("Volumetric Scattering Intensity").Speed(0.05f).Range(0.0, 100.0).Animatable()
+                    .Tooltip("How much this light brightens volumetric fog. Zero lights surfaces only: right for a lamp close to the camera, such as a flashlight.");
 
             ReflectComponent<RectLightComponent>("RectLightComponent", "Rect Light", "Lighting")
                 .Flags(TypeFlags::Removable | TypeFlags::McpEditable)
@@ -649,6 +655,7 @@ namespace Nox
                 .Field("HalfExtents", &PostProcessVolumeComponent::HalfExtents).DisplayName("Half Extents").Unit(FieldUnit::Length)
                     .VisibleIf([](const PostProcessVolumeComponent& c) { return !c.Unbound; })
                 .Field("Priority",    &PostProcessVolumeComponent::Priority).Range(-100.0, 100.0)
+                .Field("BlendWeight", &PostProcessVolumeComponent::BlendWeight).DisplayName("Blend Weight").Speed(0.01f).Range(0.0, 1.0).Animatable()
                 .Field("Settings",    &PostProcessVolumeComponent::Settings).NestedType(HashTypeName("PostProcessSettings")).Hidden();
         }
 
@@ -873,7 +880,8 @@ namespace Nox
                 .Flags(kHybridRemovable)
                 .Field("MeshHandle",   &MeshComponent::Mesh).DisplayName("Mesh").AssetTypes({ AssetType::Mesh, AssetType::StaticMesh, AssetType::MeshSource })
                 .Field("SubmeshIndex", &MeshComponent::SubmeshIndex).DisplayName("Submesh Index")
-                .Field("SubmeshCount", &MeshComponent::SubmeshCount).DisplayName("Submesh Count");
+                .Field("SubmeshCount", &MeshComponent::SubmeshCount).DisplayName("Submesh Count")
+                .Field("FirstPerson",  &MeshComponent::FirstPerson).DisplayName("First Person");
 
             ReflectComponent<MaterialComponent>("MaterialComponent", "Material", "Rendering")
                 .Flags(kHybridRemovable);
@@ -886,7 +894,9 @@ namespace Nox
                 .Field("ManualEV100",          &CameraComponent::ManualEV100).DisplayName("Manual EV100").Speed(0.1f).Range(-10.0, 20.0).Animatable()
                 .Field("ExposureCompensation", &CameraComponent::ExposureCompensation).DisplayName("Exposure Comp").Speed(0.05f).Range(-12.0, 12.0).Animatable()
                 .Field("AutoExposureMinEV",    &CameraComponent::AutoExposureMinEV).DisplayName("Min EV").Speed(0.1f).Range(-16.0, 16.0)
-                .Field("AutoExposureMaxEV",    &CameraComponent::AutoExposureMaxEV).DisplayName("Max EV").Speed(0.1f).Range(-16.0, 16.0);
+                .Field("AutoExposureMaxEV",    &CameraComponent::AutoExposureMaxEV).DisplayName("Max EV").Speed(0.1f).Range(-16.0, 16.0)
+                .Field("FirstPersonFOV",       &CameraComponent::FirstPersonFOV).DisplayName("First Person FOV").Speed(0.5f).Range(0.0, 170.0).Animatable()
+                .Field("FirstPersonScale",     &CameraComponent::FirstPersonScale).DisplayName("First Person Scale").Speed(0.01f).Range(0.01, 1.0);
 
             ReflectComponent<ParticleEmitterComponent>("ParticleEmitterComponent", "Particle Emitter", "Rendering")
                 .Flags(kHybridRemovable)
@@ -935,6 +945,12 @@ namespace Nox
                 .Field("AutoScale",           &UIDocumentComponent::AutoScale).DisplayName("Auto Scale").VisibleIf(isUIScreen)
                 .Field("ReferenceResolution", &UIDocumentComponent::ReferenceResolution).DisplayName("Reference Resolution").Range(64.0, 7680.0).VisibleIf(isUIScreen)
                 .Field("WholeNumberScale",    &UIDocumentComponent::WholeNumberScale).DisplayName("Whole Number Scale").VisibleIf(isUIScreen)
+                .Field("Curvature",           &UIDocumentComponent::Curvature).DisplayName("Curvature").Speed(0.01f).Range(-1.0, 1.0).Animatable().VisibleIf(isUIScreen)
+                .Field("Glow",                &UIDocumentComponent::Glow).DisplayName("Glow").Speed(0.02f).Range(0.0, 4.0).Animatable().VisibleIf(isUIScreen)
+                .Field("ColorSplit",          &UIDocumentComponent::ColorSplit).DisplayName("Color Split").Speed(0.05f).Range(0.0, 40.0).Animatable().VisibleIf(isUIScreen)
+                .Field("Tear",                &UIDocumentComponent::Tear).DisplayName("Tear").Speed(0.01f).Range(0.0, 1.0).Animatable().VisibleIf(isUIScreen)
+                .Field("Scanlines",           &UIDocumentComponent::Scanlines).DisplayName("Scanlines").Speed(0.01f).Range(0.0, 1.0).Animatable().VisibleIf(isUIScreen)
+                .Field("Shade",               &UIDocumentComponent::Shade).DisplayName("Shade Behind").Speed(0.01f).Range(0.0, 1.0).Animatable().VisibleIf(isUIScreen)
                 .Field("WorldSize",           &UIDocumentComponent::WorldSize).DisplayName("World Size (m)").Speed(0.05f).Range(0.05, 100.0).VisibleIf(isUIWorld)
                 .Field("WorldPixelSize",      &UIDocumentComponent::WorldPixelSize).DisplayName("Texture Resolution").Range(64.0, 4096.0).VisibleIf(isUIWorld)
                 .Field("DoubleSided",         &UIDocumentComponent::DoubleSided).DisplayName("Double Sided").VisibleIf(isUIWorld)

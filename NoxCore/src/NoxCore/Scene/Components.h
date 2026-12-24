@@ -134,6 +134,8 @@ namespace Nox
         // Morph target weights by target name (Unreal's SetMorphTarget): set by hand or by a script, they win over animation; a target
         // named in neither keeps the mesh's default weight.
         std::map<std::string, float> MorphWeights;
+        // The hands or the weapon of the one who plays: drawn with the primary camera's First Person FOV and Scale (FirstPersonView.h).
+        bool FirstPerson = false;
         // Runtime only: this frame's weights from animation (its own animator, or a node animation targeting its node), and the ones a
         // sequencer's Morph Weight tracks set (over the animation's).
         std::map<std::string, float> AnimatedMorphWeights;
@@ -351,6 +353,7 @@ namespace Nox
         bool CastShadows = true;
         bool UseTemperature = false;
         float Temperature = 6500.f; // kelvin
+        float VolumetricScattering = 1.0f; // how much it lights volumetric fog and local fog volumes (0: surfaces only)
 
         glm::vec3 EffectiveColor() const;
         DirectionalLightComponent() = default;
@@ -368,6 +371,7 @@ namespace Nox
         bool CastShadows = true;
         bool UseTemperature = false;
         float Temperature = 6500.f; // kelvin
+        float VolumetricScattering = 1.0f; // how much it lights volumetric fog and local fog volumes (0: surfaces only)
 
         glm::vec3 EffectiveColor() const;
         PointLightComponent() = default;
@@ -387,6 +391,7 @@ namespace Nox
         bool CastShadows = true;
         bool UseTemperature = false;
         float Temperature = 6500.f; // kelvin
+        float VolumetricScattering = 1.0f; // how much it lights volumetric fog and local fog volumes (0: surfaces only)
 
         glm::vec3 EffectiveColor() const;
         SpotLightComponent() = default;
@@ -748,6 +753,7 @@ namespace Nox
         bool Unbound = true;
         glm::vec3 HalfExtents{ WorldUnits::FromMeters(5.0f), WorldUnits::FromMeters(5.0f), WorldUnits::FromMeters(5.0f) };
         int32_t Priority = 0;
+        float BlendWeight = 1.0f; // how much of it there is over the volumes with a lower priority (Unreal's Blend Weight)
         PostProcessSettings Settings;
     };
 
@@ -1243,6 +1249,13 @@ namespace Nox
         glm::ivec2 WorldPixelSize{ 1024, 576 };       // Offscreen render resolution (WorldSpace only)
         bool DoubleSided = true;                      // WorldSpace only
         float EmissiveIntensity = 1.0f;               // WorldSpace brightness multiplier
+        // Screen Effect (ScreenSpace only; UIScreenEffect.h says what each does): all zero, the document is drawn straight over the game.
+        float Curvature = 0.0f;
+        float Glow = 0.0f;
+        float ColorSplit = 0.0f;
+        float Tear = 0.0f;
+        float Scanlines = 0.0f;
+        float Shade = 0.0f;
 
         UIDocumentComponent() = default;
         UIDocumentComponent(const UIDocumentComponent&) = default;
@@ -1320,6 +1333,10 @@ namespace Nox
         float ExposureCompensation = 0.0f;
         float AutoExposureMinEV = -16.0f;
         float AutoExposureMaxEV = 16.0f;
+        // For the meshes marked First Person, while the game runs: their own vertical field of view in degrees (0: the camera's) and how
+        // near they are pulled to the camera (1: where they are; smaller: they look the same and do not reach into walls).
+        float FirstPersonFOV = 0.0f;
+        float FirstPersonScale = 1.0f;
 
         CameraComponent() = default;
         CameraComponent(const CameraComponent&) = default;

@@ -19,6 +19,7 @@ internal struct LightValues
     public Vector3 Color;
     public float Intensity;
     public float Range;
+    public float Scattering;
 }
 
 // ScriptBindingsGame.cpp's calls.
@@ -36,8 +37,13 @@ internal static unsafe class InternalCallsGame
     private static delegate*<double, double, double, Vector3*, Vector3*, int, ulong*, int, int> Physics_OverlapBox;
     private static delegate*<ulong, LightValues*, uint> Light_Get;
     private static delegate*<ulong, int, float, float, float, void> Light_Set;
+    private static delegate*<ulong, int, float> PostProcess_Get;
+    private static delegate*<ulong, int, float, void> PostProcess_Set;
     private static delegate*<float> Camera_GetFieldOfView;
     private static delegate*<float, void> Camera_SetFieldOfView;
+    private static delegate*<int, float> Camera_GetFirstPerson;
+    private static delegate*<int, float, void> Camera_SetFirstPerson;
+    private static delegate*<double*, double*, double*, void> Camera_ToFirstPerson;
     private static delegate*<ulong, double, double, double, float, float, float, int, void> Particles_EmitAt;
     private static delegate*<ulong, NativeString, int, uint> Mesh_SetSlotMaterial;
     private static delegate*<ulong, int, float, float, float, int, void> Mesh_SetMaterialValue;
@@ -50,6 +56,9 @@ internal static unsafe class InternalCallsGame
         using NativeString native = new(message);
         Log_Write(level, native);
     }
+
+    internal static float GetPostProcess(ulong entityID, int what) => PostProcess_Get(entityID, what);
+    internal static void SetPostProcess(ulong entityID, int what, float value) => PostProcess_Set(entityID, what, value);
 
     internal static bool IsCursorVisible() => Input_IsCursorVisible() != 0;
     internal static void SetCursorVisible(bool visible) => Input_SetCursorVisible(visible ? 1u : 0u);
@@ -113,6 +122,14 @@ internal static unsafe class InternalCallsGame
 
     internal static void SetLight(ulong entityID, int what, float x, float y, float z) => Light_Set(entityID, what, x, y, z);
 
+    internal static float GetFirstPerson(int what) => Camera_GetFirstPerson(what);
+    internal static void SetFirstPerson(int what, float value) => Camera_SetFirstPerson(what, value);
+    internal static Vector3d ToFirstPerson(Vector3d at)
+    {
+        (double x, double y, double z) = (at.X, at.Y, at.Z);
+        Camera_ToFirstPerson(&x, &y, &z);
+        return new Vector3d(x, y, z);
+    }
     internal static float GetFieldOfView() => Camera_GetFieldOfView();
     internal static void SetFieldOfView(float degrees) => Camera_SetFieldOfView(degrees);
 

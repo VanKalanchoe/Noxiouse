@@ -5,8 +5,10 @@
 #include <NoxUI/Backends/noxui_impl_noxrhi.h>
 
 #include "FrameGraphResources.h"
+#include "UIScreenEffectIO.h"
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 
@@ -384,35 +386,157 @@ namespace Nox
             });
     }
 
+    void Renderer::createUIScreenEffectPipelines(bool forceCompile)
+    {
+        nri::PipelineDesc down{};
+        down.type = NRI_PIPELINE_COMPUTE;
+        down.forceCompile = forceCompile;
+        down.shaders.push_back({ .stage = NRI_SHADER_STAGE_COMPUTE, .entryPoint = "downMain", .sourcePath = "assets/shaders/UIScreenEffect.slang" });
+        m_uiEffectDownPipeline = m_device.createPipeline(down, m_shaderCompiler.handle());
+
+        nri::PipelineDesc desc{};
+        desc.forceCompile = forceCompile;
+        desc.colorFormats = { NRI_FORMAT_SURFACE };
+        desc.shaders.push_back({ .stage = NRI_SHADER_STAGE_VERTEX, .entryPoint = "vertMain", .sourcePath = "assets/shaders/UIScreenEffect.slang" });
+        desc.shaders.push_back({ .stage = NRI_SHADER_STAGE_FRAGMENT, .entryPoint = "fragMain", .sourcePath = "assets/shaders/UIScreenEffect.slang" });
+        m_uiEffectPipeline = m_device.createPipeline(desc, m_shaderCompiler.handle());
+    }
+
     void Renderer::addGameUIPass()
     {
-        if (!m_noxUIInitialized || m_gameUIDrawList.IsEmpty())
+        if (!m_noxUIInitialized || m_gameUILayers.empty())
             return;
 
         const FrameGraphResources& resources = m_renderGraph.GetBlackboard().Get<FrameGraphResources>();
-        if (!resources.Scene.IsValid())
+        const nri::Extent2D extent = m_frame.outputExtent;
+        if (!resources.Scene.IsValid() || extent.width == 0 || extent.height == 0)
             return;
+        const RGTexture scene = resources.Scene;
 
-        constexpr uint32_t kGameUIScreenSlot = 1000u;
-        const NoxUI_NoxRHIDrawData dd = NoxUI_ImplNoxRHI_PrepareDrawData(m_gameUIDrawList, frameIndex, kGameUIScreenSlot);
+        constexpr uint32_t kGameUIScreenSlot = 1000u; // (the world's documents start at 2000)
+        for (size_t i = 0; i < m_gameUILayers.size(); ++i)
+        {
+            const GameUILayer& layer = m_gameUILayers[i];
+            if (layer.DrawList->IsEmpty())
+                continue;
+            const NoxUI_NoxRHIDrawData dd = NoxUI_ImplNoxRHI_PrepareDrawData(*layer.DrawList, frameIndex, kGameUIScreenSlot + static_cast<uint32_t>(i));
+            m_renderGraph.AddPass("GameUI Upload", RGPassFlags::NeverCull,
+                [](RGBuilder& builder) { builder.RecordExclusive("NoxUI"); },
+                [dd](RGPassContext& context)
+                {
+                    NoxUI_ImplNoxRHI_CopyData(context.Cmd(), dd);
+                });
 
-        m_renderGraph.AddPass("GameUI Upload", RGPassFlags::NeverCull,
-            [](RGBuilder& builder) { builder.RecordExclusive("NoxUI"); },
-            [dd](RGPassContext& context)
+            // Straight over the frame, or into a picture of its own that then goes over the frame through its effect.
+            const bool effect = layer.Effect.Active() && m_uiEffectPipeline && m_uiEffectDownPipeline;
+            RGTexture target = scene;
+            if (effect)
             {
-                NoxUI_ImplNoxRHI_CopyData(context.Cmd(), dd);
-            });
+                RGTextureDesc desc;
+                desc.Size = RGSize::Absolute;
+                desc.Width = extent.width;
+                desc.Height = extent.height;
+                desc.Format = NRI_FORMAT_SURFACE;
+                target = m_renderGraph.CreateTexture("GameUI Layer", desc);
+            }
+            m_renderGraph.AddPass("GameUI Screen Pass", RGPassFlags::Raster | RGPassFlags::NeverCull,
+                [&](RGBuilder& builder)
+                {
+                    if (effect)
+                        builder.ColorTarget(target, NRI_LOAD_OP_CLEAR, NRI_STORE_OP_STORE, nri::ClearColor{ 0.0f, 0.0f, 0.0f, 0.0f });
+                    else
+                        builder.ColorTarget(target, NRI_LOAD_OP_LOAD, NRI_STORE_OP_STORE);
+                    builder.RecordExclusive("NoxUI");
+                    builder.SetRenderArea(extent, RGViewport::None);
+                },
+                [dd](RGPassContext& context)
+                {
+                    NoxUI_ImplNoxRHI_RenderDrawData(context.Cmd(), dd);
+                });
+            if (effect)
+                addUIScreenEffectPasses(target, scene, layer.Effect);
+        }
+    }
 
-        m_renderGraph.AddPass("GameUI Screen Pass", RGPassFlags::Raster | RGPassFlags::NeverCull,
+    void Renderer::addUIScreenEffectPasses(RGTexture layer, RGTexture scene, const UIScreenEffect& effect)
+    {
+        const nri::Extent2D extent = m_frame.outputExtent;
+        shaderio::PushConstantUIScreenEffect push{};
+        push.curvature = std::clamp(effect.Curvature, -1.0f, 1.0f);
+        push.glow = std::max(effect.Glow, 0.0f);
+        push.colorSplit = std::max(effect.ColorSplit, 0.0f);
+        push.tear = std::clamp(effect.Tear, 0.0f, 1.0f);
+        push.scanlines = std::clamp(effect.Scanlines, 0.0f, 1.0f);
+        push.shade = std::clamp(effect.Shade, 0.0f, 1.0f);
+        push.time = effect.Time;
+
+        // The layer at 1/2, 1/4, 1/8 and 1/16 of its size (the glow reads the last three).
+        std::array<RGTexture, 4> levels{};
+        const bool blurred = push.glow > 0.0f || push.shade > 0.0f;
+        for (uint32_t k = 0; blurred && k < levels.size(); ++k)
+        {
+            RGTextureDesc desc;
+            desc.Size = RGSize::Absolute;
+            desc.Width = std::max(extent.width >> (k + 1), 1u);
+            desc.Height = std::max(extent.height >> (k + 1), 1u);
+            desc.Format = NRI_FORMAT_R16G16B16A16_SFLOAT;
+            desc.Usage = NRI_TEXTURE_USAGE_STORAGE;
+            levels[k] = m_renderGraph.CreateTexture("GameUI Glow", desc);
+            const RGTexture source = k == 0 ? layer : levels[k - 1], output = levels[k];
+            shaderio::PushConstantUIScreenEffect down{};
+            down.width = static_cast<float>(desc.Width);
+            down.height = static_cast<float>(desc.Height);
+            m_renderGraph.AddPass("GameUI Glow", RGPassFlags::None,
+                [&](RGBuilder& builder)
+                {
+                    builder.Read(source);
+                    builder.Write(output, RGTextureAccess::StorageWrite);
+                },
+                [this, down, source, output](RGPassContext& context) mutable
+                {
+                    nri::CommandBuffer& cmd = context.Cmd();
+                    cmd.bindDescriptorHeaps(&m_resourceHeap, &m_samplerHeap);
+                    down.sourceIndex = uniformData.imageHeapIndexOffset + context.Slot(source);
+                    down.outputIndex = context.StorageSlot(output);
+                    cmd.bindPipeline(NRI_PIPELINE_BIND_POINT_COMPUTE, m_uiEffectDownPipeline);
+                    cmd.pushData(&down, sizeof(down));
+                    cmd.dispatch((static_cast<uint32_t>(down.width) + 7) / 8, (static_cast<uint32_t>(down.height) + 7) / 8, 1);
+                });
+        }
+
+        push.width = static_cast<float>(extent.width);
+        push.height = static_cast<float>(extent.height);
+        m_renderGraph.AddPass("GameUI Screen Effect", RGPassFlags::Raster,
             [&](RGBuilder& builder)
             {
-                builder.ColorTarget(resources.Scene, NRI_LOAD_OP_LOAD, NRI_STORE_OP_STORE);
-                builder.RecordExclusive("NoxUI");
-                builder.SetRenderArea(m_frame.outputExtent, RGViewport::None);
+                builder.ColorTarget(scene, NRI_LOAD_OP_LOAD, NRI_STORE_OP_STORE);
+                builder.Read(layer);
+                for (size_t k = 1; blurred && k < levels.size(); ++k)
+                    builder.Read(levels[k]);
+                builder.SetRenderArea(extent);
             },
-            [dd](RGPassContext& context)
+            [this, push, layer, levels, blurred](RGPassContext& context) mutable
             {
-                NoxUI_ImplNoxRHI_RenderDrawData(context.Cmd(), dd);
+                nri::CommandBuffer& cmd = context.Cmd();
+                cmd.bindDescriptorHeaps(&m_resourceHeap, &m_samplerHeap); // (the UI before it has its own)
+                const auto slot = [&](RGTexture texture) { return uniformData.imageHeapIndexOffset + context.Slot(texture); };
+                push.sourceIndex = slot(layer);
+                push.glowIndex0 = blurred ? slot(levels[1]) : push.sourceIndex;
+                push.glowIndex1 = blurred ? slot(levels[2]) : push.sourceIndex;
+                push.glowIndex2 = blurred ? slot(levels[3]) : push.sourceIndex;
+                cmd.bindPipeline(NRI_PIPELINE_BIND_POINT_GRAPHICS, m_uiEffectPipeline);
+                cmd.setCullMode(NRI_CULL_MODE_NONE);
+                cmd.setDepthTestEnable(false);
+                cmd.setDepthWriteEnable(false);
+                cmd.setColorBlendEnable(0, true);
+                cmd.setColorWriteMask(0, nri::ColorComponent::All);
+                // The layer's colour is already times its coverage; light without coverage (the glow) is added.
+                cmd.setColorBlendEquation(0, {
+                    .srcColorBlendFactor = NRI_BLEND_FACTOR_ONE, .dstColorBlendFactor = NRI_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA, .colorBlendOp = NRI_BLEND_OP_ADD,
+                    .srcAlphaBlendFactor = NRI_BLEND_FACTOR_ZERO, .dstAlphaBlendFactor = NRI_BLEND_FACTOR_ONE, .alphaBlendOp = NRI_BLEND_OP_ADD });
+                cmd.pushData(&push, sizeof(push));
+                cmd.draw(3, 1, 0, 0);
+                cmd.setColorBlendEnable(0, false);
             });
     }
 

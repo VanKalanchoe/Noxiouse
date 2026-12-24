@@ -131,7 +131,9 @@ A key engine-design rule: **the engine provides generic primitives and stable ex
 - **Unity:** `Graphics.RenderMeshInstanced` / `BatchRendererGroup` — bypasses `GameObject` overhead completely.
 - **Godot 4:** `MultiMeshInstance3D` / `MultiMeshInstance2D` — flat transform + custom-data buffer uploaded to GPU.
 
-**Generic Design (`NoxCore/src/NoxCore/Renderer/InstancedMeshPool.{h,cpp}`):**
+**Status (2026-12-24): built as Instance Batches** -- `NoxCore/src/NoxCore/Scene/InstanceBatches.{h,cpp}` (owned by the `Scene`, synced in `SyncGpuScene`) and C# `Nox.InstanceBatch` (`FromPrefab`, `new InstanceBatch(template)`, `SetTransforms(positions, rotations)` -- one span call a frame, `Count`, `Dispose`). Copies are GPU scene instances (culling, shadows, ray tracing, picking -> owner). Only changed copies reach the renderer; new copies at most 16,384 a frame. Engine fixes found while measuring: TLAS storage sized for capacity (no 8-10 ms stall per spawn), GPU scene uploads join nearby records. Measured in NoxRuntime on an RTX 3070 (Ray Traced Medium, 1280 x 720): 50k copies 59 FPS, 100k 47, 200k 35 (half of them standing still) -- the 60 FPS at 200k target is not reached yet: at 200k the CPU transform updates (14 ms) are the limit, up to 100k the GPU (ray tracing). Not built yet: per-copy `CustomData` and flags, swap-and-pop slot updates (a script hands the whole list). First user: the factory game's belts (M2).
+
+**Generic Design (planned; built as above):**
 - **No-Entity Render Batches:**
   - `InstanceBatchHandle CreateBatch(MeshAsset, MaterialAsset, uint32_t initialCapacity)`
   - Dense handle-indexed SoA arrays: `Transform` (float3x4 camera-relative or double world), `CustomData` (`vec4` for tint/UV-offset/animation phase), `Flags` (visible, cast shadow).
@@ -211,7 +213,7 @@ Each phase is independent and opt-in; build only what you need when you need it:
 | **GS1** | **`SimScheduler`** (IEEE-754 fixed timestep, `TickIndex`, `TimeScale`, sleep/wake buckets) | `NoxTasks`, `GS0` | Deterministic-rate simulation & scalable ticking for all genres |
 | **GS2** | **`GameplayTag` + `DataAsset` / `DataRegistry` + Layered VFS (`Base → DLC → Mods`)** | `Reflection`, `Asset` | Data-driven items, recipes, units, abilities, moddable registries |
 | **GS3** | **`PlacementGridComponent` + `SnapSocket`** (2D/3D occupancy, default world grid, typed sockets, drag-placement) | `GS2` (tags) | Snapping & modular building on static terrain or moving platforms |
-| **GS4** | **`InstancedMeshPool`** (no-entity GPU transform/custom-data batches) | `GpuScene`, `Renderer` | 50k–200k+ dynamic objects at 60 FPS |
+| **GS4** | **`InstancedMeshPool`** (no-entity GPU transform/custom-data batches) -- **built 2026-12-24 as `InstanceBatches` / C# `InstanceBatch`** (no custom data yet) | `GpuScene`, `Renderer` | 50k–200k+ dynamic objects at 60 FPS (measured: 200k at 35 FPS with ray tracing) |
 | **GS5** | **`SpatialHashGrid` + `ChunkField`** (non-physics queries + scalar/diffusion maps) | `FastNoise2` (optional) | Coverage zones, influence/resource/heat maps, fast AI/logistics queries |
 | **GS6** | **`DistributionGraph`** (dynamic islands, supply/demand pool + capacity flow solver) | `GS1` (optional) | Power, fluids, heat, oxygen, and signal networks in one generic solver |
 | **GS7** | **Runtime `CommandHistory`, Blueprint Snapshots & `OverlayPass`** | `GS3` (optional), `zstd` | In-game Undo/Redo, copy/paste blueprints, tactical overlays & map view |

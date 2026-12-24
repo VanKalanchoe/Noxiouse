@@ -26,6 +26,8 @@ namespace Nox
         virtual bool LoadModule(const std::filesystem::path& coreAssembly,
                                 const std::filesystem::path& gameAssembly,
                                 const std::filesystem::path& editorAssembly = {}) = 0;
+        // The last LoadModule failed because its Nox.ScriptCore is of another version of the script API than this engine.
+        virtual bool IsModuleOutdated() const { return false; }
         virtual bool HasEditorAssembly() const { return false; }
         // Waits for the scripts' background jobs (Nox.Jobs) before their code is unloaded; false if some still run after
         // timeoutMilliseconds.

@@ -10,6 +10,7 @@
 #include <SDL3/SDL_scancode.h>
 
 #include "NoxCore/Asset/AssetManager.h"
+#include "NoxCore/Scene/PrefabInstance.h"
 #include "NoxCore/Asset/Material.h"
 #include "NoxCore/Renderer/MaterialGraph.h"
 #include "NoxCore/Core/Application.h"
@@ -30,6 +31,7 @@
 #include "NoxCore/Utils/PlatformUtils.h"
 #include "NoxCore/Audio/AudioMixer.h"
 #include "NoxCore/Scene/Entity.h"
+#include "NoxCore/Scene/InstanceBatches.h"
 #include "NoxCore/Scene/WorldTransforms.h"
 #include "NoxCore/Navigation/NavWorld.h"
 #include "NoxCore/Network/NetReplication.h"
@@ -802,6 +804,78 @@ namespace Nox
                                           span(normals, normalCount), span(uvs, uvCount));
         }
 
+        // Nox.InstanceBatch (GS4 part 2, Scene/InstanceBatches.h): copies of a template entity's mesh, materials and scale drawn without an
+        // entity each. The handle is the batch's id in the running scene (0: none).
+        uint32_t InstanceBatchCreate(uint64_t templateEntityID, uint64_t ownerEntityID)
+        {
+            if (!s_Scene || !OnMainThread("new InstanceBatch()")) return 0;
+            Entity source = s_Scene->GetEntityByUUID(UUID(templateEntityID));
+            if (!source || !source.HasComponent<MeshComponent>())
+            {
+                NOX_CORE_ERROR("[C#] new InstanceBatch: the template entity {} has no Mesh component", templateEntityID);
+                return 0;
+            }
+            Entity owner = s_Scene->GetEntityByUUID(UUID(ownerEntityID));
+            const MaterialComponent* material = source.HasComponent<MaterialComponent>() ? &source.GetComponent<MaterialComponent>() : nullptr;
+            const glm::vec3 scale = source.GetComponent<TransformComponent>().Scale;
+            return s_Scene->GetInstanceBatches().Create(source.GetComponent<MeshComponent>(), material, scale,
+                                                        owner ? static_cast<int32_t>(static_cast<uint32_t>(owner)) : -1);
+        }
+
+        // InstanceBatch.FromPrefab(path, owner): copies of a prefab's root mesh, its materials and its scale, without an entity. The
+        // prefab is built for a moment only to read them (no physics, no scripts start) and destroyed again at the end of the script
+        // update, before anything is drawn or listed.
+        uint32_t InstanceBatchCreateFromPrefab(Coral::String path, uint64_t ownerEntityID)
+        {
+            if (!s_Scene || !OnMainThread("InstanceBatch.FromPrefab")) return 0;
+            const std::string pathText(path);
+            const AssetHandle prefab = AssetManager::ResolvePath(std::filesystem::path(pathText), AssetType::Prefab);
+            if (prefab == 0)
+            {
+                NOX_CORE_ERROR("[C#] InstanceBatch.FromPrefab: no prefab '{}' in the asset registry", pathText);
+                return 0;
+            }
+            std::vector<Entity> spawned;
+            Entity root = PrefabInstance::Instantiate(*s_Scene, prefab, glm::dvec3(0.0), spawned);
+            if (!root)
+            {
+                NOX_CORE_ERROR("[C#] InstanceBatch.FromPrefab: the prefab '{}' could not be built", pathText);
+                return 0;
+            }
+            uint32_t batch = 0;
+            if (root.HasComponent<MeshComponent>())
+            {
+                Entity owner = s_Scene->GetEntityByUUID(UUID(ownerEntityID));
+                const MaterialComponent* material = root.HasComponent<MaterialComponent>() ? &root.GetComponent<MaterialComponent>() : nullptr;
+                batch = s_Scene->GetInstanceBatches().Create(root.GetComponent<MeshComponent>(), material, root.GetComponent<TransformComponent>().Scale,
+                                                             owner ? static_cast<int32_t>(static_cast<uint32_t>(owner)) : -1);
+            }
+            else
+                NOX_CORE_ERROR("[C#] InstanceBatch.FromPrefab: the root of '{}' has no Mesh component", pathText);
+            for (Entity entity : spawned)
+                s_Scene->QueueDestroy(entity);
+            return batch;
+        }
+
+        void InstanceBatchDestroy(uint32_t batch)
+        {
+            if (s_Scene && OnMainThread("InstanceBatch.Dispose"))
+                s_Scene->GetInstanceBatches().Destroy(s_Scene->GetRenderer(), batch);
+        }
+
+        Coral::Bool32 InstanceBatchSetTransforms(uint32_t batch, const glm::dvec3* positions, const glm::vec3* rotations, int32_t count, int32_t rotationCount)
+        {
+            if (!s_Scene || !OnMainThread("InstanceBatch.SetTransforms")) return false;
+            const size_t n = positions && count > 0 ? static_cast<size_t>(count) : 0;
+            const size_t r = rotations && rotationCount > 0 ? static_cast<size_t>(rotationCount) : 0;
+            return s_Scene->GetInstanceBatches().SetTransforms(batch, std::span(positions, n), std::span(rotations, r));
+        }
+
+        int32_t InstanceBatchGetCount(uint32_t batch)
+        {
+            return s_Scene ? static_cast<int32_t>(s_Scene->GetInstanceBatches().GetCount(batch)) : 0;
+        }
+
         void MeshClear(uint64_t mesh)
         {
             if (OnMainThread("Mesh.Clear"))
@@ -1347,6 +1421,7 @@ namespace Nox
                 case 36: return entity.HasComponent<CameraComponent>();
                 case 37: return entity.HasComponent<BoxCollider2DComponent>();
                 case 38: return entity.HasComponent<CircleCollider2DComponent>();
+                case 40: return entity.HasComponent<PostProcessVolumeComponent>();
                 case 39: return entity.HasComponent<PointLightComponent>() || entity.HasComponent<SpotLightComponent>() ||
                                 entity.HasComponent<DirectionalLightComponent>() || entity.HasComponent<RectLightComponent>() ||
                                 entity.HasComponent<DiscLightComponent>();
@@ -3168,10 +3243,11 @@ namespace Nox
         {
             // The managed API this engine was written against (ScriptApi.cs): another version's internal calls do not match.
             const int32_t version = api ? api.InvokeStaticMethod<int32_t>("GetVersion") : 0;
-            if (version != kScriptApiVersion)
+            m_ModuleOutdated = version != kScriptApiVersion;
+            if (m_ModuleOutdated)
             {
-                NOX_CORE_ERROR("Nox.ScriptCore '{}' has script API version {}, the engine needs {}: rebuild NoxScriptCore (and the "
-                               "game's scripts) with this engine", coreAssembly.string(), version, kScriptApiVersion);
+                NOX_CORE_ERROR("Nox.ScriptCore '{}' has script API version {}, the engine needs {}: the program and its script library "
+                               "come from different builds (build NoxEditor and NoxRuntime again; if a build is running, wait for its end)", coreAssembly.string(), version, kScriptApiVersion);
                 m_Host.UnloadAssemblyLoadContext(*newLoadContext);
                 return false;
             }
@@ -3569,6 +3645,11 @@ namespace Nox
         assembly.AddInternalCall("Nox.InternalCalls", "Mesh_Destroy", reinterpret_cast<void*>(&MeshDestroy));
         assembly.AddInternalCall("Nox.InternalCalls", "Mesh_SetData", reinterpret_cast<void*>(&MeshSetData));
         assembly.AddInternalCall("Nox.InternalCalls", "Mesh_Clear", reinterpret_cast<void*>(&MeshClear));
+        assembly.AddInternalCall("Nox.InternalCalls", "InstanceBatch_Create", reinterpret_cast<void*>(&InstanceBatchCreate));
+        assembly.AddInternalCall("Nox.InternalCalls", "InstanceBatch_CreateFromPrefab", reinterpret_cast<void*>(&InstanceBatchCreateFromPrefab));
+        assembly.AddInternalCall("Nox.InternalCalls", "InstanceBatch_Destroy", reinterpret_cast<void*>(&InstanceBatchDestroy));
+        assembly.AddInternalCall("Nox.InternalCalls", "InstanceBatch_SetTransforms", reinterpret_cast<void*>(&InstanceBatchSetTransforms));
+        assembly.AddInternalCall("Nox.InternalCalls", "InstanceBatch_GetCount", reinterpret_cast<void*>(&InstanceBatchGetCount));
         assembly.AddInternalCall("Nox.InternalCalls", "Mesh_SetColor", reinterpret_cast<void*>(&MeshSetColor));
         assembly.AddInternalCall("Nox.InternalCalls", "Mesh_SetMaterial", reinterpret_cast<void*>(&MeshSetMaterial));
         assembly.AddInternalCall("Nox.InternalCalls", "Entity_SetMesh", reinterpret_cast<void*>(&EntitySetMesh));

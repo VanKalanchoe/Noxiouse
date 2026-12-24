@@ -110,7 +110,7 @@ Each `SplineCurve` maintains a lazy-rebuilt `SplineCache` (invalidated by a mono
 ### 3.3 ECS Components (Rendering, Instancing, Physics & Traversal)
 
 - **`SplineComponent`:** Owns `SplineCurve`, `bool ClosedLoop`, `SplineDimension`, `SplineUpMode`, optional `SplineData` named float/int channels interpolated along the curve.
-- **`SplineMeshComponent` (3D Mesh Deformation):**
+- **`SplineMeshComponent` (3D Mesh Deformation):** (2026-12-24: all submeshes drawn, one tile length for the whole mesh, tiles bounded by 4 million vertices instead of 256)
   - References a `StaticMesh` asset (or procedural 2D cross-section profile), `StartDistance` / `EndDistance` (or full spline), `TileLength` (repeat mesh automatically along curve), `ForwardAxis` (`+X`, `+Z`, etc.), and `GenerateCollision` (`bool`).
   - **Renderer integration (Visibility Buffer + Meshlets + Ray Tracing):** Deforms vertices on a `JobSystem` worker -> runs existing meshlet/cluster build (`DynamicMesh` / `GeometryArena` path) + optional Jolt `MeshShape`. Because output is a standard meshlet asset/dynamic mesh, it automatically participates in **GPU culling, Hi-Z, shadows, GI, reflections, and ray tracing** with zero custom raster passes!
 - **`SplineInstancerComponent` (2D & 3D):**

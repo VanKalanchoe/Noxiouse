@@ -7,9 +7,11 @@
 #include "Panels/PanelChrome.h"
 #include "NoxCore/Asset/AssetManager.h"
 #include "NoxCore/Asset/EditorAssetManager.h"
+#include "NoxCore/Core/Application.h"
 #include "NoxCore/Project/Project.h"
 #include "NoxCore/Scene/Components.h"
 #include "NoxCore/Scene/Scene.h"
+#include "NoxCore/UI/Core/UILayer.h"
 
 #include <NoxUI/Core/UIBuilder.h>
 #include <NoxUI/Core/UITheme.h>

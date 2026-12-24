@@ -50,6 +50,14 @@ namespace Nox
 
         s_Application = this;
 
+        // --background: the windows open without coming to the front, so a program started by a tool (an automated test, a build
+        // machine) takes neither the keyboard nor the mouse from the person at the computer. A click on the window makes it active.
+        if (m_Specification.CommandLineArgs.HasSwitch("--background"))
+        {
+            SDL_SetHint(SDL_HINT_WINDOW_ACTIVATE_WHEN_SHOWN, "0");
+            SDL_SetHint(SDL_HINT_WINDOW_ACTIVATE_WHEN_RAISED, "0");
+        }
+
         // The splash first (SplashWindow): the window the start shows until the main window can draw its start-up screen.
         if (!m_Specification.Headless && !m_Specification.CommandLineArgs.HasSwitch("--nosplash"))
         {

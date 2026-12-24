@@ -1,7 +1,12 @@
 // Game UI documents driven from scripts: SetProperty, bindings applied once a frame, list rows, element lookup; the nine-slice and region
 // maths of NoxUI's pictures; Game.Quit / QuitOnEscape's state. Included by ToolsTest.cpp.
 #include "NoxCore/Core/GameControl.h"
+#include "NoxCore/Asset/UIDocumentAsset.h"
+#include "NoxCore/Project/Project.h"
 #include "NoxCore/UI/GameUIManager.h"
+
+#include <filesystem>
+#include <fstream>
 
 #include <NoxUI/Core/UIMarkup.h>
 #include <NoxUI/Widgets/UICheckBox.h>
@@ -163,6 +168,81 @@ namespace GameUITest
         UI_CHECK(std::abs(scaleAt(1366, 768) - 3.2f) < 0.001f);
     }
 
+    // A radial gradient is one in the finished picture too, faded and moved as a script does it.
+    void RadialGradient()
+    {
+        NoxUI::UIContext context;
+        context.SetTheme(NoxUI::UITheme::CreateDefault());
+        auto root = NoxUI::UIMarkup::LoadXmlString(R"(<Overlay Width="Fill" Height="Fill"><Box Name="Glow" Width="100" Height="100" HAlign="Center" VAlign="Center" Bg="#FF2A1470" BgBottom="#FF2A1400" RadialGradient="true" Opacity="0" /></Overlay>)");
+        context.SetRoot(root);
+        NoxUI::UIDrawList list;
+        context.UpdateAndRender(list, { 640.0f, 480.0f }, 0.016f);
+        auto* glow = NoxUI::UIMarkup::FindByName(*root, "Glow");
+        UI_CHECK(glow != nullptr);
+        glow->Opacity = 0.5f;
+        NoxUI::UIRegistry::Get().SetProperty(*glow, "TranslateX", "40");
+        context.UpdateAndRender(list, { 640.0f, 480.0f }, 0.016f);
+        const auto& drawn = list.GetPrimitives();
+        const auto it = std::ranges::find_if(drawn, [](const NoxUI::UIPrimitive& p) { return p.bounds.z - p.bounds.x == 100.0f; });
+        UI_CHECK(it != drawn.end());
+        if (it != drawn.end())
+        {
+            UI_CHECK((it->flags & NoxUI::UIPrimitiveFlags::RadialGradient) != 0u);
+            UI_CHECK(std::abs(it->color0.a - 0.5f * 112.0f / 255.0f) < 0.001f && it->color1.a == 0.0f);
+        }
+    }
+
+    void ScreenEffect()
+    {
+        // The bent glass: the middle stays, edges come towards the viewer above 0 and go away below 0, and the way back fits.
+        const glm::vec2 view{ 1920.0f, 1080.0f };
+        const Nox::UIScreenEffect none, visor{ .Curvature = 0.6f }, tube{ .Curvature = -0.6f };
+        UI_CHECK(!none.Active() && visor.Active() && Nox::UIScreenEffect{ .Shade = 0.1f }.Active());
+        UI_CHECK(glm::distance(none.SourceAt({ 12.0f, 34.0f }, view), glm::vec2(12.0f, 34.0f)) < 0.01f);
+        UI_CHECK(glm::distance(visor.SourceAt(view * 0.5f, view), view * 0.5f) < 0.001f);
+        const glm::vec2 corner{ 100.0f, 80.0f };
+        UI_CHECK(visor.SourceAt(corner, view).x > corner.x && visor.ScreenAt(corner, view).x < corner.x && tube.ScreenAt(corner, view).x > corner.x);
+        for (const float bend : { -1.0f, -0.4f, 0.5f, 1.0f })
+            for (const glm::vec2 at : { glm::vec2(960.0f, 540.0f), glm::vec2(100.0f, 80.0f), glm::vec2(1900.0f, 1060.0f), glm::vec2(960.0f, 5.0f), glm::vec2(5.0f, 540.0f) })
+            {
+                const Nox::UIScreenEffect effect{ .Curvature = bend };
+                UI_CHECK(glm::distance(effect.ScreenAt(effect.SourceAt(at, view), view), at) < 0.5f);
+            }
+
+        // A document with an effect: the mouse finds the button where it is seen, not where the document has it.
+        std::error_code error;
+        const std::filesystem::path root = std::filesystem::temp_directory_path(error) / "NoxGameUITest";
+        std::filesystem::remove_all(root, error);
+        std::filesystem::create_directories(root / "Assets", error);
+        std::ofstream(root / "GameUITest.nproj") << "Project:\n  Name: GameUITest\n  FormatVersion: 1\n  AssetDirectory: Assets\n  AssetRegistryPath: AssetRegistry.nxr\n"
+                                                    "  ScriptsDirectory: Scripts\n  ScriptModulePath: Binaries/Scripts/GameUITest.dll\n  StartScene: 0\n  WorldUnitsPerMeter: 100\n";
+        std::ofstream(root / "Assets/Glass.nui") << R"(<Overlay Width="Fill" Height="Fill"><Box Name="Corner" HitTest="Self" Width="60" Height="30" HAlign="Start" VAlign="Start" Bg="#FFFFFF" /></Overlay>)";
+        const float unitsBefore = static_cast<float>(Nox::WorldUnits::PerMeter());
+        UI_CHECK(Nox::Project::Load(root / "GameUITest.nproj") != nullptr);
+        auto page = Nox::CreateRef<Nox::UIDocumentAsset>();
+        UI_CHECK(page->Load(root / "Assets/Glass.nui"));
+        Nox::Project::GetActive()->GetEditorAssetManager()->AddMemoryAsset(77, page);
+
+        const NoxTasks::JobSystem jobs; // (a scene builds its systems' graphs on it, as in the application)
+        Nox::Scene scene;
+        Nox::Entity entity = scene.CreateEntity("Glass");
+        auto& component = entity.AddComponent<Nox::UIDocumentComponent>();
+        component.Document = 77;
+        component.Curvature = 1.0f;
+        GameUIManager ui;
+        ui.SyncAndUpdate(scene, nullptr, nullptr, 0.016f, true, 1920, 1080);
+        glm::vec4 seen{};
+        UI_CHECK(ui.GetElementRect(entity.GetUUID(), "Corner", seen));
+        UI_CHECK(seen.x < 0.0f && seen.y < 0.0f); // (off the glass's corner)
+        UI_CHECK(ui.GetElementAt(entity.GetUUID(), 1.0f, 1.0f) != "Corner");
+        entity.GetComponent<Nox::UIDocumentComponent>().Curvature = 0.0f;
+        ui.SyncAndUpdate(scene, nullptr, nullptr, 0.016f, true, 1920, 1080);
+        UI_CHECK(ui.GetElementAt(entity.GetUUID(), 1.0f, 1.0f) == "Corner");
+        ui.Clear(nullptr);
+        Nox::Project::CloseActive();
+        Nox::WorldUnits::SetPerMeter(unitsBefore);
+    }
+
     void Quit()
     {
         UI_CHECK(GameControl::QuitsOnEscape() && !GameControl::TakeQuitRequest());
@@ -181,6 +261,8 @@ namespace GameUITest
         Documents();
         ValueCommands();
         WholeNumberScale();
+        RadialGradient();
+        ScreenEffect();
         Quit();
     }
 #undef UI_CHECK

@@ -37,6 +37,7 @@ namespace Nox
         
         virtual bool IsAssetHandleValid(AssetHandle handle) const override;
         virtual bool IsAssetLoaded(AssetHandle handle) const override;
+        virtual bool HasAssetFailed(AssetHandle handle) const override { return m_FailedAssets.contains(handle); }
         virtual AssetType GetAssetType(AssetHandle handle) const override;
         virtual void AddMemoryAsset(AssetHandle handle, Ref<Asset> asset) override;
         virtual void RemoveMemoryAsset(AssetHandle handle) override;

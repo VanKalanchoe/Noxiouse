@@ -33,6 +33,7 @@ namespace Nox
     namespace Voxel { struct VoxelWorldGen; class VoxelSceneWorld; class VoxelCollision; struct VoxelBrush; struct VoxelSceneWorldDesc; struct BrushResult; class VoxelDebris;
                       struct LoosePiece; struct VoxelEditOptions; }
     class VoxelChunkMeshes;
+    class InstanceBatches;
     class VoxelFarLandMeshes;
     class NavWorld;
     struct AnimatorComponent;
@@ -81,6 +82,9 @@ namespace Nox
         Entity GetEntityByUUID(UUID uuid);
 
         Entity GetPrimaryCameraEntity();
+        // Where the primary camera's First Person FOV and Scale put a point of the hands or the weapon (FirstPersonView.h); the identity
+        // without a camera that has them.
+        glm::dmat4 GetFirstPersonTransform();
         // The ray through a point of the game view (Unreal's DeprojectScreenPositionToWorld): `normalized` 0..1 from the view's top-left
         // corner; origin (world units) and unit direction through the primary camera as it is now. False without a primary camera.
         bool ScreenPointToRay(const glm::vec2& normalized, glm::dvec3& origin, glm::vec3& direction);
@@ -197,6 +201,8 @@ namespace Nox
 
         // The scene's voxel world (VX5: digging and building). Null without one, or until its first build is ready.
         const Voxel::VoxelSceneWorld* GetVoxelWorld() const { return m_VoxelWorld.get(); }
+        // Many copies of one mesh without an entity each (GS4 part 2, C# Nox.InstanceBatch); made on first use, never copied or saved.
+        InstanceBatches& GetInstanceBatches();
         Renderer* GetRenderer() const { return m_renderer; }
         // A brush edit (Play / Simulate; the main thread): the first one gives this scene its own copy of the world (Stop discards the
         // edits, the editor's world stays), the GPU world and the collision follow. Refused (a warning, once) while Renderer Settings >
@@ -862,6 +868,7 @@ namespace Nox
         entt::entity m_VoxelCollisionOwner = entt::null;
         // The world as chunk meshes while Renderer Settings > Voxel Primary Visibility is Chunk Meshes (SyncGpuScene; shared with Play).
         std::shared_ptr<VoxelChunkMeshes> m_VoxelChunkMeshes;
+        std::unique_ptr<InstanceBatches> m_InstanceBatches; // scripts' instance batches (SyncGpuScene registers them)
         std::shared_ptr<VoxelFarLandMeshes> m_VoxelFarLand; // the land beyond an endless world's View Distance (shared with Play)
         std::chrono::steady_clock::time_point m_VoxelStreamSlowLog{}; // (a slow streaming step logged at most once a second)
         SystemFrameInput m_FrameInput;
@@ -876,6 +883,7 @@ namespace Nox
             bool Skinned = false;
             bool Morphed = false; // an instance has morph targets: its weights are handed over every frame
             bool Parameterized = false; // material parameters (MaterialComponent::Parameters): its records are refreshed every frame
+            bool FirstPerson = false; // MeshComponent::FirstPerson: placed again every frame, around the camera
             bool Hidden = false; // its streamed level is not shown yet (StreamedLevel::Shown)
         };
         uint64_t m_SceneID = 0;
@@ -883,6 +891,7 @@ namespace Nox
         std::vector<entt::entity> m_SkinnedMeshEntities;
         std::vector<entt::entity> m_MorphedMeshEntities;
         std::vector<entt::entity> m_ParameterizedMeshEntities;
+        std::vector<entt::entity> m_FirstPersonMeshEntities;
         std::vector<const std::vector<glm::mat4>*> m_SkinnedBones; // SyncGpuScene: each skinned mesh's joint matrices this frame
         static constexpr uint32_t SkinnedMeshesPerTask = 8;
         // UpdateAnimators: the animators by node table (SharesNodeTable, Key: the table's first node), and where each group starts.

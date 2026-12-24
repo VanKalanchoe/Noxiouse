@@ -46,6 +46,16 @@ public sealed class UIDocumentComponent : Component
         set => InternalCalls.SetUIInteractable(EntityID, value);
     }
 
+    /// <summary>
+    /// What the document looks like as one picture over the game (screen space only): bent like glass, glowing, torn. The defaults (all 0)
+    /// draw it as it is. <c>page.Effect = page.Effect with { Tear = 0.5f };</c>
+    /// </summary>
+    public UIScreenEffect Effect
+    {
+        get => InternalCallsUI.GetEffect(EntityID);
+        set => InternalCallsUI.SetEffect(EntityID, value);
+    }
+
     public bool LoadDocument(string assetPath) => InternalCalls.LoadUIDocument(EntityID, assetPath);
     public void UnloadDocument() => InternalCalls.UnloadUIDocument(EntityID);
 

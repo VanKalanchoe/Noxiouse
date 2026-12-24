@@ -176,7 +176,7 @@ namespace Nox
         if (enabled)
             s_RelativeModeStart = GetMousePosition();
         SDL_SetWindowRelativeMouseMode(window, enabled);
-        if (!enabled)
+        if (!enabled && SDL_GetKeyboardFocus() == window) // (never moved while the person works in another window)
             SDL_WarpMouseInWindow(window, s_RelativeModeStart.x, s_RelativeModeStart.y);
     }
 

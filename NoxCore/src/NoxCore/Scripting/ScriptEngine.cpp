@@ -278,18 +278,30 @@ namespace Nox
         if (!FindAssemblies(core, game))
             return false;
         FindEditorAssembly(editor);
-        // The editor loads copies (the build overwrites its output while the editor runs); a packaged game loads them where they are.
-        if (s_StageAssemblies && Project::GetActive())
-        {
-            const auto staged = StageAssemblies({ core, game, editor }, Project::GetActiveProjectDirectory() / "Intermediate/LoadedScripts");
-            if (!staged)
-                return false;
-            core = staged->CoreAssembly;
-            game = staged->GameAssembly;
-            editor = staged->EditorAssembly;
-        }
         NOX_CORE_INFO("Scripts: loading {}", game.generic_string());
-        return s_Backend->LoadModule(core, game, editor);
+        // The editor loads copies (the build overwrites its output while the editor runs); a packaged game loads them where they are.
+        return LoadAssemblies(core, game, editor, s_StageAssemblies && Project::GetActive());
+    }
+
+    bool ScriptEngine::LoadAssemblies(std::filesystem::path core, std::filesystem::path game, std::filesystem::path editor, bool staged)
+    {
+        const std::filesystem::path own = s_ExecutableDirectory / "Scripts/Core/Nox.ScriptCore.dll";
+        const auto load = [&]
+        {
+            if (!staged)
+                return s_Backend->LoadModule(core, game, editor);
+            // (the build overwrites its output while the editor runs)
+            const auto copies = StageAssemblies({ core, game, editor }, Project::GetActiveProjectDirectory() / "Intermediate/LoadedScripts");
+            return copies && s_Backend->LoadModule(copies->CoreAssembly, copies->GameAssembly, copies->EditorAssembly);
+        };
+        if (load())
+            return true;
+        std::error_code error;
+        if (!s_Backend->IsModuleOutdated() || !std::filesystem::exists(own, error) || std::filesystem::equivalent(own, core, error))
+            return false;
+        NOX_CORE_WARN("Scripts: taking the Nox.ScriptCore that came with this program instead ({})", own.generic_string());
+        core = own;
+        return load();
     }
 
     void ScriptEngine::UnloadProjectAssembly()
@@ -312,9 +324,6 @@ namespace Nox
         std::filesystem::path core, game, editor;
         if (!FindAssemblies(core, game)) return false;
         FindEditorAssembly(editor);
-        const auto build = StageAssemblies({ core, game, editor }, Project::GetActiveProjectDirectory() / "Intermediate/LoadedScripts");
-        if (!build) return false;
-
         // The jobs the scripts started run code of the assemblies about to go: they finish first, or the reload waits.
         if (!s_Backend->WaitForJobs(2000))
         {
@@ -339,7 +348,7 @@ namespace Nox
         }
 
         // Atomic hot-reload: if the new build fails to load, the running module and its live instances stay untouched.
-        if (!s_Backend->LoadModule(build->CoreAssembly, build->GameAssembly, build->EditorAssembly))
+        if (!LoadAssemblies(core, game, editor, true))
             return false;
 
         s_Instances.clear();

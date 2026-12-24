@@ -371,6 +371,38 @@ static void TestSplineMeshBuilder()
     CHECK(validMesh(deformed) && deformed.Positions.size() >= src.Positions.size() * 5,
           "DeformSubmeshAlongSpline repeats source mesh cleanly ({} verts)", deformed.Positions.size());
 
+    // A mesh of two submeshes, the second a short piece in the middle of the first: laid out in the same tiles, at the same place in
+    // each of them; and more than 256 tiles.
+    {
+        Nox::SplineCurve straight;
+        straight.AddKnot({ { 0.0, 0.0, 0.0 } });
+        straight.AddKnot({ { 0.0, 0.0, 60000.0 } });
+        Nox::SplineSourceSubmesh piece = src;
+        for (glm::vec3& p : piece.Positions)
+            p.z = 90.0f + p.z * 0.1f; // 90 .. 110 of 0 .. 200
+        Nox::SplineMeshDeformParams whole;
+        float extentMin = std::numeric_limits<float>::max(), extentMax = std::numeric_limits<float>::lowest();
+        Nox::SplineMeshBuilder::MeasureForwardExtent(src.Positions, whole.ForwardAxis, extentMin, extentMax);
+        Nox::SplineMeshBuilder::MeasureForwardExtent(piece.Positions, whole.ForwardAxis, extentMin, extentMax);
+        whole.SourceForwardMin = extentMin;
+        whole.SourceForwardMax = extentMax;
+        const auto longPart = Nox::SplineMeshBuilder::DeformSubmeshAlongSpline(straight, src, whole);
+        const auto shortPart = Nox::SplineMeshBuilder::DeformSubmeshAlongSpline(straight, piece, whole);
+        CHECK(longPart.RepeatCount == 300 && shortPart.RepeatCount == 300 && shortPart.WantedRepeatCount == 300,
+              "Both submeshes repeat 300 times ({} and {})", longPart.RepeatCount, shortPart.RepeatCount);
+        bool inPlace = shortPart.Positions.size() == piece.Positions.size() * 300;
+        for (size_t v = 0; v < shortPart.Positions.size() && inPlace; ++v)
+        {
+            const float expected = static_cast<float>(v / piece.Positions.size()) * 200.0f + piece.Positions[v % piece.Positions.size()].z;
+            inPlace = std::abs(shortPart.Positions[v].z - expected) < 0.05f;
+        }
+        CHECK(inPlace, "The short submesh keeps its place in every tile");
+        whole.MaxRepeatCount = 100;
+        const auto capped = Nox::SplineMeshBuilder::DeformSubmeshAlongSpline(straight, src, whole);
+        CHECK(capped.RepeatCount == 100 && capped.WantedRepeatCount == 300 && std::abs(capped.Positions.back().z - 60000.0f) < 0.05f,
+              "MaxRepeatCount stretches the copies over the whole spline and says so");
+    }
+
     // 3. 2D Box2D chain collider sampling (open chain + ghost vertices + closed loop)
     Nox::SplineCurve curve2d;
     curve2d.SetDimension(Nox::SplineDimension::PlaneXY);

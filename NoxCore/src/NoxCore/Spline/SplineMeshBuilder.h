@@ -52,6 +52,8 @@ namespace Nox
         std::vector<glm::vec4> Colors;
         std::vector<uint32_t>  Indices;
         uint32_t               MaterialIndex = 0;
+        uint32_t               RepeatCount = 0;       // how often the source was laid along the span
+        uint32_t               WantedRepeatCount = 0; // how often it would be without MaxRepeatCount (more: the copies are stretched)
 
         bool Empty() const { return Positions.empty() || Indices.empty(); }
     };
@@ -66,7 +68,11 @@ namespace Nox
         float              RollStartDegrees = 0.0f;
         float              RollEndDegrees = 0.0f;
         glm::vec2          UvScale{ 1.0f, 1.0f };
-        uint32_t           MaxRepeatCount = 256;
+        uint32_t           MaxRepeatCount = 65536; // Guards memory; the caller lowers it for heavy source meshes
+        // The whole source mesh's extent along ForwardAxis (MeasureForwardExtent over all its submeshes), so every submesh is laid
+        // out in the same tiles and keeps its place in them. Max <= Min: measured from the submesh alone.
+        float              SourceForwardMin = 0.0f;
+        float              SourceForwardMax = 0.0f;
     };
 
     struct SplineProfileParams
@@ -109,6 +115,9 @@ namespace Nox
     class SplineMeshBuilder
     {
     public:
+        // Widens [min, max] by the positions' extent along the forward axis (start with min > max).
+        static void MeasureForwardExtent(const std::vector<glm::vec3>& positions, SplineForwardAxis axis, float& min, float& max);
+
         // Deforms a source CPU submesh along `curve` in curve-local space. Safe on any thread (JobSystem-friendly).
         static SplineMeshBuildResult DeformSubmeshAlongSpline(
             const SplineCurve& curve,

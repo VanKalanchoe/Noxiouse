@@ -7,6 +7,7 @@
 #include "NoxCore/Reflection/ComponentReflection.h"
 #include "NoxCore/Reflection/ReflectionBinary.h"
 #include "NoxCore/Reflection/ReflectionYaml.h"
+#include "NoxCore/Scene/FirstPersonView.h"
 
 static void TestReflection()
 {
@@ -23,7 +24,7 @@ static void TestReflection()
     CHECK(reg.FindByName("PointLightComponent") == pointDesc && reg.FindByName("pointlightcomponent") == pointDesc,
           "FindByName matches exact and case-insensitive names");
     CHECK(reg.FindById(HashTypeName("SpotLightComponent")) == spotDesc, "FindById matches stable 64-bit FNV-1a TypeId");
-    CHECK(pointDesc && pointDesc->Fields.size() == 8 && spotDesc && spotDesc->Fields.size() == 10,
+    CHECK(pointDesc && pointDesc->Fields.size() == 9 && spotDesc && spotDesc->Fields.size() == 11,
           "idempotent registration keeps exact field counts (Point={}, Spot={})",
           pointDesc ? pointDesc->Fields.size() : 0, spotDesc ? spotDesc->Fields.size() : 0);
     CHECK(pointDesc && pointDesc->HasFlag(TypeFlags::Component) && pointDesc->HasFlag(TypeFlags::Removable) && pointDesc->HasFlag(TypeFlags::McpEditable),
@@ -97,6 +98,8 @@ static void TestReflection()
     slc.OuterAngle = 35.0f;
     slc.Radius = 12.5f;
     slc.ShadowSamples = 6u;
+    CHECK(plc.VolumetricScattering == 1.0f && slc.VolumetricScattering == 1.0f, "a light brightens the volumetric fog as usual by default");
+    slc.VolumetricScattering = 0.25f;
 
     const std::string ptYaml = emitToYaml(*pointDesc, &plc);
     CHECK(ptYaml.find("Color: [0.25, 0.5, 0.75]") != std::string::npos &&
@@ -126,7 +129,7 @@ static void TestReflection()
     CHECK(std::abs(slcLoaded.Color.g - 0.8f) < 1e-5f && std::abs(slcLoaded.Intensity - 120.0f) < 1e-5f &&
           std::abs(slcLoaded.Range - 2500.0f) < 1e-4f && std::abs(slcLoaded.InnerAngle - 15.0f) < 1e-5f &&
           std::abs(slcLoaded.OuterAngle - 35.0f) < 1e-5f && std::abs(slcLoaded.Radius - 12.5f) < 1e-5f &&
-          slcLoaded.ShadowSamples == 6u,
+          slcLoaded.ShadowSamples == 6u && std::abs(slcLoaded.VolumetricScattering - 0.25f) < 1e-5f,
           "SpotLightComponent round-trips losslessly through ReflectionYaml");
 
     // EnvironmentLightComponent: VisibleIf, enum, and legacy MoonIntensity==0.03 migration
@@ -181,6 +184,34 @@ static void TestReflection()
               ppLoaded.Settings.Outlines && std::abs(ppLoaded.Settings.OutlineColor.b - 0.3f) < 1e-5f &&
               ppLoaded.Settings.LutPath == "LUTs/Filmic.png",
               "PostProcessVolumeComponent + nested PostProcessSettings round-trip losslessly");
+    }
+
+    // Volumes over each other (Blend Weight): values in between, an effect only one of them has by its strength, one colour table at a time.
+    {
+        PostProcessSettings under, over;
+        under.Bloom = true;
+        under.BloomIntensity = 0.2f;
+        under.LutPath = "A.png";
+        over.Saturation = 0.0f;
+        over.DepthOfField = true;
+        over.FocusDistanceMeters = 3.0f;
+        over.LutPath = "B.png";
+        CHECK(BlendPostProcess(under, over, 0.0f) == under && BlendPostProcess(under, over, 1.0f) == over, "post process: weights 0 and 1 are the volumes themselves");
+        {
+            // The hands' own field of view: a point on the picture's edge at 45 degrees lands on the edge at 60; the scale moves it along
+            // its line of sight only.
+            const glm::dmat4 camera = glm::translate(glm::dmat4(1.0), glm::dvec3(100000.0, 50.0, -7.0)) * glm::rotate(glm::dmat4(1.0), 0.7, glm::dvec3(0.0, 1.0, 0.0));
+            const double wide = glm::radians(60.0), narrow = glm::radians(45.0);
+            const auto seen = [&](double scale) {
+                return glm::dvec3(glm::inverse(camera) * FirstPersonTransform(camera, wide, narrow, scale) * camera * glm::dvec4(0.0, 40.0 * std::tan(narrow * 0.5), -40.0, 1.0));
+            };
+            CHECK(std::abs(seen(1.0).y / -seen(1.0).z - std::tan(wide * 0.5)) < 1e-6 && std::abs(seen(1.0).z + 40.0) < 1e-6, "first person: the edge of its view is the edge of the picture");
+            CHECK(std::abs(seen(0.25).y / -seen(0.25).z - std::tan(wide * 0.5)) < 1e-6 && std::abs(seen(0.25).z + 10.0) < 1e-6, "first person: nearer, looks the same");
+        }
+        const PostProcessSettings part = BlendPostProcess(under, over, 0.25f);
+        CHECK(std::abs(part.Saturation - 0.75f) < 1e-5f && part.Bloom && std::abs(part.BloomIntensity - 0.15f) < 1e-5f, "post process: a quarter of the way");
+        CHECK(part.DepthOfField && std::abs(part.MaxBlurPixels - 4.0f) < 1e-4f && std::abs(part.FocusDistanceMeters - 3.0f) < 1e-5f, "post process: a blur comes by its strength, focused where it should be");
+        CHECK(part.LutPath == "A.png" && std::abs(part.LutStrength - 0.5f) < 1e-5f && BlendPostProcess(under, over, 0.75f).LutPath == "B.png", "post process: one colour table at a time");
     }
 
     // Flattened struct round-trip: ImpactSoundComponent (AudioSpatialSettings) & AcousticProbeVolumeComponent (AcousticBakeSettings)
@@ -436,6 +467,13 @@ static void TestReflection()
                   uiYamlDst.WorldPixelSize == glm::ivec2(1920, 1080) &&
                   std::abs(uiYamlDst.EmissiveIntensity - 1.75f) < 1e-4f,
                   "UIDocumentComponent YAML round-trips cleanly");
+            UIDocumentComponent uiGlass{}, uiGlassDst{};
+            uiGlass.Curvature = -0.4f;
+            uiGlass.Tear = 0.25f;
+            uiGlass.Shade = 0.6f;
+            ReflectionYaml::DeserializeFields(YAML::Load(emitToYaml(*uiDocDesc, &uiGlass)), *uiDocDesc, &uiGlassDst);
+            CHECK(uiGlassDst.Curvature == -0.4f && uiGlassDst.Tear == 0.25f && uiGlassDst.Shade == 0.6f && uiGlassDst.Glow == 0.0f,
+                  "UIDocumentComponent's screen effect round-trips");
 
             std::vector<uint8_t> uiBytes;
             CHECK(ReflectionBinary::SerializeFields(uiBytes, *uiDocDesc, &uiSrc), "UIDocumentComponent binary serializes");
