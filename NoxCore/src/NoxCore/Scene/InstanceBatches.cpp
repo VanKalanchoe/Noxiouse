@@ -60,10 +60,19 @@ namespace Nox
             return false;
         Batch& batch = found->second;
         const bool turned = rotations.size() >= positions.size();
+        const size_t kept = std::min(batch.Transforms.size(), positions.size());
         batch.Transforms.resize(positions.size());
+        // Only the copies that moved go to the renderer (Sync): a copy set where it already is costs a compare, not a GPU scene
+        // update, so a batch whose copies mostly stand still (backed-up belts) is cheap.
         for (size_t i = 0; i < positions.size(); ++i)
-            batch.Transforms[i] = CopyMatrix(positions[i], turned ? rotations[i] : glm::vec3(0.0f), batch.Scale);
-        batch.TransformsChanged = true;
+        {
+            const glm::dmat4 matrix = CopyMatrix(positions[i], turned ? rotations[i] : glm::vec3(0.0f), batch.Scale);
+            if (i < kept && batch.Transforms[i] == matrix)
+                continue;
+            batch.Transforms[i] = matrix;
+            if (i < batch.Registered)
+                batch.Moved.push_back(static_cast<uint32_t>(i));
+        }
         return true;
     }
 
@@ -94,7 +103,7 @@ namespace Nox
                     renderer.RemoveMeshInstances(batch.Instances);
                 batch.Instances.clear();
                 batch.Registered = 0;
-                batch.TransformsChanged = true;
+                batch.Moved.clear();
             }
 
             const uint32_t wanted = static_cast<uint32_t>(batch.Transforms.size());
@@ -108,15 +117,18 @@ namespace Nox
                 batch.Registered = wanted;
             }
 
-            // The copies that have instances follow their transforms.
-            if (batch.TransformsChanged && batch.InstancesPerCopy > 0)
+            // The copies with instances that moved since the last frame follow their transforms.
+            if (batch.InstancesPerCopy > 0)
             {
                 const std::span<const uint32_t> instances(batch.Instances);
-                for (uint32_t copy = 0; copy < batch.Registered; ++copy)
-                    renderer.SetMeshInstancesTransform(instances.subspan(static_cast<size_t>(copy) * batch.InstancesPerCopy, batch.InstancesPerCopy),
-                                                       batch.Transforms[copy]);
+                for (uint32_t copy : batch.Moved)
+                {
+                    if (copy < batch.Registered)
+                        renderer.SetMeshInstancesTransform(instances.subspan(static_cast<size_t>(copy) * batch.InstancesPerCopy, batch.InstancesPerCopy),
+                                                           batch.Transforms[copy]);
+                }
             }
-            batch.TransformsChanged = false;
+            batch.Moved.clear();
 
             // More copies: registered within the frame's budget (at their current transform), the rest next frame.
             while (batch.Registered < wanted && budget > 0)

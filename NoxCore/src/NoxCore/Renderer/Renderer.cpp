@@ -7512,8 +7512,10 @@ namespace Nox
             // 1. This frame slot's instance buffer (the build reads it on the GPU)
             if (!m_rtInstanceBuffers[currentFrameIndex] || m_rtInstanceBuffers[currentFrameIndex].getSize() < instanceBufferSize)
             {
+                // With room to grow (twice the instances), so a scene that keeps adding instances does not make a new buffer
+                // every frame.
                 m_rtInstanceBuffers[currentFrameIndex] = m_device.createBuffer(nri::BufferDesc{
-                    .size = std::max(instanceBufferSize, static_cast<uint64_t>(64 * 1024)),
+                    .size = std::max(instanceBufferSize * 2, static_cast<uint64_t>(64 * 1024)),
                     .usage = NRI_BUFFER_USAGE_ACCELERATION_STRUCTURE_INSTANCE
                 });
             }
@@ -7545,6 +7547,14 @@ namespace Nox
                 m_tlasScratchBuffer.reset();
 
                 m_sceneTLASCapacity = std::max(instanceCount * 2, 64u);
+
+                // Storage and scratch for the capacity, not for this frame's count: sized to the count, every added instance
+                // that grew the structure's size went through here again -- a waitIdle and new buffers (a stall of 8-10 ms each
+                // time a game spawned meshes, measured with belts adding an item every half second).
+                ASBuildDesc capacityDesc = m_tlasBuildDesc;
+                capacityDesc.instances.instanceCount = m_sceneTLASCapacity;
+                const NriAccelerationStructureBuildDesc capacityDescC = capacityDesc.toNri();
+                tlasSizes = nriGetAccelerationStructureBuildSizes(m_device.handle(), &capacityDescC);
 
                 m_tlasBuffer = m_device.createBuffer(nri::BufferDesc{
                     .size = tlasSizes.accelerationStructureSize,

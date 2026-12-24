@@ -1,0 +1,114 @@
+diff --git a/NoxCore/src/NoxCore/Renderer/Renderer.cpp b/NoxCore/src/NoxCore/Renderer/Renderer.cpp
+index bdf55d2..1d9947c 100644
+--- a/NoxCore/src/NoxCore/Renderer/Renderer.cpp
++++ b/NoxCore/src/NoxCore/Renderer/Renderer.cpp
+@@ -7512,8 +7512,10 @@ namespace Nox
+             // 1. This frame slot's instance buffer (the build reads it on the GPU)
+             if (!m_rtInstanceBuffers[currentFrameIndex] || m_rtInstanceBuffers[currentFrameIndex].getSize() < instanceBufferSize)
+             {
++                // With room to grow (twice the instances), so a scene that keeps adding instances does not make a new buffer
++                // every frame.
+                 m_rtInstanceBuffers[currentFrameIndex] = m_device.createBuffer(nri::BufferDesc{
+-                    .size = std::max(instanceBufferSize, static_cast<uint64_t>(64 * 1024)),
++                    .size = std::max(instanceBufferSize * 2, static_cast<uint64_t>(64 * 1024)),
+                     .usage = NRI_BUFFER_USAGE_ACCELERATION_STRUCTURE_INSTANCE
+                 });
+             }
+@@ -7546,6 +7548,14 @@ namespace Nox
+ 
+                 m_sceneTLASCapacity = std::max(instanceCount * 2, 64u);
+ 
++                // Storage and scratch for the capacity, not for this frame's count: sized to the count, every added instance
++                // that grew the structure's size went through here again -- a waitIdle and new buffers (a stall of 8-10 ms each
++                // time a game spawned meshes, measured with belts adding an item every half second).
++                ASBuildDesc capacityDesc = m_tlasBuildDesc;
++                capacityDesc.instances.instanceCount = m_sceneTLASCapacity;
++                const NriAccelerationStructureBuildDesc capacityDescC = capacityDesc.toNri();
++                tlasSizes = nriGetAccelerationStructureBuildSizes(m_device.handle(), &capacityDescC);
++
+                 m_tlasBuffer = m_device.createBuffer(nri::BufferDesc{
+                     .size = tlasSizes.accelerationStructureSize,
+                     .usage = NRI_BUFFER_USAGE_ACCELERATION_STRUCTURE
+diff --git a/NoxCore/src/NoxCore/Scene/InstanceBatches.cpp b/NoxCore/src/NoxCore/Scene/InstanceBatches.cpp
+index 102a9d9..019eae4 100644
+--- a/NoxCore/src/NoxCore/Scene/InstanceBatches.cpp
++++ b/NoxCore/src/NoxCore/Scene/InstanceBatches.cpp
+@@ -60,10 +60,19 @@ namespace Nox
+             return false;
+         Batch& batch = found->second;
+         const bool turned = rotations.size() >= positions.size();
++        const size_t kept = std::min(batch.Transforms.size(), positions.size());
+         batch.Transforms.resize(positions.size());
++        // Only the copies that moved go to the renderer (Sync): a copy set where it already is costs a compare, not a GPU scene
++        // update, so a batch whose copies mostly stand still (backed-up belts) is cheap.
+         for (size_t i = 0; i < positions.size(); ++i)
+-            batch.Transforms[i] = CopyMatrix(positions[i], turned ? rotations[i] : glm::vec3(0.0f), batch.Scale);
+-        batch.TransformsChanged = true;
++        {
++            const glm::dmat4 matrix = CopyMatrix(positions[i], turned ? rotations[i] : glm::vec3(0.0f), batch.Scale);
++            if (i < kept && batch.Transforms[i] == matrix)
++                continue;
++            batch.Transforms[i] = matrix;
++            if (i < batch.Registered)
++                batch.Moved.push_back(static_cast<uint32_t>(i));
++        }
+         return true;
+     }
+ 
+@@ -94,7 +103,7 @@ namespace Nox
+                     renderer.RemoveMeshInstances(batch.Instances);
+                 batch.Instances.clear();
+                 batch.Registered = 0;
+-                batch.TransformsChanged = true;
++                batch.Moved.clear();
+             }
+ 
+             const uint32_t wanted = static_cast<uint32_t>(batch.Transforms.size());
+@@ -108,15 +117,18 @@ namespace Nox
+                 batch.Registered = wanted;
+             }
+ 
+-            // The copies that have instances follow their transforms.
+-            if (batch.TransformsChanged && batch.InstancesPerCopy > 0)
++            // The copies with instances that moved since the last frame follow their transforms.
++            if (batch.InstancesPerCopy > 0)
+             {
+                 const std::span<const uint32_t> instances(batch.Instances);
+-                for (uint32_t copy = 0; copy < batch.Registered; ++copy)
+-                    renderer.SetMeshInstancesTransform(instances.subspan(static_cast<size_t>(copy) * batch.InstancesPerCopy, batch.InstancesPerCopy),
+-                                                       batch.Transforms[copy]);
++                for (uint32_t copy : batch.Moved)
++                {
++                    if (copy < batch.Registered)
++                        renderer.SetMeshInstancesTransform(instances.subspan(static_cast<size_t>(copy) * batch.InstancesPerCopy, batch.InstancesPerCopy),
++                                                           batch.Transforms[copy]);
++                }
+             }
+-            batch.TransformsChanged = false;
++            batch.Moved.clear();
+ 
+             // More copies: registered within the frame's budget (at their current transform), the rest next frame.
+             while (batch.Registered < wanted && budget > 0)
+diff --git a/NoxCore/src/NoxCore/Scene/InstanceBatches.h b/NoxCore/src/NoxCore/Scene/InstanceBatches.h
+index 0e90a74..f762020 100644
+--- a/NoxCore/src/NoxCore/Scene/InstanceBatches.h
++++ b/NoxCore/src/NoxCore/Scene/InstanceBatches.h
+@@ -32,7 +32,8 @@ namespace Nox
+         bool Exists(uint32_t batch) const { return m_Batches.contains(batch); }
+ 
+         // The copies from now on: one per position, turned by the Euler angles in radians (as a Transform's Rotation) beside it
+-        // (rotations may be empty: not turned). Fewer than before removes the rest, more adds copies.
++        // (rotations may be empty: not turned). Fewer than before removes the rest, more adds copies. Only copies whose transform
++        // changed reach the renderer.
+         bool SetTransforms(uint32_t batch, std::span<const glm::dvec3> positions, std::span<const glm::vec3> rotations);
+         uint32_t GetCount(uint32_t batch) const;
+ 
+@@ -61,7 +62,7 @@ namespace Nox
+             std::vector<uint32_t> Instances;          // GPU instances: InstancesPerCopy per registered copy, in copy order
+             uint32_t InstancesPerCopy = 0;            // the mesh's drawn submeshes (known once the first copy is registered)
+             uint32_t Registered = 0;                  // copies with instances
+-            bool TransformsChanged = false;
++            std::vector<uint32_t> Moved;              // registered copies whose transform changed since the last Sync
+         };
+ 
+         void RemoveInstances(Renderer& renderer, Batch& batch);
