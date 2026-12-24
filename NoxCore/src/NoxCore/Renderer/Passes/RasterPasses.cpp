@@ -187,6 +187,7 @@ namespace Nox
         size_t count = 0;
         uint64_t scratchSize = 0;
         std::vector<std::pair<ASBuildDesc, NriAccelerationStructure>> builds;
+        std::vector<NriAccelerationStructure> measured; // of them, those in `queries`, in the same order
         std::vector<BlasCompactionQuery>& queries = m_blasCompactionQueries[frameIndex];
         queries.clear();
         std::vector<shaderio::ClusterIndexJob> clusterJobs;
@@ -246,7 +247,10 @@ namespace Nox
             scratchSize = std::max(scratchSize, nriGetAccelerationStructureBuildSizes(m_device.handle(), &descC).buildScratchSize);
             builds.emplace_back(desc, selection.Target);
             if (!build.fastBuild) // (built without ALLOW_COMPACTION: nothing to measure)
+            {
                 queries.push_back({ build.blasId, build.meshSlot, selection.Serial });
+                measured.push_back(selection.Target);
+            }
             m_gpuScene.SetMeshBlas(build.meshSlot, nriGetAccelerationStructureDeviceAddress(selection.Target));
         }
 
@@ -274,7 +278,7 @@ namespace Nox
         // Reads the geometry streams, which the frame's submission waits on the upload timeline for.
         m_renderGraph.AddPass("BLAS Build", RGPassFlags::NeverCull,
             [&](RGBuilder&) {},
-            [this, copies = std::move(copies), builds = std::move(builds), queryPool = &m_blasCompactionQueryPools[frameIndex],
+            [this, copies = std::move(copies), builds = std::move(builds), measured = std::move(measured), queryPool = &m_blasCompactionQueryPools[frameIndex],
              jobCount = static_cast<uint32_t>(clusterJobs.size())](RGPassContext& context)
             {
                 nri::CommandBuffer& cmd = context.Cmd();
@@ -312,17 +316,19 @@ namespace Nox
 
                 if (builds.empty())
                     return;
-                cmd.resetQueries(*queryPool, 0, static_cast<uint32_t>(builds.size()));
-                std::vector<NriAccelerationStructure> built;
-                built.reserve(builds.size());
                 for (const auto& [desc, blas] : builds)
                 {
                     const NriAccelerationStructureBuildDesc descC = desc.toNri();
                     nriCmdBuildAccelerationStructure(cmd.handle(), &descC, m_blasScratch.getDeviceAddress(), blas);
                     nriCmdAccelerationStructureBarrier(cmd.handle(), NRI_AS_BARRIER_BUILD_TO_BUILD);
-                    built.push_back(blas);
                 }
-                nriCmdWriteCompactedSizes(cmd.handle(), built.data(), static_cast<uint32_t>(built.size()), queryPool->handle(), 0);
+                // Only those built to be compacted, one for each of the frame slot's queries: a fast build among them would shift the sizes
+                // to the wrong meshes, which are then copied into structures too small for them (a hung GPU).
+                if (!measured.empty())
+                {
+                    cmd.resetQueries(*queryPool, 0, static_cast<uint32_t>(measured.size()));
+                    nriCmdWriteCompactedSizes(cmd.handle(), measured.data(), static_cast<uint32_t>(measured.size()), queryPool->handle(), 0);
+                }
             });
     }
 

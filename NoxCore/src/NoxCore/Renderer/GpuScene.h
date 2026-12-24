@@ -267,7 +267,7 @@ namespace Nox
             bool Hidden = false; // SetInstanceHidden: in no bucket, not in the TLAS
             bool RayTracedOnly = false; // AddInstance: in m_RayTracedOnly instead of a bucket (when not hidden)
             bool NoRayTracing = false;  // AddInstance: rasterized only, omitted from TLAS/shadows (editor proxy meshes)
-            bool Distant = false;       // AddInstance: far away -- not ray traced, and no cached shadow map or probe is redrawn for it
+            bool Distant = false;       // AddInstance: far away -- no cached shadow map or probe is redrawn for it
             bool EditorProxy = false;   // AddInstance: drawn post-tonemap in m_EditorProxyInstances, omitted from scene/PiP/TLAS
             bool InEditorProxyList = false;
             uint32_t EditorProxyIndex = 0;

@@ -2306,7 +2306,8 @@ namespace Nox
             if (farLand > 0.0f && !m_VoxelFarLand)
                 m_VoxelFarLand = std::make_shared<VoxelFarLandMeshes>();
             if (m_VoxelFarLand)
-                m_VoxelFarLand->Sync(*m_renderer, m_VoxelWorld, farLand, m_VoxelWorldEntity, rebound);
+                m_VoxelFarLand->Sync(*m_renderer, m_VoxelWorld, farLand, m_VoxelWorldEntity, rebound,
+                                     (chunkMeshes || m_renderer->GetVoxelRayTracing()) && m_renderer->IsSceneTlasUsed());
         }
 
         // 3. Added, changed and removed mesh entities. An entity whose assets are not loaded yet stays pending (the
