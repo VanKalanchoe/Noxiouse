@@ -52,6 +52,7 @@ namespace Nox
         std::vector<ProjectLibrary::TemplateInfo> m_Templates;
         std::map<std::filesystem::path, Ref<Texture2D>> m_Pictures; // template pictures by path
         bool m_Opening = false;
+        float m_DiskCheckTimer = 0.0f;
         std::unique_ptr<ProjectManagerView> m_View;
     };
 }

@@ -1630,7 +1630,9 @@ namespace Nox
         scene.AddFolder(lighting);
 
         Entity sky = scene.CreateEntity("Sky");
-        sky.AddComponent<EnvironmentLightComponent>().Source = EnvironmentSource::ProceduralSky;
+        auto& skyEnv = sky.AddComponent<EnvironmentLightComponent>();
+        skyEnv.Source = EnvironmentSource::ProceduralSky;
+        skyEnv.HeightFog = true;
         sky.AddComponent<FolderComponent>(lighting);
 
         Entity sun = scene.CreateEntity("Sun");
@@ -1645,7 +1647,9 @@ namespace Nox
             auto& instance = floor.AddComponent<ModelInstanceComponent>();
             instance.Model = plane;
             instance.AtFileLayout = true;
-            floor.GetComponent<TransformComponent>().Scale = glm::vec3(50.0f, 1.0f, 50.0f);
+            auto& floorTransform = floor.GetComponent<TransformComponent>();
+            floorTransform.Translation = glm::dvec3(0.0, 0.0, 0.0);
+            floorTransform.Scale = glm::vec3(50.0f, 1.0f, 50.0f);
             floor.MarkTransformDirty();
             if (const AssetHandle grid = GetWorldGridMaterial(); grid != 0)
                 floor.AddComponent<MaterialComponent>().MaterialAssets = { grid };
@@ -1715,8 +1719,8 @@ namespace Nox
         std::error_code error;
         std::filesystem::create_directories(assetDirectory / folder, error);
 
-        // The texture: one metre, 1024 pixels -- a mid grey, a line every 10 cm and a darker, wider one on the metre (its edges, so the
-        // tiles join into one line), a medium one at 50 cm. Mipmapped on import: the lines fade into the grey far away instead of shimmering.
+        // UE5-style WorldGrid texture: one 5 m x 5 m tile (1024 px) on a clean light neutral grey --
+        // bold dark border every 5 m (aligning with the 10 m viewport grid), crisp 1 m lines, and faint 50 cm subdivisions.
         const std::filesystem::path texturePath = folder / "WorldGrid.png";
         if (!std::filesystem::exists(assetDirectory / texturePath, error))
         {
@@ -1724,22 +1728,23 @@ namespace Nox
             std::vector<uint8_t> pixels(size * size * 3);
             auto lineShade = [](int p) -> int
             {
-                const int fromMetre = std::min(p, size - 1 - p);         // distance to the tile's edge
-                if (fromMetre < 3)
-                    return 70;                                           // the metre
-                const int fromHalf = std::abs(p - size / 2);
-                if (fromHalf < 2)
-                    return 92;                                           // 50 cm
-                const int tenth = size / 10;
-                const int fromTenth = std::min(p % tenth, tenth - p % tenth);
-                if (fromTenth < 1 || (p % tenth == 0))
-                    return 108;                                          // 10 cm
+                const int fromMajor = std::min(p, size - 1 - p); // 5 m crisp UE 5.8 major border (thin, not thick black bars)
+                if (fromMajor < 3)
+                    return 112;
+                // 5 subdivisions of 1 m each
+                const double mDist = std::abs(std::fmod(static_cast<double>(p) * 5.0 / size + 0.5, 1.0) - 0.5) * (size / 5.0);
+                if (mDist < 1.2)
+                    return 156; // 1 m crisp line
+                // 10 subdivisions of 50 cm each
+                const double halfDist = std::abs(std::fmod(static_cast<double>(p) * 10.0 / size + 0.5, 1.0) - 0.5) * (size / 10.0);
+                if (halfDist < 0.7)
+                    return 186; // 50 cm subtle line
                 return 0;
             };
             for (int y = 0; y < size; ++y)
                 for (int x = 0; x < size; ++x)
                 {
-                    int shade = 128;
+                    int shade = 206;
                     const int a = lineShade(x), b = lineShade(y);
                     if (a != 0)
                         shade = std::min(shade, a);
@@ -1763,41 +1768,98 @@ namespace Nox
             return 0;
         }
 
-        // The graph: the pixel's world position in metres, its X and Z as the texture's UV (World Position -> Divide -> Component Mask
-        // -> Texture Sample -> Base Color; Roughness 0.85).
+        // True UE 5.8 triplanar WorldAlignedTexture graph: blends XZ (floor), XY (N/S walls), and ZY (E/W walls)
+        // by abs(PixelNormal)^8 so floors, ramps, and vertical walls all show crisp 1 m / 5 m squares with zero stretching.
         const std::filesystem::path graphPath = folder / "WorldGrid.nmatgraph";
         if (!std::filesystem::exists(assetDirectory / graphPath, error))
         {
+            const float tileUnits = WorldUnits::FromMeters(5.0f);
+            const uint64_t texId = static_cast<uint64_t>(texture);
             const std::string graph = std::format(
                 "Domain: MaterialGraph\n"
                 "OutputNode: 1\n"
-                "NextNodeId: 7\n"
+                "NextNodeId: 18\n"
                 "Nodes:\n"
-                "  - Id: 1\n    Type: Material Output\n    Position: [900, 0]\n    Properties:\n      []\n"
+                "  - Id: 1\n    Type: Material Output\n    Position: [1200, 0]\n    Properties:\n      []\n"
                 "  - Id: 2\n    Type: World Position\n    Position: [0, 0]\n    Properties:\n      []\n"
                 "  - Id: 3\n    Type: Divide\n    Position: [180, 0]\n    Properties:\n"
                 "      - Name: A\n        Value:\n          Float: 0\n"
                 "      - Name: B\n        Value:\n          Float: {}\n"
-                "  - Id: 4\n    Type: Component Mask\n    Position: [360, 0]\n    Properties:\n"
+                "  - Id: 4\n    Type: Component Mask\n    Position: [360, -140]\n    Properties:\n"
                 "      - Name: R\n        Value:\n          Bool: true\n"
                 "      - Name: G\n        Value:\n          Bool: false\n"
                 "      - Name: B\n        Value:\n          Bool: true\n"
                 "      - Name: A\n        Value:\n          Bool: false\n"
-                "  - Id: 5\n    Type: Texture Sample\n    Position: [560, 0]\n    Properties:\n"
+                "  - Id: 5\n    Type: Texture Sample\n    Position: [560, -140]\n    Properties:\n"
                 "      - Name: Texture\n        Value:\n          U64: {}\n"
                 "      - Name: Parameter Name\n        Value:\n          Str: Grid\n"
                 "      - Name: Normal Map\n        Value:\n          Bool: false\n"
-                "  - Id: 6\n    Type: Constant\n    Position: [560, 260]\n    Properties:\n"
-                "      - Name: Value\n        Value:\n          Float: 0.85\n"
+                "  - Id: 6\n    Type: Constant\n    Position: [960, 260]\n    Properties:\n"
+                "      - Name: Value\n        Value:\n          Float: 0.78\n"
+                "  - Id: 7\n    Type: Component Mask\n    Position: [360, 0]\n    Properties:\n"
+                "      - Name: R\n        Value:\n          Bool: true\n"
+                "      - Name: G\n        Value:\n          Bool: true\n"
+                "      - Name: B\n        Value:\n          Bool: false\n"
+                "      - Name: A\n        Value:\n          Bool: false\n"
+                "  - Id: 8\n    Type: Texture Sample\n    Position: [560, 0]\n    Properties:\n"
+                "      - Name: Texture\n        Value:\n          U64: {}\n"
+                "      - Name: Parameter Name\n        Value:\n          Str: Grid\n"
+                "      - Name: Normal Map\n        Value:\n          Bool: false\n"
+                "  - Id: 9\n    Type: Component Mask\n    Position: [360, 140]\n    Properties:\n"
+                "      - Name: R\n        Value:\n          Bool: false\n"
+                "      - Name: G\n        Value:\n          Bool: true\n"
+                "      - Name: B\n        Value:\n          Bool: true\n"
+                "      - Name: A\n        Value:\n          Bool: false\n"
+                "  - Id: 10\n    Type: Texture Sample\n    Position: [560, 140]\n    Properties:\n"
+                "      - Name: Texture\n        Value:\n          U64: {}\n"
+                "      - Name: Parameter Name\n        Value:\n          Str: Grid\n"
+                "      - Name: Normal Map\n        Value:\n          Bool: false\n"
+                "  - Id: 11\n    Type: Pixel Normal\n    Position: [0, 320]\n    Properties:\n      []\n"
+                "  - Id: 12\n    Type: Abs\n    Position: [180, 320]\n    Properties:\n      []\n"
+                "  - Id: 13\n    Type: Power\n    Position: [360, 320]\n    Properties:\n"
+                "      - Name: Base\n        Value:\n          Float: 0\n"
+                "      - Name: Exponent\n        Value:\n          Float: 8\n"
+                "  - Id: 14\n    Type: Component Mask\n    Position: [560, 300]\n    Properties:\n"
+                "      - Name: R\n        Value:\n          Bool: true\n"
+                "      - Name: G\n        Value:\n          Bool: false\n"
+                "      - Name: B\n        Value:\n          Bool: false\n"
+                "      - Name: A\n        Value:\n          Bool: false\n"
+                "  - Id: 15\n    Type: Component Mask\n    Position: [560, 420]\n    Properties:\n"
+                "      - Name: R\n        Value:\n          Bool: false\n"
+                "      - Name: G\n        Value:\n          Bool: true\n"
+                "      - Name: B\n        Value:\n          Bool: false\n"
+                "      - Name: A\n        Value:\n          Bool: false\n"
+                "  - Id: 16\n    Type: Lerp\n    Position: [780, 60]\n    Properties:\n"
+                "      - Name: A\n        Value:\n          Float: 0\n"
+                "      - Name: B\n        Value:\n          Float: 1\n"
+                "      - Name: Alpha\n        Value:\n          Float: 0.5\n"
+                "  - Id: 17\n    Type: Lerp\n    Position: [980, 0]\n    Properties:\n"
+                "      - Name: A\n        Value:\n          Float: 0\n"
+                "      - Name: B\n        Value:\n          Float: 1\n"
+                "      - Name: Alpha\n        Value:\n          Float: 0.5\n"
                 "Links:\n"
                 "  - FromNode: 2\n    FromPin: 0\n    ToNode: 3\n    ToPin: 0\n"
                 "  - FromNode: 3\n    FromPin: 0\n    ToNode: 4\n    ToPin: 0\n"
                 "  - FromNode: 4\n    FromPin: 0\n    ToNode: 5\n    ToPin: 0\n"
-                "  - FromNode: 5\n    FromPin: 0\n    ToNode: 1\n    ToPin: 0\n"
+                "  - FromNode: 3\n    FromPin: 0\n    ToNode: 7\n    ToPin: 0\n"
+                "  - FromNode: 7\n    FromPin: 0\n    ToNode: 8\n    ToPin: 0\n"
+                "  - FromNode: 3\n    FromPin: 0\n    ToNode: 9\n    ToPin: 0\n"
+                "  - FromNode: 9\n    FromPin: 0\n    ToNode: 10\n    ToPin: 0\n"
+                "  - FromNode: 11\n    FromPin: 0\n    ToNode: 12\n    ToPin: 0\n"
+                "  - FromNode: 12\n    FromPin: 0\n    ToNode: 13\n    ToPin: 0\n"
+                "  - FromNode: 13\n    FromPin: 0\n    ToNode: 14\n    ToPin: 0\n"
+                "  - FromNode: 13\n    FromPin: 0\n    ToNode: 15\n    ToPin: 0\n"
+                "  - FromNode: 8\n    FromPin: 0\n    ToNode: 16\n    ToPin: 0\n"
+                "  - FromNode: 10\n    FromPin: 0\n    ToNode: 16\n    ToPin: 1\n"
+                "  - FromNode: 14\n    FromPin: 0\n    ToNode: 16\n    ToPin: 2\n"
+                "  - FromNode: 16\n    FromPin: 0\n    ToNode: 17\n    ToPin: 0\n"
+                "  - FromNode: 5\n    FromPin: 0\n    ToNode: 17\n    ToPin: 1\n"
+                "  - FromNode: 15\n    FromPin: 0\n    ToNode: 17\n    ToPin: 2\n"
+                "  - FromNode: 17\n    FromPin: 0\n    ToNode: 1\n    ToPin: 0\n"
                 "  - FromNode: 6\n    FromPin: 0\n    ToNode: 1\n    ToPin: 2\n"
                 "Parameters:\n"
                 "  []\n",
-                WorldUnits::FromMeters(1.0f), static_cast<uint64_t>(texture));
+                tileUnits, texId, texId, texId);
             std::ofstream(assetDirectory / graphPath, std::ios::binary | std::ios::trunc) << graph;
         }
         if (assets->FindHandleByPath(graphPath, AssetType::MaterialGraph) == 0 && assets->RegisterExistingFile(graphPath, AssetType::MaterialGraph) == 0)
@@ -4049,6 +4111,29 @@ namespace Nox
                     for (int axis = 1; axis < 8; axis <<= 1)
                         if (!(i & axis))
                             m_Renderer2D->DrawXRayLine(corners[i], corners[i | axis], colour);
+
+                if (!m_ViewportTools.ShowProbeGrid) continue;
+                const auto n = Renderer::IrradianceGridCounts(volume.Extents,
+                    {glm::length(glm::vec3(world[0])), glm::length(glm::vec3(world[1])), glm::length(glm::vec3(world[2]))}, volume.ProbeSpacing);
+                const bool active = m_Renderer->activeIrradianceVolumeId() == uint64_t(selected.GetUUID());
+                const auto extents = glm::max(volume.Extents, glm::vec3(.001f));
+                const auto cell = 2.f * extents / glm::vec3(n - 1u);
+                // Bound the overlay cost, keeping both outer faces of each axis in the sample.
+                const auto samples = n.x * n.y * n.z <= 3000u ? n : glm::min(n, glm::uvec3(14));
+                for (uint32_t z = 0; z < samples.z; ++z)
+                    for (uint32_t y = 0; y < samples.y; ++y)
+                        for (uint32_t x = 0; x < samples.x; ++x)
+                        {
+                            const auto index = glm::uvec3(x,y,z) * (n - 1u) / (samples - 1u);
+                            const auto pos = glm::vec3(world * glm::vec4(glm::vec3(index) * cell - extents, 1.f));
+                            const bool ready = active && m_Renderer->irradianceProbeReady((index.z * n.y + index.y) * n.x + index.x);
+                            const auto tint = ready ? colour : glm::vec4(.7f,.76f,.85f,.55f);
+                            for (int axis = 0; axis < 2; ++axis)
+                            {
+                                const auto arm = glm::vec3(world[axis]) * cell[axis] * .025f;
+                                m_Renderer2D->DrawXRayLine(pos - arm, pos + arm, tint);
+                            }
+                        }
             }
 
             // SplineComponent viewport debug visualization (2D & 3D, LWC-safe via ToRenderSpace).
@@ -6707,6 +6792,25 @@ namespace Nox
         registry.Register(AssetType::InputMappingContext, [](AssetHandle handle) -> std::unique_ptr<AssetEditor> { return std::make_unique<InputMappingContextEditor>(handle); });
         registry.Register(AssetType::SpriteFrames, [](AssetHandle handle) -> std::unique_ptr<AssetEditor> { return std::make_unique<SpriteFramesEditor>(handle); });
         registry.Register(AssetType::TileSet, [](AssetHandle handle) -> std::unique_ptr<AssetEditor> { return std::make_unique<TileSetEditor>(handle); });
+        registry.Register(AssetType::VoxelWorldGenerator, [this](AssetHandle handle) -> std::unique_ptr<AssetEditor>
+        {
+            // The map shows the open scene's world: its seed and voxel size.
+            return std::make_unique<WorldGeneratorEditor>(handle, [this, handle](int32_t& seed, float& voxelSize)
+            {
+                if (!m_ActiveScene)
+                    return false;
+                for (const auto entity : m_ActiveScene->GetAllEntitiesWith<VoxelWorldComponent>())
+                {
+                    const VoxelWorldComponent& world = Entity{ entity, m_ActiveScene.get() }.GetComponent<VoxelWorldComponent>();
+                    if (world.Generator != handle)
+                        continue;
+                    seed = world.Seed;
+                    voxelSize = world.VoxelSize;
+                    return true;
+                }
+                return false;
+            });
+        });
         registry.Register(AssetType::Timeline, [this](AssetHandle handle) -> std::unique_ptr<AssetEditor>
         {
             TimelineEditor::Hooks timelineHooks;
@@ -6792,25 +6896,6 @@ namespace Nox
             m_ScriptBuilder.RequestBuild();
             const std::string where = Project::GetActive()->GetConfig().ScriptsDirectory.generic_string() + "/";
             Notify(message.empty() ? NoxUI::UINotificationSeverity::Success : NoxUI::UINotificationSeverity::Warning, "Scripts folder moved",
-        registry.Register(AssetType::VoxelWorldGenerator, [this](AssetHandle handle) -> std::unique_ptr<AssetEditor>
-        {
-            // The map shows the open scene's world: its seed and voxel size.
-            return std::make_unique<WorldGeneratorEditor>(handle, [this, handle](int32_t& seed, float& voxelSize)
-            {
-                if (!m_ActiveScene)
-                    return false;
-                for (const auto entity : m_ActiveScene->GetAllEntitiesWith<VoxelWorldComponent>())
-                {
-                    const VoxelWorldComponent& world = Entity{ entity, m_ActiveScene.get() }.GetComponent<VoxelWorldComponent>();
-                    if (world.Generator != handle)
-                        continue;
-                    seed = world.Seed;
-                    voxelSize = world.VoxelSize;
-                    return true;
-                }
-                return false;
-            });
-        });
                    message.empty() ? "The C# scripts are in " + where + " now; building them." : message);
             return message.empty() ? "Moved to " + where + "." : message;
         };

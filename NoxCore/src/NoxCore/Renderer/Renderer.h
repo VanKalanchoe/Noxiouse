@@ -258,7 +258,7 @@ namespace Nox
     {
         glm::vec3 SunDirection{ 0.0f, 1.0f, 0.0f }; // world space, towards the sun
         glm::vec3 SunIlluminance{ 1.0f };           // the directional light's color * intensity
-        glm::vec3 GroundAlbedo{ 0.3f };
+        glm::vec3 GroundAlbedo{ 0.34f, 0.42f, 0.54f };
         float RayleighScale = 1.0f;                 // air: the blue of the sky, the red of sunsets
         float MieScale = 1.0f;                      // haze / aerosols: the bright glow around the sun
         float OzoneScale = 1.0f;                    // the blue tint of twilight
@@ -3128,7 +3128,7 @@ namespace Nox
 
         // EditorLayer Settings
         uint32_t m_debugMode = 0;
-        uint32_t m_tonemapMode = 8; // RTXPT SampleUI explicitly defaults to Hable UC2
+        uint32_t m_tonemapMode = 3; // ACES Filmic with exposure boost (ACES_Hill_ExposureBoost, matching UE 5.8 brightness)
         float m_viewportExposureCompensation = 0.0f;
         float m_manualEV100 = 2.0f; // DefaultManualEV100 (Components.h)
         bool m_autoExposure = false;

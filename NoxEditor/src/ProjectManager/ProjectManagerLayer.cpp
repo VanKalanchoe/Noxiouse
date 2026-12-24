@@ -69,6 +69,8 @@ namespace Nox
         callbacks.Remove = [this](const std::string& id)
         {
             ProjectLibrary::ForgetRecentProject(id);
+            if (m_View)
+                m_View->ShowError("");
             RefreshEntries();
             ShowProjects();
         };
@@ -153,8 +155,34 @@ namespace Nox
                 Renderer::DeferAssetRelease(picture);
     }
 
-    void ProjectManagerLayer::OnUpdate(Timestep /*ts*/)
+    void ProjectManagerLayer::OnUpdate(Timestep ts)
     {
+        if (m_Opening || !m_View)
+            return;
+
+        // Live-detect projects moved or deleted on disk while Project Manager is open so their cards
+        // immediately gray out as "Not found on disk" without waiting for a click.
+        m_DiskCheckTimer += ts.GetSeconds();
+        if (m_DiskCheckTimer < 1.0f)
+            return;
+        m_DiskCheckTimer = 0.0f;
+
+        bool changed = false;
+        std::error_code error;
+        for (const Entry& entry : m_Projects)
+        {
+            const bool existsNow = std::filesystem::exists(entry.File, error);
+            if (existsNow != entry.Exists)
+            {
+                changed = true;
+                break;
+            }
+        }
+        if (changed)
+        {
+            RefreshEntries();
+            ShowProjects();
+        }
     }
 
     Ref<Texture2D> ProjectManagerLayer::TemplatePicture(const std::filesystem::path& picture)

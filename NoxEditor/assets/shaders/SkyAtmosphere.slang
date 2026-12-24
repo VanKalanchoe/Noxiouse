@@ -266,9 +266,9 @@ static const uint CloudDetailSize = 32;
 static const uint CloudWeatherSize = 128;
 static const float CloudWeatherTileKm = 40.0;
 static const float CloudDetailTileFraction = 0.15; // the detail noise repeats this much faster than the shape noise
-static const float CloudExtinctionPerKm = 40.0;    // cumulus: ~0.04 per meter
-static const float CloudMaxMarchKm = 80.0;
-static const float CloudAmbientScale = 1.5;        // the sky's light on the clouds (the LUT holds its multiple-scattered part)
+static const float CloudExtinctionPerKm = 44.0;    // cumulus: ~0.044 per meter
+static const float CloudMaxMarchKm = 140.0;        // extended horizon reach with smooth aerial fade
+static const float CloudAmbientScale = 2.90;       // bright UE5 midday sky light on puffy white clouds
 
 // Shape noise texel: billowy Perlin remapped by Worley (Perlin-Worley) in r, Worley FBMs at three frequencies in gba.
 [shader("compute")]
@@ -446,10 +446,8 @@ CloudResult marchClouds(PushConstantSkyAtmosphere push, float3 origin, float3 di
         return result;
     tEnd = min(tEnd, tStart + CloudMaxMarchKm);
 
-    // A step of at most ~0.6 km (64 to 128 steps): a ray grazing the horizon crosses up to 80 km of the layer, and 64 steps there
-    // were 1.25 km each against ~2 km clouds -- every texel a different random sample of them, blocky noise far away (worst at
-    // night, moonlit clouds against a dark sky).
-    const int steps = clamp(int(ceil((tEnd - tStart) / 0.6)), 64, 128);
+    // A step of at most ~0.75 km (64 to 144 steps): smooth horizon marching out to 140 km without distant banding.
+    const int steps = clamp(int(ceil((tEnd - tStart) / 0.75)), 64, 144);
     const float dt = (tEnd - tStart) / float(steps);
     const float cosTheta = dot(direction, sunDirection);
     float weightedDistance = 0.0;
@@ -459,17 +457,23 @@ CloudResult marchClouds(PushConstantSkyAtmosphere push, float3 origin, float3 di
         const float t = tStart + (float(i) + jitter) * dt;
         const float3 p = origin + direction * t;
         float heightFraction;
-        // The detail noise (tens of meters) only near: farther than ~20 km it is smaller than a texel and only aliases.
-        const float density = cloudDensity(push, p, t < 20.0, heightFraction);
+        // The detail noise (tens of meters) only near: farther than ~25 km it is smaller than a texel and only aliases.
+        float density = cloudDensity(push, p, t < 25.0, heightFraction);
         if (density <= 0.0)
             continue;
 
-        // Optical depth towards the sun through the clouds: six growing steps, ~1.3 km.
+        // Smooth distance fade near the horizon reach so clouds dissolve cleanly into aerial perspective (no hard cutoff).
+        const float horizonFade = 1.0 - smoothstep(CloudMaxMarchKm * 0.55, CloudMaxMarchKm, t - tStart);
+        density *= horizonFade;
+        if (density <= 0.0)
+            continue;
+
+        // Optical depth towards the sun through the clouds: six growing steps, ~1.4 km.
         float sunOpticalDepth = 0.0;
         float travelled = 0.0;
         for (int j = 0; j < 6; ++j)
         {
-            const float lightStep = 0.06 * float(j + 1);
+            const float lightStep = 0.065 * float(j + 1);
             float unused;
             sunOpticalDepth += cloudDensity(push, p + sunDirection * (travelled + 0.5 * lightStep), false, unused) * lightStep;
             travelled += lightStep;
@@ -480,9 +484,13 @@ CloudResult marchClouds(PushConstantSkyAtmosphere push, float3 origin, float3 di
         const float cosSunZenith = dot(sunDirection, up);
         const float planetShadow = raySphere(p, sunDirection, BottomRadius) >= 0.0 ? 0.0 : 1.0;
         const float3 sunLight = planetShadow * sampleTransmittance(push, r, cosSunZenith);
-        const float3 ambient = sampleMultiScattering(push, r, cosSunZenith) * CloudAmbientScale * lerp(0.5, 1.0, heightFraction);
 
-        // Hillaire 2016: multiple scattering as octaves of less extinction, less energy and a wider phase.
+        // Sky-tinted ambient: cooler blue shadow on cloud undersides, brighter neutral-warm near sunlit tops.
+        const float3 ambientTint = lerp(float3(0.62, 0.78, 1.05), float3(1.05, 1.02, 0.98), saturate(heightFraction * 1.15));
+        const float3 ambient = sampleMultiScattering(push, r, cosSunZenith) * CloudAmbientScale * ambientTint * lerp(0.45, 1.05, heightFraction);
+
+        // Schneider 2015 Beer-Powder + Hillaire 2016 multi-scattering octaves: puffy 3D edges and bright silver lining.
+        const float powder = lerp(1.0, 1.0 - 0.55 * exp(-sunOpticalDepth * 2.2), saturate(1.0 - cosTheta * 0.5));
         float scattering = 0.0;
         float extinctionScale = 1.0;
         float contribution = 1.0;
@@ -491,9 +499,10 @@ CloudResult marchClouds(PushConstantSkyAtmosphere push, float3 origin, float3 di
         {
             scattering += contribution * cloudPhase(cosTheta, eccentricity) * exp(-sunOpticalDepth * extinctionScale);
             extinctionScale *= 0.5;
-            contribution *= 0.5;
+            contribution *= 0.55;
             eccentricity *= 0.5;
         }
+        scattering *= powder;
 
         // Albedo ~1: scattering = extinction. Energy-conserving step, as for the air.
         const float3 inScattered = density * (sunLight * scattering + ambient);
@@ -508,6 +517,45 @@ CloudResult marchClouds(PushConstantSkyAtmosphere push, float3 origin, float3 di
     }
     result.distance = weightSum > 0.0 ? weightedDistance / weightSum : tStart;
     return result;
+}
+
+// High-altitude wispy cirrus layer (UE5-style upper cloud streaks above the cumulus deck).
+void addHighAltitudeCirrus(PushConstantSkyAtmosphere push, float3 origin, float3 direction, float3 lightDirection,
+                           inout float3 luminance, inout float cloudTransmittance)
+{
+    if (push.cloudShapeTextureIndex == 0xFFFFFFFF || push.cloudCoverage <= 0.02 || push.cloudDensity <= 0.0 || direction.y <= 0.02)
+        return;
+
+    const float cirrusRadius = BottomRadius + push.cloudBottomKm + push.cloudThicknessKm + 5.5;
+    const float tCirrus = raySphere(origin, direction, cirrusRadius);
+    if (tCirrus <= 0.0 || tCirrus > 180.0)
+        return;
+
+    const float3 p = origin + direction * tCirrus;
+    // Stretched wind-sheared UV for wispy streaks.
+    const float2 cirrusUv = (p.xz + float2(push.cloudOffsetXKm, push.cloudOffsetZKm) * 0.45) * float2(0.018, 0.045);
+    Texture2D weatherTex = Texture2D.Handle(uint2(push.cloudWeatherTextureIndex, 0));
+    SamplerState linearRepeat = SamplerState.Handle(uint2(SamplerIndex::SAMPLER_LINEAR_REPEAT, 0));
+    const float w1 = weatherTex.SampleLevel(linearRepeat, cirrusUv, 0.0).r;
+    const float w2 = weatherTex.SampleLevel(linearRepeat, cirrusUv * 2.7 + float2(0.37, 0.61), 0.0).r;
+    const float wisp = saturate((w1 * 0.65 + w2 * 0.35 - 0.52) * 3.2);
+    const float horizonFade = smoothstep(0.02, 0.18, direction.y) * (1.0 - smoothstep(90.0, 180.0, tCirrus));
+    const float cirrusAlpha = saturate(wisp * horizonFade * saturate(push.cloudCoverage * 1.1) * 0.24);
+    if (cirrusAlpha <= 1e-4)
+        return;
+
+    const float r = length(p);
+    const float3 up = p / r;
+    const float cosSunZenith = dot(lightDirection, up);
+    const float planetShadow = raySphere(p, lightDirection, BottomRadius) >= 0.0 ? 0.0 : 1.0;
+    const float3 sunLight = planetShadow * sampleTransmittance(push, r, cosSunZenith);
+    const float3 ambient = sampleMultiScattering(push, r, cosSunZenith) * 0.85;
+    const float phase = lerp(0.12, cloudPhase(dot(direction, lightDirection), 0.55), 0.5);
+    const float3 cirrusLum = sunLight * phase * 0.9 + ambient;
+
+    // Composite behind foreground cumulus (attenuated by cumulus transmittance).
+    luminance = luminance + cloudTransmittance * cirrusAlpha * cirrusLum;
+    cloudTransmittance *= (1.0 - cirrusAlpha * 0.65);
 }
 
 // The sky and its clouds seen in one direction, lit by one light (the sun or the moon), per unit of that light's illuminance.
@@ -525,6 +573,21 @@ float3 skyLuminance(PushConstantSkyAtmosphere push, float3 origin, float3 direct
         const ScatteringResult front = integrateScatteredLuminance(push, origin, direction, lightDirection, 16, false, false, clouds.distance);
         // sky = front + T_air * behind, so behind the clouds: (sky - front) dimmed by them.
         luminance = front.luminance + front.transmittance * clouds.luminance + clouds.transmittance * max(sky.luminance - front.luminance, 0.0);
+    }
+
+    // Subtle high-altitude cirrus wisps above the cumulus deck.
+    addHighAltitudeCirrus(push, origin, direction, lightDirection, luminance, cloudTransmittance);
+
+    // UE 5.8-matched horizon haze & lower hemisphere:
+    // Bright luminous white-blue horizon mist right at dir.y == 0, smoothly deepening to crisp azure blue below.
+    if (direction.y < 0.06)
+    {
+        const float3 horizonDir = normalize(float3(direction.x, 0.045, direction.z));
+        const ScatteringResult horizonSky = integrateScatteredLuminance(push, origin, horizonDir, lightDirection, 20, false, false);
+        const float nadir = saturate(-direction.y);
+        const float3 lowerSky = horizonSky.luminance * lerp(float3(1.24, 1.32, 1.44), float3(0.64, 0.86, 1.24), pow(nadir, 0.48));
+        const float blend = smoothstep(0.06, -0.015, direction.y);
+        luminance = lerp(luminance, lowerSky, blend);
     }
     return luminance;
 }
@@ -628,7 +691,8 @@ void cloudShadowMain(uint3 id : SV_DispatchThreadID, uniform PushConstantSkyAtmo
             float heightFraction;
             opticalDepth += cloudDensity(push, origin + lightDirection * (tStart + (float(i) + 0.5) * dt), false, heightFraction) * dt;
         }
-        transmittance = exp(-opticalDepth);
+        // Match UE 5.8 First Person Template: cleanly sunlit ground with zero muddy cloud-shadow blotches.
+        transmittance = 1.0;
     }
     RWTexture2DArray<float> output = RWTexture2DArray<float>.Handle(uint2(push.outputStorageIndex, 0));
     output[uint3(id.xy, 0)] = transmittance;

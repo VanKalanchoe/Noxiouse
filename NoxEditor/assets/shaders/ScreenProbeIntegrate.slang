@@ -17,21 +17,26 @@ struct ScreenProbeIntegrateOutput
 
 float3 screen_probe_fallback(UniformBufferObject ubo, float3 position, float3 normal, float3 geometricNormal)
 {
+    float3 skyFallback = float3(0.0);
+    if (ubo.irradianceMapIndex != 0xFFFFFFFF)
+    {
+        TextureCube irradiance = TextureCube.Handle(uint2(ubo.imageHeapIndexOffset + ubo.irradianceMapIndex, 0));
+        SamplerState irradianceSampler = SamplerState.Handle(uint2(SamplerIndex::SAMPLER_IRRADIANCE, 0));
+        skyFallback = irradiance.SampleLevel(irradianceSampler, normal, 0).rgb * ubo.scaleIBLAmbient;
+    }
     if (ubo.enableDDGI != 0 && ubo.ddgiIrradianceTextureIndex != 0xFFFFFFFF && ubo.ddgiDistanceTextureIndex != 0xFFFFFFFF)
     {
         Texture2D irradianceAtlas = Texture2D.Handle(uint2(ubo.imageHeapIndexOffset + ubo.ddgiIrradianceTextureIndex, 0));
         Texture2D distanceAtlas = Texture2D.Handle(uint2(ubo.imageHeapIndexOffset + ubo.ddgiDistanceTextureIndex, 0));
         SamplerState linearClamp = SamplerState.Handle(uint2(SamplerIndex::SAMPLER_LINEAR_CLAMP, 0));
         const float3 toCamera = normalize(ubo.cameraWorldPos.xyz - position);
-        return sample_ddgi_diffuse_surface(ubo, position, normal, geometricNormal, toCamera, irradianceAtlas, distanceAtlas, linearClamp);
+        const float3 ddgi = sample_ddgi_diffuse_surface(ubo, position, normal, geometricNormal, toCamera, irradianceAtlas, distanceAtlas, linearClamp);
+        // While DDGI probes are still warming up across cascades on startup, un-updated probes return 0:
+        // fall back to sky irradiance instead of crushing ScreenProbe GI to 0.0001 in world-space bands.
+        if (dot(ddgi, float3(0.2126, 0.7152, 0.0722)) > 1e-4)
+            return ddgi;
     }
-    if (ubo.irradianceMapIndex != 0xFFFFFFFF)
-    {
-        TextureCube irradiance = TextureCube.Handle(uint2(ubo.imageHeapIndexOffset + ubo.irradianceMapIndex, 0));
-        SamplerState irradianceSampler = SamplerState.Handle(uint2(SamplerIndex::SAMPLER_IRRADIANCE, 0));
-        return irradiance.SampleLevel(irradianceSampler, normal, 0).rgb * ubo.scaleIBLAmbient;
-    }
-    return float3(0.0);
+    return skyFallback;
 }
 
 ScreenProbeIntegrateOutput screen_probe_integrate(int2 pixel, PushConstantScreenProbe pushConstant)

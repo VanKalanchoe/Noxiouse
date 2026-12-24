@@ -92,6 +92,7 @@ namespace Nox
         bool ShowSplines = true;
         bool ShowNavMesh = true;
         bool ShowLightGizmos = true;
+        bool ShowProbeGrid = true;
         bool ShowReferenceFigure = false;
         bool ReferenceFigureAtCursor = false;
         glm::dvec3 ReferenceFigurePosition{ 0.0 };
@@ -201,6 +202,7 @@ namespace Nox
         bool HandleSplineEditPointerMove(const NoxUI::UIPointerEvent& e);
         bool HandleSplineEditPointerUp(const NoxUI::UIPointerEvent& e);
         void DrawAxisIndicator(NoxUI::UIDrawList& drawList) const;
+        void DrawSunRotationOverlay(NoxUI::UIDrawList& drawList) const;
         void DrawMeasureOverlay(NoxUI::UIDrawList& drawList) const;
         void DrawMeasureLine(NoxUI::UIDrawList& drawList, const glm::mat4& view, const glm::mat4& projection,
                              const glm::vec3& startRender, const glm::vec3& endRender, float minimumLength) const;
@@ -216,6 +218,11 @@ namespace Nox
 
         bool m_LeftTracking = false;
         NoxUI::UIVec2 m_LeftDownPos{ 0.0f, 0.0f };
+
+        bool m_SunRotateActive = false;
+        NoxUI::UIVec2 m_SunRotateLastPos{ 0.0f, 0.0f };
+        float m_SunRotateAzimuth = 0.0f;
+        float m_SunRotateElevation = 0.0f;
 
         glm::mat4 m_DragInitialWorldRender{ 1.0f };
         glm::mat4 m_DragInitialEntityWorldRender{ 1.0f };

@@ -94,8 +94,8 @@ namespace Nox
         case AssetType::InputMappingContext: return { "Input Context", NoxUI::ThemeColor("AssetInputContext", { 0.98f, 0.56f, 0.46f, 1.0f }) };
         case AssetType::SpriteFrames:      return { "Sprite Frames", NoxUI::ThemeColor("AssetSpriteFrames", { 0.96f, 0.50f, 0.62f, 1.0f }) };
         case AssetType::TileSet:           return { "Tile Set",       NoxUI::ThemeColor("AssetTileSet", { 0.56f, 0.80f, 0.50f, 1.0f }) };
-        default:                           return { "File",           NoxUI::ThemeColor("AssetFile", { 0.62f, 0.66f, 0.74f, 1.0f }) };
         case AssetType::VoxelWorldGenerator: return { "World Generator", NoxUI::ThemeColor("AssetWorldGenerator", { 0.46f, 0.76f, 0.40f, 1.0f }) };
+        default:                           return { "File",           NoxUI::ThemeColor("AssetFile", { 0.62f, 0.66f, 0.74f, 1.0f }) };
         }
     }
 
@@ -309,7 +309,6 @@ namespace Nox
         case AssetType::TileSet:
             Assets2D::DrawIcon(d, type, c, s, t, color);
             break;
-        case AssetType::MaterialShader:
         case AssetType::VoxelWorldGenerator:
         {
             // Two peaks on the ground, the sun above them.
@@ -319,6 +318,7 @@ namespace Nox
             d.AddRoundedRect({ c.x + s * 0.18f, c.y - s * 0.36f }, { c.x + s * 0.34f, c.y - s * 0.20f }, color, glm::vec4(s * 0.08f));
             break;
         }
+        case AssetType::MaterialShader:
         default:
         {
             // A page with "</>" (shader code, a script) or folded corner lines (any other file).
@@ -2376,7 +2376,6 @@ namespace Nox
         AdoptNewFile(path);
     }
 
-    void ContentBrowserPanel::AddTextureItems2D(std::vector<NoxUI::UIMenuItem>& items, AssetHandle handle, const AssetMetadata& metadata)
     void ContentBrowserPanel::CreateWorldGenerator()
     {
         const std::filesystem::path path = UniquePath(m_CurrentDirectory, "NewWorldGenerator", ".nvoxgen");
@@ -2388,6 +2387,7 @@ namespace Nox
         AdoptNewFile(path);
     }
 
+    void ContentBrowserPanel::AddTextureItems2D(std::vector<NoxUI::UIMenuItem>& items, AssetHandle handle, const AssetMetadata& metadata)
     {
         items.push_back({ "Pixel Art", "", [this, handle, on = !metadata.TextureSpec.pixelArt]()
         {
@@ -2979,7 +2979,13 @@ namespace Nox
             std::string fileName = state->FileName.empty() ? relativeSource.stem().string() + defaultExtension : state->FileName;
             if (std::filesystem::path(fileName).extension().empty())
                 fileName += defaultExtension;
-            const std::filesystem::path destination = relativeSource.parent_path() / "Meshes" / fileName;
+            // Always organize imported meshes/materials/textures into a per-model subfolder (<parent>/<stem>/)
+            // unless the source file is already sitting inside a folder named after it (external imports already do that).
+            std::filesystem::path outputRoot = relativeSource.parent_path();
+            const std::string modelStem = relativeSource.stem().string();
+            if (ToLower(outputRoot.filename().string()) != ToLower(modelStem))
+                outputRoot /= modelStem;
+            const std::filesystem::path destination = outputRoot / "Meshes" / fileName;
             if (!assets->ImportModel(relativeSource, destination, state->Settings))
             {
                 Notify(NoxUI::UINotificationSeverity::Error, "Import failed", relativeSource.filename().string() + " -- see the Output Log.");
@@ -3055,6 +3061,8 @@ namespace Nox
                           "Frame animations cut from sprite sheets, played by an Animated Sprite." });
         items.push_back({ "Tile Set", "", [this]() { CreateAsset2D(AssetType::TileSet, 0); }, false, true, false, false,
                           "Pictures cut into tiles with collision, terrains and animation, painted with a Tilemap." });
+        items.push_back({ "World Generator", "", [this]() { CreateWorldGenerator(); }, false, true, false, false,
+                          "A Voxel World's land: its biomes and their share, colours, plants, rivers and houses." });
         items.push_back({ "UI Screen (.nui)", "", [this]() { CreateUIDocument(); }, false, true, false, false,
                           "NoxUI declarative screen (.nui): edited visually in UI Studio and auto-cooked to .nuib binary on package." });
         items.push_back({ "", "", {}, true });
@@ -3062,8 +3070,6 @@ namespace Nox
                           "Something the player does (Jump, Move, Look): its value type, triggers and modifiers. Scripts read it by its name." });
         items.push_back({ "Input Mapping Context", "", [this]() { CreateInputMappingContext(); }, false, true, false, false,
                           "Keys, mouse and gamepad bound to Input Actions; turned on with a priority (Project Settings > Input, or a script)." });
-        items.push_back({ "World Generator", "", [this]() { CreateWorldGenerator(); }, false, true, false, false,
-                          "A Voxel World's land: its biomes and their share, colours, plants, rivers and houses." });
         items.push_back({ "", "", {}, true });
         items.push_back({ "C# Script", "", [this]() { CreateScript(); }, false, true, false, false,
                           "A behaviour class from the template, in the project's scripts folder." });

@@ -590,7 +590,7 @@ namespace Nox
                 if (onChange) onChange();
                 if (mutate) mutate(false);
             });
-        AddRow(label + " (" + unit.Suffix + ")", vec, tooltip);
+        AddRow(label, vec, tooltip + " (" + unit.Suffix + ")");
         NoxUI::AppendSync(*Raw(vec), [vec = Raw(vec), worldVec, factor = unit.Factor]()
         {
             if (!vec->IsEditing())

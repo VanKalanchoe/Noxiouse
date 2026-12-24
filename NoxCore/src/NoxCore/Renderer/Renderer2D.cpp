@@ -1520,9 +1520,10 @@ namespace Nox
     shaderio::PushConstantGrid Renderer2D::MakeGrid(const glm::dvec3& focus, const glm::dvec3& renderOrigin, float cell, int planeAxis,
                                                     float cameraDistance)
     {
-        constexpr int steps = 8;
+        constexpr int steps = 10;
         constexpr int gridSize = 200;
-        constexpr float divisionLevelBias = -0.2f;
+        // UE 5.8 density: keep 1 m minor cells + 10 m major lines visible out to ~70 m before morphing up to 10 m / 100 m.
+        constexpr float divisionLevelBias = -0.85f;
         constexpr float divisionLevelMin = 0.0f;
         constexpr float divisionLevelMax = 2.0f;
 

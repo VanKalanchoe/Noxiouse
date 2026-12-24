@@ -1016,6 +1016,13 @@ namespace Nox
             return;
 
         const bool isPlay = m_Ctx.IsPlayModeFn && m_Ctx.IsPlayModeFn();
+        const bool ctrlL = !isPlay && (Input::IsKeyDown(Key::LeftControl) || Input::IsKeyDown(Key::RightControl)) && Input::IsKeyDown(Key::L);
+        if (!ctrlL && m_SunRotateActive)
+        {
+            m_SunRotateActive = false;
+            if (m_Ctx.OnSceneMutated)
+                m_Ctx.OnSceneMutated();
+        }
         if (!isPlay && !m_Ctx.Camera->IsOrthographic() && m_Ctx.Tools->ViewTurn.Active)
         {
             auto& vt = m_Ctx.Tools->ViewTurn;
@@ -1033,6 +1040,51 @@ namespace Nox
 
         if (!m_Ctx.Tools)
             return false;
+
+        // UE5-style Ctrl + L + mouse drag: interactively rotate the scene's sun (DirectionalLight).
+        const bool isPlayForSun = m_Ctx.IsPlayModeFn && m_Ctx.IsPlayModeFn();
+        const bool ctrlHeld = Input::IsKeyDown(Key::LeftControl) || Input::IsKeyDown(Key::RightControl);
+        if (!isPlayForSun && ctrlHeld && Input::IsKeyDown(Key::L) && m_Ctx.ActiveScene && *m_Ctx.ActiveScene)
+        {
+            Scene& scene = **m_Ctx.ActiveScene;
+            Entity sunEntity{};
+            auto dirView = scene.GetAllEntitiesWith<TransformComponent, DirectionalLightComponent>();
+            for (auto handle : dirView)
+            {
+                sunEntity = Entity{ handle, &scene };
+                break;
+            }
+            if (sunEntity)
+            {
+                auto& tc = sunEntity.GetComponent<TransformComponent>();
+                if (!m_SunRotateActive)
+                {
+                    // Directional light shines along local -Z; vector *toward* the sun is local +Z.
+                    const glm::vec3 towardSun = glm::normalize(glm::quat(tc.Rotation) * glm::vec3(0.0f, 0.0f, 1.0f));
+                    m_SunRotateAzimuth = std::atan2(towardSun.x, towardSun.z);
+                    m_SunRotateElevation = std::asin(glm::clamp(towardSun.y, -1.0f, 1.0f));
+                    m_SunRotateLastPos = e.Position;
+                    m_SunRotateActive = true;
+                }
+                else
+                {
+                    const float dx = e.Position.x - m_SunRotateLastPos.x;
+                    const float dy = e.Position.y - m_SunRotateLastPos.y;
+                    m_SunRotateLastPos = e.Position;
+                    m_SunRotateAzimuth += dx * 0.006f;
+                    m_SunRotateElevation = glm::clamp(m_SunRotateElevation - dy * 0.006f, glm::radians(-40.0f), glm::radians(89.0f));
+                    const float cosEl = std::cos(m_SunRotateElevation);
+                    const glm::vec3 towardSun = glm::normalize(glm::vec3(
+                        cosEl * std::sin(m_SunRotateAzimuth),
+                        std::sin(m_SunRotateElevation),
+                        cosEl * std::cos(m_SunRotateAzimuth)
+                    ));
+                    tc.Rotation = glm::eulerAngles(glm::quatLookAt(-towardSun, glm::vec3(0.0f, 1.0f, 0.0f)));
+                    sunEntity.MarkTransformDirty();
+                }
+                return true;
+            }
+        }
 
         if (m_Ctx.Tools->GizmoUsing)
         {
@@ -2469,6 +2521,36 @@ namespace Nox
                                  { 0.0f, 0.0f, 3.0f, 3.0f });
     }
 
+    void ViewportCanvas::DrawSunRotationOverlay(NoxUI::UIDrawList& drawList) const
+    {
+        if (!m_SunRotateActive)
+            return;
+
+        const NoxUI::UIRect& b = GetBounds();
+        const float elevDeg = glm::degrees(m_SunRotateElevation);
+        float azimDeg = std::fmod(glm::degrees(m_SunRotateAzimuth), 360.0f);
+        if (azimDeg < 0.0f)
+            azimDeg += 360.0f;
+
+        const char* phase = elevDeg < -6.0f ? "Night"
+                          : elevDeg < 2.0f  ? "Twilight"
+                          : elevDeg < 16.0f ? "Golden Hour"
+                                            : "Daylight";
+
+        char label[128];
+        std::snprintf(label, sizeof(label), "Sun  El %.0f deg  Az %.0f deg  (%s)", elevDeg, azimDeg, phase);
+
+        const float pillW = 264.0f;
+        const float pillH = 26.0f;
+        const float x0 = b.Min.x + (b.Width() - pillW) * 0.5f;
+        const float y0 = b.Min.y + 44.0f;
+        const glm::vec4 bg = { 0.07f, 0.08f, 0.11f, 0.86f };
+        const glm::vec4 accent = elevDeg < 0.0f ? glm::vec4(0.55f, 0.72f, 1.0f, 0.95f)
+                                                : glm::vec4(1.0f, 0.78f, 0.34f, 0.95f);
+        drawList.AddRoundedRect({ x0, y0 }, { x0 + pillW, y0 + pillH }, bg, glm::vec4(13.0f), 1.0f, accent);
+        drawList.AddText(label, nullptr, { x0 + 14.0f, y0 + 6.0f }, 12.5f, { 0.95f, 0.96f, 0.99f, 1.0f });
+    }
+
     void ViewportCanvas::OnPaint(NoxUI::UIDrawList& drawList, const NoxUI::UITheme&)
     {
         const NoxUI::UIRect& b = GetBounds();
@@ -2497,6 +2579,7 @@ namespace Nox
         DrawMeasureOverlay(drawList);
         DrawAxisIndicator(drawList);
         DrawCameraPreviewPiP(drawList);
+        DrawSunRotationOverlay(drawList);
 
         if (m_Ctx.ShowActiveFrameFn && m_Ctx.ShowActiveFrameFn())
         {
@@ -3142,6 +3225,7 @@ namespace Nox
             { "Every viewport", "", {}, false, false, false, true },
             { "Physics Colliders", "", [tools]() { tools->ShowPhysicsColliders = !tools->ShowPhysicsColliders; }, false, true, tools->ShowPhysicsColliders },
             { "Light & Camera Gizmos", "", [tools]() { tools->ShowLightGizmos = !tools->ShowLightGizmos; }, false, true, tools->ShowLightGizmos },
+            { "Probe Grid", "", [tools]() { tools->ShowProbeGrid = !tools->ShowProbeGrid; }, false, true, tools->ShowProbeGrid, false, "Show sample locations for the selected irradiance volume. Dense grids show a subset." },
             { "Splines", "", [tools]() { tools->ShowSplines = !tools->ShowSplines; }, false, true, tools->ShowSplines },
             { "NavMesh", "", [tools]() { tools->ShowNavMesh = !tools->ShowNavMesh; }, false, true, tools->ShowNavMesh },
             { "Reference Figure", "", {}, false, true, false, false, "A 180 cm person for scale, at the origin or under the mouse.", std::move(figures) }

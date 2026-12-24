@@ -483,12 +483,11 @@ namespace Nox
         ProceduralSky, // Earth's atmosphere lit by the scene's first directional light (the sun)
     };
 
-    // The procedural sky's own sun while the scene has no Directional Light: the sky draws it and it lights the scene, so
-    // choosing Procedural Sky alone gives daylight. ~54 degrees up; intensity 10 gives a daylight sky at exposure 1.
-    inline glm::vec3 DefaultSkySunDirection() { return glm::normalize(glm::vec3(0.3f, 0.8f, 0.5f)); }
-    inline constexpr float DefaultSkySunIntensity = 10.0f;
-    // The manual exposure (EV100) a scene lit by the default sun shows well at: what auto exposure meters for an average (18% grey)
-    // surface in it (Renderer::ExposureFromEV100).
+    // The procedural sky's own sun while the scene has no Directional Light: ~36 degrees up and in front of the
+    // default camera (-Z) so the glowing sun disc, Mie halo, and backlit cumulus silver lining are immediately visible.
+    inline glm::vec3 DefaultSkySunDirection() { return glm::normalize(glm::vec3(-0.6388f, 0.7606f, 0.1162f)); }
+    inline constexpr float DefaultSkySunIntensity = 16.0f;
+    // Manual exposure (EV100) calibrated with ACES Filmic (ACES_Hill_ExposureBoost) to match UE 5.8's crisp midday contrast.
     inline constexpr float DefaultManualEV100 = 2.0f;
     // A light's rotation whose -Z (the way it shines) points down from that sun.
     inline glm::quat DefaultSkySunRotation() { return glm::quatLookAt(-DefaultSkySunDirection(), glm::vec3(0.0f, 1.0f, 0.0f)); }
@@ -506,18 +505,18 @@ namespace Nox
         float MieScale = 1.0f;
         float OzoneScale = 1.0f;
         float MieAnisotropy = 0.8f;
-        glm::vec3 GroundAlbedo{ 0.3f, 0.3f, 0.3f };
+        glm::vec3 GroundAlbedo{ 0.34f, 0.42f, 0.54f };
         float AltitudeKm = 0.0f;
         float AerialPerspectiveScale = 1.0f; // haze on the scene: multiplies view distances (UE's "distance scale")
-        // Volumetric clouds (procedural sky): a cumulus layer, raymarched into the sky.
+        // Volumetric clouds (procedural sky): a cumulus layer + high-altitude cirrus, raymarched into the sky.
         bool Clouds = true;
-        float CloudCoverage = 0.35f;      // 0 = clear, 1 = overcast
+        float CloudCoverage = 0.42f;      // 0 = clear, 1 = overcast
         float CloudDensity = 1.0f;
         float CloudBottomKm = 1.5f;
-        float CloudThicknessKm = 2.0f;
-        float CloudScaleKm = 8.0f;        // larger = bigger clouds
+        float CloudThicknessKm = 2.4f;
+        float CloudScaleKm = 7.0f;        // larger = bigger clouds
         glm::vec2 CloudOffsetKm{ 0.0f, 0.0f }; // moves the clouds
-        glm::vec2 CloudWind{ 0.0f, 0.0f };     // m/s along x and z: the clouds drift (the sky re-renders over 8 frames while they do)
+        glm::vec2 CloudWind{ 18.0f, 6.0f };    // m/s along x and z: gentle UE5-style cloud drift
 
         // The sun (and moon) light the scene as seen through the air: yellow-white at noon, red at sunset, gone below the horizon.
         bool SunThroughAtmosphere = true;
@@ -536,14 +535,14 @@ namespace Nox
 
         // Exponential height fog (UE's Exponential Height Fog), with either source: thick low down and at the horizon.
         bool HeightFog = false;
-        float FogDensity = 0.5f;          // extinction per km at FogHeight
-        float FogHeightFalloff = 5.0f;    // per km: density halves every ln(2) / falloff km upwards (5: ~140 m)
+        float FogDensity = 0.02f;         // extinction per km at FogHeight (UE5 Basic default: gentle distant haze, never dulls foreground)
+        float FogHeightFalloff = 3.5f;    // per km: density halves every ln(2) / falloff km upwards (~200 m)
         float FogHeight = 0.0f;           // world units
         float FogStartDistance = 0.0f;    // world units
-        float FogMaxOpacity = 1.0f;
+        float FogMaxOpacity = 0.75f;
         glm::vec3 FogColor{ 1.0f, 1.0f, 1.0f }; // tint of the environment's light (FogFromEnvironment) or the fog's radiance
         bool FogFromEnvironment = true;
-        float FogSunScattering = 0.05f;   // glow towards the sun: the sun's illuminance times this
+        float FogSunScattering = 0.08f;   // glow towards the sun: the sun's illuminance times this
         float FogSunExponent = 8.0f;      // how tight that glow is
 
         EnvironmentLightComponent() = default;
