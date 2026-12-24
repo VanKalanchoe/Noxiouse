@@ -80,6 +80,16 @@ namespace Nox::Voxel
         std::shared_ptr<const VoxelColumnContent> Content; // a World Generator's: ground colours, models
     };
 
+    // The land seen from far away (Voxel/VoxelFarLand.h): one square of it, `cell` voxels wide -- its ground, and what stands on it (a
+    // tree's crown, a roof) as one block above. Heights are world voxels (Y); the first voxel above for tops.
+    struct VoxelFarCell
+    {
+        int32_t Ground = 0;                 // the ground's top
+        int32_t CrownLow = 0, CrownTop = 0; // CrownLow < CrownTop: something stands here
+        MaterialId GroundMaterial = Air;
+        MaterialId CrownMaterial = Air;
+    };
+
     // The CPU instruction set FastNoise2 uses: the best this CPU has, or one forced (the determinism tests compare them). FastSIMD builds
     // SSE2, SSE4.1, AVX2 and AVX-512 on x86 (no scalar), NEON on ARM; forcing one not built, or one this CPU lacks (AVX-512 on most AMD
     // CPUs before Zen 4), makes the generator invalid (Error() says which) -- it never runs instructions the CPU does not have.
@@ -112,6 +122,9 @@ namespace Nox::Voxel
         const VoxelBiomeTerrain* Biomes() const { return m_Biomes.get(); } // null: the default terrain
 
         ColumnHeights Column(int32_t chunkX, int32_t chunkZ) const;
+        // `count` x `count` squares of `cell` voxels from the voxel `low` on (x fastest): the public layer without caves, a few milliseconds
+        // for 66 x 66 whatever their size -- each is looked at in its middle, not voxel by voxel. For drawing only.
+        void FarCells(const glm::ivec2& low, int32_t cell, int32_t count, std::vector<VoxelFarCell>& out) const;
         // `column`: this chunk's column (Column(chunk.x, chunk.z)); secretLayer: the ore pockets too (the server, single player).
         void Generate(const glm::ivec3& chunk, const ColumnHeights& column, bool secretLayer, VoxelChunk& out) const;
         void Generate(const glm::ivec3& chunk, bool secretLayer, VoxelChunk& out) const;

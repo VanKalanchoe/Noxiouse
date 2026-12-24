@@ -182,6 +182,7 @@ namespace Nox
         static constexpr uint32_t MaxScopes = 4096;
         // Frame timeline: the frames kept, and the CPU scopes kept of one frame.
         static constexpr uint32_t TimelineFrames = 300;
+        static constexpr uint32_t MaxRecordingFrames = 12000;
         static constexpr uint32_t MaxTimelineScopesPerFrame = 65536;
         // Slow frames kept apart from the ring, so a hitch stays to be looked at after it scrolled out (Unreal Insights' and
         // PIX's "find the spikes"); a frame is copied once its GPU timings are in.
@@ -253,7 +254,13 @@ namespace Nox
         // Frame timeline (main thread): while capturing, every frame's scopes with their start and end times are kept for the last
         // TimelineFrames frames. Off by default (the editor's Profiler window turns it on while it records).
         void SetTimelineCapture(bool capture) { m_TimelineCapture = capture; }
-        bool IsTimelineCapturing() const { return m_TimelineCapture; }
+        bool IsTimelineCapturing() const { return m_TimelineCapture || m_Recording; }
+        // A recording (the MCP tool "profile", stats.Profile): captures from now whatever the windows ask for, with room for `frames`
+        // frames (at most MaxRecordingFrames) instead of the last TimelineFrames. End gives the usual ring back.
+        void BeginRecording(uint32_t frames);
+        void EndRecording();
+        bool IsRecording() const { return m_Recording; }
+        uint32_t GetTimelineCapacity() const { return m_TimelineCapacity; }
         uint32_t GetTimelineFrameCount() const { return m_TimelineCount; }
         // The frame being recorded now (TimelineFrame::Number once it ends; GPU scopes recorded now carry it too).
         uint64_t GetFrameNumber() const { return m_FrameNumber; }
@@ -394,7 +401,9 @@ namespace Nox
 
         // Frame timeline
         bool m_TimelineCapture = false;
-        std::vector<TimelineFrame> m_Timeline; // ring of TimelineFrames
+        bool m_Recording = false;
+        uint32_t m_TimelineCapacity = TimelineFrames;
+        std::vector<TimelineFrame> m_Timeline; // ring of m_TimelineCapacity
         uint32_t m_TimelineNext = 0;
         uint32_t m_TimelineCount = 0;
         std::vector<std::string> m_TimelineThreadNames; // per lane (ThreadScopeBuffer index)

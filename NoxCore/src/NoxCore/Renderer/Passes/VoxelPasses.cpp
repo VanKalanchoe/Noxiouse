@@ -29,7 +29,7 @@ namespace Nox
         // The CPU packing (VoxelGpuData.h) and the shaders read the same words.
         static_assert(shaderio::VOXEL_ENTRY_UNIFORM == Gpu::EntryUniform && shaderio::VOXEL_ENTRY_FULL == Gpu::EntryFull &&
                       shaderio::VOXEL_ENTRY_PAYLOAD == Gpu::EntryPayload && shaderio::VOXEL_MASK_WORDS == Gpu::MaskWords &&
-                      shaderio::VOXEL_CHUNK_TWO_BYTE == Gpu::ChunkTwoByteIndices && shaderio::VOXEL_NO_CHUNK == Gpu::NoChunk);
+                      shaderio::VOXEL_BRICK_WIDTH_SHIFT == Gpu::BrickWidthShift && shaderio::VOXEL_NO_CHUNK == Gpu::NoChunk);
         static_assert(sizeof(shaderio::GpuVoxelChunk) == sizeof(Gpu::ChunkRecord) && sizeof(shaderio::GpuVoxelMaterial) == sizeof(Gpu::Material));
         static_assert(sizeof(shaderio::VoxelCullCounts) == 16 * sizeof(uint32_t));
 
@@ -664,7 +664,7 @@ namespace Nox
         // there the traced GI darkens a cave itself, and both would darken it twice. The path tracer needs none.
         const bool tracedGI = m_diffuseGIMode == 1 || m_diffuseGIMode == 2 || m_diffuseGIMode == 3;
         const bool voxelsTraced = m_voxelDrawMode == VoxelVisibility::ChunkMeshes || m_voxelsInRayTracing; // (VX7: the ray traced only meshes too)
-        header.skyVisibility = (!m_pathTracingEnabled && !(tracedGI && voxelsTraced)) ? 1u : 0u;
+        header.skyVisibility = (!isPathTracingShown() && !(tracedGI && voxelsTraced)) ? 1u : 0u;
         header.gridMin = m_voxels.CopyGridMin[table]; // (the drawn copy's grid: a newer one may be pending in another copy)
         header.gridSize = m_voxels.CopyGridSize[table];
         header.chunkCount = resident;
@@ -874,6 +874,23 @@ namespace Nox
         m_voxelCountsPending[frameSlot] = false;
         memcpy(&m_voxelCounts, m_voxelCountsReadback[frameSlot].map(0, sizeof(shaderio::VoxelCullCounts)), sizeof(shaderio::VoxelCullCounts));
         m_voxelCountsReadback[frameSlot].unmap();
+    }
+
+    std::string Renderer::DescribeVoxelMemory() const
+    {
+        if (!m_voxels.World || !m_voxels.World->World())
+            return {};
+        const auto mb = [](uint64_t bytes) { return bytes / (1024.0 * 1024.0); };
+        uint64_t chunks = 0, data = 0;
+        m_voxels.World->World()->ForEachChunk([&](const glm::ivec3&, const Voxel::VoxelChunk& chunk) { ++chunks; data += chunk.MemoryBytes(); });
+        const Voxel::Gpu::PackedWorld& packed = m_voxels.World->Packed();
+        const VoxelStats stats = GetVoxelStats();
+        return std::format("\nVoxel world: {} chunks in {} columns ({} being made), view distance {:.0f} m\n"
+                           "  Main memory: {:.0f} MB voxels, {:.0f} of {:.0f} MB brick pool, {:.0f} MB tables; graphics memory {:.0f} MB; {} surface bricks, {} drawn\n",
+                           chunks, stats.Columns, stats.InFlight, m_voxels.World->Desc().ViewDistance * 64.0 * m_voxels.World->Desc().VoxelSize, mb(data),
+                           mb(packed.Pool.size() * 4ull), mb(packed.PoolCapacity * 4ull),
+                           mb(4ull * (packed.BrickTable.size() + packed.SkyLight.size() + packed.SurfaceList.size() + packed.Palettes.size() + packed.Grid.size())),
+                           mb(stats.GpuBytes), stats.SurfaceBricks, stats.DrawnBricks);
     }
 
     Renderer::VoxelStats Renderer::GetVoxelStats() const

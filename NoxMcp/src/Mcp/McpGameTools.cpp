@@ -18,9 +18,11 @@
 #include "NoxCore/Asset/EditorAssetManager.h"
 #include "NoxCore/Asset/VfxAsset.h"
 #include "NoxCore/Console/Console.h"
+#include "NoxCore/Core/Application.h"
 #include "NoxCore/Core/Input.h"
 #include "NoxCore/Core/Log.h"
 #include "NoxCore/Core/LogBuffer.h"
+#include "NoxCore/Profiling/FrameRecorder.h"
 #include "NoxCore/Project/Project.h"
 #include "NoxCore/Scene/Components.h"
 #include "NoxCore/Scene/Scene.h"
@@ -614,6 +616,46 @@ namespace Nox::Mcp
                     done(ToolResult::Data(result));
                     return true;
                 });
+            };
+            tools.push_back(std::move(tool));
+        }
+
+        // ------------------------------------------------------------------------------------------------------------- profile
+        // (only where something is drawn, as screenshot)
+        if (context.CaptureViewport)
+        {
+            Tool tool;
+            tool.Name = "profile";
+            tool.Title = "Find what makes frames slow";
+            tool.Description = "Records every frame for 'seconds' and answers with the frame times (median, 99 %, longest, how many stutters), the slowest "
+                               "frames with what took longer in each than in an ordinary frame, and each GPU pass and CPU scope: in how many frames it "
+                               "ran, how long when it ran. Averages hide a pass that runs in every fourth frame; this does not. Play meanwhile "
+                               "(inject_input in another call). Saved in <Project>/.nox/profiles: the frames (.noxprof, for the editor's Profiler "
+                               "window), the full report with the render graph's passes (.txt) and the graph (.dot).";
+            tool.InputSchema = Schema()
+                                   .Number("seconds", "How long (default 5)", false, 0.1, FrameRecorder::MaxSeconds)
+                                   .Integer("passes", "How many GPU passes and CPU scopes to list, the most expensive first (default 15)", false, 0, 200);
+            tool.Handler = [](const Json& arguments, ToolDone done)
+            {
+                Renderer* renderer = Application::Get().GetRenderer();
+                if (!renderer || !Project::GetActive())
+                {
+                    done(ToolResult::Error(renderer ? "no project open" : "nothing is drawn here"));
+                    return;
+                }
+                const uint32_t passes = arguments.value("passes", 15u);
+                std::string error;
+                const bool began = FrameRecorder::Get().Begin(*renderer, arguments.value("seconds", 5.0), Project::GetActiveProjectDirectory() / ".nox" / "profiles",
+                    [done, passes](const FrameRecorder::Result& result)
+                {
+                    if (!result.Error.empty())
+                        done(ToolResult::Error(result.Error));
+                    else
+                        done(ToolResult::Text(FormatFrameDigest(result.Digest, passes) + "\nFull report: " + result.Report.generic_string() + "\nFrames: " +
+                                              result.Capture.generic_string() + "\nRender graph: " + result.Graph.generic_string()));
+                }, error);
+                if (!began)
+                    done(ToolResult::Error(error));
             };
             tools.push_back(std::move(tool));
         }

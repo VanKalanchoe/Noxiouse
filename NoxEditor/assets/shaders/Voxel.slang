@@ -29,6 +29,30 @@ bool voxel_box_in_frustum(CullView view, float3 boxMin, float3 boxMax)
     return true;
 }
 
+// In one of the rectangles of a shadow map that are drawn again (a cascade that scrolled; none given: anywhere).
+bool voxel_box_in_shadow_rects(PushConstantVoxelCull pushConstant, float3 boxMin, float3 boxMax, float4x4 viewProj)
+{
+    if (pushConstant.shadowRectCount == 0u)
+        return true;
+    float2 ndcMin = float2(1e30), ndcMax = float2(-1e30);
+    for (uint corner = 0; corner < 8; corner++)
+    {
+        const float3 p = float3((corner & 1) != 0 ? boxMax.x : boxMin.x, (corner & 2) != 0 ? boxMax.y : boxMin.y, (corner & 4) != 0 ? boxMax.z : boxMin.z);
+        const float2 ndc = mul(viewProj, float4(p, 1.0)).xy; // (orthographic)
+        ndcMin = min(ndcMin, ndc);
+        ndcMax = max(ndcMax, ndc);
+    }
+    const float size = float(pushConstant.shadowResolution);
+    const float2 first = float2(ndcMin.x * 0.5 + 0.5, 0.5 - ndcMax.y * 0.5) * size - 1.0, last = float2(ndcMax.x * 0.5 + 0.5, 0.5 - ndcMin.y * 0.5) * size + 1.0;
+    for (uint i = 0; i < min(pushConstant.shadowRectCount, MaxShadowMapRects); i++)
+    {
+        const uint2 rect = pushConstant.shadowRects[i];
+        if (last.x >= float(rect.x & 0xFFFFu) && last.y >= float(rect.x >> 16u) && first.x <= float(rect.y & 0xFFFFu) && first.y <= float(rect.y >> 16u))
+            return true;
+    }
+    return false;
+}
+
 // Behind everything in its screen rectangle of the depth pyramid (InstanceCulling.slang IsOccluded, for a box in render space).
 bool voxel_box_occluded(PushConstantVoxelCull pushConstant, float3 boxMin, float3 boxMax, float4x4 viewProj)
 {
@@ -125,6 +149,8 @@ void cullMain(uint3 id : SV_DispatchThreadID, uniform PushConstantVoxelCull push
         return;
     }
     if ((view.flags & CULL_INSTANCES) != 0 && !voxel_box_in_frustum(view, boxMin, boxMax))
+        return;
+    if (pushConstant.phase == 2u && !voxel_box_in_shadow_rects(pushConstant, boxMin, boxMax, view.viewProj))
         return;
     if ((view.flags & CULL_OCCLUSION) != 0 && voxel_box_occluded(pushConstant, boxMin, boxMax, view.previousViewProj))
     {

@@ -785,6 +785,7 @@ namespace Nox
         SerializeReflectedComponent<DistortionComponent>(out, entity);
         SerializeReflectedComponent<VolumeComponent>(out, entity);
         SerializeReflectedComponent<LocalFogVolumeComponent>(out, entity);
+        SerializeReflectedComponent<WaterComponent>(out, entity);
         SerializeReflectedComponent<VoxelWorldComponent>(out, entity);
         // The editor's edits of the voxel world (VX5 part 2): binary (zstd) as base64 -- the scene text carries them, so undo and packaged
         // games have them too.
@@ -2112,6 +2113,7 @@ namespace Nox
             }
         }
         DeserializeReflectedComponent<LocalFogVolumeComponent>(entity, deserializedEntity);
+        DeserializeReflectedComponent<WaterComponent>(entity, deserializedEntity);
 
         DeserializeReflectedComponent<SplineComponent>(entity, deserializedEntity);
         if (deserializedEntity.HasComponent<SplineComponent>())

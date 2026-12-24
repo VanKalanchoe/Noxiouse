@@ -62,6 +62,7 @@ namespace Nox
         virtual void SetMeshCollider(Entity entity, std::span<const glm::vec3> positions, std::span<const uint32_t> indices,
                                      float friction, float restitution) override;
         virtual void RemoveMeshCollider(Entity entity) override;
+        VoxelShapeBuilder MakeVoxelShapeBuilder(uint32_t materialCount) override;
         virtual void SetVoxelColliders(Entity owner, std::span<const VoxelChunkCollider> chunks, float friction) override;
         virtual void RemoveVoxelColliders(Entity owner) override;
 

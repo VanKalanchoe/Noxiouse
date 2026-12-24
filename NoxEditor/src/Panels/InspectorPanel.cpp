@@ -3324,6 +3324,7 @@ namespace Nox
         makeReflectedCard(TypeRegistry::Get().Find<DistortionComponent>());
         makeReflectedCard(TypeRegistry::Get().Find<VolumeComponent>());
         makeReflectedCard(TypeRegistry::Get().Find<LocalFogVolumeComponent>());
+        makeReflectedCard(TypeRegistry::Get().Find<WaterComponent>());
         makeReflectedCard(TypeRegistry::Get().Find<SplineComponent>(), [this, entity](CardBuilder& c) mutable
         {
             auto& comp = entity.GetComponent<SplineComponent>();
@@ -3972,6 +3973,7 @@ namespace Nox
             addReflectedEntry(reg.Find<DistortionComponent>()),
             addReflectedEntry(reg.Find<VolumeComponent>()),
             addReflectedEntry(reg.Find<LocalFogVolumeComponent>()),
+            addReflectedEntry(reg.Find<WaterComponent>()),
             addReflectedEntry(reg.Find<VoxelWorldComponent>()),
             addEntry.template operator()<VfxComponent>("VFX System"),
             addReflectedEntry(reg.Find<TextComponent>()),

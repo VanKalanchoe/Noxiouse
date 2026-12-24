@@ -68,6 +68,7 @@ namespace Nox::Voxel
 
         ColumnHeights Column(int32_t chunkX, int32_t chunkZ) const;
         void Generate(const glm::ivec3& chunk, const ColumnHeights& column, bool secretLayer, VoxelChunk& out) const;
+        void FarCells(const glm::ivec2& low, int32_t cell, int32_t count, std::vector<VoxelFarCell>& out) const; // VoxelGenerator::FarCells
 
         // Places of the land (world voxels), for the generator's map: heights (metres) and the biome of each (an index into Settings().Biomes).
         // `strongest`: the biome with the largest part there (the borders as lines); `biomes`: whose ground it is (mixed voxel by voxel).
@@ -98,6 +99,10 @@ namespace Nox::Voxel
             int32_t Radius = 0; // voxels: how far a model reaches from its place
             int32_t Cell = 8;   // voxels: one place is tried in each square of this size
             float Chance = 0.0f;
+            // From far away: how much of the ground it hides, some of the colours seen from above, and how tall it is (voxels).
+            float Cover = 0.0f;
+            std::vector<MaterialId> CoverTops;
+            int32_t Tall = 0;
         };
         struct BiomeData
         {
@@ -111,7 +116,8 @@ namespace Nox::Voxel
         Region MakeRegion(glm::ivec2 low, glm::ivec2 high) const;
         // The land at each of the places (any order, any number: each answer is its own).
         void Evaluate(const Region& region, const std::vector<glm::ivec2>& voxels, Points& out) const;
-        void PlaceLayer(const Region& region, size_t biome, size_t layer, glm::ivec2 low, ColumnHeights& column, VoxelColumnContent& content) const;
+        // A biome's layer of models that reach into a box of the world (world voxels, both corners included), appended to `out`.
+        void PlaceLayer(const Region& region, size_t biome, size_t layer, glm::ivec2 low, glm::ivec2 high, std::vector<VoxelColumnContent::Placement>& out) const;
         MaterialId RockAt(const BiomeData& biome, int32_t x, int32_t y, int32_t z, bool showing) const;
 
         VoxelWorldGen m_Settings;

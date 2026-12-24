@@ -114,6 +114,8 @@ static void TestGltfReferencedFiles()
 #include "VoxTests.inl"
 #include "VoxelWorldTests.inl"
 #include "VoxelWorldGenTests.inl"
+#include "FrameDigestTests.inl"
+#include "VoxelFarLandTests.inl"
 #include "SplineTests.inl"
 #include "NavTests.inl"
 #include "VoxelPhysicsTests.inl"
@@ -865,6 +867,27 @@ int main(int argc, char** argv)
         s_Report->flush();
         return s_Failed != 0 ? 1 : 0;
     }
+    if (argc > 1 && std::string_view(argv[1]) == "--profile")
+    {
+        TestFrameDigest();
+        TestFramePacer();
+        TestShadowMapScroll();
+        TestVoxelFarLand();
+        Report(s_Failed != 0, std::format("{} checks, {} failed", s_Checks, s_Failed));
+        s_Report->flush();
+        return s_Failed != 0 ? 1 : 0;
+    }
+    if (argc > 1 && std::string_view(argv[1]) == "--voxelgpu")
+    {
+        TestVoxelGpuData();
+        TestVoxelEditing();
+        TestVoxelStreaming();
+        TestVoxelBrickMips();
+        TestVoxelRaysLod();
+        Report(s_Failed != 0, std::format("{} checks, {} failed", s_Checks, s_Failed));
+        s_Report->flush();
+        return s_Failed != 0 ? 1 : 0;
+    }
     if (argc > 1 && std::string_view(argv[1]) == "--voxelgen")
     {
         TestVoxelGenerator();
@@ -921,6 +944,10 @@ int main(int argc, char** argv)
     TestVoxMesher();
     TestVoxelChunk();
     TestVoxelGenerator();
+    TestFrameDigest();
+    TestFramePacer();
+    TestShadowMapScroll();
+    TestVoxelFarLand();
     TestVoxelWorldGen();
     TestVoxelWorld();
     TestVoxelGpuData();

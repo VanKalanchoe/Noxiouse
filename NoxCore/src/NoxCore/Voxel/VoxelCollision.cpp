@@ -37,14 +37,15 @@ namespace Nox::Voxel
     }
 
     VoxelCollision::VoxelCollision(std::shared_ptr<const VoxelSceneWorld> world, std::unique_ptr<VoxelWorld> snapshot, std::vector<glm::ivec3> keep,
-                                   float voxelSize)
+                                   uint32_t threads, float voxelSize)
         : m_World(std::move(world)), m_Snapshot(std::move(snapshot)), m_VoxelSize(voxelSize)
     {
-        m_Thread = std::thread([this, keep = std::move(keep)]()
+        m_Thread = std::thread([this, threads, keep = std::move(keep)]()
         {
+            VoxelLowerThreadPriority(false); // (the frame goes first)
             const auto start = std::chrono::steady_clock::now();
             m_State = std::make_unique<VoxelMeshState>(false, true);
-            m_Chunks = Build(*m_Snapshot, m_VoxelSize, &m_Cancel, m_State.get());
+            m_Chunks = Build(*m_Snapshot, m_VoxelSize, &m_Cancel, m_State.get(), threads);
             ankerl::unordered_dense::set<uint64_t> wanted;
             for (const glm::ivec3& chunk : keep)
                 wanted.insert(ChunkKey(chunk));
@@ -97,18 +98,18 @@ namespace Nox::Voxel
         return chunk;
     }
 
-    std::vector<VoxelCollision::Chunk> VoxelCollision::Build(const VoxelWorld& voxels, float voxelSize, const std::atomic<bool>* cancel, VoxelMeshState* state)
+    std::vector<VoxelCollision::Chunk> VoxelCollision::Build(const VoxelWorld& voxels, float voxelSize, const std::atomic<bool>* cancel, VoxelMeshState* state, uint32_t threads)
     {
         auto cancelled = [cancel]() { return cancel && cancel->load(std::memory_order_relaxed); };
         // Every part of every chunk with voxels meshed, one corner set over all of them (VoxelMeshState: a rectangle's edge is split
         // where any neighbour's corner lies on it, across chunks too); then each chunk's parts into its mesh, on worker threads.
         VoxelMeshState local(false, true);
         VoxelMeshState& meshing = state ? *state : local;
-        if (!meshing.Build(voxels, cancel))
+        if (!meshing.Build(voxels, cancel, threads))
             return {};
         const std::vector<glm::ivec3> chunks = meshing.Chunks();
         std::vector<Chunk> result(chunks.size());
-        VoxelParallelFor(chunks.size(), VoxelBuildThreads(), [&](size_t c)
+        VoxelParallelFor(chunks.size(), threads == 0 ? VoxelBuildThreads() : threads, [&](size_t c)
         {
             if (!cancelled())
                 result[c] = BuildChunk(meshing, chunks[c], voxelSize);

@@ -507,6 +507,26 @@ namespace Nox
                 .Field("NoiseScale",        &LocalFogVolumeComponent::NoiseScale).DisplayName("Noise Scale").Speed(0.05f).Range(0.01, 10.0)
                 .Field("NoiseSpeed",        &LocalFogVolumeComponent::NoiseSpeed).DisplayName("Noise Speed").Speed(0.05f).Range(0.0, 10.0);
 
+            ReflectComponent<WaterComponent>("WaterComponent", "Water", "Rendering")
+                .Flags(TypeFlags::Removable | TypeFlags::McpEditable)
+                .Field("Enabled",      &WaterComponent::Enabled)
+                    .Tooltip("Water below this entity's height. Its surface is a mesh of your own, for example a see-through plane at the same height")
+                .Field("Size",         &WaterComponent::Size)
+                    .DisplayName("Size (m)").Speed(1.0f).Range(0.0, 100000.0)
+                    .Tooltip("How far the water reaches in x and z, around the entity. 0: without an end")
+                .Field("Depth",        &WaterComponent::Depth)
+                    .DisplayName("Depth (m)").Speed(0.1f).Range(0.0, 11000.0)
+                    .Tooltip("How far down the water goes. 0: without an end")
+                .Field("Color",        &WaterComponent::Color, FieldKind::Color3).Animatable()
+                    .Tooltip("What white light has become after Visibility metres of this water")
+                .Field("Visibility",   &WaterComponent::Visibility)
+                    .DisplayName("Visibility (m)").Speed(0.1f).Range(0.1, 200.0).Animatable()
+                    .Tooltip("After how many metres of water white light has become Color: small for murky water, large for clear")
+                .Field("ScatterColor", &WaterComponent::ScatterColor, FieldKind::Color3).DisplayName("Haze Color").Animatable()
+                    .Tooltip("The light the water itself sends back: what you see where nothing else is in sight")
+                .Field("Caustics",     &WaterComponent::Caustics).Speed(0.02f).Range(0.0, 2.0).Animatable()
+                    .Tooltip("How strongly the waves bundle the sunlight into moving lines on what lies in the water");
+
             ReflectComponent<VoxelWorldComponent>("VoxelWorldComponent", "Voxel World", "Rendering")
                 .Flags(TypeFlags::Removable | TypeFlags::McpEditable)
                 .Field("Enabled",         &VoxelWorldComponent::Enabled)
@@ -569,6 +589,11 @@ namespace Nox
                 .Field("ViewDistance",    &VoxelWorldComponent::ViewDistance)
                     .DisplayName("View Distance (m)").Speed(1.0f).Range(10.0, 2000.0).Format("{:.0f}")
                     .Tooltip("Endless: how far around the camera and the players the world is generated and drawn, in metres")
+                .Field("FarLandDistance", &VoxelWorldComponent::FarLandDistance)
+                    .DisplayName("Far Land Distance (m)").Speed(10.0f).Range(0.0, 20000.0).Format("{:.0f}")
+                    .Tooltip("Endless: how far the land goes on beyond View Distance, in metres (0: it ends there). It is drawn as coarser "
+                             "blocks the further away it is, without shadows or collision. The camera's Far Clip must reach as far, and "
+                             "dense fog hides it")
                 .Field("CollisionDistance", &VoxelWorldComponent::CollisionDistance)
                     .DisplayName("Collision Distance (m)").Speed(0.5f).Range(4.0, 200.0).Format("{:.0f}")
                     .Tooltip("Endless: how far around the camera and the players the world is solid (characters, bodies, rays), in metres. "

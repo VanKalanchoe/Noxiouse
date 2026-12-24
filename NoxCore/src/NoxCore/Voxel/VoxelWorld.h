@@ -30,6 +30,7 @@ namespace Nox::Voxel
 
         const VoxelWorldSettings& Settings() const { return m_Settings; }
         const VoxelGenerator* Generator() const { return m_Generator.get(); }
+        const std::shared_ptr<const VoxelGenerator>& GeneratorShared() const { return m_Generator; }
         // Chunk Y range inside the vertical limits.
         int32_t MinChunkY() const { return m_MinChunkY; }
         int32_t MaxChunkY() const { return m_MaxChunkY; }

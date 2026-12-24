@@ -726,6 +726,7 @@ namespace Nox
         }
 
         const std::string shaderCacheDir = shaderCachePath.string();
+        m_shaderCacheDirectory = shaderCachePath;
         nriSetLogCallback(&NoxRHILogCallback, nullptr);
         nri::DeviceDesc deviceDesc{};
         deviceDesc.api = api;
@@ -1058,6 +1059,8 @@ namespace Nox
             m_customLitBuild->Cancel = true;
             m_customLitBuild->Task.wait();
         }
+        for (PathTracerBuild& build : m_pathTracerBuilds)
+            build.Task = {}; // (waits for it)
 
         // Release queued assets while the instance is still reachable: a Mesh destructor calls Renderer::UnloadMesh,
         // which asserts on s_Instance and queues its geometry, so this drains in rounds -- clearing the vector in place
@@ -2001,14 +2004,101 @@ namespace Nox
         m_pathTracerSBTBuffer.unmap();
     }
 
+    void Renderer::preparePathTracerPipeline()
+    {
+        const bool compute = m_pathTracerCompute;
+        if (!compute && m_device.getAPI() == NRI_GRAPHICS_API_METAL) // (no ray tracing pipelines there)
+            return;
+        nri::Pipeline& pipeline = compute ? m_pathTracerComputePipeline : m_pathTracerPipeline;
+        if (pipeline)
+            return;
+        PathTracerBuild& build = m_pathTracerBuilds[compute ? 1 : 0];
+        if (build.Failed)
+            return;
+        if (build.Task.valid())
+        {
+            if (build.Task.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
+                return;
+            try
+            {
+                nri::Pipeline built = build.Task.get();
+                // (Material graphs built or removed meanwhile: it compiled from the wrong ones, begun again below.)
+                if (build.GraphMasks == m_rayTracingGraphMasks && build.GraphMasksHash == m_rayTracingGraphMasksHash)
+                {
+                    pipeline = std::move(built);
+                    if (!compute)
+                        bakePathTracerShaderTable();
+                    NOX_CORE_INFO("Path tracer: shaders ready after {:.1f} s",
+                                  std::chrono::duration<double>(std::chrono::steady_clock::now() - build.Began).count());
+                    return;
+                }
+            }
+            catch (const std::exception& e)
+            {
+                build.Failed = true;
+                NOX_CORE_ERROR("Path tracer: its shaders could not be built, the image stays the normal renderer's ({})", e.what());
+                return;
+            }
+        }
+        NOX_CORE_INFO("Path tracer: loading its shaders (path tracing is on for the first time); the normal image stays until they are ready");
+        build.Used = true;
+        build.Began = std::chrono::steady_clock::now();
+        build.GraphMasks = m_rayTracingGraphMasks;
+        build.GraphMasksHash = m_rayTracingGraphMasksHash;
+        nri::PipelineDesc desc = rayTracingPassDesc(compute ? RayTracingPass::PathTracerCompute : RayTracingPass::PathTracer, m_rayTracingGraphMasks, false);
+        desc.buildNow = true;
+        build.Task = std::async(std::launch::async, [this, desc = std::move(desc)]() { return createBuiltPipeline(desc); });
+    }
+
+    std::function<void()> Renderer::GetPathTracerPackagingBuild()
+    {
+        const NriGraphicsAPI api = m_device.getAPI();
+        const char* const portable = api == NRI_GRAPHICS_API_D3D12 ? ".dxil.bin" : api == NRI_GRAPHICS_API_METAL ? ".nrmtl" : ".spv";
+        const auto cached = [&](const std::string& source, const std::string& entryPoint)
+        {
+            // <cache>/<stem>/<stem>.<stage>.<entry point>.<source hash><portable>
+            const std::string end = "." + entryPoint + "." + std::to_string(ComputeShaderSourceHash(source)) + portable;
+            std::error_code error;
+            for (const auto& file : std::filesystem::directory_iterator(m_shaderCacheDirectory / std::filesystem::path(source).stem(), error))
+                if (file.path().filename().string().ends_with(end))
+                    return true;
+            return false;
+        };
+        std::vector<nri::PipelineDesc> missing;
+        // (The plain shaders also with material graphs: a game whose graph variants fail falls back to them.)
+        for (const bool graphMasks : { false, true })
+            for (const RayTracingPass pass : { RayTracingPass::PathTracer, RayTracingPass::PathTracerCompute })
+            {
+                if ((graphMasks && !m_rayTracingGraphMasks) || (pass == RayTracingPass::PathTracer && api == NRI_GRAPHICS_API_METAL))
+                    continue;
+                nri::PipelineDesc desc = rayTracingPassDesc(pass, graphMasks, true);
+                if (!std::all_of(desc.shaders.begin(), desc.shaders.end(), [&](const auto& shader) { return cached(shader.sourcePath, shader.entryPoint); }))
+                    missing.push_back(std::move(desc));
+            }
+        if (missing.empty())
+            return {};
+        return [this, missing = std::move(missing)]()
+        {
+            for (const nri::PipelineDesc& desc : missing)
+                createBuiltPipeline(desc);
+        };
+    }
+
     void Renderer::createPathTracerPipeline(bool forceCompile)
     {
-        if (m_device.getAPI() != NRI_GRAPHICS_API_METAL)
+        // The path tracer itself only once it is used (preparePathTracerPipeline); a hot reload makes again what exists.
+        for (PathTracerBuild& build : m_pathTracerBuilds)
+        {
+            build.Task = {}; // (one still building has the old text: waited for, then begun again)
+            build.Failed = false;
+        }
+        if (m_pathTracerPipeline)
         {
             m_pathTracerPipeline = m_device.createPipeline(rayTracingPassDesc(RayTracingPass::PathTracer, m_rayTracingGraphMasks, forceCompile), m_shaderCompiler.handle());
             bakePathTracerShaderTable();
         }
-        m_pathTracerComputePipeline = m_device.createPipeline(rayTracingPassDesc(RayTracingPass::PathTracerCompute, m_rayTracingGraphMasks, forceCompile), m_shaderCompiler.handle());
+        if (m_pathTracerComputePipeline)
+            m_pathTracerComputePipeline = m_device.createPipeline(rayTracingPassDesc(RayTracingPass::PathTracerCompute, m_rayTracingGraphMasks, forceCompile), m_shaderCompiler.handle());
 
         nri::PipelineDesc environmentDesc{};
         environmentDesc.type = NRI_PIPELINE_COMPUTE;
@@ -4724,6 +4814,18 @@ namespace Nox
         m_geometryPageStream.Init(m_device, sizeof(shaderio::GpuGeometryPage), 4096, MAX_ELEMENTS);
     }
 
+    void Renderer::SetGeometryStreamingLand(bool streaming)
+    {
+        if (!s_Instance)
+            return;
+        constexpr uint64_t Megabyte = 1024ull * 1024ull;
+        Renderer& renderer = *s_Instance;
+        renderer.m_vertexStream.SetIdleBytes(streaming ? 48 * Megabyte : 0);
+        for (GeometryArena* stream : { &renderer.m_colorStream, &renderer.m_meshletVertexStream, &renderer.m_meshletTriangleStream,
+                                       &renderer.m_meshletBoundsStream, &renderer.m_meshletDrawStream })
+            stream->SetIdleBytes(streaming ? 8 * Megabyte : 0);
+    }
+
     GeometryRange Renderer::allocateGeometry(GeometryArena& stream, uint32_t count)
     {
         nri::Buffer grownFrom;
@@ -4859,7 +4961,7 @@ namespace Nox
         MeshUpload upload;
         upload.IsOpaque = isOpaque;
         upload.FastBuildBlas = data.FastBuildBlas;
-        if (!data.Pages.empty())
+        if (!data.Pages.empty() || data.Distant)
         {
             // Paged geometry carries the bounds of all its vertices (the arrays may hold only the root pages).
             upload.Handle.boundsMin = data.BoundsMin;
@@ -4880,7 +4982,7 @@ namespace Nox
             upload.Handle.hasBounds = true;
         }
         // Skinned (bone weights, never paged): its influences go to the skin stream at its vertices' range.
-        const bool skin = data.Pages.empty() && VertexPacking::HasSkin(data.Vertices);
+        const bool skin = data.Pages.empty() && !data.Distant && VertexPacking::HasSkin(data.Vertices);
         // Morph targets (one-level geometry only): per vertex a range of its non-zero deltas over all targets (MeshData keeps them dense).
         const bool morphs = !data.Morphs.empty() && data.Pages.empty();
         uint32_t morphDeltaCount = 0;
@@ -4968,6 +5070,8 @@ namespace Nox
 
     bool Renderer::rtCluster(const MeshData& data, size_t cluster)
     {
+        if (data.Distant)
+            return false;
         // Streamed: resident (a root page) and nothing finer resident. Otherwise the original clusters: the other LOD levels cover the
         // same surface.
         if (data.IsStreamed())
@@ -5086,11 +5190,13 @@ namespace Nox
         gpuMesh.vertexCount = streamed ? handle.vertices.offset + handle.vertices.count : handle.vertices.count;
         gpuMesh.indicesOffset = handle.rtIndices.IsValid() ? handle.rtIndices.offset : shaderio::NoGeometryRange;
         gpuMesh.meshletCount = handle.meshletDraws.count;
-        gpuMesh.triangleCount = handle.rtIndices.count / 3;
+        gpuMesh.triangleCount = (data.Distant ? handle.meshletTriangles.count : handle.rtIndices.count) / 3;
         gpuMesh.pageOffset = streamed ? handle.geometryPages.offset : shaderio::NoGeometryRange;
         gpuMesh.pageCount = streamed ? static_cast<uint32_t>(data.Pages.size()) : 0u;
         // A streamed mesh has colors in every page when it has them at all (its root pages' range may have failed alone: then none).
         gpuMesh.flags = handle.colors ? shaderio::GpuMeshVertexColors | (handle.colorOcclusion ? shaderio::GpuMeshVertexOcclusion : 0u) : 0u;
+        if (data.Distant)
+            gpuMesh.flags |= shaderio::GpuMeshDistant;
 
         // Local bounds of the (bind pose) vertices; paged geometry has them from its cook (its arrays may hold only the root pages).
         glm::vec3 boundsMin(std::numeric_limits<float>::max());
@@ -6352,9 +6458,8 @@ namespace Nox
         // Not without a TLAS: an empty scene (everything deleted) has none, and tracing a null or freed acceleration
         // structure is a device loss. The TLAS is prepared before the graph is built (drawFrame).
         // A path tracer whose pipeline did not build (a packaged game whose shader cache lacks it) leaves the frame to the hybrid
-        // renderer, not black.
-        frame.runPathTracer = (m_pathTracingEnabled || m_debugMode == 18 || m_debugMode == 19) && uniformData.tlasDeviceAddress != 0 &&
-                              !(m_pathTracerCompute ? m_pathTracerComputePipeline : m_pathTracerPipeline).hasFailed();
+        // renderer, not black; so does one whose shaders are still loading.
+        frame.runPathTracer = isPathTracingShown() && uniformData.tlasDeviceAddress != 0;
         frame.pathTracerUsesRTXDI = frame.runPathTracer && m_pathTracerUsesRTXDI;
         frame.totalDDGIProbes = getDDGIProbeCountTotal();
 
@@ -6781,7 +6886,7 @@ namespace Nox
                                                          static_cast<float>(std::max(shown.width, 1u))), 0.0f);
             uniformData.textureLodBias = upscaleBias;
             uniformData.pathTracerTexLodBias = upscaleBias - 1.0f;
-            uniformData.mipFeedbackLodBias = m_pathTracingEnabled ? uniformData.pathTracerTexLodBias : uniformData.textureLodBias;
+            uniformData.mipFeedbackLodBias = isPathTracingShown() ? uniformData.pathTracerTexLodBias : uniformData.textureLodBias;
             uniformData.rayReconstructionActive = isUpscalerDenoiserActive() ? 1u : 0u;
         }
         {
@@ -6794,6 +6899,21 @@ namespace Nox
             uniformData.rtSubsample = (upsampleReady && !rayReconstruction) ? std::max(m_rtSubsample, 1u) : 1u;
             const uint32_t* offset = BlockOrder[m_sceneFrameCounter % 4];
             uniformData.rtSubsampleOffset = uniformData.rtSubsample > 1 ? (offset[0] | (offset[1] << 16)) : 0u;
+        }
+        {
+            const WaterSettings& water = m_water;
+            const float unit = WorldUnits::FromMeters(1.0f);
+            uniformData.waterEnabled = water.Enabled ? 1u : 0u;
+            uniformData.waterMin = glm::vec3(water.Min - glm::dvec3(m_renderOrigin));
+            uniformData.waterMax = glm::vec3(water.Max - glm::dvec3(m_renderOrigin));
+            uniformData.waterExtinction = water.Extinction / unit;
+            uniformData.waterColor = water.ScatterColor;
+            uniformData.waterSunDirection = water.SunDirection;
+            uniformData.waterSunColor = water.SunColor;
+            uniformData.waterCaustics = water.Caustics;
+            // (The caustics' pattern stays on the world while the render origin moves; it repeats every 2.5 m.)
+            const double period = 2.5 * unit;
+            uniformData.waterPatternOffset = glm::vec2(std::fmod(static_cast<double>(m_renderOrigin.x), period), std::fmod(static_cast<double>(m_renderOrigin.z), period));
         }
         {
             // Height fog in world units (the settings are per km).
@@ -7070,7 +7190,7 @@ namespace Nox
         // hybrid renderer (not the path tracer, whose own light sampling has them: PathTracerNEE / ReSTIR PT) -- one light per
         // emissive triangle, as RTXDI's sample prepares mesh lights (Doc/Integration.md). Their records come from the emissive light
         // grid's pass (EmissiveLightGrid.slang trianglesMain), which runs whenever there are emissive triangles in the hybrid renderer.
-        const bool rtxdiEmissive = m_directLightingMode == 1 && m_rayTracingEnabled && !m_pathTracingEnabled &&
+        const bool rtxdiEmissive = m_directLightingMode == 1 && m_rayTracingEnabled && !isPathTracingShown() &&
                                    uniformData.emissiveTriangleCount > 0 && uniformData.emissiveTrianglesReference != 0;
         m_rtxdiEmissiveTriangles = rtxdiEmissive ? uniformData.emissiveTriangleCount : 0u;
         uniformData.rtxdiAnalyticLocalLights = m_restirDINumLocalLights;
@@ -7291,6 +7411,9 @@ namespace Nox
 
         // A Custom Lit build finished on its worker thread: its pipelines swapped in (CustomLitPasses.cpp).
         pollCustomLitBuild();
+        // The path tracer's shaders, loaded when it is first wanted (once a frame, here: every pass of the frame sees the same answer).
+        if (isPathTracingWanted())
+            preparePathTracerPipeline();
 
         // Process any queued shader hot-reloads
         if (!m_pendingReloads.empty())
@@ -7332,7 +7455,9 @@ namespace Nox
         {
             // Includes waiting for this frame slot's previous submission (in-flight fence).
             NOX_PROFILE_WAIT_SCOPE("Wait GPU + Acquire");
+            const auto waitStart = std::chrono::steady_clock::now();
             acquireResult = m_swapChain.acquireNextImage(frameIndex, imageIndex);
+            m_acquireWait = std::chrono::duration<double>(std::chrono::steady_clock::now() - waitStart).count();
         }
         if (acquireResult == NRI_FRAME_RESULT_RESIZE_REQUIRED)
         {
@@ -9048,6 +9173,7 @@ namespace Nox
                 uniforms.enableDDGI = 0;
                 // Nor the scene's height fog: it thickens downwards, and the stage is 10 km under the scene's ground.
                 uniforms.heightFogDensity = 0.0f;
+                uniforms.waterEnabled = 0;
             }
             // An asset preview keeps its own brightness (the exposure its lighting was set up for), an unlit view shows base colors
             // as they are: neither takes the scene camera's exposure.
@@ -9132,7 +9258,7 @@ namespace Nox
     }
 
     bool Renderer::AddMeshInstances(const glm::dmat4& world, const MeshComponent& component, const MaterialComponent* material, int32_t entityID,
-                                    std::vector<uint32_t>& outInstances, std::vector<AssetHandle>& outMissingAssets, bool hidden, bool rayTracedOnly, bool editorProxy)
+                                    std::vector<uint32_t>& outInstances, std::vector<AssetHandle>& outMissingAssets, bool hidden, bool rayTracedOnly, bool editorProxy, bool distant)
     {
         if (component.Mesh == 0)
             return true;
@@ -9141,12 +9267,12 @@ namespace Nox
         if (type == AssetType::Mesh)
         {
             if (const Mesh* mesh = AssetManager::FindLoadedAsset<Mesh>(component.Mesh))
-                return addSubmeshInstances(world, *mesh, component, material, entityID, outInstances, outMissingAssets, hidden, rayTracedOnly, editorProxy);
+                return addSubmeshInstances(world, *mesh, component, material, entityID, outInstances, outMissingAssets, hidden, rayTracedOnly, editorProxy, distant);
         }
         else if (type == AssetType::StaticMesh)
         {
             if (const StaticMesh* mesh = AssetManager::FindLoadedAsset<StaticMesh>(component.Mesh))
-                return addSubmeshInstances(world, *mesh, component, material, entityID, outInstances, outMissingAssets, hidden, rayTracedOnly, editorProxy);
+                return addSubmeshInstances(world, *mesh, component, material, entityID, outInstances, outMissingAssets, hidden, rayTracedOnly, editorProxy, distant);
         }
         else
         {
@@ -9227,7 +9353,7 @@ namespace Nox
     template <typename MeshAsset>
     bool Renderer::addSubmeshInstances(const glm::dmat4& world, const MeshAsset& mesh, const MeshComponent& component, const MaterialComponent* material,
                                        int32_t entityID, std::vector<uint32_t>& outInstances, std::vector<AssetHandle>& outMissingAssets, bool hidden,
-                                       bool rayTracedOnly, bool editorProxy)
+                                       bool rayTracedOnly, bool editorProxy, bool distant)
     {
         // Per slot: the entity's override when it has one, the mesh's imported .nmat otherwise.
         const std::vector<AssetHandle>& meshMaterials = mesh.GetMaterialAssets();
@@ -9254,7 +9380,7 @@ namespace Nox
                                                                                                    static_cast<uint32_t>(submesh), complete, outMissingAssets))
                 : acquireGpuMaterial(static_cast<uint64_t>(component.Mesh), static_cast<uint32_t>(submesh), mesh.GetMaterial(submesh),
                                      materialAsset, complete, outMissingAssets);
-            outInstances.push_back(m_gpuScene.AddInstance(handle.gpuSceneMesh, materialSlot, world, entityID, hidden, rayTracedOnly, editorProxy));
+            outInstances.push_back(m_gpuScene.AddInstance(handle.gpuSceneMesh, materialSlot, world, entityID, hidden, rayTracedOnly, editorProxy, distant));
             if (handle.morphs)
                 m_gpuScene.SetInstanceMorphs(outInstances.back(), handle.morphs);
         }

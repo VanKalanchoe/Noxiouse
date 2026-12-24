@@ -3,6 +3,7 @@
 #include "VoxelMaterialTable.h"
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <limits>
 
@@ -182,6 +183,96 @@ namespace Nox::Voxel::Gpu
         }
     }
 
+    namespace
+    {
+        // By the header's width: bits per solid voxel, and the words of the brick's palette.
+        constexpr std::array<uint32_t, 6> WidthBits{ 0, 1, 2, 4, 8, 16 };
+        constexpr std::array<uint32_t, 6> WidthPaletteWords{ 1, 1, 2, 8, 0, 0 };
+        constexpr uint32_t PackedWords(uint32_t width, uint32_t solid)
+        {
+            const uint32_t words = MaskWords + 1u + WidthPaletteWords[width] + (solid * WidthBits[width] + 31u) / 32u;
+            return (words + BrickWordStep - 1u) / BrickWordStep * BrickWordStep;
+        }
+    }
+
+    void AppendBrick(std::vector<uint32_t>& words, const std::array<uint16_t, 512>& voxels)
+    {
+        std::array<uint32_t, MaskWords> mask{};
+        std::array<uint16_t, 16> kinds{};
+        uint32_t kindCount = 0, solid = 0, header = 0; // (kindCount 17: more than the brick's palette holds)
+        uint16_t highest = 0, last = 0;
+        for (uint32_t v = 0; v < 512u; ++v)
+        {
+            if ((v & 127u) == 0u && v != 0u)
+                header |= solid << (9u * ((v >> 7u) - 1u));
+            const uint16_t value = voxels[v];
+            if (value == 0)
+                continue;
+            mask[v >> 5u] |= 1u << (v & 31u);
+            ++solid;
+            if (value == last)
+                continue;
+            last = value;
+            highest = std::max(highest, value);
+            if (kindCount <= 16u && std::find(kinds.begin(), kinds.begin() + kindCount, value) == kinds.begin() + kindCount)
+            {
+                if (kindCount < 16u)
+                    kinds[kindCount] = value;
+                ++kindCount;
+            }
+        }
+        // (In order, so the same voxels always make the same words.)
+        std::sort(kinds.begin(), kinds.begin() + std::min(kindCount, 16u));
+        const uint32_t width = kindCount <= 1u ? 0u : kindCount <= 2u ? 1u : kindCount <= 4u ? 2u : kindCount <= 16u ? 3u : highest < 256u ? 4u : 5u;
+        const size_t base = words.size();
+        words.resize(base + PackedWords(width, solid), 0u);
+        uint32_t* brick = words.data() + base;
+        std::copy(mask.begin(), mask.end(), brick);
+        brick[MaskWords] = header | width << BrickWidthShift;
+        const uint32_t bits = WidthBits[width];
+        if (width <= 3u)
+            for (uint32_t i = 0; i < kindCount; ++i)
+                brick[MaskWords + 1u + i / 2u] |= static_cast<uint32_t>(kinds[i]) << ((i % 2u) * 16u);
+        if (bits == 0u)
+            return;
+        uint32_t* entries = brick + MaskWords + 1u + WidthPaletteWords[width];
+        uint32_t at = 0;
+        for (const uint16_t value : voxels)
+        {
+            if (value == 0)
+                continue;
+            const uint32_t entry = width <= 3u ? static_cast<uint32_t>(std::lower_bound(kinds.begin(), kinds.begin() + kindCount, value) - kinds.begin()) : value;
+            entries[at / 32u] |= entry << (at % 32u);
+            at += bits;
+        }
+    }
+
+    uint32_t BrickWords(const uint32_t* brick)
+    {
+        uint32_t solid = 0;
+        for (uint32_t word = 0; word < MaskWords; ++word)
+            solid += static_cast<uint32_t>(std::popcount(brick[word]));
+        return PackedWords(brick[MaskWords] >> BrickWidthShift, solid);
+    }
+
+    uint32_t BrickPaletteIndex(const uint32_t* brick, uint32_t voxel)
+    {
+        const uint32_t word = voxel >> 5u, bit = voxel & 31u, pair = voxel >> 7u;
+        if (((brick[word] >> bit) & 1u) == 0u)
+            return 0u;
+        const uint32_t header = brick[MaskWords], width = header >> BrickWidthShift;
+        const uint32_t* palette = brick + MaskWords + 1u;
+        if (width == 0u)
+            return palette[0] & 0xffffu;
+        uint32_t rank = pair == 0u ? 0u : (header >> (9u * (pair - 1u))) & 0x1ffu;
+        for (uint32_t i = pair * 4u; i < word; ++i)
+            rank += static_cast<uint32_t>(std::popcount(brick[i]));
+        rank += static_cast<uint32_t>(std::popcount(brick[word] & ((1u << bit) - 1u)));
+        const uint32_t bits = WidthBits[width], at = rank * bits;
+        const uint32_t entry = (palette[WidthPaletteWords[width] + at / 32u] >> (at % 32u)) & ((1u << bits) - 1u);
+        return width >= 4u ? entry : (palette[entry / 2u] >> ((entry % 2u) * 16u)) & 0xffffu;
+    }
+
     // The brick mips (VX6 part 2). Every cell of levels 1 and 2 lies inside one fine brick (2 and 4 divide 8): per fine brick, its cells'
     // palette indices (an empty brick: none; a uniform one: its material's index everywhere; a full one: the most common non-air index of
     // the cell's voxels), then each coarse brick packed as a brick of 8^3 cells -- empty, uniform, or full (the mask and the indices in
@@ -248,7 +339,6 @@ namespace Nox::Voxel::Gpu
                             }
                 }
 
-        const uint32_t brickWords = FullBrickWords(packed.TwoByteIndices);
         std::array<bool, BrickTableStride> surface{};
         for (uint16_t brick : packed.SurfaceBricks)
             surface[brick] = true;
@@ -277,25 +367,8 @@ namespace Nox::Voxel::Gpu
                             packed.Entries[index] = EntryUniform | palette[cells[0]];
                         else
                         {
-                            const uint32_t offset = static_cast<uint32_t>(packed.Bricks.size());
-                            packed.Entries[index] = EntryFull | offset;
-                            packed.Bricks.resize(offset + brickWords, 0u);
-                            for (int z = 0; z < BrickSize; ++z)
-                                for (int y = 0; y < BrickSize; ++y)
-                                    for (int x = 0; x < BrickSize; ++x)
-                                    {
-                                        const uint32_t v = static_cast<uint32_t>(VoxelInBrick(x, y, z));
-                                        const uint16_t value = cells[v];
-                                        if (value != 0)
-                                        {
-                                            const uint32_t bit = static_cast<uint32_t>(y * 8 + x);
-                                            packed.Bricks[offset + z * 2 + (bit >> 5)] |= 1u << (bit & 31u);
-                                        }
-                                        if (packed.TwoByteIndices)
-                                            packed.Bricks[offset + MaskWords + v / 2] |= static_cast<uint32_t>(value) << ((v % 2) * 16);
-                                        else
-                                            packed.Bricks[offset + MaskWords + v / 4] |= static_cast<uint32_t>(value) << ((v % 4) * 8);
-                                    }
+                            packed.Entries[index] = EntryFull | static_cast<uint32_t>(packed.Bricks.size());
+                            AppendBrick(packed.Bricks, cells);
                         }
                         // Seen when one of its 8 children (the level below, same corner) is.
                         bool seen = false;
@@ -318,9 +391,8 @@ namespace Nox::Voxel::Gpu
 
         PackedChunk packed;
         packed.Chunk = chunkPos;
-        packed.TwoByteIndices = chunk->IndexBytes() == 2;
+        const bool twoByte = chunk->IndexBytes() == 2;
         packed.Palette.assign(chunk->Palette().begin(), chunk->Palette().end());
-        const uint32_t brickWords = FullBrickWords(packed.TwoByteIndices);
 
         for (int32_t bz = 0; bz < BricksPerAxis; ++bz)
             for (int32_t by = 0; by < BricksPerAxis; ++by)
@@ -334,18 +406,12 @@ namespace Nox::Voxel::Gpu
                         packed.Entries[brick] = EntryUniform | chunk->GetBrickMaterial(brick);
                     else
                     {
-                        const uint32_t offset = static_cast<uint32_t>(packed.Bricks.size());
-                        packed.Entries[brick] = EntryFull | offset;
-                        packed.Bricks.resize(offset + brickWords, 0u);
-                        const std::array<uint64_t, BrickSize> mask = chunk->BrickOccupancy(brick);
-                        for (int32_t z = 0; z < BrickSize; ++z)
-                        {
-                            packed.Bricks[offset + z * 2] = static_cast<uint32_t>(mask[z]);
-                            packed.Bricks[offset + z * 2 + 1] = static_cast<uint32_t>(mask[z] >> 32);
-                        }
+                        packed.Entries[brick] = EntryFull | static_cast<uint32_t>(packed.Bricks.size());
                         const std::span<const uint8_t> indices = chunk->BrickIndices(brick);
-                        for (size_t byte = 0; byte < indices.size(); ++byte)
-                            packed.Bricks[offset + MaskWords + byte / 4] |= static_cast<uint32_t>(indices[byte]) << ((byte % 4) * 8);
+                        std::array<uint16_t, BrickVoxels> voxels;
+                        for (size_t v = 0; v < voxels.size(); ++v)
+                            voxels[v] = twoByte ? static_cast<uint16_t>(indices[v * 2] | (indices[v * 2 + 1] << 8)) : indices[v];
+                        AppendBrick(packed.Bricks, voxels);
                     }
 
                     // Seen from somewhere? Not when it and its six neighbours are solid through and through.
@@ -390,7 +456,6 @@ namespace Nox::Voxel::Gpu
             record.Chunk = chunk.Chunk;
             record.PaletteOffset = static_cast<uint32_t>(world.Palettes.size());
             record.PaletteSize = static_cast<uint32_t>(chunk.Palette.size());
-            record.Flags = chunk.TwoByteIndices ? ChunkTwoByteIndices : 0u;
             world.Palettes.insert(world.Palettes.end(), chunk.Palette.begin(), chunk.Palette.end());
             for (uint32_t brick = 0; brick < BrickTableStride; ++brick)
             {

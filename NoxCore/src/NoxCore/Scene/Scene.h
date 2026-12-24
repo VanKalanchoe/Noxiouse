@@ -5,6 +5,7 @@
 #include <entt/entt.hpp>
 #include <filesystem>
 #include <functional>
+#include <future>
 #include <map>
 #include <memory>
 #include <string>
@@ -32,6 +33,7 @@ namespace Nox
     namespace Voxel { struct VoxelWorldGen; class VoxelSceneWorld; class VoxelCollision; struct VoxelBrush; struct VoxelSceneWorldDesc; struct BrushResult; class VoxelDebris;
                       struct LoosePiece; struct VoxelEditOptions; }
     class VoxelChunkMeshes;
+    class VoxelFarLandMeshes;
     class NavWorld;
     struct AnimatorComponent;
     class IPhysics3DScene;
@@ -195,6 +197,7 @@ namespace Nox
 
         // The scene's voxel world (VX5: digging and building). Null without one, or until its first build is ready.
         const Voxel::VoxelSceneWorld* GetVoxelWorld() const { return m_VoxelWorld.get(); }
+        Renderer* GetRenderer() const { return m_renderer; }
         // A brush edit (Play / Simulate; the main thread): the first one gives this scene its own copy of the world (Stop discards the
         // edits, the editor's world stays), the GPU world and the collision follow. Refused (a warning, once) while Renderer Settings >
         // Voxel Primary Visibility is Chunk Meshes -- they are not rebuilt after edits yet.
@@ -834,6 +837,12 @@ namespace Nox
         // Endless worlds' collision near the players (VX6): the build in flight, its near set's key, the edits made since its snapshot,
         // and each chunk's triangles' hash in the physics scene (what changed is sent).
         std::shared_ptr<Voxel::VoxelCollision> m_VoxelNearBuild;
+        // ... and then its chunks other than the physics scene's with their shapes (they point into the build's triangles).
+        struct VoxelNearSnapshot; // before it: the chunks' copy, a few a frame
+        std::unique_ptr<VoxelNearSnapshot> m_VoxelNearSnapshot;
+        std::future<void> m_VoxelNearRelease; // the collision before, freed off the frame
+        struct VoxelNearShapes;
+        std::unique_ptr<VoxelNearShapes> m_VoxelNearShapes;
         uint64_t m_VoxelNearKey = 0, m_VoxelNearBuildKey = 0;
         uint64_t VoxelModelRevision(const Voxel::VoxelWorldGen& generator, const std::filesystem::path& folder);
         uint64_t m_VoxelModelTimes = 0; // (0: not looked yet)
@@ -853,6 +862,7 @@ namespace Nox
         entt::entity m_VoxelCollisionOwner = entt::null;
         // The world as chunk meshes while Renderer Settings > Voxel Primary Visibility is Chunk Meshes (SyncGpuScene; shared with Play).
         std::shared_ptr<VoxelChunkMeshes> m_VoxelChunkMeshes;
+        std::shared_ptr<VoxelFarLandMeshes> m_VoxelFarLand; // the land beyond an endless world's View Distance (shared with Play)
         // VX7: the ray traced only chunk meshes were all on the GPU once since they were wanted (from then on the voxels count as in the
         // ray tracing scene: the sun's Ray Traced shadows see them -- not switched back while streaming parts wait).
         bool m_VoxelRayTracedReady = false;

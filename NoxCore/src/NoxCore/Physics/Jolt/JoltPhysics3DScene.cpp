@@ -1006,6 +1006,24 @@ namespace Nox {
         m_BodyToEntityMap.erase(body.GetIndexAndSequenceNumber());
     }
 
+    IPhysics3DScene::VoxelShapeBuilder JoltPhysics3DScene::MakeVoxelShapeBuilder(uint32_t materialCount)
+    {
+        // The Jolt materials are made here, on this thread, and held by the builder.
+        std::vector<JPH::RefConst<JPH::PhysicsMaterial>> held;
+        std::vector<const JPH::PhysicsMaterial*> materials;
+        held.reserve(materialCount);
+        materials.reserve(materialCount);
+        for (uint32_t material = 0; material < materialCount; ++material)
+        {
+            materials.push_back(SubmeshMaterial(material));
+            held.emplace_back(materials.back());
+        }
+        return [held = std::move(held), materials = std::move(materials), scale = PhysicsScale()](const VoxelChunkCollider& chunk) -> std::shared_ptr<const void>
+        {
+            return std::make_shared<JoltVoxelChunkShape>(CreateVoxelChunkShape(chunk.Positions, chunk.Indices, chunk.Materials, materials, scale));
+        };
+    }
+
     void JoltPhysics3DScene::SetVoxelColliders(Entity owner, std::span<const VoxelChunkCollider> chunks, float friction)
     {
         if (!m_PhysicsSystem || !owner || chunks.empty())
@@ -1017,6 +1035,7 @@ namespace Nox {
                    static_cast<uint64_t>(static_cast<uint32_t>(c.z) & 0x1FFFFFu);
         };
         std::unordered_map<uint64_t, JPH::BodyID>& bodies = m_VoxelColliders[static_cast<uint32_t>(owner)];
+        const bool firstBodies = bodies.empty();
 
         // The Jolt material of each voxel material id the chunks use (shared with the mesh colliders' submesh materials: a hit's Submesh
         // is the id), made here on this thread; then the shapes on worker threads (building a mesh shape's tree is the slow part, and it
@@ -1039,6 +1058,11 @@ namespace Nox {
             if (chunk.Indices.empty())
                 continue;
             work.push_back({ &chunk, {} });
+            if (chunk.Shape)
+            {
+                work.back().Result = *static_cast<const JoltVoxelChunkShape*>(chunk.Shape.get());
+                continue;
+            }
             for (uint16_t material : chunk.Materials)
             {
                 if (material >= joltMaterialOf.size())
@@ -1055,12 +1079,15 @@ namespace Nox {
                 for (size_t i = next++; i < work.size(); i = next++)
                 {
                     const VoxelChunkCollider& chunk = *work[i].Source;
+                    if (chunk.Shape)
+                        continue; // (made beforehand)
                     work[i].Result = CreateVoxelChunkShape(chunk.Positions, chunk.Indices, chunk.Materials, joltMaterialOf, nativePerWorld);
                 }
             };
             const uint32_t threads = std::clamp<uint32_t>(std::thread::hardware_concurrency(), 1u, 16u);
             std::vector<std::thread> pool;
-            for (uint32_t t = 1; t < threads && t < work.size(); ++t)
+            const size_t toMake = static_cast<size_t>(std::ranges::count_if(work, [](const Work& w) { return !w.Source->Shape; }));
+            for (uint32_t t = 1; t < threads && t < toMake; ++t)
                 pool.emplace_back(worker);
             worker();
             for (std::thread& thread : pool)
@@ -1097,9 +1124,9 @@ namespace Nox {
             JPH::BodyInterface::AddState state = bodyInterface.AddBodiesPrepare(added.data(), static_cast<int>(added.size()));
             bodyInterface.AddBodiesFinalize(added.data(), static_cast<int>(added.size()), state, JPH::EActivation::DontActivate);
         }
-        if (added.size() > 8)
+        if (firstBodies && added.size() > 8) // (all of it at Play start; land added while a player walks is a subtree of its own already)
             m_PhysicsSystem->OptimizeBroadPhase();
-        if (chunks.size() > 8) // (the whole world at Play start; an edit's few chunks are not logged)
+        if (firstBodies && chunks.size() > 8) // (the whole world at Play start; an edit's few chunks and streaming are not logged)
             SPDLOG_INFO("Voxel World collision: {} chunk bodies added in {:.0f} ms", added.size(),
                         std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count());
     }

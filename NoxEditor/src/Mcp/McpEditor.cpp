@@ -25,7 +25,7 @@ namespace Nox::Mcp
             "Editing (Edit mode only, each change one undo step): create_entity, patch_component (get_component_schema first), add_component, "
             "apply_edits for several changes at once (all or nothing); check the result with get_entity or screenshot. "
             "Playing: play (standalone or multiplayer), then inject_input (keys like W / Space / LeftShift held for a time, the mouse at a place, clicks, whole sequences) and wait_for "
-            "(seconds, a log line, a mode, an entity), look with screenshot / get_entity / read_log, and stop (Play's changes are discarded). "
+            "(seconds, a log line, a mode, an entity), look with screenshot / get_entity / read_log, find out why frames are slow with profile, and stop (Play's changes are discarded). "
             "focus_entity / set_viewport_camera move the editor camera (Edit and Simulate). "
             "Scripts: after changing a .cs file call build_scripts -- it answers the compiler's errors with file and line. "
             "Assets: get_material / create_material / set_material, create_prefab / instantiate_prefab, import_asset (files from this computer), "

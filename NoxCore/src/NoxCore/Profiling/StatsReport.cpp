@@ -301,6 +301,43 @@ namespace Nox
         }
     }
 
+    std::string DescribeMemory()
+    {
+        const Profiler& profiler = Profiler::Get();
+        std::string report;
+        const ProfileMemoryStats& memory = profiler.GetMemoryStats();
+        std::format_to(std::back_inserter(report), "\nRAM process: working set {:.0f} MB, private {:.0f} MB / installed {} MB\n",
+                       ToMegabytes(memory.Process.WorkingSetBytes), ToMegabytes(memory.Process.PrivateBytes), SDL_GetSystemRAM());
+        for (size_t heapIndex = 0; heapIndex < memory.Heaps.size(); ++heapIndex)
+        {
+            const nri::MemoryHeapStats& heap = memory.Heaps[heapIndex];
+            // usage is what the process holds of the heap (driver, swapchain and Streamline included); blocks are what
+            // the allocator took from the driver, of which allocations are what it handed to our resources.
+            std::format_to(std::back_inserter(report), "{} heap {}: {:.0f} / {:.0f} MB, {} allocations ({:.0f} MB in {:.0f} MB of blocks)\n",
+                           heap.deviceLocal ? "VRAM" : "Host", heapIndex, ToMegabytes(heap.usage), ToMegabytes(heap.budget),
+                           heap.allocationCount, ToMegabytes(heap.allocationBytes), ToMegabytes(heap.blockBytes));
+            // (Over it, Windows moves memory in and out of the card: single frames then take tens to hundreds of ms.)
+            if (heap.deviceLocal && heap.budget > 0 && heap.usage * 100 >= heap.budget * 95)
+                report += "  NEARLY FULL: expect stutters -- lower view distances, texture sizes or the render resolution, or close other programs\n";
+        }
+        if (!memory.Heaps.empty() && !memory.BudgetFromDriver)
+            report += "VK_EXT_memory_budget unavailable: usage and budget are estimated\n";
+
+        // What the engine itself holds, by category: committed is what the category occupies, used what is live in
+        // it (a geometry stream keeps capacity beyond its ranges). Soft budgets: over budget is reported, not enforced.
+        if (!memory.Categories.empty())
+        {
+            report += "\nVRAM by category (committed / used / budget MB)\n";
+            for (const MemoryCategoryStats& category : memory.Categories)
+            {
+                std::format_to(std::back_inserter(report), "  {:<12} {:8.0f} {:8.0f} {:8.0f}{}\n", category.Name,
+                               ToMegabytes(category.Committed), ToMegabytes(category.Used), ToMegabytes(category.Budget),
+                               category.Budget > 0 && category.Committed > category.Budget ? "  OVER BUDGET" : "");
+            }
+        }
+        return report;
+    }
+
     std::filesystem::path SaveStatsReport(Renderer& renderer)
     {
         const Profiler& profiler = Profiler::Get();
@@ -333,33 +370,7 @@ namespace Nox
         if (profiler.IsGpuTimingAvailable())
             AppendTimingRow(report, "GPU", 0, profiler.GetGpuFrameTime(), FrameNameWidth);
 
-        const ProfileMemoryStats& memory = profiler.GetMemoryStats();
-        std::format_to(std::back_inserter(report), "\nRAM process: working set {:.0f} MB, private {:.0f} MB / installed {} MB\n",
-                       ToMegabytes(memory.Process.WorkingSetBytes), ToMegabytes(memory.Process.PrivateBytes), SDL_GetSystemRAM());
-        for (size_t heapIndex = 0; heapIndex < memory.Heaps.size(); ++heapIndex)
-        {
-            const nri::MemoryHeapStats& heap = memory.Heaps[heapIndex];
-            // usage is what the process holds of the heap (driver, swapchain and Streamline included); blocks are what
-            // the allocator took from the driver, of which allocations are what it handed to our resources.
-            std::format_to(std::back_inserter(report), "{} heap {}: {:.0f} / {:.0f} MB, {} allocations ({:.0f} MB in {:.0f} MB of blocks)\n",
-                           heap.deviceLocal ? "VRAM" : "Host", heapIndex, ToMegabytes(heap.usage), ToMegabytes(heap.budget),
-                           heap.allocationCount, ToMegabytes(heap.allocationBytes), ToMegabytes(heap.blockBytes));
-        }
-        if (!memory.Heaps.empty() && !memory.BudgetFromDriver)
-            report += "VK_EXT_memory_budget unavailable: usage and budget are estimated\n";
-
-        // What the engine itself holds, by category: committed is what the category occupies, used what is live in
-        // it (a geometry stream keeps capacity beyond its ranges). Soft budgets: over budget is reported, not enforced.
-        if (!memory.Categories.empty())
-        {
-            report += "\nVRAM by category (committed / used / budget MB)\n";
-            for (const MemoryCategoryStats& category : memory.Categories)
-            {
-                std::format_to(std::back_inserter(report), "  {:<12} {:8.0f} {:8.0f} {:8.0f}{}\n", category.Name,
-                               ToMegabytes(category.Committed), ToMegabytes(category.Used), ToMegabytes(category.Budget),
-                               category.Budget > 0 && category.Committed > category.Budget ? "  OVER BUDGET" : "");
-            }
-        }
+        report += DescribeMemory();
 
         std::vector<ProfileScopeStats> scopes;
         report += '\n';

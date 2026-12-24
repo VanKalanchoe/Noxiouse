@@ -9,6 +9,7 @@
 
 #include "Log.h"
 #include "NoxCore/Core/Window.h"
+#include "NoxCore/Core/FramePacer.h"
 #include "NoxCore/Core/Layer.h"
 #include "NoxCore/Events/Event.h"
 #include "NoxCore/Profiling/HitchMonitor.h"
@@ -275,6 +276,11 @@ namespace Nox
         // The hitch log (HitchMonitor): the end of the last frame, so the events handled between two frames count too.
         HitchMonitor m_HitchMonitor;
         double m_LastFrameEndTime = -1.0;
+        // The display's refresh interval in seconds while VSync is on (looked up once a second), 0 without.
+        double DisplayInterval(double now);
+        FramePacer m_FramePacer;
+        double m_DisplayInterval = 0.0;
+        double m_DisplayIntervalLook = 0.0;
     };
 
     extern Application* CreateApplication(ApplicationCommandLineArgs args);

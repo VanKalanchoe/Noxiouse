@@ -123,7 +123,12 @@ namespace Nox {
             std::span<const glm::vec3> Positions; // world units relative to Origin
             std::span<const uint32_t> Indices;    // counter-clockwise from outside
             std::span<const uint16_t> Materials;  // one per triangle
+            std::shared_ptr<const void> Shape;    // made beforehand by a VoxelShapeBuilder of this scene; empty: made while it is set
         };
+        // Makes a chunk's shape (building the triangles' tree is the slow part: tens of milliseconds a chunk) and may be called from any
+        // thread, so land that comes near a player is ready before the frame that takes it in. Materials up to materialCount.
+        using VoxelShapeBuilder = std::function<std::shared_ptr<const void>(const VoxelChunkCollider&)>;
+        virtual VoxelShapeBuilder MakeVoxelShapeBuilder(uint32_t materialCount) { return {}; }
         virtual void SetVoxelColliders(Entity owner, std::span<const VoxelChunkCollider> chunks, float friction = 0.5f) {}
         // A body or character held where it is (an endless voxel world's ground not built under it yet: beyond Collision Distance of
         // every player): no gravity, no velocity, not stepped; released, it goes on as before. Unreal holds what lies outside the

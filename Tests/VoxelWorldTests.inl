@@ -635,10 +635,7 @@ static void TestVoxelGpuData()
         if ((entry & Gpu::EntryUniform) != 0u)
             return static_cast<MaterialId>(entry & 0xffffu);
         const uint32_t voxel = static_cast<uint32_t>(VoxelInBrick(l.x % 8, l.y % 8, l.z % 8));
-        const bool twoByte = (gpu.Chunks[slot].Flags & Gpu::ChunkTwoByteIndices) != 0u;
-        const uint32_t base = (entry & Gpu::EntryPayload) + Gpu::MaskWords;
-        const uint32_t index = twoByte ? (gpu.Pool[base + voxel / 2] >> ((voxel % 2) * 16)) & 0xffffu
-                                       : (gpu.Pool[base + voxel / 4] >> ((voxel % 4) * 8)) & 0xffu;
+        const uint32_t index = Gpu::BrickPaletteIndex(gpu.Pool.data() + (entry & Gpu::EntryPayload), voxel);
         return static_cast<MaterialId>(gpu.Palettes[gpu.Chunks[slot].PaletteOffset + index]);
     };
 
@@ -670,6 +667,49 @@ static void TestVoxelGpuData()
         CHECK(wrong == 0 && maskWrong == 0 && twoByteChunks == 1 && slotOf(glm::ivec3(1000, 0, 0)) == Gpu::NoChunk,
               "{} chunks, {} voxels read back through brick table / pool / palettes ({} two-byte chunk); pool {:.1f} MB, palettes {} words",
               gpu.Chunks.size(), voxels, twoByteChunks, gpu.Pool.size() * 4.0 / (1024.0 * 1024.0), gpu.Palettes.size());
+    }
+
+    // 1b. A full brick alone, by how many kinds it holds and how much of it is solid: every voxel back, its size as BrickWords says, the
+    //     same voxels the same words, and never larger than a byte a voxel would be while that was enough.
+    {
+        uint64_t wrong = 0, sizes = 0, larger = 0, different = 0, bricks = 0;
+        std::array<uint64_t, 6> widths{};
+        for (const uint32_t kinds : { 1u, 2u, 3u, 4u, 5u, 16u, 17u, 200u, 400u })
+            for (const uint32_t percent : { 1u, 30u, 60u, 100u })
+                for (int repeat = 0; repeat < 20; ++repeat)
+                {
+                    std::array<uint16_t, 512> voxels{};
+                    for (uint32_t v = 0; v < 512u; ++v)
+                        if (rng() % 100u < percent)
+                            voxels[v] = static_cast<uint16_t>(1u + (kinds > 255u ? rng() % kinds : (rng() % kinds) * (255u / kinds)));
+                    voxels[rng() % 512u] = 1;
+                    std::vector<uint32_t> words(7, 0xffffffffu), again; // (behind others: the brick starts at 7)
+                    Gpu::AppendBrick(words, voxels);
+                    Gpu::AppendBrick(again, voxels);
+                    const uint32_t* brick = words.data() + 7;
+                    for (uint32_t v = 0; v < 512u; ++v)
+                        wrong += Gpu::BrickPaletteIndex(brick, v) != voxels[v];
+                    sizes += Gpu::BrickWords(brick) != words.size() - 7 || (words.size() - 7) % Gpu::BrickWordStep != 0;
+                    larger += *std::max_element(voxels.begin(), voxels.end()) < 256 && words.size() - 7 > Gpu::MaskWords + 128u + Gpu::BrickWordStep;
+                    different += again.size() != words.size() - 7 || !std::equal(again.begin(), again.end(), brick);
+                    ++widths[brick[Gpu::MaskWords] >> Gpu::BrickWidthShift];
+                    ++bricks;
+                }
+        // The world's own bricks: what they take against a byte (or two) for all of their 512 voxels.
+        uint64_t full = 0, words = 0;
+        for (uint32_t entry : gpu.BrickTable)
+            if ((entry & Gpu::EntryFull) != 0u)
+            {
+                ++full;
+                words += Gpu::BrickWords(gpu.Pool.data() + (entry & Gpu::EntryPayload));
+            }
+        CHECK(wrong == 0 && sizes == 0 && larger == 0 && different == 0 && words == gpu.Pool.size() &&
+                  std::all_of(widths.begin(), widths.end(), [](uint64_t count) { return count > 0; }),
+              "{} full bricks of 1 to 400 kinds, 1 to 100 % solid ({} / {} / {} / {} / {} / {} with 0 / 1 / 2 / 4 / 8 / 16 bits a voxel): {} voxels "
+              "wrong, {} sizes wrong, {} larger than before, {} packed differently twice; the terrain's {} bricks take {:.0f} bytes each (576 with a "
+              "byte for every voxel)",
+              bricks, widths[0], widths[1], widths[2], widths[3], widths[4], widths[5], wrong, sizes, larger, different, full,
+              4.0 * static_cast<double>(words) / static_cast<double>(std::max<uint64_t>(full, 1)));
     }
 
     // 2. The surface list keeps every brick holding a solid voxel next to air (or next to an unloaded chunk); it drops enclosed bricks.
@@ -789,7 +829,7 @@ static void TestVoxelGpuData()
             {
                 const uint32_t entry = packedScene.BrickTable[slot * Gpu::BrickTableStride + brick];
                 if ((entry & Gpu::EntryFull) != 0u)
-                    prefixes = (entry & Gpu::EntryPayload) + Gpu::FullBrickWords(false) <= packedScene.PoolEnd[slot];
+                    prefixes = (entry & Gpu::EntryPayload) + Gpu::BrickWords(packedScene.Pool.data() + (entry & Gpu::EntryPayload)) <= packedScene.PoolEnd[slot];
             }
             prefixes = prefixes && (slot == 0 || packedScene.SurfaceEnd[slot - 1] <= packedScene.SurfaceEnd[slot]);
         }
@@ -1919,9 +1959,7 @@ static void TestVoxelEditing()
         if ((entry & Gpu::EntryUniform) != 0u)
             return static_cast<MaterialId>(entry & 0xffffu);
         const uint32_t voxel = static_cast<uint32_t>(VoxelInBrick(l.x % 8, l.y % 8, l.z % 8));
-        const bool twoByte = (gpu.Chunks[slot].Flags & Gpu::ChunkTwoByteIndices) != 0u;
-        const uint32_t base = (entry & Gpu::EntryPayload) + Gpu::MaskWords;
-        const uint32_t index = twoByte ? (gpu.Pool[base + voxel / 2] >> ((voxel % 2) * 16)) & 0xffffu : (gpu.Pool[base + voxel / 4] >> ((voxel % 4) * 8)) & 0xffu;
+        const uint32_t index = Gpu::BrickPaletteIndex(gpu.Pool.data() + (entry & Gpu::EntryPayload), voxel);
         return static_cast<MaterialId>(gpu.Palettes[gpu.Chunks[slot].PaletteOffset + index]);
     };
     // Every voxel of every loaded chunk, and every exposed brick listed.
@@ -2536,10 +2574,7 @@ static void TestVoxelNetEdits()
             if ((entry & Gpu::EntryUniform) != 0u)
                 return static_cast<MaterialId>(entry & 0xffffu);
             const uint32_t voxel = static_cast<uint32_t>(VoxelInBrick(l.x % 8, l.y % 8, l.z % 8));
-            const bool twoByte = (gpu.Chunks[slot].Flags & Gpu::ChunkTwoByteIndices) != 0u;
-            const uint32_t base = (entry & Gpu::EntryPayload) + Gpu::MaskWords;
-            const uint32_t index = twoByte ? (gpu.Pool[base + voxel / 2] >> ((voxel % 2) * 16)) & 0xffffu
-                                           : (gpu.Pool[base + voxel / 4] >> ((voxel % 4) * 8)) & 0xffu;
+            const uint32_t index = Gpu::BrickPaletteIndex(gpu.Pool.data() + (entry & Gpu::EntryPayload), voxel);
             return static_cast<MaterialId>(gpu.Palettes[gpu.Chunks[slot].PaletteOffset + index]);
         };
         host.EditableVoxelWorld()->World()->ForEachChunk([&](const glm::ivec3& c, const VoxelChunk& chunk)
@@ -3573,9 +3608,7 @@ static void TestVoxelStreaming()
         if ((entry & Gpu::EntryUniform) != 0u)
             return static_cast<MaterialId>(entry & 0xffffu);
         const uint32_t voxel = static_cast<uint32_t>(VoxelInBrick(l.x % 8, l.y % 8, l.z % 8));
-        const bool twoByte = (gpu.Chunks[slot].Flags & Gpu::ChunkTwoByteIndices) != 0u;
-        const uint32_t base = (entry & Gpu::EntryPayload) + Gpu::MaskWords;
-        const uint32_t index = twoByte ? (gpu.Pool[base + voxel / 2] >> ((voxel % 2) * 16)) & 0xffffu : (gpu.Pool[base + voxel / 4] >> ((voxel % 4) * 8)) & 0xffu;
+        const uint32_t index = Gpu::BrickPaletteIndex(gpu.Pool.data() + (entry & Gpu::EntryPayload), voxel);
         return static_cast<MaterialId>(gpu.Palettes[gpu.Chunks[slot].PaletteOffset + index]);
     };
     uint64_t wrong = 0, checkedChunks = 0, badSurface = 0, missingSurface = 0;
@@ -3874,9 +3907,7 @@ static void TestVoxelBrickMips()
         if (((gpu.Pool[base + static_cast<uint32_t>(l.z) * 2u + (bit >> 5)] >> (bit & 31u)) & 1u) == 0u)
             return 0;
         const uint32_t voxel = static_cast<uint32_t>(VoxelInBrick(l.x, l.y, l.z));
-        const bool twoByte = (gpu.Chunks[slot].Flags & Gpu::ChunkTwoByteIndices) != 0u;
-        const uint32_t index = twoByte ? (gpu.Pool[base + Gpu::MaskWords + voxel / 2] >> ((voxel % 2) * 16)) & 0xffffu
-                                       : (gpu.Pool[base + Gpu::MaskWords + voxel / 4] >> ((voxel % 4) * 8)) & 0xffu;
+        const uint32_t index = Gpu::BrickPaletteIndex(gpu.Pool.data() + base, voxel);
         return gpu.Palettes[gpu.Chunks[slot].PaletteOffset + index];
     };
     uint64_t cells = 0, wrongSolid = 0, wrongMaterial = 0, solidCells = 0;
@@ -4039,7 +4070,7 @@ static void TestVoxelBrickMips()
     for (uint32_t slot = 0; slot < gpu.Chunks.size(); ++slot)
         for (uint32_t brick = 0; brick < Gpu::BrickTableStride; ++brick)
             if ((gpu.BrickTable[slot * Gpu::BrickTableStride + brick] & Gpu::EntryFull) != 0u)
-                (brick < Gpu::BricksPerChunk ? fineWords : coarseWords) += Gpu::FullBrickWords((gpu.Chunks[slot].Flags & Gpu::ChunkTwoByteIndices) != 0u);
+                (brick < Gpu::BricksPerChunk ? fineWords : coarseWords) += Gpu::BrickWords(gpu.Pool.data() + (gpu.BrickTable[slot * Gpu::BrickTableStride + brick] & Gpu::EntryPayload));
     CHECK(cells > 0 && wrongSolid == 0 && wrongMaterial == 0 && surfaceWrong == 0 && wrongWalk == 0 && surface[1] > 0 && surface[2] > 0 &&
               notOne == 0 && mismatch == 0 && jumps == 0 && fading > 0,
           "{} coarse cells of {} chunks ({} solid): {} solid where the voxels are not or the reverse, {} with another material than the most "
@@ -4212,7 +4243,7 @@ static void TestVoxelNearCollision()
     for (const glm::ivec3& chunk : chunksIn(2))
         snapshot->Insert(chunk, std::make_unique<VoxelChunk>(*voxels.Find(chunk)));
     const auto start = std::chrono::steady_clock::now();
-    Nox::Voxel::VoxelCollision nearBuild(edited, std::move(snapshot), nearChunks, size);
+    Nox::Voxel::VoxelCollision nearBuild(edited, std::move(snapshot), nearChunks, 4u, size);
     // An edit after the snapshot, while it builds.
     int surface = 0;
     for (int y = 400; y > -400; --y)

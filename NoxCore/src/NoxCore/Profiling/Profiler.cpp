@@ -133,7 +133,7 @@ namespace Nox
 
         {
             std::scoped_lock lock(m_ThreadBuffersMutex);
-            if (m_TimelineCapture)
+            if (IsTimelineCapturing())
                 m_TimelineThreadNames.resize(m_ThreadBuffers.size());
             for (uint32_t lane = 0; lane < m_ThreadBuffers.size(); ++lane)
             {
@@ -146,7 +146,7 @@ namespace Nox
                 buffer.Completed.clear();
 
                 // (EndFrame runs on the main thread.)
-                if (m_TimelineCapture)
+                if (IsTimelineCapturing())
                     m_TimelineThreadNames[lane] = !buffer.Name.empty() ? buffer.Name
                                                 : buffer.Thread == std::this_thread::get_id() ? std::string("Main Thread")
                                                 : std::format("Thread {}", lane);
@@ -179,13 +179,13 @@ namespace Nox
             PushSample(m_CpuHistories[scope.ScopeId].Timing, static_cast<float>(scopeFrameMs), m_FrameNumber);
             scopeFrameMs = -1.0;
         }
-        if (m_TimelineCapture && hasPreviousFrame)
+        if (IsTimelineCapturing() && hasPreviousFrame)
         {
             if (m_Timeline.empty())
-                m_Timeline.resize(TimelineFrames);
+                m_Timeline.resize(m_TimelineCapacity);
             TimelineFrame& frame = m_Timeline[m_TimelineNext];
-            m_TimelineNext = (m_TimelineNext + 1) % TimelineFrames;
-            m_TimelineCount = std::min(m_TimelineCount + 1, TimelineFrames);
+            m_TimelineNext = (m_TimelineNext + 1) % m_TimelineCapacity;
+            m_TimelineCount = std::min(m_TimelineCount + 1, m_TimelineCapacity);
 
             frame.Number = m_FrameNumber;
             frame.StartNs = ToNanoseconds(frameStart);
@@ -256,7 +256,7 @@ namespace Nox
 #if NOX_PROFILE_STATS
         // The GPU / CPU clock pair the frame timeline places GPU scopes with, sampled again every second (the clocks drift apart
         // slowly).
-        if (m_TimelineCapture)
+        if (IsTimelineCapturing())
         {
             const Clock::time_point now = Clock::now();
             if (m_LastGpuCalibration == Clock::time_point{} || now - m_LastGpuCalibration > std::chrono::seconds(1))
@@ -664,7 +664,7 @@ namespace Nox
     {
 #if NOX_PROFILE_STATS
         // Placed only on the CPU clock: a transfer submission belongs to no GPU frame to be drawn from.
-        if (m_TimelineCapture && m_GpuCalibrated && m_GpuProfiler && m_GpuProfiler->isTransferQueueSupported())
+        if (IsTimelineCapturing() && m_GpuCalibrated && m_GpuProfiler && m_GpuProfiler->isTransferQueueSupported())
             return m_GpuProfiler->beginTransferQuery(cmd);
 #endif
         (void)cmd;
@@ -710,13 +710,32 @@ namespace Nox
 
     const TimelineFrame& Profiler::GetTimelineFrame(uint32_t index) const
     {
-        return m_Timeline[(m_TimelineNext + TimelineFrames - m_TimelineCount + index) % TimelineFrames];
+        return m_Timeline[(m_TimelineNext + m_TimelineCapacity - m_TimelineCount + index) % m_TimelineCapacity];
     }
 
     void Profiler::ClearTimeline()
     {
         m_TimelineCount = 0;
         m_SpikeFrames.clear();
+    }
+
+    void Profiler::BeginRecording(uint32_t frames)
+    {
+        m_TimelineCapacity = std::clamp(frames, TimelineFrames, MaxRecordingFrames);
+        m_Timeline.clear(); // (made anew by the next frame)
+        m_TimelineNext = 0;
+        ClearTimeline();
+        m_Recording = true;
+    }
+
+    void Profiler::EndRecording()
+    {
+        m_TimelineCapacity = TimelineFrames;
+        m_Timeline.clear();
+        m_Timeline.shrink_to_fit();
+        m_TimelineNext = 0;
+        ClearTimeline();
+        m_Recording = false;
     }
 
     void Profiler::CopySpikeFrame()
@@ -928,7 +947,7 @@ namespace Nox
     {
         for (uint32_t back = 0; back < m_TimelineCount; ++back)
         {
-            TimelineFrame& frame = m_Timeline[(m_TimelineNext + TimelineFrames - 1 - back) % TimelineFrames];
+            TimelineFrame& frame = m_Timeline[(m_TimelineNext + m_TimelineCapacity - 1 - back) % m_TimelineCapacity];
             if (frame.Number == frameNumber)
                 return &frame;
             if (frame.Number < frameNumber)

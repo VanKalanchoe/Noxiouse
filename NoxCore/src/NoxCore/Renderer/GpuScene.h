@@ -164,7 +164,7 @@ namespace Nox
         // A ray traced only instance (VX7: a voxel world drawn by Brick Boxes or Compute Rays, in the ray tracing scene as its chunk meshes)
         // is in the TLAS but in no draw bucket: rays see it, the raster passes do not draw it.
         uint32_t AddInstance(uint32_t meshSlot, uint32_t materialSlot, const glm::dmat4& world, int32_t entityID, bool hidden = false,
-                             bool rayTracedOnly = false, bool editorProxy = false);
+                             bool rayTracedOnly = false, bool editorProxy = false, bool distant = false);
         void SetInstanceHidden(uint32_t instanceSlot, bool hidden);
         void RemoveInstance(uint32_t instanceSlot);
         void RemoveAllInstances();
@@ -267,6 +267,7 @@ namespace Nox
             bool Hidden = false; // SetInstanceHidden: in no bucket, not in the TLAS
             bool RayTracedOnly = false; // AddInstance: in m_RayTracedOnly instead of a bucket (when not hidden)
             bool NoRayTracing = false;  // AddInstance: rasterized only, omitted from TLAS/shadows (editor proxy meshes)
+            bool Distant = false;       // AddInstance: far away -- not ray traced, and no cached shadow map or probe is redrawn for it
             bool EditorProxy = false;   // AddInstance: drawn post-tonemap in m_EditorProxyInstances, omitted from scene/PiP/TLAS
             bool InEditorProxyList = false;
             uint32_t EditorProxyIndex = 0;
@@ -284,6 +285,11 @@ namespace Nox
         void WriteRayTracingInstance(uint32_t instanceSlot);
         void ReleaseMaterial(uint32_t materialSlot);
         // Records a changed region for TakeChangedBounds (unread for long, e.g. while nothing renders: everything changed instead).
+        void MarkChanged(const InstanceState& state)
+        {
+            if (!state.Distant)
+                MarkChanged(state.WorldSphere);
+        }
         void MarkChanged(const glm::vec4& sphere)
         {
             if (m_ChangedSpheres.size() >= 65536)
