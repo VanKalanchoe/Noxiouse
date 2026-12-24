@@ -4,6 +4,11 @@
 #include "NoxCore/Profiling/Profiler.h"
 #include "NoxCore/Core/FramePacer.h"
 #include "NoxCore/Renderer/ShadowMapScroll.h"
+#include "NoxCore/Renderer/LightGrid.h"
+#include "NoxCore/Renderer/ShadowAtlasTiles.h"
+#include "NoxCore/Renderer/SkinBounds.h"
+#include "NoxCore/Core/WorldUnits.h"
+#include <glm/gtc/matrix_transform.hpp>
 
 static void TestFrameDigest()
 {
@@ -132,4 +137,177 @@ static void TestShadowMapScroll()
     CHECK(covered, "every texel the old map did not show, or that changed, is drawn again (400 moves)");
     CHECK(few, "at most four rectangles");
     CHECK(UncoveredStrips(3, 0, Size) == std::vector<TexelRect>({ { 61, 0, 64, 64 } }) && UncoveredStrips(0, 0, Size).empty(), "a move of three texels: one strip of three");
+}
+
+// The light grid must never leave out a light that gives a point anything, and should leave out most of the others.
+static void TestLightGrid()
+{
+    SECTION("light grid: the lights of a point");
+    using namespace Nox;
+    std::mt19937 random(11);
+    std::uniform_real_distribution<float> unit(0.0f, 1.0f);
+    const auto between = [&](float a, float b) { return a + (b - a) * unit(random); };
+    const auto direction = [&]() { return glm::normalize(glm::vec3(between(-1, 1), between(-1, 1), between(-1, 1)) + glm::vec3(1e-4f)); };
+    const float meter = WorldUnits::PerMeter();
+    size_t missed = 0, outside = 0, points = 0, listed = 0, reaching = 0, all = 0;
+    for (int round = 0; round < 40; ++round)
+    {
+        std::vector<shaderio::LightData> lights(1 + round * 5 % 120);
+        for (shaderio::LightData& light : lights)
+        {
+            light = {};
+            const int type = static_cast<int>(unit(random) * 4.99f);
+            light.position = glm::vec4(between(-30, 30) * meter, between(-4, 8) * meter, between(-30, 30) * meter, static_cast<float>(type));
+            light.direction = glm::vec4(direction(), unit(random) < 0.05f ? 0.0f : between(0.5f, 12.0f) * meter);
+            if (type == 2)
+            {
+                const float outer = glm::radians(between(5, 85)), inner = outer * between(0.2f, 0.95f);
+                const float scale = 1.0f / (std::cos(inner) - std::cos(outer));
+                light.spotParams = glm::vec4(scale, -std::cos(outer) * scale, 0.02f * meter, 0.0f);
+            }
+            else if (type >= 3)
+                light.spotParams = glm::vec4(direction() * between(0.1f, 1.0f) * meter, between(0.1f, 1.0f) * meter);
+        }
+        const glm::vec3 eye(between(-20, 20) * meter, between(0, 4) * meter, between(-20, 20) * meter);
+        const glm::mat4 view = (round % 2 ? glm::scale(glm::mat4(1.0f), glm::vec3(1, 1, -1)) : glm::mat4(1.0f)) * glm::lookAt(eye, eye + direction(), glm::vec3(0, 1, 0));
+        const float forward = round % 2 ? 1.0f : -1.0f, tangent = std::tan(glm::radians(between(20, 55)));
+        glm::mat4 projection(0.0f);
+        projection[0][0] = 1.0f / (tangent * 16.0f / 9.0f);
+        projection[1][1] = (round % 3 ? 1.0f : -1.0f) / tangent;
+        projection[2][3] = forward;
+        projection[3][2] = 0.05f * meter;
+        LightGrid grid;
+        const std::vector<uint32_t>& data = grid.Build(lights, view, projection);
+        const glm::mat4 inverseView = glm::inverse(view);
+        std::vector<uint32_t> found;
+        for (int i = 0; i < 400; ++i)
+        {
+            const float depth = std::exp2(between(-5.0f, 6.0f)) * meter;
+            const glm::vec3 seen(between(-1, 1) / projection[0][0] * depth, between(-1, 1) / projection[1][1] * depth, forward * depth);
+            const glm::vec3 point(inverseView * glm::vec4(seen, 1.0f));
+            ++points;
+            if (!LightGrid::Lookup(data, point, found))
+            {
+                ++outside;
+                continue;
+            }
+            listed += found.size();
+            all += lights.size();
+            for (uint32_t index = 0; index < lights.size(); ++index)
+            {
+                const shaderio::LightData& light = lights[index];
+                const int type = static_cast<int>(light.position.w);
+                bool lit = type == 0 || light.direction.w <= 0.0f;
+                if (!lit)
+                {
+                    const glm::vec3 away = point - glm::vec3(light.position);
+                    lit = glm::length(away) < light.direction.w;
+                    if (lit && type == 2)
+                        lit = glm::dot(glm::normalize(glm::vec3(light.direction)), glm::normalize(away)) * light.spotParams.x + light.spotParams.y > 0.0f;
+                }
+                reaching += lit ? 1 : 0;
+                missed += lit && std::ranges::find(found, index) == found.end() ? 1 : 0;
+            }
+        }
+    }
+    CHECK(missed == 0, "no light that reaches a point is missing from its cluster");
+    CHECK(outside == 0, "every point the camera sees is in the grid");
+    std::printf("  %zu points: %.1f lights reach one, %.1f are asked, %.1f are in the level\n", points, double(reaching) / points, double(listed) / points, double(all) / points);
+    CHECK(listed * 3 < all, "most of the others are left out");
+
+    LightGrid none;
+    std::vector<uint32_t> found;
+    CHECK(none.Build({}, glm::mat4(1.0f), glm::mat4(1.0f)).empty(), "no light, no grid");
+    std::vector<shaderio::LightData> one(1);
+    CHECK(none.Build(one, glm::mat4(1.0f), glm::ortho(-1.0f, 1.0f, -1.0f, 1.0f)).empty(), "an orthographic view asks every light");
+    CHECK(!LightGrid::Lookup({}, glm::vec3(0.0f), found), "without a grid every light is asked");
+}
+
+static void TestShadowAtlasTiles()
+{
+    SECTION("shadow atlas: tiles that stay where they are");
+    using namespace Nox;
+    std::mt19937 random(5);
+    struct Tile
+    {
+        glm::uvec2 Cell;
+        uint32_t Width;
+    };
+    std::vector<Tile> tiles;
+    ShadowAtlasTiles atlas;
+    atlas.Reset(16);
+    bool apart = true, aligned = true;
+    for (int round = 0; round < 3000; ++round)
+    {
+        if (!tiles.empty() && random() % 3 == 0)
+        {
+            const size_t gone = random() % tiles.size();
+            atlas.Give(tiles[gone].Cell, tiles[gone].Width);
+            tiles.erase(tiles.begin() + static_cast<std::ptrdiff_t>(gone));
+            continue;
+        }
+        const uint32_t width = 1u << (random() % 4);
+        const auto cell = atlas.Take(width);
+        if (!cell)
+            continue;
+        aligned = aligned && cell->x % width == 0 && cell->y % width == 0 && cell->x + width <= 16 && cell->y + width <= 16;
+        for (const Tile& other : tiles)
+            apart = apart && (cell->x + width <= other.Cell.x || other.Cell.x + other.Width <= cell->x || cell->y + width <= other.Cell.y ||
+                              other.Cell.y + other.Width <= cell->y);
+        tiles.push_back({ *cell, width });
+    }
+    CHECK(apart, "no two tiles share a cell");
+    CHECK(aligned, "a tile lies at a multiple of its width, inside the atlas");
+    atlas.Reset(16);
+    bool fits = atlas.Take(8) && atlas.Take(8) && atlas.Take(8);
+    for (int i = 0; i < 4; ++i)
+        fits = fits && atlas.Take(4).has_value();
+    CHECK(fits && !atlas.Take(1), "placed from the largest, tiles fill the whole atlas");
+}
+
+// The box around a skinned mesh's pose (SkinBounds.h): every vertex as compute skinning moves it lies inside, and it is no bigger than needed.
+static void TestSkinBounds()
+{
+    using namespace Nox;
+    std::mt19937 random(7);
+    std::uniform_real_distribution<float> unit(-1.0f, 1.0f);
+    std::vector<shaderio::Vertex> vertices(600);
+    MorphTarget morph;
+    for (size_t index = 0; index < vertices.size(); ++index)
+    {
+        shaderio::Vertex& vertex = vertices[index];
+        const uint32_t bone = static_cast<uint32_t>(index % 12);
+        vertex.pos = glm::vec3(unit(random) * 5.0f, static_cast<float>(bone) * 15.0f + unit(random) * 8.0f, unit(random) * 5.0f);
+        vertex.boneIDs = glm::uvec4(bone, (bone + 1) % 12, 0, 0);
+        const float share = 0.5f + 0.5f * std::abs(unit(random));
+        vertex.boneWeights = glm::vec4(share, 1.0f - share, 0.0f, 0.0f);
+        morph.Positions.push_back(glm::vec3(unit(random), unit(random), unit(random)));
+    }
+    const SkinBounds bounds = SkinBounds::Build(vertices, std::span<const MorphTarget>(&morph, 1));
+    CHECK(bounds.Bones.size() == 12, "skin bounds: a sphere per bone that moves vertices");
+    bool inside = true, tight = true;
+    for (int pose = 0; pose < 50; ++pose)
+    {
+        std::vector<glm::mat4> bones(12);
+        for (glm::mat4& bone : bones)
+            bone = glm::translate(glm::mat4(1.0f), 40.0f * glm::vec3(unit(random), unit(random), unit(random))) *
+                   glm::rotate(glm::mat4(1.0f), 3.0f * unit(random), glm::normalize(glm::vec3(unit(random), unit(random), 1.1f))) *
+                   glm::scale(glm::mat4(1.0f), glm::vec3(1.0f + 0.3f * unit(random), 1.0f, 1.0f + 0.3f * unit(random)));
+        const float weight = unit(random);
+        const SkinBounds::Box box = bounds.Pose(bones, std::span<const float>(&weight, 1));
+        glm::vec3 lo(1e9f), hi(-1e9f);
+        for (size_t index = 0; index < vertices.size(); ++index)
+        {
+            const shaderio::Vertex& vertex = vertices[index];
+            const glm::mat4 skin = bones[vertex.boneIDs.x] * vertex.boneWeights.x + bones[vertex.boneIDs.y] * vertex.boneWeights.y;
+            const glm::vec3 moved(skin * glm::vec4(vertex.pos + morph.Positions[index] * weight, 1.0f));
+            lo = glm::min(lo, moved);
+            hi = glm::max(hi, moved);
+        }
+        inside = inside && glm::all(glm::greaterThanEqual(lo, box.Min)) && glm::all(glm::lessThanEqual(hi, box.Max));
+        tight = tight && glm::length(box.Max - box.Min) < 1.6f * glm::length(hi - lo);
+    }
+    CHECK(inside, "skin bounds: every posed vertex is inside");
+    CHECK(tight, "skin bounds: the box is close around the pose");
+    CHECK(!bounds.Pose(std::vector<glm::mat4>(5, glm::mat4(1.0f)), {}).IsValid(), "skin bounds: none for a pose with bones missing");
 }

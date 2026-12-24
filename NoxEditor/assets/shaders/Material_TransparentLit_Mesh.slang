@@ -33,6 +33,7 @@
 #include "RayHitShading.slang"
 #include "HeightFog.slang"
 #include "ShadowMaps.slang"
+#include "LightGrid.slang"
 #include "IrradianceVolumeCommon.slang"
 #include "SSRCommon.slang"
 #include "OITShared.slang"
@@ -358,8 +359,20 @@ FSOutput fragMainRasterLean(VSOutput vertIn, bool isFrontFace : SV_IsFrontFace, 
 [shader("fragment")]
 FSOutputOIT fragMainOIT(VSOutput vertIn, bool isFrontFace : SV_IsFrontFace, uniform PushConstantMeshlets pushConstant)
 {
+    return shadeOIT(vertIn, isFrontFace, pushConstant, true);
+}
+
+// The same without a ray query in it: what raster frames draw with (Renderer::forwardOITPipeline).
+[shader("fragment")]
+FSOutputOIT fragMainOITNoRT(VSOutput vertIn, bool isFrontFace : SV_IsFrontFace, uniform PushConstantMeshlets pushConstant)
+{
+    return shadeOIT(vertIn, isFrontFace, pushConstant, false);
+}
+
+FSOutputOIT shadeOIT(VSOutput vertIn, bool isFrontFace, PushConstantMeshlets pushConstant, bool allowRayQuery)
+{
     float3 transmittance;
-    const FSOutput shaded = shadeTransparent(vertIn, isFrontFace, pushConstant, transmittance, false);
+    const FSOutput shaded = shadeTransparent(vertIn, isFrontFace, pushConstant, transmittance, false, allowRayQuery);
     UniformBufferObject ubo = loadUbo(pushConstant.matrixReference);
     const OITOutput oit = oit_output(ubo, shaded.color.rgb, transmittance, vertIn.worldPos, vertIn.pos.xy);
     FSOutputOIT output;
@@ -805,7 +818,9 @@ FSOutput shadeSurface(VSOutput vertIn, bool isFrontFace, PushConstantMeshlets pu
     const float2 noisePixel = floor(vertIn.pos.xy) + float(ubo.frameIndex % 64u) * float2(5.588238, 3.45367);
     const float shadowNoise = frac(52.9829189 * frac(0.06711056 * noisePixel.x + 0.00583715 * noisePixel.y));
 
-    for (uint i = 0; i < ubo.lightCount; i++)
+    LightCursor cursor = light_cursor(ubo, vertIn.worldPos);
+    uint i;
+    while (light_next(ubo, cursor, i))
     {
         LightData light = lights[i];
         uint lightType = (uint)light.position.w;
@@ -1126,9 +1141,10 @@ FSOutput shadeSurface(VSOutput vertIn, bool isFrontFace, PushConstantMeshlets pu
     {
         if ((pushConstant.meshletCulling & MESHLET_RT_REFRACTION) != 0 && ubo.tlasDeviceAddress != 0 && instance.thickness > 0.0)
             tracedWeight = saturate((RTRefractionMaxRoughness - perceptualRoughness) / (RTRefractionMaxRoughness - RTRefractionFullRoughness));
-        if (stackedGlass && (pushConstant.meshletCulling & MESHLET_GLASS_ADD) != 0)
-            tracedWeight = 1.0;
     }
+    // (A pane's own light only: what is behind it, traced or not, the pass before let through -- MESHLET_GLASS_ADD.)
+    if (refraction && stackedGlass && (pushConstant.meshletCulling & MESHLET_GLASS_ADD) != 0)
+        tracedWeight = 1.0;
     const bool doTracedReflection = allowRayQuery && tracedReflectionWeight > 0.0 && ubo.brdfLutIndex != 0xFFFFFFFF;
     const bool doTracedRefraction = allowRayQuery && refraction && !(stackedGlass && (pushConstant.meshletCulling & MESHLET_GLASS_ADD) != 0) && tracedWeight > 0.0;
     float3 tracedBehind = float3(0.0);

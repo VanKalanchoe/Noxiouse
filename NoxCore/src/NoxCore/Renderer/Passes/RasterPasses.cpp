@@ -486,6 +486,13 @@ namespace Nox
     void Renderer::addCullingDispatchPass(const char* name, const ViewDrawResources& draws, RGBuffer flags, RGBuffer blocks, uint32_t entryCount,
                                           RGTexture hiZ, nri::Buffer* uniformBuffer, nri::Buffer* cullViewBuffer)
     {
+        addCullingDispatchPass(name, { CullingJob{ draws, flags, blocks, uniformBuffer, cullViewBuffer } }, entryCount, hiZ);
+    }
+
+    void Renderer::addCullingDispatchPass(const char* name, std::vector<CullingJob> jobs, uint32_t entryCount, RGTexture hiZ)
+    {
+        if (jobs.empty())
+            return;
         const FrameGraphResources& resources = m_renderGraph.GetBlackboard().Get<FrameGraphResources>();
         const uint32_t blockCount = (entryCount + shaderio::CULL_BLOCK_SIZE - 1) / shaderio::CULL_BLOCK_SIZE;
         m_renderGraph.AddPass(name, RGPassFlags::None,
@@ -493,46 +500,61 @@ namespace Nox
             {
                 ReadGpuScene(builder, resources);
                 ReadIfValid(builder, hiZ);
-                builder.Write(flags);
-                builder.Write(blocks);
-                builder.Write(draws.VisibleInstances);
-                builder.Write(draws.Commands);
-                builder.Write(draws.Counts);
-                builder.Write(draws.LateInstances);
+                for (const CullingJob& job : jobs)
+                {
+                    builder.Write(job.Flags);
+                    builder.Write(job.Blocks);
+                    builder.Write(job.Draws.VisibleInstances);
+                    builder.Write(job.Draws.Commands);
+                    builder.Write(job.Draws.Counts);
+                    builder.Write(job.Draws.LateInstances);
+                }
             },
-            [this, draws, flags, blocks, entryCount, blockCount, hiZ, uniformBuffer, cullViewBuffer](RGPassContext& context)
+            [this, jobs, entryCount, blockCount, hiZ](RGPassContext& context)
             {
                 nri::CommandBuffer& cmd = context.Cmd();
-
-                shaderio::PushConstantInstanceCulling push{};
-                push.matrixReference = bufferReadRef(*uniformBuffer);
-                push.viewReference = bufferReadRef(*cullViewBuffer);
-                push.drawListReference = bufferReadRef(m_drawListBuffers[frameIndex]);
-                push.flagsReference = context.BufferWriteRef(flags);
-                push.blocksReference = context.BufferWriteRef(blocks);
-                push.countsReference = context.BufferWriteRef(draws.Counts);
-                push.visibleInstancesReference = context.BufferWriteRef(draws.VisibleInstances);
-                push.commandsReference = context.BufferWriteRef(draws.Commands);
-                push.lateInstancesReference = context.BufferWriteRef(draws.LateInstances);
-                fillHiZPushConstants(m_renderGraph, context, hiZ, push);
-
-                // Visibility per entry, visible entries per block, offsets and draw counts, then the compacted writes. Each
-                // step reads what the previous one wrote.
-                const std::array<nri::BufferBarrierDesc, 3> stepBarriers = {
-                    nri::BufferBarrierDesc{ context.Buffer(flags), { nri::AccessBits::ShaderWrite, nri::StageBits::Compute }, { nri::AccessBits::ShaderRead, nri::StageBits::Compute } },
-                    nri::BufferBarrierDesc{ context.Buffer(blocks), { nri::AccessBits::ShaderWrite, nri::StageBits::Compute }, { nri::AccessBits::ShaderRead | nri::AccessBits::ShaderWrite, nri::StageBits::Compute } },
-                    nri::BufferBarrierDesc{ context.Buffer(draws.Counts), { nri::AccessBits::ShaderWrite, nri::StageBits::Compute }, { nri::AccessBits::ShaderRead, nri::StageBits::Compute } }
-                };
+                std::vector<shaderio::PushConstantInstanceCulling> pushes(jobs.size());
+                // Visibility per entry, visible entries per block, offsets and draw counts, then the compacted writes. Each step reads what the
+                // previous one wrote; the views of a step run beside each other (one after the other, the GPU ran empty at every barrier).
+                std::array<std::vector<nri::BufferBarrierDesc>, 3> stepBarriers;
+                const auto wait = [](NriBuffer buffer, auto then)
+                { return nri::BufferBarrierDesc{ buffer, { nri::AccessBits::ShaderWrite, nri::StageBits::Compute }, { then, nri::StageBits::Compute } }; };
+                for (size_t index = 0; index < jobs.size(); ++index)
+                {
+                    const CullingJob& job = jobs[index];
+                    shaderio::PushConstantInstanceCulling& push = pushes[index];
+                    push = {};
+                    push.matrixReference = bufferReadRef(*job.Uniforms);
+                    push.viewReference = bufferReadRef(*job.CullView);
+                    push.drawListReference = bufferReadRef(m_drawListBuffers[frameIndex]);
+                    push.flagsReference = context.BufferWriteRef(job.Flags);
+                    push.blocksReference = context.BufferWriteRef(job.Blocks);
+                    push.countsReference = context.BufferWriteRef(job.Draws.Counts);
+                    push.visibleInstancesReference = context.BufferWriteRef(job.Draws.VisibleInstances);
+                    push.commandsReference = context.BufferWriteRef(job.Draws.Commands);
+                    push.lateInstancesReference = context.BufferWriteRef(job.Draws.LateInstances);
+                    fillHiZPushConstants(m_renderGraph, context, hiZ, push);
+                    for (size_t step = 0; step < stepBarriers.size(); ++step)
+                    {
+                        stepBarriers[step].push_back(wait(context.Buffer(job.Flags), nri::AccessBits::ShaderRead));
+                        if (step >= 1)
+                            stepBarriers[step].push_back(wait(context.Buffer(job.Blocks), nri::AccessBits::ShaderRead | nri::AccessBits::ShaderWrite));
+                        if (step >= 2)
+                            stepBarriers[step].push_back(wait(context.Buffer(job.Draws.Counts), nri::AccessBits::ShaderRead));
+                    }
+                }
 
                 const std::array<uint32_t, 4> groupCounts = { (entryCount + 255) / 256, blockCount, 1, blockCount };
                 for (size_t step = 0; step < groupCounts.size(); ++step)
                 {
                     if (step > 0)
-                        cmd.resourceBarriers({}, std::span<const nri::BufferBarrierDesc>(stepBarriers).subspan(0, step == 1 ? 1 : (step == 2 ? 2 : 3)));
-
+                        cmd.resourceBarriers({}, stepBarriers[step - 1]);
                     cmd.bindPipeline(NRI_PIPELINE_BIND_POINT_COMPUTE, m_instanceCullingPipelines[step]);
-                    cmd.pushData(&push, sizeof(push));
-                    cmd.dispatch(groupCounts[step], 1, 1);
+                    for (const shaderio::PushConstantInstanceCulling& push : pushes)
+                    {
+                        cmd.pushData(&push, sizeof(push));
+                        cmd.dispatch(groupCounts[step], 1, 1);
+                    }
                 }
             });
     }
@@ -1030,7 +1052,7 @@ namespace Nox
     {
         const bool litOnly = blend != TransparentBlend::Over;
         // (Order-independent transparency: a Custom Lit surface is lit as Default Lit there -- the OIT variant has no Custom Lit build.)
-        const nri::Pipeline* litPipeline = oit ? &m_transparentLitOITPipeline : forwardLitPipeline();
+        const nri::Pipeline* litPipeline = oit ? forwardOITPipeline() : forwardLitPipeline();
         const nri::Pipeline* unlitPipeline = oit ? &m_unlitOITPipeline : &m_unlitPipeline;
         if (!unlitPipeline || !litPipeline || !hasTransparentDraws())
             return;

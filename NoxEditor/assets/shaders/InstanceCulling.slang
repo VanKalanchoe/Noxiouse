@@ -15,11 +15,11 @@ static const uint EntryOccluded = 2;
 
 // `grow`: world units the instance's vertices may be moved past its mesh's bounds (SceneInstances::offsetBounds: a material graph's World
 // Position Offset).
-bool IsInsideFrustum(CullView view, GpuMesh mesh, GpuTransform transform, float grow)
+bool IsInsideFrustum(CullView view, float4 boundsSphere, GpuTransform transform, float grow)
 {
-    float3 center = mul(transform.world, float4(mesh.boundsSphere.xyz, 1.0)).xyz;
+    float3 center = mul(transform.world, float4(boundsSphere.xyz, 1.0)).xyz;
     float scale = max(length(transform.world[0].xyz), max(length(transform.world[1].xyz), length(transform.world[2].xyz)));
-    float radius = mesh.boundsSphere.w * scale + grow;
+    float radius = boundsSphere.w * scale + grow;
 
     // Left, right, bottom, top (reverse-Z without a far plane: the near plane culls little and the far plane is none).
     for (uint i = 0; i < 4; i++)
@@ -29,6 +29,16 @@ bool IsInsideFrustum(CullView view, GpuMesh mesh, GpuTransform transform, float 
             return false;
     }
     return true;
+}
+
+// The mesh's bounds, or the box around its pose where the instance has one (into `mesh`; returns the sphere around them).
+float4 posed_bounds(GpuInstance instance, inout GpuMesh mesh)
+{
+    if ((instance.flags & GpuInstancePosed) == 0)
+        return mesh.boundsSphere;
+    mesh.boundsMin = instance.posedMin;
+    mesh.boundsMax = instance.posedMax;
+    return float4(0.5 * (instance.posedMin + instance.posedMax), 0.5 * length(instance.posedMax - instance.posedMin));
 }
 
 // The instance is behind everything drawn in its screen area: its nearest point is farther than the pyramid's farthest
@@ -116,14 +126,18 @@ void cullMain(uint3 id: SV_DispatchThreadID, uniform PushConstantInstanceCulling
     GpuTransform transform = BufferRef<GpuTransform>(ubo.sceneTransformsReference)[slot];
 
     uint state = EntryVisible;
-    // Skinned vertices leave the bind pose bounds.
-    bool testBounds = instance.boneMatrixOffset == 0xFFFFFFFF;
+    // Skinned vertices leave the bind pose bounds: the box around this frame's pose instead (a mesh without one is always drawn).
+    const bool posed = (instance.flags & GpuInstancePosed) != 0;
+    const bool testBounds = posed || instance.boneMatrixOffset == 0xFFFFFFFF;
+    const float4 boundsSphere = posed_bounds(instance, mesh);
     // A material graph's World Position Offset moves them by up to its Max Displacement.
     GpuMaterial material = BufferRef<GpuMaterial>(ubo.sceneMaterialsReference)[instance.materialIndex];
     float grow = material.graphSlot != 0xFFFFFFFFu && (material.graphOutputs & MaterialGraphOutputWorldPositionOffset) != 0u ? material.graphMaxDisplacement : 0.0;
     if ((view.flags & CULL_NO_DISTANT) != 0 && (mesh.flags & GpuMeshDistant) != 0)
         state = EntryCulled;
-    else if (testBounds && (view.flags & CULL_INSTANCES) != 0 && !IsInsideFrustum(view, mesh, transform, grow))
+    else if ((view.flags & CULL_CAPTURE) != 0 && (instance.flags & GpuInstanceNotCaptured) != 0)
+        state = EntryCulled;
+    else if (testBounds && (view.flags & CULL_INSTANCES) != 0 && !IsInsideFrustum(view, boundsSphere, transform, grow))
         state = EntryCulled;
     else if (testBounds && (view.flags & CULL_OCCLUSION) != 0 &&
              IsOccluded(pushConstant, mesh, transform.previousWorld, view.previousViewProj, grow))

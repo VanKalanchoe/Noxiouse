@@ -1,8 +1,10 @@
 #include "StatsOverlayLayer.h"
 
 #include <algorithm>
+#include <array>
 #include <charconv>
 #include <format>
+#include <string>
 
 #include <SDL3/SDL_keyboard.h>
 
@@ -45,6 +47,54 @@ namespace Nox
                     output.Info(std::format("Recording {:.1f} s; the log says where the report is.", std::min(seconds, FrameRecorder::MaxSeconds)));
                 else
                     output.Error(error);
+            } }));
+        // To compare on the spot what a setting costs (stats.Save names both); neither is saved.
+        m_ConsoleCommands.push_back(console.RegisterCommand({ "render.Quality", "render.Quality [preset]",
+            "Shows or sets the render quality for this run: \"Raster High\", \"Ray Traced Medium\", ... (Project Settings > Rendering)", ConsoleAccess::Write,
+            [this](const std::vector<std::string>& arguments, ConsoleOutput& output)
+            {
+                if (!arguments.empty())
+                {
+                    std::string name = arguments.front(); // (with or without quotes)
+                    for (size_t index = 1; index < arguments.size(); ++index)
+                        name += " " + arguments[index];
+                    const Renderer::RenderQuality quality = Renderer::ParseQualityName(name, Renderer::RenderQuality::Custom);
+                    if (quality == Renderer::RenderQuality::Custom)
+                    {
+                        std::string names;
+                        for (Renderer::RenderQuality preset : Renderer::QualityPresets)
+                            names += (names.empty() ? "" : ", ") + std::string(Renderer::GetQualityName(preset));
+                        output.Error("render.Quality: one of " + names);
+                        return;
+                    }
+                    m_Renderer.ApplyQualityPreset(quality);
+                }
+                output.Info(std::string("Render quality: ") + Renderer::GetQualityName(m_Renderer.GetCurrentQuality()));
+            } }));
+        m_ConsoleCommands.push_back(console.RegisterCommand({ "render.Upscaler", "render.Upscaler [off|native|quality|balanced|performance|ultra]",
+            "Shows or sets the upscaler (DLSS, MetalFX) for this run; off: every pixel drawn, native: only its anti-aliasing", ConsoleAccess::Write,
+            [this](const std::vector<std::string>& arguments, ConsoleOutput& output)
+            {
+                static constexpr std::array<const char*, 6> Names = { "off", "native", "quality", "balanced", "performance", "ultra" }; // (as nri::UpscalerMode)
+                if (!m_Renderer.isDLSSSupported())
+                {
+                    output.Error("render.Upscaler: this graphics card has none");
+                    return;
+                }
+                if (!arguments.empty())
+                {
+                    const auto found = std::ranges::find_if(Names, [&](const char* name) { return arguments.front() == name; });
+                    if (found == Names.end())
+                    {
+                        output.Error("render.Upscaler: one of off, native, quality, balanced, performance, ultra");
+                        return;
+                    }
+                    const auto mode = static_cast<size_t>(found - Names.begin());
+                    m_Renderer.setDLSSEnabled(mode != 0);
+                    if (mode != 0)
+                        m_Renderer.setUpscaleMode(static_cast<nri::UpscalerMode>(mode));
+                }
+                output.Info(std::string("Upscaler: ") + (m_Renderer.isDLSSEnabled() ? Names[std::min<size_t>(static_cast<size_t>(m_Renderer.getUpscaleMode()), Names.size() - 1)] : "off"));
             } }));
     }
 

@@ -27,11 +27,6 @@ namespace Nox
         constexpr uint32_t MaxProbesPerAxis = 32;
         constexpr uint32_t SunShadowResolution = 2048;
         // Graph names must outlive the graph: a literal per captured probe.
-        constexpr const char* kCaptureCullNames[shaderio::MaxIrradianceProbesPerFrame] = {
-            "Irradiance Probe 0 Culling", "Irradiance Probe 1 Culling", "Irradiance Probe 2 Culling", "Irradiance Probe 3 Culling",
-            "Irradiance Probe 4 Culling", "Irradiance Probe 5 Culling", "Irradiance Probe 6 Culling", "Irradiance Probe 7 Culling",
-            "Irradiance Probe 8 Culling", "Irradiance Probe 9 Culling", "Irradiance Probe 10 Culling", "Irradiance Probe 11 Culling",
-            "Irradiance Probe 12 Culling", "Irradiance Probe 13 Culling", "Irradiance Probe 14 Culling", "Irradiance Probe 15 Culling" };
 
         glm::mat4 VolumeFaceProjection(float nearPlane)
         {
@@ -48,6 +43,16 @@ namespace Nox
                              0.0f, 0.0f, -1.0f / depthRange, 0.0f,
                              0.0f, 0.0f, 1.0f, 1.0f);
         }
+    }
+
+    glm::uvec3 Renderer::IrradianceGridCounts(glm::vec3 extents, glm::vec3 scale, float spacing)
+    {
+        const auto dimensions = 2.f * glm::max(extents, glm::vec3(.001f)) * scale;
+        spacing = std::max(spacing, WorldUnits::FromMeters(.1f));
+        glm::uvec3 counts;
+        for (int axis = 0; axis < 3; ++axis)
+            counts[axis] = static_cast<uint32_t>(std::clamp(std::round(dimensions[axis] / spacing) + 1.f, 2.f, float(MaxProbesPerAxis)));
+        return counts;
     }
 
     void Renderer::SubmitIrradianceVolume(uint64_t id, const glm::dmat4& worldTransform, const IrradianceVolumeComponent& volume)
@@ -91,6 +96,7 @@ namespace Nox
         m_irradianceCaptureFrame.Count = 0;
         m_irradianceSunMap = RGTexture{};
         m_irradianceSunDrawn = false;
+        state.Active = false;
         state.Automatic = false;
         const bool pathTracing = isPathTracingShown();
         if (m_diffuseGIMode != 4 || pathTracing || !m_irradianceCapturePipeline || !m_irradiancePackPipeline || !m_irradianceRelightPipeline)
@@ -145,6 +151,7 @@ namespace Nox
             automatic.Revision = state.Id == ~0ull ? state.Revision : 0u;
             state.Automatic = true;
         }
+        state.Active = m_irradianceVolumeSubmission.Valid;
         const IrradianceVolumeSubmission& submission = m_irradianceVolumeSubmission.Valid ? m_irradianceVolumeSubmission : automatic;
 
         // The grid: probes spacing apart over the box (world size: the extents times the entity's scale), at most 32 per axis.
@@ -154,9 +161,7 @@ namespace Nox
         if (state.Id != submission.Id || state.World != submission.World || state.Extents != submission.Extents ||
             state.Spacing != submission.Spacing || state.Revision != submission.Revision)
         {
-            glm::uvec3 counts;
-            for (int axis = 0; axis < 3; ++axis)
-                counts[axis] = std::clamp(static_cast<uint32_t>(std::round(2.0f * submission.Extents[axis] * scale[axis] / submission.Spacing)) + 1u, 2u, MaxProbesPerAxis);
+            const auto counts = IrradianceGridCounts(submission.Extents, scale, submission.Spacing);
             const uint32_t probeCount = counts.x * counts.y * counts.z;
             // The surface cache: 8 x 8 texels a face (6 KiB a probe), 4 x 4 for the largest grids (L1 SH needs little).
             const uint32_t cacheFaceSize = probeCount <= 4096 ? 8u : 4u;
@@ -193,6 +198,9 @@ namespace Nox
             state.SunValid = false;
         }
         const glm::vec3 cell = 2.0f * submission.Extents / glm::vec3(state.Counts - 1u);
+        // A thing of less than a quarter of the probes' spacing is a hundredth of what the probe next to it sees, and what moves about would
+        // have probes captured again all the time: dark ones that small are left out (from half a meter on everything counts).
+        m_gpuScene.SetCaptureMinimumRadius(std::min(0.25f * std::min({ cell.x * scale.x, cell.y * scale.y, cell.z * scale.z }), WorldUnits::FromMeters(0.5f)));
         auto probeLocal = [&](uint32_t probe)
         {
             const glm::uvec3 coord(probe % state.Counts.x, (probe / state.Counts.x) % state.Counts.y, probe / (state.Counts.x * state.Counts.y));
@@ -246,7 +254,9 @@ namespace Nox
             {
                 const glm::vec4& sphere = m_frameChangedBounds[index];
                 const glm::vec3 local = glm::vec3(worldToLocal * glm::vec4(glm::vec3(sphere), 1.0f));
-                const glm::vec3 radius = glm::vec3(sphere.w / minScale) + reachLocal;
+                // (a small thing only matters from close up: eight times its size away it is a two-hundredth of what a probe sees -- spent
+                // cases, splinters and a magazine on the floor had hundreds of probes captured again)
+                const glm::vec3 radius = glm::vec3(sphere.w / minScale) + glm::min(reachLocal, glm::vec3(8.0f * sphere.w / minScale));
                 const glm::vec3 lo = glm::clamp(glm::ceil((local - radius + submission.Extents) / cell), glm::vec3(0.0f), glm::vec3(state.Counts - 1u));
                 const glm::vec3 hi = glm::clamp(glm::floor((local + radius + submission.Extents) / cell), glm::vec3(-1.0f), glm::vec3(state.Counts - 1u));
                 for (int z = static_cast<int>(lo.z); z <= static_cast<int>(hi.z); ++z)
@@ -428,6 +438,7 @@ namespace Nox
             // Four cells, at least 20 m: the drawn instances (most of a capture's cost) grow with its square.
             const float reach = std::max(4.0f * std::max({ cell.x * scale.x, cell.y * scale.y, cell.z * scale.z }), WorldUnits::FromMeters(20.0f));
             std::array<ViewDrawResources, shaderio::MaxIrradianceProbesPerFrame> draws{};
+            std::vector<CullingJob> culling;
             for (uint32_t k = 0; k < count; ++k)
             {
                 const glm::vec3 center = m_irradianceCaptureFrame.Centers[k];
@@ -439,7 +450,7 @@ namespace Nox
                 std::copy(m_drawBucketStarts.begin(), m_drawBucketStarts.end(), cull.bucketStart);
                 cull.entryCount = entryCount;
                 cull.blockCount = blockCount;
-                cull.flags = shaderio::CULL_INSTANCES | shaderio::CULL_NO_DISTANT;
+                cull.flags = shaderio::CULL_INSTANCES | shaderio::CULL_NO_DISTANT | shaderio::CULL_CAPTURE;
                 nri::Buffer* cullViewBuffer = &m_irradianceCullViews[frameIndex][k];
                 memcpy(cullViewBuffer->map(0, sizeof(cull)), &cull, sizeof(cull));
                 cullViewBuffer->unmap();
@@ -453,8 +464,9 @@ namespace Nox
                 probeDraws.LateInstances = m_renderGraph.CreateBuffer("Irradiance Probe Late Instances", { sizeof(uint32_t) * entryCount, NRI_BUFFER_USAGE_STORAGE });
                 const RGBuffer flags = m_renderGraph.CreateBuffer("Irradiance Probe Cull Flags", { sizeof(uint32_t) * entryCount, NRI_BUFFER_USAGE_STORAGE });
                 const RGBuffer blocks = m_renderGraph.CreateBuffer("Irradiance Probe Cull Blocks", { sizeof(shaderio::CullBlock) * blockCount, NRI_BUFFER_USAGE_STORAGE });
-                addCullingDispatchPass(kCaptureCullNames[k], probeDraws, flags, blocks, entryCount, RGTexture{}, &m_irradianceFaceUniforms[frameIndex][k * 6], cullViewBuffer);
+                culling.push_back({ probeDraws, flags, blocks, &m_irradianceFaceUniforms[frameIndex][k * 6], cullViewBuffer });
             }
+            addCullingDispatchPass("Irradiance Probe Culling", std::move(culling), entryCount, RGTexture{});
 
             // The voxel world's surface bricks per probe (VX3; addVoxelPointCulling: from its centre, within the same reach box).
             VoxelPointListArray voxelLists{};

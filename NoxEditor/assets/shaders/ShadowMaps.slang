@@ -10,6 +10,10 @@
 #pragma once
 
 static const uint SHADOW_MAP_TAPS = 16;
+// Taken first, spread over the whole kernel: where they agree the point is outside the penumbra and the other ten are left out -- most of
+// the screen. (What only the others would have found, the kernel's turn finds in the next frames.)
+static const uint SHADOW_MAP_FIRST_TAPS = 6;
+static const uint shadowMapTapOrder[16] = { 15, 14, 13, 12, 6, 0, 1, 2, 3, 4, 5, 7, 8, 9, 10, 11 };
 static const float SHADOW_MAP_GOLDEN_ANGLE = 2.399963229728653;
 
 // Tap i of SHADOW_MAP_TAPS on the unit disk, turned by `rotation` radians (uniform area density).
@@ -141,7 +145,9 @@ float sun_shadow_map(UniformBufferObject ubo, GpuShadowCascades cascades, float3
         float blockerCount = 0.0;
         for (uint i = 0; i < SHADOW_MAP_TAPS; ++i)
         {
-            const float2 offset = shadow_map_tap(i, rotation) * searchTexels;
+            if (i == SHADOW_MAP_FIRST_TAPS && blockerCount <= 0.0)
+                return 1.0;
+            const float2 offset = shadow_map_tap(shadowMapTapOrder[i], rotation) * searchTexels;
             const float4 depths = map.GatherRed(pointClamp, uv + offset / resolution);
             const float threshold = receiverDepth + (length(offset) + 1.0) * slopeDepthPerTexel;
             const float4 blocker = step(float4(threshold), depths); // nearer the sun than the receiver (the cleared 0 never is)
@@ -157,7 +163,9 @@ float sun_shadow_map(UniformBufferObject ubo, GpuShadowCascades cascades, float3
     float lit = 0.0;
     for (uint i = 0; i < SHADOW_MAP_TAPS; ++i)
     {
-        const float2 offset = shadow_map_tap(i, rotation) * radiusTexels;
+        if (i == SHADOW_MAP_FIRST_TAPS && (lit <= 0.0 || lit >= float(SHADOW_MAP_FIRST_TAPS)))
+            return lerp(1.0, lit / float(SHADOW_MAP_FIRST_TAPS), fade);
+        const float2 offset = shadow_map_tap(shadowMapTapOrder[i], rotation) * radiusTexels;
         lit += shadow_map_bilinear(map, pointClamp, uv + offset / resolution, receiverDepth + (length(offset) + 1.0) * slopeDepthPerTexel, resolution);
     }
     return lerp(1.0, lit / float(SHADOW_MAP_TAPS), fade);
@@ -173,9 +181,10 @@ float shadow_atlas_bilinear(Texture2D<float> atlas, SamplerState pointClamp, flo
 }
 
 // Whether the local light has a shadow map this frame, and its visibility at worldPos on a surface with normal n facing it (L: unit
-// vector towards the light). false: none -- the caller keeps the light's RT shadow ray. Perspective views (shaderIO.h): the depth is
+// vector towards the light). false: none -- the caller keeps the light's RT shadow ray. oneTap: a single
+// lookup, for what is blurred and averaged over frames anyway (the fog). Perspective views (shaderIO.h): the depth is
 // nearPlane / view depth, so depth differences are turned into distances along the view through it.
-bool local_light_shadow_map(UniformBufferObject ubo, uint lightIndex, LightData light, float3 worldPos, float3 n, float3 L, float noise, out float visibility)
+bool local_light_shadow_map(UniformBufferObject ubo, uint lightIndex, LightData light, float3 worldPos, float3 n, float3 L, float noise, out float visibility, bool oneTap = false)
 {
     visibility = 1.0;
     if (!light_casts_shadows(light) || ubo.localShadowsReference == 0 || ubo.localShadowLightViewsReference == 0)
@@ -234,6 +243,13 @@ bool local_light_shadow_map(UniformBufferObject ubo, uint lightIndex, LightData 
     const float maxRadius = max(min(maxFilterTexels, float(view.borderTexels) - 1.0), 0.0);
     float radiusTexels = min(max(filterTexels, 0.0), maxRadius);
 
+    if (oneTap)
+    {
+        const float2 offset = shadow_map_tap(uint(noise * 15.99), rotation) * radiusTexels;
+        visibility = shadow_atlas_bilinear(atlas, pointClamp, uv + offset / atlasSize, lo, hi, receiverDepth + (length(offset) + 1.0) * slopeDepthPerTexel, atlasSize);
+        return true;
+    }
+
     // PCSS: the light's size (a sphere's radius; a rect / disc's mean half extent) over the distance to the casters.
     const uint lightType = (uint)light.position.w;
     const float sourceRadius = is_area_light(lightType) ? 0.5 * (length(light.spotParams.xyz) + abs(light.spotParams.w)) : light.spotParams.z;
@@ -243,7 +259,9 @@ bool local_light_shadow_map(UniformBufferObject ubo, uint lightIndex, LightData 
         float blockerCount = 0.0;
         for (uint i = 0; i < SHADOW_MAP_TAPS; ++i)
         {
-            const float2 offset = shadow_map_tap(i, rotation) * maxRadius;
+            if (i == SHADOW_MAP_FIRST_TAPS && blockerCount <= 0.0)
+                return true;
+            const float2 offset = shadow_map_tap(shadowMapTapOrder[i], rotation) * maxRadius;
             const float4 depths = atlas.GatherRed(pointClamp, clamp(uv + offset / atlasSize, lo, hi));
             const float4 blocker = step(float4(receiverDepth + (length(offset) + 1.0) * slopeDepthPerTexel), depths);
             blockerDepthSum += dot(blocker, depths);
@@ -259,7 +277,12 @@ bool local_light_shadow_map(UniformBufferObject ubo, uint lightIndex, LightData 
     float lit = 0.0;
     for (uint i = 0; i < SHADOW_MAP_TAPS; ++i)
     {
-        const float2 offset = shadow_map_tap(i, rotation) * radiusTexels;
+        if (i == SHADOW_MAP_FIRST_TAPS && (lit <= 0.0 || lit >= float(SHADOW_MAP_FIRST_TAPS)))
+        {
+            visibility = lit / float(SHADOW_MAP_FIRST_TAPS);
+            return true;
+        }
+        const float2 offset = shadow_map_tap(shadowMapTapOrder[i], rotation) * radiusTexels;
         lit += shadow_atlas_bilinear(atlas, pointClamp, uv + offset / atlasSize, lo, hi, receiverDepth + (length(offset) + 1.0) * slopeDepthPerTexel, atlasSize);
     }
     visibility = lit / float(SHADOW_MAP_TAPS);

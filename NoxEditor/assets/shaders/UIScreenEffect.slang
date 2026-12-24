@@ -93,6 +93,19 @@ float4 fragMain(VSOutput input, uniform PushConstantUIScreenEffect push) : SV_Ta
     float2 d = source_at(input.pos.xy / size * 2.0 - 1.0, push.curvature);
     d.x += torn(d.y * 0.5 + 0.5, push.time) * push.tear * 2.0;
 
+    // Most of a HUD is empty: where the widest glow holds nothing at all -- it reaches further than anything below, and these four
+    // samples touch the same texels as its tent -- there is nothing to draw.
+    if (push.glow > 0.0 || push.shade > 0.0)
+    {
+        Texture2D widest = Texture2D.Handle(uint2(push.glowIndex2, 0));
+        float width, height;
+        widest.GetDimensions(width, height);
+        const float2 t = 1.0 / float2(width, height), at = d * 0.5 + 0.5;
+        if (all(widest.SampleLevel(linearClamp, at + t, 0.0) + widest.SampleLevel(linearClamp, at - t, 0.0) +
+                widest.SampleLevel(linearClamp, at + float2(t.x, -t.y), 0.0) + widest.SampleLevel(linearClamp, at + float2(-t.x, t.y), 0.0) <= 0.0))
+            discard;
+    }
+
     float4 color = layer(source, linearClamp, d);
     const float split = push.colorSplit * 2.0 / 1080.0 * size.y / size.x;
     if (split > 0.0)

@@ -888,6 +888,9 @@ int main(int argc, char** argv)
         TestFrameDigest();
         TestFramePacer();
         TestShadowMapScroll();
+        TestLightGrid();
+        TestShadowAtlasTiles();
+        TestSkinBounds();
         TestVoxelFarLand();
         Report(s_Failed != 0, std::format("{} checks, {} failed", s_Checks, s_Failed));
         s_Report->flush();
@@ -971,6 +974,9 @@ int main(int argc, char** argv)
     TestFrameDigest();
     TestFramePacer();
     TestShadowMapScroll();
+    TestLightGrid();
+    TestShadowAtlasTiles();
+    TestSkinBounds();
     TestVoxelFarLand();
     TestVoxelWorldGen();
     TestVoxelWorld();

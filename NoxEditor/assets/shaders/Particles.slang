@@ -13,6 +13,7 @@
 #include "DDGICommon.slang"
 #include "HeightFog.slang"
 #include "ShadowMaps.slang"
+#include "LightGrid.slang"
 #include "OITShared.slang"
 
 static const uint ParticlesPerGroup = 32;
@@ -82,7 +83,9 @@ float3 litParticle(UniformBufferObject ubo, float3 albedo, float3 position, floa
     bool sunTested = false;
     // Every light, unshadowed but for the sun (once per particle: cheap). It used to be the first 8 -- and the light buffer puts point
     // and spot lights first, so with 8 lamps the sun no longer lit any particle.
-    for (uint i = 0; i < ubo.lightCount; ++i)
+    LightCursor cursor = light_cursor(ubo, position);
+    uint i;
+    while (light_next(ubo, cursor, i))
     {
         LightData light = lights[i];
         const uint lightType = (uint)light.position.w;

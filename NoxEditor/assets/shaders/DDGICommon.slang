@@ -95,22 +95,36 @@ uint ddgi_cascade_of(UniformBufferObject ubo, uint storageIndex)
     return min(storageIndex / max(ddgi_probes_per_cascade(ubo), 1u), max(ubo.ddgiCascadeCount, 1u) - 1u);
 }
 
+// A cascade of the uniforms. Each by its own index, never `ubo.ddgiCascades[cascade]`: an array in a local copy of the uniforms that is
+// indexed by a variable keeps the whole array in the GPU's scratch memory for all of the shader, also where no probe is ever read (the
+// deferred lighting took a quarter longer in scenes without DDGI).
+DDGICascade ddgi_cascade(UniformBufferObject ubo, uint cascade)
+{
+    if (cascade == 0u)
+        return ubo.ddgiCascades[0];
+    if (cascade == 1u)
+        return ubo.ddgiCascades[1];
+    if (cascade == 2u)
+        return ubo.ddgiCascades[2];
+    return ubo.ddgiCascades[3];
+}
+
 float3 ddgi_cascade_origin(UniformBufferObject ubo, uint cascade)
 {
-    const DDGICascade c = ubo.ddgiCascades[cascade];
+    const DDGICascade c = ddgi_cascade(ubo, cascade);
     return float3(c.originX, c.originY, c.originZ);
 }
 
 float3 ddgi_cascade_spacing(UniformBufferObject ubo, uint cascade)
 {
-    const DDGICascade c = ubo.ddgiCascades[cascade];
+    const DDGICascade c = ddgi_cascade(ubo, cascade);
     return float3(c.spacingX, c.spacingY, c.spacingZ);
 }
 
 uint ddgi_storage_index(UniformBufferObject ubo, uint cascade, uint3 localCoord)
 {
     const uint3 counts = ddgi_counts(ubo);
-    const DDGICascade c = ubo.ddgiCascades[cascade];
+    const DDGICascade c = ddgi_cascade(ubo, cascade);
     const uint3 slot = (localCoord + uint3(c.scrollX, c.scrollY, c.scrollZ)) % counts;
     return cascade * ddgi_probes_per_cascade(ubo) + get_probe_index(slot, counts.x, counts.y);
 }
@@ -119,7 +133,7 @@ uint3 ddgi_local_coord(UniformBufferObject ubo, uint storageIndex)
 {
     const uint3 counts = ddgi_counts(ubo);
     const uint cascade = ddgi_cascade_of(ubo, storageIndex);
-    const DDGICascade c = ubo.ddgiCascades[cascade];
+    const DDGICascade c = ddgi_cascade(ubo, cascade);
     const uint3 slot = get_probe_coords(storageIndex - cascade * ddgi_probes_per_cascade(ubo), counts.x, counts.y);
     const uint3 scroll = uint3(c.scrollX, c.scrollY, c.scrollZ) % counts;
     return (slot + counts - scroll) % counts;
@@ -152,7 +166,7 @@ bool ddgi_probe_entered(UniformBufferObject ubo, uint storageIndex)
 {
     const int3 counts = int3(ddgi_counts(ubo));
     const int3 local = int3(ddgi_local_coord(ubo, storageIndex));
-    const DDGICascade c = ubo.ddgiCascades[ddgi_cascade_of(ubo, storageIndex)];
+    const DDGICascade c = ddgi_cascade(ubo, ddgi_cascade_of(ubo, storageIndex));
     const int3 shift = int3(c.shiftX, c.shiftY, c.shiftZ);
     for (int axis = 0; axis < 3; ++axis)
     {

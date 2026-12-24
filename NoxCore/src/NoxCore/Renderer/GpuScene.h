@@ -12,6 +12,7 @@
 #include <glm/glm.hpp>
 
 #include "DataTypes.h"
+#include "SkinBounds.h"
 #include <NRIHPP/NRIExtensions.hpp>
 #include <NRIHPP/NRI.hpp>
 #include <NRIHPP/NRI.hpp>
@@ -133,7 +134,8 @@ namespace Nox
         void Initialize(nri::Device& device, uint32_t framesInFlight);
 
         // Meshes: one per uploaded submesh. blasAddress 0: not ray traced.
-        uint32_t AddMesh(const shaderio::GpuMesh& mesh, uint64_t blasAddress);
+        // skinBounds: a skinned mesh's (UpdatePosedBounds; without them its instances are drawn in every view).
+        uint32_t AddMesh(const shaderio::GpuMesh& mesh, uint64_t blasAddress, std::shared_ptr<const SkinBounds> skinBounds = nullptr);
         // The mesh's BLAS is built (it is ray traced from the next TLAS on).
         void SetMeshBlas(uint32_t meshSlot, uint64_t blasAddress);
         uint64_t GetMeshBlasAddress(uint32_t meshSlot) const { return meshSlot < m_MeshBlasAddresses.size() ? m_MeshBlasAddresses[meshSlot] : 0; }
@@ -210,9 +212,15 @@ namespace Nox
         // Where the drawn scene changed since the last call, for views that keep what they drew (the sun's cached shadow cascades):
         // world bounding spheres (render space) of instances added, removed, moved (their old and new place) or given another material,
         // then (from outChangedCount on) every deformed (skinned / morphed, or moved by a material graph's World Position Offset) instance's,
-        // inflated (its mesh's bounds are the bind pose's / the offset's Max Displacement;
-        // what only shadows need, not what a GI capture keeps). outMoved: every position moved (a new render origin); outLost: more
+        // around its last pose and this one while they differ, and what a light probe's capture leaves out (SetCaptureMinimumRadius):
+        // what only shadows need, not what a GI capture keeps. outMoved: every position moved (a new render origin); outLost: more
         // changed than was tracked (or nothing was yet), so anything may have. Once a frame, before the views decide what to redraw.
+        // Skinned instances' bounds as this frame's joint matrices and morph weights pose them (the offsets set this frame), and whether they
+        // moved at all. Once a frame, before TakeChangedBounds.
+        void UpdatePosedBounds(std::span<const glm::mat4> bones, std::span<const float> morphWeights);
+        // What a light probe's capture leaves out (GpuInstanceNotCaptured; changes to it are none a capture sees): deformed instances --
+        // they never stay where they were captured -- and dark ones of less than this radius (render space units).
+        void SetCaptureMinimumRadius(float radius);
         void TakeChangedBounds(std::vector<glm::vec4>& outSpheres, uint32_t& outChangedCount, bool& outMoved, bool& outLost);
 
         // Per frame, main thread before recording.
@@ -281,6 +289,13 @@ namespace Nox
             // The world bounding sphere of its mesh's box (center, radius), kept with its transform: the ray tracing culling reads
             // it every frame for every instance (Unreal keeps a primitive's world bounds the same way).
             glm::vec4 WorldSphere{ 0.0f };
+            // Around its pose this frame (UpdatePosedBounds; radius 0: not known), and of what that pose was made.
+            glm::vec4 PosedSphere{ 0.0f };
+            uint64_t PoseHash = 0;
+            // On the move (UpdateRestless): how many moves in a row, when the last one was, and whether captures leave it out for that.
+            uint32_t Moves = 0;
+            uint64_t MovedAt = 0;
+            bool Restless = false;
         };
 
         void InsertIntoBucket(uint32_t instanceSlot);
@@ -292,9 +307,16 @@ namespace Nox
         // Records a changed region for TakeChangedBounds (unread for long, e.g. while nothing renders: everything changed instead).
         void MarkChanged(const InstanceState& state)
         {
-            if (!state.Distant)
+            if (state.Distant)
+                return;
+            // (what a capture leaves out: only the shadows' business)
+            if ((m_Instances.Get(static_cast<uint32_t>(&state - m_InstanceStates.data())).flags & shaderio::GpuInstanceNotCaptured) != 0)
+                m_ChangedUncaptured.push_back(state.PosedSphere.w > 0.0f ? state.PosedSphere : state.WorldSphere);
+            else
                 MarkChanged(state.WorldSphere);
         }
+        // Instances on the move for a while (UpdateTransform) that came to rest: seen by the captures again.
+        void UpdateRestless();
         void MarkChanged(const glm::vec4& sphere)
         {
             if (m_ChangedSpheres.size() >= 65536)
@@ -315,6 +337,11 @@ namespace Nox
 
         std::vector<InstanceState> m_InstanceStates;
         std::set<uint32_t> m_SkinnedInstances;
+        std::vector<std::shared_ptr<const SkinBounds>> m_MeshSkinBounds; // by mesh slot
+        std::vector<glm::vec4> m_ChangedUncaptured; // changes no capture sees (MarkChanged, UpdatePosedBounds)
+        float m_CaptureMinimumRadius = 0.0f;
+        std::vector<uint32_t> m_Restless; // instance slots with InstanceState::Restless
+        void RefreshCaptured(uint32_t instanceSlot);
         uint32_t m_InstanceCount = 0;
         std::array<std::vector<uint32_t>, RenderBucketCount> m_Buckets;
         std::vector<uint32_t> m_RayTracedOnly; // ray traced only instances shown (in the TLAS, in no bucket)

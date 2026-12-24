@@ -32,6 +32,16 @@ namespace Nox
         RGBuffer LateCommands;
     };
 
+    // One view of a culling pass over several (Renderer::addCullingDispatchPass): what it writes, its uniforms and its CullView.
+    struct CullingJob
+    {
+        ViewDrawResources Draws;
+        RGBuffer Flags;
+        RGBuffer Blocks;
+        nri::Buffer* Uniforms;
+        nri::Buffer* CullView;
+    };
+
     struct FrameGraphResources
     {
         // Raster / G-buffer

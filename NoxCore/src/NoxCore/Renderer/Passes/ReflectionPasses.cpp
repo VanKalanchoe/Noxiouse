@@ -227,6 +227,12 @@ namespace Nox
         // The exposure the post process applies (last frame's adapted luminance, as the path tracer's firefly filter reads it).
         const RGTexture exposureTexture = m_autoExposure && resources.AutoExposureAdapted.IsValid() && !resources.AutoExposureAdaptedReset
                                               ? resources.AutoExposureAdapted : RGTexture{};
+        const uint32_t traceStep = m_ssgiHalfResolution ? 2u : 1u;
+        constexpr std::array<uint32_t, 4> kBlock{ 0u, 1u | 1u << 16, 1u, 1u << 16 };
+        const uint32_t traceOffset = m_ssgiHalfResolution ? kBlock[m_sceneFrameCounter % 4] : 0u;
+        auto traced = m_frame.renderExtent;
+        traced.width = (traced.width + traceStep - 1) / traceStep;
+        traced.height = (traced.height + traceStep - 1) / traceStep;
         resources.SSGI = historyWrite;
         resources.SSGIDepth = depthWrite;
         m_frame.ssgiAdded = true;
@@ -240,9 +246,9 @@ namespace Nox
                 if (exposureTexture.IsValid())
                     builder.Read(exposureTexture);
                 builder.ColorTarget(raw, NRI_LOAD_OP_CLEAR, NRI_STORE_OP_STORE, { 0.0f, 0.0f, 0.0f, 0.0f });
-                builder.SetRenderArea(m_frame.renderExtent);
+                builder.SetRenderArea(traced);
             },
-            [this, res = &resources, raw, sceneHistory, exposureTexture, mips = m_frame.ssrHistoryMips](RGPassContext& context)
+            [this, res = &resources, raw, sceneHistory, exposureTexture, traceStep, traceOffset, mips = m_frame.ssrHistoryMips](RGPassContext& context)
             {
                 nri::CommandBuffer& cmd = context.Cmd();
                 cmd.bindPipeline(NRI_PIPELINE_BIND_POINT_GRAPHICS, m_ssgiTracePipeline);
@@ -260,6 +266,8 @@ namespace Nox
                 push.historyMipCount = mips;
                 push.rayCount = m_ssgiRays;
                 push.steps = m_ssgiSteps;
+                push.traceStep = traceStep;
+                push.traceOffset = traceOffset;
                 push.viewportSize = glm::vec2(static_cast<float>(m_frame.renderExtent.width), static_cast<float>(m_frame.renderExtent.height));
                 push.maxDistance = WorldUnits::FromMeters(m_ssgiDistanceMeters);
                 push.thickness = WorldUnits::FromMeters(m_ssrThicknessMeters);
@@ -289,7 +297,7 @@ namespace Nox
                 builder.ColorTarget(depthWrite, NRI_LOAD_OP_CLEAR, NRI_STORE_OP_STORE, { 0.0f, 0.0f, 0.0f, 0.0f });
                 builder.SetRenderArea(m_frame.renderExtent);
             },
-            [this, res = &resources, raw, historyRead, depthRead, historyValid, exposureTexture](RGPassContext& context)
+            [this, res = &resources, raw, historyRead, depthRead, historyValid, exposureTexture, traceStep, traceOffset](RGPassContext& context)
             {
                 nri::CommandBuffer& cmd = context.Cmd();
                 cmd.bindPipeline(NRI_PIPELINE_BIND_POINT_GRAPHICS, m_ssgiDenoisePipeline);
@@ -310,6 +318,8 @@ namespace Nox
                 push.historyTextureIndex = historyValid ? context.Slot(historyRead) : 0xFFFFFFFF;
                 push.historyDepthTextureIndex = historyValid ? context.Slot(depthRead) : 0xFFFFFFFF;
                 push.maxHistory = 32.0f;
+                push.traceStep = traceStep;
+                push.traceOffset = traceOffset;
                 push.autoExposureTextureIndex = exposureTexture.IsValid() ? context.Slot(exposureTexture) : 0xFFFFFFFF;
                 push.exposureCompensation = m_exposureCompensation;
                 push.autoExposureMinEV = m_autoExposureMinEV;

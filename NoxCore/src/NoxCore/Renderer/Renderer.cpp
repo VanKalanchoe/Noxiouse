@@ -2732,6 +2732,9 @@ namespace Nox
         m_transparentLitRasterLeanPipeline = m_device.createPipeline(desc, m_shaderCompiler.handle());
 
         m_transparentLitOITPipeline = m_device.createPipeline(rayTracingPassDesc(RayTracingPass::TransparentLitOIT, false, m_rayTracingVoxels, forceCompile), m_shaderCompiler.handle());
+        nri::PipelineDesc oitNoRT = rayTracingPassDesc(RayTracingPass::TransparentLitOIT, false, false, forceCompile);
+        oitNoRT.shaders.back().entryPoint = "fragMainOITNoRT";
+        m_transparentLitOITNoRTPipeline = m_device.createPipeline(oitNoRT, m_shaderCompiler.handle());
     }
 
     void Renderer::createWireframePipeline(bool forceCompile)
@@ -5216,6 +5219,8 @@ namespace Nox
         }
         const glm::vec3 center = (boundsMin + boundsMax) * 0.5f;
         gpuMesh.boundsSphere = glm::vec4(center, radius);
+        if (handle.skin && !streamed) // (streamed: only its root pages' vertices are here)
+            upload.PosedBounds = std::make_shared<const SkinBounds>(SkinBounds::Build(data.Vertices, data.Morphs));
         gpuMesh.boundsMin = boundsMin;
         gpuMesh.boundsMax = boundsMax;
     }
@@ -5300,7 +5305,7 @@ namespace Nox
         }
 
         // Not ray traced until its BLAS is built in a frame (SetMeshBlas).
-        handle.gpuSceneMesh = m_gpuScene.AddMesh(upload.GpuMesh, 0);
+        handle.gpuSceneMesh = m_gpuScene.AddMesh(upload.GpuMesh, 0, upload.PosedBounds);
         if (upload.Streaming)
             handle.streamingId = m_geometryStreamer.Register(handle, upload.Streaming, handle.geometryPages.offset, upload.IsOpaque);
         if (handle.blasId != UINT32_MAX)
@@ -6981,8 +6986,16 @@ namespace Nox
         memcpy(m_cullViewBuffers[currentImage].map(0, sizeof(view)), &view, sizeof(view));
         m_cullViewBuffers[currentImage].unmap();
 
+        {
+            NOX_PROFILE_SCOPE("Posed Bounds");
+            m_gpuScene.UpdatePosedBounds(m_boneMatrices, m_morphWeights);
+        }
         // What changed in the drawn scene since last frame (the views that keep what they drew redraw there).
         m_gpuScene.TakeChangedBounds(m_frameChangedBounds, m_frameChangedBoundsStatic, m_frameOriginMoved, m_frameBoundsLost);
+        if (m_frameChangedBoundsStatic > 0)
+            m_lastSceneChange = { m_frameChangedBoundsStatic, m_renderOrigin + glm::dvec3(glm::vec3(m_frameChangedBounds.front())), m_frameChangedBounds.front().w, 0 };
+        else
+            ++m_lastSceneChange.FramesAgo;
 
         std::vector<nri::Buffer> releasedBuffers;
         {
@@ -7108,6 +7121,26 @@ namespace Nox
 
         uniformData.lightDataReference = bufferReadRef(m_lightBuffers[currentImage]);
         uniformData.lightCount = static_cast<uint32_t>(m_lightBufferObjects.size());
+
+        // Which of them reach which part of the view (LightGrid.h).
+        uniformData.lightGridReference = 0;
+        if (m_lightGridEnabled)
+        {
+            NOX_PROFILE_SCOPE("Light Grid");
+            const std::vector<uint32_t>& grid = m_lightGrid.Build(m_lightBufferObjects, uniformData.view, uniformData.nonJitteredProj);
+            if (!grid.empty())
+            {
+                nri::Buffer& buffer = m_lightGridBuffers[currentImage];
+                if (!buffer)
+                {
+                    constexpr uint64_t size = LightGrid::MaxWords * sizeof(uint32_t);
+                    buffer = m_device.createBuffer(nri::BufferDesc{ .size = size, .usage = NRI_BUFFER_USAGE_UNIFORM });
+                    m_lightGridBuffersMapped[currentImage] = buffer.map(0, size);
+                }
+                memcpy(m_lightGridBuffersMapped[currentImage], grid.data(), grid.size() * sizeof(uint32_t));
+                uniformData.lightGridReference = bufferReadRef(buffer);
+            }
+        }
 
         // Emissive meshes as lights, for the path tracer and the screen-probe GI (they found them only by chance before: a lamp-lit
         // room or street came out black).
@@ -9239,6 +9272,7 @@ namespace Nox
                 memcpy(view.LightBuffersMapped[frameIndex], view.Lights.data(), sizeof(shaderio::LightData) * view.LightCount);
                 uniforms.lightDataReference = bufferReadRef(view.LightBuffers[frameIndex]);
                 uniforms.lightCount = view.LightCount;
+                uniforms.lightGridReference = 0; // (the grid is about the scene's lights)
                 uniforms.shadowMaskLightIndex = ~0u;
                 uniforms.skyDiscs = 0;
                 // The scene's cloud shadow is not the preview's (its own lights have none).

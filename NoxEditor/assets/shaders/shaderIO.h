@@ -114,7 +114,12 @@ struct GpuInstance
     uint32_t boneMatrixOffset; // 0xFFFFFFFF: not skinned
     uint32_t skinnedVertexOffset; // 0xFFFFFFFF: no compute-skinned vertex cache
     int32_t entityID;          // editor picking
+    uint32_t flags;            // GpuInstance...
+    vec3 posedMin;             // GpuInstancePosed: the box around the mesh in this frame's pose, in its own space (SkinBounds.h)
+    vec3 posedMax;
 };
+STATIC_CONST uint32_t GpuInstancePosed = 1u << 0;      // posedMin / posedMax hold: culled by them instead of the mesh's (bind pose) bounds
+STATIC_CONST uint32_t GpuInstanceNotCaptured = 1u << 1; // no view with CULL_CAPTURE draws it: deformed, or too small to matter and dark
 
 struct GpuTransform
 {
@@ -725,6 +730,26 @@ struct UniformBufferObject
     float previousTimeSeconds;
     // The scene's voxel world (VX2; Voxel.slang, Renderer::addVoxelPasses): a GpuVoxelWorld, 0 without one.
     uint64_t voxelWorldReference;
+    // Which lights reach which part of the camera's view (Renderer/LightGrid.h, LightGrid.slang): a GpuLightGrid and its clusters' bits.
+    // 0: none, every light is asked.
+    uint64_t lightGridReference;
+};
+
+// The light grid (LightGrid.slang): the view in tiles and depth slices (the first from the eye to firstDepth, each further one a fixed
+// factor deeper, the last without end); per cluster `words` words, one bit per light of the light buffer.
+STATIC_CONST uint32_t LIGHT_GRID_WIDTH = 32;
+STATIC_CONST uint32_t LIGHT_GRID_HEIGHT = 18;
+STATIC_CONST uint32_t LIGHT_GRID_SLICES = 24;
+STATIC_CONST uint32_t LIGHT_GRID_CLUSTERS = 32 * 18 * 24;
+STATIC_CONST uint32_t LIGHT_GRID_MAX_LIGHTS = 256; // more lights in a scene: no grid
+STATIC_CONST uint32_t LIGHT_GRID_HEADER_BYTES = 80;
+struct GpuLightGrid
+{
+    mat4 viewProj;     // without jitter
+    uint32_t words;
+    float firstDepth;  // world units
+    float sliceScale;  // slices per doubling of the depth
+    uint32_t padding;
 };
 
 STATIC_CONST uint32_t OIT_WEIGHTED_BLENDED = 0;
@@ -984,6 +1009,7 @@ STATIC_CONST uint32_t CULL_BLOCK_SIZE = 256;
 STATIC_CONST uint32_t CULL_BUCKET_COUNT = 10; // RenderBucket::Count
 STATIC_CONST uint32_t CULL_INSTANCES = 1;     // CullView.flags: frustum test (off: every entry is visible)
 STATIC_CONST uint32_t CULL_NO_DISTANT = 4;    // CullView.flags: GpuMeshDistant meshes left out (shadow maps, light probes)
+STATIC_CONST uint32_t CULL_CAPTURE = 8;       // CullView.flags: a light probe's capture (GpuInstanceNotCaptured left out)
 STATIC_CONST uint32_t CULL_OCCLUSION = 2;     // CullView.flags: Hi-Z occlusion test (§5.6.4, two phases)
 
 // Written by the CPU per view and frame slot.
@@ -2043,8 +2069,8 @@ struct PushConstantSSGI
     float exposureCompensation;
     float autoExposureMinEV;
     float autoExposureMaxEV;
-    uint32_t pad0;
-    uint32_t pad1;
+    uint32_t traceStep;   // a ray pixel per so many pixels each way (1: every pixel, 2: one of each 2 x 2 block)
+    uint32_t traceOffset; // which of the block this frame: x | y << 16
     uint32_t pad2;
 };
 // SSGI's firefly limit: a hit brighter than this many times middle grey on screen counts as this bright (a lamp's bulb a ray of two
@@ -2069,8 +2095,8 @@ struct PushConstantSSGIDenoise
     float exposureCompensation;
     float autoExposureMinEV;
     float autoExposureMaxEV;
-    uint32_t pad0;
-    uint32_t pad1;
+    uint32_t traceStep;   // as PushConstantSSGI
+    uint32_t traceOffset;
 };
 
 // Volumetric fog (RS6; VolumetricFog.slang): lightMain lights each froxel (the height fog's density, the sun and local lights with the

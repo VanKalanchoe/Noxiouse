@@ -17,6 +17,8 @@ namespace Nox
     namespace
     {
         constexpr uint32_t MinimumTableCapacity = 64;
+        constexpr uint32_t RestlessMoves = 8; // frames with a move, none further apart than RestFrames, until something counts as on the move
+        constexpr uint64_t RestFrames = 30;   // without one until it rests again
 
         // A material graph's World Position Offset moves the material's vertices (MaterialGraph.slang).
         bool HasVertexOffset(const shaderio::GpuMaterial& material)
@@ -297,13 +299,16 @@ namespace Nox
         m_RayTracingInstances.Initialize(device, framesInFlight);
     }
 
-    uint32_t GpuScene::AddMesh(const shaderio::GpuMesh& mesh, uint64_t blasAddress)
+    uint32_t GpuScene::AddMesh(const shaderio::GpuMesh& mesh, uint64_t blasAddress, std::shared_ptr<const SkinBounds> skinBounds)
     {
         const uint32_t slot = m_Meshes.Allocate();
         m_Meshes.Edit(slot) = mesh;
         if (m_MeshBlasAddresses.size() <= slot)
             m_MeshBlasAddresses.resize(slot + 1, 0);
         m_MeshBlasAddresses[slot] = blasAddress;
+        if (m_MeshSkinBounds.size() <= slot)
+            m_MeshSkinBounds.resize(slot + 1);
+        m_MeshSkinBounds[slot] = std::move(skinBounds);
         return slot;
     }
 
@@ -377,6 +382,7 @@ namespace Nox
         }
 
         m_MeshBlasAddresses[meshSlot] = 0;
+        m_MeshSkinBounds[meshSlot].reset();
         m_Meshes.Free(meshSlot);
     }
 
@@ -434,6 +440,7 @@ namespace Nox
             if (state.Material != materialSlot)
                 continue;
 
+            RefreshCaptured(instanceSlot);
             if (state.Mesh != InvalidSlot && !state.Hidden && lookChanges)
                 MarkChanged(state); // (its colors, alpha cutout, double-sidedness: what a capture or shadow map drew)
             WriteRayTracingInstance(instanceSlot);
@@ -483,6 +490,7 @@ namespace Nox
         m_SkinnedInstances.erase(slot); // (a reused slot)
         instance.skinnedVertexOffset = shaderio::NoSkinnedVertices;
         instance.entityID = entityID;
+        instance.flags = 0;
 
         shaderio::GpuTransform& transform = m_Transforms.Edit(slot);
         transform.world = world;
@@ -494,6 +502,7 @@ namespace Nox
                                                 .WorldSphere = WorldBoundingSphere(m_Meshes.Get(meshSlot), world) };
         ++m_MaterialReferences[materialSlot];
         ++m_InstanceCount;
+        RefreshCaptured(slot);
         WriteRayTracingInstance(slot);
         if (!hidden)
         {
@@ -608,6 +617,19 @@ namespace Nox
             if (!state.Hidden)
                 MarkChanged(state); // where it was
             state.WorldSphere = WorldBoundingSphere(m_Meshes.Get(state.Mesh), world);
+            // What keeps moving (a weapon in the hand, a fan, a lift) would have the light probes around it captured again every frame, and
+            // each only to be wrong the next: left out from its RestlessMoves-th move until it rests (UpdateRestless).
+            if (state.Moves == 0 || m_Frame - state.MovedAt > RestFrames)
+                state.Moves = 1;
+            else if (state.MovedAt != m_Frame) // (a parent and the thing itself in one frame: one move)
+                ++state.Moves;
+            state.MovedAt = m_Frame;
+            if (state.Moves >= RestlessMoves && !state.Restless)
+            {
+                state.Restless = true;
+                m_Restless.push_back(instanceSlot);
+            }
+            RefreshCaptured(instanceSlot);
             if (!state.Hidden)
                 MarkChanged(state);
         }
@@ -639,6 +661,7 @@ namespace Nox
                 transform.previousWorld = transform.world;
             transform.normal = glm::transpose(glm::inverse(transform.world));
             state.WorldSphere += glm::vec4(shift, 0.0f);
+            state.PosedSphere += glm::vec4(shift, 0.0f);
             m_RayTracingInstances.Edit(instanceSlot).normalMatrix = transform.normal;
             WriteTlasInstance(instanceSlot);
         }
@@ -653,6 +676,131 @@ namespace Nox
             m_SkinnedInstances.insert(instanceSlot);
         else if (m_SkinnedInstances.erase(instanceSlot) != 0)
             SetSkinnedVertexOffset(instanceSlot, shaderio::NoSkinnedVertices); // (no longer skinned: drawn from the mesh's vertices)
+        if (boneMatrixOffset == NoBoneMatrices && (m_Instances.Get(instanceSlot).flags & shaderio::GpuInstancePosed) != 0)
+        {
+            m_Instances.Edit(instanceSlot).flags &= ~shaderio::GpuInstancePosed;
+            m_InstanceStates[instanceSlot].PosedSphere = glm::vec4(0.0f);
+            m_InstanceStates[instanceSlot].PoseHash = 0;
+        }
+        RefreshCaptured(instanceSlot);
+    }
+
+    void GpuScene::RefreshCaptured(uint32_t instanceSlot)
+    {
+        const InstanceState& state = m_InstanceStates[instanceSlot];
+        if (state.Mesh == InvalidSlot || state.Material == InvalidSlot)
+            return;
+        bool left = m_Instances.Get(instanceSlot).boneMatrixOffset != NoBoneMatrices || state.Morphs || state.Restless;
+        if (!left && state.WorldSphere.w < m_CaptureMinimumRadius)
+        {
+            const shaderio::GpuMaterial& material = m_Materials.Get(state.Material);
+            const glm::vec3 emitted = material.emissiveFactor * material.emissiveStrength;
+            left = std::max({ emitted.x, emitted.y, emitted.z }) <= 0.0f && material.graphSlot == 0xFFFFFFFFu;
+        }
+        const uint32_t flags = m_Instances.Get(instanceSlot).flags;
+        const uint32_t wanted = left ? flags | shaderio::GpuInstanceNotCaptured : flags & ~shaderio::GpuInstanceNotCaptured;
+        if (wanted != flags)
+            m_Instances.Edit(instanceSlot).flags = wanted;
+    }
+
+    void GpuScene::UpdateRestless()
+    {
+        std::erase_if(m_Restless, [this](uint32_t instanceSlot)
+        {
+            InstanceState& state = m_InstanceStates[instanceSlot];
+            if (!state.Restless) // (removed; the slot may be another instance's by now)
+                return true;
+            if (m_Frame - state.MovedAt <= RestFrames)
+                return false;
+            state.Restless = false;
+            state.Moves = 0;
+            RefreshCaptured(instanceSlot);
+            if (state.Mesh != InvalidSlot && !state.Hidden)
+                MarkChanged(state);
+            return true;
+        });
+    }
+
+    void GpuScene::SetCaptureMinimumRadius(float radius)
+    {
+        if (std::exchange(m_CaptureMinimumRadius, radius) == radius)
+            return;
+        for (uint32_t instanceSlot = 0; instanceSlot < m_InstanceStates.size(); ++instanceSlot)
+            RefreshCaptured(instanceSlot);
+    }
+
+    void GpuScene::UpdatePosedBounds(std::span<const glm::mat4> bones, std::span<const float> morphWeights)
+    {
+        if (m_ChangedUncaptured.size() >= 65536) // (unread for long, as MarkChanged)
+        {
+            m_ChangedUncaptured.clear();
+            m_ChangesLost = true;
+        }
+        // An entity's submeshes share their joint matrices: hashed once.
+        uint32_t hashedOffset = NoBoneMatrices;
+        uint64_t bonesHash = 0;
+        const auto hash = [](uint64_t seed, const void* data, size_t bytes)
+        {
+            const auto* words = static_cast<const uint32_t*>(data);
+            for (size_t index = 0; index < bytes / sizeof(uint32_t); ++index)
+                seed = (seed ^ words[index]) * 0x100000001B3ull;
+            return seed;
+        };
+        for (uint32_t instanceSlot : m_SkinnedInstances)
+        {
+            InstanceState& state = m_InstanceStates[instanceSlot];
+            if (state.Mesh == InvalidSlot || state.Material == InvalidSlot)
+                continue;
+            const shaderio::GpuInstance& instance = m_Instances.Get(instanceSlot);
+            const SkinBounds* bounds = m_MeshSkinBounds[state.Mesh].get();
+            SkinBounds::Box box;
+            uint64_t pose = 0;
+            if (bounds && instance.boneMatrixOffset < bones.size())
+            {
+                std::span<const float> weights = state.Morphs ? std::span<const float>(state.Morphs->DefaultWeights) : std::span<const float>();
+                if (state.Morphs && state.MorphWeightOffset != shaderio::NoMorphWeights && state.MorphWeightOffset + state.Morphs->Names.size() <= morphWeights.size())
+                    weights = morphWeights.subspan(state.MorphWeightOffset, state.Morphs->Names.size());
+                const std::span<const glm::mat4> own = bones.subspan(instance.boneMatrixOffset);
+                box = bounds->Pose(own, weights);
+                if (box.IsValid())
+                {
+                    // (up to the highest bone the mesh uses: what follows in the list is another entity's)
+                    if (instance.boneMatrixOffset != hashedOffset)
+                    {
+                        hashedOffset = instance.boneMatrixOffset;
+                        bonesHash = 0xCBF29CE484222325ull;
+                    }
+                    for (const SkinBounds::Bone& bone : bounds->Bones)
+                        bonesHash = hash(bonesHash, &own[bone.Index], sizeof(glm::mat4));
+                    pose = hash(bonesHash, weights.data(), weights.size_bytes()) | 1ull;
+                }
+            }
+            const glm::mat4& world = m_Transforms.Get(instanceSlot).world;
+            pose = pose != 0 ? hash(pose, &world, sizeof(world)) | 1ull : 0ull;
+            if (pose != 0 && pose == state.PoseHash)
+                continue; // stands still
+            const glm::vec4 before = state.PosedSphere.w > 0.0f ? state.PosedSphere : glm::vec4(glm::vec3(state.WorldSphere), 2.0f * state.WorldSphere.w);
+            state.PoseHash = pose;
+            state.PosedSphere = glm::vec4(0.0f);
+            if (box.IsValid())
+            {
+                shaderio::GpuMesh posed{};
+                posed.boundsMin = box.Min;
+                posed.boundsMax = box.Max;
+                state.PosedSphere = WorldBoundingSphere(posed, world);
+                shaderio::GpuInstance& edited = m_Instances.Edit(instanceSlot);
+                edited.flags |= shaderio::GpuInstancePosed;
+                edited.posedMin = box.Min;
+                edited.posedMax = box.Max;
+            }
+            else if ((instance.flags & shaderio::GpuInstancePosed) != 0)
+                m_Instances.Edit(instanceSlot).flags &= ~shaderio::GpuInstancePosed;
+            if (state.Bucket != RenderBucket::Count)
+            {
+                m_ChangedUncaptured.push_back(before);
+                m_ChangedUncaptured.push_back(state.PosedSphere.w > 0.0f ? state.PosedSphere : glm::vec4(glm::vec3(state.WorldSphere), 2.0f * state.WorldSphere.w));
+            }
+        }
     }
 
     void GpuScene::SetInstanceMorphs(uint32_t instanceSlot, std::shared_ptr<const MorphTargetInfo> morphs)
@@ -704,18 +852,15 @@ namespace Nox
 
     void GpuScene::TakeChangedBounds(std::vector<glm::vec4>& outSpheres, uint32_t& outChangedCount, bool& outMoved, bool& outLost)
     {
+        UpdateRestless();
         outSpheres.swap(m_ChangedSpheres);
         m_ChangedSpheres.clear();
         outChangedCount = static_cast<uint32_t>(outSpheres.size());
         outMoved = std::exchange(m_OriginMoved, false);
         outLost = std::exchange(m_ChangesLost, false);
-        // Deformed every frame (compute skinning): a pose may reach past the bind pose's bounds, so twice their radius.
-        for (uint32_t instanceSlot : m_SkinnedInstances)
-        {
-            const InstanceState& state = m_InstanceStates[instanceSlot];
-            if (state.Mesh != InvalidSlot && state.Bucket != RenderBucket::Count)
-                outSpheres.push_back(glm::vec4(glm::vec3(state.WorldSphere), 2.0f * state.WorldSphere.w));
-        }
+        // Posed anew, or left out by every capture.
+        outSpheres.insert(outSpheres.end(), m_ChangedUncaptured.begin(), m_ChangedUncaptured.end());
+        m_ChangedUncaptured.clear();
         // Moved every frame by a material graph's World Position Offset (it may animate: Time): its bounds grown by the offset's Max
         // Displacement (Unreal's virtual shadow maps invalidate World Position Offset materials every frame too).
         if (m_OffsetMaterials > 0)

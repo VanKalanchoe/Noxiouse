@@ -31,6 +31,8 @@
 #include "StartupScreen.h"
 #include "MaterialGraph.h"
 #include "GpuScene.h"
+#include "LightGrid.h"
+#include "ShadowAtlasTiles.h"
 #include "NoxCore/Voxel/VoxelGpuData.h"
 #include "NoxCore/UI/UIScreenEffect.h"
 #include <NRIRenderGraph/RenderGraph.h>
@@ -149,6 +151,7 @@ namespace Nox
     struct ProjectRendererSettings;
     struct FrameGraphResources;
     struct ViewDrawResources;
+    struct CullingJob; // (Passes/FrameGraphResources.h)
 
     struct ASBuildDesc
     {
@@ -204,6 +207,7 @@ namespace Nox
         MeshHandle Handle;
         StagingSpan Staging;
         shaderio::GpuMesh GpuMesh{}; // counts and bounds, filled by WriteMeshUpload
+        std::shared_ptr<const SkinBounds> PosedBounds; // a skinned mesh's (WriteMeshUpload)
         bool IsOpaque = true;
         bool FastBuildBlas = false; // MeshData::FastBuildBlas
         // Geometry that streams (§5.7.2): what the geometry streamer keeps once the mesh is published; null otherwise.
@@ -989,6 +993,9 @@ namespace Nox
         uint32_t getSSGIRays() const { return m_ssgiRays; }
         void setSSGISteps(uint32_t steps) { m_ssgiSteps = std::clamp(steps, 4u, 64u); }
         uint32_t getSSGISteps() const { return m_ssgiSteps; }
+        // One ray pixel of each 2 x 2 block (another every frame) instead of every pixel: a quarter of the cost, filtered back.
+        void setSSGIHalfResolution(bool half) { m_ssgiHalfResolution = half; }
+        bool getSSGIHalfResolution() const { return m_ssgiHalfResolution; }
         void setSSGIDistance(float distance) { m_ssgiDistanceMeters = std::clamp(WorldUnits::ToMeters(distance), 0.1f, 100.0f); }
         float getSSGIDistance() const { return WorldUnits::FromMeters(m_ssgiDistanceMeters); }
         // Reflection probes (RS4b): placed probes' captures used for the specular environment inside their boxes (on by default: there
@@ -1005,8 +1012,24 @@ namespace Nox
         uint32_t getIrradianceProbesPerFrame() const { return m_irradianceProbesPerFrame; }
         void setIrradianceRelightsPerFrame(uint32_t count) { m_irradianceRelightsPerFrame = std::clamp(count, 16u, shaderio::MaxIrradianceRelightsPerFrame); }
         uint32_t getIrradianceRelightsPerFrame() const { return m_irradianceRelightsPerFrame; }
+        static glm::uvec3 IrradianceGridCounts(glm::vec3 extents, glm::vec3 scale, float spacing);
+        uint64_t activeIrradianceVolumeId() const { return m_irradianceVolume.Active ? m_irradianceVolume.Id : 0; }
+        bool irradianceProbeReady(uint32_t index) const {
+            const auto& v = m_irradianceVolume;
+            return index < v.Cached.size() && v.Cached[index] && !v.Queued[index];
+        }
         uint32_t getIrradianceProbeCount() const { return m_irradianceVolume.ProbeCount; }
         uint32_t getIrradianceProbesCaptured() const { return m_irradianceVolume.CachedCount; }
+        // The last frame in which something a light probe captures changed (moved, shown, hidden, another material): what, and how long ago.
+        // One that is always 0 frames old keeps the probes around it captured again for good.
+        struct SceneChange
+        {
+            uint32_t Count = 0;      // regions that frame
+            glm::dvec3 Position{ 0.0 };
+            float Radius = 0.0f;     // the first one's
+            uint32_t FramesAgo = 0;
+        };
+        const SceneChange& getLastSceneChange() const { return m_lastSceneChange; }
         uint32_t getIrradianceProbesQueued() const { return static_cast<uint32_t>(m_irradianceVolume.CaptureQueue.size() - m_irradianceVolume.QueueHead); }
         bool isIrradianceVolumeAutomatic() const { return m_irradianceVolume.Automatic; }
         // Captures every probe again, in turn (each keeps its light until its turn: no black frames).
@@ -1088,6 +1111,7 @@ namespace Nox
         glm::dvec3 GetCameraWorldPosition() const { return m_renderOrigin + glm::dvec3(m_currentCameraWorldPos); }
         // This frame's local lights with a shadow map and their views (stats).
         uint32_t getLocalShadowLightCount() const { return m_localShadowLightCount; }
+        uint32_t getLocalShadowViewsDrawn() const { return m_localShadowViewsDrawn; }
         uint32_t getLocalShadowViewCount() const { return m_localShadows.viewCount; }
         // Same reasoning as setRayTracingShadows above -- the NRD reflection denoiser pass is gated on
         // this flag, so toggling it needs a clean history reset too.
@@ -1708,6 +1732,8 @@ namespace Nox
         // (none: no occlusion test).
         void addCullingDispatchPass(const char* name, const ViewDrawResources& draws, RGBuffer flags, RGBuffer blocks, uint32_t entryCount,
                                     RGTexture hiZ, nri::Buffer* uniformBuffer, nri::Buffer* cullViewBuffer);
+        // The same for several views in one pass (the lamps' shadow maps, the light probes).
+        void addCullingDispatchPass(const char* name, std::vector<CullingJob> jobs, uint32_t entryCount, RGTexture hiZ);
         // The editor's extra views (SubmitExtraView): culling, one forward raster pass, tonemapping and the world overlay each.
         void addExtraViewPasses();
         // After resolveFrameUniforms: each extra view's copy of the frame's uniforms with its own camera.
@@ -1852,11 +1878,21 @@ namespace Nox
         nri::Pipeline buildMaterialGraphRayTracingOffsetPipeline(bool forceCompile);
         void pollCustomLitBuild();    // main thread, each frame: a finished build's pipelines swapped in
         void waitForCustomLitBuild();
+        // Whether the forward shader traces rays this frame (shadows, refraction).
+        bool forwardTracesRays() const
+        {
+            return (uniformData.enableRTShadows != 0 || (m_rtRefractionEnabled && m_rayTracingEnabled)) && uniformData.tlasDeviceAddress != 0;
+        }
+        // The forward shader into the order-independent transparency's targets: the variant without ray queries while nothing traces.
+        const nri::Pipeline* forwardOITPipeline() const
+        {
+            return (!forwardTracesRays() && m_transparentLitOITNoRTPipeline) ? &m_transparentLitOITNoRTPipeline : &m_transparentLitOITPipeline;
+        }
         // The forward shader for lit surfaces: its Custom Lit variant while the project has Material Shaders (it shades every other
         // material as the plain one does), else the plain one.
         const nri::Pipeline* forwardLitPipeline() const
         {
-            const bool needsRT = (uniformData.enableRTShadows != 0 || (m_rtRefractionEnabled && m_rayTracingEnabled)) && uniformData.tlasDeviceAddress != 0;
+            const bool needsRT = forwardTracesRays();
             const bool fastPath = !needsRT && !m_virtualTextures.HasRegisteredTextures();
             bool needsAreaLights = false;
             for (const shaderio::LightData& light : m_lightBufferObjects)
@@ -2103,6 +2139,7 @@ namespace Nox
         // The same fragments into the order-independent transparency targets (accumulation, revealage, entity IDs).
         nri::Pipeline m_unlitOITPipeline{};
         nri::Pipeline m_transparentLitOITPipeline{};
+        nri::Pipeline m_transparentLitOITNoRTPipeline{};
         nri::Pipeline m_oitCompositePipeline{};
         nri::Pipeline m_presentPipeline{};
         nri::Pipeline m_computePipeline{};
@@ -2562,6 +2599,7 @@ namespace Nox
         nri::Pipeline m_shadowDepthMaskPipeline;
         nri::Pipeline m_shadowMapResolvePipeline;
         nri::Pipeline m_shadowMapScrollPipeline;
+        nri::Pipeline m_shadowTileClearPipeline; // empties a tile of the local lights' atlas
         std::array<std::array<nri::Buffer, shaderio::MaxShadowCascades>, MAX_FRAMES_IN_FLIGHT> m_shadowCascadeUniforms;
         std::array<std::array<void*, shaderio::MaxShadowCascades>, MAX_FRAMES_IN_FLIGHT> m_shadowCascadeUniformsMapped{};
         std::array<std::array<nri::Buffer, shaderio::MaxShadowCascades>, MAX_FRAMES_IN_FLIGHT> m_shadowCascadeCullViews;
@@ -2608,6 +2646,7 @@ namespace Nox
         // m_frameChangedBoundsStatic changed, the rest are deformed instances.
         std::vector<glm::vec4> m_frameChangedBounds;
         uint32_t m_frameChangedBoundsStatic = 0;
+        SceneChange m_lastSceneChange;
         bool m_frameOriginMoved = false; // the render origin moved (every render-space position did)
         bool m_frameBoundsLost = true;   // more changed than was tracked: anything may have
         // The emissive light grid as last built (cached when nothing that feeds it changed: addEmissiveLightGridPass).
@@ -2621,7 +2660,31 @@ namespace Nox
             uint32_t LightIndex = 0;
             uint32_t FirstView = 0;
             uint32_t ViewCount = 0;
+            uint32_t DrawnViews = 0; // bit per view: drawn this frame, the others still hold what they show
         };
+        // A light's tiles in the atlas, kept from frame to frame (a light out of sight keeps them while nobody needs the room): a tile is
+        // drawn again when something in its view changed, when the light did, or when the camera came so much closer that the meshes'
+        // coarser clusters in it would show.
+        struct LocalShadowRecord
+        {
+            glm::vec4 Position{ 0.0f }, Direction{ 0.0f }, Spot{ 0.0f }; // LightData's
+            uint32_t Tile = 0;       // texels
+            uint32_t ViewCount = 0;
+            uint32_t TileMask = 0;   // the views with a tile
+            uint32_t DirtyViews = 0;
+            std::array<glm::uvec2, 6> Cells{};
+            std::array<glm::mat4, 6> ViewProjections{};
+            glm::vec3 CameraPosition{ 0.0f }; // when all of it was last drawn
+            uint64_t LastUsed = 0;
+            uint32_t Uses = 0;
+        };
+        std::vector<LocalShadowRecord> m_localShadowRecords;
+        ShadowAtlasTiles m_localShadowTiles;
+        uint64_t m_localShadowFrame = 0;
+        uint64_t m_localShadowSettings = 0;
+        uint64_t m_localShadowPageEvents = 0;
+        bool m_localShadowsKept = false; // last frame's records saw every change of the scene
+        uint32_t m_localShadowViewsDrawn = 0;
         std::array<std::array<nri::Buffer, shaderio::MaxLocalShadowViews>, MAX_FRAMES_IN_FLIGHT> m_localShadowViewUniforms;
         std::array<std::array<void*, shaderio::MaxLocalShadowViews>, MAX_FRAMES_IN_FLIGHT> m_localShadowViewUniformsMapped{};
         std::array<std::array<nri::Buffer, MaxLocalShadowLights>, MAX_FRAMES_IN_FLIGHT> m_localShadowCullViews;
@@ -2810,6 +2873,7 @@ namespace Nox
         } m_irradianceVolumeSubmission;
         struct IrradianceVolumeState
         {
+            bool Active = false;
             uint64_t Id = 0;
             glm::dmat4 World{ 0.0 };
             glm::vec3 Extents{ 0.0f };
@@ -2892,6 +2956,7 @@ namespace Nox
         nri::Pipeline m_ssgiDenoisePipeline;
         bool m_ssgiEnabled = false;
         uint32_t m_ssgiRays = 2;
+        bool m_ssgiHalfResolution = true;
         uint32_t m_ssgiSteps = 16;
         float m_ssgiDistanceMeters = 5.0f;
         uint32_t m_ssgiHistoryIndex = 0;
@@ -3781,6 +3846,11 @@ namespace Nox
         std::vector<float> m_lightVolumetricScattering; // of each of them, for the volumetric fog
         std::vector<nri::Buffer> m_lightBuffers;
         std::vector<void*> m_lightBuffersMapped;
+        // The light grid (LightGrid.h): which lights reach which part of the camera's view, one buffer per frame slot.
+        LightGrid m_lightGrid;
+        std::array<nri::Buffer, MAX_FRAMES_IN_FLIGHT> m_lightGridBuffers;
+        std::array<void*, MAX_FRAMES_IN_FLIGHT> m_lightGridBuffersMapped{};
+        bool m_lightGridEnabled = true;
         uint64_t m_LightBufferCapacity = 0;
         // The path tracer's emissive lights (GpuScene::CollectEmissiveLights), one host-visible buffer per frame in flight.
         std::vector<shaderio::EmissiveLightInstance> m_emissiveLights;

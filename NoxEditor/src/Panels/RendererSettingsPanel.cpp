@@ -552,6 +552,8 @@ namespace Nox
             gi.EnableWhen(ssgi.GetBody(), [r]() { return r->getSSGIEnabled(); });
             ssgi.Int("Rays per Pixel", [r]() { return static_cast<int>(r->getSSGIRays()); }, [r](int v) { r->setSSGIRays(static_cast<uint32_t>(v)); }, 1, 8);
             ssgi.Int("Steps per Ray", [r]() { return static_cast<int>(r->getSSGISteps()); }, [r](int v) { r->setSSGISteps(static_cast<uint32_t>(v)); }, 4, 64);
+            ssgi.Check("Half Resolution", [r]() { return r->getSSGIHalfResolution(); }, [r](bool v) { r->setSSGIHalfResolution(v); },
+                       "One pixel of each 2 x 2 block sends rays, another one every frame: a quarter of the cost.");
             ssgi.Slider("Distance (m)", [r]() { return WorldUnits::ToMeters(r->getSSGIDistance()); }, [r](float v) { r->setSSGIDistance(WorldUnits::FromMeters(v)); },
                         0.1f, 50.0f, "{:.1f}");
 

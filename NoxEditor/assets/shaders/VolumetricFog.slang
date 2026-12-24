@@ -1,5 +1,6 @@
 #include "shaderIO.h"
 #include "ShadowMaps.slang"
+#include "LightGrid.slang"
 
 // Volumetric fog (RS6, Settings > Volumetric Fog): UE5's volumetric fog on its exponential height fog. A froxel grid over the view (a
 // cell per 8 x 8 pixels, `slices` slices along the view ray out to maxDistance, slice z ending at maxDistance x ((z + 1) / slices)^2,
@@ -167,7 +168,9 @@ void lightMain(uint3 id : SV_DispatchThreadID, uniform PushConstantVolumetricFog
         const float noise = frac(52.9829189 * frac(0.06711056 * float(id.x) + 0.00583715 * float(id.y) + 0.1 * float(id.z)) + pushConstant.jitter);
         float3 light = float3(0.0);
         BufferRef<LightData> lights = BufferRef<LightData>(ubo.lightDataReference);
-        for (uint i = 0; i < ubo.lightCount; ++i)
+        LightCursor cursor = light_cursor(ubo, position);
+        uint i;
+        while (light_next(ubo, cursor, i))
         {
             const float strength = BufferRef<float>(pushConstant.localFogVolumesReference)[pushConstant.lightScatteringOffset + i];
             if (strength <= 0.0)
@@ -199,7 +202,7 @@ void lightMain(uint3 id : SV_DispatchThreadID, uniform PushConstantVolumetricFog
                 if (any(radiance > 0.0))
                 {
                     float mapVisibility;
-                    if (local_light_shadow_map(ubo, i, lightData, position, toLight, toLight, noise, mapVisibility))
+                    if (local_light_shadow_map(ubo, i, lightData, position, toLight, toLight, noise, mapVisibility, true))
                         visibility = mapVisibility;
                 }
             }

@@ -6,7 +6,9 @@
 // radiance is the irradiance / pi, so traceMain writes the sum of the hits' radiance / rayCount (rgb) and the share of rays that hit
 // (a) -- the deferred lighting adds the frame's other ambient for the rest. A ray reads the lit scene at the mip its cone covers where
 // it lands, each hit held below a firefly limit. denoiseMain averages 5x5 neighbours of the same surface (brightness-weighted) and
-// accumulates over frames where last frame saw the same surface. Perspective cameras only.
+// accumulates over frames where last frame saw the same surface. At half resolution (the default, as Unreal's) one pixel of each 2 x 2
+// block traces, another one every frame, and denoiseMain's 5x5 are those: every pixel takes its neighbours' rays by its own depth and
+// normal. Perspective cameras only.
 
 struct SSGIPayload
 {
@@ -19,6 +21,12 @@ groupshared SSGIPayload gPayload;
 void taskMain()
 {
     DispatchMesh(1, 1, 1, gPayload);
+}
+
+// The pixel a ray texel stands for this frame.
+int2 ssgi_traced_pixel(int2 texel, uint traceStep, uint traceOffset, float2 viewportSize)
+{
+    return min(texel * int(traceStep) + int2(int(traceOffset & 0xFFFFu), int(traceOffset >> 16)), int2(viewportSize) - 1);
 }
 
 struct MSOutput
@@ -55,8 +63,8 @@ float3 ssgi_world_position(float4x4 invViewProj, float2 uv, float depth)
 float4 traceMain(MSOutput input, uniform PushConstantSSGI pushConstant) : SV_Target0
 {
     UniformBufferObject ubo = loadUbo(pushConstant.matrixReference);
-    const int2 pixelCoord = int2(input.pos.xy);
     const float2 viewportSize = pushConstant.viewportSize;
+    const int2 pixelCoord = ssgi_traced_pixel(int2(input.pos.xy), pushConstant.traceStep, pushConstant.traceOffset, viewportSize);
     Texture2D<float> depthTex = Texture2D<float>.Handle(uint2(ubo.imageHeapIndexOffset + pushConstant.depthTextureIndex, 0));
     const float depth = depthTex.Load(int3(pixelCoord, 0)).r;
     if (depth <= 0.0 || mul(ubo.proj, float4(0.0, 0.0, 2.0, 1.0)).w < 1.5)
@@ -192,24 +200,28 @@ SSGIDenoiseOutput denoiseMain(MSOutput input, uniform PushConstantSSGIDenoise pu
                                           pushConstant.autoExposureMinEV, pushConstant.autoExposureMaxEV);
     float4 sum = float4(0.0);
     float weightSum = 0.0;
+    const int2 texel = pixelCoord / int(pushConstant.traceStep);
+    const int2 lastTexel = (int2(viewportSize) - 1) / int(pushConstant.traceStep);
     for (int y = -2; y <= 2; ++y)
     {
         for (int x = -2; x <= 2; ++x)
         {
-            const int2 p = clamp(pixelCoord + int2(x, y), int2(0), int2(viewportSize) - 1);
+            const int2 rayTexel = clamp(texel + int2(x, y), int2(0), lastTexel);
+            const int2 p = ssgi_traced_pixel(rayTexel, pushConstant.traceStep, pushConstant.traceOffset, viewportSize);
+            const float2 apart = float2(p - pixelCoord) / float(pushConstant.traceStep);
             const float d = depthTex.Load(int3(p, 0)).r;
             if (d <= 0.0)
                 continue;
             const float zWeight = saturate(1.0 - abs(nearPlane / d - viewZ) / (0.02 * viewZ));
             const float nWeight = pow(saturate(dot(normalize(normalTex.Load(int3(p, 0)).rgb + float3(0.0, 1e-6, 0.0)), normal)), 8.0);
-            const float4 sample = rawTex.Load(int3(p, 0));
-            const float w = zWeight * nWeight * exp(-0.25 * float(x * x + y * y)) /
+            const float4 sample = rawTex.Load(int3(rayTexel, 0));
+            const float w = zWeight * nWeight * exp(-0.25 * dot(apart, apart)) /
                             (1.0 + dot(sample.rgb, float3(0.2126, 0.7152, 0.0722)) * exposure);
             sum += sample * w;
             weightSum += w;
         }
     }
-    const float4 current = weightSum > 0.0 ? sum / weightSum : rawTex.Load(int3(pixelCoord, 0));
+    const float4 current = weightSum > 0.0 ? sum / weightSum : rawTex.Load(int3(texel, 0));
 
     // Where this surface was last frame (the previous camera), kept only where last frame saw the same depth there (no history from
     // what was in front or behind: disocclusions start over).

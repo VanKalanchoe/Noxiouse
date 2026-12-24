@@ -6,6 +6,7 @@
 #include "SubsurfaceShading.slang"
 #include "HeightFog.slang"
 #include "ShadowMaps.slang"
+#include "LightGrid.slang"
 #include "IrradianceVolumeCommon.slang"
 #include "VoxelCommon.slang" // (voxel_sky_visibility)
 
@@ -514,7 +515,9 @@
             const float shadowMapNoise = frac(52.9829189 * frac(0.06711056 * noisePixel.x + 0.00583715 * noisePixel.y));
             const float shadowThreshold = rtShadows ? shadow_ray_threshold(ubo, lights, worldPos) : 0.0;
 
-            for (uint i = 0; i < ubo.lightCount; i++)
+            LightCursor cursor = light_cursor(ubo, worldPos);
+            uint i;
+            while (light_next(ubo, cursor, i))
             {
                 LightData light = lights[i];
                 uint lightType = (uint)light.position.w;

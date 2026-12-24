@@ -221,9 +221,13 @@ namespace Nox
                                   renderer.getShadowCascadesDrawn());
                 else
                     AppendSetting(out, "Sun shadows: Ray Traced{}", renderer.getRayTracingEnabled() && renderer.getRayTracingShadows() ? "" : " (off: Ray Tracing Shadows is off)");
+                if (const Renderer::SceneChange& change = renderer.getLastSceneChange(); change.Count > 0)
+                    AppendSetting(out, "Last scene change: {} frames ago | {} regions | first at {:.2f}, {:.2f}, {:.2f} m, radius {:.2f} m", change.FramesAgo, change.Count,
+                                  WorldUnits::ToMeters(change.Position.x), WorldUnits::ToMeters(change.Position.y), WorldUnits::ToMeters(change.Position.z),
+                                  WorldUnits::ToMeters(change.Radius));
                 if (renderer.getLocalShadowMode() == Renderer::LocalShadowMode::ShadowMaps)
-                    AppendSetting(out, "Local light shadows: Shadow Maps | {} lights, {} views this frame (max {}) | atlas {} | max tile {}",
-                                  renderer.getLocalShadowLightCount(), renderer.getLocalShadowViewCount(), renderer.getLocalShadowMaxLights(),
+                    AppendSetting(out, "Local light shadows: Shadow Maps | {} lights, {} views, {} drawn this frame (max {}) | atlas {} | max tile {}",
+                                  renderer.getLocalShadowLightCount(), renderer.getLocalShadowViewCount(), renderer.getLocalShadowViewsDrawn(), renderer.getLocalShadowMaxLights(),
                                   renderer.getLocalShadowAtlasSize(), renderer.getLocalShadowMaxResolution());
                 else
                     AppendSetting(out, "Local light shadows: Ray Traced");

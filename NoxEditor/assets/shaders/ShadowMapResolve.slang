@@ -73,6 +73,13 @@ float2 fragMain(MSOutput input, uniform PushConstantShadowMapResolve pushConstan
     return float2(NRD_FP16_MAX, sun_shadow_map(ubo, cascades, worldPos, normal, noise));
 }
 
+// A tile of the local lights' atlas emptied before it is drawn again (Renderer::addLocalShadowPasses): the triangle's own depth is 0, the
+// clear, and the depth test always passes.
+[shader("fragment")]
+void clearFragMain(MSOutput input)
+{
+}
+
 // A cached cascade's voxel layer at its new place (Renderer::addSunDepthPasses): each texel's depth from where it was before. What the
 // map did not show before and the rectangles drawn again next stay empty (depth 0, the clear).
 [shader("fragment")]
