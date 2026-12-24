@@ -1084,9 +1084,19 @@ namespace Nox
 
         for (auto entity : m_Registry.view<MaterialComponent>())
         {
-            const auto& materials = m_Registry.get<MaterialComponent>(entity).MaterialAssets;
-            outHandles.insert(materials.begin(), materials.end());
+            const auto& component = m_Registry.get<MaterialComponent>(entity);
+            outHandles.insert(component.MaterialAssets.begin(), component.MaterialAssets.end());
+            // A material graph texture a script set on this entity alone.
+            for (const MaterialComponent::GraphParameter& parameter : component.GraphParameters)
+            {
+                if (parameter.IsTexture && !parameter.Texture.empty())
+                    outHandles.insert(AssetManager::ResolvePath(parameter.Texture, AssetType::Texture2D));
+            }
         }
+        // The meshes and materials of scripts' instance batches (they were left out: the sweep unloaded them again and again while
+        // they were drawn).
+        if (m_InstanceBatches)
+            m_InstanceBatches->CollectAssetReferences(outHandles);
 
         for (auto entity : m_Registry.view<AnimatorComponent>())
         {
@@ -1648,14 +1658,37 @@ namespace Nox
             m_PendingDestroy.push_back(entity.GetUUID());
     }
 
+    void Scene::StartLateEntities(const std::vector<Entity>& entities)
+    {
+        // As FinishLevelLoad: what OnRuntimeStart does for the entities the scene began with. Physics bodies are made by the
+        // component hooks (SyncPendingPhysics3D, the 2D world's own pending list), the scripts after the script loop.
+        for (Entity entity : entities)
+        {
+            if (entity.HasComponent<ParticleEmitterComponent>())
+                ParticleSystem::Restart(entity.GetComponent<ParticleEmitterComponent>());
+            if (entity.HasComponent<TimelinePlayerComponent>() && m_TimelinesRunning)
+            {
+                auto& player = entity.GetComponent<TimelinePlayerComponent>();
+                player.Time = 0.0f;
+                player.Playing = player.PlayOnStart;
+                player.FiredEvents.clear();
+            }
+            if (m_AudioRunning && entity.HasComponent<AudioSourceComponent>() && entity.GetComponent<AudioSourceComponent>().PlayOnStart)
+                entity.GetComponent<AudioSourceComponent>().PendingPlay = true;
+            if (m_IsRunning && entity.HasComponent<ScriptComponent>())
+                m_PendingScriptStart.push_back(entity.GetUUID());
+        }
+    }
+
     void Scene::StartPendingScripts()
     {
         std::vector<UUID> pending = std::move(m_PendingScriptStart);
         m_PendingScriptStart.clear();
         for (UUID id : pending)
         {
+            // (Not twice: an instance root of a level can be here from its spawn and from the level's end of loading.)
             Entity entity = GetEntityByUUID(id);
-            if (entity && entity.HasComponent<ScriptComponent>())
+            if (entity && entity.HasComponent<ScriptComponent>() && !ScriptEngine::HasInstances(id))
                 ScriptEngine::OnCreateEntity(entity);
         }
         const std::vector<std::pair<UUID, std::string>> added = std::move(m_PendingScriptAdds);
@@ -1699,6 +1732,9 @@ namespace Nox
             BeginWorldStreaming(camera ? &source : nullptr);
         }
         LoadAlwaysLoadedSubLevels(); // before anything starts: they start with the scene's own entities
+        // Prefabs placed in the scene that have not spawned yet (a game loads its scene and starts it at once; in the editor they stand
+        // there before Play): now, so their bodies, sounds and scripts start with the scene's. Again for the prefabs inside them.
+        for (std::vector<Entity> spawned; PrefabInstance::SpawnPending(*this, &spawned), !spawned.empty(); spawned.clear()) {}
         ApplyActiveChanges();        // switched-off entities make no bodies
         UpdateWorldTransformsNow();  // the bodies and characters are made where the entities are
         m_IsRunning = true;
@@ -2261,7 +2297,11 @@ namespace Nox
         {
             NOX_PROFILE_SCOPE("Spawn Model Instances");
             ModelInstance::SpawnPending(*this);
-            PrefabInstance::SpawnPending(*this);
+            std::vector<Entity> spawned;
+            PrefabInstance::SpawnPending(*this, &spawned);
+            // While the scene runs: a level that came in, a prefab inside one a script placed.
+            if (!spawned.empty() && (m_IsRunning || m_Physics3DScene))
+                StartLateEntities(spawned);
         }
 
         // Headless (a dedicated server): the entities exist as above; nothing is registered with a GPU.

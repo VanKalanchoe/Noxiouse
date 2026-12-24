@@ -3289,8 +3289,15 @@ namespace Nox
         auto& entityBehaviour = newCore->GetLocalType("Nox.EntityBehaviour");
         for (auto& type : newGame->GetLocalTypes())
         {
-            if (type.IsSubclassOf(entityBehaviour))
-                newTypes.emplace(std::string(type.GetFullName()), &type);
+            if (!type.IsSubclassOf(entityBehaviour))
+                continue;
+            // An abstract class is a base for scripts, not one itself.
+            std::string fullName(type.GetFullName());
+            Coral::String name = Coral::String::New(fullName);
+            const bool baseOnly = api.InvokeStaticMethod<int32_t>("IsBaseOnly", name) != 0;
+            Coral::String::Free(name);
+            if (!baseOnly)
+                newTypes.emplace(std::move(fullName), &type);
         }
 
         for (const auto& [className, type] : newTypes)

@@ -419,6 +419,12 @@ namespace Nox
             s_Backend->StopSimulationSystems();
     }
 
+    bool ScriptEngine::HasInstances(UUID entity)
+    {
+        const auto found = s_Instances.find(entity);
+        return found != s_Instances.end() && !found->second.empty();
+    }
+
     void ScriptEngine::OnCreateEntity(Entity entity)
     {
         CreateInstances(entity, nullptr);

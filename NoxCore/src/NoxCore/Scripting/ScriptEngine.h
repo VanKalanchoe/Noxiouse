@@ -50,6 +50,7 @@ namespace Nox
         static void OnSimTick(SimPhase phase, const SimTickContext& ctx);
         static void OnSimStop();
         static void OnCreateEntity(Entity entity);
+        static bool HasInstances(UUID entity); // its scripts have started
         // One more script on an entity of the running scene (Scene::AddScript): its instance is made and its OnCreate called.
         static void OnAddScript(Entity entity, const std::string& className);
         // The scripts' timers and tweens: before the frame's OnUpdate calls, and after them (what they started shows at once).

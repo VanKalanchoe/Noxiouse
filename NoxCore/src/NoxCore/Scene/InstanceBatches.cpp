@@ -158,6 +158,15 @@ namespace Nox
         }
     }
 
+    void InstanceBatches::CollectAssetReferences(std::unordered_set<AssetHandle>& outHandles) const
+    {
+        for (const auto& [id, batch] : m_Batches)
+        {
+            outHandles.insert(batch.Mesh.Mesh);
+            outHandles.insert(batch.Material.MaterialAssets.begin(), batch.Material.MaterialAssets.end());
+        }
+    }
+
     InstanceBatches::Stats InstanceBatches::GetStats() const
     {
         Stats stats;

@@ -23,7 +23,8 @@ namespace Nox
         UUID NodeUUID(UUID instance, uint64_t localId);
 
         // Spawns the entities of the instances whose prefab is loaded; requests the rest.
-        void SpawnPending(Scene& scene);
+        // outSpawned: the entities it spawned (added; the instance roots too), for a running scene to start.
+        void SpawnPending(Scene& scene, std::vector<Entity>* outSpawned = nullptr);
 
         // A mesh a prefab draws: its entities', its nested prefabs' and its placed models' (the whole model mesh), relative to the
         // prefab's root. What its Content Browser thumbnail shows.

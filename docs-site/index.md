@@ -114,6 +114,7 @@ file-reference
 
 ## What's New (November 2026)
 
+- **No more white flashes on surfaces with a material graph (2026-12-24).** The engine unloaded textures that only a material graph names, and the models of instance batches, as unused while they were drawn, and loaded them again a moment later. Prefabs placed in a scene now start their scripts, sounds and particles in NoxRuntime too, and an abstract script class (a base for your own scripts) no longer counts as a script.
 - **Light beams you can set per light (2026-12-24).** Every light has **Volumetric Scattering Intensity**: how strongly it shows in the fog, 0 for none. Beams no longer look blocky, and a lamp at the camera no longer fogs the picture.
 - **Play no longer dies after a half-finished engine build (2026-12-24).** When the C# library was built from other sources than the program, NoxEditor and NoxRuntime take the copy that came with them.
 - **Models with several materials along a spline (2026-12-24).** Spline Mesh and Spline Instancer draw all materials of a model, parts of different length keep their place in every tile, and a Spline Mesh is no longer limited to 256 repeats. First manual page for splines. Manual: *Splines: Roads, Fences & Pipes*.

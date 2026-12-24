@@ -17,6 +17,19 @@ internal static class ScriptApi
 
     internal static int GetVersion() => Version;
 
+    // 1: an abstract script class (a base for other scripts) or an open generic one -- no instance of it can be made, so it is not
+    // offered as a script.
+    internal static int IsBaseOnly(string typeFullName)
+    {
+        var alc = AssemblyLoadContext.GetLoadContext(typeof(ScriptApi).Assembly);
+        if (alc == null)
+            return 0;
+        foreach (var asm in alc.Assemblies)
+            if (asm.GetType(typeFullName, throwOnError: false) is { } type)
+                return type.IsAbstract || type.ContainsGenericParameters ? 1 : 0;
+        return 0;
+    }
+
     // Enum member names and numeric values ("Name=Value\n...") for [Expose] enum fields/properties in the Inspector.
     internal static string GetEnumMembers(string typeFullName)
     {

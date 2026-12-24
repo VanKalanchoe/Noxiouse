@@ -2509,6 +2509,25 @@ namespace Nox
                 if (AssetHandle textureHandle = resolveTexture((material.*slot.Member).Path))
                     pending.push_back(textureHandle);
             }
+            if (AssetHandle textureHandle = resolveTexture(material.SubsurfaceColorTexture.Path))
+                pending.push_back(textureHandle);
+            // Its material graph's textures: the material's own and the graph's defaults (they were left out: every sweep unloaded
+            // them while they were drawn, and the surfaces flashed white until they were loaded again).
+            for (const MaterialGraphParameterValue& parameter : material.GraphParameters)
+            {
+                if (AssetHandle textureHandle = parameter.IsTexture ? resolveTexture(parameter.Texture) : AssetHandle(0))
+                    pending.push_back(textureHandle);
+            }
+            const std::string& surfacePath = !material.SurfaceGraph.empty() ? material.SurfaceGraph : material.CustomShader; // (as PackMaterial)
+            const MaterialGraphProgram* program = nullptr;
+            if (!surfacePath.empty() && Renderer::FindMaterialGraph(surfacePath, &program) != 0xFFFFFFFFu && program)
+            {
+                for (const MaterialGraphParameter& parameter : program->Parameters)
+                {
+                    if (parameter.Type == MaterialGraphParameter::Kind::Texture)
+                        pending.push_back(parameter.DefaultTexture);
+                }
+            }
         };
 
         while (!pending.empty())

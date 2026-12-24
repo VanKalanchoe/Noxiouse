@@ -3247,6 +3247,8 @@ window.NOX_MANUAL_PAGES = [
             "- **Nothing is drawn and the log says there is no prefab** -- the path is relative to `Assets` (`Prefabs/Item.nprefab`, not `Assets/Prefabs/...`), with the `.nprefab` ending.",
             "- **`InstanceBatch` is unknown when the scripts build** -- the engine is older than the scripts: rebuild NoxEditor (and NoxRuntime for packaged games) from the engine source.",
             "- **A very large batch appears over a few frames** -- new copies are added at most 16,384 a frame so that no frame stalls.",
+            "- **The scripts of a prefab placed in the scene run in NoxEditor but not in NoxRuntime** -- fixed 2026-12-24; build NoxRuntime again.",
+            "- **Surfaces with a material graph, or the copies themselves, flash white or vanish for a moment (NoxEditor or NoxRuntime)** -- fixed 2026-12-24: the engine unloaded their textures and models as unused. Build NoxEditor and NoxRuntime again. A short white moment right after the very first start can still be shaders being compiled.",
             "- **Not built yet:** a colour or other value per copy, and hiding single copies (give a copy a far-away position, or call `SetTransforms` with fewer positions)."
         ]
     },

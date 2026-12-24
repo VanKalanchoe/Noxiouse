@@ -16,6 +16,7 @@
 #include <cstdint>
 #include <span>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace Nox
@@ -41,6 +42,9 @@ namespace Nox
         // mesh was unloaded under their instances (a batch with that owner registers again). Assets not loaded yet go to
         // missingAssets (requested by the scene), and the batch tries again next frame.
         void Sync(Renderer& renderer, bool rebound, std::span<const int32_t> invalidated, std::vector<AssetHandle>& missingAssets);
+
+        // The meshes and materials the batches draw with: in use, although no entity names them (Scene::CollectAssetReferences).
+        void CollectAssetReferences(std::unordered_set<AssetHandle>& outHandles) const;
 
         struct Stats
         {

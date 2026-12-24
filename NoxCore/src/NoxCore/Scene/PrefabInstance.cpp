@@ -697,7 +697,7 @@ namespace Nox
         return UUID(value ^ (value >> 31));
     }
 
-    void PrefabInstance::SpawnPending(Scene& scene)
+    void PrefabInstance::SpawnPending(Scene& scene, std::vector<Entity>* outSpawned)
     {
         // Collected first: spawning creates entities.
         std::vector<entt::entity> pending;
@@ -746,7 +746,7 @@ namespace Nox
                 NOX_CORE_ERROR("Prefab instance '{}': prefab {} could not be loaded", root.GetName(), static_cast<uint64_t>(prefabHandle));
                 continue; // nothing to spawn; a reload of the scene tries again
             }
-            spawn(scene, root, *prefab, initTransform);
+            spawn(scene, root, *prefab, initTransform, outSpawned);
         }
     }
 

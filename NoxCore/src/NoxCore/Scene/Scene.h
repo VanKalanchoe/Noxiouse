@@ -489,6 +489,7 @@ namespace Nox
         void RegisterSystems();
         void FlushPendingDestroy();
         void StartPendingScripts();
+        void StartLateEntities(const std::vector<Entity>& entities); // spawned while the scene runs
         void RunUpdateSystems(Timestep ts, bool stepPhysics, bool stepAnimation);
         void RunSubmitSystems();
         // Main thread after each graph: deferred structural changes, then loads of assets the systems found unloaded.
