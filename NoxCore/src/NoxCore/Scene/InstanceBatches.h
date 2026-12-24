@@ -32,7 +32,8 @@ namespace Nox
         bool Exists(uint32_t batch) const { return m_Batches.contains(batch); }
 
         // The copies from now on: one per position, turned by the Euler angles in radians (as a Transform's Rotation) beside it
-        // (rotations may be empty: not turned). Fewer than before removes the rest, more adds copies.
+        // (rotations may be empty: not turned). Fewer than before removes the rest, more adds copies. Only copies whose transform
+        // changed reach the renderer.
         bool SetTransforms(uint32_t batch, std::span<const glm::dvec3> positions, std::span<const glm::vec3> rotations);
         uint32_t GetCount(uint32_t batch) const;
 
@@ -61,7 +62,7 @@ namespace Nox
             std::vector<uint32_t> Instances;          // GPU instances: InstancesPerCopy per registered copy, in copy order
             uint32_t InstancesPerCopy = 0;            // the mesh's drawn submeshes (known once the first copy is registered)
             uint32_t Registered = 0;                  // copies with instances
-            bool TransformsChanged = false;
+            std::vector<uint32_t> Moved;              // registered copies whose transform changed since the last Sync
         };
 
         void RemoveInstances(Renderer& renderer, Batch& batch);
