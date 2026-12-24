@@ -74,17 +74,19 @@ float3 ray_transmittance(UniformBufferObject ubo, float3 origin, float3 directio
 
     RaytracingAccelerationStructure accelerationStructure = LoadTlas(ubo.tlasDeviceAddress);
     BufferRef<GpuRayTracingInstance> instanceLUTBuffer = BufferRef<GpuRayTracingInstance>(ubo.sceneRayTracingInstancesReference);
-    RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> shadowRq;
-    shadowRq.TraceRayInline(accelerationStructure, RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES, 0xFF, shadowRay);
+    RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | NOX_RAY_SKIP_BOXES> shadowRq;
+    shadowRq.TraceRayInline(accelerationStructure, RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | NOX_RAY_SKIP_BOXES, 0xFF, shadowRay);
+    NOX_RAY_BOXES(shadowRq, shadowRay.TMax)
     float3 transmittance = float3(1.0);
     while (shadowRq.Proceed())
     {
+        NOX_RAY_BOX_CANDIDATE(ubo, shadowRq)
         transmittance *= ray_occluder_transmittance(ubo, instanceLUTBuffer[shadowRq.CandidateInstanceID()],
                                                     shadowRq.CandidatePrimitiveIndex(), shadowRq.CandidateTriangleBarycentrics());
         if (all(transmittance < 1e-3))
             shadowRq.CommitNonOpaqueTriangleHit();
     }
-    return shadowRq.CommittedStatus() == COMMITTED_TRIANGLE_HIT ? float3(0.0) : transmittance;
+    return NOX_RAY_HIT(shadowRq) ? float3(0.0) : transmittance;
 }
 
 // A ray hit's diffuse albedo, specular F0 and perceptual roughness, as the path tracer reads its material (PathTracerBridge.slang):
@@ -149,7 +151,7 @@ float3 shadeRayHit(UniformBufferObject ubo, uint instanceSlot, uint primitive, f
     uint committedPrimIndex = primitive;
     float2 committedBary = barycentrics;
 
-    GpuRayTracingInstance hitLut = instanceLUTBuffer[instanceSlot];
+    GpuRayTracingInstance hitLut = NOX_RAY_INSTANCE(ubo, instanceLUTBuffer, instanceSlot, primitive);
     BufferRef<uint32_t> indices = BufferRef<uint32_t>(hitLut.indexBufferAddress);
 
     uint i0, i1, i2;
@@ -175,7 +177,7 @@ float3 shadeRayHit(UniformBufferObject ubo, uint instanceSlot, uint primitive, f
     float w2 = committedBary.y;
 
     // Each texture through its own UV channel (KHR_texture_transform: material_texture_uv).
-    GpuMaterial hitMaterial = BufferRef<GpuMaterial>(ubo.sceneMaterialsReference)[hitLut.materialIndex];
+    GpuMaterial hitMaterial = NOX_RAY_MATERIAL(ubo, hitLut);
     const float2 meshUV0 = w0 * vertex0.uv0 + w1 * vertex1.uv0 + w2 * vertex2.uv0;
     const float2 meshUV1 = w0 * vertex0.uv1 + w1 * vertex1.uv1 + w2 * vertex2.uv1;
     float2 hitUV = material_texture_uv(hitMaterial, hitMaterial.baseColorTextureSet, meshUV0, meshUV1);
@@ -223,7 +225,7 @@ float3 shadeRayHit(UniformBufferObject ubo, uint instanceSlot, uint primitive, f
     roughness = graphSurface.roughness;
     if ((graphOutputs & MaterialGraphOutputNormal) != 0u)
     {
-        const float3x3 graphWorld = (float3x3)BufferRef<GpuTransform>(ubo.sceneTransformsReference)[instanceSlot].world;
+        const float3x3 graphWorld = (float3x3)NOX_RAY_WORLD(ubo, instanceSlot);
         hitNormal = material_graph_world_normal(graphSurface.normal, hitNormal,
                                                 mul(graphWorld, w0 * vertex0.tangent.xyz + w1 * vertex1.tangent.xyz + w2 * vertex2.tangent.xyz),
                                                 vertex0.tangent.w < 0.0 ? -1.0 : 1.0);
@@ -242,7 +244,7 @@ float3 shadeRayHit(UniformBufferObject ubo, uint instanceSlot, uint primitive, f
 #endif
         ) && hitLut.workflow != 1.0)
     {
-        GpuMaterial material = BufferRef<GpuMaterial>(ubo.sceneMaterialsReference)[hitLut.materialIndex];
+        GpuMaterial material = NOX_RAY_MATERIAL(ubo, hitLut);
         MaterialSampleCoords coords;
         coords.material = material;
         coords.uv[0] = meshUV0;
@@ -253,7 +255,7 @@ float3 shadeRayHit(UniformBufferObject ubo, uint instanceSlot, uint primitive, f
         coords.lodBias = 0.0;
         // The hit's tangent frame (the vertex tangents through the instance's transform: a tangent runs along the surface, so the model
         // matrix, not the normal matrix), for a coat normal map and the anisotropy direction.
-        const float3x3 world = (float3x3)BufferRef<GpuTransform>(ubo.sceneTransformsReference)[instanceSlot].world;
+        const float3x3 world = (float3x3)NOX_RAY_WORLD(ubo, instanceSlot);
         float3 hitTangent = mul(world, w0 * vertex0.tangent.xyz + w1 * vertex1.tangent.xyz + w2 * vertex2.tangent.xyz);
         const bool backFace = hitLut.doubleSided != 0 && dot(mul((float3x3)hitLut.normalMatrix, w0 * vertex0.normal + w1 * vertex1.normal + w2 * vertex2.normal), -R) < 0.0;
         float3 anisotropicT = float3(0.0);

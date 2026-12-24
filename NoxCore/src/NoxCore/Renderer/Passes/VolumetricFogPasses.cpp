@@ -21,7 +21,7 @@ namespace Nox
         desc.type = NRI_PIPELINE_COMPUTE;
         desc.forceCompile = forceCompile;
         desc.shaders.push_back({ .stage = NRI_SHADER_STAGE_COMPUTE, .entryPoint = "lightMain", .sourcePath = "assets/shaders/VolumetricFog.slang" });
-        m_volumetricFogLightPipeline = m_device.createPipeline(desc, m_shaderCompiler.handle());
+        m_volumetricFogLightPipeline = m_device.createPipeline(rayTracingPassDesc(RayTracingPass::VolumetricFogLight, false, m_rayTracingVoxels, forceCompile), m_shaderCompiler.handle());
         desc.shaders.back().entryPoint = "integrateMain";
         m_volumetricFogIntegratePipeline = m_device.createPipeline(desc, m_shaderCompiler.handle());
     }

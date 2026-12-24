@@ -163,7 +163,7 @@ namespace Nox
     }
 
     VoxelChunkMeshes::PartGeometry VoxelChunkMeshes::MeshPart(const Voxel::VoxelMeshState& state, const Voxel::VoxelSceneWorld& world,
-                                                              const Voxel::VoxelPart& part, const TexturePaths* textures)
+                                                              const Voxel::VoxelPart& part, const TexturePaths* textures, bool lightsOnly)
     {
         PartGeometry geometry;
         geometry.Part = part;
@@ -178,12 +178,12 @@ namespace Nox
         const glm::ivec3 origin = part.Origin();
         const Voxel::VoxelPartMesh mesh = Voxel::BuildPartMesh(quads, world.MaterialTable(), voxelSize, origin, glm::ivec3(0), &state.Corners(), 1.0f,
                                                                world.Desc().CornerOcclusion);
-        FillGeometry(geometry, mesh, glm::dvec3(origin) * static_cast<double>(voxelSize), textures);
+        FillGeometry(geometry, mesh, glm::dvec3(origin) * static_cast<double>(voxelSize), textures, lightsOnly);
         return geometry;
     }
 
     VoxelChunkMeshes::PartGeometry VoxelChunkMeshes::MeshCoarse(const Voxel::VoxelSceneWorld& world, const glm::ivec3& chunk,
-                                                                const Voxel::VoxelChunk& data, int level, const TexturePaths* textures)
+                                                                const Voxel::VoxelChunk& data, int level, const TexturePaths* textures, bool lightsOnly)
     {
         PartGeometry geometry;
         geometry.Part = { chunk, 0 };
@@ -202,16 +202,33 @@ namespace Nox
         const float cellSize = WorldUnits::FromMeters(world.Desc().VoxelSize) * static_cast<float>(cell);
         const Voxel::VoxelPartMesh mesh = Voxel::BuildPartMesh(quads, world.MaterialTable(), cellSize, origin, glm::ivec3(0), &corners,
                                                                static_cast<float>(cell), world.Desc().CornerOcclusion);
-        FillGeometry(geometry, mesh, glm::dvec3(origin) * static_cast<double>(cellSize), textures);
+        FillGeometry(geometry, mesh, glm::dvec3(origin) * static_cast<double>(cellSize), textures, lightsOnly);
         return geometry;
     }
 
-    void VoxelChunkMeshes::FillGeometry(PartGeometry& geometry, const Voxel::VoxelPartMesh& mesh, const glm::dvec3& corner, const TexturePaths* textures)
+    bool VoxelChunkMeshes::TakesPart(const Voxel::VoxelChunk* chunk) const
+    {
+        if (!m_LightsOnly)
+            return true;
+        if (!chunk || !m_World)
+            return false;
+        const Voxel::VoxelMaterialTable& table = m_World->MaterialTable();
+        return std::any_of(chunk->Palette().begin(), chunk->Palette().end(), [&table](Voxel::MaterialId id) { return table.Get(id).IsEmissive(); });
+    }
+
+    void VoxelChunkMeshes::FillGeometry(PartGeometry& geometry, const Voxel::VoxelPartMesh& mesh, const glm::dvec3& corner, const TexturePaths* textures,
+                                        bool lightsOnly)
     {
         geometry.Distance = corner.x * corner.x + corner.z * corner.z;
-        geometry.Quads = mesh.Quads;
+        geometry.Quads = lightsOnly ? 0u : mesh.Quads;
         for (const Voxel::VoxelMeshSurface& surface : mesh.Surfaces)
         {
+            if (lightsOnly)
+            {
+                if (surface.Emission == glm::vec3(0.0f))
+                    continue;
+                geometry.Quads += static_cast<uint32_t>(surface.Indices.size() / 6);
+            }
             MeshData data;
             data.Name = "Voxel Surface";
             data.VertexColors = true;
@@ -268,9 +285,9 @@ namespace Nox
             if (m_Cancel)
                 return;
             if (i < parts.size())
-                built[i] = MeshPart(*state, *world, parts[i], m_TexturePaths.get());
+                built[i] = MeshPart(*state, *world, parts[i], m_TexturePaths.get(), m_LightsOnly);
             else if (const Voxel::VoxelChunk* data = voxels.Find(coarse[i - parts.size()].first))
-                built[i] = MeshCoarse(*world, coarse[i - parts.size()].first, *data, coarse[i - parts.size()].second, m_TexturePaths.get());
+                built[i] = MeshCoarse(*world, coarse[i - parts.size()].first, *data, coarse[i - parts.size()].second, m_TexturePaths.get(), m_LightsOnly);
         });
         if (m_Cancel)
             return;
@@ -307,13 +324,28 @@ namespace Nox
         // Chunks the edit loaded get their level first (the full-detail state takes those at level 0 with this edit); coarse chunks it
         // changed are meshed coarse again.
         for (const glm::ivec3& chunk : loadedChunks)
-            if (!m_Levels.contains(Voxel::ChunkKey(chunk)))
+            if (!m_Levels.contains(Voxel::ChunkKey(chunk)) && TakesPart(m_World->World()->Find(chunk)))
                 m_Levels[Voxel::ChunkKey(chunk)] = { chunk, DesiredLevel(chunk, -1) };
+        // (The glowing voxels only: a chunk with its first one takes part from now on.)
+        std::vector<glm::ivec3> lit;
+        if (m_LightsOnly)
+            for (const glm::ivec3& chunk : changedChunks)
+                if (!m_Levels.contains(Voxel::ChunkKey(chunk)) && TakesPart(m_World->World()->Find(chunk)))
+                {
+                    m_Levels[Voxel::ChunkKey(chunk)] = { chunk, DesiredLevel(chunk, -1) };
+                    lit.push_back(chunk);
+                }
         for (const std::vector<glm::ivec3>* list : { &changedChunks, &loadedChunks })
             for (const glm::ivec3& chunk : *list)
                 if (const auto found = m_Levels.find(Voxel::ChunkKey(chunk)); found != m_Levels.end() && found->second.Level > 0)
                     m_CoarseQueue.insert(found->first);
-        m_Changes.AddEdit(editMin, editMax, changedChunks, loadedChunks);
+        if (!lit.empty())
+        {
+            lit.insert(lit.end(), loadedChunks.begin(), loadedChunks.end());
+            m_Changes.AddEdit(editMin, editMax, changedChunks, lit);
+        }
+        else
+            m_Changes.AddEdit(editMin, editMax, changedChunks, loadedChunks);
     }
 
     void VoxelChunkMeshes::OnWorldStreamed(const std::shared_ptr<const Voxel::VoxelSceneWorld>& world, const std::vector<glm::ivec3>& loaded,
@@ -351,6 +383,11 @@ namespace Nox
     void VoxelChunkMeshes::ChunkLoaded(const glm::ivec3& chunk)
     {
         const uint64_t key = Voxel::ChunkKey(chunk);
+        if (!TakesPart(m_World->World()->Find(chunk)))
+        {
+            m_Changes.AddStream({}, { chunk }); // (the neighbours that do mesh their faces against its voxels)
+            return;
+        }
         const int level = DesiredLevel(chunk, -1);
         m_Levels[key] = { chunk, level };
         if (level == 0)
@@ -526,7 +563,7 @@ namespace Nox
         if (jobs.empty())
             return;
         auto shared = std::make_shared<std::vector<Job>>(std::move(jobs));
-        m_CoarseTask = std::async(std::launch::async, [world = m_World, textures = m_TexturePaths, shared]()
+        m_CoarseTask = std::async(std::launch::async, [world = m_World, textures = m_TexturePaths, shared, lightsOnly = m_LightsOnly]()
         {
             Voxel::VoxelLowerThreadPriority();
             NOX_PROFILE_SCOPE("Voxel Chunk Meshes: Coarse Chunks");
@@ -536,7 +573,7 @@ namespace Nox
             Voxel::VoxelParallelFor(shared->size(), std::min<uint32_t>(Voxel::VoxelBuildThreads(), static_cast<uint32_t>(shared->size())), [&](size_t i)
             {
                 const Job& job = (*shared)[i];
-                result.Geometry[i] = MeshCoarse(*world, job.Chunk, *job.Data, job.Level, textures.get());
+                result.Geometry[i] = MeshCoarse(*world, job.Chunk, *job.Data, job.Level, textures.get(), lightsOnly);
             });
             result.Milliseconds = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
             return result;
@@ -614,7 +651,7 @@ namespace Nox
         for (const glm::ivec3& chunk : task->Loaded) // (a coarse mesh waiting for these chunks' parts: they come with this task)
             if (const auto retire = m_Retire.find(Voxel::ChunkKey(chunk)); retire != m_Retire.end() && retire->second.Task == 0)
                 retire->second.Task = serial;
-        m_Task = std::async(std::launch::async, [state = m_State.get(), world = m_World, textures = m_TexturePaths, task, serial]()
+        m_Task = std::async(std::launch::async, [state = m_State.get(), world = m_World, textures = m_TexturePaths, task, serial, lightsOnly = m_LightsOnly]()
         {
             Voxel::VoxelLowerThreadPriority(); // (and its helper threads: the main thread keeps its core)
             const auto start = std::chrono::steady_clock::now();
@@ -628,7 +665,7 @@ namespace Nox
             NOX_PROFILE_SCOPE("Voxel Chunk Meshes: Part Meshes");
             result.Geometry.resize(dirty.size());
             Voxel::VoxelParallelFor(dirty.size(), std::min<uint32_t>(Voxel::VoxelBuildThreads(), static_cast<uint32_t>(std::max<size_t>(dirty.size(), 1))),
-                                    [&](size_t i) { result.Geometry[i] = MeshPart(*state, *world, dirty[i], textures.get()); });
+                                    [&](size_t i) { result.Geometry[i] = MeshPart(*state, *world, dirty[i], textures.get(), lightsOnly); });
             result.Parts = task->Parts.size();
             result.Serial = serial;
             result.Milliseconds = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
@@ -822,7 +859,7 @@ namespace Nox
                     {
                         if (keepTraced && found->second.Mesh && !found->second.Instances.empty())
                         {
-                            if (!m_RayTracedOnly)
+                            if (!m_LightsOnly)
                                 toRayOnly.insert(toRayOnly.end(), found->second.Instances.begin(), found->second.Instances.end());
                             fadingOf[entry.Key] = m_Fading.size();
                             m_Fading.push_back({ entry.Key, found->second.Mesh, std::move(found->second.Instances), nullptr });
@@ -910,6 +947,7 @@ namespace Nox
         copy->m_Replace = m_Replace;
         copy->m_Remove = m_Remove;
         copy->m_EntityID = m_EntityID;
+        copy->m_LightsOnly = m_LightsOnly;
         copy->m_PartsRemeshed = m_PartsRemeshed;
         copy->m_Levels = m_Levels; // (its own m_FineFilter reads its own levels)
         copy->m_LodVoxels = m_LodVoxels;
@@ -928,7 +966,7 @@ namespace Nox
     }
 
     void VoxelChunkMeshes::Sync(Renderer& renderer, const std::shared_ptr<const Voxel::VoxelSceneWorld>& world, bool wanted, int32_t entityID,
-                                bool rebound, bool rayTracedOnly)
+                                bool rebound, bool lightsOnly)
     {
         m_FrameTakeMs = m_FrameReplaceMs = 0.0; // (this frame's cost, logged at the end when high)
         m_FrameSnapshotChunks = m_FrameReplacedParts = 0;
@@ -936,22 +974,18 @@ namespace Nox
         if (rebound)
             for (auto& [_, slot] : m_Slots)
                 slot.Instances.clear(); // (the renderer dropped them)
-        if (rayTracedOnly != m_RayTracedOnly)
-        {
-            RemoveInstances(renderer); // (registered again below, the other way)
-            m_RayTracedOnly = rayTracedOnly;
-        }
+        const bool other = wanted && lightsOnly != m_LightsOnly; // (other faces: built again)
         if (world)
         {
-            // Ray traced only: the levels a little past the bricks' fade band (its end at 1.25 LOD Distance, and the hysteresis).
-            // Drawn: the chunk meshes' own LOD distance. Ray traced only: the bricks' (the meshes never coarser than the bricks drawn).
+            // Drawn: the chunk meshes' own LOD distance. The glowing faces: the levels of the boxes they lie on (VoxelRayScene::DesiredLevel:
+            // a little past the bricks' fade band, its end at 1.25 LOD Distance and the hysteresis).
             const float brickLod = renderer.GetVoxelLodDistance();
-            m_LodVoxels = rayTracedOnly ? (brickLod > 0.0f ? brickLod * 1.25f + 2.0f * static_cast<float>(LevelHysteresis) : 0.0f)
+            m_LodVoxels = (other ? lightsOnly : m_LightsOnly) ? (brickLod > 0.0f ? brickLod * 1.25f + 2.0f * static_cast<float>(LevelHysteresis) : 0.0f)
                                         : renderer.GetVoxelMeshLodDistance();
             m_Eye = renderer.GetCameraWorldPosition() / static_cast<double>(WorldUnits::FromMeters(world->Desc().VoxelSize));
         }
         // Another world (or none): the old meshes go.
-        if (world != m_World)
+        if (world != m_World || other)
         {
             m_Cancel = true;
             if (m_Thread.joinable())
@@ -960,6 +994,7 @@ namespace Nox
             Release(&renderer);
             m_Ready = false;
             m_World = world;
+            m_LightsOnly = other ? lightsOnly : m_LightsOnly;
             m_TexturePaths.reset();
         }
         if (!m_World || !m_World->IsReady())
@@ -987,10 +1022,23 @@ namespace Nox
             {
                 const auto copyStart = std::chrono::steady_clock::now();
                 auto voxels = std::make_shared<Voxel::VoxelWorld>(m_World->World()->Settings());
-                m_World->World()->ForEachChunk([&voxels](const glm::ivec3& position, const Voxel::VoxelChunk& chunk)
-                {
-                    voxels->Insert(position, std::make_unique<Voxel::VoxelChunk>(chunk));
-                });
+                if (m_LightsOnly) // (the chunks that take part and those around them)
+                    m_World->World()->ForEachChunk([&](const glm::ivec3& position, const Voxel::VoxelChunk& chunk)
+                    {
+                        if (!TakesPart(&chunk))
+                            return;
+                        for (int i = 0; i < 27; ++i)
+                        {
+                            const glm::ivec3 around = position + glm::ivec3(i % 3, i / 3 % 3, i / 9) - 1;
+                            if (const Voxel::VoxelChunk* source = m_World->World()->Find(around); source && !voxels->Find(around))
+                                voxels->Insert(around, std::make_unique<Voxel::VoxelChunk>(*source));
+                        }
+                    });
+                else
+                    m_World->World()->ForEachChunk([&voxels](const glm::ivec3& position, const Voxel::VoxelChunk& chunk)
+                    {
+                        voxels->Insert(position, std::make_unique<Voxel::VoxelChunk>(chunk));
+                    });
                 snapshot = voxels;
                 m_SnapshotBuild = true;
                 m_Changes.Clear();
@@ -1001,8 +1049,10 @@ namespace Nox
             m_Levels.clear();
             auto fine = std::make_shared<ankerl::unordered_dense::set<uint64_t>>();
             std::vector<std::pair<glm::ivec3, int>> coarse;
-            (snapshot ? *snapshot : *m_World->World()).ForEachChunk([&](const glm::ivec3& chunk, const Voxel::VoxelChunk&)
+            (snapshot ? *snapshot : *m_World->World()).ForEachChunk([&](const glm::ivec3& chunk, const Voxel::VoxelChunk& data)
             {
+                if (!TakesPart(&data))
+                    return;
                 const int level = DesiredLevel(chunk, -1);
                 m_Levels[Voxel::ChunkKey(chunk)] = { chunk, level };
                 if (level == 0)
@@ -1037,8 +1087,8 @@ namespace Nox
             size_t coarse = 0;
             for (const auto& [_, entry] : m_Levels)
                 coarse += entry.Level > 0;
-            NOX_CORE_INFO("Voxel World chunk meshes: {} meshes ({} chunks coarse, LOD Distance {:.0f} voxels), {} quads ({} triangles) built in {:.0f} ms",
-                          m_Built.size(), coarse, m_LodVoxels, quads, triangles, m_BuildMs);
+            NOX_CORE_INFO("Voxel World {}: {} meshes ({} chunks coarse, LOD Distance {:.0f} voxels), {} quads ({} triangles) built in {:.0f} ms",
+                          m_LightsOnly ? "glowing faces for the ray traced lights" : "chunk meshes", m_Built.size(), coarse, m_LodVoxels, quads, triangles, m_BuildMs);
             m_BuildMs = -m_BuildMs; // (logged; GetStats reports its magnitude)
         }
 
@@ -1077,7 +1127,7 @@ namespace Nox
             // on the user's first run (the dirt and stone faces showed as holes).
             MeshComponent component(slot.Mesh->Handle);
             component.SubmeshCount = UINT32_MAX;
-            renderer.AddMeshInstances(glm::dmat4(1.0), component, nullptr, entityID, slot.Instances, missing, false, m_RayTracedOnly);
+            renderer.AddMeshInstances(glm::dmat4(1.0), component, nullptr, entityID, slot.Instances, missing, false, m_LightsOnly);
         }
 
         // A slow frame said in the Output Log (at most once a second): where the scene thread's time went.

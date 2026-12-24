@@ -37,10 +37,11 @@ float fog_sun_ray(UniformBufferObject ubo, float3 origin, float3 direction)
     ray.TMin = 0.01 * ubo.unitsPerMeter;
     ray.TMax = 100000.0 * ubo.unitsPerMeter;
     RaytracingAccelerationStructure tlas = LoadTlas(ubo.tlasDeviceAddress);
-    RayQuery<RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES | RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_FORCE_OPAQUE> query;
-    query.TraceRayInline(tlas, RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES | RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_FORCE_OPAQUE, 0xFF, ray);
-    query.Proceed();
-    return query.CommittedStatus() == COMMITTED_TRIANGLE_HIT ? 0.0 : 1.0;
+    RayQuery<NOX_RAY_SKIP_BOXES | RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_FORCE_OPAQUE> query;
+    query.TraceRayInline(tlas, NOX_RAY_SKIP_BOXES | RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_FORCE_OPAQUE, 0xFF, ray);
+    NOX_RAY_BOXES(query, ray.TMax)
+    NOX_RAY_PROCEED_OPAQUE(ubo, query)
+    return NOX_RAY_HIT(query) ? 0.0 : 1.0;
 }
 
 float3 fog_view_direction(float4x4 invViewProj, float3 cameraPos, float2 uv)

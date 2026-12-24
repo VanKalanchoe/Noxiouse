@@ -596,8 +596,58 @@ and post effects need nothing.
 | VX8 | Per-object voxel grids (dynamic, 2.5-5 cm), connectivity -> falling pieces, a custom Jolt voxel shape if destruction needs it -- **part 1 built 2026-12-05:** connectivity and falling pieces as rigid bodies (compound of boxes), tested; **part 2 built 2026-12-05:** per-piece voxel grids, dug (split, removed) and hit by rays, in multiplayer too | A cut pillar falls (tested); a fallen piece is dug through and splits (tested); multiplayer pieces replicated from the server (2026-12-10) |
 | VX9 | glTF -> voxels at import (OpenVDB mesh-to-volume for the inside, colours from the glTF textures matched to the palette) -- **built 2026-12-05** with a winding-number vote instead of OpenVDB (§5 status) | A glTF model stamped into a Voxel World, solid inside |
 | **VX10** | Far land: beyond View Distance the generator's land as ever coarser tiles, for kilometres of view -- **built 2026-12-23**: `Voxel/VoxelFarLand.*` (which tiles, what is in one), `Renderer/VoxelFarLandMeshes.*` (workers, upload, swapping), `VoxelGenerator::FarCells`, `VoxelSceneWorld::ApplyFarEdits` (players' builds stay visible), `MeshData::Distant`; 10 checks in `NoxToolsTest --profile` | 4 km of autumn forest around a walking player at the frame rate of before |
+| **VX11** | The bricks as boxes in the ray tracing scene (VX7 as first planned): NoxRHI AABB geometry, `Voxel/VoxelRayBoxes.*`, `Renderer/VoxelRayScene.*`, `VoxelRays.slang`, `PathTracer/PathTracerVoxel.slang`, voxel versions of the ray shaders that only voxel scenes run -- **built 2026-12-24** (option (a) of backlog VX-R) | Box test in `NoxToolsTest --voxelgpu`; VoxelWorld: 45 to 58 MB instead of 1.6 GB, Ray Traced Ultra 46 fps; path tracing in NoxEditor; the mesh scene unchanged. Details in 7a. The far land is not traced yet (VX-F). Not tested: D3D12, Metal, a packaged game |
 
 Not planned now: water and other fluids, falling sand / gravity voxels (later, if the game wants them).
+
+## 7a. VX11, the bricks as boxes in ray tracing: state of the work (built and committed 2026-12-24, not pushed)
+
+**Decided by the user:** build it ("Build voxel boxes", option (a) of backlog VX-R) instead of tracing the chunk meshes (57.8 M triangles,
+7.9 GB in VoxelWorld). It must not change the mesh renderer in any way. RTX Mega Geometry for meshes is a later topic (backlog D8). Only
+features any game can use go into the engine; these work for every scene with a Voxel World component.
+
+**How it works:** a chunk is one BLAS of boxes, one per surface brick; a ray that enters a box walks the brick's voxels in the shader. A
+chunk's TLAS instance has custom index `0x800000 | entries offset / 8`. The ray shaders have voxel versions (`NOX_VOXEL_RAYS`, wrapper files
+in `<exe>/shaders/Generated`), built on worker threads and swapped in only while a scene traces a voxel world; without the define the shaders
+are the ones from before. Glowing voxels are also there as triangles, for the light sampling.
+
+**Where:** NoxRHI (box geometry for Vulkan, D3D12 and Metal; Metal not compiled); `Voxel/VoxelRayBoxes.*` (boxes, and the same walk in C++
+for the test), `Renderer/VoxelRayScene.*` (BLAS, memory, entries), `Passes/CustomLitPasses.cpp` (`rayTracingPassDesc`,
+`updateVoxelRayVariants`), `Passes/VoxelPasses.cpp` (`updateVoxelWorld`), shaders `VoxelRays.slang` and `PathTracer/PathTracerVoxel.slang`,
+`NoxEditor/src/.../GamePackager.cpp` (packages the voxel versions), tests `TestVoxelRayBoxes` in `Tests/VoxelWorldTests.inl`.
+
+**Build and test:** build NoxToolsTest, NoxRuntime and NoxEditor (Release). `NoxToolsTest --voxelgpu` runs the box test (about 30 s).
+VoxelWorld itself uses Raster High, which traces nothing: set Project Settings > Rendering > Render Quality to a Ray Traced preset in a copy
+of the project. `profile {seconds, passes}` over MCP gives the times per pass.
+
+| Checked | Result |
+|---|---|
+| Box test | 14 checks, 0 failed; 3 of 1000 rays started within 0.005 voxels of an inner corner or skimmed an edge: rounding, not a fault |
+| VoxelWorld, Raster High | 144 fps standing, 162 walking |
+| VoxelWorld, Ray Traced Ultra, 1280x720 | 46 fps standing, 41 walking (32 and 29 before the probe fix); Ray Tracing memory 45 MB (1.6 GB as triangles), 5.1 of 6.7 GB in all; the picture is right |
+| Mesh scene (LightingShowcase, Ultra) | 10.9 ms before, 10.5 ms after; the same picture; no flicker with the camera still (at most 15 of 255 from picture to picture). The camera of that scene does not turn: not tested in motion |
+
+**Solved on the way:**
+- DDGI Radiance took 14.5 ms, now 5.2: probes inside the ground sent rays through the soil for 100 m. Now `voxel_ray_buried` finds those
+  probes and their rays end at `ddgi_max_distance`, all the blend and the relocation use. (Not the shadow rays: four ways to trace them cost
+  the same.) Voxel version only; the mesh scenes' DDGIRadiance compiles to the same bytes as before.
+- Rays missing the voxels for two minutes at the very first start is no fault: the voxel versions compile once (120 s); the boxes are traced
+  from the frame they are swapped in (tested with a delayed swap).
+- The whitish dotted hill is there in Raster High too: the land's own colours.
+- With ray tracing the riverbed is dark, in Raster High it shows. Not the boxes: rays take a blended surface of 50 % opacity or more as solid
+  (the water has 72 %). A rule of the mesh renderer, left alone; for VoxelWorld a water material with Transmission instead would solve it.
+
+**Path tracing in NoxEditor (2026-12-24, the user allowed the test):** no freeze; 36 fps, the Path Trace pass 20 ms; Ray Tracing memory 58 MB,
+4.2 of 7.2 GB in all (compute mode 4.7). The picture near the player is right (house, trees, grass, shadows). The path tracer's voxel version
+compiled for 150 s the first time and loaded in 0.3 s after that. All 27 voxel ray shaders compile for D3D12.
+
+**Open:**
+1. **The far land is missing in path tracing** (backlog VX-F): the tiles beyond View Distance were left out of the ray tracing scene on purpose
+   (VX10, `MeshData::Distant`), so the path tracer shows sea or sky there. Two ways: put the tiles in the ray tracing scene, or keep the normal
+   image where a path's first ray hits nothing. The user decides.
+2. Not tested: running on D3D12, Metal, a packaged game.
+
+**To push:** the engine and NoxRHI together (NoxRHI's `main` first). Nothing of this is pushed yet.
 
 ## 8. Tests
 

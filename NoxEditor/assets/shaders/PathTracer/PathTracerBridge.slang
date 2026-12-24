@@ -164,7 +164,7 @@ namespace Bridge
     {
         SurfaceData surface;
         BufferRef<GpuRayTracingInstance> lutBuffer = BufferRef<GpuRayTracingInstance>(ubo.sceneRayTracingInstancesReference);
-        GpuRayTracingInstance lut = lutBuffer[instanceID];
+        GpuRayTracingInstance lut = NOX_RAY_INSTANCE(ubo, lutBuffer, instanceID, primitiveIndex);
 
         // 1. Fetch triangle indices and vertices
         uint3 idx;
@@ -183,7 +183,7 @@ namespace Bridge
         float3 localNormal = normalize(v0.normal * bary.x + v1.normal * bary.y + v2.normal * bary.z);
         // Each texture reads the mesh UVs through its own UV channel (KHR_texture_transform: material_texture_uv); `uv` is the base
         // color's (alpha, the surface's footprint).
-        GpuMaterial material = BufferRef<GpuMaterial>(ubo.sceneMaterialsReference)[lut.materialIndex];
+        GpuMaterial material = NOX_RAY_MATERIAL(ubo, lut);
         const float2 meshUV0 = v0.uv0 * bary.x + v1.uv0 * bary.y + v2.uv0 * bary.z;
         const float2 meshUV1 = v0.uv1 * bary.x + v1.uv1 * bary.y + v2.uv1 * bary.z;
         float2 uv = material_texture_uv(material, material.baseColorTextureSet, meshUV0, meshUV1);

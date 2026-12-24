@@ -14,6 +14,7 @@
 #include "NoxCore/Voxel/VoxelMeshState.h"
 #include "NoxCore/Voxel/VoxelNetSync.h"
 #include "NoxCore/Voxel/VoxelSceneWorld.h"
+#include "NoxCore/Voxel/VoxelRayBoxes.h"
 #include "NoxCore/Voxel/VoxelStamp.h"
 #include "NoxCore/Voxel/VoxelWorld.h"
 #include "NoxCore/Voxel/MeshVoxelizer.h"
@@ -3874,6 +3875,195 @@ static void TestVoxelRaysLod()
     CHECK(wrong == 0 && hits > rays / 4 && same > rays * 98 / 100 && hitLevels[1] > 0 && hitLevels[2] > 0,
           "{} rays ({} hit: {} at full detail, {} at 2^3 cells, {} at 4^3 cells): the world walk at the chunks' levels finds the Brick Boxes' hit "
           "{} times, {} edge ties, {} wrong", rays, hits, hitLevels[0], hitLevels[1], hitLevels[2], same, ties, wrong);
+}
+
+// The voxel world in the ray tracing scene (VX11): each chunk's surface bricks of its level as boxes (Gpu::AppendRayBoxes), and the walk the
+// shaders do in a box a ray enters (Gpu::TraceRayBox, VoxelRays.slang) -- the nearest box hit against the world walk, for rays from the
+// air, rays leaving a voxel's face (shadow and bounce rays: never hitting the face they leave), and rays from inside the ground (`sides`:
+// the first face they come out of, from behind).
+static void TestVoxelRayBoxes()
+{
+    using namespace VoxelWorldTest;
+    namespace Gpu = Nox::Voxel::Gpu;
+    SECTION("voxel boxes for ray tracing (VX11)");
+
+    Nox::Voxel::VoxelSceneWorldDesc desc;
+    desc.RegionRadius = 3;
+    Nox::Voxel::VoxelSceneWorld scene(desc);
+    while (!scene.IsReady())
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    const Gpu::PackedWorld& gpu = scene.Packed();
+    const VoxelWorld& world = *scene.World();
+    const glm::vec3 eye(0.0f, 20.0f, 0.0f);
+
+    struct ChunkBoxes
+    {
+        glm::ivec3 Chunk{ 0 };
+        std::vector<Gpu::RayBox> Boxes;
+        std::vector<uint32_t> Entries;
+    };
+    // `lod1` > 0: each chunk at its level for the eye.
+    const auto build = [&](float lod1)
+    {
+        std::vector<ChunkBoxes> chunks;
+        for (uint32_t slot = 0; slot < gpu.Chunks.size(); ++slot)
+        {
+            ChunkBoxes chunk;
+            chunk.Chunk = gpu.Chunks[slot].Chunk;
+            const uint32_t level = lod1 > 0.0f ? Gpu::ChunkLod(chunk.Chunk, glm::ivec3(0), eye, lod1, 2.0f * lod1) : 0u;
+            if (Gpu::AppendRayBoxes(gpu, slot, level, scene.SurfaceBricks(slot), chunk.Boxes, chunk.Entries) > 0)
+                chunks.push_back(std::move(chunk));
+        }
+        return chunks;
+    };
+    struct Nearest
+    {
+        Gpu::RayBoxHit Hit;
+        glm::ivec3 Voxel{ 0 };
+        uint32_t Lod = 0;
+    };
+    const auto trace = [&](const std::vector<ChunkBoxes>& chunks, const glm::vec3& origin, const glm::vec3& direction, float maxT, bool sides)
+    {
+        Nearest nearest;
+        float end = maxT;
+        for (const ChunkBoxes& chunk : chunks)
+        {
+            const glm::vec3 local = origin - glm::vec3(chunk.Chunk * 64);
+            for (size_t b = 0; b < chunk.Boxes.size(); ++b)
+            {
+                if (!Gpu::RayMeetsBox(chunk.Boxes[b], local, direction, 0.0f, end))
+                    continue;
+                const Gpu::RayBoxHit hit = Gpu::TraceRayBox(gpu, chunk.Entries[b], local, direction, 0.0f, end, sides);
+                if (!hit.Found)
+                    continue;
+                nearest = { hit, chunk.Chunk * 64 + hit.Voxel, Gpu::BrickLod(Gpu::SurfaceBrick(chunk.Entries[b])) };
+                end = hit.T;
+            }
+        }
+        return nearest;
+    };
+
+    // The boxes: tight around the solid cells, none outside the chunk.
+    const std::vector<ChunkBoxes> full = build(0.0f), levels = build(64.0f);
+    size_t boxes = 0, outside = 0, loose = 0;
+    for (const ChunkBoxes& chunk : full)
+        for (size_t b = 0; b < chunk.Boxes.size(); ++b)
+        {
+            ++boxes;
+            const Gpu::RayBox& box = chunk.Boxes[b];
+            outside += glm::any(glm::lessThan(box.Min, glm::vec3(-0.01f))) || glm::any(glm::greaterThan(box.Max, glm::vec3(64.01f)));
+            const glm::ivec3 lo = glm::ivec3(glm::round(box.Min)), hi = glm::ivec3(glm::round(box.Max));
+            for (int axis = 0; axis < 3; ++axis)
+                for (const int plane : { lo[axis], hi[axis] - 1 })
+                {
+                    bool any = false;
+                    glm::ivec3 v = lo;
+                    const int u = (axis + 1) % 3, w = (axis + 2) % 3;
+                    v[axis] = plane;
+                    for (v[u] = lo[u]; v[u] < hi[u] && !any; ++v[u])
+                        for (v[w] = lo[w]; v[w] < hi[w] && !any; ++v[w])
+                            any = world.GetVoxel(chunk.Chunk * 64 + v) != Air;
+                    loose += !any;
+                }
+        }
+    CHECK(boxes > 0 && outside == 0 && loose == 0, "{} boxes in {} chunks at full detail: {} reach out of their chunk, {} sides without a solid voxel", boxes,
+          full.size(), outside, loose);
+
+    std::mt19937 rng(1177);
+    std::uniform_real_distribution<float> unit(-1.0f, 1.0f);
+    const auto airOrigin = [&]()
+    {
+        glm::vec3 origin(unit(rng) * 60.0f, 0.0f, unit(rng) * 60.0f);
+        int top = 600;
+        while (top > -600 && world.GetVoxel(glm::ivec3(glm::floor(origin)) + glm::ivec3(0, top, 0)) == Air)
+            --top;
+        origin.y = float(top) + 3.0f + (unit(rng) + 1.0f) * 30.0f;
+        return origin;
+    };
+    const auto someDirection = [&]()
+    {
+        glm::vec3 d;
+        do
+            d = { unit(rng), unit(rng), unit(rng) };
+        while (glm::length(d) < 0.05f);
+        return glm::normalize(d);
+    };
+    // (the directions as the instance's transform gives them: 1 / voxel size long)
+    int rays = 0, hits = 0, ties = 0, wrong = 0, leaving = 0, leavingWrong = 0, itself = 0;
+    for (const bool lod : { false, true })
+    {
+        const std::vector<ChunkBoxes>& chunks = lod ? levels : full;
+        Gpu::TraceLevels traceLevels;
+        traceLevels.Lod1Distance = 64.0f;
+        traceLevels.Lod2Distance = 128.0f;
+        traceLevels.Eye = eye;
+        for (int i = 0; i < 400; ++i)
+        {
+            const glm::vec3 origin = airOrigin(), direction = someDirection();
+            const Gpu::Hit expected = Gpu::TraceWorld(gpu, glm::ivec3(0), origin, direction, 600.0f, lod ? &traceLevels : nullptr);
+            const Nearest found = trace(chunks, origin, direction, 600.0f, false);
+            ++rays;
+            hits += expected.Found;
+            if (found.Hit.Found != expected.Found)
+                ++wrong;
+            else if (found.Hit.Found && std::abs(found.Hit.T - expected.T) > 1e-3f * std::max(1.0f, expected.T))
+                ++wrong;
+            else if (found.Hit.Found && (found.Voxel != expected.Voxel || found.Hit.Face != expected.Face))
+                ++ties; // (along an edge: both voxels at the same distance)
+            if (!found.Hit.Found || lod)
+                continue;
+            // From that face on: every direction away from it, from the point as a float gives it. A reference that starts a hair outside.
+            const glm::vec3 point = origin + direction * found.Hit.T;
+            glm::vec3 normal(0.0f);
+            normal[found.Hit.Face >> 1] = (found.Hit.Face & 1) != 0 ? -1.0f : 1.0f;
+            for (int k = 0; k < 4; ++k)
+            {
+                glm::vec3 away = someDirection();
+                if (glm::dot(away, normal) < 0.05f)
+                    away = glm::normalize(away - 2.0f * glm::dot(away, normal) * normal + normal * 0.1f);
+                const Nearest next = trace(chunks, point, away, 300.0f, false);
+                const Gpu::Hit reference = Gpu::TraceWorld(gpu, glm::ivec3(0), point + normal * 2e-3f, away, 300.0f);
+                ++leaving;
+                if (next.Hit.Found && next.Voxel == found.Voxel)
+                    ++itself;
+                else if (next.Hit.Found != reference.Found || (next.Hit.Found && std::abs(next.Hit.T - reference.T) > 0.1f + 0.05f * reference.T))
+                    ++leavingWrong;
+            }
+        }
+    }
+    CHECK(wrong == 0 && hits > rays / 3 && ties < rays / 50, "{} rays from the air ({} hit), half of them at the brick levels: the nearest box hit is the world "
+          "walk's, {} along an edge, {} wrong", rays, hits, ties, wrong);
+    // (Within a thousandth of a voxel of an inner corner a ray may start in the wall beside it: the next voxel stops it.)
+    CHECK(itself == 0 && leavingWrong <= leaving / 200, "{} rays leaving the faces they found: {} hit the voxel they left, {} something else than the world walk",
+          leaving, itself, leavingWrong);
+
+    // From inside the ground: the first air along the ray (a plain walk in small steps finds which voxel is left).
+    int inside = 0, back = 0, backWrong = 0;
+    for (int i = 0; i < 400; ++i)
+    {
+        glm::vec3 origin = airOrigin();
+        glm::ivec3 v = glm::ivec3(glm::floor(origin));
+        while (v.y > -200 && world.GetVoxel(v) == Air)
+            --v.y;
+        v.y -= int((unit(rng) + 1.0f) * 6.0f);
+        if (world.GetVoxel(v) == Air)
+            continue;
+        origin = glm::vec3(v) + glm::vec3(0.5f) + 0.3f * glm::vec3(unit(rng), unit(rng), unit(rng));
+        const glm::vec3 direction = someDirection();
+        float out = -1.0f;
+        for (float t = 0.0f; t < 60.0f && out < 0.0f; t += 0.01f)
+            if (world.GetVoxel(glm::ivec3(glm::floor(origin + direction * t))) == Air)
+                out = t;
+        if (out < 0.0f)
+            continue;
+        ++inside;
+        const Nearest found = trace(full, origin, direction, 100.0f, true);
+        back += found.Hit.Found && found.Hit.Back;
+        if (!found.Hit.Found || !found.Hit.Back || std::abs(found.Hit.T - out) > 0.05f)
+            ++backWrong;
+    }
+    CHECK(inside > 100 && backWrong <= inside / 50, "{} rays from inside the ground: {} come out through the back of a face, {} not where the voxels end", inside,
+          back, backWrong);
 }
 
 // Brick mips (VX6 part 2): every coarse cell of levels 1 and 2 against the voxels it covers -- solid when any of them is, the most common

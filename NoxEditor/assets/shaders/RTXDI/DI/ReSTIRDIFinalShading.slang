@@ -160,15 +160,16 @@ bool trace_visibility(float3 origin, float3 direction, float maxDist)
     shadowRay.TMin = 0.005 * g_UBO.unitsPerMeter;
     shadowRay.TMax = max(0.01 * g_UBO.unitsPerMeter, maxDist);
 
-    RayQuery<RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES | RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> shadowQuery;
+    RayQuery<NOX_RAY_SKIP_BOXES | RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> shadowQuery;
     shadowQuery.TraceRayInline(accelerationStructure,
-        RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES | RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH,
+        NOX_RAY_SKIP_BOXES | RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH,
         0xFF, shadowRay);
+    NOX_RAY_BOXES(shadowQuery, shadowRay.TMax)
 
     if (g_UBO.sceneRayTracingInstancesReference == 0)
     {
-        shadowQuery.Proceed();
-        return shadowQuery.CommittedStatus() != COMMITTED_TRIANGLE_HIT;
+        NOX_RAY_PROCEED_OPAQUE(g_UBO, shadowQuery)
+        return !NOX_RAY_HIT(shadowQuery);
     }
 
     BufferRef<GpuRayTracingInstance> instanceLUTBuffer = BufferRef<GpuRayTracingInstance>(g_UBO.sceneRayTracingInstancesReference);
@@ -176,6 +177,7 @@ bool trace_visibility(float3 origin, float3 direction, float maxDist)
 
     while (shadowQuery.Proceed())
     {
+        NOX_RAY_BOX_CANDIDATE(g_UBO, shadowQuery)
         uint instanceID = shadowQuery.CandidateInstanceID();
         uint primIndex = shadowQuery.CandidatePrimitiveIndex();
         GpuRayTracingInstance lut = instanceLUTBuffer[instanceID];
@@ -196,7 +198,7 @@ bool trace_visibility(float3 origin, float3 direction, float maxDist)
         }
     }
 
-    return shadowQuery.CommittedStatus() != COMMITTED_TRIANGLE_HIT;
+    return !NOX_RAY_HIT(shadowQuery);
 }
 
 float evaluate_soft_visibility(LightData light, float3 worldPos, float3 normal, float3 centerDir, float centerDist, uint2 pixelCoord, uint frameIndex)

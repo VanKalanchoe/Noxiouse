@@ -863,9 +863,6 @@ namespace Nox
         // The world as chunk meshes while Renderer Settings > Voxel Primary Visibility is Chunk Meshes (SyncGpuScene; shared with Play).
         std::shared_ptr<VoxelChunkMeshes> m_VoxelChunkMeshes;
         std::shared_ptr<VoxelFarLandMeshes> m_VoxelFarLand; // the land beyond an endless world's View Distance (shared with Play)
-        // VX7: the ray traced only chunk meshes were all on the GPU once since they were wanted (from then on the voxels count as in the
-        // ray tracing scene: the sun's Ray Traced shadows see them -- not switched back while streaming parts wait).
-        bool m_VoxelRayTracedReady = false;
         std::chrono::steady_clock::time_point m_VoxelStreamSlowLog{}; // (a slow streaming step logged at most once a second)
         SystemFrameInput m_FrameInput;
         double m_TileAnimationTime = 0.0; // seconds animated tiles ran (SubmitTilemaps): one clock, so every map's water moves together

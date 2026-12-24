@@ -884,6 +884,7 @@ int main(int argc, char** argv)
         TestVoxelStreaming();
         TestVoxelBrickMips();
         TestVoxelRaysLod();
+        TestVoxelRayBoxes();
         Report(s_Failed != 0, std::format("{} checks, {} failed", s_Checks, s_Failed));
         s_Report->flush();
         return s_Failed != 0 ? 1 : 0;
@@ -969,6 +970,7 @@ int main(int argc, char** argv)
     TestVoxelStreaming();
     TestVoxelBrickMips();
     TestVoxelRaysLod();
+    TestVoxelRayBoxes();
     TestVoxelStopWriteBack();
     TestVoxelNearCollision();
     TestVoxelBlockLook();

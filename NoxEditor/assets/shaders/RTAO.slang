@@ -112,17 +112,19 @@ float trace_occlusion_ray(UniformBufferObject ubo, float3 rayOrigin, float3 rayD
 
     RaytracingAccelerationStructure accelerationStructure = LoadTlas(ubo.tlasDeviceAddress);
 
-    RayQuery<RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES |
+    RayQuery<NOX_RAY_SKIP_BOXES |
              RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> sq;
-    let rayFlags = RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES |
+    let rayFlags = NOX_RAY_SKIP_BOXES |
                    RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH;
     sq.TraceRayInline(accelerationStructure, rayFlags, 0xFF, rayDesc);
+    NOX_RAY_BOXES(sq, rayDesc.TMax)
 
     BufferRef<GpuRayTracingInstance> instanceLUTBuffer = BufferRef<GpuRayTracingInstance>(ubo.sceneRayTracingInstancesReference);
     SamplerState textureSampler = SamplerState.Handle(uint2(SamplerIndex::SAMPLER_LINEAR_REPEAT, 0));
 
     while (sq.Proceed())
     {
+        NOX_RAY_BOX_CANDIDATE(ubo, sq)
         uint instanceID = sq.CandidateInstanceID();
         uint primIndex = sq.CandidatePrimitiveIndex();
 
@@ -152,7 +154,7 @@ float trace_occlusion_ray(UniformBufferObject ubo, float3 rayOrigin, float3 rayD
         }
     }
 
-    return sq.CommittedStatus() == COMMITTED_TRIANGLE_HIT ? sq.CommittedRayT() : -1.0;
+    return NOX_RAY_HIT(sq) ? sq.CommittedRayT() : -1.0;
 }
 
 [shader("fragment")]

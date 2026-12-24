@@ -246,16 +246,18 @@ float4 fragMain(
     reflectionRayDesc.TMax = 100000.0 * ubo.unitsPerMeter; // 100 km: it used to stop at 10000 units (100 m in centimeters)
 
     RaytracingAccelerationStructure accelerationStructure = LoadTlas(ubo.tlasDeviceAddress);
-    RayQuery<RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> rq;
-    let rayFlags = RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES;
+    RayQuery<NOX_RAY_SKIP_BOXES> rq;
+    let rayFlags = NOX_RAY_SKIP_BOXES;
 
     rq.TraceRayInline(accelerationStructure, rayFlags, 0xFF, reflectionRayDesc);
+    NOX_RAY_BOXES(rq, reflectionRayDesc.TMax)
 
     BufferRef<GpuRayTracingInstance> instanceLUTBuffer = BufferRef<GpuRayTracingInstance>(ubo.sceneRayTracingInstancesReference);
     SamplerState textureSampler = SamplerState.Handle(uint2(SamplerIndex::SAMPLER_LINEAR_REPEAT, 0));
 
     while (rq.Proceed())
     {
+        NOX_RAY_BOX_CANDIDATE(ubo, rq)
         uint instanceID = rq.CandidateInstanceID();
         uint primIndex = rq.CandidatePrimitiveIndex();
 
@@ -280,7 +282,7 @@ float4 fragMain(
         }
     }
 
-    bool hit = (rq.CommittedStatus() == COMMITTED_TRIANGLE_HIT);
+    bool hit = NOX_RAY_HIT(rq);
 
     // 6. Evaluate Reflected Radiance
     if (!hit && ubo.prefilteredMapIndex != 0xFFFFFFFF)
@@ -304,7 +306,7 @@ float4 fragMain(
     // it -- wait for them. A frame later in what a reflection shows, the camera's last position (Renderer::addScreenProbeGIPasses).
     UniformBufferObject hitUbo = ubo;
     hitUbo.screenGIPrevious = 1u;
-    float3 finalRadiance = shadeRayHit(hitUbo, rq.CommittedInstanceID(), rq.CommittedPrimitiveIndex(), rq.CommittedTriangleBarycentrics(),
+    float3 finalRadiance = shadeRayHit(hitUbo, rq.CommittedInstanceID(), NOX_RAY_HIT_PRIMITIVE(rq), NOX_RAY_HIT_BARYCENTRICS(rq),
                                        rayOrigin, R, hitT);
 
     // Incoming radiance (de-modulated: the lighting multiplies the specular factor back) with the ray's hit distance,

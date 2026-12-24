@@ -24,10 +24,12 @@ void pathTracerTraceInline(RaytracingAccelerationStructure as, RayDesc ray, inou
 {
     UniformBufferObject ubo = loadUbo(pushConstant.matrixReference);
     BufferRef<GpuRayTracingInstance> instances = BufferRef<GpuRayTracingInstance>(ubo.sceneRayTracingInstancesReference);
-    RayQuery<RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> query;
-    query.TraceRayInline(as, RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES, 0xFF, ray);
+    RayQuery<NOX_RAY_SKIP_BOXES> query;
+    query.TraceRayInline(as, NOX_RAY_SKIP_BOXES, 0xFF, ray);
+    NOX_RAY_BOXES(query, ray.TMax)
     while (query.Proceed())
     {
+        NOX_RAY_BOX_CANDIDATE(ubo, query)
         const uint slot = query.CandidateInstanceID();
         if (instances[slot].alphaMode == 0 ||
             pathTracerAlphaAccepts(payload, slot, query.CandidatePrimitiveIndex(), query.CandidateTriangleBarycentrics(), ubo))
@@ -35,12 +37,12 @@ void pathTracerTraceInline(RaytracingAccelerationStructure as, RayDesc ray, inou
     }
 
     PathState path = PathPayload::unpack(payload);
-    if (query.CommittedStatus() == COMMITTED_TRIANGLE_HIT)
+    if (NOX_RAY_HIT(query))
     {
         PathTracerHitInfo hit;
         hit.instanceID = query.CommittedInstanceID();
-        hit.primitiveIndex = query.CommittedPrimitiveIndex();
-        hit.barycentrics = query.CommittedTriangleBarycentrics();
+        hit.primitiveIndex = NOX_RAY_HIT_PRIMITIVE(query);
+        hit.barycentrics = NOX_RAY_HIT_BARYCENTRICS(query);
         hit.rayT = query.CommittedRayT();
         hit.rayOrigin = ray.Origin;
         hit.rayDir = ray.Direction;

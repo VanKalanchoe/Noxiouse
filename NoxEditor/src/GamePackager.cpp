@@ -330,10 +330,25 @@ namespace Nox
                             plan->CurrentShaderHashes[Lower(it->path().stem().string())].insert(hash);
                     }
                 };
+                // A scene (or prefab) with a voxel world: the game needs the ray tracing shaders' voxel versions. Before the hashes: it
+                // writes their sources.
+                const auto hasVoxelWorld = [&]()
+                {
+                    for (const auto& [_, metadata] : assetManager->GetAssetRegistry())
+                    {
+                        if (metadata.Type != AssetType::Scene && metadata.Type != AssetType::Prefab)
+                            continue;
+                        std::ifstream file(plan->AssetDirectory / metadata.FilePath, std::ios::binary);
+                        for (std::string line; std::getline(file, line);)
+                            if (line.find("VoxelWorldComponent") != std::string::npos)
+                                return true;
+                    }
+                    return false;
+                };
+                plan->PathTracerShaders = renderer->GetPathTracerPackagingBuild(hasVoxelWorld());
                 collectShaderHashes(plan->EngineFolder / "assets" / "shaders");
                 collectShaderHashes(plan->BinaryDirectory / "shaders");
                 collectShaderHashes(plan->BinaryDirectory / "shader_cache_noxui");
-                plan->PathTracerShaders = renderer->GetPathTracerPackagingBuild();
             }
         }
 
@@ -697,14 +712,15 @@ namespace Nox
             // The path tracer's shaders are compiled when path tracing is first used: here when that never happened in this editor.
             if (plan.PathTracerShaders)
             {
-                SetStep("Compiling the path tracer's shaders");
+                SetStep("Compiling the ray tracing shaders");
                 try
                 {
                     plan.PathTracerShaders();
                 }
                 catch (const std::exception& e)
                 {
-                    report.Warnings.push_back(std::string("The path tracer's shaders do not compile (") + e.what() + "): Path Tracing shows the normal image in the game");
+                    report.Warnings.push_back(std::string("The path tracer's or the voxel worlds' ray tracing shaders do not compile (") + e.what() +
+                                              "): in the game Path Tracing shows the normal image, or rays pass through voxel worlds");
                 }
             }
 
