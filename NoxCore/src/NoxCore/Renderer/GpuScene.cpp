@@ -691,6 +691,7 @@ namespace Nox
         if (state.Mesh == InvalidSlot || state.Material == InvalidSlot)
             return;
         bool left = m_Instances.Get(instanceSlot).boneMatrixOffset != NoBoneMatrices || state.Morphs || state.Restless;
+        const bool moving = left || HasVertexOffset(m_Materials.Get(state.Material));
         if (!left && state.WorldSphere.w < m_CaptureMinimumRadius)
         {
             const shaderio::GpuMaterial& material = m_Materials.Get(state.Material);
@@ -698,9 +699,13 @@ namespace Nox
             left = std::max({ emitted.x, emitted.y, emitted.z }) <= 0.0f && material.graphSlot == 0xFFFFFFFFu;
         }
         const uint32_t flags = m_Instances.Get(instanceSlot).flags;
-        const uint32_t wanted = left ? flags | shaderio::GpuInstanceNotCaptured : flags & ~shaderio::GpuInstanceNotCaptured;
+        const uint32_t wanted = (flags & ~(shaderio::GpuInstanceNotCaptured | shaderio::GpuInstanceMoving)) |
+                                (left ? shaderio::GpuInstanceNotCaptured : 0u) | (moving ? shaderio::GpuInstanceMoving : 0u);
         if (wanted != flags)
             m_Instances.Edit(instanceSlot).flags = wanted;
+        // From one layer of the kept shadow maps to the other: the still one changed.
+        if (((wanted ^ flags) & shaderio::GpuInstanceMoving) != 0 && !state.Hidden && !state.Distant)
+            m_ChangedUncaptured.push_back(state.PosedSphere.w > 0.0f ? state.PosedSphere : state.WorldSphere);
     }
 
     void GpuScene::UpdateRestless()
@@ -731,9 +736,10 @@ namespace Nox
 
     void GpuScene::UpdatePosedBounds(std::span<const glm::mat4> bones, std::span<const float> morphWeights)
     {
-        if (m_ChangedUncaptured.size() >= 65536) // (unread for long, as MarkChanged)
+        if (m_ChangedUncaptured.size() + m_ChangedMoving.size() >= 65536) // (unread for long, as MarkChanged)
         {
             m_ChangedUncaptured.clear();
+            m_ChangedMoving.clear();
             m_ChangesLost = true;
         }
         // An entity's submeshes share their joint matrices: hashed once.
@@ -797,8 +803,8 @@ namespace Nox
                 m_Instances.Edit(instanceSlot).flags &= ~shaderio::GpuInstancePosed;
             if (state.Bucket != RenderBucket::Count)
             {
-                m_ChangedUncaptured.push_back(before);
-                m_ChangedUncaptured.push_back(state.PosedSphere.w > 0.0f ? state.PosedSphere : glm::vec4(glm::vec3(state.WorldSphere), 2.0f * state.WorldSphere.w));
+                m_ChangedMoving.push_back(before);
+                m_ChangedMoving.push_back(state.PosedSphere.w > 0.0f ? state.PosedSphere : glm::vec4(glm::vec3(state.WorldSphere), 2.0f * state.WorldSphere.w));
             }
         }
     }
@@ -850,7 +856,7 @@ namespace Nox
         }
     }
 
-    void GpuScene::TakeChangedBounds(std::vector<glm::vec4>& outSpheres, uint32_t& outChangedCount, bool& outMoved, bool& outLost)
+    void GpuScene::TakeChangedBounds(std::vector<glm::vec4>& outSpheres, uint32_t& outChangedCount, uint32_t& outStillCount, bool& outMoved, bool& outLost)
     {
         UpdateRestless();
         outSpheres.swap(m_ChangedSpheres);
@@ -861,6 +867,9 @@ namespace Nox
         // Posed anew, or left out by every capture.
         outSpheres.insert(outSpheres.end(), m_ChangedUncaptured.begin(), m_ChangedUncaptured.end());
         m_ChangedUncaptured.clear();
+        outStillCount = static_cast<uint32_t>(outSpheres.size());
+        outSpheres.insert(outSpheres.end(), m_ChangedMoving.begin(), m_ChangedMoving.end());
+        m_ChangedMoving.clear();
         // Moved every frame by a material graph's World Position Offset (it may animate: Time): its bounds grown by the offset's Max
         // Displacement (Unreal's virtual shadow maps invalidate World Position Offset materials every frame too).
         if (m_OffsetMaterials > 0)

@@ -71,8 +71,8 @@ namespace Nox
                 }
                 output.Info(std::string("Render quality: ") + Renderer::GetQualityName(m_Renderer.GetCurrentQuality()));
             } }));
-        m_ConsoleCommands.push_back(console.RegisterCommand({ "render.Upscaler", "render.Upscaler [off|native|quality|balanced|performance|ultra]",
-            "Shows or sets the upscaler (DLSS, MetalFX) for this run; off: every pixel drawn, native: only its anti-aliasing", ConsoleAccess::Write,
+        m_ConsoleCommands.push_back(console.RegisterCommand({ "render.Upscaler", "render.Upscaler [off|native|quality|balanced|performance|ultra] [best|fast]",
+            "Shows or sets the upscaler (DLSS, MetalFX) for this run; off: every pixel drawn, native: only its anti-aliasing. best or fast: DLSS' model", ConsoleAccess::Write,
             [this](const std::vector<std::string>& arguments, ConsoleOutput& output)
             {
                 static constexpr std::array<const char*, 6> Names = { "off", "native", "quality", "balanced", "performance", "ultra" }; // (as nri::UpscalerMode)
@@ -89,12 +89,20 @@ namespace Nox
                         output.Error("render.Upscaler: one of off, native, quality, balanced, performance, ultra");
                         return;
                     }
+                    if (arguments.size() > 1 && arguments[1] != "best" && arguments[1] != "fast")
+                    {
+                        output.Error("render.Upscaler: the model is best or fast");
+                        return;
+                    }
                     const auto mode = static_cast<size_t>(found - Names.begin());
+                    if (arguments.size() > 1)
+                        m_Renderer.setUpscaleModel(arguments[1] == "fast" ? NRI_UPSCALER_MODEL_FAST : NRI_UPSCALER_MODEL_BEST);
                     m_Renderer.setDLSSEnabled(mode != 0);
                     if (mode != 0)
                         m_Renderer.setUpscaleMode(static_cast<nri::UpscalerMode>(mode));
                 }
-                output.Info(std::string("Upscaler: ") + (m_Renderer.isDLSSEnabled() ? Names[std::min<size_t>(static_cast<size_t>(m_Renderer.getUpscaleMode()), Names.size() - 1)] : "off"));
+                output.Info(std::string("Upscaler: ") + (m_Renderer.isDLSSEnabled() ? Names[std::min<size_t>(static_cast<size_t>(m_Renderer.getUpscaleMode()), Names.size() - 1)] : "off") +
+                            (m_Renderer.isDLSSEnabled() && m_Renderer.getUpscaleModel() == NRI_UPSCALER_MODEL_FAST ? ", fast model" : ""));
             } }));
     }
 

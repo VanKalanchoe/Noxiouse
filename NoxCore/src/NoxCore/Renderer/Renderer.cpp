@@ -1424,6 +1424,8 @@ namespace Nox
             Renderer::SSAOMethod AmbientOcclusion = Renderer::SSAOMethod::Classic;
             bool SSR = true; // where the RT reflections do not run (ray tracing off, its reflections off): SSR stands in, as in Unreal
             bool SSGI = false;
+            bool HalfResolutionEffects = false; // GTAO, SSR and the SSGI's denoiser at half the width and height
+            uint32_t FogCellPixels = 8;         // volumetric fog: pixels a froxel is wide
             bool RayReconstruction = true; // DLSS Ray Reconstruction denoises the RT effects (where the GPU has it)
             int AutoExposure = -1;         // the viewport's Auto Exposure: 1 on, -1 left as it is
             int OIT = -1;                  // order-independent transparency: 0 off, 1 weighted blended, 2 AVBOIT, -1 left as it is
@@ -1444,6 +1446,8 @@ namespace Nox
                 preset.LocalShadows = Renderer::LocalShadowMode::ShadowMaps;
                 preset.SSR = true; // screen-space reflections (reflection probes off screen)
                 preset.RayReconstruction = false;
+                preset.HalfResolutionEffects = true;
+                preset.FogCellPixels = 16;
             };
             switch (quality)
             {
@@ -1542,6 +1546,8 @@ namespace Nox
         setContactShadowsEnabled(preset.ContactShadows);
         setSSREnabled(preset.SSR);
         setSSGIEnabled(preset.SSGI);
+        setHalfResolutionEffects(preset.HalfResolutionEffects);
+        setVolumetricFogCellPixels(preset.FogCellPixels);
         if (preset.AutoExposure >= 0)
             setViewportAutoExposure(preset.AutoExposure != 0);
         if (preset.OIT >= 0)
@@ -1710,6 +1716,13 @@ namespace Nox
         m_dlssMode = mode;
         if (m_dlssEnabled)
             m_pendingRenderResolutionUpdate = true;
+    }
+
+    void Renderer::setUpscaleModel(nri::UpscalerModel model)
+    {
+        if (m_dlssModel == model) return;
+        m_dlssModel = model;
+        m_renderGraph.ResetHistory(DLSSHistoryKey); // another network: its history starts again
     }
 
     void Renderer::setDLSSRayReconstructionEnabled(bool enabled)
@@ -3012,6 +3025,10 @@ namespace Nox
         nri::PipelineDesc rasterLean = rayTracingPassDesc(RayTracingPass::DeferredLighting, false, false, forceCompile);
         rasterLean.shaders.back().entryPoint = "fragMainRasterLean";
         m_deferredLightingRasterLeanPipeline = m_device.createPipeline(rasterLean, m_shaderCompiler.handle());
+        rasterLean.shaders.back().entryPoint = "fragMainRasterPlain";
+        m_deferredLightingRasterPlainPipeline = m_device.createPipeline(rasterLean, m_shaderCompiler.handle());
+        rasterLean.shaders.back().entryPoint = "fragMainRasterExtended";
+        m_deferredLightingRasterExtendedPipeline = m_device.createPipeline(rasterLean, m_shaderCompiler.handle());
     }
 
     void Renderer::createSSAOPipeline(bool forceCompile)
@@ -6991,7 +7008,7 @@ namespace Nox
             m_gpuScene.UpdatePosedBounds(m_boneMatrices, m_morphWeights);
         }
         // What changed in the drawn scene since last frame (the views that keep what they drew redraw there).
-        m_gpuScene.TakeChangedBounds(m_frameChangedBounds, m_frameChangedBoundsStatic, m_frameOriginMoved, m_frameBoundsLost);
+        m_gpuScene.TakeChangedBounds(m_frameChangedBounds, m_frameChangedBoundsStatic, m_frameChangedBoundsStill, m_frameOriginMoved, m_frameBoundsLost);
         if (m_frameChangedBoundsStatic > 0)
             m_lastSceneChange = { m_frameChangedBoundsStatic, m_renderOrigin + glm::dvec3(glm::vec3(m_frameChangedBounds.front())), m_frameChangedBounds.front().w, 0 };
         else

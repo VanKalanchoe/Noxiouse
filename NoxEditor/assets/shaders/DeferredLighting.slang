@@ -22,6 +22,13 @@
     static const bool CustomLitPass = false;
 #endif
 
+    // Which pixels a variant of the deferred lighting shades. A shader pays for every shading model it holds, also on pixels without them
+    // (registers, code size), so without rays the frame is lit by two: the plain model first, then clear coat, sheen, skin, toon ... each
+    // leaving the other's pixels (Unreal sorts its screen tiles by shading model for the same reason).
+    static const uint PixelsAll = 0;
+    static const uint PixelsPlain = 1;
+    static const uint PixelsExtended = 2;
+
     struct DeferredLightingPayload
     {
         uint dummy;
@@ -232,17 +239,20 @@
         bool allowDDGI = true,
         bool allowLocalShadows = true,
         bool allowAreaLights = true,
-        bool allowExtendedShading = true
+        bool allowExtendedShading = true,
+        bool allowDebugViews = true,
+        uint pixelClass = PixelsAll
     )
     {
         UniformBufferObject ubo = loadUbo(pushConstant.matrixReference);
         int2 pixelCoord = int2(input.pos.xy);
+        const uint debugMode = allowDebugViews ? uint(pushConstant.debugMode) : 0u;
 
 
         // =========================================================================
             // Mode 12: Whole-Screen Depth Buffer (Hi-Z / Shadow Map View)
             // =========================================================================
-            if (pushConstant.debugMode == 12)
+            if (debugMode == 12)
             {
                 Texture2D<float> depthTex = Texture2D<float>.Handle(uint2(ubo.imageHeapIndexOffset + pushConstant.
   depthTextureIndex, 0));
@@ -269,7 +279,7 @@
             }
 
             // Mode 15: Motion Vectors (Velocity Buffer)
-                if (pushConstant.debugMode == 15)
+                if (debugMode == 15)
                 {
                     Texture2D velocityTex = Texture2D.Handle(uint2(ubo.imageHeapIndexOffset + pushConstant.gbufferVelocityIndex, 0));
                     float2 vel = velocityTex.Load(int3(pixelCoord, 0)).rg;
@@ -280,7 +290,7 @@
                 }
 
             // Mode 16: Diffuse GI (screen probes, ReSTIR GI Diffuse or DDGI Probes)
-                if (pushConstant.debugMode == 16)
+                if (debugMode == 16)
                 {
                     if (pushConstant.diffuseGIMode == 3 && pushConstant.screenProbeGITextureIndex != 0xFFFFFFFF)
                     {
@@ -350,9 +360,13 @@
         if (!gbuffer_custom_lit(materialSample.b))
             discard;
 #else
-        if (gbuffer_custom_lit(materialSample.b) && pushConstant.debugMode == 0)
+        if (gbuffer_custom_lit(materialSample.b) && debugMode == 0)
             discard;
 #endif
+
+        // The other half of the pixels belongs to the other variant (fragMainRasterPlain / fragMainRasterExtended).
+        if (pixelClass != PixelsAll && gbuffer_extended_shading(materialSample.b) != (pixelClass == PixelsExtended))
+            discard;
 
         // The sun's shadow mask: ray traced (ShadowMask.slang, denoised by NRD SIGMA when it runs) or its cascaded shadow maps
         // resolved into the same format (ShadowMapResolve.slang).
@@ -398,7 +412,7 @@
         }
         // Mode 22: SSAO/RTAO alone, bypassing all lighting -- whether the currently-active occlusion technique is
         // producing any variation at all (a bug making every ray/sample report "unoccluded" reads back as flat white).
-        if (pushConstant.debugMode == 22)
+        if (debugMode == 22)
         {
             return float4(rawAmbientOcclusion, rawAmbientOcclusion, rawAmbientOcclusion, 1.0);
         }
@@ -534,7 +548,7 @@
                         directLighting += rectLight;
                     else if (allowLocalShadows && any(rectLight > 0.0) && local_light_shadow_map(ubo, i, light, worldPos, n, normalize(light.position.xyz - worldPos),
                                                                        shadowMapNoise, rectMapVisibility))
-                        directLighting += rectLight * rectMapVisibility *
+                        directLighting += rectLight * rectMapVisibility * 
                                           contact_shadow(ubo, depthTex, pushConstant.viewportSize, worldPos, n, normalize(light.position.xyz - worldPos),
                                                          length(light.position.xyz - worldPos), frac(shadowMapNoise + 0.5)); // its shadow map (Settings > Local Light Shadows)
                     else if (any(rectLight > 0.0) && light_shadow_priority(light, worldPos) < shadowThreshold)
@@ -785,7 +799,7 @@
                 ambientSpecular = lerp(ambientSpecular, giSpecular, smoothstep(0.35, 0.8, perceptualRoughness));
             }
         }
-        else if ((pushConstant.diffuseGIMode == 2 || pushConstant.debugMode == 16) && pushConstant.restirGIDiffuseTextureIndex != 0xFFFFFFFF)
+        else if ((pushConstant.diffuseGIMode == 2 || debugMode == 16) && pushConstant.restirGIDiffuseTextureIndex != 0xFFFFFFFF)
         {
             Texture2D restirTex = Texture2D.Handle(uint2(ubo.imageHeapIndexOffset + pushConstant.restirGIDiffuseTextureIndex, 0));
             float3 restirDiffuse = NRD_UnpackSignal(pushConstant.restirGIDenoiserMode, restirTex.Load(int3(pixelCoord, 0)));
@@ -953,28 +967,28 @@
         // Debug 24: where each pixel's reflection comes from -- green: the RT reflection or SSR found it, yellow: the room's light
         // from the raster probe volume (SSR missed, sky hidden), red: the sky / environment (SSR missed, the probes see sky that way
         // or there is no volume). Blended by how much of each.
-        if (pushConstant.debugMode == 24)
+        if (debugMode == 24)
         {
             const float found = hasRTReflection ? 1.0 : ssrConfidence;
             const float3 missed = lerp(float3(1.0, 0.85, 0.1), float3(1.0, 0.1, 0.1), saturate(volumeSkyVisibility));
             return float4(lerp(missed, float3(0.1, 1.0, 0.2), found) * (0.35 + 0.65 * saturate(1.0 - perceptualRoughness)), 1.0);
         }
         // Debug 25: the reflections alone (the ambient specular: RT / SSR / probes / volume / environment, as lit).
-        if (pushConstant.debugMode == 25)
+        if (debugMode == 25)
             return float4(ambientSpecular, 1.0);
 
         // =========================================================================
         // DEBUG OUTPUT SELECTION
         // =========================================================================
         // Mode 1: Base Color (Matching Sascha Willems Inputs -> Base color)
-        if (pushConstant.debugMode == 1 || pushConstant.debugMode == 20 || pushConstant.debugMode == 21 || pushConstant.debugMode == 23) // 20/21/23: colors written by the G-buffer
+        if (debugMode == 1 || debugMode == 20 || debugMode == 21 || debugMode == 23) // 20/21/23: colors written by the G-buffer
         {
             return float4(albedoSample.rgb, 1.0);
         }
 
         // Mode 2: Normal Input Texture (Matching Sascha Willems Inputs -> Normal)
         // Renders the raw periwinkle blue/purple normal map texture with scratches!
-        if (pushConstant.debugMode == 2)
+        if (debugMode == 2)
         {
             float3 normInput = normalSample.rgb;
             // Sascha Willems material_pbr.frag:367 applies SRGBtoLINEAR(outColor)
@@ -982,59 +996,59 @@
         }
 
         // Mode 3: Occlusion (Matching Sascha Willems Inputs -> Occlusion)
-        if (pushConstant.debugMode == 3)
+        if (debugMode == 3)
         {
             float ao = albedoSample.a;
             return float4(pow(ao, 2.2), pow(ao, 2.2), pow(ao, 2.2), 1.0);
         }
 
         // Mode 4: Emissive (Matching Sascha Willems Inputs -> Emissive)
-        if (pushConstant.debugMode == 4)
+        if (debugMode == 4)
         {
             return float4(emissionSample.rgb, 1.0);
         }
 
         // Mode 5: Metallic (Matching Sascha Willems Inputs -> Metallic)
-        if (pushConstant.debugMode == 5)
+        if (debugMode == 5)
         {
             float m = materialSample.g;
             return float4(pow(m, 2.2), pow(m, 2.2), pow(m, 2.2), 1.0);
         }
 
         // Mode 6: Roughness (Matching Sascha Willems Inputs -> Roughness)
-        if (pushConstant.debugMode == 6)
+        if (debugMode == 6)
         {
             float r = materialSample.r;
             return float4(pow(r, 2.2), pow(r, 2.2), pow(r, 2.2), 1.0);
         }
 
         // Mode 7: Perturbed World Shading Normal (3D Directional Rainbow Sphere)
-        if (pushConstant.debugMode == 7)
+        if (debugMode == 7)
         {
             float3 n = normalize(normalSample.rgb);
             return float4(n * 0.5 + 0.5, 1.0);
         }
 
         // Mode 8: Direct Analytical Lights Only (HDR)
-        if (pushConstant.debugMode == 8)
+        if (debugMode == 8)
         {
             return float4(directLighting, 1.0);
         }
 
         // Mode 9: IBL (Ambient) Only (HDR)
-        if (pushConstant.debugMode == 9)
+        if (debugMode == 9)
         {
             return float4(iblColor, 1.0);
         }
 
         // Mode 10: Reconstructed World Position
-        if (pushConstant.debugMode == 10)
+        if (debugMode == 10)
         {
             return float4(frac(worldPos), 1.0);
         }
 
         // Mode 11: Entity ID
-        if (pushConstant.debugMode == 11)
+        if (debugMode == 11)
         {
             Texture2D<int4> entityTex = Texture2D<int4>.Handle(uint2(ubo.imageHeapIndexOffset + ubo.entityGBufferTextureIndex, 0));
             int entityID = entityTex.Load(int3(pixelCoord, 0)).r;
@@ -1042,19 +1056,19 @@
         }
 
         // Mode 13: RT Shadow Mask (White = Lit, Black = Shadowed)
-        if (pushConstant.debugMode == 13)
+        if (debugMode == 13)
         {
             return float4(shadowFactor, shadowFactor, shadowFactor, 1.0);
         }
 
         // Mode 14: RT Reflections Debug View (Hit Radiance or Denoised Reflection)
-        if (pushConstant.debugMode == 14)
+        if (debugMode == 14)
         {
             return float4(reflColor, 1.0);
         }
 
         // Mode 16: Indirect Diffuse GI Only (DDGI Probes)
-        if (pushConstant.debugMode == 16)
+        if (debugMode == 16)
         {
             return float4(ambientDiffuse, 1.0);
         }
@@ -1103,12 +1117,31 @@
         return evaluateDeferredLighting(input, pushConstant, false);
     }
 
+    // No rays, no DDGI, no debug views: the pixels of the plain model, then the ones with more.
+    [shader("fragment")]
+    float4 fragMainRasterPlain(
+        MSOutput input,
+        uniform PushConstantDeferredLighting pushConstant
+    ) : SV_Target0
+    {
+        return evaluateDeferredLighting(input, pushConstant, false, false, true, true, false, false, PixelsPlain);
+    }
+
+    [shader("fragment")]
+    float4 fragMainRasterExtended(
+        MSOutput input,
+        uniform PushConstantDeferredLighting pushConstant
+    ) : SV_Target0
+    {
+        return evaluateDeferredLighting(input, pushConstant, false, false, true, true, true, false, PixelsExtended);
+    }
+
     [shader("fragment")]
     float4 fragMainRasterLean(
         MSOutput input,
         uniform PushConstantDeferredLighting pushConstant
     ) : SV_Target0
     {
-        return evaluateDeferredLighting(input, pushConstant, false, false, false, false, false);
+        return evaluateDeferredLighting(input, pushConstant, false, false, false, false, false, false);
     }
 #endif

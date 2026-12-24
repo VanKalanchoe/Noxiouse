@@ -49,4 +49,19 @@ namespace Nox
         uint32_t m_Side = 0;
         std::vector<uint8_t> m_Used;
     };
+
+    // The part of a perspective view's square (0..1, y down) a sphere may cover: min x, y, max x, y.
+    inline glm::vec4 CoveredRect(const glm::mat4& viewProjection, const glm::vec3& center, float radius)
+    {
+        const glm::vec4 clip = viewProjection * glm::vec4(center, 1.0f);
+        const glm::mat4 rows = glm::transpose(viewProjection);
+        const float scaleX = glm::length(glm::vec3(rows[0])), scaleY = glm::length(glm::vec3(rows[1]));
+        const float closest = clip.w - radius, farthest = clip.w + radius;
+        if (closest <= 0.02f * radius || scaleX <= 0.0f || scaleY <= 0.0f)
+            return { 0.0f, 0.0f, 1.0f, 1.0f };
+        const auto edge = [&](float side) { return side / (side > 0.0f ? closest : farthest); };       // the largest of side / depth
+        const auto low = [&](float side) { return side / (side > 0.0f ? farthest : closest); };        // the smallest
+        const glm::vec2 lo(low(clip.x - radius * scaleX), low(clip.y - radius * scaleY)), hi(edge(clip.x + radius * scaleX), edge(clip.y + radius * scaleY));
+        return glm::clamp(glm::vec4(lo.x * 0.5f + 0.5f, 0.5f - hi.y * 0.5f, hi.x * 0.5f + 0.5f, 0.5f - lo.y * 0.5f), 0.0f, 1.0f);
+    }
 }

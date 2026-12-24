@@ -331,6 +331,13 @@ namespace Nox
                     [r]() { return static_cast<int>(r->getUpscaleMode()); }, [r](int v) { r->setUpscaleMode(static_cast<nri::UpscalerMode>(v)); },
                     "Also the ray tracing resolution: every ray traced effect runs at the render resolution and " + upscalerName + " upscales the result. "
                     "Per axis: " + nativeAAName + " 100 %, Quality 67 %, Balanced 58 %, Performance 50 %, Ultra Performance 33 %.");
+                if (!metalFX)
+                {
+                    on.Choice("Model", { "Best", "Fast" },
+                        [r]() { return static_cast<int>(r->getUpscaleModel()); }, [r](int v) { r->setUpscaleModel(static_cast<nri::UpscalerModel>(v)); },
+                        "The network behind DLSS. Best: NVIDIA's newest for the mode. Fast: the older one, about half the time, with slightly "
+                        "less stable fine detail in motion. Ray Reconstruction has its own.");
+                }
                 on.Check("Stable Overlays", [r]() { return r->getStableEditorDepth(); }, [r](bool v) { r->setStableEditorDepth(v); },
                     "Draws the scene's depth and entity IDs again without the camera jitter, so the grid, gizmo lines, collider wireframes "
                     "and picking hold still while " + upscalerName + " is on.");
@@ -545,6 +552,9 @@ namespace Nox
                               r->getIrradianceProbeCount(), r->getIrradianceProbesCaptured(), r->getIrradianceProbesQueued());
             });
 
+            gi.Check("Half-Resolution Effects", [r]() { return r->getHalfResolutionEffects(); }, [r](bool v) { r->setHalfResolutionEffects(v); },
+                     "GTAO, screen-space reflections and the screen-space GI's denoiser at a quarter of the pixels, brought back to all of "
+                     "them along depth and normals. Off: finer, and slower.");
             gi.Check("Screen-Space GI (SSGI)", [r]() { return r->getSSGIEnabled(); }, [r](bool v) { r->setSSGIEnabled(v); },
                      "A few rays per pixel through the depth buffer: the light bouncing off what is on screen, denoised over frames. Not used "
                      "with the RT GI modes.");
@@ -565,6 +575,10 @@ namespace Nox
             fog.Drag("Distance (m)", [r]() { return WorldUnits::ToMeters(r->getVolumetricFogDistance()); },
                      [r](float v) { r->setVolumetricFogDistance(WorldUnits::FromMeters(v)); }, 1.0f, 1.0f, 1000.0f, "{:.0f}");
             fog.Int("Slices", [r]() { return static_cast<int>(r->getVolumetricFogSlices()); }, [r](int v) { r->setVolumetricFogSlices(static_cast<uint32_t>(v)); }, 16, 128);
+            fog.Int("Cell Size (Pixels)", [r]() { return static_cast<int>(r->getVolumetricFogCellPixels()); },
+                    [r](int v) { r->setVolumetricFogCellPixels(static_cast<uint32_t>(v)); }, 4, 32,
+                    "How many pixels one cell of the fog grid covers. Smaller: finer light shafts, half the size costs four times as much. "
+                    "The raster presets use 16, the ray traced ones 8.");
             fog.Slider("Scattering Distribution", [r]() { return r->getVolumetricFogAnisotropy(); }, [r](float v) { r->setVolumetricFogAnisotropy(v); },
                        -0.9f, 0.9f, "{:.2f}", "Henyey-Greenstein g: above 0 the fog glows most looking towards a light.");
             fog.Slider("Extinction Scale", [r]() { return r->getVolumetricFogExtinctionScale(); }, [r](float v) { r->setVolumetricFogExtinctionScale(v); },

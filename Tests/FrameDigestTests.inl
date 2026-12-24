@@ -263,6 +263,41 @@ static void TestShadowAtlasTiles()
     for (int i = 0; i < 4; ++i)
         fits = fits && atlas.Take(4).has_value();
     CHECK(fits && !atlas.Take(1), "placed from the largest, tiles fill the whole atlas");
+
+    // CoveredRect: every point of a sphere the view sees lies inside, and it is not much larger than it has to be.
+    const glm::mat4 lens(1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, -1.0f, 0.0f, 0.0f, 0.1f, 0.0f); // 90 degrees, reverse-Z
+    std::uniform_real_distribution<float> unit(-1.0f, 1.0f);
+    bool inside = true, tight = true;
+    for (int round = 0; round < 500; ++round)
+    {
+        const glm::mat4 view = lens * glm::lookAt(glm::vec3(unit(random), unit(random), unit(random)) * 5.0f, glm::vec3(unit(random), unit(random), unit(random)) * 5.0f + glm::vec3(0.0f, 0.0f, 9.0f), glm::vec3(0.0f, 1.0f, 0.0f));
+        const glm::vec3 center = glm::vec3(unit(random), unit(random), unit(random)) * 12.0f;
+        const float radius = 0.2f + std::abs(unit(random)) * 2.0f;
+        const glm::vec4 rect = CoveredRect(view, center, radius);
+        glm::vec2 lo(1e9f), hi(-1e9f);
+        bool whole = true; // all of it in front of the view and on the square
+        for (int i = 0; i < 400; ++i)
+        {
+            const glm::vec3 direction(unit(random), unit(random), unit(random));
+            if (glm::length(direction) < 0.01f)
+                continue;
+            const glm::vec4 clip = view * glm::vec4(center + glm::normalize(direction) * radius, 1.0f);
+            const glm::vec2 at(clip.x / clip.w * 0.5f + 0.5f, 0.5f - clip.y / clip.w * 0.5f);
+            if (clip.w <= 0.0f || at.x < 0.0f || at.y < 0.0f || at.x > 1.0f || at.y > 1.0f)
+            {
+                whole = false;
+                continue;
+            }
+            inside = inside && at.x >= rect.x - 1e-4f && at.y >= rect.y - 1e-4f && at.x <= rect.z + 1e-4f && at.y <= rect.w + 1e-4f;
+            lo = glm::min(lo, at);
+            hi = glm::max(hi, at);
+        }
+        const glm::vec4 middle = view * glm::vec4(center, 1.0f);
+        if (whole && middle.w > 3.0f * radius)
+            tight = tight && rect.z - rect.x < (hi.x - lo.x) * 2.5f && rect.w - rect.y < (hi.y - lo.y) * 2.5f;
+    }
+    CHECK(inside, "shadow map part drawn again: holds everything a moving sphere covers");
+    CHECK(tight, "shadow map part drawn again: not much more than that");
 }
 
 // The box around a skinned mesh's pose (SkinBounds.h): every vertex as compute skinning moves it lies inside, and it is no bigger than needed.

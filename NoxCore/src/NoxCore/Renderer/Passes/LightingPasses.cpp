@@ -428,6 +428,7 @@ namespace Nox
                 blurPush.ssaoTextureIndex = context.Slot(res->SSAORaw);
                 blurPush.depthTextureIndex = context.Slot(res->Depth);
                 blurPush.viewportSize = glm::vec2(rw, rh);
+                blurPush.traceStep = m_frame.occlusionStep;
                 cmd.pushData(&blurPush, sizeof(shaderio::PushConstantSSAOBlur));
 
                 nri::drawMeshTasks(cmd, 1, 1, 1);
@@ -458,13 +459,14 @@ namespace Nox
         if (m_ssaoMethod == SSAOMethod::GTAO && m_gtaoPipeline)
         {
             m_frame.occlusionRawAdded = true;
+            m_frame.occlusionStep = m_halfResolutionEffects ? 2u : 1u;
             m_renderGraph.AddPass("GTAO", RGPassFlags::Raster,
                 [&](RGBuilder& builder)
                 {
                     builder.Read(resources.GBufferNormal);
                     builder.Read(resources.Depth);
                     builder.ColorTarget(resources.SSAORaw, NRI_LOAD_OP_CLEAR, NRI_STORE_OP_STORE, { 1.0f, 0.0f, 0.0f, 0.0f });
-                    builder.SetRenderArea(frame.renderExtent);
+                    builder.SetRenderArea(TracedExtent(frame.renderExtent, frame.occlusionStep));
                 },
                 [this, res = &resources](RGPassContext& context)
                 {
@@ -487,6 +489,7 @@ namespace Nox
                     push.power = m_ssaoPower;
                     push.viewportSize = glm::vec2(static_cast<float>(m_frame.renderExtent.width), static_cast<float>(m_frame.renderExtent.height));
                     push.shortRangePixels = ambientOcclusionShortRangePixels();
+                    push.traceStep = m_frame.occlusionStep;
                     push.frameIndex = static_cast<uint32_t>(m_sceneFrameCounter);
                     cmd.pushData(&push, sizeof(push));
                     nri::drawMeshTasks(cmd, 1, 1, 1);
@@ -755,7 +758,9 @@ namespace Nox
                 const bool needsExtendedShading = m_gpuScene.GetExtendedShadingMaterialCount() > 0;
                 const bool useRasterLean = !needsRayQuery && !needsDDGI && !needsLocalShadows && !needsAreaLights && !needsExtendedShading &&
                                            m_deferredLightingRasterLeanPipeline;
-                const nri::Pipeline& lightingPipe = useRasterLean ? m_deferredLightingRasterLeanPipeline
+                const bool split = !useRasterLean && !needsRayQuery && !needsDDGI && m_deferredLightingRasterPlainPipeline && m_deferredLightingRasterExtendedPipeline;
+                const nri::Pipeline& lightingPipe = split         ? m_deferredLightingRasterPlainPipeline
+                                                  : useRasterLean ? m_deferredLightingRasterLeanPipeline
                                                   : (!needsRayQuery && m_deferredLightingNoRTPipeline) ? m_deferredLightingNoRTPipeline
                                                                                                         : m_deferredLightingPipeline;
                 cmd.bindPipeline(NRI_PIPELINE_BIND_POINT_GRAPHICS, lightingPipe);
@@ -766,6 +771,12 @@ namespace Nox
                 cmd.setColorWriteMask(0, nri::ColorComponent::R | nri::ColorComponent::G | nri::ColorComponent::B | nri::ColorComponent::A);
                 cmd.pushData(&lightingPush, sizeof(shaderio::PushConstantDeferredLighting));
                 nri::drawMeshTasks(cmd, 1, 1, 1);
+                if (split && needsExtendedShading)
+                {
+                    cmd.bindPipeline(NRI_PIPELINE_BIND_POINT_GRAPHICS, m_deferredLightingRasterExtendedPipeline);
+                    cmd.pushData(&lightingPush, sizeof(shaderio::PushConstantDeferredLighting));
+                    nri::drawMeshTasks(cmd, 1, 1, 1);
+                }
             });
 
         // Custom Lit (CustomLit.slang): the pixels of materials lit by the project's Material Shaders, which the pass above left, lit by

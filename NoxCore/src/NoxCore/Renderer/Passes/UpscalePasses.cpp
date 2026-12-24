@@ -177,6 +177,7 @@ namespace Nox
                 dlssParams.cameraNear = m_cameraNear;
                 dlssParams.cameraFovRad = glm::radians(m_cameraFOV);
                 dlssParams.mode = m_dlssMode;
+                dlssParams.model = m_dlssModel;
                 dlssParams.reset = frame.resetDLSS;
 
                 const nri::Upscaler& upscaler = rayReconstruction ? m_dlssRR : m_dlssSR;

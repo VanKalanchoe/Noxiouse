@@ -5,29 +5,6 @@
 // own (colour times coverage, coverage). downMain halves it a few times, those are the glow and the shade; fragMain draws the layer
 // over the screen, bent, torn and split, blended One / OneMinusSrcAlpha -- so the glow, which covers nothing, adds light.
 
-[shader("compute")]
-[numthreads(8, 8, 1)]
-void downMain(uint3 id : SV_DispatchThreadID, uniform PushConstantUIScreenEffect push)
-{
-    const float2 size = float2(push.width, push.height);
-    if (any(float2(id.xy) >= size))
-        return;
-    Texture2D source = Texture2D.Handle(uint2(push.sourceIndex, 0));
-    SamplerState linearClamp = SamplerState.Handle(uint2(SamplerIndex::SAMPLER_LINEAR_CLAMP, 0));
-    const float2 uv = (float2(id.xy) + 0.5) / size;
-    const float2 t = 0.5 / size; // one texel of the source
-    // Thirteen taps over six by six texels: a moving line does not flicker in the small pictures.
-    float4 sum = source.SampleLevel(linearClamp, uv, 0.0) * 0.125;
-    sum += (source.SampleLevel(linearClamp, uv + float2(-t.x, -t.y), 0.0) + source.SampleLevel(linearClamp, uv + float2(t.x, -t.y), 0.0) +
-            source.SampleLevel(linearClamp, uv + float2(-t.x, t.y), 0.0) + source.SampleLevel(linearClamp, uv + float2(t.x, t.y), 0.0)) * 0.125;
-    sum += (source.SampleLevel(linearClamp, uv + float2(-2.0 * t.x, 0.0), 0.0) + source.SampleLevel(linearClamp, uv + float2(2.0 * t.x, 0.0), 0.0) +
-            source.SampleLevel(linearClamp, uv + float2(0.0, -2.0 * t.y), 0.0) + source.SampleLevel(linearClamp, uv + float2(0.0, 2.0 * t.y), 0.0)) * 0.0625;
-    sum += (source.SampleLevel(linearClamp, uv + float2(-2.0 * t.x, -2.0 * t.y), 0.0) + source.SampleLevel(linearClamp, uv + float2(2.0 * t.x, -2.0 * t.y), 0.0) +
-            source.SampleLevel(linearClamp, uv + float2(-2.0 * t.x, 2.0 * t.y), 0.0) + source.SampleLevel(linearClamp, uv + float2(2.0 * t.x, 2.0 * t.y), 0.0)) * 0.03125;
-    RWTexture2D<float4> output = RWTexture2D<float4>.Handle(uint2(push.outputIndex, 0));
-    output[id.xy] = sum;
-}
-
 struct VSOutput
 {
     float4 pos : SV_Position;
@@ -40,6 +17,25 @@ VSOutput vertMain(uint vertexID : SV_VertexID)
     VSOutput output;
     output.pos = float4(positions[vertexID], 0.0, 1.0);
     return output;
+}
+
+[shader("fragment")]
+float4 downMain(VSOutput input, uniform PushConstantUIScreenEffect push) : SV_Target0
+{
+    const float2 size = float2(push.width, push.height);
+    Texture2D source = Texture2D.Handle(uint2(push.sourceIndex, 0));
+    SamplerState linearClamp = SamplerState.Handle(uint2(SamplerIndex::SAMPLER_LINEAR_CLAMP, 0));
+    const float2 uv = input.pos.xy / size;
+    const float2 t = 0.5 / size; // one texel of the source
+    // Thirteen taps over six by six texels: a moving line does not flicker in the small pictures.
+    float4 sum = source.SampleLevel(linearClamp, uv, 0.0) * 0.125;
+    sum += (source.SampleLevel(linearClamp, uv + float2(-t.x, -t.y), 0.0) + source.SampleLevel(linearClamp, uv + float2(t.x, -t.y), 0.0) +
+            source.SampleLevel(linearClamp, uv + float2(-t.x, t.y), 0.0) + source.SampleLevel(linearClamp, uv + float2(t.x, t.y), 0.0)) * 0.125;
+    sum += (source.SampleLevel(linearClamp, uv + float2(-2.0 * t.x, 0.0), 0.0) + source.SampleLevel(linearClamp, uv + float2(2.0 * t.x, 0.0), 0.0) +
+            source.SampleLevel(linearClamp, uv + float2(0.0, -2.0 * t.y), 0.0) + source.SampleLevel(linearClamp, uv + float2(0.0, 2.0 * t.y), 0.0)) * 0.0625;
+    sum += (source.SampleLevel(linearClamp, uv + float2(-2.0 * t.x, -2.0 * t.y), 0.0) + source.SampleLevel(linearClamp, uv + float2(2.0 * t.x, -2.0 * t.y), 0.0) +
+            source.SampleLevel(linearClamp, uv + float2(-2.0 * t.x, 2.0 * t.y), 0.0) + source.SampleLevel(linearClamp, uv + float2(2.0 * t.x, 2.0 * t.y), 0.0)) * 0.03125;
+    return sum;
 }
 
 // From the middle of the screen (-1 .. 1) to the place in the document seen there: UIScreenEffect::SourceAt (a click goes the same way).

@@ -558,6 +558,7 @@ namespace Nox
                     // (static changes come first in m_frameChangedBounds, deformed instances after them)
                     m_frameChangedBounds.insert(m_frameChangedBounds.begin() + m_frameChangedBoundsStatic, spheres.begin(), spheres.end());
                     m_frameChangedBoundsStatic += static_cast<uint32_t>(spheres.size());
+                    m_frameChangedBoundsStill += static_cast<uint32_t>(spheres.size());
                     m_voxelFrameSpheres = std::move(spheres);
                 }
                 m_voxels.PendingBoxes.clear();

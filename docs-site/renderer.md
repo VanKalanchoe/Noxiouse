@@ -144,12 +144,12 @@ Two families, as games offer them: the **Raster** rungs trace no rays at all, th
 | **Cascade caching** | Cache Cascades | A cascade is drawn again only where the scene changed inside it (the GPU scene reports changed bounds); the far cascades take turns -- except one where something moved (or deforms) within the view depth it shades: drawn that frame, else the moving thing would shadow itself from where it was (2026-12-10) | Unreal's cached shadow maps |
 | **Local-light shadow atlas** | Local Light Shadows | Spot / point / rect light shadows in one 4096 atlas, tile size by screen size, up to 8 lights. A light keeps its tiles while it is used (`ShadowAtlasTiles.h`), and a view is drawn again only when something that changed is inside it | Godot's shadow atlas |
 | **Light grid** | always on | `LightGrid.slang` sorts the local lights into 32 x 18 x 24 cells of the view once a frame; deferred, forward, fog and particle lighting loop over the lights of their cell only (`light_cursor` / `light_next`) | Unreal's light grid, clustered forward |
-| **Contact shadows** | Contact Shadows | A short screen-space ray towards the light per pixel, for the detail shadow maps miss | Unreal contact shadows |
+| **Contact shadows** | Contact Shadows | A short screen-space ray towards the light per pixel, for the detail shadow maps miss: **Steps** where the ray is long on screen, one step for every 6 pixels where it is short | Unreal contact shadows |
 | **GTAO** | Ambient Occlusion | Ground-truth AO (horizon slices), classic SSAO still selectable | Unreal / Godot GTAO |
 | **SSR + reflection probes** | Screen-Space Reflections, Reflection Probe component | A deterministic mirror ray with roughness filtering, falling back to box-projected reflection probes, then the sky | Godot SSR |
 | **Raster probe volume GI** | Raster GI | Irradiance Volume probes capture an unlit G-buffer once and are **relit every frame** (sun, sky, lights): dynamic lighting without rays. Captures / relights per frame are settings. Characters, dark things smaller than a quarter of the probe spacing (at most 0.5 m) and whatever keeps moving (8 moves without a rest of 30 frames) are left out of the captures; the last are captured again once they rest | Godot DDGI-style probes, Unreal's relit captures |
 | **SSGI** | Raster GI > Screen-Space GI | Screen-space bounce light on top of the probe volume; **Half Resolution** (on) traces one pixel of each 2 x 2 block, another one every frame, and the denoiser fills the rest | Godot SSIL |
-| **Volumetric fog** | Volumetric Fog | Lit froxel fog with light shafts, sampling the shadow mask or maps per froxel | Unreal volumetric fog |
+| **Volumetric fog** | Volumetric Fog | Lit froxel fog with light shafts, sampling the shadow mask or maps per froxel; **Cell Size (Pixels)**: 16 on the raster presets, 8 on the ray traced ones | Unreal volumetric fog |
 
 - **Volumetric fog, per light (2026-12-24):** `VolumetricScattering` of the directional, point and spot light components (0 to 100, default 1; Unreal's Volumetric Scattering Intensity) scales what a light adds to the froxels; 0 skips it there. The values follow the local fog volumes in the pass's buffer (`lightScatteringOffset`), in the order of the light buffer. Each frame samples another place inside its froxel, sideways too (R2 sequence), the history is read at the froxel's middle, and the distance to a light counts at least the froxel's own size: no blocks in narrow beams, no white blob around a light at the camera.
 
@@ -157,6 +157,16 @@ Two families, as games offer them: the **Raster** rungs trace no rays at all, th
 
 Bloom (downsample / upsample chain), depth of field (bokeh from the camera's aperture and focus distance), per-pixel motion
 blur from the motion vectors, color grading LUT, vignette, film grain, chromatic aberration, lens flares and CAS sharpening.
+
+### What keeps raster fast (2026-12-24)
+
+- **One lighting shader per kind of surface:** without ray tracing, `DeferredLighting.slang` lights plain surfaces with a variant that has no lobes (clear coat, sheen, anisotropy, iridescence), subsurface or toon code, and the other pixels in a second draw with one that has (`gbuffer_extended_shading()` in `ShaderHelpers.slang`).
+- **Lamp shadow maps in two layers:** a view of the atlas in which something moves keeps a second map of what stands still. Each frame the part where something moved (`CoveredRect` in `ShadowAtlasTiles.h`) is copied from it and only the moving meshes are drawn over it. Nox Stats says how many views were drawn that way.
+- **Shadow edges only:** where the first six taps of the blocker search are all covered, the pixel is in full shadow and the rest is skipped.
+- **Half-Resolution Effects** (Renderer Settings, on with the raster presets): GTAO / SSAO and SSR trace one pixel of each 2 x 2 block, their filters fill the rest along depth and normals; the denoiser of the Screen-Space GI runs at that size too.
+- **Interface:** `UIScreenCoverage.h` finds the 32-pixel cells a UI document with a screen effect reaches; glow and effect run there only.
+- **DLSS model:** `NriUpscalerEvaluateDesc::model` (**Model** in Renderer Settings, `render.Upscaler quality fast` in the console): **Best** is NVIDIA's transformer model of the mode, **Fast** the convolutional preset E, 0.8 instead of 1.6 ms at 2560 x 1392 on an RTX 3070. NVIDIA calls preset E deprecated; a later DLSS library may replace it by its default.
+- **Tried and left out:** the volumetric fog and the relighting of the light probes on the compute queue (no gain: the graphics card is limited by its shader work, and memory traffic was at 35 %), fewer texture reads for the specular anti-aliasing in the G-buffer (no gain), skipping shadows of lamps that add little (no gain).
 
 ### Async compute
 

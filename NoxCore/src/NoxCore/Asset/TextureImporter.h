@@ -57,6 +57,8 @@ namespace Nox
         // Blocks per tile side, borders included.
         uint32_t TileBlocks() const { return (TileSize + 2 * Border) / BlockSize; }
         uint64_t TileBytes() const { return uint64_t(TileBlocks()) * TileBlocks() * BlockBytes; }
+        // From one row of a tile to the next where it is copied to the GPU from (the file has them back to back).
+        uint32_t TileUploadPitch() const { return (TileBlocks() * BlockBytes + 255u) & ~255u; }
         uint64_t TileFileOffset(uint32_t mip, uint32_t tileX, uint32_t tileY) const
         {
             return TilesOffset + (uint64_t(Mips[mip].FirstTile) + uint64_t(tileY) * Mips[mip].TilesX + tileX) * TileBytes();

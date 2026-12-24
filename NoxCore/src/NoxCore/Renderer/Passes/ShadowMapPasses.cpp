@@ -875,6 +875,7 @@ namespace Nox
         m_localShadowLightCount = 0;
         m_localShadows.viewCount = 0;
         m_localShadowViewsDrawn = 0;
+        m_localShadowViewsMoving = 0;
         const bool kept = std::exchange(m_localShadowsKept, false); // (a frame that leaves early sees no changes: all is drawn again after it)
         const bool pathTracing = isPathTracingShown();
         const uint32_t entryCount = static_cast<uint32_t>(m_drawList.size());
@@ -995,7 +996,7 @@ namespace Nox
         {
             m_localShadowBuffers[frameIndex] = m_device.createBuffer(nri::BufferDesc{ .size = sizeof(shaderio::GpuLocalShadows), .usage = NRI_BUFFER_USAGE_UNIFORM });
             m_localShadowBuffersMapped[frameIndex] = m_localShadowBuffers[frameIndex].map(0, sizeof(shaderio::GpuLocalShadows));
-            for (uint32_t light = 0; light < MaxLocalShadowLights; ++light)
+            for (uint32_t light = 0; light < 3 * MaxLocalShadowLights; ++light)
                 m_localShadowCullViews[frameIndex][light] = m_device.createBuffer(nri::BufferDesc{ .size = sizeof(shaderio::CullView), .usage = NRI_BUFFER_USAGE_UNIFORM });
         }
         const uint32_t lightCount = static_cast<uint32_t>(m_lightBufferObjects.size());
@@ -1035,6 +1036,14 @@ namespace Nox
             m_localShadowRecords.clear();
             m_localShadowTiles.Reset(cellsPerSide);
         }
+        // What stands still, kept apart (as DOOM 2016's cached shadow maps): a second atlas with the same tiles. A person walking through a
+        // lamp's light then costs a copy of the tile and that person, not the room again. Made when it is first needed.
+        const RGTextureHistory stillHistory = m_localShadowStillLayer && !voxels ? m_renderGraph.GetHistoryTexture("Local Shadow Still Atlas", atlasDesc, 1)
+                                                                                 : RGTextureHistory{};
+        const bool stillLayer = m_localShadowStillLayer && !voxels && m_shadowMapScrollPipeline;
+        if (!stillLayer || stillHistory.WasReset)
+            for (LocalShadowRecord& record : m_localShadowRecords)
+                record.StillValid = 0;
         const auto giveTiles = [&](const LocalShadowRecord& record)
         {
             for (uint32_t face = 0; face < record.ViewCount; ++face)
@@ -1052,28 +1061,38 @@ namespace Nox
         for (LocalShadowRecord& record : m_localShadowRecords)
         {
             if (geometryChanged)
-                record.DirtyViews = record.TileMask;
-            if (record.DirtyViews == record.TileMask)
+                record.DirtyViews = record.StillDirty = record.TileMask;
+            if (record.StillDirty == record.TileMask)
                 continue;
             const glm::vec3 center(record.Position);
             const float range = record.Direction.w;
             std::array<shaderio::Frustum, 6> frusta;
             for (uint32_t face = 0; face < record.ViewCount; ++face)
                 frusta[face] = shaderio::Frustum{ record.ViewProjections[face] };
-            for (const glm::vec4& sphere : m_frameChangedBounds)
+            for (size_t index = 0; index < m_frameChangedBounds.size(); ++index)
             {
+                const glm::vec4& sphere = m_frameChangedBounds[index];
+                const bool still = index < m_frameChangedBoundsStill;
+                const uint32_t known = record.StillDirty; // (all of it is drawn again)
                 const glm::vec3 changed(sphere);
                 if (range > 0.0f && glm::distance(changed, center) > range + sphere.w)
                     continue;
                 for (uint32_t face = 0; face < record.ViewCount; ++face)
                 {
-                    if (!(record.TileMask & ~record.DirtyViews & (1u << face)))
+                    if (!(record.TileMask & ~known & (1u << face)))
                         continue;
                     bool seen = true;
                     for (uint32_t plane = 0; plane < 4 && seen; ++plane)
                         seen = glm::dot(glm::vec3(frusta[face].planes[plane]), changed) + frusta[face].planes[plane].w >= -sphere.w;
                     if (seen)
+                    {
+                        const glm::vec4 rect = CoveredRect(record.ViewProjections[face], changed, sphere.w);
+                        glm::vec4& moved = record.MovedRects[face];
+                        moved = (record.DirtyViews & (1u << face)) ? glm::vec4(glm::min(glm::vec2(moved), glm::vec2(rect)),
+                                                                               glm::max(glm::vec2(moved.z, moved.w), glm::vec2(rect.z, rect.w))) : rect;
                         record.DirtyViews |= 1u << face;
+                        record.StillDirty |= still ? 1u << face : 0u;
+                    }
                 }
             }
         }
@@ -1090,7 +1109,7 @@ namespace Nox
             record.Spot = light.spotParams;
             record.Tile = candidate.Tile;
             record.ViewCount = views;
-            record.TileMask = record.DirtyViews = tileMask;
+            record.TileMask = record.DirtyViews = record.StillDirty = tileMask;
             record.LastUsed = frame;
             record.Uses = 1;
             recordOf[slot] = m_localShadowRecords.size();
@@ -1197,7 +1216,7 @@ namespace Nox
                     if (!oldest)
                         break;
                     giveTiles(*oldest);
-                    oldest->TileMask = oldest->DirtyViews = 0;
+                    oldest->TileMask = oldest->DirtyViews = oldest->StillDirty = oldest->StillValid = 0;
                 }
                 placed = cell.has_value();
                 if (placed)
@@ -1216,7 +1235,7 @@ namespace Nox
                 for (uint32_t face = 0; face < record->ViewCount; ++face)
                     if (record->TileMask & (1u << face))
                         record->Cells[face] = m_localShadowTiles.Take(record->Tile / kMinLocalTile).value_or(glm::uvec2(0u));
-                record->DirtyViews = record->TileMask;
+                record->DirtyViews = record->StillDirty = record->TileMask;
             }
         }
         // A light drawn from far away holds its casters' coarse clusters (the LOD follows the camera): drawn again, one light a frame,
@@ -1226,7 +1245,7 @@ namespace Nox
         for (uint32_t slot = 0; slot < m_localShadowLightCount; ++slot)
         {
             LocalShadowRecord& record = m_localShadowRecords[recordOf[slot]];
-            if (record.DirtyViews == record.TileMask)
+            if (record.StillDirty == record.TileMask)
                 continue;
             const float away = record.Direction.w > 0.0f ? std::max(glm::distance(glm::vec3(record.Position), cameraPosition) - record.Direction.w, 0.0f) : 0.0f;
             const float moved = glm::distance(record.CameraPosition, cameraPosition) / (WorldUnits::FromMeters(1.0f) + 0.25f * away);
@@ -1237,14 +1256,25 @@ namespace Nox
             }
         }
         if (refresh)
-            refresh->DirtyViews = refresh->TileMask;
+            refresh->DirtyViews = refresh->StillDirty = refresh->TileMask;
         for (uint32_t slot = 0; slot < m_localShadowLightCount; ++slot)
         {
             LocalShadowRecord& record = m_localShadowRecords[recordOf[slot]];
             LocalShadowLight& entry = m_localShadowLights[slot];
-            if (record.DirtyViews == record.TileMask)
+            if (record.StillDirty == record.TileMask)
                 record.CameraPosition = cameraPosition;
             entry.DrawnViews = std::exchange(record.DirtyViews, 0u);
+            // Changed only in what moves: from the still layer, drawn the first time (a view whose still part changed is drawn whole, once,
+            // and gets its layer when only things on the move touch it).
+            const uint32_t stillDirty = std::exchange(record.StillDirty, 0u);
+            record.StillValid &= ~stillDirty;
+            const uint32_t onlyMoving = entry.DrawnViews & ~stillDirty;
+            entry.MovingViews = stillLayer ? onlyMoving : 0u;
+            entry.MovedRects = record.MovedRects;
+            entry.StillViews = entry.MovingViews & ~record.StillValid;
+            record.StillValid |= entry.StillViews;
+            m_localShadowStillLayer |= onlyMoving != 0 && !drawAll && !voxels;
+            m_localShadowViewsMoving += static_cast<uint32_t>(std::popcount(entry.MovingViews));
             m_localShadowViewsDrawn += static_cast<uint32_t>(std::popcount(entry.DrawnViews));
             const float cell = static_cast<float>(kMinLocalTile) / static_cast<float>(atlasSize), width = static_cast<float>(record.Tile) / static_cast<float>(atlasSize);
             for (uint32_t face = 0; face < record.ViewCount; ++face)
@@ -1258,7 +1288,9 @@ namespace Nox
         const uint32_t blockCount = (entryCount + shaderio::CULL_BLOCK_SIZE - 1) / shaderio::CULL_BLOCK_SIZE;
 
         // Culling per light: a spot light's cone; a cube within its range (its side planes in x / z; an infinite range: everything).
-        std::array<ViewDrawResources, MaxLocalShadowLights> draws{};
+        // Up to three lists a light: everything (its views drawn whole), what stands still, what moves.
+        enum : uint32_t { LayerAll, LayerStill, LayerMoving, LayerCount };
+        std::array<std::array<ViewDrawResources, LayerCount>, MaxLocalShadowLights> draws{};
         std::vector<CullingJob> culling;
         for (uint32_t lightSlot = 0; lightSlot < m_localShadowLightCount; ++lightSlot)
         {
@@ -1285,9 +1317,14 @@ namespace Nox
             std::copy(m_drawBucketStarts.begin(), m_drawBucketStarts.end(), cull.bucketStart);
             cull.entryCount = entryCount;
             cull.blockCount = blockCount;
-            nri::Buffer* cullViewBuffer = &m_localShadowCullViews[frameIndex][lightSlot];
-            memcpy(cullViewBuffer->map(0, sizeof(cull)), &cull, sizeof(cull));
-            cullViewBuffer->unmap();
+            for (uint32_t layer = 0; layer < LayerCount; ++layer)
+            {
+                shaderio::CullView layerCull = cull;
+                layerCull.flags |= layer == LayerStill ? shaderio::CULL_STILL_ONLY : layer == LayerMoving ? shaderio::CULL_MOVING_ONLY : 0u;
+                nri::Buffer& cullViewBuffer = m_localShadowCullViews[frameIndex][layer * MaxLocalShadowLights + lightSlot];
+                memcpy(cullViewBuffer.map(0, sizeof(layerCull)), &layerCull, sizeof(layerCull));
+                cullViewBuffer.unmap();
+            }
 
             // The culling reads the first view's uniforms (the scene tables, the same in every view's copy).
             if (!m_localShadowViewUniforms[frameIndex][entry.FirstView])
@@ -1297,14 +1334,20 @@ namespace Nox
             }
             if (entryCount == 0 || entry.DrawnViews == 0)
                 continue; // (voxels only; nothing to draw again)
-            ViewDrawResources& lightDraws = draws[lightSlot];
-            lightDraws.VisibleInstances = m_renderGraph.CreateBuffer("Local Shadow Visible Instances", { sizeof(uint32_t) * entryCount, NRI_BUFFER_USAGE_STORAGE });
-            lightDraws.Commands = m_renderGraph.CreateBuffer("Local Shadow Draw Commands", { sizeof(shaderio::MeshTasksIndirectCommand) * entryCount, NRI_BUFFER_USAGE_INDIRECT });
-            lightDraws.Counts = m_renderGraph.CreateBuffer("Local Shadow Draw Counts", { sizeof(shaderio::CullCounts), NRI_BUFFER_USAGE_INDIRECT });
-            lightDraws.LateInstances = m_renderGraph.CreateBuffer("Local Shadow Late Instances", { sizeof(uint32_t) * entryCount, NRI_BUFFER_USAGE_STORAGE });
-            const RGBuffer flags = m_renderGraph.CreateBuffer("Local Shadow Cull Flags", { sizeof(uint32_t) * entryCount, NRI_BUFFER_USAGE_STORAGE });
-            const RGBuffer blocks = m_renderGraph.CreateBuffer("Local Shadow Cull Blocks", { sizeof(shaderio::CullBlock) * blockCount, NRI_BUFFER_USAGE_STORAGE });
-            culling.push_back({ lightDraws, flags, blocks, &m_localShadowViewUniforms[frameIndex][entry.FirstView], cullViewBuffer });
+            const std::array<uint32_t, LayerCount> layerViews{ entry.DrawnViews & ~entry.MovingViews, entry.StillViews, entry.MovingViews };
+            for (uint32_t layer = 0; layer < LayerCount; ++layer)
+            {
+                if (layerViews[layer] == 0)
+                    continue;
+                ViewDrawResources& lightDraws = draws[lightSlot][layer];
+                lightDraws.VisibleInstances = m_renderGraph.CreateBuffer("Local Shadow Visible Instances", { sizeof(uint32_t) * entryCount, NRI_BUFFER_USAGE_STORAGE });
+                lightDraws.Commands = m_renderGraph.CreateBuffer("Local Shadow Draw Commands", { sizeof(shaderio::MeshTasksIndirectCommand) * entryCount, NRI_BUFFER_USAGE_INDIRECT });
+                lightDraws.Counts = m_renderGraph.CreateBuffer("Local Shadow Draw Counts", { sizeof(shaderio::CullCounts), NRI_BUFFER_USAGE_INDIRECT });
+                lightDraws.LateInstances = m_renderGraph.CreateBuffer("Local Shadow Late Instances", { sizeof(uint32_t) * entryCount, NRI_BUFFER_USAGE_STORAGE });
+                const RGBuffer flags = m_renderGraph.CreateBuffer("Local Shadow Cull Flags", { sizeof(uint32_t) * entryCount, NRI_BUFFER_USAGE_STORAGE });
+                const RGBuffer blocks = m_renderGraph.CreateBuffer("Local Shadow Cull Blocks", { sizeof(shaderio::CullBlock) * blockCount, NRI_BUFFER_USAGE_STORAGE });
+                culling.push_back({ lightDraws, flags, blocks, &m_localShadowViewUniforms[frameIndex][entry.FirstView], &m_localShadowCullViews[frameIndex][layer * MaxLocalShadowLights + lightSlot] });
+            }
         }
         addCullingDispatchPass("Local Shadow Culling", std::move(culling), entryCount, RGTexture{});
         for (uint32_t view = 0; view < shadows.viewCount; ++view)
@@ -1341,6 +1384,96 @@ namespace Nox
         const float slopeBias = m_shadowSlopeBias;
         if (m_localShadowViewsDrawn == 0)
             return; // the atlas still holds everything
+        // The graph's flipped viewport (RGViewport::FlippedY) on a view's tile.
+        const auto setTile = [this, atlasSize](nri::CommandBuffer& cmd, uint32_t view)
+        {
+            const glm::vec4 rect = m_localShadows.views[view].atlasRect * static_cast<float>(atlasSize);
+            cmd.setViewportWithCount({ rect.x, rect.y + rect.w, rect.z, -rect.w }, 0.0f, 1.0f);
+            cmd.setScissorRect(static_cast<int32_t>(rect.x), static_cast<int32_t>(rect.y), static_cast<uint32_t>(rect.z), static_cast<uint32_t>(rect.w));
+        };
+        // Of a view where only things on the move changed: the texels they left and the ones they cover now.
+        const auto scissorMoved = [this, atlasSize](nri::CommandBuffer& cmd, const LocalShadowLight& entry, uint32_t face)
+        {
+            const glm::vec4 tile = m_localShadows.views[entry.FirstView + face].atlasRect * static_cast<float>(atlasSize);
+            const glm::vec4& moved = entry.MovedRects[face];
+            const glm::ivec2 lo = glm::ivec2(glm::vec2(tile) + glm::max(glm::floor(glm::vec2(moved) * tile.z) - 1.0f, glm::vec2(0.0f)));
+            const glm::ivec2 hi = glm::ivec2(glm::vec2(tile) + glm::min(glm::ceil(glm::vec2(moved.z, moved.w) * tile.z) + 1.0f, glm::vec2(tile.z)));
+            cmd.setScissorRect(lo.x, lo.y, static_cast<uint32_t>(std::max(hi.x - lo.x, 1)), static_cast<uint32_t>(std::max(hi.y - lo.y, 1)));
+        };
+        // A light's culled meshes into the tiles of `views` (a bit each).
+        const auto drawMeshes = [this, setTile, scissorMoved](RGPassContext& context, const LocalShadowLight& entry, const ViewDrawResources& list, uint32_t views,
+                                                              bool moving = false)
+        {
+            if (views == 0)
+                return;
+            nri::CommandBuffer& cmd = context.Cmd();
+            MeshletDrawCursor cursor = beginMeshletDraws(context, list);
+            cursor.taskFlags &= ~shaderio::MESHLET_COUNT_TRIANGLES;
+            // Each face culls its own clusters (the task stage's frustum test against its uniforms).
+            cursor.taskFlags |= shaderio::MESHLET_CULL_FRUSTUM;
+            for (uint32_t face = 0; face < entry.ViewCount; ++face)
+            {
+                if (!(views & (1u << face)))
+                    continue;
+                setTile(cmd, entry.FirstView + face);
+                if (moving)
+                    scissorMoved(cmd, entry, face);
+                cursor.references.matrixReference = bufferReadRef(m_localShadowViewUniforms[frameIndex][entry.FirstView + face]);
+                drawMeshletBucket(cmd, cursor, RenderBucket::Opaque, m_shadowDepthPipeline, NRI_CULL_MODE_NONE, true, false);
+                drawMeshletBucket(cmd, cursor, RenderBucket::OpaqueDoubleSided, m_shadowDepthPipeline, NRI_CULL_MODE_NONE, true, false);
+                drawMeshletBucket(cmd, cursor, RenderBucket::Mask, *shadowDepthMaskPipeline(), NRI_CULL_MODE_NONE, true, false);
+                drawMeshletBucket(cmd, cursor, RenderBucket::MaskDoubleSided, *shadowDepthMaskPipeline(), NRI_CULL_MODE_NONE, true, false);
+                drawMeshletBucket(cmd, cursor, RenderBucket::Unlit, *shadowDepthMaskPipeline(), NRI_CULL_MODE_NONE, true, false);
+                drawMeshletBucket(cmd, cursor, RenderBucket::UnlitDoubleSided, *shadowDepthMaskPipeline(), NRI_CULL_MODE_NONE, true, false);
+            }
+        };
+        const auto endTiles = [atlasSize](nri::CommandBuffer& cmd)
+        {
+            cmd.setDepthBiasEnable(false);
+            cmd.setDepthClampEnable(false);
+            cmd.setViewportWithCount({ 0.0f, static_cast<float>(atlasSize), static_cast<float>(atlasSize), -static_cast<float>(atlasSize) }, 0.0f, 1.0f);
+            cmd.setScissorWithCount({ atlasSize, atlasSize });
+        };
+        const RGTexture stillAtlas = stillLayer ? stillHistory.Textures[0] : RGTexture{};
+        uint32_t stillViews = 0;
+        for (uint32_t lightSlot = 0; lightSlot < shadowedLights; ++lightSlot)
+            stillViews += static_cast<uint32_t>(std::popcount(m_localShadowLights[lightSlot].StillViews));
+        if (stillViews > 0)
+            m_renderGraph.AddPass("Local Light Shadows Still", RGPassFlags::Raster | RGPassFlags::NeverCull,
+                [&](RGBuilder& builder)
+                {
+                    builder.DepthTarget(stillAtlas, stillHistory.WasReset ? NRI_LOAD_OP_CLEAR : NRI_LOAD_OP_LOAD, NRI_STORE_OP_STORE, { 0.0f, 0 });
+                    builder.SetRenderArea({ atlasSize, atlasSize });
+                    ReadGpuScene(builder, resources);
+                    for (uint32_t lightSlot = 0; lightSlot < shadowedLights; ++lightSlot)
+                        if (draws[lightSlot][LayerStill].Commands.IsValid())
+                            ReadViewDraws(builder, draws[lightSlot][LayerStill]);
+                },
+                [this, draws, shadowedLights, slopeBias, setTile, drawMeshes, endTiles](RGPassContext& context)
+                {
+                    nri::CommandBuffer& cmd = context.Cmd();
+                    cmd.setDepthTestEnable(true);
+                    cmd.setDepthWriteEnable(true);
+                    cmd.bindPipeline(NRI_PIPELINE_BIND_POINT_GRAPHICS, m_shadowTileClearPipeline);
+                    cmd.setCullMode(NRI_CULL_MODE_NONE);
+                    cmd.setDepthBiasEnable(false);
+                    cmd.setDepthClampEnable(false);
+                    cmd.setDepthCompareOp(NRI_COMPARE_ALWAYS);
+                    for (uint32_t lightSlot = 0; lightSlot < shadowedLights; ++lightSlot)
+                        for (uint32_t face = 0; face < m_localShadowLights[lightSlot].ViewCount; ++face)
+                            if (m_localShadowLights[lightSlot].StillViews & (1u << face))
+                            {
+                                setTile(cmd, m_localShadowLights[lightSlot].FirstView + face);
+                                nri::drawMeshTasks(cmd, 1, 1, 1);
+                            }
+                    cmd.setDepthCompareOp(NRI_COMPARE_GREATER_OR_EQUAL);
+                    cmd.setDepthClampEnable(true);
+                    cmd.setDepthBiasEnable(slopeBias > 0.0f);
+                    cmd.setDepthBias(0.0f, 0.0f, -slopeBias);
+                    for (uint32_t lightSlot = 0; lightSlot < shadowedLights; ++lightSlot)
+                        drawMeshes(context, m_localShadowLights[lightSlot], draws[lightSlot][LayerStill], m_localShadowLights[lightSlot].StillViews);
+                    endTiles(cmd);
+                });
         // (never culled: the records say that these tiles are drawn)
         m_renderGraph.AddPass("Local Light Shadows", RGPassFlags::Raster | RGPassFlags::NeverCull,
             [&](RGBuilder& builder)
@@ -1349,15 +1482,18 @@ namespace Nox
                 builder.SetRenderArea({ atlasSize, atlasSize });
                 ReadGpuScene(builder, resources);
                 ReadIfValid(builder, resources.SkinnedVertices);
+                if (m_localShadowViewsMoving > 0)
+                    builder.Read(stillAtlas);
                 for (uint32_t lightSlot = 0; lightSlot < shadowedLights; ++lightSlot)
                 {
-                    if (entryCount > 0 && m_localShadowLights[lightSlot].DrawnViews != 0)
-                        ReadViewDraws(builder, draws[lightSlot]);
+                    for (const uint32_t layer : { LayerAll, LayerMoving })
+                        if (draws[lightSlot][layer].Commands.IsValid())
+                            ReadViewDraws(builder, draws[lightSlot][layer]);
                     if (voxels)
                         readVoxelPointLists(builder, voxelLists[lightSlot]);
                 }
             },
-            [this, draws, shadowedLights, atlasSize, slopeBias, entryCount, voxels, voxelLists, drawAll](RGPassContext& context)
+            [this, draws, shadowedLights, atlasSize, slopeBias, entryCount, voxels, voxelLists, drawAll, stillAtlas, setTile, scissorMoved, drawMeshes, endTiles](RGPassContext& context)
             {
                 nri::CommandBuffer& cmd = context.Cmd();
                 cmd.setDepthTestEnable(true);
@@ -1366,13 +1502,6 @@ namespace Nox
                 // did not, and wrote nothing on those frames (the user's flicker: the self-check saw the light's tile empty, then full,
                 // with the same culled bricks; chunk boundaries move with the passes' recording times, so it changed with the view).
                 cmd.setDepthWriteEnable(true);
-                // The graph's flipped viewport (RGViewport::FlippedY) on a view's tile.
-                const auto setTile = [&](uint32_t view)
-                {
-                    const glm::vec4 rect = m_localShadows.views[view].atlasRect * static_cast<float>(atlasSize);
-                    cmd.setViewportWithCount({ rect.x, rect.y + rect.w, rect.z, -rect.w }, 0.0f, 1.0f);
-                    cmd.setScissorRect(static_cast<int32_t>(rect.x), static_cast<int32_t>(rect.y), static_cast<uint32_t>(rect.z), static_cast<uint32_t>(rect.w));
-                };
                 if (!drawAll)
                 {
                     // Only the tiles drawn again are emptied.
@@ -1383,9 +1512,31 @@ namespace Nox
                     cmd.setDepthCompareOp(NRI_COMPARE_ALWAYS);
                     for (uint32_t lightSlot = 0; lightSlot < shadowedLights; ++lightSlot)
                         for (uint32_t face = 0; face < m_localShadowLights[lightSlot].ViewCount; ++face)
-                            if (m_localShadowLights[lightSlot].DrawnViews & (1u << face))
+                            if (m_localShadowLights[lightSlot].DrawnViews & ~m_localShadowLights[lightSlot].MovingViews & (1u << face))
                             {
-                                setTile(m_localShadowLights[lightSlot].FirstView + face);
+                                setTile(cmd, m_localShadowLights[lightSlot].FirstView + face);
+                                nri::drawMeshTasks(cmd, 1, 1, 1);
+                            }
+                }
+                if (m_localShadowViewsMoving > 0)
+                {
+                    // The others start from what stands still in them: the same texels of the still atlas.
+                    cmd.bindPipeline(NRI_PIPELINE_BIND_POINT_GRAPHICS, m_shadowMapScrollPipeline);
+                    cmd.setCullMode(NRI_CULL_MODE_NONE);
+                    cmd.setDepthBiasEnable(false);
+                    cmd.setDepthClampEnable(false);
+                    cmd.setDepthCompareOp(NRI_COMPARE_ALWAYS);
+                    shaderio::PushConstantShadowMapScroll push{};
+                    push.matrixReference = bufferReadRef(m_uniformBuffers[frameIndex]);
+                    push.previousTextureIndex = context.Slot(stillAtlas);
+                    push.resolution = atlasSize;
+                    cmd.pushData(&push, sizeof(push));
+                    for (uint32_t lightSlot = 0; lightSlot < shadowedLights; ++lightSlot)
+                        for (uint32_t face = 0; face < m_localShadowLights[lightSlot].ViewCount; ++face)
+                            if (m_localShadowLights[lightSlot].MovingViews & (1u << face))
+                            {
+                                setTile(cmd, m_localShadowLights[lightSlot].FirstView + face);
+                                scissorMoved(cmd, m_localShadowLights[lightSlot], face);
                                 nri::drawMeshTasks(cmd, 1, 1, 1);
                             }
                 }
@@ -1398,21 +1549,13 @@ namespace Nox
                     const LocalShadowLight& entry = m_localShadowLights[lightSlot];
                     if (entry.DrawnViews == 0)
                         continue;
-                    MeshletDrawCursor cursor{};
-                    if (entryCount > 0)
+                    if (voxels)
                     {
-                        cursor = beginMeshletDraws(context, draws[lightSlot]);
-                        cursor.taskFlags &= ~shaderio::MESHLET_COUNT_TRIANGLES;
-                        // Each face culls its own clusters (the task stage's frustum test against its uniforms).
-                        cursor.taskFlags |= shaderio::MESHLET_CULL_FRUSTUM;
-                    }
-                    for (uint32_t view = entry.FirstView; view < entry.FirstView + entry.ViewCount; ++view)
-                    {
-                        if (!(entry.DrawnViews & (1u << (view - entry.FirstView))))
-                            continue;
-                        setTile(view);
-                        if (voxels)
+                        for (uint32_t view = entry.FirstView; view < entry.FirstView + entry.ViewCount; ++view)
                         {
+                            if (!(entry.DrawnViews & (1u << (view - entry.FirstView))))
+                                continue;
+                            setTile(cmd, view);
                             // The light's voxel bricks into this view's tile (no depth bias: the shader writes their depth, with the
                             // slope bias applied by hand); the near ones with all faces and exact depth.
                             cmd.setDepthBiasEnable(false);
@@ -1420,23 +1563,14 @@ namespace Nox
                                                  glm::vec3(m_lightBufferObjects[entry.LightIndex].position), m_localShadows.views[view].texelPerDepth,
                                                  slopeBias, m_voxelShadowNearPipeline, m_voxelShadowPipeline);
                             cmd.setDepthBiasEnable(slopeBias > 0.0f);
-                            cursor.boundPipeline = nullptr; // (it bound the voxel pipelines: the meshes' is bound again -- see the probe capture)
                         }
-                        if (entryCount == 0)
-                            continue;
-                        cursor.references.matrixReference = bufferReadRef(m_localShadowViewUniforms[frameIndex][view]);
-                        drawMeshletBucket(cmd, cursor, RenderBucket::Opaque, m_shadowDepthPipeline, NRI_CULL_MODE_NONE, true, false);
-                        drawMeshletBucket(cmd, cursor, RenderBucket::OpaqueDoubleSided, m_shadowDepthPipeline, NRI_CULL_MODE_NONE, true, false);
-                        drawMeshletBucket(cmd, cursor, RenderBucket::Mask, *shadowDepthMaskPipeline(), NRI_CULL_MODE_NONE, true, false);
-                        drawMeshletBucket(cmd, cursor, RenderBucket::MaskDoubleSided, *shadowDepthMaskPipeline(), NRI_CULL_MODE_NONE, true, false);
-                        drawMeshletBucket(cmd, cursor, RenderBucket::Unlit, *shadowDepthMaskPipeline(), NRI_CULL_MODE_NONE, true, false);
-                        drawMeshletBucket(cmd, cursor, RenderBucket::UnlitDoubleSided, *shadowDepthMaskPipeline(), NRI_CULL_MODE_NONE, true, false);
                     }
+                    if (entryCount == 0)
+                        continue;
+                    drawMeshes(context, entry, draws[lightSlot][LayerAll], entry.DrawnViews & ~entry.MovingViews);
+                    drawMeshes(context, entry, draws[lightSlot][LayerMoving], entry.MovingViews, true);
                 }
-                cmd.setDepthBiasEnable(false);
-                cmd.setDepthClampEnable(false);
-                cmd.setViewportWithCount({ 0.0f, static_cast<float>(atlasSize), static_cast<float>(atlasSize), -static_cast<float>(atlasSize) }, 0.0f, 1.0f);
-                cmd.setScissorWithCount({ atlasSize, atlasSize });
+                endTiles(cmd);
             });
 
         if (voxels && m_voxelCoveragePipeline)

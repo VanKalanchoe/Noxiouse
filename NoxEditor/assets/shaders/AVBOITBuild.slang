@@ -2,65 +2,70 @@
 
 // AVBOIT's two compute steps (OITShared.slang has the whole method; Renderer::addAVBOITPasses runs them).
 
-// Is any of the finest virtual slices in [v << shift, (v + 1) << shift) occupied?
-bool avboit_virtual_occupied(uint words[AVBOIT_VIRTUAL_SLICES / 32], uint v, uint shift)
+// Every second bit of x, packed into the low half.
+uint avboit_even_bits(uint x)
 {
-    const uint first = v << shift;
-    const uint size = 1u << shift;
-    if (size >= 32u)
-    {
-        for (uint w = first >> 5u; w < (first + size) >> 5u; ++w)
-        {
-            if (words[w] != 0u)
-                return true;
-        }
-        return false;
-    }
-    const uint mask = ((1u << size) - 1u) << (first & 31u);
-    return (words[first >> 5u] & mask) != 0u;
+    x &= 0x55555555u;
+    x = (x | (x >> 1u)) & 0x33333333u;
+    x = (x | (x >> 2u)) & 0x0F0F0F0Fu;
+    x = (x | (x >> 4u)) & 0x00FF00FFu;
+    return (x | (x >> 8u)) & 0x0000FFFFu;
 }
 
 // 2. the depth warp: the finest virtual resolution whose occupied slices fit the physical ones (halved until they do), each occupied
-// virtual slice one physical slice in order, an empty one pointing at where the next occupied one starts. One thread: 1024 slices.
+// virtual slice one physical slice in order, an empty one pointing at where the next occupied one starts. A thread per slice, each
+// from the occupancy bits alone (one thread for all 1024 kept the whole GPU waiting for it).
 [shader("compute")]
-[numthreads(1, 1, 1)]
-void lutMain(uniform PushConstantAVBOIT pushConstant)
+[numthreads(64, 1, 1)]
+void lutMain(uint3 id : SV_DispatchThreadID, uniform PushConstantAVBOIT pushConstant)
 {
     UniformBufferObject ubo = loadUbo(pushConstant.matrixReference);
     BufferRef<uint> occupancy = BufferRef<uint>(ubo.avboitOccupancyReference);
     RWBufferRef<uint> warp = RWBufferRef<uint>(ubo.avboitLutReference);
 
-    uint words[AVBOIT_VIRTUAL_SLICES / 32];
-    for (uint w = 0; w < AVBOIT_VIRTUAL_SLICES / 32u; ++w)
+    static const uint WordCount = AVBOIT_VIRTUAL_SLICES / 32u;
+    uint words[WordCount];
+    uint count = 0;
+    for (uint w = 0; w < WordCount; ++w)
+    {
         words[w] = occupancy[w];
+        count += countbits(words[w]);
+    }
 
     const uint budget = max(ubo.avboitSlices, 1u);
     uint shift = 0;
-    for (; shift < 10u; ++shift)
+    while (shift < 10u && count > budget)
     {
-        const uint virtualCount = AVBOIT_VIRTUAL_SLICES >> shift;
-        uint count = 0;
-        for (uint v = 0; v < virtualCount; ++v)
-            count += avboit_virtual_occupied(words, v, shift) ? 1u : 0u;
-        if (count <= budget)
-            break;
+        // Half the resolution: a slice is occupied where one of its two was.
+        ++shift;
+        count = 0;
+        for (uint w = 0; w < WordCount / 2u; ++w)
+        {
+            const uint low = words[w * 2u], high = words[w * 2u + 1u];
+            words[w] = avboit_even_bits(low | (low >> 1u)) | (avboit_even_bits(high | (high >> 1u)) << 16u);
+            count += countbits(words[w]);
+        }
+        for (uint w = WordCount / 2u; w < WordCount; ++w)
+            words[w] = 0u;
     }
 
     const uint virtualCount = AVBOIT_VIRTUAL_SLICES >> shift;
-    uint physical = 0;
-    for (uint v = 0; v < virtualCount; ++v)
+    const uint v = id.x;
+    if (v < virtualCount)
     {
-        if (avboit_virtual_occupied(words, v, shift))
-        {
-            warp.Store(4u + v, physical | 0x80000000u);
-            ++physical;
-        }
-        else
-            warp.Store(4u + v, physical);
+        uint physical = 0;
+        for (uint w = 0; w < v / 32u; ++w)
+            physical += countbits(words[w]);
+        const uint bit = 1u << (v & 31u);
+        physical += countbits(words[v / 32u] & (bit - 1u));
+        warp.Store(4u + v, (words[v / 32u] & bit) != 0u ? physical | 0x80000000u : physical);
     }
-    warp.Store(0u, shift);
-    warp.Store(1u, virtualCount);
-    warp.Store(2u, physical);
+    if (v == 0u)
+    {
+        warp.Store(0u, shift);
+        warp.Store(1u, virtualCount);
+        warp.Store(2u, count);
+    }
 }
 
 // 4. integration: per column, the extinction summed front to back; layer p of the volume is the transmittance in front of slice p

@@ -221,7 +221,9 @@ namespace Nox
         // What a light probe's capture leaves out (GpuInstanceNotCaptured; changes to it are none a capture sees): deformed instances --
         // they never stay where they were captured -- and dark ones of less than this radius (render space units).
         void SetCaptureMinimumRadius(float radius);
-        void TakeChangedBounds(std::vector<glm::vec4>& outSpheres, uint32_t& outChangedCount, bool& outMoved, bool& outLost);
+        // outStillCount: the first ones changed what stands still (outChangedCount of them seen by captures), the rest are only things on
+        // the move (GpuInstanceMoving): a shadow map that keeps the still ones apart redraws just the moving ones for those.
+        void TakeChangedBounds(std::vector<glm::vec4>& outSpheres, uint32_t& outChangedCount, uint32_t& outStillCount, bool& outMoved, bool& outLost);
 
         // Per frame, main thread before recording.
         // The draw list every view culls: instance slots in bucket order (transparent buckets back to front), outBucketStarts
@@ -310,7 +312,10 @@ namespace Nox
             if (state.Distant)
                 return;
             // (what a capture leaves out: only the shadows' business)
-            if ((m_Instances.Get(static_cast<uint32_t>(&state - m_InstanceStates.data())).flags & shaderio::GpuInstanceNotCaptured) != 0)
+            const uint32_t flags = m_Instances.Get(static_cast<uint32_t>(&state - m_InstanceStates.data())).flags;
+            if ((flags & shaderio::GpuInstanceMoving) != 0)
+                m_ChangedMoving.push_back(state.PosedSphere.w > 0.0f ? state.PosedSphere : state.WorldSphere);
+            else if ((flags & shaderio::GpuInstanceNotCaptured) != 0)
                 m_ChangedUncaptured.push_back(state.PosedSphere.w > 0.0f ? state.PosedSphere : state.WorldSphere);
             else
                 MarkChanged(state.WorldSphere);
@@ -339,6 +344,7 @@ namespace Nox
         std::set<uint32_t> m_SkinnedInstances;
         std::vector<std::shared_ptr<const SkinBounds>> m_MeshSkinBounds; // by mesh slot
         std::vector<glm::vec4> m_ChangedUncaptured; // changes no capture sees (MarkChanged, UpdatePosedBounds)
+        std::vector<glm::vec4> m_ChangedMoving;     // changes of what is on the move (GpuInstanceMoving)
         float m_CaptureMinimumRadius = 0.0f;
         std::vector<uint32_t> m_Restless; // instance slots with InstanceState::Restless
         void RefreshCaptured(uint32_t instanceSlot);

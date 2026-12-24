@@ -83,6 +83,14 @@ bool gbuffer_subsurface(float encoded)
     return (flags & GBufferModelMask) == 0u && (flags & GBufferSubsurface) != 0u;
 }
 
+// More than the plain model: lobes, toon or subsurface (not unlit and Custom Lit pixels).
+bool gbuffer_extended_shading(float encoded)
+{
+    const uint flags = gbuffer_flags(encoded);
+    const uint model = flags & GBufferModelMask;
+    return model == GBufferToon || (model == 0u && flags != 0u);
+}
+
 // Subsurface shading model settings packed into the G-buffer lobe target (RGBA32_UINT, step R1).
 struct SubsurfaceSettings
 {

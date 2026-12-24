@@ -994,6 +994,10 @@ namespace Nox
         void setSSGISteps(uint32_t steps) { m_ssgiSteps = std::clamp(steps, 4u, 64u); }
         uint32_t getSSGISteps() const { return m_ssgiSteps; }
         // One ray pixel of each 2 x 2 block (another every frame) instead of every pixel: a quarter of the cost, filtered back.
+        // Ambient occlusion (GTAO), reflections (SSR) and the screen-space GI's denoiser at a quarter of the pixels, brought back to all of them
+        // along depth and normals. Every raster quality preset; off: every pixel, about 1.2 ms more on an RTX 3070 at 1440p (DLSS Quality).
+        void setHalfResolutionEffects(bool half) { m_halfResolutionEffects = half; }
+        bool getHalfResolutionEffects() const { return m_halfResolutionEffects; }
         void setSSGIHalfResolution(bool half) { m_ssgiHalfResolution = half; }
         bool getSSGIHalfResolution() const { return m_ssgiHalfResolution; }
         void setSSGIDistance(float distance) { m_ssgiDistanceMeters = std::clamp(WorldUnits::ToMeters(distance), 0.1f, 100.0f); }
@@ -1043,6 +1047,9 @@ namespace Nox
         float getVolumetricFogDistance() const { return WorldUnits::FromMeters(m_volumetricFogDistanceMeters); }
         void setVolumetricFogSlices(uint32_t slices) { m_volumetricFogSlices = std::clamp(slices, 16u, 128u); }
         uint32_t getVolumetricFogSlices() const { return m_volumetricFogSlices; }
+        // Pixels a froxel is wide and high (as UE's r.VolumetricFog.GridPixelSize: 16, Epic 8): half as wide costs four times as much.
+        void setVolumetricFogCellPixels(uint32_t pixels) { m_volumetricFogCellPixels = std::clamp(pixels, 4u, 32u); }
+        uint32_t getVolumetricFogCellPixels() const { return m_volumetricFogCellPixels; }
         void setVolumetricFogAnisotropy(float g) { m_volumetricFogAnisotropy = std::clamp(g, -0.9f, 0.9f); }
         float getVolumetricFogAnisotropy() const { return m_volumetricFogAnisotropy; }
         void setVolumetricFogExtinctionScale(float scale) { m_volumetricFogExtinctionScale = std::clamp(scale, 0.0f, 100.0f); }
@@ -1112,6 +1119,7 @@ namespace Nox
         // This frame's local lights with a shadow map and their views (stats).
         uint32_t getLocalShadowLightCount() const { return m_localShadowLightCount; }
         uint32_t getLocalShadowViewsDrawn() const { return m_localShadowViewsDrawn; }
+        uint32_t getLocalShadowViewsMoving() const { return m_localShadowViewsMoving; } // of them, drawn over their still layer
         uint32_t getLocalShadowViewCount() const { return m_localShadows.viewCount; }
         // Same reasoning as setRayTracingShadows above -- the NRD reflection denoiser pass is gated on
         // this flag, so toggling it needs a clean history reset too.
@@ -1514,6 +1522,9 @@ namespace Nox
         bool isDLSSEnabled() const { return m_dlssEnabled; }
         void setUpscaleMode(nri::UpscalerMode mode);
         nri::UpscalerMode getUpscaleMode() const { return m_dlssMode; }
+        // DLSS Super Resolution's network (NriUpscalerModel): the best for the mode, or the fast one.
+        void setUpscaleModel(nri::UpscalerModel model);
+        nri::UpscalerModel getUpscaleModel() const { return m_dlssModel; }
         bool isDLSSSupported() const
         {
             return static_cast<bool>(m_dlssSR);
@@ -2034,7 +2045,7 @@ namespace Nox
         void addLight2DShadowPass();
         void addOverlay2DPass();
         void addGameUIPass();
-        void addUIScreenEffectPasses(RGTexture layer, RGTexture scene, const UIScreenEffect& effect);
+        void addUIScreenEffectPasses(RGTexture layer, RGTexture scene, const UIScreenEffect& effect, const NoxUI::UIDrawList& drawn);
         // Editor: the selected instances drawn again without camera jitter into a display-resolution mask the outline reads.
         void addSelectionMaskPass();
         void addOutlinePass();
@@ -2158,6 +2169,8 @@ namespace Nox
         nri::Pipeline m_deferredLightingPipeline{};
         nri::Pipeline m_deferredLightingNoRTPipeline{};
         nri::Pipeline m_deferredLightingRasterLeanPipeline{};
+        nri::Pipeline m_deferredLightingRasterPlainPipeline{};    // without rays: the pixels of the plain model ...
+        nri::Pipeline m_deferredLightingRasterExtendedPipeline{}; // ... then the ones with lobes, toon, subsurface
         // SSAO: mutually exclusive with a future RTAO (both would only ever feed the same occlusion slot -- see
         // PushConstantSSAO's comment in shaderIO.h), so this is a plain toggle, not an enum with only one real member.
         nri::Pipeline m_ssaoPipeline{};
@@ -2646,6 +2659,7 @@ namespace Nox
         // m_frameChangedBoundsStatic changed, the rest are deformed instances.
         std::vector<glm::vec4> m_frameChangedBounds;
         uint32_t m_frameChangedBoundsStatic = 0;
+        uint32_t m_frameChangedBoundsStill = 0; // the first ones that changed what stands still; the rest are things on the move
         SceneChange m_lastSceneChange;
         bool m_frameOriginMoved = false; // the render origin moved (every render-space position did)
         bool m_frameBoundsLost = true;   // more changed than was tracked: anything may have
@@ -2661,6 +2675,9 @@ namespace Nox
             uint32_t FirstView = 0;
             uint32_t ViewCount = 0;
             uint32_t DrawnViews = 0; // bit per view: drawn this frame, the others still hold what they show
+            uint32_t MovingViews = 0; // of them, the ones where only things on the move changed: the still layer, copied, and those over it
+            std::array<glm::vec4, 6> MovedRects{}; // LocalShadowRecord's: only that much of a moving view is drawn
+            uint32_t StillViews = 0;  // of those, the ones whose still layer has to be drawn first
         };
         // A light's tiles in the atlas, kept from frame to frame (a light out of sight keeps them while nobody needs the room): a tile is
         // drawn again when something in its view changed, when the light did, or when the camera came so much closer that the meshes'
@@ -2672,6 +2689,9 @@ namespace Nox
             uint32_t ViewCount = 0;
             uint32_t TileMask = 0;   // the views with a tile
             uint32_t DirtyViews = 0;
+            uint32_t StillDirty = 0; // changed in what stands still: all of it is drawn again
+            uint32_t StillValid = 0; // the still layer (the same tiles of m_localShadowStill...) holds the view without what moves
+            std::array<glm::vec4, 6> MovedRects{}; // where things on the move changed since it was drawn: min x, y, max x, y in the tile (0..1)
             std::array<glm::uvec2, 6> Cells{};
             std::array<glm::mat4, 6> ViewProjections{};
             glm::vec3 CameraPosition{ 0.0f }; // when all of it was last drawn
@@ -2685,9 +2705,11 @@ namespace Nox
         uint64_t m_localShadowPageEvents = 0;
         bool m_localShadowsKept = false; // last frame's records saw every change of the scene
         uint32_t m_localShadowViewsDrawn = 0;
+        uint32_t m_localShadowViewsMoving = 0; // of them, copied from the still layer
+        bool m_localShadowStillLayer = false;  // the second atlas is there (made when something first moves in a lamp's light)
         std::array<std::array<nri::Buffer, shaderio::MaxLocalShadowViews>, MAX_FRAMES_IN_FLIGHT> m_localShadowViewUniforms;
         std::array<std::array<void*, shaderio::MaxLocalShadowViews>, MAX_FRAMES_IN_FLIGHT> m_localShadowViewUniformsMapped{};
-        std::array<std::array<nri::Buffer, MaxLocalShadowLights>, MAX_FRAMES_IN_FLIGHT> m_localShadowCullViews;
+        std::array<std::array<nri::Buffer, 3 * MaxLocalShadowLights>, MAX_FRAMES_IN_FLIGHT> m_localShadowCullViews; // all, still, moving
         std::array<nri::Buffer, MAX_FRAMES_IN_FLIGHT> m_localShadowBuffers;
         std::array<void*, MAX_FRAMES_IN_FLIGHT> m_localShadowBuffersMapped{};
         std::array<nri::Buffer, MAX_FRAMES_IN_FLIGHT> m_localShadowLightViewBuffers;
@@ -2855,6 +2877,7 @@ namespace Nox
         bool m_volumetricFog = false;
         float m_volumetricFogDistanceMeters = 64.0f;
         uint32_t m_volumetricFogSlices = 64;
+        uint32_t m_volumetricFogCellPixels = 16;
         float m_volumetricFogAnisotropy = 0.2f;
         float m_volumetricFogExtinctionScale = 1.0f;
         glm::vec3 m_volumetricFogAlbedo{ 1.0f };
@@ -2953,10 +2976,12 @@ namespace Nox
         uint32_t m_ssrHistoryIndex = 0; // the history slot last frame wrote (this frame reads it)
         bool m_ssrHistoryValid = false; // it holds a lit scene (written last frame at this size)
         nri::Pipeline m_ssgiTracePipeline;
+        nri::Pipeline m_ssgiUpsamplePipeline{};
         nri::Pipeline m_ssgiDenoisePipeline;
         bool m_ssgiEnabled = false;
         uint32_t m_ssgiRays = 2;
         bool m_ssgiHalfResolution = true;
+        bool m_halfResolutionEffects = true;
         uint32_t m_ssgiSteps = 16;
         float m_ssgiDistanceMeters = 5.0f;
         uint32_t m_ssgiHistoryIndex = 0;
@@ -3073,6 +3098,7 @@ namespace Nox
             bool oitTargetsCreated = false; // resources.OITAccum / OITReveal exist this frame
             bool oitWritten = false;        // something was drawn into them (the next writer loads, the composite runs)
             bool avboitAdded = false;       // AVBOIT's volume is built this frame (the shading passes weight by it)
+            uint32_t occlusionStep = 1;     // it did so for one pixel of each step x step block (Half-Resolution Effects)
             bool occlusionRawAdded = false; // SSAO or RTAO wrote resources.SSAORaw this frame (never both)
             bool ssaoAdded = false;         // resources.SSAO (the blurred result) is valid this frame
             bool dlssAdded = false;
@@ -3894,6 +3920,7 @@ namespace Nox
         bool m_dlssEnabled = false;
         // RTXPT realtime defaults to DLSS-RR at Balanced resolution. DLSS itself remains opt-in in Nox.
         nri::UpscalerMode m_dlssMode = NRI_UPSCALER_MODE_BALANCED;
+        nri::UpscalerModel m_dlssModel = NRI_UPSCALER_MODEL_BEST;
         bool m_pendingRenderResolutionUpdate = false;
         bool m_dlssRayReconstructionEnabled = true;
 

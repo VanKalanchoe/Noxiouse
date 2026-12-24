@@ -20,6 +20,15 @@ namespace Nox
         cmd.resourceBarriers(std::span<const nri::TextureBarrierDesc>(&barrier, 1), {});
     }
 
+    // The render area of a pass that shades one pixel of each step x step block.
+    template <class Extent>
+    Extent TracedExtent(Extent extent, uint32_t step)
+    {
+        extent.width = (extent.width + step - 1) / step;
+        extent.height = (extent.height + step - 1) / step;
+        return extent;
+    }
+
     // What one view draws (§5.6): its visible instance slots, one indirect command per visible instance and the draw
     // count per bucket, written by that view's instance culling.
     struct ViewDrawResources

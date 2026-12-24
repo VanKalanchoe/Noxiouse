@@ -5,7 +5,7 @@
 // the transmittance in front of it (OITShared.slang has the whole method):
 //   AVBOIT Clear      the buffers (occupancy, overflow, extinction)
 //   AVBOIT Occupancy  the surfaces at the volume's resolution: the virtual depth slices they are in
-//   AVBOIT Depth Warp one thread: the virtual resolution that fits the physical slices, empty depth ranges skipped
+//   AVBOIT Depth Warp the virtual resolution that fits the physical slices, empty depth ranges skipped
 //   AVBOIT Splat      the surfaces again: their extinction per color channel into the two slices around them
 //   AVBOIT Integrate  front to back per column: the transmittance volume (RGBA8 array, slices + 1 layers)
 // The buffers and the volume are the renderer's own (sized for the render size and slices, made again when they change); each
@@ -256,7 +256,7 @@ namespace Nox
                 push.matrixReference = uniforms;
                 cmd.bindPipeline(NRI_PIPELINE_BIND_POINT_COMPUTE, m_avboitLutPipeline);
                 cmd.pushData(&push, sizeof(push));
-                cmd.dispatch(1, 1, 1);
+                cmd.dispatch(shaderio::AVBOIT_VIRTUAL_SLICES / 64, 1, 1);
                 cmd.executionBarrier(); // the splat reads it
             });
 

@@ -1,5 +1,5 @@
 // Volumetric fog (RS6, docs/Backlog_2026.md "Raster versions of the RT features"; Settings > Volumetric Fog): UE5's volumetric fog on
-// the exponential height fog (VolumetricFog.slang). A froxel grid (8 x 8 pixels a cell, `slices` along the view ray out to its
+// the exponential height fog (VolumetricFog.slang). A froxel grid (16 x 16 pixels a cell by default, `slices` along the view ray out to its
 // distance) lit per froxel -- the sun with its shadow maps (or a ray with RT shadows), point / spot lights with their atlas shadow maps,
 // the sky around -- at a depth that moves every frame, blended with last frame's, then integrated along each column. HeightFog.slang
 // applies it in front of the height fog (which then starts where the volume ends) for the lit scene, the sky and the forward passes.
@@ -10,11 +10,6 @@
 
 namespace Nox
 {
-    namespace
-    {
-        constexpr uint32_t FogTileSize = 8; // pixels per froxel side
-    }
-
     void Renderer::createVolumetricFogPipelines(bool forceCompile)
     {
         nri::PipelineDesc desc{};
@@ -46,7 +41,8 @@ namespace Nox
         }
 
         // The grid for this render size; new textures when it changes (the history starts over).
-        const glm::uvec3 grid((m_frame.renderExtent.width + FogTileSize - 1) / FogTileSize, (m_frame.renderExtent.height + FogTileSize - 1) / FogTileSize,
+        const uint32_t cell = m_volumetricFogCellPixels;
+        const glm::uvec3 grid((m_frame.renderExtent.width + cell - 1) / cell, (m_frame.renderExtent.height + cell - 1) / cell,
                               m_volumetricFogSlices);
         if (grid != m_fogGrid || !m_fogIntegrated)
         {

@@ -59,7 +59,7 @@ float gtao_acos(float x)
 float fragMain(MSOutput input, uniform PushConstantGTAO pushConstant) : SV_Target0
 {
     UniformBufferObject ubo = loadUbo(pushConstant.matrixReference);
-    const int2 pixelCoord = int2(input.pos.xy);
+    const int2 pixelCoord = min(int2(input.pos.xy) * int(pushConstant.traceStep), int2(pushConstant.viewportSize) - 1);
     Texture2D<float> depthTex = Texture2D<float>.Handle(uint2(ubo.imageHeapIndexOffset + pushConstant.depthTextureIndex, 0));
     const float depth = depthTex.Load(int3(pixelCoord, 0)).r;
     if (depth <= 0.0) // reverse-Z background

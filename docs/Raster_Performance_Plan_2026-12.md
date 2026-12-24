@@ -1,0 +1,83 @@
+# Raster performance plan (2026-12-24)
+
+Status: **steps 1, 2 and 4 built, step 5 measured and dropped, steps 3 and 6 replaced by cheaper changes (see Results).** The goal of
+120 FPS at the firing desk is **not** reached. Rule: the same picture for less work. Quality presets are an addition, not the way there.
+
+## Results (evening of 2026-12-24)
+RTX 3070, 2560 x 1392, Raster High (no ray tracing), Vulkan. Runs vary by 1-2 ms.
+
+| Place | Before | Now |
+|---|---|---|
+| Firing desk, no upscaler | 46 FPS | 60-65 |
+| Firing desk, DLSS Quality | 74 | 86-92 (fast model 99-102) |
+| Desk from above, no upscaler | not measured | 63-66 |
+| Desk from above, DLSS Quality | 78 | 97 (fast model 98-103) |
+| Start, no upscaler | not measured | 110-118 |
+| Bistro in Facerun, two views of the street, no upscaler | not measured | 46 and 59 |
+| The same, DLSS Quality | not measured | 81 and 92 |
+
+- **Step 1, lighting per kind of pixel:** built as two pipelines (plain / extended), not as sorted tiles.
+- **Step 2, lamp shadows in two layers:** built. Measured with mobs walking through the light.
+- **Step 3, taps only at edges:** only the "fully covered" way out was built; leaving out weak lights brought nothing.
+- **Step 4, interface glow:** built, only over the pixels that hold interface.
+- **Step 5, work beside each other:** fog and probe relighting on the compute queue brought nothing: the graphics card is already busy all
+  the time. Dropped.
+- **Step 6, one pass for occlusion and indirect light:** not built. GTAO and SSR run at half resolution instead (SSGI already did).
+- **Added:** contact shadow steps by their length on screen (0.4-0.7 ms), fog cells by pixels (**Cell Size (Pixels)**), DLSS **Model**
+  Best / Fast.
+- **Tried, no gain, taken out:** one-tap normal variance in the G-buffer. The glass shader has no single expensive part.
+- **DirectX 12:** works again, but is slower than Vulkan at the desk (66 against 86-92 FPS with DLSS Quality). Not looked into.
+
+## Target
+RTX 3070, 2560 x 1392, Raster High, the slowest place of the lab (the firing desk). Now: 74 FPS with DLSS Quality (13.5 ms), 46 without
+DLSS (21.6 ms), Raster Medium 90 (11.1 ms).
+
+A production game for comparison: Call of Duty: Black Ops 6, 2560 x 1440, Extreme, no upscaling (TechPowerUp's review): RTX 3070 62 FPS,
+RTX 3090 92. Other settings and another scene, so an orientation, not a benchmark against us.
+
+| Preset | Now | Target |
+|---|---|---|
+| Raster Medium, DLSS Quality | 90 | **120** |
+| Raster High, DLSS Quality | 74 | **100 with steps 1-5, 120 with step 6** |
+| Raster High, no DLSS | 46 | **62 (Black Ops 6 Extreme)** |
+
+## Where the 13.5 ms go
+About 5.9 ms do not depend on the resolution (DLSS 1.5, local shadow maps 1.0, light probes 0.6, interface 0.5, ...), 7.5 ms do.
+The render graph runs all 61 passes one after another: their sum (13.45) is the frame (13.51), and no raster pass uses the compute queue.
+
+Deferred lighting, by taking parts of the shader out (the same place, one run):
+
+| Shader | ms |
+|---|---|
+| as it is | 2.80 |
+| without debug views and the shading models and paths the lab does not use | 2.10 |
+| the same, without local shadow lookups | 1.06 |
+| the same, without lights | 0.67 |
+
+So 0.7 ms are paid for code that no pixel here runs, and about 1.0 ms for looking up lamp shadows (up to 16 taps, plus the blocker search).
+
+## Steps (the savings are estimates except where "measured" is written)
+1. **One lighting shader per kind of pixel** (as Unreal classifies screen tiles by shading model): a compute pass sorts 8 x 8 tiles into
+   plain / extended (clear coat, sheen, skin, toon) and draws each list with its own variant; debug views become a variant too.
+   0.7 ms measured, less the sorting. Picture: must be identical.
+2. **Lamp shadows in two layers** (as DOOM does since 2016): what stands still is kept in a map of its own, copied, and only what moves is
+   drawn over it. 1.0 -> about 0.3 ms. Picture: must be identical. The sun's cascades already do this for voxels.
+3. **Shadow taps only at shadow edges**: a small map per tile says "all lit" or "all dark" where that is certain; only the rest takes the
+   full filter. About 0.4 ms of the 1.0. Picture: must be identical.
+4. **Interface**: glow and visor effect only over the pixels that hold interface, the glow kept until it changes. 0.5 -> about 0.15 ms.
+5. **Work beside each other**: GTAO, SSGI, fog and skinning (2.2 ms) become compute passes on the compute queue, next to shadow maps and
+   G-buffer. About 0.8 ms; the least certain step, so a prototype with one pass is measured first. Light probe captures get a time budget
+   (about 0.4 ms).
+6. **One pass for occlusion and indirect light**: GTAO and SSGI walk the same depth buffer twice (1.6 ms with their filters); one horizon
+   search gives both. About 0.6 ms. The picture changes a little, so before / after pictures go to the user before it stays.
+
+Steps 1-5: about 3.4 ms, 13.5 -> about 10 ms (100 FPS). Step 6: about 9.5 ms. The rest to 8.3 ms (120 FPS) has to come from the G-buffer
+(1.25), glass (1.0) and DLSS (1.5), and is measured again after step 5; DLSS Balanced instead of Quality is worth about 1 ms.
+
+## Checked after every step
+The desk, the mobs and the view from above (FPS and pass times, before and after), a picture compared pixel by pixel, NoxToolsTest, both
+back ends.
+
+## Not chosen
+- Shorter lamps, fewer lamps, lower resolution as the default: they change the look.
+- Going back to forward rendering: the visibility buffer and G-buffer cost 1.5 ms together and are not the problem.

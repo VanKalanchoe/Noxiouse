@@ -147,6 +147,8 @@ float sun_shadow_map(UniformBufferObject ubo, GpuShadowCascades cascades, float3
         {
             if (i == SHADOW_MAP_FIRST_TAPS && blockerCount <= 0.0)
                 return 1.0;
+            if (i == SHADOW_MAP_FIRST_TAPS && blockerCount >= 4.0 * float(SHADOW_MAP_FIRST_TAPS))
+                return lerp(1.0, 0.0, fade); // covered as far as the widest penumbra reaches
             const float2 offset = shadow_map_tap(shadowMapTapOrder[i], rotation) * searchTexels;
             const float4 depths = map.GatherRed(pointClamp, uv + offset / resolution);
             const float threshold = receiverDepth + (length(offset) + 1.0) * slopeDepthPerTexel;
@@ -261,6 +263,11 @@ bool local_light_shadow_map(UniformBufferObject ubo, uint lightIndex, LightData 
         {
             if (i == SHADOW_MAP_FIRST_TAPS && blockerCount <= 0.0)
                 return true;
+            if (i == SHADOW_MAP_FIRST_TAPS && blockerCount >= 4.0 * float(SHADOW_MAP_FIRST_TAPS))
+            {
+                visibility = 0.0; // covered as far as the widest penumbra reaches: no edge near enough to soften it
+                return true;
+            }
             const float2 offset = shadow_map_tap(shadowMapTapOrder[i], rotation) * maxRadius;
             const float4 depths = atlas.GatherRed(pointClamp, clamp(uv + offset / atlasSize, lo, hi));
             const float4 blocker = step(float4(receiverDepth + (length(offset) + 1.0) * slopeDepthPerTexel), depths);
@@ -291,6 +298,7 @@ bool local_light_shadow_map(UniformBufferObject ubo, uint lightIndex, LightData 
 
 // --- Contact shadows (RS2; UE5's screen space contact shadows) ------------------------------------------------------------------
 
+static const float ContactShadowPixelsPerStep = 6.0;
 // A short ray from the surface towards the light (L, at most maxLength) marched through the camera's depth buffer: 0 where something
 // on screen covers it within a thickness, else 1. The detail a shadow map's texels miss (a hand on a table, grass blades, creases);
 // what is off screen or behind the visible surface casts nothing here. Perspective views only (the depth's view distance:
@@ -302,14 +310,23 @@ float contact_shadow(UniformBufferObject ubo, Texture2D<float> depthTex, float2 
         return 1.0;
     const float nearPlane = mul(ubo.proj, float4(0.0, 0.0, 1.0, 1.0)).z; // depth x view distance (reverse-Z infinite projection)
     const float4x4 viewProj = mul(ubo.proj, ubo.view); // jittered, as the depth buffer
-    const uint steps = clamp(ubo.contactShadowSamples, 1u, 64u);
     // A covering surface counts within this distance behind it (thinner than the ray: no shadow from a far wall behind an edge).
     const float thickness = max(0.5 * rayLength, 0.02 * ubo.unitsPerMeter);
     const float3 start = worldPos + n * raster_surface_bias(ubo, worldPos, 0.01 * ubo.unitsPerMeter);
-    for (uint i = 0; i < steps; ++i)
+    // The ray in clip space: a line there too, so a step along it is an addition instead of a matrix.
+    const float4 clipStart = mul(viewProj, float4(start, 1.0));
+    const float4 clipRay = mul(viewProj, float4(L * rayLength, 0.0));
+    if (clipStart.w <= nearPlane)
+        return 1.0;
+    // The setting's steps where the ray is long on screen, one for every few pixels it crosses where it is short (far away, or
+    // pointing at the camera): more would read the same depths again.
+    const float4 clipEnd = clipStart + clipRay;
+    const float2 crossed = (clipEnd.xy / max(clipEnd.w, nearPlane) - clipStart.xy / clipStart.w) * 0.5 * viewportSize;
+    const uint steps = clamp(uint(length(crossed) / ContactShadowPixelsPerStep) + 2u, 2u, clamp(ubo.contactShadowSamples, 2u, 64u));
+    const float4 clipStep = clipRay / float(steps);
+    float4 clip = clipStart + clipStep * noise;
+    for (uint i = 0; i < steps; ++i, clip += clipStep)
     {
-        const float t = (float(i) + noise) / float(steps);
-        const float4 clip = mul(viewProj, float4(start + L * (rayLength * t), 1.0));
         if (clip.w <= nearPlane)
             break;
         const float2 uv = float2(clip.x / clip.w * 0.5 + 0.5, 0.5 - clip.y / clip.w * 0.5);

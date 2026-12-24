@@ -11,7 +11,8 @@
 
 struct LightCursor
 {
-    uint64_t bitsReference; // the cluster's words; 0: every light
+    uint64_t gridReference; // 0: every light
+    uint bitsOffset; // the cluster's words in it, in bytes (a D3D12 reference is a descriptor: no sums on it)
     uint word;
     uint words;
     uint bits; // of `word`, those still to come
@@ -20,7 +21,8 @@ struct LightCursor
 LightCursor light_cursor(UniformBufferObject ubo, float3 worldPos)
 {
     LightCursor cursor;
-    cursor.bitsReference = 0;
+    cursor.gridReference = 0;
+    cursor.bitsOffset = 0;
     cursor.word = 0;
     cursor.words = 0;
     cursor.bits = 0;
@@ -37,16 +39,17 @@ LightCursor light_cursor(UniformBufferObject ubo, float3 worldPos)
     const uint2 tile = uint2(clamp((screen * 0.5 + 0.5) * size, float2(0.0), size - 1.0));
     const uint slice = clip.w < grid.firstDepth ? 0u : min(uint(log2(clip.w / grid.firstDepth) * grid.sliceScale) + 1u, LIGHT_GRID_SLICES - 1u);
     const uint cluster = (slice * LIGHT_GRID_HEIGHT + tile.y) * LIGHT_GRID_WIDTH + tile.x;
-    cursor.bitsReference = ubo.lightGridReference + LIGHT_GRID_HEADER_BYTES + uint64_t(cluster * grid.words) * 4;
+    cursor.gridReference = ubo.lightGridReference;
+    cursor.bitsOffset = LIGHT_GRID_HEADER_BYTES + cluster * grid.words * 4u;
     cursor.words = grid.words;
-    cursor.bits = LoadRaw<uint>(cursor.bitsReference, 0u);
+    cursor.bits = LoadRaw<uint>(cursor.gridReference, cursor.bitsOffset);
     return cursor;
 }
 
 // The next light: false when there is none left.
 bool light_next(UniformBufferObject ubo, inout LightCursor cursor, out uint index)
 {
-    if (cursor.bitsReference == 0)
+    if (cursor.gridReference == 0)
     {
         index = cursor.word++;
         return index < ubo.lightCount;
@@ -56,7 +59,7 @@ bool light_next(UniformBufferObject ubo, inout LightCursor cursor, out uint inde
     {
         if (++cursor.word >= cursor.words)
             return false;
-        cursor.bits = LoadRaw<uint>(cursor.bitsReference, cursor.word * 4u);
+        cursor.bits = LoadRaw<uint>(cursor.gridReference, cursor.bitsOffset + cursor.word * 4u);
     }
     index = cursor.word * 32u + firstbitlow(cursor.bits);
     cursor.bits &= cursor.bits - 1u;

@@ -36,6 +36,8 @@ namespace Nox
         desc.shaders.back().entryPoint = "denoiseMain";
         desc.colorFormats = { NRI_FORMAT_R16G16B16A16_SFLOAT, NRI_FORMAT_R32G32_SFLOAT }; // the result, (view depth, frames)
         m_ssgiDenoisePipeline = m_device.createPipeline(desc, m_shaderCompiler.handle());
+        desc.shaders.back().entryPoint = "upsampleMain"; // the same two at every pixel
+        m_ssgiUpsamplePipeline = m_device.createPipeline(desc, m_shaderCompiler.handle());
     }
 
     void Renderer::addSSRPass()
@@ -78,6 +80,7 @@ namespace Nox
         const RGTexture historyRead = resources.SSRHistory[m_ssrHistoryIndex];
         uint32_t hizLevels = 0;
         const RGTexture hiZ = addSSRHiZPass(resources.Depth, "SSR Hi-Z", hizLevels);
+        const uint32_t reflectionStep = m_halfResolutionEffects ? 2u : 1u;
         m_renderGraph.AddPass("SSR", RGPassFlags::Raster,
             [&](RGBuilder& builder)
             {
@@ -87,9 +90,9 @@ namespace Nox
                 builder.Read(resources.GBufferMaterial);
                 builder.Read(historyRead);
                 builder.ColorTarget(rawSSR, NRI_LOAD_OP_CLEAR, NRI_STORE_OP_STORE, { 0.0f, 0.0f, 0.0f, 0.0f });
-                builder.SetRenderArea(m_frame.renderExtent);
+                builder.SetRenderArea(TracedExtent(m_frame.renderExtent, reflectionStep));
             },
-            [this, res = &resources, historyRead, hiZ, hizLevels, mips = historyDesc.MipLevels](RGPassContext& context)
+            [this, res = &resources, historyRead, hiZ, hizLevels, reflectionStep, mips = historyDesc.MipLevels](RGPassContext& context)
             {
                 nri::CommandBuffer& cmd = context.Cmd();
                 cmd.bindPipeline(NRI_PIPELINE_BIND_POINT_GRAPHICS, m_ssrPipeline);
@@ -115,6 +118,7 @@ namespace Nox
                 push.frameIndex = static_cast<uint32_t>(m_sceneFrameCounter);
                 push.hizTextureIndex = context.Slot(hiZ);
                 push.hizLevels = hizLevels;
+                push.traceStep = reflectionStep;
                 cmd.pushData(&push, sizeof(push));
                 nri::drawMeshTasks(cmd, 1, 1, 1);
             });
@@ -129,7 +133,7 @@ namespace Nox
                 builder.ColorTarget(resources.SSR, NRI_LOAD_OP_CLEAR, NRI_STORE_OP_STORE, { 0.0f, 0.0f, 0.0f, 0.0f });
                 builder.SetRenderArea(m_frame.renderExtent);
             },
-            [this, res = &resources, rawSSR](RGPassContext& context)
+            [this, res = &resources, rawSSR, reflectionStep](RGPassContext& context)
             {
                 nri::CommandBuffer& cmd = context.Cmd();
                 cmd.bindPipeline(NRI_PIPELINE_BIND_POINT_GRAPHICS, m_ssrFilterPipeline);
@@ -143,6 +147,7 @@ namespace Nox
                 push.rawTextureIndex = context.Slot(rawSSR);
                 push.depthTextureIndex = context.Slot(res->Depth);
                 push.materialTextureIndex = context.Slot(res->GBufferMaterial);
+                push.traceStep = reflectionStep;
                 push.viewportSize = glm::vec2(static_cast<float>(m_frame.renderExtent.width), static_cast<float>(m_frame.renderExtent.height));
                 cmd.pushData(&push, sizeof(push));
                 nri::drawMeshTasks(cmd, 1, 1, 1);
@@ -210,9 +215,24 @@ namespace Nox
         RGTextureDesc desc;
         desc.Format = NRI_FORMAT_R16G16B16A16_SFLOAT;
         const RGTexture raw = m_renderGraph.CreateTexture("SSGI Raw", desc);
+        // The denoiser on the pixels that sent rays only (Half-Resolution Effects), its result then brought to every pixel.
+        const bool halfDenoise = m_halfResolutionEffects && m_ssgiHalfResolution && m_ssgiUpsamplePipeline;
+        const uint32_t denoiseStep = halfDenoise ? 2u : 1u;
+        const auto denoised = TracedExtent(m_frame.renderExtent, denoiseStep);
+        const RGTextureDesc fullDesc = desc;
+        if (halfDenoise)
+        {
+            desc.Size = RGSize::Absolute;
+            desc.Width = denoised.width;
+            desc.Height = denoised.height;
+        }
         const RGTextureHistory history = m_renderGraph.GetHistoryTexture("SSGI Accumulation", desc, 2);
         RGTextureDesc depthDesc;
         depthDesc.Format = NRI_FORMAT_R32G32_SFLOAT;
+        const RGTextureDesc fullDepthDesc = depthDesc;
+        depthDesc.Size = desc.Size;
+        depthDesc.Width = desc.Width;
+        depthDesc.Height = desc.Height;
         const RGTextureHistory depthHistory = m_renderGraph.GetHistoryTexture("SSGI Depth History", depthDesc, 2);
         const uint32_t readIndex = m_ssgiHistoryIndex;
         const uint32_t writeIndex = 1 - readIndex;
@@ -230,11 +250,9 @@ namespace Nox
         const uint32_t traceStep = m_ssgiHalfResolution ? 2u : 1u;
         constexpr std::array<uint32_t, 4> kBlock{ 0u, 1u | 1u << 16, 1u, 1u << 16 };
         const uint32_t traceOffset = m_ssgiHalfResolution ? kBlock[m_sceneFrameCounter % 4] : 0u;
-        auto traced = m_frame.renderExtent;
-        traced.width = (traced.width + traceStep - 1) / traceStep;
-        traced.height = (traced.height + traceStep - 1) / traceStep;
-        resources.SSGI = historyWrite;
-        resources.SSGIDepth = depthWrite;
+        const auto traced = TracedExtent(m_frame.renderExtent, traceStep);
+        resources.SSGI = halfDenoise ? m_renderGraph.CreateTexture("SSGI", fullDesc) : historyWrite;
+        resources.SSGIDepth = halfDenoise ? m_renderGraph.CreateTexture("SSGI Depth", fullDepthDesc) : depthWrite;
         m_frame.ssgiAdded = true;
 
         m_renderGraph.AddPass("SSGI", RGPassFlags::Raster,
@@ -295,9 +313,9 @@ namespace Nox
                     builder.Read(exposureTexture);
                 builder.ColorTarget(historyWrite, NRI_LOAD_OP_CLEAR, NRI_STORE_OP_STORE, { 0.0f, 0.0f, 0.0f, 0.0f });
                 builder.ColorTarget(depthWrite, NRI_LOAD_OP_CLEAR, NRI_STORE_OP_STORE, { 0.0f, 0.0f, 0.0f, 0.0f });
-                builder.SetRenderArea(m_frame.renderExtent);
+                builder.SetRenderArea(denoised);
             },
-            [this, res = &resources, raw, historyRead, depthRead, historyValid, exposureTexture, traceStep, traceOffset](RGPassContext& context)
+            [this, res = &resources, raw, historyRead, depthRead, historyValid, exposureTexture, traceStep, traceOffset, denoiseStep](RGPassContext& context)
             {
                 nri::CommandBuffer& cmd = context.Cmd();
                 cmd.bindPipeline(NRI_PIPELINE_BIND_POINT_GRAPHICS, m_ssgiDenoisePipeline);
@@ -320,6 +338,7 @@ namespace Nox
                 push.maxHistory = 32.0f;
                 push.traceStep = traceStep;
                 push.traceOffset = traceOffset;
+                push.denoiseStep = denoiseStep;
                 push.autoExposureTextureIndex = exposureTexture.IsValid() ? context.Slot(exposureTexture) : 0xFFFFFFFF;
                 push.exposureCompensation = m_exposureCompensation;
                 push.autoExposureMinEV = m_autoExposureMinEV;
@@ -328,6 +347,40 @@ namespace Nox
                 cmd.pushData(&push, sizeof(push));
                 nri::drawMeshTasks(cmd, 1, 1, 1);
             });
+        if (halfDenoise)
+            m_renderGraph.AddPass("SSGI Upsample", RGPassFlags::Raster,
+                [&](RGBuilder& builder)
+                {
+                    builder.Read(historyWrite);
+                    builder.Read(resources.Depth);
+                    builder.Read(resources.GBufferNormal);
+                    builder.ColorTarget(resources.SSGI, NRI_LOAD_OP_CLEAR, NRI_STORE_OP_STORE, { 0.0f, 0.0f, 0.0f, 0.0f });
+                    builder.ColorTarget(resources.SSGIDepth, NRI_LOAD_OP_CLEAR, NRI_STORE_OP_STORE, { 0.0f, 0.0f, 0.0f, 0.0f });
+                    builder.SetRenderArea(m_frame.renderExtent);
+                },
+                [this, res = &resources, historyWrite, traceStep, traceOffset](RGPassContext& context)
+                {
+                    nri::CommandBuffer& cmd = context.Cmd();
+                    cmd.bindPipeline(NRI_PIPELINE_BIND_POINT_GRAPHICS, m_ssgiUpsamplePipeline);
+                    cmd.setCullMode(NRI_CULL_MODE_NONE);
+                    cmd.setDepthTestEnable(false);
+                    cmd.setDepthWriteEnable(false);
+                    for (uint32_t attachment = 0; attachment < 2; ++attachment)
+                    {
+                        cmd.setColorBlendEnable(attachment, false);
+                        cmd.setColorWriteMask(attachment, nri::ColorComponent::All);
+                    }
+                    shaderio::PushConstantSSGIDenoise push{};
+                    push.matrixReference = bufferReadRef(m_uniformBuffers[frameIndex]);
+                    push.rawTextureIndex = context.Slot(historyWrite);
+                    push.depthTextureIndex = context.Slot(res->Depth);
+                    push.normalTextureIndex = context.Slot(res->GBufferNormal);
+                    push.traceStep = traceStep;
+                    push.traceOffset = traceOffset;
+                    push.viewportSize = glm::vec2(static_cast<float>(m_frame.renderExtent.width), static_cast<float>(m_frame.renderExtent.height));
+                    cmd.pushData(&push, sizeof(push));
+                    nri::drawMeshTasks(cmd, 1, 1, 1);
+                });
     }
 
     void Renderer::addSSRHistoryPass()

@@ -182,8 +182,10 @@ SSGIDenoiseOutput denoiseMain(MSOutput input, uniform PushConstantSSGIDenoise pu
     output.accumulated = float4(0.0);
     output.depthHistory = float2(0.0);
     UniformBufferObject ubo = loadUbo(pushConstant.matrixReference);
-    const int2 pixelCoord = int2(input.pos.xy);
     const float2 viewportSize = pushConstant.viewportSize;
+    // (every pixel, or only those that sent rays this frame: Half-Resolution Effects)
+    const int2 pixelCoord = pushConstant.denoiseStep > 1 ? ssgi_traced_pixel(int2(input.pos.xy), pushConstant.traceStep, pushConstant.traceOffset, viewportSize)
+                                                         : int2(input.pos.xy);
     Texture2D<float> depthTex = Texture2D<float>.Handle(uint2(ubo.imageHeapIndexOffset + pushConstant.depthTextureIndex, 0));
     const float depth = depthTex.Load(int3(pixelCoord, 0)).r;
     if (depth <= 0.0)
@@ -237,18 +239,78 @@ SSGIDenoiseOutput denoiseMain(MSOutput input, uniform PushConstantSSGIDenoise pu
         if (previousFrame.w > 0.0 && all(previousUV > 0.0) && all(previousUV < 1.0))
         {
             Texture2D<float2> historyDepth = Texture2D<float2>.Handle(uint2(ubo.imageHeapIndexOffset + pushConstant.historyDepthTextureIndex, 0));
-            const float2 previous = historyDepth.Load(int3(int2(previousUV * viewportSize), 0));
+            const float2 previous = historyDepth.Load(int3(int2(previousUV * viewportSize / float(pushConstant.denoiseStep)), 0));
             const float expectedZ = mul(ubo.prevView, float4(worldPos, 1.0)).z;
             if (previous.x > 0.0 && abs(previous.x - expectedZ) < 0.05 * expectedZ)
             {
                 Texture2D historyTex = Texture2D.Handle(uint2(ubo.imageHeapIndexOffset + pushConstant.historyTextureIndex, 0));
                 SamplerState linearClamp = SamplerState.Handle(uint2(SamplerIndex::SAMPLER_LINEAR_CLAMP, 0));
+                // (the history's own size: rounded up, so not exactly half the picture)
+                uint historyWidth, historyHeight;
+                historyTex.GetDimensions(historyWidth, historyHeight);
+                const float2 historyUV = pushConstant.denoiseStep > 1 ? previousUV * viewportSize / (float(pushConstant.denoiseStep) * float2(historyWidth, historyHeight))
+                                                                      : previousUV;
                 frames = min(previous.y + 1.0, max(pushConstant.maxHistory, 1.0));
-                result = lerp(historyTex.SampleLevel(linearClamp, previousUV, 0.0), current, 1.0 / frames);
+                result = lerp(historyTex.SampleLevel(linearClamp, historyUV, 0.0), current, 1.0 / frames);
             }
         }
     }
     output.accumulated = result;
     output.depthHistory = float2(viewZ, frames);
+    return output;
+}
+
+// The denoised light of the pixels that sent rays, at every pixel: the four around it, by distance, view depth and normal.
+[shader("fragment")]
+SSGIDenoiseOutput upsampleMain(MSOutput input, uniform PushConstantSSGIDenoise pushConstant)
+{
+    SSGIDenoiseOutput output;
+    output.accumulated = float4(0.0);
+    output.depthHistory = float2(0.0);
+    UniformBufferObject ubo = loadUbo(pushConstant.matrixReference);
+    const float2 viewportSize = pushConstant.viewportSize;
+    const int2 pixelCoord = int2(input.pos.xy);
+    Texture2D<float> depthTex = Texture2D<float>.Handle(uint2(ubo.imageHeapIndexOffset + pushConstant.depthTextureIndex, 0));
+    const float depth = depthTex.Load(int3(pixelCoord, 0)).r;
+    if (depth <= 0.0)
+        return output;
+    Texture2D halfTex = Texture2D.Handle(uint2(ubo.imageHeapIndexOffset + pushConstant.rawTextureIndex, 0));
+    Texture2D normalTex = Texture2D.Handle(uint2(ubo.imageHeapIndexOffset + pushConstant.normalTextureIndex, 0));
+    const float3 normal = normalize(normalTex.Load(int3(pixelCoord, 0)).rgb + float3(0.0, 1e-6, 0.0));
+    const float nearPlane = mul(ubo.proj, float4(0.0, 0.0, 1.0, 1.0)).z;
+    const float viewZ = nearPlane / depth;
+    const int step = int(pushConstant.traceStep);
+    const int2 lastTexel = (int2(viewportSize) - 1) / step;
+    const int2 offset = int2(int(pushConstant.traceOffset & 0xFFFFu), int(pushConstant.traceOffset >> 16));
+    const float2 place = float2(pixelCoord - offset) / float(step);
+    const int2 base = int2(floor(place));
+    const float2 f = place - float2(base);
+    float4 sum = float4(0.0);
+    float weightSum = 0.0;
+    float4 closest = float4(0.0);
+    float closestApart = 1e30;
+    for (int i = 0; i < 4; ++i)
+    {
+        const int2 corner = int2(i & 1, i >> 1);
+        const int2 texel = clamp(base + corner, int2(0), lastTexel);
+        const int2 p = ssgi_traced_pixel(texel, pushConstant.traceStep, pushConstant.traceOffset, viewportSize);
+        const float d = depthTex.Load(int3(p, 0)).r;
+        if (d <= 0.0)
+            continue;
+        const float4 value = halfTex.Load(int3(texel, 0));
+        const float apart = abs(nearPlane / d - viewZ);
+        if (apart < closestApart)
+        {
+            closestApart = apart;
+            closest = value;
+        }
+        const float2 near = lerp(1.0 - f, f, float2(corner));
+        const float alike = saturate(dot(normalize(normalTex.Load(int3(p, 0)).rgb + float3(0.0, 1e-6, 0.0)), normal));
+        const float w = (near.x * near.y + 0.01) * saturate(1.0 - apart / (0.03 * viewZ)) * alike * alike * alike * alike;
+        sum += value * w;
+        weightSum += w;
+    }
+    output.accumulated = weightSum > 1e-4 ? sum / weightSum : closest;
+    output.depthHistory = float2(viewZ, 1.0);
     return output;
 }

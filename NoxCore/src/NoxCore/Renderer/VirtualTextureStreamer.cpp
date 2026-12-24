@@ -1,6 +1,7 @@
 #include "VirtualTextureStreamer.h"
 
 #include <algorithm>
+#include <cstring>
 
 #include "Renderer.h"
 #include "NoxCore/Core/Log.h"
@@ -386,7 +387,9 @@ namespace Nox
         VirtualTexture& texture = m_Textures[id];
         const VirtualTextureLayout& layout = *texture.Header.Virtual;
         const uint64_t bytes = layout.TileBytes();
-        std::optional<StagingSpan> staging = m_Renderer.m_uploads.TryReserveStaging(bytes, 16);
+        // In staging a tile's rows start 256 bytes apart (or a multiple), the tile at 512: what D3D12 asks of a copy to a texture.
+        const uint32_t rows = layout.TileBlocks();
+        std::optional<StagingSpan> staging = m_Renderer.m_uploads.TryReserveStaging(uint64_t(layout.TileUploadPitch()) * rows, 512);
         if (!staging)
             return;
 
@@ -397,11 +400,17 @@ namespace Nox
         tile.Slot = slot;
         tile.Staging = *staging;
         m_Pools[texture.Pool].Owners[slot] = { id, index };
-        // From the cooked file straight into staging (a pack's entry as a loose file's range).
+        // From the cooked file (a pack's entry as a loose file's range) into staging, row by row.
         tile.Read = NoxTasks::JobSystem::Get().AsyncIO("Read Virtual Texture Tile", NoxTasks::JobPriority::High,
-            [file = texture.Header.Path, offset = layout.TileFileOffset(tile.Mip, x, y), bytes, destination = staging->data](const NoxTasks::CancellationToken&)
+            [file = texture.Header.Path, offset = layout.TileFileOffset(tile.Mip, x, y), bytes, rows, pitch = layout.TileUploadPitch(), destination = staging->data](const NoxTasks::CancellationToken&)
             {
-                return VFS::ReadRange(file, offset, bytes, destination);
+                std::vector<uint8_t> texels(bytes);
+                if (!VFS::ReadRange(file, offset, bytes, texels.data()))
+                    return false;
+                const size_t row = bytes / rows;
+                for (uint32_t i = 0; i < rows; ++i)
+                    std::memcpy(static_cast<uint8_t*>(destination) + size_t(i) * pitch, texels.data() + i * row, row);
+                return true;
             });
         const uint32_t parent = parentTile(layout, index, tile.Mip);
         if (parent != NoTile)
@@ -441,7 +450,7 @@ namespace Nox
             Pool& pool = m_Pools[texture.Pool];
             const uint32_t x = (tile.Slot % pool.TilesPerSide) * shaderio::VirtualTileStride;
             const uint32_t y = (tile.Slot / pool.TilesPerSide) * shaderio::VirtualTileStride;
-            m_Renderer.m_uploads.CopyToTextureRegion(tile.Staging, 0, *pool.Image, x, y, shaderio::VirtualTileStride, shaderio::VirtualTileStride);
+            m_Renderer.m_uploads.CopyToTextureRegion(tile.Staging, 0, *pool.Image, x, y, shaderio::VirtualTileStride, shaderio::VirtualTileStride, layout.TileUploadPitch());
             tile.CopiesComplete = m_Renderer.m_uploads.Commit(tile.Staging, false);
             tile.Staging = {};
             tile.State = TileState::Uploading;

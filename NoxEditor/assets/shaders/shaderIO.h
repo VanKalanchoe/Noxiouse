@@ -120,6 +120,7 @@ struct GpuInstance
 };
 STATIC_CONST uint32_t GpuInstancePosed = 1u << 0;      // posedMin / posedMax hold: culled by them instead of the mesh's (bind pose) bounds
 STATIC_CONST uint32_t GpuInstanceNotCaptured = 1u << 1; // no view with CULL_CAPTURE draws it: deformed, or too small to matter and dark
+STATIC_CONST uint32_t GpuInstanceMoving = 1u << 2;     // on the move or deformed: the kept shadow maps hold it apart from what stands still
 
 struct GpuTransform
 {
@@ -1010,6 +1011,8 @@ STATIC_CONST uint32_t CULL_BUCKET_COUNT = 10; // RenderBucket::Count
 STATIC_CONST uint32_t CULL_INSTANCES = 1;     // CullView.flags: frustum test (off: every entry is visible)
 STATIC_CONST uint32_t CULL_NO_DISTANT = 4;    // CullView.flags: GpuMeshDistant meshes left out (shadow maps, light probes)
 STATIC_CONST uint32_t CULL_CAPTURE = 8;       // CullView.flags: a light probe's capture (GpuInstanceNotCaptured left out)
+STATIC_CONST uint32_t CULL_STILL_ONLY = 16;   // CullView.flags: a kept shadow map's still layer (GpuInstanceMoving left out)
+STATIC_CONST uint32_t CULL_MOVING_ONLY = 32;  // CullView.flags: what is drawn over it (only GpuInstanceMoving)
 STATIC_CONST uint32_t CULL_OCCLUSION = 2;     // CullView.flags: Hi-Z occlusion test (§5.6.4, two phases)
 
 // Written by the CPU per view and frame slot.
@@ -2013,6 +2016,8 @@ struct PushConstantGTAO
     vec2 viewportSize;
     float shortRangePixels; // > 0: the radius at most this many pixels' width at the surface (ambient_occlusion_radius)
     uint32_t frameIndex;
+    uint32_t traceStep;     // 1: every pixel; 2: the first of each 2 x 2 block (SSAOBlur.slang brings it to all of them)
+    uint32_t padding0;
 };
 
 // Screen-space reflections (RS4; SSR.slang): the mirror ray marched through this frame's depth buffer, the radiance at its hit taken
@@ -2034,6 +2039,8 @@ struct PushConstantSSR
     uint32_t frameIndex;
     uint32_t hizTextureIndex; // the closest-depth pyramid (HiZBuild.slang keepClosest): Hi-Z levels 1.. (level 0: the depth)
     uint32_t hizLevels;       // its mips
+    uint32_t traceStep;       // 1: every pixel; 2: the first of each 2 x 2 block
+    uint32_t padding0;
 };
 
 // SSR's roughness filter (SSR.slang filterMain; Godot's SSR filter): the trace blurred on its own surface by roughness, this frame
@@ -2044,7 +2051,7 @@ struct PushConstantSSRFilter
     uint32_t rawTextureIndex;      // the trace (premultiplied: rgb light x confidence, a confidence)
     uint32_t depthTextureIndex;
     uint32_t materialTextureIndex; // r: roughness
-    uint32_t padding;
+    uint32_t traceStep;            // as PushConstantSSR
     vec2 viewportSize;
 };
 
@@ -2097,6 +2104,8 @@ struct PushConstantSSGIDenoise
     float autoExposureMaxEV;
     uint32_t traceStep;   // as PushConstantSSGI
     uint32_t traceOffset;
+    uint32_t denoiseStep; // 2: only the pixels that sent rays, upsampleMain brings the result to the others; 1: every pixel
+    uint32_t padding0;
 };
 
 // Volumetric fog (RS6; VolumetricFog.slang): lightMain lights each froxel (the height fog's density, the sun and local lights with the
@@ -2141,6 +2150,8 @@ struct PushConstantSSAOBlur
     uint32_t ssaoTextureIndex; // the raw (unblurred) AO this pass reads
     uint32_t depthTextureIndex;
     vec2 viewportSize;
+    uint32_t traceStep; // the AO holds one pixel of each traceStep x traceStep block, the first (GTAO.slang); 0 or 1: every pixel
+    uint32_t padding0;
 };
 
 // Ray-traced ambient occlusion: same hemisphere kernel and per-pixel rotation as PushConstantSSAO (SSAOKernel is

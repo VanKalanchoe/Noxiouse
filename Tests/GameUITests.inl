@@ -1,6 +1,7 @@
 // Game UI documents driven from scripts: SetProperty, bindings applied once a frame, list rows, element lookup; the nine-slice and region
 // maths of NoxUI's pictures; Game.Quit / QuitOnEscape's state. Included by ToolsTest.cpp.
 #include "NoxCore/Core/GameControl.h"
+#include "NoxCore/UI/UIScreenCoverage.h"
 #include "NoxCore/Asset/UIDocumentAsset.h"
 #include "NoxCore/Project/Project.h"
 #include "NoxCore/UI/GameUIManager.h"
@@ -243,6 +244,45 @@ namespace GameUITest
         Nox::WorldUnits::SetPerMeter(unitsBefore);
     }
 
+    // The glow and the effect are drawn only over the cells a document reaches: none of its pixels may be left out.
+    void ScreenCoverage()
+    {
+        const glm::uvec2 size(2560, 1392);
+        const glm::vec2 view(size);
+        Nox::UIScreenCoverage drawn(size);
+        const glm::vec4 boxes[] = { { 100, 90, 520, 170 }, { 2200, 1250, 2559.5f, 1391.5f }, { -50, 600, 40, 640 }, { 900, 40, 901, 41 } };
+        for (const glm::vec4& box : boxes)
+            drawn.Add({ box.x, box.y }, { box.z, box.w });
+        drawn.Add({ 5000, 5000 }, { 6000, 6000 }); // off the screen
+        const auto overlaps = [](const std::vector<Nox::UIScreenCoverage::Rect>& rects)
+        {
+            for (size_t a = 0; a < rects.size(); ++a)
+                for (size_t b = a + 1; b < rects.size(); ++b)
+                    if (rects[a].X0 < rects[b].X1 && rects[b].X0 < rects[a].X1 && rects[a].Y0 < rects[b].Y1 && rects[b].Y0 < rects[a].Y1)
+                        return true;
+            return false;
+        };
+        for (const float bend : { 0.0f, 0.4f, -0.6f })
+        {
+            const Nox::UIScreenEffect effect{ .Curvature = bend };
+            const Nox::UIScreenCoverage screen = drawn.Through(effect, 24.0f);
+            const std::vector<Nox::UIScreenCoverage::Rect> rects = screen.Rects();
+            bool all = true;
+            for (uint32_t y = 0; y < size.y; y += 3)
+                for (uint32_t x = 0; x < size.x; x += 3)
+                {
+                    const glm::vec2 source = effect.SourceAt(glm::vec2(x, y) + 0.5f, view);
+                    const bool shows = std::ranges::any_of(boxes, [&](const glm::vec4& box) { return source.x >= box.x - 24 && source.y >= box.y - 24 && source.x <= box.z + 24 && source.y <= box.w + 24; });
+                    all = all && (!shows || screen.Covers({ x, y }));
+                }
+            double area = 0.0;
+            for (const Nox::UIScreenCoverage::Rect& rect : rects)
+                area += double(rect.X1 - rect.X0) * (rect.Y1 - rect.Y0);
+            UI_CHECK(all && !overlaps(rects) && area < 0.15 * view.x * view.y);
+        }
+        UI_CHECK(Nox::UIScreenCoverage(size).Rects().empty());
+    }
+
     void Quit()
     {
         UI_CHECK(GameControl::QuitsOnEscape() && !GameControl::TakeQuitRequest());
@@ -263,6 +303,7 @@ namespace GameUITest
         WholeNumberScale();
         RadialGradient();
         ScreenEffect();
+        ScreenCoverage();
         Quit();
     }
 #undef UI_CHECK

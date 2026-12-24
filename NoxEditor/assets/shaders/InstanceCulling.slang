@@ -137,6 +137,8 @@ void cullMain(uint3 id: SV_DispatchThreadID, uniform PushConstantInstanceCulling
         state = EntryCulled;
     else if ((view.flags & CULL_CAPTURE) != 0 && (instance.flags & GpuInstanceNotCaptured) != 0)
         state = EntryCulled;
+    else if ((view.flags & ((instance.flags & GpuInstanceMoving) != 0 ? CULL_STILL_ONLY : CULL_MOVING_ONLY)) != 0)
+        state = EntryCulled;
     else if (testBounds && (view.flags & CULL_INSTANCES) != 0 && !IsInsideFrustum(view, boundsSphere, transform, grow))
         state = EntryCulled;
     else if (testBounds && (view.flags & CULL_OCCLUSION) != 0 &&

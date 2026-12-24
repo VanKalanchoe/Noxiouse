@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <NoxUI/Backends/noxui_impl_noxrhi.h>
 
+#include "NoxCore/UI/UIScreenCoverage.h"
 #include "FrameGraphResources.h"
 #include "UIScreenEffectIO.h"
 
@@ -389,9 +390,10 @@ namespace Nox
     void Renderer::createUIScreenEffectPipelines(bool forceCompile)
     {
         nri::PipelineDesc down{};
-        down.type = NRI_PIPELINE_COMPUTE;
         down.forceCompile = forceCompile;
-        down.shaders.push_back({ .stage = NRI_SHADER_STAGE_COMPUTE, .entryPoint = "downMain", .sourcePath = "assets/shaders/UIScreenEffect.slang" });
+        down.colorFormats = { NRI_FORMAT_R16G16B16A16_SFLOAT };
+        down.shaders.push_back({ .stage = NRI_SHADER_STAGE_VERTEX, .entryPoint = "vertMain", .sourcePath = "assets/shaders/UIScreenEffect.slang" });
+        down.shaders.push_back({ .stage = NRI_SHADER_STAGE_FRAGMENT, .entryPoint = "downMain", .sourcePath = "assets/shaders/UIScreenEffect.slang" });
         m_uiEffectDownPipeline = m_device.createPipeline(down, m_shaderCompiler.handle());
 
         nri::PipelineDesc desc{};
@@ -454,11 +456,11 @@ namespace Nox
                     NoxUI_ImplNoxRHI_RenderDrawData(context.Cmd(), dd);
                 });
             if (effect)
-                addUIScreenEffectPasses(target, scene, layer.Effect);
+                addUIScreenEffectPasses(target, scene, layer.Effect, *layer.DrawList);
         }
     }
 
-    void Renderer::addUIScreenEffectPasses(RGTexture layer, RGTexture scene, const UIScreenEffect& effect)
+    void Renderer::addUIScreenEffectPasses(RGTexture layer, RGTexture scene, const UIScreenEffect& effect, const NoxUI::UIDrawList& drawn)
     {
         const nri::Extent2D extent = m_frame.outputExtent;
         shaderio::PushConstantUIScreenEffect push{};
@@ -470,6 +472,13 @@ namespace Nox
         push.shade = std::clamp(effect.Shade, 0.0f, 1.0f);
         push.time = effect.Time;
 
+        // Only where the document draws something, and as far around it as the glow reaches (two texels of the smallest picture).
+        UIScreenCoverage coverage({ extent.width, extent.height });
+        coverage.Add(drawn);
+        const std::vector<UIScreenCoverage::Rect> sourceRects = coverage.Rects();
+        if (sourceRects.empty())
+            return;
+
         // The layer at 1/2, 1/4, 1/8 and 1/16 of its size (the glow reads the last three).
         std::array<RGTexture, 4> levels{};
         const bool blurred = push.glow > 0.0f || push.shade > 0.0f;
@@ -480,29 +489,45 @@ namespace Nox
             desc.Width = std::max(extent.width >> (k + 1), 1u);
             desc.Height = std::max(extent.height >> (k + 1), 1u);
             desc.Format = NRI_FORMAT_R16G16B16A16_SFLOAT;
-            desc.Usage = NRI_TEXTURE_USAGE_STORAGE;
             levels[k] = m_renderGraph.CreateTexture("GameUI Glow", desc);
             const RGTexture source = k == 0 ? layer : levels[k - 1], output = levels[k];
             shaderio::PushConstantUIScreenEffect down{};
             down.width = static_cast<float>(desc.Width);
             down.height = static_cast<float>(desc.Height);
-            m_renderGraph.AddPass("GameUI Glow", RGPassFlags::None,
+            m_renderGraph.AddPass("GameUI Glow", RGPassFlags::Raster,
                 [&](RGBuilder& builder)
                 {
                     builder.Read(source);
-                    builder.Write(output, RGTextureAccess::StorageWrite);
+                    builder.ColorTarget(output, NRI_LOAD_OP_CLEAR, NRI_STORE_OP_STORE, nri::ClearColor{ 0.0f, 0.0f, 0.0f, 0.0f });
+                    builder.SetRenderArea({ desc.Width, desc.Height });
                 },
-                [this, down, source, output](RGPassContext& context) mutable
+                [this, down, source, sourceRects, k](RGPassContext& context) mutable
                 {
                     nri::CommandBuffer& cmd = context.Cmd();
                     cmd.bindDescriptorHeaps(&m_resourceHeap, &m_samplerHeap);
                     down.sourceIndex = uniformData.imageHeapIndexOffset + context.Slot(source);
-                    down.outputIndex = context.StorageSlot(output);
-                    cmd.bindPipeline(NRI_PIPELINE_BIND_POINT_COMPUTE, m_uiEffectDownPipeline);
+                    cmd.bindPipeline(NRI_PIPELINE_BIND_POINT_GRAPHICS, m_uiEffectDownPipeline);
+                    cmd.setCullMode(NRI_CULL_MODE_NONE);
+                    cmd.setDepthTestEnable(false);
+                    cmd.setDepthWriteEnable(false);
+                    cmd.setColorBlendEnable(0, false);
+                    cmd.setColorWriteMask(0, nri::ColorComponent::All);
                     cmd.pushData(&down, sizeof(down));
-                    cmd.dispatch((static_cast<uint32_t>(down.width) + 7) / 8, (static_cast<uint32_t>(down.height) + 7) / 8, 1);
+                    const int32_t width = static_cast<int32_t>(down.width), height = static_cast<int32_t>(down.height), step = 2 << k;
+                    for (const UIScreenCoverage::Rect& rect : sourceRects)
+                    {
+                        // (each halving reaches a texel further: two at most, summed over the ones before)
+                        const int32_t x0 = std::max(rect.X0 / step - 2, 0), y0 = std::max(rect.Y0 / step - 2, 0);
+                        const int32_t x1 = std::min((rect.X1 + step - 1) / step + 2, width), y1 = std::min((rect.Y1 + step - 1) / step + 2, height);
+                        if (x1 <= x0 || y1 <= y0)
+                            continue;
+                        cmd.setScissorRect(x0, y0, static_cast<uint32_t>(x1 - x0), static_cast<uint32_t>(y1 - y0));
+                        cmd.draw(3, 1, 0, 0);
+                    }
                 });
         }
+        // What the smallest picture holds around the drawing (two texels), and its soft enlargement (two more).
+        const std::vector<UIScreenCoverage::Rect> screenRects = coverage.Through(effect, blurred ? 4.0f * 16.0f : 0.0f).Rects();
 
         push.width = static_cast<float>(extent.width);
         push.height = static_cast<float>(extent.height);
@@ -515,7 +540,7 @@ namespace Nox
                     builder.Read(levels[k]);
                 builder.SetRenderArea(extent);
             },
-            [this, push, layer, levels, blurred](RGPassContext& context) mutable
+            [this, push, layer, levels, blurred, screenRects](RGPassContext& context) mutable
             {
                 nri::CommandBuffer& cmd = context.Cmd();
                 cmd.bindDescriptorHeaps(&m_resourceHeap, &m_samplerHeap); // (the UI before it has its own)
@@ -535,7 +560,11 @@ namespace Nox
                     .srcColorBlendFactor = NRI_BLEND_FACTOR_ONE, .dstColorBlendFactor = NRI_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA, .colorBlendOp = NRI_BLEND_OP_ADD,
                     .srcAlphaBlendFactor = NRI_BLEND_FACTOR_ZERO, .dstAlphaBlendFactor = NRI_BLEND_FACTOR_ONE, .alphaBlendOp = NRI_BLEND_OP_ADD });
                 cmd.pushData(&push, sizeof(push));
-                cmd.draw(3, 1, 0, 0);
+                for (const UIScreenCoverage::Rect& rect : screenRects)
+                {
+                    cmd.setScissorRect(rect.X0, rect.Y0, static_cast<uint32_t>(rect.X1 - rect.X0), static_cast<uint32_t>(rect.Y1 - rect.Y0));
+                    cmd.draw(3, 1, 0, 0);
+                }
                 cmd.setColorBlendEnable(0, false);
             });
     }

@@ -90,8 +90,9 @@ namespace Nox
             out += "Renderer\n";
             if (upscalerActive)
             {
-                AppendSetting(out, "{}: {} | {} {}", upscalerName,
+                AppendSetting(out, "{}: {}{} | {} {}", upscalerName,
                               UpscaleModeName(renderer.getUpscaleMode(), renderer.isUsingMetalFX()),
+                              renderer.getUpscaleModel() == NRI_UPSCALER_MODEL_FAST ? " (fast model)" : "",
                               renderer.getUpscalerDenoiserToggleName(), OnOff(upscalerDenoiser));
             }
             else if (renderer.isDLSSSupported())
@@ -226,8 +227,8 @@ namespace Nox
                                   WorldUnits::ToMeters(change.Position.x), WorldUnits::ToMeters(change.Position.y), WorldUnits::ToMeters(change.Position.z),
                                   WorldUnits::ToMeters(change.Radius));
                 if (renderer.getLocalShadowMode() == Renderer::LocalShadowMode::ShadowMaps)
-                    AppendSetting(out, "Local light shadows: Shadow Maps | {} lights, {} views, {} drawn this frame (max {}) | atlas {} | max tile {}",
-                                  renderer.getLocalShadowLightCount(), renderer.getLocalShadowViewCount(), renderer.getLocalShadowViewsDrawn(), renderer.getLocalShadowMaxLights(),
+                    AppendSetting(out, "Local light shadows: Shadow Maps | {} lights, {} views, {} drawn this frame ({} of them only where something moved) | at most {} lights | atlas {} | max tile {}",
+                                  renderer.getLocalShadowLightCount(), renderer.getLocalShadowViewCount(), renderer.getLocalShadowViewsDrawn(), renderer.getLocalShadowViewsMoving(), renderer.getLocalShadowMaxLights(),
                                   renderer.getLocalShadowAtlasSize(), renderer.getLocalShadowMaxResolution());
                 else
                     AppendSetting(out, "Local light shadows: Ray Traced");

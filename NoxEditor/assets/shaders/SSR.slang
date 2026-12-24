@@ -54,7 +54,7 @@ float4 fragMain(MSOutput input, uniform PushConstantSSR pushConstant) : SV_Targe
 float4 traceReflection(MSOutput input, PushConstantSSR pushConstant)
 {
     UniformBufferObject ubo = loadUbo(pushConstant.matrixReference);
-    const int2 pixelCoord = int2(input.pos.xy);
+    const int2 pixelCoord = min(int2(input.pos.xy) * int(pushConstant.traceStep), int2(pushConstant.viewportSize) - 1);
     const float2 viewportSize = pushConstant.viewportSize;
     Texture2D<float> depthTex = Texture2D<float>.Handle(uint2(ubo.imageHeapIndexOffset + pushConstant.depthTextureIndex, 0));
     const float depth = depthTex.Load(int3(pixelCoord, 0)).r;
@@ -176,14 +176,18 @@ float4 filterMain(MSOutput input, uniform PushConstantSSRFilter pushConstant) : 
     const int2 pixelCoord = int2(input.pos.xy);
     const float2 viewportSize = pushConstant.viewportSize;
     Texture2D rawTex = Texture2D.Handle(uint2(ubo.imageHeapIndexOffset + pushConstant.rawTextureIndex, 0));
-    const float4 raw = rawTex.Load(int3(pixelCoord, 0));
+    // (the traced pixels: all of them, or the first of each block -- Half-Resolution Effects)
+    const int step = int(pushConstant.traceStep);
+    const int2 texel = pixelCoord / step;
+    const int2 lastTexel = (int2(viewportSize) - 1) / step;
+    const float4 raw = rawTex.Load(int3(texel, 0));
     Texture2D<float> depthTex = Texture2D<float>.Handle(uint2(ubo.imageHeapIndexOffset + pushConstant.depthTextureIndex, 0));
     const float depth = depthTex.Load(int3(pixelCoord, 0)).r;
     if (depth <= 0.0)
         return float4(0.0);
     Texture2D materialTex = Texture2D.Handle(uint2(ubo.imageHeapIndexOffset + pushConstant.materialTextureIndex, 0));
     const float roughness = saturate(materialTex.Load(int3(pixelCoord, 0)).r);
-    if (roughness < 0.05)
+    if (roughness < 0.05 && step == 1)
         return raw; // a mirror: as traced
     const float nearPlane = mul(ubo.proj, float4(0.0, 0.0, 1.0, 1.0)).z;
     const float viewZ = nearPlane / depth;
@@ -191,20 +195,31 @@ float4 filterMain(MSOutput input, uniform PushConstantSSRFilter pushConstant) : 
     // 5 x 5 neighbours on this surface (view depth within 2 %), Gaussian, wider for a rougher surface (about a pixel at roughness
     // 0.05, the whole 5 x 5 from 0.5 on); premultiplied, so hits and misses average correctly.
     const float spread = lerp(0.6, 2.5, saturate(roughness / 0.5));
+    const float falloff = 1.0 / (2.0 * spread * spread);
+    // Of half the pixels each way, the 4 x 4 around this one (as wide as the 5 x 5 and wider), fading to nothing where they end: as
+    // smooth between two traced pixels as at one.
+    const int first = step > 1 ? -1 : -2;
     float4 sum = float4(0.0);
     float weightSum = 0.0;
-    for (int y = -2; y <= 2; ++y)
+    for (int y = first; y <= 2; ++y)
     {
-        for (int x = -2; x <= 2; ++x)
+        for (int x = first; x <= 2; ++x)
         {
-            const int2 p = clamp(pixelCoord + int2(x, y), int2(0), int2(viewportSize) - 1);
+            const int2 t = clamp(texel + int2(x, y), int2(0), lastTexel);
+            const int2 p = min(t * step, int2(viewportSize) - 1);
             const float d = depthTex.Load(int3(p, 0)).r;
             if (d <= 0.0)
                 continue;
-            const float w = saturate(1.0 - abs(nearPlane / d - viewZ) / (0.02 * viewZ)) * exp(-float(x * x + y * y) / (2.0 * spread * spread));
-            sum += rawTex.Load(int3(p, 0)) * w;
+            const float2 apart = float2(p - pixelCoord);
+            float w = saturate(1.0 - abs(nearPlane / d - viewZ) / (0.02 * viewZ)) * exp(-dot(apart, apart) * falloff);
+            if (step > 1)
+            {
+                const float2 fade = max(1.0 - abs(apart) / (2.0 * float(step)), 0.0);
+                w *= fade.x * fade.y + 1e-4;
+            }
+            sum += rawTex.Load(int3(t, 0)) * w;
             weightSum += w;
         }
     }
-    return weightSum > 0.0 ? sum / weightSum : raw;
+    return weightSum > 1e-7 ? sum / weightSum : raw;
 }
