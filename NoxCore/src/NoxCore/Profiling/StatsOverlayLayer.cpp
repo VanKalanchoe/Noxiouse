@@ -104,6 +104,48 @@ namespace Nox
                 output.Info(std::string("Upscaler: ") + (m_Renderer.isDLSSEnabled() ? Names[std::min<size_t>(static_cast<size_t>(m_Renderer.getUpscaleMode()), Names.size() - 1)] : "off") +
                             (m_Renderer.isDLSSEnabled() && m_Renderer.getUpscaleModel() == NRI_UPSCALER_MODEL_FAST ? ", fast model" : ""));
             } }));
+        m_ConsoleCommands.push_back(console.RegisterCommand({ "render.Feature", "render.Feature [name] [on|off]",
+            "Lists the renderer's features, or switches one for this run: what each of them costs, one at a time", ConsoleAccess::Write,
+            [this](const std::vector<std::string>& arguments, ConsoleOutput& output)
+            {
+                struct Feature
+                {
+                    const char* Name;
+                    std::function<bool()> Get;
+                    std::function<void(bool)> Set;
+                };
+                Renderer& r = m_Renderer;
+                const std::array<Feature, 12> features = { {
+                    { "ao", [&r] { return r.getSSAOEnabled(); }, [&r](bool on) { r.setSSAOEnabled(on); } },
+                    { "ssr", [&r] { return r.getSSREnabled(); }, [&r](bool on) { r.setSSREnabled(on); } },
+                    { "ssgi", [&r] { return r.getSSGIEnabled(); }, [&r](bool on) { r.setSSGIEnabled(on); } },
+                    { "probes", [&r] { return r.getDiffuseGIMode() == 4; }, [&r](bool on) { r.setDiffuseGIMode(on ? 4u : 0u); } }, // (the raster probe volume; off: the sky alone)
+                    { "contactshadows", [&r] { return r.getContactShadowsEnabled(); }, [&r](bool on) { r.setContactShadowsEnabled(on); } },
+                    { "shadows", [&r] { return r.getShadowsEnabled(); }, [&r](bool on) { r.setShadowsEnabled(on); } },
+                    { "softshadows", [&r] { return r.getShadowFilter() == shaderio::SHADOW_FILTER_PCSS; },
+                      [&r](bool on) { r.setShadowFilter(on ? shaderio::SHADOW_FILTER_PCSS : shaderio::SHADOW_FILTER_PCF); } },
+                    { "fog", [&r] { return r.getVolumetricFogEnabled(); }, [&r](bool on) { r.setVolumetricFogEnabled(on); } },
+                    { "taa", [&r] { return r.getTAAEnabled(); }, [&r](bool on) { r.setTAAEnabled(on); } },
+                    { "refraction", [&r] { return r.getRefractionEnabled(); }, [&r](bool on) { r.setRefractionEnabled(on); } },
+                    { "oit", [&r] { return r.getOITEnabled(); }, [&r](bool on) { r.setOITEnabled(on); } },
+                    { "halfresolution", [&r] { return r.getHalfResolutionEffects(); }, [&r](bool on) { r.setHalfResolutionEffects(on); } },
+                } };
+                if (arguments.empty())
+                {
+                    for (const Feature& feature : features)
+                        output.Info(std::format("{} {}", feature.Name, feature.Get() ? "on" : "off"));
+                    return;
+                }
+                const auto found = std::ranges::find_if(features, [&](const Feature& feature) { return arguments.front() == feature.Name; });
+                if (found == features.end() || (arguments.size() > 1 && arguments[1] != "on" && arguments[1] != "off"))
+                {
+                    output.Error("render.Feature: a name from the list (render.Feature alone), then on or off");
+                    return;
+                }
+                if (arguments.size() > 1)
+                    found->Set(arguments[1] == "on");
+                output.Info(std::format("{} {}", found->Name, found->Get() ? "on" : "off"));
+            } }));
     }
 
     void StatsOverlayLayer::OnEvent(Event& event)

@@ -28,6 +28,20 @@ RTX 3070, 2560 x 1392, Raster High (no ray tracing), Vulkan. Runs vary by 1-2 ms
 - **Tried, no gain, taken out:** one-tap normal variance in the G-buffer. The glass shader has no single expensive part.
 - **DirectX 12:** works again, but is slower than Vulkan at the desk (66 against 86-92 FPS with DLSS Quality). Not looked into.
 
+## Compared with Godot (2026-12-25)
+The lab frozen at the firing desk (424 meshes, 41 lamps, 8 with shadows, without arms, rifle, scripts and interface), the same models, places,
+lamps and camera in Godot 4.8 Forward+; RTX 3070, 2560 x 1392, Vulkan, no upscaler. `GameProjects/ClosingTimeGodot` (README there).
+
+| GPU ms | Ours | Godot |
+|---|---|---|
+| Bare: models, textures, lamps, no shadows | 5.5 | 1.8 |
+| Bare with shadows | 6.6 | 2.0 |
+| All effects | 13.4 | 5.9 |
+
+One effect alone costs about the same in both (ambient occlusion 0.3 / 0.45, reflections 1.0 / 1.0, bounce light 1.8 / 1.2, TAA 0.4 / 0.6). The
+gap is the base: our G-buffer resolve (2.2) alone takes longer than Godot's whole bare frame; lamp shadow lookups 1.1 against 0.2; glass 0.9.
+These three come next. Found on the way: lamp housings block their own lamps in our shadow maps (casters nearer than the near plane count).
+
 ## Target
 RTX 3070, 2560 x 1392, Raster High, the slowest place of the lab (the firing desk). Now: 74 FPS with DLSS Quality (13.5 ms), 46 without
 DLSS (21.6 ms), Raster Medium 90 (11.1 ms).
