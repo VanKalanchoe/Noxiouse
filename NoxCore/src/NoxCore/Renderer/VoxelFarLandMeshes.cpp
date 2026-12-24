@@ -27,6 +27,7 @@ namespace Nox
         constexpr uint64_t UploadTrianglesPerFrame = 40'000; // (at least one tile)
         constexpr size_t WritesInFlight = 16;
         constexpr double RebuildSeconds = 0.2;              // a tile whose voxel columns change is built again at most this often
+        constexpr double BlasWaitSeconds = 2.0;             // a new tile waits this long for its BLAS (one out of memory: drawn without)
         constexpr double UpdateStep = 16.0;                 // voxels the viewer moves before the tiles are chosen again
 
         // Which chunk columns of a tile the streamed voxels draw: a bit each, row by row. Empty: none of them.
@@ -41,6 +42,7 @@ namespace Nox
         {
             uint64_t Key = 0;
             ColumnMask Mask;
+            bool RayTraced = false;
             MeshData Data;
             std::shared_ptr<const std::vector<Voxel::VoxelFarCell>> Cells;
         };
@@ -81,15 +83,18 @@ namespace Nox
         };
         Voxel::VoxelFarTile Id;
         bool Wanted = false;
-        bool Building = false;  // a job makes it
+        bool Building = false;  // a job makes it, or its BLAS is not built yet (NextWaits)
+        bool NextWaits = false; // Next is on the GPU, but rays do not see it yet: not to be shown
         bool Shown = false;     // Current is drawn
         bool HasCurrent = false, HasNext = false;
         Drawn Current, Next;    // Next: on the GPU, for another mask, or not shown yet
         ColumnMask Mask;        // the voxels' columns in it now
         ColumnMask BuiltMask;   // ... when Next (else Current) was made
+        bool BuiltRayTraced = false; // ... and whether for the rays too
         std::shared_ptr<const std::vector<Voxel::VoxelFarCell>> Cells; // kept for the tiles the voxels reach into
         std::chrono::steady_clock::time_point Began{}; // its last job
-        bool Current4Mask() const { return (HasNext || HasCurrent) && BuiltMask == Mask; }
+        std::chrono::steady_clock::time_point Published{};
+        bool IsCurrent(bool rayTraced) const { return (HasNext || HasCurrent) && BuiltMask == Mask && BuiltRayTraced == rayTraced; }
         bool Ready() const { return HasNext || HasCurrent; }
     };
 
@@ -191,7 +196,7 @@ namespace Nox
         for (auto& [_, tile] : m_Tiles)
         {
             running += tile->Building;
-            if (!tile->Wanted || tile->Building || tile->Current4Mask() || (tile->HasNext && tile->Shown) ||
+            if (!tile->Wanted || tile->Building || tile->IsCurrent(m_RayTraced) || (tile->HasNext && tile->Shown) ||
                 (tile->HasCurrent && std::chrono::duration<double>(now - tile->Began).count() < RebuildSeconds))
                 continue;
             const glm::dvec2 low(tile->Id.Low(m_Layout)), high = low + static_cast<double>(m_Layout.TileVoxels(tile->Id.Level));
@@ -208,12 +213,14 @@ namespace Nox
             tile.Building = true;
             tile.Began = now;
             // (The world is held for its material table; its generator makes the cells.)
-            m_Workers->Run([shared = m_Shared, world = std::shared_ptr<const Voxel::VoxelSceneWorld>(world), generator = m_Generator, layout = m_Layout, id = tile.Id, mask = tile.Mask, cells = tile.Cells]() mutable
+            m_Workers->Run([shared = m_Shared, world = std::shared_ptr<const Voxel::VoxelSceneWorld>(world), generator = m_Generator, layout = m_Layout, id = tile.Id, mask = tile.Mask, cells = tile.Cells,
+                            rayTraced = m_RayTraced]() mutable
             {
                 if (shared->Stop)
                     return;
                 Shared::Result result;
                 result.Key = id.Key();
+                result.RayTraced = rayTraced;
                 const int32_t cell = layout.Cell(id.Level);
                 const float voxel = WorldUnits::FromMeters(world->Desc().VoxelSize);
                 const int32_t side = static_cast<int32_t>(layout.TileVoxels(id.Level) / Voxel::ChunkSize);
@@ -241,6 +248,8 @@ namespace Nox
                     result.Data.VertexColors = true;
                     result.Data.VertexColorOcclusion = true;
                     result.Data.Distant = true;
+                    result.Data.DistantRayTraced = rayTraced;
+                    result.Data.FastBuildBlas = id.Level == 0; // (made again while the viewer walks; the others stay, and are compacted)
                     result.Data.Vertices.resize(mesh.Positions.size());
                     for (size_t v = 0; v < mesh.Positions.size(); ++v)
                     {
@@ -357,16 +366,28 @@ namespace Nox
             drawn.Triangles = writing.Made.Data.Vertices.size() / 2;
             Project::GetActiveAssetManager().AddMemoryAsset(drawn.Handle, Ref<Asset>(drawn.Mesh));
         }
-        tile.Building = false;
+        // (Rays would miss a new tile until its BLAS is built, a frame or more: the old one stays in both pictures until then.)
+        tile.NextWaits = writing.Made.RayTraced && drawn.Mesh;
+        tile.Building = tile.NextWaits;
+        tile.Published = std::chrono::steady_clock::now();
         tile.Next.Remove(&renderer);
         tile.Next = std::move(drawn);
-        tile.HasNext = true;
+        tile.HasNext = !tile.NextWaits;
         tile.BuiltMask = std::move(writing.Made.Mask);
+        tile.BuiltRayTraced = writing.Made.RayTraced;
         tile.Cells = tile.Id.Level == 0 ? std::move(writing.Made.Cells) : nullptr; // (made again with every column the voxels gain or lose)
     }
 
     void VoxelFarLandMeshes::Show(Renderer& renderer)
     {
+        const auto now = std::chrono::steady_clock::now();
+        for (auto& [_, tile] : m_Tiles)
+            if (tile->NextWaits && (!m_RayTraced || renderer.IsMeshRayTraced(tile->Next.Mesh->GetSubMeshes().front()) ||
+                                    std::chrono::duration<double>(now - tile->Published).count() > BlasWaitSeconds))
+            {
+                tile->NextWaits = tile->Building = false;
+                tile->HasNext = true;
+            }
         auto show = [&](Tile& tile)
         {
             if (tile.HasNext)
@@ -473,7 +494,7 @@ namespace Nox
         });
     }
 
-    void VoxelFarLandMeshes::Sync(Renderer& renderer, const std::shared_ptr<const Voxel::VoxelSceneWorld>& world, float farDistance, int32_t entityID, bool rebound)
+    void VoxelFarLandMeshes::Sync(Renderer& renderer, const std::shared_ptr<const Voxel::VoxelSceneWorld>& world, float farDistance, int32_t entityID, bool rebound, bool rayTraced)
     {
         if (rebound)
             for (auto& [_, tile] : m_Tiles)
@@ -500,6 +521,7 @@ namespace Nox
             m_Layout = layout;
         }
         Renderer::SetGeometryStreamingLand(true);
+        m_RayTraced = rayTraced;
         if (entityID != m_EntityID)
         {
             RemoveInstances(renderer);

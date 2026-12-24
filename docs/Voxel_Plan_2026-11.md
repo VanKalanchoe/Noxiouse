@@ -596,7 +596,7 @@ and post effects need nothing.
 | VX8 | Per-object voxel grids (dynamic, 2.5-5 cm), connectivity -> falling pieces, a custom Jolt voxel shape if destruction needs it -- **part 1 built 2026-12-05:** connectivity and falling pieces as rigid bodies (compound of boxes), tested; **part 2 built 2026-12-05:** per-piece voxel grids, dug (split, removed) and hit by rays, in multiplayer too | A cut pillar falls (tested); a fallen piece is dug through and splits (tested); multiplayer pieces replicated from the server (2026-12-10) |
 | VX9 | glTF -> voxels at import (OpenVDB mesh-to-volume for the inside, colours from the glTF textures matched to the palette) -- **built 2026-12-05** with a winding-number vote instead of OpenVDB (§5 status) | A glTF model stamped into a Voxel World, solid inside |
 | **VX10** | Far land: beyond View Distance the generator's land as ever coarser tiles, for kilometres of view -- **built 2026-12-23**: `Voxel/VoxelFarLand.*` (which tiles, what is in one), `Renderer/VoxelFarLandMeshes.*` (workers, upload, swapping), `VoxelGenerator::FarCells`, `VoxelSceneWorld::ApplyFarEdits` (players' builds stay visible), `MeshData::Distant`; 10 checks in `NoxToolsTest --profile` | 4 km of autumn forest around a walking player at the frame rate of before |
-| **VX11** | The bricks as boxes in the ray tracing scene (VX7 as first planned): NoxRHI AABB geometry, `Voxel/VoxelRayBoxes.*`, `Renderer/VoxelRayScene.*`, `VoxelRays.slang`, `PathTracer/PathTracerVoxel.slang`, voxel versions of the ray shaders that only voxel scenes run -- **built 2026-12-24** (option (a) of backlog VX-R) | Box test in `NoxToolsTest --voxelgpu`; VoxelWorld: 45 to 58 MB instead of 1.6 GB, Ray Traced Ultra 46 fps; path tracing in NoxEditor; the mesh scene unchanged. Details in 7a. The far land is not traced yet (VX-F). Not tested: D3D12, Metal, a packaged game |
+| **VX11** | The bricks as boxes in the ray tracing scene (VX7 as first planned): NoxRHI AABB geometry, `Voxel/VoxelRayBoxes.*`, `Renderer/VoxelRayScene.*`, `VoxelRays.slang`, `PathTracer/PathTracerVoxel.slang`, voxel versions of the ray shaders that only voxel scenes run -- **built 2026-12-24** (option (a) of backlog VX-R) | Box test in `NoxToolsTest --voxelgpu`; VoxelWorld: 45 to 58 MB instead of 1.6 GB, Ray Traced Ultra 46 fps; path tracing in NoxEditor; the mesh scene unchanged. Details in 7a. The far land is traced too. Not tested: D3D12, Metal, a packaged game |
 
 Not planned now: water and other fluids, falling sand / gravity voxels (later, if the game wants them).
 
@@ -641,11 +641,20 @@ of the project. `profile {seconds, passes}` over MCP gives the times per pass.
 4.2 of 7.2 GB in all (compute mode 4.7). The picture near the player is right (house, trees, grass, shadows). The path tracer's voxel version
 compiled for 150 s the first time and loaded in 0.3 s after that. All 27 voxel ray shaders compile for D3D12.
 
-**Open:**
-1. **The far land is missing in path tracing** (backlog VX-F): the tiles beyond View Distance were left out of the ray tracing scene on purpose
-   (VX10, `MeshData::Distant`), so the path tracer shows sea or sky there. Two ways: put the tiles in the ray tracing scene, or keep the normal
-   image where a path's first ray hits nothing. The user decides.
-2. Not tested: running on D3D12, Metal, a packaged game.
+**The far land in ray tracing (2026-12-24, the user's choice "Trace the far land", backlog VX-F, done):** `VoxelFarLandMeshes::Sync` gets
+`rayTraced` from `Scene::SyncGpuScene` (voxels in ray tracing on, and `Renderer::IsSceneTlasUsed`); its tiles are then made with ray tracing
+indices and a BLAS (`MeshData::DistantRayTraced`; the finest ones as fast builds, the others compacted). A new tile waits in `NextWaits` until
+its BLAS is built, so no hole shows in the traced picture. A change makes the tiles again: Raster High pays nothing.
+Measured in VoxelWorld (4 km): Ray Tracing 58 to 453-470 MB, Geometry 1135 to 1327 MB, both back after switching off; path tracing 33 to 35 fps
+(36 before), Ray Traced Ultra 46 fps standing and 40 walking (46 and 41 before). The path traced forest reaches the horizon.
+
+**A hung GPU found on the way (fixed):** the first Ultra run ended in a driver reset (Windows event 141). `addBLASBuildPass` wrote the compacted
+sizes of all builds of a frame, but kept queries only for those built to be compacted; a fast build among them shifted the sizes to the wrong
+meshes, and structures were copied into buffers too small (found by reading; the crash report run did not hang). Three walks after
+the fix ran without a reset. Now only the compactable ones are measured. It could hit any scene that mixes both
+kinds in one frame (chunk meshes beside other meshes); without fast builds the pass does what it did.
+
+**Open:** not tested: running on D3D12, Metal, a packaged game.
 
 **To push:** the engine and NoxRHI together (NoxRHI's `main` first). Nothing of this is pushed yet.
 

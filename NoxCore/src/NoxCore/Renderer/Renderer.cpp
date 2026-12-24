@@ -5063,7 +5063,7 @@ namespace Nox
 
     bool Renderer::rtCluster(const MeshData& data, size_t cluster)
     {
-        if (data.Distant)
+        if (data.Distant && !data.DistantRayTraced)
             return false;
         // Streamed: resident (a root page) and nothing finer resident. Otherwise the original clusters: the other LOD levels cover the
         // same surface.

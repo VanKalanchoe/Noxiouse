@@ -464,7 +464,7 @@ namespace Nox
         transform.previousWorld = world;
 
         m_InstanceStates[slot] = InstanceState{ .Mesh = meshSlot, .Material = materialSlot, .Hidden = hidden,
-                                                .RayTracedOnly = rayTracedOnly, .NoRayTracing = editorProxy || distant, .Distant = distant, .EditorProxy = editorProxy,
+                                                .RayTracedOnly = rayTracedOnly, .NoRayTracing = editorProxy, .Distant = distant, .EditorProxy = editorProxy,
                                                 .WorldSphere = WorldBoundingSphere(m_Meshes.Get(meshSlot), world) };
         ++m_MaterialReferences[materialSlot];
         ++m_InstanceCount;
