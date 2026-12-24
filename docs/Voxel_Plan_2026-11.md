@@ -581,6 +581,14 @@ by edits inside a cascade's bounds), the local-light shadow atlas, the irradianc
 (ortho, previews), editor picking and the selection outline. Screen-space passes, deferred lighting, TAA / DLSS / NRD, fog, outlines
 and post effects need nothing.
 
+**VX-S built (2026-12-24): whole glTF scenes as voxels.** Import As: Voxel Model (.vox) takes up to 2000 voxels a side; the scene is made in
+boxes of 256 on several threads and saved as one `.vox` (a model per box, one palette) with glass, lights and metal. Only the converter
+changed (`Voxel/MeshVoxelizer`, `Voxel/VoxWriter`, `Asset/GltfVoxelizer`, the Content Browser's import): no shader and no renderer code.
+Bistro (111 x 32 x 119 m, 4.2 million triangles) at 10 cm: 17.6 s, 1091 x 321 x 1153 voxels, 5.44 million solid, 255 colours; stamped into
+VoxelWorld's flat `Bistro.nox` in 1.3 s. Raster High at 1280 x 720 (RTX 3070): 179 fps standing,
+177 walking, GPU 3.7 ms. Found on the way: ground at the scene's lower edge lost, holes behind decals, metals black (the older
+specular / glossiness materials) -- all fixed. The editor's import window for scenes compiled, not yet run by hand.
+
 ## 7. Phases
 
 | Phase | What | Done when |

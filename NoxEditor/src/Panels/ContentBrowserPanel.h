@@ -13,6 +13,7 @@
 
 #include "NoxCore/Asset/Asset.h"
 #include "NoxCore/Asset/AssetMetadata.h"
+#include "NoxCore/Asset/GltfVoxelizer.h"
 #include "NoxCore/Core/Ref.h"
 #include "NoxCore/Core/UUID.h"
 #include <NoxUI/Core/UITypes.h>
@@ -239,5 +240,17 @@ namespace Nox
             std::string Name;                                 // the first asset's file name
         };
         std::unique_ptr<ReferenceCheck> m_ReferenceCheck;
+
+        // A glTF being turned into voxels (Import As: Voxel Model), on a thread of its own: a whole scene takes half a minute.
+        struct Voxelizing
+        {
+            std::filesystem::path Source, Vox; // Vox: relative to the asset folder
+            float Centimeters = 10.0f;
+            GltfVoxelizeResult Result;
+            std::string Error;
+            std::future<bool> Done;
+        };
+        std::vector<std::unique_ptr<Voxelizing>> m_Voxelizing;
+        void FinishVoxelizing();
     };
 }

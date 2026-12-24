@@ -2,6 +2,7 @@
 // reader / mesher (VoxTests.inl) and the voxel world's chunks, generator and stamping (VoxelWorldTests.inl; docs/Voxel_Plan_2026-11.md)
 // -- without a window, GPU or editor. Exit code 0 when every check passed; the results also go to NoxToolsTest.log (working folder).
 #include "NoxCore/Asset/GltfFiles.h"
+#include "NoxCore/Asset/GltfVoxelizer.h"
 #include "NoxCore/Console/Console.h"
 #include "NoxCore/Core/Log.h"
 #include "NoxCore/Renderer/CustomLitShaders.h"
@@ -9,6 +10,7 @@
 #include "NoxCore/Scene/Components.h"
 #include "NoxCore/NodeGraph/NodeType.h"
 #include <algorithm>
+#include <chrono>
 #include <fstream>
 
 #include <cstdio>
@@ -867,6 +869,20 @@ int main(int argc, char** argv)
         s_Report->flush();
         return s_Failed != 0 ? 1 : 0;
     }
+    // --voxelize <model.gltf> <out.vox> <centimetres> [solid]: the import dialog's Voxel Model (.vox) on a file of this machine, no checks.
+    if (argc > 4 && std::string_view(argv[1]) == "--voxelize")
+    {
+        GltfVoxelizeOptions options;
+        options.VoxelSizeMeters = std::strtof(argv[4], nullptr) / 100.0f;
+        options.SolidInside = argc > 5 && std::string_view(argv[5]) == "solid";
+        GltfVoxelizeResult result;
+        std::string error;
+        const auto start = std::chrono::steady_clock::now();
+        const bool ok = VoxelizeGltfToVox(argv[2], argv[3], options, result, error);
+        Report(!ok, std::format("voxelized in {:.1f} s{}", std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count(), ok ? "" : ": " + error));
+        s_Report->flush();
+        return ok ? 0 : 1;
+    }
     if (argc > 1 && std::string_view(argv[1]) == "--profile")
     {
         TestFrameDigest();
@@ -982,6 +998,7 @@ int main(int argc, char** argv)
     TestVoxelNearCollision();
     TestVoxelBlockLook();
     TestMeshVoxelizer();
+    TestSceneVoxelizer();
     TestGltfReferencedFiles();
     TestVoxelFallingPieces();
     TestVoxelDiggablePieces();

@@ -1315,19 +1315,17 @@ static void TestMeshVoxelizer()
         }
 
     // 5. A tall box written as a .vox: it stands on .vox's Z (up), reads back with the same voxels, and stamps upright (engine Y).
-    VoxelizedModel tall;
-    VoxelizeMesh(box(glm::vec3(0.0f), glm::vec3(0.2f, 1.0f, 0.3f)), {}, {}, settings, tall, error);
-    Nox::Vox::Model voxModel;
-    std::array<uint32_t, 256> voxPalette{};
+    VoxelizedScene tall;
     std::string writeError;
-    const bool converted = Nox::Vox::ModelFromVoxelized(tall, voxModel, voxPalette, writeError);
+    const bool converted = VoxelizeScene(box(glm::vec3(0.0f), glm::vec3(0.2f, 1.0f, 0.3f)), {}, {}, settings, tall, error);
+    const Nox::Vox::Scene tallScene = Nox::Vox::SceneFromVoxelized(tall);
     std::vector<uint8_t> bytes;
-    const bool written = converted && Nox::Vox::WriteVox({ voxModel }, voxPalette, bytes, writeError);
+    const bool written = converted && Nox::Vox::WriteVoxScene(tallScene, bytes, writeError);
     Nox::Vox::Scene readBack;
     std::string readError;
     const bool read = written && Nox::Vox::ReadVox(bytes.data(), bytes.size(), readBack, readError);
     const bool sameModel = read && readBack.Models.size() == 1 && readBack.Models[0].SizeX == 2 && readBack.Models[0].SizeY == 3 &&
-                           readBack.Models[0].SizeZ == 10 && readBack.Models[0].Voxels == voxModel.Voxels && readBack.Palette[1] == voxPalette[1];
+                           readBack.Models[0].SizeZ == 10 && readBack.Models[0].Voxels == tallScene.Models[0].Voxels && readBack.Palette[1] == tallScene.Palette[1];
     VoxelWorld stampWorld(VoxelWorldSettings{});
     VoxelMaterialTable stampTable;
     StampOptions stampOptions;
@@ -1343,8 +1341,119 @@ static void TestMeshVoxelizer()
           "(red / blue); {} colours quantized to {} (worst {:.1f} of 255 off); a tall box as .vox: {} x {} x {} (Z up), read back the same {}, "
           "stamped {} voxels {} x {} x {} (engine Y up){}{}",
           count(cube), count(shell), count(odd), oddExpected, oddWrong, count(ball), ballExpected, count(flat), layers, leftColor, rightColor,
-          distinct.size(), palette.size(), worst, voxModel.SizeX, voxModel.SizeY, voxModel.SizeZ, sameModel, stamped.Voxels, stampedExtent.x,
+          distinct.size(), palette.size(), worst, tallScene.Models[0].SizeX, tallScene.Models[0].SizeY, tallScene.Models[0].SizeZ, sameModel, stamped.Voxels, stampedExtent.x,
           stampedExtent.y, stampedExtent.z, error.empty() ? "" : "; error: ", error);
+}
+
+// Whole scenes as voxels (Voxel/MeshVoxelizer VoxelizeScene): a grid larger than one .vox model, in pieces -- the same voxels at the same
+// places as in one piece, across the pieces' borders; glass, a lamp and a decal; and the .vox read back and stamped.
+static void TestSceneVoxelizer()
+{
+    using namespace VoxelWorldTest;
+    SECTION("Whole scenes as voxels (pieces, glass, lights, decals)");
+    std::vector<VoxelizerTriangle> scene;
+    auto quad = [&scene](glm::vec3 a, glm::vec3 b, glm::vec3 c, glm::vec3 d, int material)
+    {
+        VoxelizerTriangle t;
+        t.Material = material;
+        t.Positions = { a, b, c };
+        t.UVs = { glm::vec2(0, 0), glm::vec2(1, 0), glm::vec2(1, 1) };
+        scene.push_back(t);
+        t.Positions = { a, c, d };
+        t.UVs = { glm::vec2(0, 0), glm::vec2(1, 1), glm::vec2(0, 1) };
+        scene.push_back(t);
+    };
+    // A 60 x 40 m ground (one sheet, seen from above) with a slope on it, an open wall with a window pane, a lamp and a crack decal 1 mm
+    // before the wall.
+    quad({ 0, 0, 40 }, { 60, 0, 40 }, { 60, 0, 0 }, { 0, 0, 0 }, 0);
+    quad({ 5, 0.3f, 30 }, { 55, 6.3f, 30 }, { 55, 6.3f, 12 }, { 5, 0.3f, 12 }, 0);
+    quad({ 10, 0, 5 }, { 40, 0, 5 }, { 40, 8, 5 }, { 10, 8, 5 }, 1);
+    quad({ 42, 1, 5 }, { 46, 1, 5 }, { 46, 4, 5 }, { 42, 4, 5 }, 2);
+    quad({ 50, 3, 5 }, { 50.5f, 3, 5 }, { 50.5f, 3.5f, 5 }, { 50, 3.5f, 5 }, 3);
+    quad({ 12, 1, 5.001f }, { 20, 1, 5.001f }, { 20, 6, 5.001f }, { 12, 6, 5.001f }, 4);
+    quad({ 52, 3, 5 }, { 54, 3, 5 }, { 54, 5, 5 }, { 52, 5, 5 }, 5);
+    quad({ 55, 3, 5 }, { 57, 3, 5 }, { 57, 5, 5 }, { 55, 5, 5 }, 6);
+    std::vector<VoxelizerMaterial> materials(7);
+    materials[5].Metallic = 1.0f; // (a metal, and one of the older kind: black, with a bright reflection)
+    materials[5].Roughness = 0.4f;
+    materials[6].BaseColor = glm::vec4(0.0f, 0.0f, 0.0f, 1.0f);
+    materials[6].Specular = glm::vec3(0.6f, 0.5f, 0.3f);
+    materials[6].Roughness = 0.2f;
+    materials[0].BaseColor = glm::vec4(0.2f, 0.2f, 0.2f, 0.0f); // (an opaque material's alpha means nothing)
+    materials[0].IgnoreAlpha = true;
+    materials[1].BaseColor = glm::vec4(0.6f, 0.1f, 0.1f, 1.0f);
+    materials[2].Transparency = 0.8f;
+    materials[3].Emission = glm::vec3(8.0f, 6.0f, 2.0f);
+    materials[4].BaseColor = glm::vec4(0.0f, 0.0f, 0.0f, 0.2f); // (see-through: it must leave the wall alone)
+    VoxelizeSettings settings;
+    settings.VoxelSize = 0.1f;
+    settings.SolidInside = false;
+    std::string error;
+    VoxelizedModel whole;
+    VoxelizedScene pieces, again;
+    const bool made = VoxelizeMesh(scene, materials, {}, settings, whole, error) && VoxelizeScene(scene, materials, {}, settings, pieces, error) &&
+                      VoxelizeScene(scene, materials, {}, settings, again, error);
+    // The same voxels.
+    uint64_t wholeCount = 0, missing = 0, different = 0;
+    std::vector<uint8_t> grid(whole.Colors.size(), 0);
+    auto cell = [&whole](const glm::ivec3& v) { return v.x + static_cast<size_t>(whole.Size.x) * (v.y + static_cast<size_t>(whole.Size.y) * v.z); };
+    for (const VoxelizedPiece& piece : pieces.Pieces)
+        for (int32_t z = 0; z < piece.Size.z; ++z)
+            for (int32_t y = 0; y < piece.Size.y; ++y)
+                for (int32_t x = 0; x < piece.Size.x; ++x)
+                    if (const uint8_t index = piece.Indices[x + static_cast<size_t>(piece.Size.x) * (y + static_cast<size_t>(piece.Size.y) * z)])
+                        grid[cell(piece.Low + glm::ivec3(x, y, z))] = index;
+    for (size_t c = 0; c < whole.Colors.size(); ++c)
+    {
+        wholeCount += whole.Colors[c] != 0;
+        missing += (whole.Colors[c] != 0) != (grid[c] != 0);
+        different += whole.Colors[c] != 0 && grid[c] != 0 && KindOf(whole.Colors[c]) != KindOf(pieces.Palette[grid[c]]);
+    }
+    bool same = again.Palette == pieces.Palette && again.Pieces.size() == pieces.Pieces.size();
+    for (size_t p = 0; same && p < pieces.Pieces.size(); ++p)
+        same = again.Pieces[p].Low == pieces.Pieces[p].Low && again.Pieces[p].Indices == pieces.Pieces[p].Indices;
+    // The ground without holes, one layer; the wall whole behind the decal and still red.
+    uint64_t holes = 0, wallHoles = 0;
+    const int32_t groundY = 1, wallZ = 51;
+    for (int32_t z = 1; z <= 400; ++z)
+        for (int32_t x = 1; x <= 600; ++x)
+            holes += whole.At(x, groundY, z) == 0 && whole.At(x, groundY - 1, z) == 0;
+    for (int32_t y = 3; y <= 78; ++y)
+        for (int32_t x = 103; x <= 398; ++x)
+        {
+            const uint32_t a = whole.At(x, y, wallZ - 1), b = whole.At(x, y, wallZ);
+            wallHoles += (a & 0xFFu) < 150u && (b & 0xFFu) < 150u;
+        }
+    // Written, read back, stamped: the lamp, the glass and the size.
+    const Nox::Vox::Scene vox = Nox::Vox::SceneFromVoxelized(pieces);
+    std::vector<uint8_t> bytes;
+    Nox::Vox::Scene readBack;
+    const bool read = made && Nox::Vox::WriteVoxScene(vox, bytes, error) && Nox::Vox::ReadVox(bytes.data(), bytes.size(), readBack, error);
+    VoxelWorldSettings worldSettings;
+    VoxelWorld world(worldSettings);
+    VoxelMaterialTable table;
+    const StampResult stamped = read ? StampVoxScene(world, table, readBack, StampOptions{}) : StampResult{};
+    const glm::ivec3 extent = stamped.Max - stamped.Min + 1;
+    uint64_t moved = 0; // (voxels not where the grid has them)
+    for (int32_t z = 0; z < pieces.Size.z && read; ++z)
+        for (int32_t y = 0; y < pieces.Size.y; ++y)
+            for (int32_t x = 0; x < pieces.Size.x; ++x)
+                moved += (world.GetVoxel(stamped.Min + glm::ivec3(x, y, z)) != Air) != (grid[cell(pieces.Low + glm::ivec3(x, y, z))] != 0);
+    float lamp = 0.0f, clear = 0.0f;
+    int metals = 0;
+    for (size_t id = 1; id < table.Size(); ++id)
+    {
+        const VoxelMaterial& m = table.Get(static_cast<MaterialId>(id));
+        lamp = std::max(lamp, m.EmissionStrength);
+        clear = std::max(clear, 1.0f - m.BaseColor.a);
+        metals += m.Metallic > 0.9f && (std::abs(m.Roughness - 0.4f) < 0.03f || (std::abs(m.Roughness - 0.2f) < 0.03f && m.BaseColor.r > 0.5f));
+    }
+    CHECK(made && read && pieces.Pieces.size() > 4 && wholeCount == pieces.Voxels && missing == 0 && different == 0 && same && holes == 0 && wallHoles == 0 &&
+              stamped.Voxels == pieces.Voxels && extent == pieces.Size && moved == 0 && std::abs(lamp - 8.0f) < 1.0f && std::abs(clear - 0.8f) < 0.03f && metals == 2,
+          "a 60 x 40 m scene at 10 cm: {} voxels in {} pieces ({} in one grid, {} elsewhere, {} of another kind), the same again {}; ground holes {}, "
+          "wall holes behind a decal {}; read back and stamped {} voxels, {} x {} x {}, {} not in their place; the lamp {:.1f} strong, the glass {:.2f} clear, {} metals (2){}",
+          pieces.Voxels, pieces.Pieces.size(), wholeCount, missing, different, same, holes, wallHoles, stamped.Voxels, extent.x, extent.y, extent.z, moved,
+          lamp, clear, metals, error.empty() ? std::string() : " -- " + error);
 }
 
 // VX8, falling pieces (Voxel/VoxelConnectivity, VoxelSceneWorld::Apply with EditOptions::LoosePieces): a pillar on a slab cut at its foot
