@@ -74,6 +74,11 @@ internal static unsafe class InternalCalls
     private static delegate*<ulong, void> Mesh_Destroy;
     private static delegate*<ulong, Vector3*, int, uint*, int, Vector3*, int, Vector2*, int, uint> Mesh_SetData;
     private static delegate*<ulong, void> Mesh_Clear;
+    private static delegate*<ulong, ulong, uint> InstanceBatch_Create;
+    private static delegate*<NativeString, ulong, uint> InstanceBatch_CreateFromPrefab;
+    private static delegate*<uint, void> InstanceBatch_Destroy;
+    private static delegate*<uint, Vector3d*, Vector3*, int, int, uint> InstanceBatch_SetTransforms;
+    private static delegate*<uint, int> InstanceBatch_GetCount;
     private static delegate*<ulong, float, float, float, float, float, float, float, float, float, void> Mesh_SetColor;
     private static delegate*<ulong, NativeString, uint> Mesh_SetMaterial;
     private static delegate*<ulong, ulong, void> Entity_SetMesh;
@@ -648,6 +653,24 @@ internal static unsafe class InternalCalls
     }
 
     internal static void ClearMesh(ulong mesh) => Mesh_Clear(mesh);
+
+    internal static uint CreateInstanceBatch(ulong templateEntityID, ulong ownerEntityID) => InstanceBatch_Create(templateEntityID, ownerEntityID);
+    internal static uint CreateInstanceBatchFromPrefab(string prefabPath, ulong ownerEntityID)
+    {
+        using NativeString nativePath = new(prefabPath);
+        return InstanceBatch_CreateFromPrefab(nativePath, ownerEntityID);
+    }
+    internal static void DestroyInstanceBatch(uint batch) => InstanceBatch_Destroy(batch);
+    internal static int GetInstanceBatchCount(uint batch) => InstanceBatch_GetCount(batch);
+
+    internal static bool SetInstanceBatchTransforms(uint batch, ReadOnlySpan<Vector3d> positions, ReadOnlySpan<Vector3> rotations)
+    {
+        fixed (Vector3d* positionData = positions)
+        fixed (Vector3* rotationData = rotations)
+        {
+            return InstanceBatch_SetTransforms(batch, positionData, rotationData, positions.Length, rotations.Length) != 0;
+        }
+    }
 
     internal static void SetMeshColor(ulong mesh, float r, float g, float b, float a, float metallic, float roughness, Vector3 emissive) =>
         Mesh_SetColor(mesh, r, g, b, a, metallic, roughness, emissive.X, emissive.Y, emissive.Z);
