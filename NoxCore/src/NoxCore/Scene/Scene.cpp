@@ -4819,6 +4819,8 @@ namespace Nox
                 gpuParams.flipbookCols = settings.FlipbookColumns;
                 gpuParams.flipbookRows = settings.FlipbookRows;
                 gpuParams.flipbookFPS = std::max(emitter.FlipbookFPS, 0.0f);
+                gpuParams.flipbookBlend = emitter.FlipbookBlend ? 1u : 0u;
+                gpuParams.velocityStretch = emitter.AlignToVelocity ? std::max(emitter.VelocityStretch, 0.0f) / unit : -1.0f;
                 gpuParams.colorStart = emitter.ColorStart;
                 gpuParams.colorEnd = emitter.ColorEnd;
 
@@ -4934,6 +4936,9 @@ namespace Nox
                 gpu.color = appearance.Color;
                 gpu.rotation = particle.Rotation;
                 gpu.frame = appearance.Frame;
+                gpu.frameBlend = appearance.FrameBlend;
+                gpu.direction = appearance.Direction;
+                gpu.stretch = appearance.Stretch;
                 gpu.previousPosition = appearance.PreviousPosition;
                 particles.push_back(gpu);
             }
@@ -5325,6 +5330,8 @@ namespace Nox
                         gpuParams.flipbookCols = settings.FlipbookColumns;
                         gpuParams.flipbookRows = settings.FlipbookRows;
                         gpuParams.flipbookFPS = std::max(em.FlipbookFPS, 0.0f);
+                        gpuParams.flipbookBlend = em.FlipbookBlend ? 1u : 0u;
+                        gpuParams.velocityStretch = em.AlignToVelocity ? std::max(em.VelocityStretch, 0.0f) / unit : -1.0f;
                         gpuParams.colorStart = em.ColorStart * tint;
                         gpuParams.colorEnd = em.ColorEnd * tint;
 
@@ -5431,6 +5438,9 @@ namespace Nox
                             gpu.color = app.Color * tint * glm::vec4(glm::vec3(intensityMul), 1.0f);
                             gpu.rotation = p.Rotation;
                             gpu.frame = app.Frame;
+                            gpu.frameBlend = app.FrameBlend;
+                            gpu.direction = app.Direction;
+                            gpu.stretch = app.Stretch;
                             gpu.previousPosition = app.PreviousPosition;
                             particles.push_back(gpu);
                         }

@@ -876,7 +876,12 @@ namespace Nox
                 .Field("SizeEnd",      &ParticleEmitterComponent::SizeEnd).DisplayName("Size End (m)").Speed(0.01f).Range(0.0, 50.0).Animatable()
                 .Field("ColorStart",   &ParticleEmitterComponent::ColorStart, FieldKind::Color4).DisplayName("Color Start").Animatable()
                 .Field("ColorEnd",     &ParticleEmitterComponent::ColorEnd, FieldKind::Color4).DisplayName("Color End").Animatable()
-                .Field("Intensity",    &ParticleEmitterComponent::Intensity).DisplayName("Intensity (HDR)").Speed(0.1f).Range(0.0, 50.0).Animatable();
+                .Field("Intensity",    &ParticleEmitterComponent::Intensity).DisplayName("Intensity (HDR)").Speed(0.1f).Range(0.0, 50.0).Animatable()
+                .Field("FlipbookColumns", &ParticleEmitterComponent::FlipbookColumns).DisplayName("Flipbook Columns").Range(1.0, 64.0)
+                .Field("FlipbookRows",    &ParticleEmitterComponent::FlipbookRows).DisplayName("Flipbook Rows").Range(1.0, 64.0)
+                .Field("FlipbookFPS",     &ParticleEmitterComponent::FlipbookFPS).DisplayName("Flipbook Frame Rate").Speed(0.5f).Range(0.0, 240.0).Animatable()
+                .Field("FlipbookBlend",   &ParticleEmitterComponent::FlipbookBlend).DisplayName("Blend Frames")
+                .Field("VelocityStretch", &ParticleEmitterComponent::VelocityStretch).DisplayName("Velocity Stretch").Speed(0.01f).Range(0.0, 10.0).Animatable();
 
             ReflectComponent<VfxComponent>("VfxComponent", "VFX System", "Rendering")
                 .Flags(kHybridRemovable)

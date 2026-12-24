@@ -27,6 +27,9 @@ namespace Nox
             float Size;          // world units, edge of the quad
             glm::vec4 Color;     // linear, Intensity applied; alpha = opacity
             uint32_t Frame;      // flipbook frame
+            float FrameBlend;    // 0..1: how far the next one has faded in (Blend Frames)
+            uint32_t Direction;  // Align To Velocity: the way it flies (octahedral, shaderio::GpuParticle), with
+            float Stretch;       // how many times its size it is long; 0: not aligned
         };
         // dt: the frame's step, for PreviousPosition.
         Appearance Evaluate(const ParticleEmitterComponent& emitter, const ParticleSimulation::Particle& particle, const glm::dmat4& world,

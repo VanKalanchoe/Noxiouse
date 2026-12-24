@@ -70,6 +70,9 @@ tested since 2026-11-15 moved to "Closed" (the 2026-11-26 entry).
 
 Built items many of which the user has not tested yet (marked "untested"); the plan docs hold the details.
 
+- **2026-12-24 (built; `NoxToolsTest --gameplay3d` 128 checks; the editor's fields untested by the user):** particle flipbooks with
+  frame blending, sprites along their flight with Velocity Stretch, all of it in the Particle Emitter, the VFX editor and `.nvfx`
+  (`VfxAsset::Save` used to drop texture, spin, lit, soft and curves). Manual: *Particles & Flipbooks*.
 - **2026-11-26 (built and tested by the user; checked against the code on `feature/custom-ui`, 99 commits since 574dfe2):**
   - **R13 material graph and stylized rendering, complete** (`Stylized_Rendering_And_Material_Graph_Plan_2026-11.md`): 4e part 2
     (Object Position / Bounds, Transform, matrices), 4f (Vertex Interpolators, Vertex Normal / Color), 4g (the 18 lobe pins), 4h

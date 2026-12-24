@@ -878,7 +878,8 @@ namespace Nox
         AssetHandle Texture = 0;        // none: soft round dots
         uint32_t FlipbookColumns = 1;
         uint32_t FlipbookRows = 1;
-        float FlipbookFPS = 0.0f;       // 0: the sheet's frames spread over each particle's life
+        float FlipbookFPS = 0.0f;       // 0: the sheet's frames spread over each particle's life; else each particle starts at a frame of its own
+        bool FlipbookBlend = false;     // cross-fade from each frame to the next (Niagara's Sub UV Blending): smooth with few frames
         ParticleBlend Blend = ParticleBlend::Additive;
         bool Lit = false;               // shaded by the scene's lights (the sun's shadow too) and environment, else emissive
         bool SoftParticles = true;      // fade out where they meet geometry instead of cutting into it
@@ -917,7 +918,8 @@ namespace Nox
         // GPU Mesh Particles (docs/VFX_And_Volumes_Plan_2026-11.md step V3b, active when GpuSimulated = true).
         ParticleRenderMode RenderMode = ParticleRenderMode::Sprite;
         AssetHandle ParticleMesh = 0;        // optional Mesh asset (0: procedural 3D crystal shard)
-        bool AlignToVelocity = false;        // orient mesh particles along their flight direction
+        bool AlignToVelocity = false;        // orient along the flight direction (a sprite: its picture's up; no spin then)
+        float VelocityStretch = 0.0f;        // aligned sprites get longer by this fraction per m/s (sparks, rain)
 
         ParticleSimulation Simulation;
 

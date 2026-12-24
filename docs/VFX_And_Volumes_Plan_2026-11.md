@@ -2,6 +2,8 @@
 
 Status: **complete & GPU-verified** (All steps V1–V4 & N1–N3 implemented and GPU-verified 2026-11-26, including half-resolution VRAM-resident Heterogeneous Volumes at ~1.27 ms).
 
+Added 2026-12-24: flipbooks with frame blending and sprites stretched along their flight, for CPU and GPU emitters, with their fields in the Inspector and the VFX editor; `.nvfx` keeps every particle setting.
+
 Goal: Give Noxiouse a production-grade, game-ready **VFX & Volumetric system** — covering **teleports, magic spells, sword trails, lightning beams, shockwaves, portals, fire, smoke, and explosions** — built natively on top of Noxiouse's existing **Slang**, **NoxRHI (Vulkan 1.4 + Direct3D 12)**, **RenderGraph**, **NodeGraph / NoxUI**, and **MaterialGraph (`.nmatgraph`)** pipelines with zero runtime bloat.
 
 ---

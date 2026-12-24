@@ -2313,10 +2313,10 @@ struct GpuParticle
     vec4 color;        // linear rgb (intensity applied), a = opacity
     float rotation;    // radians around the view direction
     uint32_t frame;    // flipbook frame
-    float padding0;
-    float padding1;
+    float frameBlend;  // 0..1: how far the next frame has faded in
+    uint32_t direction; // the way it flies, octahedral, 16 bits each (read while stretch > 0)
     vec3 previousPosition; // where it was last frame (its motion vectors, Particles.slang fragMainMotion)
-    float padding2;
+    float stretch;     // > 0: the quad's up lies along `direction`, this many times its size long; 0: it only faces the camera
 };
 
 STATIC_CONST uint32_t PARTICLE_LIT = 1;      // shaded by the scene's lights and environment (per particle, in the mesh stage)
@@ -2417,8 +2417,8 @@ struct GpuVfxEmitterParams
 
     uint32_t flipbookRows;
     float flipbookFPS;
-    uint32_t pad0;
-    uint32_t pad1;
+    uint32_t flipbookBlend;  // 1: cross-fade the frames
+    float velocityStretch;   // < 0: not along the flight; else longer by this fraction per world unit / s
 
     vec4 colorStart;       // linear rgba
     vec4 colorEnd;         // linear rgba

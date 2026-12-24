@@ -320,14 +320,32 @@ namespace Nox::ParticleSystem
 
         const uint32_t frames = std::max(emitter.FlipbookColumns, 1u) * std::max(emitter.FlipbookRows, 1u);
         uint32_t frame = 0;
+        appearance.FrameBlend = 0.0f;
         if (frames > 1)
         {
-            if (emitter.FlipbookFPS > 0.0f)
-                frame = static_cast<uint32_t>(particle.Age * emitter.FlipbookFPS + particle.Variation * static_cast<float>(frames)) % frames;
-            else
-                frame = std::min(static_cast<uint32_t>(t * static_cast<float>(frames)), frames - 1);
+            // Spread over the life, blended: the last frame is reached exactly at its end.
+            const float at = emitter.FlipbookFPS > 0.0f ? particle.Age * emitter.FlipbookFPS + particle.Variation * static_cast<float>(frames)
+                                                        : t * static_cast<float>(emitter.FlipbookBlend ? frames - 1 : frames);
+            frame = emitter.FlipbookFPS > 0.0f ? static_cast<uint32_t>(at) % frames : std::min(static_cast<uint32_t>(at), frames - 1);
+            if (emitter.FlipbookBlend)
+                appearance.FrameBlend = at - std::floor(at);
         }
         appearance.Frame = frame;
+
+        appearance.Direction = 0;
+        appearance.Stretch = 0.0f;
+        if (emitter.AlignToVelocity)
+        {
+            const glm::vec3 flight = emitter.LocalSpace ? RotationOf(glm::mat4(worldTransform)) * particle.Velocity : particle.Velocity;
+            if (const float speed = glm::length(flight); speed > 1e-4f)
+            {
+                glm::vec3 n = flight / (std::abs(flight.x) + std::abs(flight.y) + std::abs(flight.z));
+                if (n.z < 0.0f)
+                    n = glm::vec3((1.0f - std::abs(n.y)) * (n.x >= 0.0f ? 1.0f : -1.0f), (1.0f - std::abs(n.x)) * (n.y >= 0.0f ? 1.0f : -1.0f), 0.0f);
+                appearance.Direction = glm::packUnorm2x16(glm::vec2(n) * 0.5f + 0.5f);
+                appearance.Stretch = 1.0f + speed / WorldUnits::PerMeter() * std::max(emitter.VelocityStretch, 0.0f);
+            }
+        }
         return appearance;
     }
 }

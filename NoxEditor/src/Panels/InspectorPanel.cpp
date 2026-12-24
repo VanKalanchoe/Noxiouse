@@ -3268,6 +3268,9 @@ namespace Nox
                          c.AddFloat("Drag", &comp.Drag, 0.05f, 0.0f, 20.0f);
                          c.AddFloat("Size Start (m)", &comp.SizeStart, 0.01f, 0.001f, 50.0f);
                          c.AddFloat("Size End (m)", &comp.SizeEnd, 0.01f, 0.0f, 50.0f);
+                         c.AddSlider("Size Random", &comp.SizeRandom, 0.0f, 1.0f, {}, "Each particle is bigger or smaller by up to this fraction.");
+                         c.AddFloat("Spin Min (deg/s)", &comp.SpinMin, 1.0f, -3600.0f, 3600.0f);
+                         c.AddFloat("Spin Max (deg/s)", &comp.SpinMax, 1.0f, -3600.0f, 3600.0f);
                          c.AddColor4("Color Start", &comp.ColorStart);
                          c.AddColor4("Color End", &comp.ColorEnd);
                          c.AddFloat("Intensity (HDR)", &comp.Intensity, 0.1f, 0.0f, 50.0f);
@@ -3275,13 +3278,19 @@ namespace Nox
                              [&comp](int i) { comp.Blend = static_cast<ParticleBlend>(i); });
                          c.AddBool("Lit", &comp.Lit);
                          c.AddBool("Soft Particles", &comp.SoftParticles);
+                         c.AddFloat("Soft Distance (m)", &comp.SoftDistance, 0.01f, 0.0f, 10.0f);
                          c.AddBool("Local Space", &comp.LocalSpace);
                          c.AddEnum("Render Mode", { "Sprite", "Mesh" }, static_cast<int>(comp.RenderMode),
                              [&comp](int i) { comp.RenderMode = static_cast<ParticleRenderMode>(i); });
                          c.AddAssetSlot("Particle Mesh", comp.ParticleMesh, { AssetType::StaticMesh, AssetType::Mesh },
                              [&comp](AssetHandle h) { comp.ParticleMesh = h; }, "Crystal Shard");
-                         c.AddBool("Align To Velocity", &comp.AlignToVelocity);
+                         c.AddBool("Align To Velocity", &comp.AlignToVelocity, {}, "The sprite's up lies along the way it flies (no spin then); a mesh particle points that way.");
+                         c.AddFloat("Velocity Stretch", &comp.VelocityStretch, 0.01f, 0.0f, 10.0f, "{:.2f}", {}, "Sprites along their flight get longer by this fraction per meter a second: sparks, rain.");
                          c.AddAssetSlot("Texture", comp.Texture, { AssetType::Texture2D }, [&comp](AssetHandle h) { comp.Texture = h; }, "Soft Dot");
+                         c.AddUInt32("Flipbook Columns", &comp.FlipbookColumns, 1, 64, {}, "How many pictures the sheet has beside each other. 1 x 1: the whole texture.");
+                         c.AddUInt32("Flipbook Rows", &comp.FlipbookRows, 1, 64, {}, "How many pictures the sheet has below each other. They play left to right, top to bottom.");
+                         c.AddFloat("Flipbook Frame Rate", &comp.FlipbookFPS, 0.5f, 0.0f, 240.0f, "{:.1f}", {}, "Pictures per second, looping, each particle from a picture of its own. 0: the whole sheet once over each particle's life.");
+                         c.AddBool("Blend Frames", &comp.FlipbookBlend, {}, "Fades each picture into the next, so a sheet of a few pictures looks smooth.");
 
                          // GPU VFX Module Stack (Step V2)
                          c.AddBool("Curl Noise", &comp.CurlNoiseEnabled);

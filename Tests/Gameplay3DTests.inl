@@ -5,6 +5,7 @@
 #include "NoxCore/Reflection/ComponentReflection.h"
 #include "NoxCore/Scene/SceneSerializer.h"
 #include "NoxCore/Scene/ParticleSystem.h"
+#include "NoxCore/Asset/VfxAsset.h"
 
 namespace Gameplay3DTest
 {
@@ -148,6 +149,51 @@ namespace Gameplay3DTest
               "a local space emitter's burst is at the world place");
     }
 
+    // A flipbook's frame and cross-fade, sprites along their flight, and all of it in a .nvfx file.
+    void Flipbooks()
+    {
+        ParticleEmitterComponent emitter;
+        emitter.FlipbookColumns = 4;
+        emitter.FlipbookRows = 2;
+        ParticleSimulation::Particle particle;
+        particle.Lifetime = 2.0f;
+        particle.Variation = 0.5f;
+        particle.Velocity = glm::vec3(0.0f, -WorldUnits::FromMeters(10.0f), 0.0f);
+        const auto look = [&](float age) { particle.Age = age; return ParticleSystem::Evaluate(emitter, particle, glm::dmat4(1.0), glm::dvec3(0.0)); };
+        CHECK(look(0.0f).Frame == 0 && look(1.0f).Frame == 4 && look(2.0f).Frame == 7, "the sheet over the life: {} {} {}", look(0.0f).Frame, look(1.0f).Frame, look(2.0f).Frame);
+        CHECK(look(0.9f).FrameBlend == 0.0f && look(0.9f).Stretch == 0.0f, "no fade and no stretch unless asked for");
+        emitter.FlipbookBlend = true;
+        CHECK(look(1.0f).Frame == 3 && std::abs(look(1.0f).FrameBlend - 0.5f) < 1e-4f, "half way between two frames: {} + {}", look(1.0f).Frame, look(1.0f).FrameBlend);
+        CHECK(look(2.0f).Frame == 7 && look(2.0f).FrameBlend < 1e-4f, "the last frame at the end, nothing after it");
+        emitter.FlipbookFPS = 10.0f;
+        CHECK(look(0.0f).Frame == 4 && look(0.45f).Frame == 0 && std::abs(look(0.45f).FrameBlend - 0.5f) < 1e-3f, "at a rate it starts at its own frame and goes round: {} {}", look(0.0f).Frame, look(0.45f).Frame);
+        emitter.AlignToVelocity = true;
+        emitter.VelocityStretch = 0.2f;
+        const glm::vec2 oct = glm::unpackUnorm2x16(look(0.0f).Direction) * 2.0f - 1.0f;
+        CHECK(std::abs(look(0.0f).Stretch - 3.0f) < 1e-3f && std::abs(oct.x) < 1e-4f && std::abs(oct.y + 1.0f) < 1e-4f, "10 m/s downwards at 0.2: three times as long, along -Y: {} ({}, {})", look(0.0f).Stretch, oct.x, oct.y);
+
+        VfxAsset asset;
+        asset.Layers.resize(1);
+        emitter.Texture = 1234;
+        emitter.SpinMax = 45.0f;
+        emitter.Lit = true;
+        emitter.SizeOverLife = { { 0.0f, 0.1f }, { 0.4f, 0.8f }, { 1.0f, 0.0f } };
+        emitter.ColorOverLife = { { 0.0f, glm::vec4(1.0f, 0.5f, 0.25f, 1.0f) }, { 1.0f, glm::vec4(0.0f) } };
+        asset.Layers[0].Particle = emitter;
+        const std::filesystem::path file = std::filesystem::temp_directory_path() / "nox-flipbook-test.nvfx";
+        VfxAsset loaded;
+        CHECK(asset.Save(file) && loaded.Load(file) && loaded.Layers.size() == 1, "a .nvfx is written and read");
+        if (loaded.Layers.size() == 1)
+        {
+            const ParticleEmitterComponent& read = loaded.Layers[0].Particle;
+            CHECK(read.Texture == emitter.Texture && read.FlipbookColumns == 4 && read.FlipbookRows == 2 && read.FlipbookFPS == 10.0f && read.FlipbookBlend, "the flipbook is in the file");
+            CHECK(read.AlignToVelocity && read.VelocityStretch == 0.2f && read.SpinMax == 45.0f && read.Lit, "alignment, spin and light too");
+            CHECK(read.SizeOverLife.size() == 3 && read.SizeOverLife[1].Size == 0.8f && read.ColorOverLife.size() == 2 && read.ColorOverLife[0].Color.g == 0.5f, "and the curves over life");
+        }
+        std::error_code ignored;
+        std::filesystem::remove(file, ignored);
+    }
+
     void Clock()
     {
         Scene scene;
@@ -186,6 +232,7 @@ static void TestGameplay3D()
     const NoxTasks::JobSystem jobs; // (scenes and their physics run on it, as in the application)
     Gameplay3DTest::Physics();
     Gameplay3DTest::Particles();
+    Gameplay3DTest::Flipbooks();
     Gameplay3DTest::Clock();
     Gameplay3DTest::Saved();
 }
