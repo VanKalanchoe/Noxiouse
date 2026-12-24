@@ -617,8 +617,8 @@ for the test), `Renderer/VoxelRayScene.*` (BLAS, memory, entries), `Passes/Custo
 `NoxEditor/src/.../GamePackager.cpp` (packages the voxel versions), tests `TestVoxelRayBoxes` in `Tests/VoxelWorldTests.inl`.
 
 **Build and test:** build NoxToolsTest, NoxRuntime and NoxEditor (Release). `NoxToolsTest --voxelgpu` runs the box test (about 30 s).
-VoxelWorld itself uses Raster High, which traces nothing: set Project Settings > Rendering > Render Quality to a Ray Traced preset in a copy
-of the project. `profile {seconds, passes}` over MCP gives the times per pass.
+VoxelWorld itself uses Raster High, which traces nothing: set Project Settings > Rendering > Render Quality to a Ray Traced preset in the
+project itself and back afterwards (no copies of a project in temporary folders: the user's rule). `profile {seconds, passes}` over MCP gives the times per pass.
 
 | Checked | Result |
 |---|---|
