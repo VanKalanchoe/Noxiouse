@@ -878,9 +878,9 @@ namespace Nox
                 "Tints the coarse levels: green = 2 x 2 x 2-voxel cells, red = 4 x 4 x 4-voxel cells (Brick Boxes).");
             vx.Check("Voxels in Ray Tracing", [r]() { return r->GetVoxelRayTracing(); }, [r](bool v) { r->SetVoxelRayTracing(v); },
                 "While Brick Boxes or Compute Rays draw the world and anything ray traces the scene (RT shadows, reflections, AO, DDGI, "
-                "ReSTIR, screen probes, the path tracer): the world's chunk meshes -- with the LOD Distance's coarse levels far away -- are "
-                "put into the ray tracing scene only (not drawn), so the rays see the voxels. They are built on worker threads the first time "
-                "(a few seconds for a large world). Chunk Meshes are in it anyway. Not saved.");
+                "ReSTIR, screen probes, the path tracer): the rays see the voxels. The world's bricks -- with the LOD Distance's coarse "
+                "levels far away -- are boxes in the ray tracing scene whose voxels the shaders step through: no triangles. The ray tracing "
+                "shaders are loaded in their voxel version the first time. Chunk Meshes are in the ray tracing scene anyway. Not saved.");
             vx.Text([r]()
             {
                 const Renderer::VoxelStats s = r->GetVoxelStats();
@@ -899,6 +899,14 @@ namespace Nox
                               static_cast<unsigned long long>(s.ColumnsLoaded), static_cast<unsigned long long>(s.ColumnsUnloaded),
                               s.ColumnsLoaded > 0 ? s.LoadMs / static_cast<double>(s.ColumnsLoaded) : 0.0,
                               s.ColumnsUnloaded > 0 ? s.UnloadMs / static_cast<double>(s.ColumnsUnloaded) : 0.0);
+            }, kInfo);
+            vx.Text([r]()
+            {
+                const VoxelRayScene::Stats b = r->GetVoxelRayStats();
+                if (b.Chunks == 0)
+                    return std::string();
+                return Format("in ray tracing: %u chunks, %u boxes | %.1f MB (%.1f MB in use) | %u chunks waiting", b.Chunks, b.Boxes, b.Bytes / kMB,
+                              b.UsedBytes / kMB, b.Waiting);
             }, kInfo);
             vx.Text([r]()
             {

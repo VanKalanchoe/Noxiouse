@@ -1083,8 +1083,9 @@ struct GpuVoxelWorld
     // Corner ambient occlusion (the block look; Voxel World > Corner Occlusion): how dark a face's corner between two solid neighbours
     // gets in the ambient light (0: none, 1: black) -- voxel_corner_occlusion. The chunk meshes bake the same per vertex.
     float cornerOcclusion;
-    uint32_t lodPadding1;
-    uint32_t lodPadding2;
+    // The boxes the rays walk (Renderer/VoxelRayScene.h): uint slot << VOXEL_SURFACE_SHIFT | brick per box of a chunk's structure, a chunk's
+    // from (instance ID & 0x7fffff) x 8 on (VoxelRays.slang).
+    uint64_t rayEntriesReference;
 };
 
 // Brick box culling (Voxel.slang cullMain / cullLateMain), in the two phases of the meshlets (§5.6.4): phase 1 tests every surface brick
@@ -1297,6 +1298,7 @@ STATIC_CONST uint32_t PathTracerRtxptMaterial = 8u;   // from an RTXPT material 
 // default), PathTracerPSDDominantReflection the reflection (1), PathTracerPSDDominantSurface the pane itself (-1).
 STATIC_CONST uint32_t PathTracerPSDDominantReflection = 16u;
 STATIC_CONST uint32_t PathTracerPSDDominantSurface = 32u;
+STATIC_CONST uint32_t PathTracerVoxel = 64u; // a voxel of the ray tracing scene's boxes: the record is made at the hit (VoxelRays.slang)
 
 // The mip the hybrid passes' rays read an alpha-masked surface's opacity at (shadows, AO, GI probes, glass). Full resolution: thin
 // cut-outs (needles, small leaves) average below their cutoff in coarser mips, the rays then passed through the canopy and leaves

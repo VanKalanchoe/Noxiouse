@@ -40,18 +40,20 @@ bool particleShadowed(UniformBufferObject ubo, float3 origin, float3 direction)
     ray.TMax = 100000.0 * ubo.unitsPerMeter;
 
     RaytracingAccelerationStructure tlas = LoadTlas(ubo.tlasDeviceAddress);
-    RayQuery<RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES | RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> query;
-    query.TraceRayInline(tlas, RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES | RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH, 0xFF, ray);
+    RayQuery<NOX_RAY_SKIP_BOXES | RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> query;
+    query.TraceRayInline(tlas, NOX_RAY_SKIP_BOXES | RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH, 0xFF, ray);
+    NOX_RAY_BOXES(query, ray.TMax)
 
     BufferRef<GpuRayTracingInstance> rtInstances = BufferRef<GpuRayTracingInstance>(ubo.sceneRayTracingInstancesReference);
     while (query.Proceed())
     {
+        NOX_RAY_BOX_CANDIDATE(ubo, query)
         GpuRayTracingInstance occluder = rtInstances[query.CandidateInstanceID()];
         if (occluder.alphaMode == 2 || ray_see_through(occluder.transmissionFactor, occluder.alphaMode))
             continue;
         query.CommitNonOpaqueTriangleHit();
     }
-    return query.CommittedStatus() == COMMITTED_TRIANGLE_HIT;
+    return NOX_RAY_HIT(query);
 }
 
 // What a particle of this color reflects towards the camera.

@@ -84,10 +84,11 @@ bool ddgiShadowed(RaytracingAccelerationStructure accelerationStructure, Uniform
     shadowRay.TMin = 0.005 * ubo.unitsPerMeter;
     shadowRay.TMax = maxDistance;
 
-    RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> shadowRq;
-    shadowRq.TraceRayInline(accelerationStructure, RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES, 0xFF, shadowRay);
-    shadowRq.Proceed();
-    return shadowRq.CommittedStatus() == COMMITTED_TRIANGLE_HIT;
+    RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | NOX_RAY_SKIP_BOXES> shadowRq;
+    shadowRq.TraceRayInline(accelerationStructure, RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | NOX_RAY_SKIP_BOXES, 0xFF, shadowRay);
+    NOX_RAY_BOXES(shadowRq, shadowRay.TMax)
+    NOX_RAY_PROCEED_OPAQUE(ubo, shadowRq)
+    return NOX_RAY_HIT(shadowRq);
 }
 
 [shader("fragment")]
@@ -133,6 +134,14 @@ float4 fragMain(
     // Far enough for the coarse cascades' cells too.
     rayDesc.TMax = max(100.0 * ubo.unitsPerMeter, 4.0 * length(ddgi_cascade_spacing(ubo, ddgi_cascade_of(ubo, probeIndex))));
 
+#ifdef NOX_VOXEL_RAYS
+    // A probe inside the ground: its rays only look for the way out, as far as the probe can move or its distances are read (they are
+    // clamped to ddgi_max_distance) -- not through the soil for a hundred metres.
+    const bool buried = voxel_ray_buried(ubo.voxelWorldReference, probePos);
+    if (buried)
+        rayDesc.TMax = ddgi_max_distance(ubo, probeIndex);
+#endif
+
     // When no TLAS exists yet (e.g. empty scene while meshes stream in), skip traversal and treat every ray as a sky miss.
     if (ubo.tlasDeviceAddress == 0)
     {
@@ -147,16 +156,18 @@ float4 fragMain(
     }
 
     RaytracingAccelerationStructure accelerationStructure = LoadTlas(ubo.tlasDeviceAddress);
-    RayQuery<RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> rq;
-    let rayFlags = RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES;
+    RayQuery<NOX_RAY_SKIP_BOXES> rq;
+    let rayFlags = NOX_RAY_SKIP_BOXES;
 
     rq.TraceRayInline(accelerationStructure, rayFlags, 0xFF, rayDesc);
+    NOX_RAY_BOXES(rq, rayDesc.TMax)
 
     BufferRef<GpuRayTracingInstance> instanceLUTBuffer = BufferRef<GpuRayTracingInstance>(ubo.sceneRayTracingInstancesReference);
     SamplerState textureSampler = SamplerState.Handle(uint2(SamplerIndex::SAMPLER_LINEAR_REPEAT, 0));
 
     while (rq.Proceed())
     {
+        NOX_RAY_BOX_CANDIDATE_SIDES(ubo, rq, buried)
         uint instanceID = rq.CandidateInstanceID();
         uint primIndex = rq.CandidatePrimitiveIndex();
 
@@ -176,7 +187,13 @@ float4 fragMain(
         }
     }
 
-    bool hit = (rq.CommittedStatus() == COMMITTED_TRIANGLE_HIT);
+    bool hit = NOX_RAY_HIT(rq);
+
+#ifdef NOX_VOXEL_RAYS
+    // Deeper inside than that: a back face too far away to matter (the blend reads a fifth of a back face's distance).
+    if (!hit && buried)
+        return float4(0.0, 0.0, 0.0, -5.0 * rayDesc.TMax);
+#endif
 
     // Ray Miss: sample skybox cubemap
     if (!hit)
@@ -193,11 +210,11 @@ float4 fragMain(
 
     // Ray Hit: evaluate surface illumination
     uint committedInstanceID = rq.CommittedInstanceID();
-    uint committedPrimIndex = rq.CommittedPrimitiveIndex();
-    float2 committedBary = rq.CommittedTriangleBarycentrics();
+    uint committedPrimIndex = NOX_RAY_HIT_PRIMITIVE(rq);
+    float2 committedBary = NOX_RAY_HIT_BARYCENTRICS(rq);
     float hitT = rq.CommittedRayT();
 
-    GpuRayTracingInstance hitLut = instanceLUTBuffer[committedInstanceID];
+    GpuRayTracingInstance hitLut = NOX_RAY_INSTANCE(ubo, instanceLUTBuffer, committedInstanceID, committedPrimIndex);
     BufferRef<uint32_t> indices = BufferRef<uint32_t>(hitLut.indexBufferAddress);
 
     uint i0, i1, i2;

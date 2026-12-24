@@ -341,10 +341,11 @@ bool RAB_GetConservativeVisibility(RAB_Surface surface, float3 lightPos)
     shadowRay.TMax = max(0.02, dist - 0.02);
 
     RaytracingAccelerationStructure as = LoadTlas(g_UBO.tlasDeviceAddress);
-    RayQuery<RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES | RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_FORCE_OPAQUE> sq;
-    sq.TraceRayInline(as, RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES | RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_FORCE_OPAQUE, 0xFF, shadowRay);
-    sq.Proceed();
-    return sq.CommittedStatus() != COMMITTED_TRIANGLE_HIT;
+    RayQuery<NOX_RAY_SKIP_BOXES | RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_FORCE_OPAQUE> sq;
+    sq.TraceRayInline(as, NOX_RAY_SKIP_BOXES | RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_FORCE_OPAQUE, 0xFF, shadowRay);
+    NOX_RAY_BOXES(sq, shadowRay.TMax)
+    NOX_RAY_PROCEED_OPAQUE(g_UBO, sq)
+    return !NOX_RAY_HIT(sq);
 }
 
 // Directional light for env-map-on-miss handling; distant enough to treat as "at infinity" for the
@@ -997,11 +998,16 @@ RAB_Surface LoadSurfaceFromRayPayload(RAB_RayPayload rp, float3 rayOrigin, float
 {
     RAB_Surface surface = RAB_EmptySurface();
 
-    GpuRayTracingInstance lut = g_InstanceLUT[rp.instanceID];
+    GpuRayTracingInstance lut = NOX_RAY_INSTANCE(g_UBO, g_InstanceLUT, rp.instanceID, rp.primitiveIndex);
+#ifndef NOX_VOXEL_RAYS
     BufferRef<uint32_t> indices = BufferRef<uint32_t>(lut.indexBufferAddress);
     uint i0 = indices[rp.primitiveIndex * 3 + 0];
     uint i1 = indices[rp.primitiveIndex * 3 + 1];
     uint i2 = indices[rp.primitiveIndex * 3 + 2];
+#else
+    const uint3 corners = RayTracingTriangle(lut, rp.primitiveIndex); // (a voxel's face has no index buffer)
+    const uint i0 = corners.x, i1 = corners.y, i2 = corners.z;
+#endif
     Vertex vertex0 = LoadRayTracingVertex(lut, i0);
     Vertex vertex1 = LoadRayTracingVertex(lut, i1);
     Vertex vertex2 = LoadRayTracingVertex(lut, i2);
@@ -1046,7 +1052,7 @@ RAB_Surface LoadSurfaceFromRayPayload(RAB_RayPayload rp, float3 rayOrigin, float
     roughness = clamp(graphSurface.roughness, kMinRoughness, 1.0);
     if ((graphOutputs & MaterialGraphOutputNormal) != 0u)
         hitNormal = material_graph_world_normal(graphSurface.normal, hitNormal,
-                                                mul((float3x3)BufferRef<GpuTransform>(g_UBO.sceneTransformsReference)[lut.instanceSlot].world,
+                                                mul((float3x3)NOX_RAY_WORLD(g_UBO, lut.instanceSlot),
                                                     w0 * vertex0.tangent.xyz + w1 * vertex1.tangent.xyz + w2 * vertex2.tangent.xyz),
                                                 vertex0.tangent.w < 0.0 ? -1.0 : 1.0);
     else
@@ -1104,12 +1110,14 @@ RAB_RayPayload TraceNextBounce(RayDesc ray)
     result.instanceID = 0xFFFFFFFF;
 
     RaytracingAccelerationStructure as = LoadTlas(g_UBO.tlasDeviceAddress);
-    RayQuery<RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> rq;
-    rq.TraceRayInline(as, RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES, 0xFF, ray);
+    RayQuery<NOX_RAY_SKIP_BOXES> rq;
+    rq.TraceRayInline(as, NOX_RAY_SKIP_BOXES, 0xFF, ray);
+    NOX_RAY_BOXES(rq, ray.TMax)
 
     SamplerState textureSampler = SamplerState.Handle(uint2(SamplerIndex::SAMPLER_LINEAR_REPEAT, 0));
     while (rq.Proceed())
     {
+        NOX_RAY_BOX_CANDIDATE(g_UBO, rq)
         uint instID = rq.CandidateInstanceID();
         uint primIndex = rq.CandidatePrimitiveIndex();
         GpuRayTracingInstance lut = g_InstanceLUT[instID];
@@ -1126,13 +1134,13 @@ RAB_RayPayload TraceNextBounce(RayDesc ray)
         }
     }
 
-    if (rq.CommittedStatus() == COMMITTED_TRIANGLE_HIT)
+    if (NOX_RAY_HIT(rq))
     {
         result.instanceID = rq.CommittedInstanceID();
-        result.primitiveIndex = rq.CommittedPrimitiveIndex();
-        result.barycentrics = rq.CommittedTriangleBarycentrics();
+        result.primitiveIndex = NOX_RAY_HIT_PRIMITIVE(rq);
+        result.barycentrics = NOX_RAY_HIT_BARYCENTRICS(rq);
         result.committedRayT = rq.CommittedRayT();
-        result.frontFace = rq.CommittedTriangleFrontFace();
+        result.frontFace = NOX_RAY_HIT_FRONT_FACE(rq);
     }
     return result;
 }

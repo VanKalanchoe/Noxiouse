@@ -109,12 +109,18 @@ namespace Nox
             m_voxelUnlitPipeline = m_device.createPipeline(desc, m_shaderCompiler.handle());
             desc.shaders.back().entryPoint = "brickUnlitNearFragMain";
             m_voxelUnlitNearPipeline = m_device.createPipeline(desc, m_shaderCompiler.handle());
-            desc.shaders.back() = { .stage = NRI_SHADER_STAGE_FRAGMENT, .entryPoint = "voxelForwardFragMain", .sourcePath = "assets/shaders/Material_TransparentLit_Mesh.slang" };
-            m_voxelForwardPipeline = m_device.createPipeline(desc, m_shaderCompiler.handle());
-            desc.shaders.back().entryPoint = "voxelForwardNearFragMain";
-            m_voxelForwardNearPipeline = m_device.createPipeline(desc, m_shaderCompiler.handle());
+            m_voxelForwardPipeline = m_device.createPipeline(rayTracingPassDesc(RayTracingPass::VoxelForward, false, m_rayTracingVoxels, forceCompile), m_shaderCompiler.handle());
+            m_voxelForwardNearPipeline = m_device.createPipeline(rayTracingPassDesc(RayTracingPass::VoxelForwardNear, false, m_rayTracingVoxels, forceCompile), m_shaderCompiler.handle());
         }
         m_voxelPipelinesCreated = true;
+    }
+
+    void Renderer::addVoxelRayBuildPass()
+    {
+        if (!m_voxelRayScene.HasBuilds())
+            return;
+        m_renderGraph.AddPass("Voxel Boxes BLAS", RGPassFlags::NeverCull, [](RGBuilder&) {},
+                              [this](RGPassContext& context) { m_voxelRayScene.RecordBuilds(context.Cmd()); });
     }
 
     void Renderer::releaseVoxelWorld()
@@ -135,6 +141,7 @@ namespace Nox
                     if (buffer)
                         m_deferredReleases.push_back({ MAX_FRAMES_IN_FLIGHT, std::move(buffer) });
         }
+        m_voxelRayScene.Release(true);
         m_voxels = VoxelGpuState{};
         m_voxelCounts = {};
         m_voxelHeader = {};
@@ -146,6 +153,15 @@ namespace Nox
     void Renderer::updateVoxelWorld(uint32_t currentImage)
     {
         m_voxelsDrawn = false;
+        m_voxelsInRayTracing = false;
+        // (The boxes leave the TLAS in a frame without the voxel tables -- a whole upload: a ray would walk what is not there.)
+        const bool boxesBefore = std::exchange(m_voxelBoxesTraced, false);
+        struct BoxesChanged
+        {
+            Renderer& Owner;
+            bool Before;
+            ~BoxesChanged() { Owner.m_tlasNeedBuild |= Before != Owner.m_voxelBoxesTraced; }
+        } const boxesChanged{ *this, boxesBefore };
         m_voxelFrameSpheres.clear();
         m_voxelDrawMode = m_voxelVisibility; // (an endless world with Chunk Meshes too, VX6 part 3)
         uniformData.voxelWorldReference = 0;
@@ -472,6 +488,7 @@ namespace Nox
             }
             ensureTables(0);
             m_voxels.CopyValid[0] = false; // (filled chunk by chunk: taken whole when an edit writes it next)
+            m_voxelFillSequence = submission.World->SlotSequence();
             upload(m_voxels.Grid[0], packed.Grid.data(), sizeof(uint32_t) * packed.Grid.size(), 0); // (the rest as chunks become resident)
             m_voxels.CopyGridMin[0] = packed.GridMin;
             m_voxels.CopyGridSize[0] = packed.GridSize;
@@ -650,6 +667,21 @@ namespace Nox
         const glm::dvec3 origin = glm::floor(GetRenderOrigin() / voxelSize);
         shaderio::GpuVoxelWorld header{};
         const uint32_t table = m_voxels.Table;
+        // Its boxes in the ray tracing scene (VX11), once the passes' voxel versions are there to trace them.
+        if (wantVoxelRays() && !skipBricks)
+        {
+            m_tlasNeedBuild |= m_voxelRayScene.Update(m_device, m_uploads,
+                { .World = submission.World.get(), .FrameSlot = currentImage, .ResidentChunks = resident,
+                  .DrawnSequence = m_voxels.CopyValid[table] ? m_voxels.CopySlotSequence[table] : m_voxelFillSequence, .VoxelSize = voxelSize,
+                  .RenderOrigin = GetRenderOrigin(), .Camera = GetCameraWorldPosition(), .LodDistance = m_voxelLodDistanceVoxels });
+            m_voxelBoxesTraced = m_rayTracingVoxels && m_voxelRayScene.InstanceCount() > 0;
+            header.rayEntriesReference = m_voxelRayScene.Entries() ? bufferReadRef(*m_voxelRayScene.Entries()) : 0ull;
+            m_voxelsInRayTracing = m_voxelBoxesTraced && m_voxelRayScene.IsComplete();
+        }
+        else if (m_voxelRayScene.InstanceCount() > 0)
+            m_voxelRayScene.Release(true);
+        else
+            m_voxelRayScene.Collect();
         header.chunksReference = bufferReadRef(m_voxels.Chunks[table]);
         header.brickTableReference = bufferReadRef(m_voxels.BrickTable[table]);
         header.poolReference = bufferReadRef(m_voxels.Pool);
@@ -663,7 +695,7 @@ namespace Nox
         // GI) while Brick Boxes / Compute Rays draw the world (not in the ray tracing scene before VX7). Chunk Meshes are traced as meshes:
         // there the traced GI darkens a cave itself, and both would darken it twice. The path tracer needs none.
         const bool tracedGI = m_diffuseGIMode == 1 || m_diffuseGIMode == 2 || m_diffuseGIMode == 3;
-        const bool voxelsTraced = m_voxelDrawMode == VoxelVisibility::ChunkMeshes || m_voxelsInRayTracing; // (VX7: the ray traced only meshes too)
+        const bool voxelsTraced = m_voxelDrawMode == VoxelVisibility::ChunkMeshes || m_voxelsInRayTracing; // (VX11: the boxes too)
         header.skyVisibility = (!isPathTracingShown() && !(tracedGI && voxelsTraced)) ? 1u : 0u;
         header.gridMin = m_voxels.CopyGridMin[table]; // (the drawn copy's grid: a newer one may be pending in another copy)
         header.gridSize = m_voxels.CopyGridSize[table];

@@ -84,13 +84,15 @@ bool forwardShadowed(UniformBufferObject ubo, float3 origin, float3 direction, f
     ray.TMax = maxDistance;
 
     RaytracingAccelerationStructure tlas = LoadTlas(ubo.tlasDeviceAddress);
-    RayQuery<RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES | RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> query;
-    query.TraceRayInline(tlas, RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES | RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH, 0xFF, ray);
+    RayQuery<NOX_RAY_SKIP_BOXES | RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> query;
+    query.TraceRayInline(tlas, NOX_RAY_SKIP_BOXES | RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH, 0xFF, ray);
+    NOX_RAY_BOXES(query, ray.TMax)
 
     BufferRef<GpuRayTracingInstance> rtInstances = BufferRef<GpuRayTracingInstance>(ubo.sceneRayTracingInstancesReference);
     SamplerState samp = SamplerState.Handle(uint2(SamplerIndex::SAMPLER_LINEAR_REPEAT, 0));
     while (query.Proceed())
     {
+        NOX_RAY_BOX_CANDIDATE(ubo, query)
         GpuRayTracingInstance occluder = rtInstances[query.CandidateInstanceID()];
         if (occluder.alphaMode == 2 || ray_see_through(occluder.transmissionFactor, occluder.alphaMode))
             continue;
@@ -104,7 +106,7 @@ bool forwardShadowed(UniformBufferObject ubo, float3 origin, float3 direction, f
         }
         query.CommitNonOpaqueTriangleHit();
     }
-    return query.CommittedStatus() == COMMITTED_TRIANGLE_HIT;
+    return NOX_RAY_HIT(query);
 }
 
 // Ray traced refraction (Hybrid_Renderer_Plan_2026-10.md §4 H3) for glass up to this roughness, fading into the screen-space one
@@ -132,13 +134,15 @@ bool traceRefractionRay(UniformBufferObject ubo, float3 origin, float3 direction
     ray.TMax = maxDistance;
 
     RaytracingAccelerationStructure tlas = LoadTlas(ubo.tlasDeviceAddress);
-    RayQuery<RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> query;
-    query.TraceRayInline(tlas, RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES, 0xFF, ray);
+    RayQuery<NOX_RAY_SKIP_BOXES> query;
+    query.TraceRayInline(tlas, NOX_RAY_SKIP_BOXES, 0xFF, ray);
+    NOX_RAY_BOXES(query, ray.TMax)
 
     BufferRef<GpuRayTracingInstance> rtInstances = BufferRef<GpuRayTracingInstance>(ubo.sceneRayTracingInstancesReference);
     SamplerState samp = SamplerState.Handle(uint2(SamplerIndex::SAMPLER_LINEAR_REPEAT, 0));
     while (query.Proceed())
     {
+        NOX_RAY_BOX_CANDIDATE(ubo, query)
         const uint candidate = query.CandidateInstanceID();
         // Inside a glass volume: its own surface (where the ray leaves it), or anything solid inside it (a lamp's filament in its
         // bulb) -- not other glass, as everywhere else.
@@ -159,11 +163,11 @@ bool traceRefractionRay(UniformBufferObject ubo, float3 origin, float3 direction
         }
         query.CommitNonOpaqueTriangleHit();
     }
-    if (query.CommittedStatus() != COMMITTED_TRIANGLE_HIT)
+    if (!NOX_RAY_HIT(query))
         return false;
     instanceSlot = query.CommittedInstanceID();
-    primitive = query.CommittedPrimitiveIndex();
-    barycentrics = query.CommittedTriangleBarycentrics();
+    primitive = NOX_RAY_HIT_PRIMITIVE(query);
+    barycentrics = NOX_RAY_HIT_BARYCENTRICS(query);
     hitT = query.CommittedRayT();
     return true;
 }

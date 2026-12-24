@@ -178,18 +178,20 @@
 
         RaytracingAccelerationStructure accelerationStructure = LoadTlas(ubo.tlasDeviceAddress);
 
-        RayQuery<RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES |
+        RayQuery<NOX_RAY_SKIP_BOXES |
                  RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> sq;
-        let rayFlags = RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES |
+        let rayFlags = NOX_RAY_SKIP_BOXES |
                        RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH;
 
         sq.TraceRayInline(accelerationStructure, rayFlags, 0xFF, shadowRayDesc);
+        NOX_RAY_BOXES(sq, shadowRayDesc.TMax)
 
         BufferRef<GpuRayTracingInstance> instanceLUTBuffer = BufferRef<GpuRayTracingInstance>(ubo.sceneRayTracingInstancesReference);
         SamplerState textureSampler = SamplerState.Handle(uint2(SamplerIndex::SAMPLER_LINEAR_REPEAT, 0));
 
         while (sq.Proceed())
         {
+            NOX_RAY_BOX_CANDIDATE(ubo, sq)
             uint instanceID = sq.CandidateInstanceID();
             uint primIndex = sq.CandidatePrimitiveIndex();
 
@@ -211,7 +213,7 @@
             }
         }
 
-        return (sq.CommittedStatus() == COMMITTED_TRIANGLE_HIT);
+        return NOX_RAY_HIT(sq);
     }
 
     // Aerial perspective over a procedural sky (SkyAtmosphere.slang aerialPerspectiveMain): the air between the camera and

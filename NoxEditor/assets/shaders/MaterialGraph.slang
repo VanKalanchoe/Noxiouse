@@ -617,6 +617,10 @@ float material_graph_ray_mask(UniformBufferObject ubo, GpuRayTracingInstance ins
 // shader's (a translucent hit keeps its material's).
 uint material_graph_ray_surface(UniformBufferObject ubo, GpuRayTracingInstance instance, uint primitive, float2 barycentrics, inout MaterialGraphOutputs o)
 {
+#ifdef NOX_VOXEL_RAYS
+    if (voxel_ray_is_voxel(instance))
+        return 0u; // (none of the scene's materials)
+#endif
     const GpuMaterial material = BufferRef<GpuMaterial>(ubo.sceneMaterialsReference)[instance.materialIndex];
     if (material.graphSlot == 0xFFFFFFFFu)
         return 0u;

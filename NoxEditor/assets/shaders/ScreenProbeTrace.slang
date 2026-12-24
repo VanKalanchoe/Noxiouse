@@ -29,7 +29,7 @@ float3 screen_probe_shade_hit(UniformBufferObject ubo, uint instanceSlot, uint p
                               float hitT, uint seed)
 {
     BufferRef<GpuRayTracingInstance> instances = BufferRef<GpuRayTracingInstance>(ubo.sceneRayTracingInstancesReference);
-    const GpuRayTracingInstance hit = instances[instanceSlot];
+    const GpuRayTracingInstance hit = NOX_RAY_INSTANCE(ubo, instances, instanceSlot, primitive);
 
     uint i0 = primitive * 3 + 0;
     uint i1 = primitive * 3 + 1;
@@ -268,12 +268,14 @@ float4 screen_probe_trace_ray(uint2 texel, PushConstantScreenProbe pushConstant)
     rayDesc.TMax = 250.0 * ubo.unitsPerMeter;
 
     RaytracingAccelerationStructure tlas = LoadTlas(ubo.tlasDeviceAddress);
-    RayQuery<RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> query;
-    query.TraceRayInline(tlas, RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES, 0xFF, rayDesc);
+    RayQuery<NOX_RAY_SKIP_BOXES> query;
+    query.TraceRayInline(tlas, NOX_RAY_SKIP_BOXES, 0xFF, rayDesc);
+    NOX_RAY_BOXES(query, rayDesc.TMax)
     BufferRef<GpuRayTracingInstance> instances = BufferRef<GpuRayTracingInstance>(ubo.sceneRayTracingInstancesReference);
     bool passedThrough = false;
     while (query.Proceed())
     {
+        NOX_RAY_BOX_CANDIDATE(ubo, query)
         if (screen_probe_candidate_blocks(ubo, instances[query.CandidateInstanceID()], query.CandidatePrimitiveIndex(),
                                           query.CandidateTriangleBarycentrics()))
             query.CommitNonOpaqueTriangleHit();
@@ -282,10 +284,10 @@ float4 screen_probe_trace_ray(uint2 texel, PushConstantScreenProbe pushConstant)
     }
     // What came through glass (or a blended surface) on the way: tinted by it (ray_transmittance up to the hit, the path tracer's rule),
     // not as if the pane were not there. Only for rays that passed one.
-    const float throughEnd = query.CommittedStatus() == COMMITTED_TRIANGLE_HIT ? query.CommittedRayT() * 0.999 : rayDesc.TMax;
+    const float throughEnd = NOX_RAY_HIT(query) ? query.CommittedRayT() * 0.999 : rayDesc.TMax;
     const float3 throughGlass = passedThrough ? ray_transmittance(ubo, origin, direction, 0.0, throughEnd) : float3(1.0);
 
-    if (query.CommittedStatus() != COMMITTED_TRIANGLE_HIT)
+    if (!NOX_RAY_HIT(query))
     {
         // The sky, a little blurred (one ray stands for a cone; the sun itself is a light, not in the environment's sharp mips).
         float3 sky = float3(0.0);
@@ -301,8 +303,8 @@ float4 screen_probe_trace_ray(uint2 texel, PushConstantScreenProbe pushConstant)
 
     const float hitT = query.CommittedRayT();
     const uint seed = screen_probe_hash((probe.x * 9781u + probe.y * 6271u) ^ (ray * 26699u) ^ (pushConstant.frameIndex * 7919u));
-    float3 radiance = screen_probe_shade_hit(ubo, query.CommittedInstanceID(), query.CommittedPrimitiveIndex(),
-                                             query.CommittedTriangleBarycentrics(), origin, direction, hitT, seed) * throughGlass;
+    float3 radiance = screen_probe_shade_hit(ubo, query.CommittedInstanceID(), NOX_RAY_HIT_PRIMITIVE(query),
+                                             NOX_RAY_HIT_BARYCENTRICS(query), origin, direction, hitT, seed) * throughGlass;
     // Half floats end at 65504: an overflow becomes Inf, then NaN in the history.
     radiance = all(isfinite(radiance)) ? min(radiance, float3(30000.0)) : float3(0.0);
     return float4(radiance, min(hitT / max(ubo.unitsPerMeter, 1e-6), 60000.0));

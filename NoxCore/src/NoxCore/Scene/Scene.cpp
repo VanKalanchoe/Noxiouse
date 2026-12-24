@@ -2277,21 +2277,27 @@ namespace Nox
             const bool voxelHidden = m_VoxelWorldEntity >= 0 && m_Registry.valid(static_cast<entt::entity>(m_VoxelWorldEntity)) &&
                                      m_Registry.all_of<EditorHiddenInHierarchyComponent>(static_cast<entt::entity>(m_VoxelWorldEntity));
             const bool chunkMeshes = m_VoxelWorld && !voxelHidden && m_renderer->GetVoxelVisibility() == Renderer::VoxelVisibility::ChunkMeshes;
-            // VX7: Brick Boxes / Compute Rays draw the world, something ray traces the scene -- its chunk meshes in the TLAS only.
-            const bool rayTraced = m_VoxelWorld && !voxelHidden && !chunkMeshes && m_renderer->GetVoxelRayTracing() && m_renderer->IsSceneTlasUsed();
-            if ((chunkMeshes || rayTraced) && !m_VoxelChunkMeshes)
+            // VX11: Brick Boxes / Compute Rays draw the world and something ray traces the scene -- rays meet the bricks as boxes (the
+            // renderer's own: VoxelRayScene). Only the faces of glowing voxels are meshes in the TLAS: the lights the rays sample.
+            const auto glowing = [this]()
+            {
+                const Voxel::VoxelMaterialTable& table = m_VoxelWorld->MaterialTable();
+                for (size_t id = 1; id < table.Size(); ++id)
+                    if (table.Get(static_cast<Voxel::MaterialId>(id)).IsEmissive())
+                        return true;
+                return false;
+            };
+            const bool lights = m_VoxelWorld && m_VoxelWorld->IsReady() && !voxelHidden && !chunkMeshes && m_renderer->GetVoxelRayTracing() &&
+                                m_renderer->IsSceneTlasUsed() && glowing();
+            if ((chunkMeshes || lights) && !m_VoxelChunkMeshes)
                 m_VoxelChunkMeshes = std::make_shared<VoxelChunkMeshes>();
-            bool inRayTracing = false;
             if (m_VoxelChunkMeshes)
             {
-                m_VoxelChunkMeshes->Sync(*m_renderer, m_VoxelWorld, chunkMeshes || rayTraced, m_VoxelWorldEntity, rebound, rayTraced);
+                m_VoxelChunkMeshes->Sync(*m_renderer, m_VoxelWorld, chunkMeshes || lights, m_VoxelWorldEntity, rebound, lights);
                 const VoxelChunkMeshes::Stats stats = m_VoxelChunkMeshes->GetStats();
-                m_VoxelRayTracedReady = rayTraced && (m_VoxelRayTracedReady || stats.Drawn);
-                inRayTracing = m_VoxelRayTracedReady;
                 m_renderer->SetVoxelChunkMeshStats({ stats.Building, stats.Parts, stats.Uploaded, stats.Quads, stats.Triangles, stats.BuildMs, stats.Drawn,
                                                      stats.CoarseChunks });
             }
-            m_renderer->SetVoxelsInRayTracing(inRayTracing);
 
             // The land beyond the voxels (VX10).
             const VoxelWorldComponent* voxelComponent = m_VoxelWorld && !voxelHidden && m_VoxelWorldEntity >= 0

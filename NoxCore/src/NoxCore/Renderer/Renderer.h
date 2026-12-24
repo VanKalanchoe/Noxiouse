@@ -20,6 +20,7 @@
 #include <unordered_map>
 
 #include "GeometryArena.h"
+#include "VoxelRayScene.h"
 #include "MemoryBudget.h"
 #include "UploadManager.h"
 #include "GeometryStreamer.h"
@@ -593,16 +594,18 @@ namespace Nox
         float GetVoxelMeshLodDistance() const { return m_voxelMeshLodDistanceVoxels; }
         void SetVoxelShowLod(bool show) { m_voxelShowLod = show; }
         bool GetVoxelShowLod() const { return m_voxelShowLod; }
-        // Voxels in the ray tracing scene (VX7): while Brick Boxes or Compute Rays draw a voxel world and something ray traces the scene,
-        // its chunk meshes (with the level of detail) are in the TLAS as ray traced only instances -- RT shadows, reflections, AO, GI,
-        // DDGI, ReSTIR and the path tracer see the voxels. Off: the rays pass through them (as before VX7).
+        // Voxels in the ray tracing scene: while Brick Boxes or Compute Rays draw a voxel world and something ray traces the scene, its
+        // bricks (with the level of detail) are in the TLAS as boxes whose voxels the shaders walk (VX11, VoxelRayScene.h) -- RT shadows,
+        // reflections, AO, GI, DDGI, ReSTIR and the path tracer see the voxels. Off: the rays pass through them.
         void SetVoxelRayTracing(bool enabled) { m_voxelRayTracing = enabled; }
         bool GetVoxelRayTracing() const { return m_voxelRayTracing; }
         // Whether this frame builds the scene's TLAS: the path tracer, DDGI, ReSTIR GI, the screen probes, RT shadows / reflections / AO.
         bool IsSceneTlasUsed() const;
-        // The voxel world is in the ray tracing scene this frame (Chunk Meshes, or the ray traced only meshes above): the traced GI darkens
+        // The voxel world is in the ray tracing scene this frame (Chunk Meshes, or the boxes above): the traced GI darkens
         // its caves itself, the sky visibility does not darken them again.
-        void SetVoxelsInRayTracing(bool traced) { m_voxelsInRayTracing = traced; }
+        bool GetVoxelsInRayTracing() const { return m_voxelsInRayTracing; }
+        // For Nox Stats: the voxel boxes in the ray tracing scene (zero: none).
+        VoxelRayScene::Stats GetVoxelRayStats() const { return m_voxelRayScene.GetStats(); }
         // For Nox Stats.
         struct VoxelStats
         {
@@ -1072,8 +1075,9 @@ namespace Nox
         const CustomLitStatus& GetCustomLitStatus() const { return m_customLitStatus; }
         // File > Package Game: a game without the shader compiler can only path trace with these shaders' portable binaries, and the editor
         // makes them when path tracing is first used. What compiles those missing from the shader cache, to run on any thread while the
-        // renderer lives (throws when one does not compile); empty: all are there.
-        std::function<void()> GetPathTracerPackagingBuild();
+        // renderer lives (throws when one does not compile); empty: all are there. `voxelWorlds`: a packaged scene has a voxel world -- the
+        // ray tracing passes' voxel versions too (they are made when one is first ray traced).
+        std::function<void()> GetPathTracerPackagingBuild(bool voxelWorlds);
         // What this frame's passes use: the scene's volume, else the Renderer Settings.
         const PostProcessSettings& activePostEffects() const { return m_hasScenePostProcess ? m_scenePostProcess : m_postEffects; }
         // The camera of this frame's BeginScene in world space (double precision: GetRenderOrigin plus its render-space place).
@@ -1710,6 +1714,7 @@ namespace Nox
         // Draws what phase 2 found visible into the visibility buffer and depth.
         void addVisibilityLatePass();
         void addBLASBuildPass();
+        void addVoxelRayBuildPass(); // this frame's chunks of the voxel world as boxes (VoxelRayScene)
         void addTLASBuildPass();
         void addVisibilityPass();
         void addGBufferPass();
@@ -1787,9 +1792,12 @@ namespace Nox
         // largest shaders created, about 1 GB for these on an 8 GB card, whether they ever run or not.
         void preparePathTracerPipeline();
         bool isPathTracingWanted() const { return m_pathTracingEnabled || m_debugMode == 18 || m_debugMode == 19; }
-        nri::Pipeline buildCustomLitDeferredPipeline(bool forceCompile); // (any thread; throws when it does not compile)
+        nri::Pipeline buildCustomLitDeferredPipeline(bool forceCompile, bool voxels); // (any thread; throws when it does not compile)
         // `withGraphs`: its mesh stage with the material graphs too (a graph's World Position Offset: CustomLitShaders::ForwardMeshSourcePath).
-        nri::Pipeline buildCustomLitForwardPipeline(bool forceCompile, bool withGraphs, const char* fragEntry = "fragMain");
+        static nri::PipelineDesc customLitDeferredDesc(bool forceCompile, bool voxels);
+        static nri::PipelineDesc customLitForwardDesc(bool forceCompile, bool withGraphs, const char* fragEntry, bool voxels);
+        // `voxels` (all four): with the voxel world's boxes in their rays.
+        nri::Pipeline buildCustomLitForwardPipeline(bool forceCompile, bool withGraphs, const char* fragEntry, bool voxels);
         // The ray tracing passes with the material graphs' Opacity Mask in their alpha tests (material graph step 4c part 2): `wanted`
         // while a graph connects Opacity Mask and the variants are ready; their pipelines are created again whenever it or the graphs'
         // masks (MaterialGraphMasks.slang) changed. Main thread, waits for them (a graph build hands them over ready instead:
@@ -1799,16 +1807,27 @@ namespace Nox
         enum class RayTracingPass : uint8_t
         {
             ShadowMask, DeferredLighting, RTAO, Reflection, ScreenProbeTrace, DDGIRadiance, ReSTIRDIFinalShading, ReSTIRGIInitial,
-            ReSTIRPTInitial, ReSTIRPTTemporal, PathTracer, PathTracerCompute, Count
+            ReSTIRPTInitial, ReSTIRPTTemporal, PathTracer, PathTracerCompute,
+            // Their shaders trace too, without an alpha test a graph changes: in their voxel version or not.
+            ReSTIRGISpatial, EditorRaycast, VolumetricFogLight, Particles, ParticlesOIT, ParticlesAVBOITSplat, TransparentLit, TransparentLitOIT,
+            TransparentLitAVBOITSplat, VoxelForward, VoxelForwardNear, Count
         };
         using RayTracingPassPipelines = std::array<nri::Pipeline, static_cast<size_t>(RayTracingPass::Count)>;
-        // Its pipeline's description, with the graph variant of its shaders when `graphMasks` (the create functions and the build share it).
-        static nri::PipelineDesc rayTracingPassDesc(RayTracingPass pass, bool graphMasks, bool forceCompile);
+        static bool hasGraphVariant(RayTracingPass pass) { return pass < RayTracingPass::ReSTIRGISpatial; }
+        // Its pipeline's description, with the graph variant of its shaders when `graphMasks` and their voxel version when `voxels` (the
+        // create functions and the builds share it).
+        static nri::PipelineDesc rayTracingPassDesc(RayTracingPass pass, bool graphMasks, bool voxels, bool forceCompile);
         nri::Pipeline& rayTracingPassPipeline(RayTracingPass pass);
-        // All of them built and ready to bind (in parallel; any thread; throws when one does not build).
-        RayTracingPassPipelines buildRayTracingPassPipelines(bool graphMasks);
+        // All of them built and ready to bind (in parallel; any thread; throws when one does not build): those with a graph variant, and
+        // with `all` the others too (they change with the voxel version only).
+        RayTracingPassPipelines buildRayTracingPassPipelines(bool graphMasks, bool voxels, bool all);
         // Swapped in (main thread): what the GPU may still run waited for, the path tracer's shader table baked for its new pipeline.
         void installRayTracingPassPipelines(RayTracingPassPipelines pipelines, bool graphMasks, uint64_t masksHash);
+        // The voxel world in the ray tracing scene (VX11): every pass that traces runs its voxel version while the scene has voxel boxes and
+        // its plain one otherwise. Each frame: a change built on worker threads and swapped in whole when it is done; until then the boxes
+        // are not in the TLAS.
+        void updateVoxelRayVariants();
+        bool wantVoxelRays() const;
         void bakePathTracerShaderTable();
         // Whether these graphs reach the ray tracing passes: a mask (cuts hits) or a surface output (colours hits).
         static bool GraphsUseRayTracing(const std::unordered_map<std::string, MaterialGraphProgram>& programs);
@@ -2340,6 +2359,25 @@ namespace Nox
         float m_voxelMeshLodDistanceVoxels = 192.0f;
         bool m_voxelRayTracing = true;
         bool m_voxelsInRayTracing = false;
+        VoxelRayScene m_voxelRayScene; // the voxel world's boxes in the TLAS (while m_voxelBoxesTraced)
+        bool m_voxelBoxesTraced = false;
+        uint64_t m_voxelFillSequence = 0; // the world's slot writes when it was first uploaded (what a copy filled chunk by chunk holds)
+        // The ray tracing passes' voxel versions (updateVoxelRayVariants).
+        struct VoxelVariantBuild
+        {
+            struct Result
+            {
+                RayTracingPassPipelines Passes;
+                nri::Pipeline CustomLit, TransparentLitCustom;
+            };
+            std::future<Result> Task;
+            std::chrono::steady_clock::time_point Began;
+            bool Voxels = false, GraphMasks = false;
+            uint64_t GraphMasksHash = 0;
+        };
+        std::optional<VoxelVariantBuild> m_voxelVariantBuild;
+        bool m_rayTracingVoxels = false;      // the passes run their voxel versions
+        bool m_voxelVariantsFailed = false;   // they do not build: not tried again until a shader changes
         bool m_voxelsDrawn = false; // this frame records the voxel passes
         std::vector<nri::Buffer> m_voxelHeaderBuffers; // GpuVoxelWorld per frame slot (mapped)
         std::vector<void*> m_voxelHeaderMapped;
@@ -2867,6 +2905,7 @@ namespace Nox
             std::chrono::steady_clock::time_point Began;
             bool GraphMasks = false; // what it compiles from (m_rayTracingGraphMasks and their hash when it began)
             uint64_t GraphMasksHash = 0;
+            bool Voxels = false;     // (m_rayTracingVoxels then)
             bool Failed = false;     // not tried again until its shaders change
             std::atomic<bool> Used{ false }; // asked for once: rebuilt with the other ray tracing passes from then on
         };

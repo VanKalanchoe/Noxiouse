@@ -1061,11 +1061,13 @@ namespace Nox
         }
         for (PathTracerBuild& build : m_pathTracerBuilds)
             build.Task = {}; // (waits for it)
+        m_voxelVariantBuild.reset(); // (as well)
 
         // Release queued assets while the instance is still reachable: a Mesh destructor calls Renderer::UnloadMesh,
         // which asserts on s_Instance and queues its geometry, so this drains in rounds -- clearing the vector in place
         // would push into it while its elements are being destroyed.
         m_device.waitIdle();
+        m_voxelRayScene.Release(false);
         s_EngineTextures.clear(); // (RegisterEngineTexture's: before the device and its heaps go)
         // Wait for any async volume frame prefetch and release all VFX GPU pools/textures before device & heap teardown.
         m_vfxVolumeStreams.clear();
@@ -1939,7 +1941,7 @@ namespace Nox
 
     void Renderer::createShadowMaskPipeline(bool forceCompile)
     {
-        m_shadowMaskPipeline = m_device.createPipeline(rayTracingPassDesc(RayTracingPass::ShadowMask, m_rayTracingGraphMasks, forceCompile), m_shaderCompiler.handle());
+        m_shadowMaskPipeline = m_device.createPipeline(rayTracingPassDesc(RayTracingPass::ShadowMask, m_rayTracingGraphMasks, m_rayTracingVoxels, forceCompile), m_shaderCompiler.handle());
     }
 
     void Renderer::createNRDGuidesPipeline(bool forceCompile)
@@ -1955,7 +1957,7 @@ namespace Nox
 
     void Renderer::createReflectionPipeline(bool forceCompile)
     {
-        m_reflectionPipeline = m_device.createPipeline(rayTracingPassDesc(RayTracingPass::Reflection, m_rayTracingGraphMasks, forceCompile), m_shaderCompiler.handle());
+        m_reflectionPipeline = m_device.createPipeline(rayTracingPassDesc(RayTracingPass::Reflection, m_rayTracingGraphMasks, m_rayTracingVoxels, forceCompile), m_shaderCompiler.handle());
     }
 
     void Renderer::bakePathTracerShaderTable()
@@ -2023,7 +2025,7 @@ namespace Nox
             {
                 nri::Pipeline built = build.Task.get();
                 // (Material graphs built or removed meanwhile: it compiled from the wrong ones, begun again below.)
-                if (build.GraphMasks == m_rayTracingGraphMasks && build.GraphMasksHash == m_rayTracingGraphMasksHash)
+                if (build.GraphMasks == m_rayTracingGraphMasks && build.GraphMasksHash == m_rayTracingGraphMasksHash && build.Voxels == m_rayTracingVoxels)
                 {
                     pipeline = std::move(built);
                     if (!compute)
@@ -2045,13 +2047,16 @@ namespace Nox
         build.Began = std::chrono::steady_clock::now();
         build.GraphMasks = m_rayTracingGraphMasks;
         build.GraphMasksHash = m_rayTracingGraphMasksHash;
-        nri::PipelineDesc desc = rayTracingPassDesc(compute ? RayTracingPass::PathTracerCompute : RayTracingPass::PathTracer, m_rayTracingGraphMasks, false);
+        build.Voxels = m_rayTracingVoxels;
+        nri::PipelineDesc desc = rayTracingPassDesc(compute ? RayTracingPass::PathTracerCompute : RayTracingPass::PathTracer, m_rayTracingGraphMasks, m_rayTracingVoxels, false);
         desc.buildNow = true;
         build.Task = std::async(std::launch::async, [this, desc = std::move(desc)]() { return createBuiltPipeline(desc); });
     }
 
-    std::function<void()> Renderer::GetPathTracerPackagingBuild()
+    std::function<void()> Renderer::GetPathTracerPackagingBuild(bool voxelWorlds)
     {
+        if (voxelWorlds)
+            CustomLitShaders::WriteVoxelRayVariants(); // (they ship beside the other generated sources: a binary is found by its source's hash)
         const NriGraphicsAPI api = m_device.getAPI();
         const char* const portable = api == NRI_GRAPHICS_API_D3D12 ? ".dxil.bin" : api == NRI_GRAPHICS_API_METAL ? ".nrmtl" : ".spv";
         const auto cached = [&](const std::string& source, const std::string& entryPoint)
@@ -2066,15 +2071,26 @@ namespace Nox
         };
         std::vector<nri::PipelineDesc> missing;
         // (The plain shaders also with material graphs: a game whose graph variants fail falls back to them.)
-        for (const bool graphMasks : { false, true })
-            for (const RayTracingPass pass : { RayTracingPass::PathTracer, RayTracingPass::PathTracerCompute })
-            {
-                if ((graphMasks && !m_rayTracingGraphMasks) || (pass == RayTracingPass::PathTracer && api == NRI_GRAPHICS_API_METAL))
-                    continue;
-                nri::PipelineDesc desc = rayTracingPassDesc(pass, graphMasks, true);
-                if (!std::all_of(desc.shaders.begin(), desc.shaders.end(), [&](const auto& shader) { return cached(shader.sourcePath, shader.entryPoint); }))
-                    missing.push_back(std::move(desc));
-            }
+        const auto add = [&](nri::PipelineDesc desc)
+        {
+            if (!std::all_of(desc.shaders.begin(), desc.shaders.end(), [&](const auto& shader) { return cached(shader.sourcePath, shader.entryPoint); }))
+                missing.push_back(std::move(desc));
+        };
+        for (const bool voxels : { false, true })
+            for (const bool graphMasks : { false, true })
+                for (size_t i = 0; i < static_cast<size_t>(RayTracingPass::Count); ++i)
+                {
+                    const RayTracingPass pass = static_cast<RayTracingPass>(i);
+                    const bool pathTracer = pass == RayTracingPass::PathTracer || pass == RayTracingPass::PathTracerCompute;
+                    if ((voxels ? !voxelWorlds : !pathTracer) || (graphMasks && (!m_rayTracingGraphMasks || !hasGraphVariant(pass))) ||
+                        (pass == RayTracingPass::PathTracer && api == NRI_GRAPHICS_API_METAL) || pass == RayTracingPass::EditorRaycast)
+                        continue;
+                    add(rayTracingPassDesc(pass, graphMasks, voxels, true));
+                }
+        if (voxelWorlds && m_customLitPipeline)
+            add(customLitDeferredDesc(true, true));
+        if (voxelWorlds && m_transparentLitCustomPipeline)
+            add(customLitForwardDesc(true, m_customLitStatus.GraphCount > 0, "fragMain", true));
         if (missing.empty())
             return {};
         return [this, missing = std::move(missing)]()
@@ -2094,11 +2110,11 @@ namespace Nox
         }
         if (m_pathTracerPipeline)
         {
-            m_pathTracerPipeline = m_device.createPipeline(rayTracingPassDesc(RayTracingPass::PathTracer, m_rayTracingGraphMasks, forceCompile), m_shaderCompiler.handle());
+            m_pathTracerPipeline = m_device.createPipeline(rayTracingPassDesc(RayTracingPass::PathTracer, m_rayTracingGraphMasks, m_rayTracingVoxels, forceCompile), m_shaderCompiler.handle());
             bakePathTracerShaderTable();
         }
         if (m_pathTracerComputePipeline)
-            m_pathTracerComputePipeline = m_device.createPipeline(rayTracingPassDesc(RayTracingPass::PathTracerCompute, m_rayTracingGraphMasks, forceCompile), m_shaderCompiler.handle());
+            m_pathTracerComputePipeline = m_device.createPipeline(rayTracingPassDesc(RayTracingPass::PathTracerCompute, m_rayTracingGraphMasks, m_rayTracingVoxels, forceCompile), m_shaderCompiler.handle());
 
         nri::PipelineDesc environmentDesc{};
         environmentDesc.type = NRI_PIPELINE_COMPUTE;
@@ -2319,7 +2335,7 @@ namespace Nox
     {
         // 1. Initial Sampling Pipeline (ResamplingMode::None -- generates + RIS-combines numInitialSamples full paths per pixel, no
         // temporal/spatial reuse yet)
-        m_restirPTInitialPipeline = m_device.createPipeline(rayTracingPassDesc(RayTracingPass::ReSTIRPTInitial, m_rayTracingGraphMasks, forceCompile), m_shaderCompiler.handle());
+        m_restirPTInitialPipeline = m_device.createPipeline(rayTracingPassDesc(RayTracingPass::ReSTIRPTInitial, m_rayTracingGraphMasks, m_rayTracingVoxels, forceCompile), m_shaderCompiler.handle());
 
         // 2. Final Shading Pipeline
         {
@@ -2347,13 +2363,13 @@ namespace Nox
         // 3. Temporal Resampling Pipeline (RandomReplay/hybrid-shift reconnection against last frame's
         // finalized reservoir) -- runs between Initial Sampling and Final Shading whenever the context's
         // resampling mode is Temporal (or TemporalAndSpatial once Spatial exists).
-        m_restirPTTemporalPipeline = m_device.createPipeline(rayTracingPassDesc(RayTracingPass::ReSTIRPTTemporal, m_rayTracingGraphMasks, forceCompile), m_shaderCompiler.handle());
+        m_restirPTTemporalPipeline = m_device.createPipeline(rayTracingPassDesc(RayTracingPass::ReSTIRPTTemporal, m_rayTracingGraphMasks, m_rayTracingVoxels, forceCompile), m_shaderCompiler.handle());
     }
 
     void Renderer::createDDGIPipelines(bool forceCompile)
     {
         // 1. Radiance Pipeline
-        m_ddgiRadiancePipeline = m_device.createPipeline(rayTracingPassDesc(RayTracingPass::DDGIRadiance, m_rayTracingGraphMasks, forceCompile), m_shaderCompiler.handle());
+        m_ddgiRadiancePipeline = m_device.createPipeline(rayTracingPassDesc(RayTracingPass::DDGIRadiance, m_rayTracingGraphMasks, m_rayTracingVoxels, forceCompile), m_shaderCompiler.handle());
 
         // 2. Blend Irradiance Pipeline (compute: one workgroup per probe)
         {
@@ -2418,7 +2434,7 @@ namespace Nox
             return m_device.createPipeline(desc, m_shaderCompiler.handle());
         };
         m_screenProbePlacePipeline = create("assets/shaders/ScreenProbePlace.slang");
-        m_screenProbeTracePipeline = m_device.createPipeline(rayTracingPassDesc(RayTracingPass::ScreenProbeTrace, m_rayTracingGraphMasks, forceCompile), m_shaderCompiler.handle());
+        m_screenProbeTracePipeline = m_device.createPipeline(rayTracingPassDesc(RayTracingPass::ScreenProbeTrace, m_rayTracingGraphMasks, m_rayTracingVoxels, forceCompile), m_shaderCompiler.handle());
         m_screenProbeIrradiancePipeline = create("assets/shaders/ScreenProbeIrradiance.slang");
         m_screenProbeFilterPipeline = create("assets/shaders/ScreenProbeFilter.slang");
         m_screenProbeIntegratePipeline = create("assets/shaders/ScreenProbeIntegrate.slang");
@@ -2448,7 +2464,7 @@ namespace Nox
     void Renderer::createReSTIRGIPipelines(bool forceCompile)
     {
         // 1. Initial Candidate Generation Pipeline
-        m_restirGIInitialPipeline = m_device.createPipeline(rayTracingPassDesc(RayTracingPass::ReSTIRGIInitial, m_rayTracingGraphMasks, forceCompile), m_shaderCompiler.handle());
+        m_restirGIInitialPipeline = m_device.createPipeline(rayTracingPassDesc(RayTracingPass::ReSTIRGIInitial, m_rayTracingGraphMasks, m_rayTracingVoxels, forceCompile), m_shaderCompiler.handle());
 
         // 2. Temporal Resampling Pipeline
         {
@@ -2475,25 +2491,7 @@ namespace Nox
 
         // 3. Spatial Resampling Pipeline
         {
-            nri::PipelineDesc desc{};
-            desc.forceCompile = forceCompile;
-            desc.colorFormats = {NRI_FORMAT_R16G16B16A16_SFLOAT};
-            desc.shaders.push_back({
-                .stage = NRI_SHADER_STAGE_TASK,
-                .entryPoint = "taskMain",
-                .sourcePath = "assets/shaders/RTXDI/GI/ReSTIRGISpatial.slang"
-            });
-            desc.shaders.push_back({
-                .stage = NRI_SHADER_STAGE_MESH,
-                .entryPoint = "meshMain",
-                .sourcePath = "assets/shaders/RTXDI/GI/ReSTIRGISpatial.slang"
-            });
-            desc.shaders.push_back({
-                .stage = NRI_SHADER_STAGE_FRAGMENT,
-                .entryPoint = "fragMain",
-                .sourcePath = "assets/shaders/RTXDI/GI/ReSTIRGISpatial.slang"
-            });
-            m_restirGISpatialPipeline = m_device.createPipeline(desc, m_shaderCompiler.handle());
+            m_restirGISpatialPipeline = m_device.createPipeline(rayTracingPassDesc(RayTracingPass::ReSTIRGISpatial, false, m_rayTracingVoxels, forceCompile), m_shaderCompiler.handle());
         }
     }
 
@@ -2621,7 +2619,7 @@ namespace Nox
         }
 
         // 4. Final Shading Pipeline
-        m_restirDIFinalShadingPipeline = m_device.createPipeline(rayTracingPassDesc(RayTracingPass::ReSTIRDIFinalShading, m_rayTracingGraphMasks, forceCompile), m_shaderCompiler.handle());
+        m_restirDIFinalShadingPipeline = m_device.createPipeline(rayTracingPassDesc(RayTracingPass::ReSTIRDIFinalShading, m_rayTracingGraphMasks, m_rayTracingVoxels, forceCompile), m_shaderCompiler.handle());
     }
 
     void Renderer::createCompiler()
@@ -2723,7 +2721,7 @@ namespace Nox
             .entryPoint = "fragMain",
             .sourcePath = "assets/shaders/Material_TransparentLit_Mesh.slang"
         });
-        m_transparentLitPipeline = m_device.createPipeline(desc, m_shaderCompiler.handle());
+        m_transparentLitPipeline = m_device.createPipeline(rayTracingPassDesc(RayTracingPass::TransparentLit, false, m_rayTracingVoxels, forceCompile), m_shaderCompiler.handle());
 
         desc.shaders.back().entryPoint = "fragMainNoRT";
         m_transparentLitNoRTPipeline = m_device.createPipeline(desc, m_shaderCompiler.handle());
@@ -2731,9 +2729,7 @@ namespace Nox
         desc.shaders.back().entryPoint = "fragMainRasterLean";
         m_transparentLitRasterLeanPipeline = m_device.createPipeline(desc, m_shaderCompiler.handle());
 
-        desc.colorFormats = { NRI_FORMAT_R16G16B16A16_SFLOAT, NRI_FORMAT_R16G16B16A16_SFLOAT, NRI_FORMAT_R32_SINT };
-        desc.shaders.back().entryPoint = "fragMainOIT";
-        m_transparentLitOITPipeline = m_device.createPipeline(desc, m_shaderCompiler.handle());
+        m_transparentLitOITPipeline = m_device.createPipeline(rayTracingPassDesc(RayTracingPass::TransparentLitOIT, false, m_rayTracingVoxels, forceCompile), m_shaderCompiler.handle());
     }
 
     void Renderer::createWireframePipeline(bool forceCompile)
@@ -3004,11 +3000,11 @@ namespace Nox
 
     void Renderer::createDeferredLightingPipeline(bool forceCompile)
     {
-        m_deferredLightingPipeline = m_device.createPipeline(rayTracingPassDesc(RayTracingPass::DeferredLighting, m_rayTracingGraphMasks, forceCompile), m_shaderCompiler.handle());
-        nri::PipelineDesc noRt = rayTracingPassDesc(RayTracingPass::DeferredLighting, false, forceCompile);
+        m_deferredLightingPipeline = m_device.createPipeline(rayTracingPassDesc(RayTracingPass::DeferredLighting, m_rayTracingGraphMasks, m_rayTracingVoxels, forceCompile), m_shaderCompiler.handle());
+        nri::PipelineDesc noRt = rayTracingPassDesc(RayTracingPass::DeferredLighting, false, false, forceCompile);
         noRt.shaders.back().entryPoint = "fragMainNoRT";
         m_deferredLightingNoRTPipeline = m_device.createPipeline(noRt, m_shaderCompiler.handle());
-        nri::PipelineDesc rasterLean = rayTracingPassDesc(RayTracingPass::DeferredLighting, false, forceCompile);
+        nri::PipelineDesc rasterLean = rayTracingPassDesc(RayTracingPass::DeferredLighting, false, false, forceCompile);
         rasterLean.shaders.back().entryPoint = "fragMainRasterLean";
         m_deferredLightingRasterLeanPipeline = m_device.createPipeline(rasterLean, m_shaderCompiler.handle());
     }
@@ -3070,7 +3066,7 @@ namespace Nox
 
     void Renderer::createRTAOPipeline(bool forceCompile)
     {
-        m_rtaoPipeline = m_device.createPipeline(rayTracingPassDesc(RayTracingPass::RTAO, m_rayTracingGraphMasks, forceCompile), m_shaderCompiler.handle());
+        m_rtaoPipeline = m_device.createPipeline(rayTracingPassDesc(RayTracingPass::RTAO, m_rayTracingGraphMasks, m_rayTracingVoxels, forceCompile), m_shaderCompiler.handle());
     }
 
     void Renderer::createTextureInspectPipeline(bool forceCompile)
@@ -3199,11 +3195,8 @@ namespace Nox
         desc.colorFormats = { NRI_FORMAT_R16G16B16A16_SFLOAT };
         desc.shaders.push_back({ .stage = NRI_SHADER_STAGE_MESH, .entryPoint = "meshMain", .sourcePath = "assets/shaders/Particles.slang" });
         desc.shaders.push_back({ .stage = NRI_SHADER_STAGE_FRAGMENT, .entryPoint = "fragMain", .sourcePath = "assets/shaders/Particles.slang" });
-        m_particlePipeline = m_device.createPipeline(desc, m_shaderCompiler.handle());
-
-        desc.colorFormats = { NRI_FORMAT_R16G16B16A16_SFLOAT, NRI_FORMAT_R16G16B16A16_SFLOAT };
-        desc.shaders.back().entryPoint = "fragMainOIT";
-        m_particleOITPipeline = m_device.createPipeline(desc, m_shaderCompiler.handle());
+        m_particlePipeline = m_device.createPipeline(rayTracingPassDesc(RayTracingPass::Particles, false, m_rayTracingVoxels, forceCompile), m_shaderCompiler.handle());
+        m_particleOITPipeline = m_device.createPipeline(rayTracingPassDesc(RayTracingPass::ParticlesOIT, false, m_rayTracingVoxels, forceCompile), m_shaderCompiler.handle());
 
         desc.colorFormats = { NRI_FORMAT_R32G32_SFLOAT };
         desc.shaders.back().entryPoint = "fragMainMotion";
@@ -6244,6 +6237,7 @@ namespace Nox
                 addRayTracingOffsetPass();
                 addAnimatedBLASPass();
                 addBLASBuildPass();
+                addVoxelRayBuildPass();
                 addTLASBuildPass();
                 addEmissiveLightGridPass();
                 addInstanceCullingPass();
@@ -7353,6 +7347,7 @@ namespace Nox
             if (buffer)
                 rayTracing += buffer.getSize();
         }
+        rayTracing += m_voxelRayScene.GetStats().Bytes;
         m_memoryBudget.SetCommitted(MemoryCategory::RayTracing, rayTracing, rayTracing);
 
         // Scene: the GPU scene tables.
@@ -7411,6 +7406,7 @@ namespace Nox
 
         // A Custom Lit build finished on its worker thread: its pipelines swapped in (CustomLitPasses.cpp).
         pollCustomLitBuild();
+        updateVoxelRayVariants();
         // The path tracer's shaders, loaded when it is first wanted (once a frame, here: every pass of the frame sees the same answer).
         if (isPathTracingWanted())
             preparePathTracerPipeline();
@@ -7420,6 +7416,8 @@ namespace Nox
         {
             NOX_PROFILE_SCOPE("Shader Hot Reload");
             m_device.waitIdle(); // Ensure GPU is idle before destroying and recreating pipelines!
+            m_voxelVariantBuild.reset(); // (one still building has the old text: waited for, then begun again)
+            m_voxelVariantsFailed = false;
 
             std::unordered_map<std::string, std::function<void()>> reloads;
             {
@@ -7650,7 +7648,9 @@ namespace Nox
         NOX_PROFILE_COUNTER("BLAS Evicted", m_evictedBlasCount);
 
         // Instance records live in the GPU scene (instanceCustomIndex = instance slot).
-        const uint32_t instanceCount = m_gpuScene.GetTlasBuildCount();
+        // (After them the voxel world's chunks, structures of boxes: VoxelRayScene.)
+        const uint32_t meshInstanceCount = m_gpuScene.GetTlasBuildCount();
+        const uint32_t instanceCount = meshInstanceCount + (m_voxelBoxesTraced ? m_voxelRayScene.InstanceCount() : 0u);
         if (instanceCount == 0)
         {
             // Nothing left to trace (the scene was deleted): the old TLAS still points at BLASes that are freed, so no pass
@@ -7683,7 +7683,9 @@ namespace Nox
                 });
             }
             auto* mapped = static_cast<nri::AccelerationStructureInstance*>(m_rtInstanceBuffers[currentFrameIndex].map(0, instanceBufferSize));
-            m_gpuScene.WriteTlasInstances({ mapped, instanceCount });
+            m_gpuScene.WriteTlasInstances({ mapped, meshInstanceCount });
+            if (instanceCount > meshInstanceCount)
+                m_voxelRayScene.WriteInstances({ mapped + meshInstanceCount, instanceCount - meshInstanceCount });
             m_rtInstanceBuffers[currentFrameIndex].unmap();
 
             // 2. Query TLAS build sizes
@@ -8089,11 +8091,7 @@ namespace Nox
 
     void Renderer::createEditorRaycastPipeline(bool forceCompile)
     {
-        nri::PipelineDesc desc{};
-        desc.type = NRI_PIPELINE_COMPUTE;
-        desc.forceCompile = forceCompile;
-        desc.shaders.push_back({ .stage = NRI_SHADER_STAGE_COMPUTE, .entryPoint = "computeMain", .sourcePath = "assets/shaders/EditorRaycast.slang" });
-        m_editorRaycastPipeline = m_device.createPipeline(desc, m_shaderCompiler.handle());
+        m_editorRaycastPipeline = m_device.createPipeline(rayTracingPassDesc(RayTracingPass::EditorRaycast, false, m_rayTracingVoxels, forceCompile), m_shaderCompiler.handle());
     }
 
     void Renderer::readRaycastResults(uint32_t frameSlot)

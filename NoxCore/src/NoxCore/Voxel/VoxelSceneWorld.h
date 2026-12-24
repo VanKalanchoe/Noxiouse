@@ -203,6 +203,11 @@ namespace Nox::Voxel
         // bricks; a range freed is all holes, reused by a slot needing that much), on the slots' sequence.
         const std::vector<GpuWrite>& SurfaceWrites() const { return m_SurfaceWrites; }
         uint64_t SlotSequence() const { return m_SlotSequence; }
+        // A slot's surface bricks, of every level (the boxes it has in the ray tracing scene: Voxel/VoxelRayBoxes.h).
+        std::span<const uint16_t> SurfaceBricks(uint32_t slot) const
+        {
+            return slot < m_SurfaceOf.size() ? std::span<const uint16_t>(m_SurfaceOf[slot]) : std::span<const uint16_t>();
+        }
         uint64_t OldestSlotSequence() const { return m_OldestSlotSequence; } // a copy older than this uploads the tables whole
         uint64_t GridSequence() const { return m_GridSequence; }
         uint64_t SurfaceSequence() const { return m_SurfaceSequence; }

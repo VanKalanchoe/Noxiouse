@@ -397,12 +397,13 @@ PSOutput fragMain(
             visRay.Direction = L;
             visRay.TMin = 0.005 * g_UBO.unitsPerMeter;
             visRay.TMax = max(0.01 * g_UBO.unitsPerMeter, hitDist - 0.02 * g_UBO.unitsPerMeter);
-            RayQuery<RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES | RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_FORCE_OPAQUE> visQuery;
+            RayQuery<NOX_RAY_SKIP_BOXES | RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_FORCE_OPAQUE> visQuery;
             visQuery.TraceRayInline(accelerationStructure,
-                RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES | RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_FORCE_OPAQUE,
+                NOX_RAY_SKIP_BOXES | RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_FORCE_OPAQUE,
                 0xFF, visRay);
-            visQuery.Proceed();
-            visible = visQuery.CommittedStatus() != COMMITTED_TRIANGLE_HIT;
+            NOX_RAY_BOXES(visQuery, visRay.TMax)
+            NOX_RAY_PROCEED_OPAQUE(g_UBO, visQuery)
+            visible = !NOX_RAY_HIT(visQuery);
         }
 
         if (visible)

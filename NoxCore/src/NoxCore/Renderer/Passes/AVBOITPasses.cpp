@@ -27,8 +27,7 @@ namespace Nox
         desc.shaders.push_back({ .stage = NRI_SHADER_STAGE_MESH, .entryPoint = "meshMain", .sourcePath = "assets/shaders/Material_PBR_Mesh.slang" });
         desc.shaders.push_back({ .stage = NRI_SHADER_STAGE_FRAGMENT, .entryPoint = "fragMainAVBOITOccupancy", .sourcePath = "assets/shaders/Material_TransparentLit_Mesh.slang" });
         m_transparentLitAVBOITOccupancyPipeline = m_device.createPipeline(desc, m_shaderCompiler.handle());
-        desc.shaders.back().entryPoint = "fragMainAVBOITSplat";
-        m_transparentLitAVBOITSplatPipeline = m_device.createPipeline(desc, m_shaderCompiler.handle());
+        m_transparentLitAVBOITSplatPipeline = m_device.createPipeline(rayTracingPassDesc(RayTracingPass::TransparentLitAVBOITSplat, false, m_rayTracingVoxels, forceCompile), m_shaderCompiler.handle());
         desc.shaders.back() = { .stage = NRI_SHADER_STAGE_FRAGMENT, .entryPoint = "fragMainAVBOITOccupancy", .sourcePath = "assets/shaders/Material_Unlit_Mesh.slang" };
         m_unlitAVBOITOccupancyPipeline = m_device.createPipeline(desc, m_shaderCompiler.handle());
         desc.shaders.back().entryPoint = "fragMainAVBOITSplat";
@@ -38,8 +37,7 @@ namespace Nox
         desc.shaders.push_back({ .stage = NRI_SHADER_STAGE_MESH, .entryPoint = "meshMain", .sourcePath = "assets/shaders/Particles.slang" });
         desc.shaders.push_back({ .stage = NRI_SHADER_STAGE_FRAGMENT, .entryPoint = "fragMainAVBOITOccupancy", .sourcePath = "assets/shaders/Particles.slang" });
         m_particleAVBOITOccupancyPipeline = m_device.createPipeline(desc, m_shaderCompiler.handle());
-        desc.shaders.back().entryPoint = "fragMainAVBOITSplat";
-        m_particleAVBOITSplatPipeline = m_device.createPipeline(desc, m_shaderCompiler.handle());
+        m_particleAVBOITSplatPipeline = m_device.createPipeline(rayTracingPassDesc(RayTracingPass::ParticlesAVBOITSplat, false, m_rayTracingVoxels, forceCompile), m_shaderCompiler.handle());
 
         nri::PipelineDesc compute{};
         compute.type = NRI_PIPELINE_COMPUTE;

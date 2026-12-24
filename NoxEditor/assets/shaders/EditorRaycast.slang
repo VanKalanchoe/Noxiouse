@@ -24,15 +24,17 @@ void computeMain(uint3 tid : SV_DispatchThreadID, uniform PushConstantEditorRayc
     desc.TMin = 0.0;
     desc.TMax = ray.maxDistance;
     RaytracingAccelerationStructure tlas = LoadTlas(ubo.tlasDeviceAddress);
-    RayQuery<RAY_FLAG_FORCE_NON_OPAQUE | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> query;
-    query.TraceRayInline(tlas, RAY_FLAG_FORCE_NON_OPAQUE | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES, 0xFF, desc);
+    RayQuery<RAY_FLAG_FORCE_NON_OPAQUE | NOX_RAY_SKIP_BOXES> query;
+    query.TraceRayInline(tlas, RAY_FLAG_FORCE_NON_OPAQUE | NOX_RAY_SKIP_BOXES, 0xFF, desc);
+    NOX_RAY_BOXES(query, desc.TMax)
     BufferRef<GpuRayTracingInstance> instances = BufferRef<GpuRayTracingInstance>(ubo.sceneRayTracingInstancesReference);
     while (query.Proceed())
     {
+        NOX_RAY_BOX_CANDIDATE(ubo, query)
         const GpuRayTracingInstance candidate = instances[query.CandidateInstanceID()];
         if (candidate.alphaMode != 2 && !ray_see_through(candidate.transmissionFactor, candidate.alphaMode))
             query.CommitNonOpaqueTriangleHit();
     }
-    ray.hitDistance = query.CommittedStatus() == COMMITTED_TRIANGLE_HIT ? query.CommittedRayT() : -1.0;
+    ray.hitDistance = NOX_RAY_HIT(query) ? query.CommittedRayT() : -1.0;
     rays.Store(tid.x, ray);
 }

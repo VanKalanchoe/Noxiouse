@@ -162,13 +162,15 @@ bool trace_visibility_alpha(
     shadowRay.TMin = 0.005 * ubo.unitsPerMeter;
     shadowRay.TMax = max(0.01 * ubo.unitsPerMeter, maxDist);
 
-    RayQuery<RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES | RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> shadowQuery;
+    RayQuery<NOX_RAY_SKIP_BOXES | RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> shadowQuery;
     shadowQuery.TraceRayInline(accelerationStructure,
-        RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES | RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH,
+        NOX_RAY_SKIP_BOXES | RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH,
         0xFF, shadowRay);
+    NOX_RAY_BOXES(shadowQuery, shadowRay.TMax)
 
     while (shadowQuery.Proceed())
     {
+        NOX_RAY_BOX_CANDIDATE(ubo, shadowQuery)
         uint sInst = shadowQuery.CandidateInstanceID();
         uint sPrim = shadowQuery.CandidatePrimitiveIndex();
         GpuRayTracingInstance sLut = instanceLUTBuffer[sInst];
@@ -188,7 +190,7 @@ bool trace_visibility_alpha(
         }
     }
 
-    return shadowQuery.CommittedStatus() != COMMITTED_TRIANGLE_HIT;
+    return !NOX_RAY_HIT(shadowQuery);
 }
 
 // Sample analytic lighting through RTXDI instead of walking every scene light at every GI vertex.
@@ -402,16 +404,18 @@ PSOutput fragMain(
     diffuseRay.TMax = 1000.0 * ubo.unitsPerMeter;
 
     RaytracingAccelerationStructure accelerationStructure = LoadTlas(ubo.tlasDeviceAddress);
-    RayQuery<RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> rq;
-    let rayFlags = RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES;
+    RayQuery<NOX_RAY_SKIP_BOXES> rq;
+    let rayFlags = NOX_RAY_SKIP_BOXES;
 
     rq.TraceRayInline(accelerationStructure, rayFlags, 0xFF, diffuseRay);
+    NOX_RAY_BOXES(rq, diffuseRay.TMax)
 
     BufferRef<GpuRayTracingInstance> instanceLUTBuffer = BufferRef<GpuRayTracingInstance>(ubo.sceneRayTracingInstancesReference);
     SamplerState textureSampler = SamplerState.Handle(uint2(SamplerIndex::SAMPLER_LINEAR_REPEAT, 0));
 
     while (rq.Proceed())
     {
+        NOX_RAY_BOX_CANDIDATE(ubo, rq)
         uint instanceID = rq.CandidateInstanceID();
         uint primIndex = rq.CandidatePrimitiveIndex();
 
@@ -431,7 +435,7 @@ PSOutput fragMain(
         }
     }
 
-    bool hit = (rq.CommittedStatus() == COMMITTED_TRIANGLE_HIT);
+    bool hit = NOX_RAY_HIT(rq);
 
     float3 hitPos;
     float3 hitNormal;
@@ -457,10 +461,10 @@ PSOutput fragMain(
     {
         // Closest Hit Secondary Surface
         uint committedInstanceID = rq.CommittedInstanceID();
-        uint committedPrimIndex = rq.CommittedPrimitiveIndex();
-        float2 committedBary = rq.CommittedTriangleBarycentrics();
+        uint committedPrimIndex = NOX_RAY_HIT_PRIMITIVE(rq);
+        float2 committedBary = NOX_RAY_HIT_BARYCENTRICS(rq);
 
-        GpuRayTracingInstance hitLut = instanceLUTBuffer[committedInstanceID];
+        GpuRayTracingInstance hitLut = NOX_RAY_INSTANCE(ubo, instanceLUTBuffer, committedInstanceID, committedPrimIndex);
         if (hitLut.vertexBufferAddress == 0)
         {
             reservoirBuffer.Store(pointer, (RTXDI_PackedGIReservoir)0);

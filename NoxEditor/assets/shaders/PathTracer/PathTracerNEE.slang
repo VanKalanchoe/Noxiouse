@@ -109,15 +109,17 @@ namespace PathTracer
         shadowRay.TMax = max(c.distance - 2.0 * offset, offset);
         RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_SKIP_CLOSEST_HIT_SHADER> rq;
         rq.TraceRayInline(as, RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_SKIP_CLOSEST_HIT_SHADER, 0xFF, shadowRay);
+        NOX_RAY_BOXES(rq, shadowRay.TMax)
         float3 transmittance = float3(1.0);
         while (rq.Proceed())
         {
+            NOX_RAY_BOX_CANDIDATE(ubo, rq)
             transmittance *= Bridge::OccluderTransmittance(rq.CandidateInstanceID(), rq.CandidatePrimitiveIndex(),
                                                            rq.CandidateTriangleBarycentrics(), ubo);
             if (all(transmittance < 1e-3))
                 rq.CommitNonOpaqueTriangleHit();
         }
-        return rq.CommittedStatus() == COMMITTED_TRIANGLE_HIT ? float3(0.0) : transmittance;
+        return NOX_RAY_HIT(rq) ? float3(0.0) : transmittance;
     }
 
     float3 evaluateNEE(ShadingData sd, StandardBSDF bsdf,

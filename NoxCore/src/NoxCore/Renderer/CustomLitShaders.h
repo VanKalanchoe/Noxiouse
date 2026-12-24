@@ -94,6 +94,12 @@ namespace Nox
             bool Surface = false; // it shades its hits: the graphs' surfaces too (else the masks alone: shadows, AO)
         };
         const std::vector<RayTracingMaskVariant>& RayTracingMaskVariants();
+        // The shaders that trace rays, with the voxel world's boxes in their ray queries (VoxelRays.slang, NOX_VOXEL_RAYS): the generated
+        // file beside the others that does nothing but define it and include `source` (an engine shader, or one of the generated variants
+        // above). Used while the scene has voxel boxes only (Renderer::updateVoxelRayVariants): every other scene runs `source` itself.
+        std::string VoxelRayVariant(const std::string& source);
+        // Writes all of them (those not there or changed). False when one could not be written.
+        bool WriteVoxelRayVariants();
         // The generated text of MaterialGraphMasks.slang (the graphs with a mask, in their slots).
         std::string GenerateGraphMaskDispatcher(const std::vector<std::string>& graphPaths, const std::vector<MaterialGraphSource>& graphs);
         // The generated text of MaterialGraphSurfaces.slang (every graph's surface, in its slot).

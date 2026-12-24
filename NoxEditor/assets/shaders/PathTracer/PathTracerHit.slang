@@ -46,23 +46,30 @@ bool rrPlaneBase(float3 origin, float3 direction, float rayConeWidth, UniformBuf
     ray.Direction = direction;
     ray.TMin = 0.0;
     ray.TMax = 1e9;
-    RayQuery<RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> query;
-    query.TraceRayInline(tlas, RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES, 0xFF, ray);
+    RayQuery<NOX_RAY_SKIP_BOXES> query;
+    query.TraceRayInline(tlas, NOX_RAY_SKIP_BOXES, 0xFF, ray);
+    NOX_RAY_BOXES(query, ray.TMax)
     while (query.Proceed())
     {
+        NOX_RAY_BOX_CANDIDATE(ubo, query)
         const uint slot = query.CandidateInstanceID();
         if (rrPlanePassesThrough(instances[slot]))
             continue;
         if (instances[slot].alphaMode == 0 || Bridge::AlphaTest(slot, query.CandidatePrimitiveIndex(), query.CandidateTriangleBarycentrics(), ubo))
             query.CommitNonOpaqueTriangleHit();
     }
-    if (query.CommittedStatus() != COMMITTED_TRIANGLE_HIT)
+    if (!NOX_RAY_HIT(query))
         return false;
     const uint slot = query.CommittedInstanceID();
+#ifndef NOX_VOXEL_RAYS
     const float4x4 world = BufferRef<GpuTransform>(ubo.sceneTransformsReference)[slot].world;
+    const float3x4 objectToWorld = float3x4(world[0], world[1], world[2]);
+#else
+    const float3x4 objectToWorld = query.CommittedObjectToWorld3x4(); // (a voxel chunk is not in the GPU scene)
+#endif
     hitT = query.CommittedRayT();
-    base = Bridge::loadSurface(slot, query.CommittedPrimitiveIndex(), query.CommittedTriangleBarycentrics(), direction,
-                               rayConeWidth, ubo, float3x4(world[0], world[1], world[2]));
+    base = Bridge::loadSurface(slot, NOX_RAY_HIT_PRIMITIVE(query), NOX_RAY_HIT_BARYCENTRICS(query), direction,
+                               rayConeWidth, ubo, objectToWorld);
     return true;
 }
 
@@ -239,8 +246,9 @@ void pathTracerClosestHit(inout PathState path, PathTracerHitInfo hit)
     if ((vertexIdx == 1 || path.hasFlag(PathFlags::deltaOnlyPath)) && ubo.mipFeedbackReference != 0 &&
         isMipFeedbackPixel(int2(path.id & 0xFFFFu, path.id >> 16), ubo.mipFeedbackFrame))
     {
-        GpuRayTracingInstance lut = BufferRef<GpuRayTracingInstance>(ubo.sceneRayTracingInstancesReference)[hit.instanceID];
-        GpuMaterial material = BufferRef<GpuMaterial>(ubo.sceneMaterialsReference)[lut.materialIndex];
+        GpuRayTracingInstance lut = NOX_RAY_INSTANCE(ubo, BufferRef<GpuRayTracingInstance>(ubo.sceneRayTracingInstancesReference),
+                                                     hit.instanceID, hit.primitiveIndex);
+        GpuMaterial material = NOX_RAY_MATERIAL(ubo, lut);
         const uint textures[5] = { lut.baseColorTextureIndex, lut.metallicRoughnessTextureIndex, lut.normalTextureIndex,
                                    lut.emissiveTextureIndex, lut.transmissionTextureIndex };
         const int sets[5] = { material.baseColorTextureSet, material.physicalDescriptorTextureSet, material.normalTextureSet,
@@ -463,7 +471,8 @@ void pathTracerClosestHit(inout PathState path, PathTracerHitInfo hit)
             if (pushConstant.rrDiffuseAlbedoStorageIndex != 0xFFFFFFFF && !path.hasFlag(PathFlags::rrGuidesDone))
             {
                 writeSplitRRGuides(uint2(path.id & 0xFFFFu, path.id >> 16), surface, path.thp, transmitted, reflected,
-                                   BufferRef<GpuRayTracingInstance>(ubo.sceneRayTracingInstancesReference)[hit.instanceID].pathTracerFlags,
+                                   NOX_RAY_INSTANCE(ubo, BufferRef<GpuRayTracingInstance>(ubo.sceneRayTracingInstancesReference), hit.instanceID,
+                                                    hit.primitiveIndex).pathTracerFlags,
                                    path.rayCone.getWidth(), ubo, pushConstant);
                 path.setFlag(PathFlags::rrGuidesDone, true);
             }

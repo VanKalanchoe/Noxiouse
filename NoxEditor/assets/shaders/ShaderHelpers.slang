@@ -631,6 +631,10 @@ float RayHitCoverage(UniformBufferObject ubo, GpuRayTracingInstance instance, Sa
 // Ray traversal can use compact deformed positions while hit shading retains the base vertex's UVs and material data.
 Vertex LoadRayTracingVertex(GpuRayTracingInstance instance, uint vertexIndex)
 {
+#ifdef NOX_VOXEL_RAYS
+    if (voxel_ray_is_voxel(instance))
+        return voxel_ray_vertex(instance, vertexIndex);
+#endif
     Vertex vertex = unpackVertex(BufferRef<PackedVertex>(instance.vertexBufferAddress)[vertexIndex]);
     if (instance.skinnedVertexBufferAddress != 0)
     {
@@ -1364,3 +1368,5 @@ struct SceneInstances
         }
     }
 };
+
+#include "VoxelRays.slang"
