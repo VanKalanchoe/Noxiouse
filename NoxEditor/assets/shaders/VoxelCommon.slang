@@ -134,6 +134,29 @@ bool voxel_solid(GpuVoxelWorld world, uint poolOffset, int3 local)
     return ((word >> (bit & 31u)) & 1u) != 0u;
 }
 
+// The chunk palette index of voxel `voxel` (0..511) of the full brick at `brick` in the pool (VoxelGpuData.h BrickPaletteIndex, the same
+// arithmetic): the solid voxels before it are counted, their entries lie back to back behind the brick's palette. 0: air.
+uint voxel_brick_palette_index(GpuVoxelWorld world, uint brick, uint voxel)
+{
+    const BufferRef<uint> pool = BufferRef<uint>(world.poolReference);
+    const uint word = voxel >> 5u, bit = voxel & 31u, pair = voxel >> 7u;
+    const uint solid = pool[brick + word];
+    if (((solid >> bit) & 1u) == 0u)
+        return 0u;
+    const uint header = pool[brick + VOXEL_MASK_WORDS], width = header >> VOXEL_BRICK_WIDTH_SHIFT;
+    const uint palette = brick + VOXEL_MASK_WORDS + 1u;
+    if (width == 0u)
+        return pool[palette] & 0xffffu;
+    uint rank = pair == 0u ? 0u : (header >> (9u * (pair - 1u))) & 0x1ffu;
+    for (uint i = pair * 4u; i < word; ++i)
+        rank += countbits(pool[brick + i]);
+    rank += countbits(solid & ((1u << bit) - 1u));
+    const uint bits = 1u << (width - 1u), at = rank * bits;
+    const uint paletteWords = width == 3u ? 8u : (width >= 4u ? 0u : width); // (1 word for 2 kinds, 2 for 4)
+    const uint entry = (pool[palette + paletteWords + at / 32u] >> (at & 31u)) & ((1u << bits) - 1u);
+    return width >= 4u ? entry : (pool[palette + entry / 2u] >> ((entry & 1u) * 16u)) & 0xffffu;
+}
+
 // The material id of chunk-local voxel `local` (0..63) of chunk slot `slot` -- at level `lod` (VX6 brick mips) the cell holding it; 0 is
 // air.
 uint voxel_material_id_lod(GpuVoxelWorld world, uint slot, int3 local, uint lod)
@@ -146,11 +169,7 @@ uint voxel_material_id_lod(GpuVoxelWorld world, uint slot, int3 local, uint lod)
         return entry & 0xffffu;
     const GpuVoxelChunk chunk = BufferRef<GpuVoxelChunk>(world.chunksReference)[slot];
     const uint voxel = uint((cell.x & 7) + (cell.y & 7) * 8 + (cell.z & 7) * 64);
-    const uint base = (entry & VOXEL_ENTRY_PAYLOAD) + VOXEL_MASK_WORDS;
-    const BufferRef<uint> pool = BufferRef<uint>(world.poolReference);
-    const uint index = (chunk.flags & VOXEL_CHUNK_TWO_BYTE) != 0u ? (pool[base + voxel / 2u] >> ((voxel & 1u) * 16u)) & 0xffffu
-                                                                 : (pool[base + voxel / 4u] >> ((voxel & 3u) * 8u)) & 0xffu;
-    return BufferRef<uint>(world.palettesReference)[chunk.paletteOffset + index];
+    return BufferRef<uint>(world.palettesReference)[chunk.paletteOffset + voxel_brick_palette_index(world, entry & VOXEL_ENTRY_PAYLOAD, voxel)];
 }
 
 uint voxel_material_id(GpuVoxelWorld world, uint slot, int3 local)

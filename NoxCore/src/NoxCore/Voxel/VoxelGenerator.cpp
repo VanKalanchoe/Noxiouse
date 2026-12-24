@@ -264,6 +264,28 @@ namespace Nox::Voxel
         return column;
     }
 
+    void VoxelGenerator::FarCells(const glm::ivec2& low, int32_t cell, int32_t count, std::vector<VoxelFarCell>& out) const
+    {
+        out.assign(static_cast<size_t>(count) * count, {});
+        if (!IsValid())
+            return;
+        if (m_Biomes)
+        {
+            m_Biomes->FarCells(low, cell, count, out);
+            return;
+        }
+        std::vector<float> noise(out.size());
+        const float step = static_cast<float>(static_cast<double>(cell) * m_VoxelSize);
+        m_Nodes->Height->GenUniformGrid2D(noise.data(), static_cast<float>((low.x + cell / 2 + 0.5) * m_VoxelSize), static_cast<float>((low.y + cell / 2 + 0.5) * m_VoxelSize),
+                                          count, count, step, step, LayerSeed(m_Seed, HeightSeedOffset));
+        for (size_t i = 0; i < noise.size(); ++i)
+        {
+            const double metres = static_cast<double>(m_Settings.BaseHeight) + static_cast<double>(m_Settings.HeightAmplitude) * noise[i];
+            out[i].Ground = static_cast<int32_t>(std::floor(metres / m_VoxelSize)) + 1;
+            out[i].GroundMaterial = m_Settings.SurfaceMaterial;
+        }
+    }
+
     void VoxelGenerator::Generate(const glm::ivec3& chunk, bool secretLayer, VoxelChunk& out) const
     {
         Generate(chunk, Column(chunk.x, chunk.z), secretLayer, out);

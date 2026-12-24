@@ -41,7 +41,7 @@ namespace Nox
     void Renderer::addSSRPass()
     {
         // The lit scene history serves SSR and the screen-space GI (addSSGIPasses).
-        const bool pathTracing = m_pathTracingEnabled || m_debugMode == 18 || m_debugMode == 19;
+        const bool pathTracing = isPathTracingShown();
         const bool ssgiWanted = m_ssgiEnabled && (m_diffuseGIMode == 0 || m_diffuseGIMode == 4);
         // (SSR stands in for the RT reflections: with them running, no history for it -- unless the screen-space GI wants one.)
         const bool ssrWanted = m_ssrEnabled && !m_frame.rtReflectionsAdded;
@@ -450,7 +450,7 @@ namespace Nox
             }
         }
 
-        const bool pathTracing = m_pathTracingEnabled || m_debugMode == 18 || m_debugMode == 19;
+        const bool pathTracing = isPathTracingShown();
         if (!m_reflectionProbesEnabled || pathTracing || m_probeSubmissions.empty() || !m_probeAssemblePipeline || !m_probeDownsamplePipeline ||
             !m_probePrefilterPipeline)
             return;

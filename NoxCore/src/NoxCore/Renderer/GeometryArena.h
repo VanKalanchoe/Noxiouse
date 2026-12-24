@@ -1,4 +1,5 @@
 #pragma once
+#include <deque>
 #include <memory>
 #include <optional>
 #include <vector>
@@ -45,6 +46,10 @@ namespace Nox
         // could not.
         bool Reserve(uint32_t offset, uint32_t count, nri::Buffer& outGrownFrom);
         void Unreserve(uint32_t offset, uint32_t count);
+        // Sparse: up to this many bytes of pages that lost their last range keep their memory for the next ranges (0, the default: none --
+        // every page is given back at once). For land that streams while the player moves: a tile goes and another comes many times a
+        // second, and each commit and release is a call into the driver that may take milliseconds.
+        void SetIdleBytes(uint64_t bytes);
 
         nri::Buffer& GetBuffer() { return m_buffer; }
         const nri::Buffer& GetBuffer() const { return m_buffer; }
@@ -73,5 +78,13 @@ namespace Nox
         std::vector<uint32_t> m_pageUse;
         uint64_t m_committedPages = 0;
         std::vector<nri::SparsePageRange> m_pageScratch;
+        // Pages with memory and no range (SetIdleBytes): the longest idle first; a page used again leaves by its flag, its place in the queue
+        // is skipped later (m_idleSince tells an old place from its newest).
+        bool releaseIdlePages(uint64_t keep);
+        uint64_t m_idleLimit = 0; // pages
+        uint64_t m_idlePages = 0;
+        uint32_t m_idleCounter = 0;
+        std::vector<uint32_t> m_idleSince; // per page; 0: not idle
+        std::deque<std::pair<uint64_t, uint32_t>> m_idleQueue;
     };
 }

@@ -1,5 +1,6 @@
 #pragma once
 #include "shaderIO.h"
+#include "Water.slang"
 
 // Exponential height fog (UE's Exponential Height Fog): fog whose density falls off exponentially with height, so it lies
 // thick in valleys and at the horizon and thins upwards. Its optical depth along a view ray has a closed form, so it costs
@@ -75,7 +76,14 @@ float3 applyHeightFog(UniformBufferObject ubo, float3 color, float3 direction, f
     // The height fog beyond the volumetric fog's range, then the volumetric fog in front of it.
     const float4 fog = heightFogTerms(ubo, direction, distance);
     const float4 volumetric = volumetricFogTermsAlong(ubo, direction, distance);
-    return (color * fog.a + fog.rgb) * volumetric.a + volumetric.rgb;
+    const float3 fogged = (color * fog.a + fog.rgb) * volumetric.a + volumetric.rgb;
+    // The scene's water: in front of everything when the camera is in it, else behind the air above it.
+    if (!water_active(ubo))
+        return fogged;
+    const float3 origin = ubo.cameraWorldPos.xyz;
+    if (water_depth(ubo, origin) > 0.0)
+        return apply_water(ubo, fogged, origin, direction, distance);
+    return (apply_water(ubo, color, origin, direction, distance) * fog.a + fog.rgb) * volumetric.a + volumetric.rgb;
 }
 
 // Aerial perspective over a procedural sky (SkyAtmosphere.slang aerialPerspectiveMain): the air between the camera and a point at
@@ -101,6 +109,19 @@ float4 aerialPerspectiveTerms(uint textureIndex, float kmPerUnit, float2 uv, flo
     return lerp(volume.SampleLevel(linearClamp, float3(uv, lower), 0.0), volume.SampleLevel(linearClamp, float3(uv, upper), 0.0), slice - lower);
 }
 
+// The water with the air's terms, along a view ray from the camera (one transmittance for the three colours: who reads these terms blends
+// with one alpha). A camera in the water has the water in front of the air, else the air is in front.
+float4 waterFogTerms(UniformBufferObject ubo, float4 air, float3 direction, float distance)
+{
+    if (!water_active(ubo))
+        return air;
+    const WaterTerms water = water_terms(ubo, ubo.cameraWorldPos.xyz, direction, distance);
+    const float through = dot(water.transmittance, float3(0.2126, 0.7152, 0.0722));
+    if (water_depth(ubo, ubo.cameraWorldPos.xyz) > 0.0)
+        return float4(air.rgb * through + water.light, air.a * through);
+    return float4(water.light * air.a + air.rgb, air.a * through);
+}
+
 // The fog in front of a point the forward passes shade (glass, unlit surfaces, particles): the aerial perspective, then the height
 // fog, as deferred lighting applies them to the opaque scene. rgb: the light they scatter towards the camera, a: the
 // transmittance of the point's own light. A blended surface adds the scattered light in proportion to how much it covers what is
@@ -122,5 +143,6 @@ float4 sceneFogTerms(UniformBufferObject ubo, float3 worldPos)
     const float4 fog = heightFogTerms(ubo, toPoint / distance, distance);
     const float4 volumetric = volumetricFogTermsAlong(ubo, toPoint / distance, distance);
     const float4 combined = float4(aerial.rgb * fog.a + fog.rgb, aerial.a * fog.a);
-    return float4(combined.rgb * volumetric.a + volumetric.rgb, combined.a * volumetric.a);
+    const float4 air = float4(combined.rgb * volumetric.a + volumetric.rgb, combined.a * volumetric.a);
+    return waterFogTerms(ubo, air, toPoint / distance, distance);
 }

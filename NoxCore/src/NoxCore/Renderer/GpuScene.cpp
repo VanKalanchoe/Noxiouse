@@ -343,7 +343,7 @@ namespace Nox
                 continue;
 
             if (!state.Hidden && !state.RayTracedOnly)
-                MarkChanged(state.WorldSphere);
+                MarkChanged(state);
             RemoveFromBucket(instanceSlot);
             state.Mesh = InvalidSlot;
             WriteTlasInstance(instanceSlot);
@@ -409,7 +409,7 @@ namespace Nox
                 continue;
 
             if (state.Mesh != InvalidSlot && !state.Hidden && lookChanges)
-                MarkChanged(state.WorldSphere); // (its colors, alpha cutout, double-sidedness: what a capture or shadow map drew)
+                MarkChanged(state); // (its colors, alpha cutout, double-sidedness: what a capture or shadow map drew)
             WriteRayTracingInstance(instanceSlot);
             if (!bucketsChange || state.Mesh == InvalidSlot || state.Hidden)
                 continue;
@@ -438,7 +438,7 @@ namespace Nox
     }
 
     uint32_t GpuScene::AddInstance(uint32_t meshSlot, uint32_t materialSlot, const glm::dmat4& worldTransform, int32_t entityID, bool hidden,
-                                   bool rayTracedOnly, bool editorProxy)
+                                   bool rayTracedOnly, bool editorProxy, bool distant)
     {
         const uint32_t slot = m_Instances.Allocate();
         m_Transforms.Grow(slot + 1);
@@ -464,7 +464,7 @@ namespace Nox
         transform.previousWorld = world;
 
         m_InstanceStates[slot] = InstanceState{ .Mesh = meshSlot, .Material = materialSlot, .Hidden = hidden,
-                                                .RayTracedOnly = rayTracedOnly, .NoRayTracing = editorProxy, .EditorProxy = editorProxy,
+                                                .RayTracedOnly = rayTracedOnly, .NoRayTracing = editorProxy || distant, .Distant = distant, .EditorProxy = editorProxy,
                                                 .WorldSphere = WorldBoundingSphere(m_Meshes.Get(meshSlot), world) };
         ++m_MaterialReferences[materialSlot];
         ++m_InstanceCount;
@@ -472,7 +472,7 @@ namespace Nox
         if (!hidden)
         {
             if (!rayTracedOnly) // (nothing a raster view drew changes)
-                MarkChanged(m_InstanceStates[slot].WorldSphere);
+                MarkChanged(m_InstanceStates[slot]);
             InsertIntoBucket(slot);
         }
 
@@ -498,7 +498,7 @@ namespace Nox
             return;
 
         if (state.Mesh != InvalidSlot && !state.Hidden && !state.RayTracedOnly)
-            MarkChanged(state.WorldSphere);
+            MarkChanged(state);
         RemoveFromBucket(instanceSlot);
         ReleaseMaterial(state.Material);
         state = InstanceState{};
@@ -521,7 +521,7 @@ namespace Nox
         if (state.Mesh == InvalidSlot)
             return; // deactivated (its mesh went): registered again by its owner
         if (!state.RayTracedOnly)
-            MarkChanged(state.WorldSphere);
+            MarkChanged(state);
         if (hidden)
             RemoveFromBucket(instanceSlot);
         else
@@ -539,7 +539,7 @@ namespace Nox
         const bool shown = state.Mesh != InvalidSlot && !state.Hidden;
         if (shown)
         {
-            MarkChanged(state.WorldSphere); // (the raster views stop or start drawing it)
+            MarkChanged(state); // (the raster views stop or start drawing it)
             RemoveFromBucket(instanceSlot);
         }
         state.RayTracedOnly = rayTracedOnly;
@@ -580,10 +580,10 @@ namespace Nox
         if (state.Mesh != InvalidSlot && moved)
         {
             if (!state.Hidden)
-                MarkChanged(state.WorldSphere); // where it was
+                MarkChanged(state); // where it was
             state.WorldSphere = WorldBoundingSphere(m_Meshes.Get(state.Mesh), world);
             if (!state.Hidden)
-                MarkChanged(state.WorldSphere);
+                MarkChanged(state);
         }
 
         m_RayTracingInstances.Edit(instanceSlot).normalMatrix = transform.normal;

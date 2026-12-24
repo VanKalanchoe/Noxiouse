@@ -548,6 +548,7 @@
                 {
                     l = normalize(light.direction.xyz);
                     attenuation = cloud_shadow(ubo, worldPos, i, l); // the clouds' shadow (the sun / moon of a procedural sky)
+                    light.color.rgb *= water_sunlight(ubo, worldPos, l); // (in water: dimmed on its way down)
                 }
 #ifdef NOX_CUSTOM_LIT
                 else if (is_area_light(lightType)) // a rect / disc light on a Custom Lit surface: from its centre (CustomLit.slang)
@@ -1052,6 +1053,11 @@
         {
             return float4(ambientDiffuse, 1.0);
         }
+
+        // In water the sky's light is dimmed on its way down.
+        const float3 skyThroughWater = water_skylight(ubo, worldPos);
+        ambientDiffuse *= skyThroughWater;
+        ambientSpecular *= skyThroughWater;
 
         // =========================================================================
         // Mode 0: FULL PBR LIT SCENE (Direct + IBL + AO + Emission + Reflections)

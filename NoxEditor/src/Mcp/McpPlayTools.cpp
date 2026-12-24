@@ -354,7 +354,7 @@ namespace Nox::Mcp
                                "each other player's NoxRuntime window and the dedicated server run an MCP server of their own; this calls "
                                "one of their tools and answers with its result (screenshots included). 'player': 2..8, or 0 for the "
                                "dedicated server; 'tool' left out lists that game's tools. Their tools: get_runtime_status, read_log, "
-                               "get_hierarchy, find_entities, get_entity, screenshot, inject_input, wait_for, pause, list_commands, "
+                               "get_hierarchy, find_entities, get_entity, screenshot, inject_input, wait_for, profile, pause, list_commands, "
                                "run_command, quit (a dedicated server has no screenshot or inject_input). get_editor_status / play list the games "
                                "('runtimes', with 'mcp': starting / ready / not listening).";
             tool.InputSchema = Schema()

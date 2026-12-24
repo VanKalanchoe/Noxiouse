@@ -8,6 +8,8 @@ typealias vec2 = float2;
 typealias vec3 = float3;
 typealias vec4 = float4;
 typealias uvec4 = uint4;
+typealias uvec2 = uint2;
+typealias ivec2 = int2;
 typealias ivec3 = int3;
 typealias mat4 = float4x4;
 #define STATIC_CONST static const
@@ -386,6 +388,7 @@ struct GpuMesh
     float padding1;
 };
 STATIC_CONST uint32_t GpuMeshVertexColors = 1u << 0; // its vertices' colors are in the color stream (geometryColorsReference)
+STATIC_CONST uint32_t GpuMeshDistant = 1u << 2; // land far away: no view with CULL_NO_DISTANT draws it
 STATIC_CONST uint32_t GpuMeshVertexOcclusion = 1u << 1; // their alpha is ambient occlusion, not opacity (the G-buffer's occlusion)
 
 // One DDGI cascade (UniformBufferObject::ddgiCascades). Plain 4-byte members (read through the uniforms' pointer). A probe's atlas slot
@@ -538,6 +541,17 @@ struct UniformBufferObject
     vec3 heightFogColor;
     vec3 heightFogSunDirection;      // towards the sun
     vec3 heightFogSunColor;          // directional inscattering: the sun's light scattered by the fog towards the camera
+
+    // The scene's water (Water.slang): a box relative to the render origin, waterMax.y the surface.
+    uint32_t waterEnabled;
+    vec3 waterMin;
+    vec3 waterMax;
+    vec3 waterExtinction;       // per world unit
+    vec3 waterColor;            // the light it scatters back
+    vec3 waterSunDirection;     // towards the sun
+    vec3 waterSunColor;
+    float waterCaustics;
+    vec2 waterPatternOffset;    // the render origin within a period of the caustics' pattern
 
     // DDGI cascades (DDGICommon.slang): ddgiCascadeCount nested probe volumes around the camera, each with the probe counts of
     // ddgiGridOrigin.w / ddgiGridSpacing.w / ddgiGridParams.x and a wider spacing than the one inside it. Probes are stored cascade
@@ -969,6 +983,7 @@ struct VirtualTextureFeedback
 STATIC_CONST uint32_t CULL_BLOCK_SIZE = 256;
 STATIC_CONST uint32_t CULL_BUCKET_COUNT = 10; // RenderBucket::Count
 STATIC_CONST uint32_t CULL_INSTANCES = 1;     // CullView.flags: frustum test (off: every entry is visible)
+STATIC_CONST uint32_t CULL_NO_DISTANT = 4;    // CullView.flags: GpuMeshDistant meshes left out (shadow maps, light probes)
 STATIC_CONST uint32_t CULL_OCCLUSION = 2;     // CullView.flags: Hi-Z occlusion test (§5.6.4, two phases)
 
 // Written by the CPU per view and frame slot.
@@ -989,13 +1004,14 @@ struct CullView
 // Brick table entry (per chunk slot VOXEL_BRICK_TABLE_STRIDE: its 512 bricks in BrickInChunk order, then the coarse bricks of the brick
 // mips -- VX6: 64 of LOD 1 from 512, 8 of LOD 2 from 576, each 8^3 cells of 2^3 / 4^3 voxels stored as a brick): 0 empty;
 // VOXEL_ENTRY_UNIFORM | material id; VOXEL_ENTRY_FULL | the brick's first word in the pool -- 16 words of occupancy (word pair z, bit
-// y * 8 + x), then its palette indices, 4 to a word (2 for a chunk with VOXEL_CHUNK_TWO_BYTE). Surface list entries: slot <<
-// VOXEL_SURFACE_SHIFT | brick index; VOXEL_SURFACE_HOLE: none (a slot's unused room).
+// y * 8 + x), a header, the brick's own palette and one entry per solid voxel (VoxelGpuData.h AppendBrick; read by VoxelCommon.slang
+// voxel_brick_palette_index). Surface list entries: slot << VOXEL_SURFACE_SHIFT | brick index; VOXEL_SURFACE_HOLE: none (a slot's unused
+// room).
 STATIC_CONST uint32_t VOXEL_ENTRY_UNIFORM = 0x80000000u;
 STATIC_CONST uint32_t VOXEL_ENTRY_FULL = 0x40000000u;
 STATIC_CONST uint32_t VOXEL_ENTRY_PAYLOAD = 0x3fffffffu;
 STATIC_CONST uint32_t VOXEL_MASK_WORDS = 16;
-STATIC_CONST uint32_t VOXEL_CHUNK_TWO_BYTE = 1u;
+STATIC_CONST uint32_t VOXEL_BRICK_WIDTH_SHIFT = 27; // in the header: the entries' width (0, or 1 + log2 of the bits)
 STATIC_CONST uint32_t VOXEL_NO_CHUNK = 0xffffffffu;
 STATIC_CONST uint32_t VOXEL_BRICK_TABLE_STRIDE = 584u;
 STATIC_CONST uint32_t VOXEL_SURFACE_SHIFT = 10u;
@@ -1015,7 +1031,7 @@ struct GpuVoxelChunk
     ivec3 chunk;            // chunk coordinates (world voxel = chunk * 64 + local)
     uint32_t paletteOffset; // into the palettes (one material id per word)
     uint32_t paletteSize;
-    uint32_t flags;         // VOXEL_CHUNK_TWO_BYTE
+    uint32_t flags;
     uint32_t padding0;
     uint32_t padding1;
 };
@@ -1089,6 +1105,8 @@ struct VoxelCullCounts
     uint32_t padding2;
 };
 
+STATIC_CONST uint32_t MaxShadowMapRects = 4; // a scrolled sun cascade's rectangles drawn again (Renderer/ShadowMapScroll.h)
+
 struct PushConstantVoxelCull
 {
     uint64_t matrixReference;    // UniformBufferObject (voxelWorldReference)
@@ -1110,6 +1128,9 @@ struct PushConstantVoxelCull
     float eyeZ;
     uint32_t useEye;
     uint32_t lodFade;            // 1: the camera's views -- both levels of a chunk in a fade band (GpuVoxelWorld::lodFrame); 0: one level
+    uint32_t shadowRectCount;    // phase 2, a sun cascade that scrolled: only the bricks in these rectangles of the map; 0: all of it
+    uvec2 shadowRects[MaxShadowMapRects]; // (x0, y0), (x1, y1) as 16 bit pairs, in texels from the map's top left corner
+    uint32_t shadowResolution;   // the map's
     uint32_t padding0;
 };
 
@@ -1844,6 +1865,18 @@ struct PushConstantShadowMapResolve
     uint32_t gbufferMaterialIndex;
     uint32_t frameIndex;
     vec2 viewportSize;
+};
+
+// A sun cascade's voxel layer at its new place (ShadowMapResolve.slang scrollFragMain): the old map's texels moved by whole texels.
+struct PushConstantShadowMapScroll
+{
+    uint64_t matrixReference;       // UniformBufferObject (imageHeapIndexOffset)
+    uint32_t previousTextureIndex;  // the map at its old place
+    uint32_t resolution;
+    ivec2 offset;                   // texel p shows what p + offset showed
+    uint32_t rectCount;             // drawn again after this: left empty
+    uint32_t padding0;
+    uvec2 rects[MaxShadowMapRects]; // as PushConstantVoxelCull::shadowRects
 };
 
 struct PushConstantReflection

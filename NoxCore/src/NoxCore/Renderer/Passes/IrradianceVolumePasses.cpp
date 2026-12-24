@@ -92,7 +92,7 @@ namespace Nox
         m_irradianceSunMap = RGTexture{};
         m_irradianceSunDrawn = false;
         state.Automatic = false;
-        const bool pathTracing = m_pathTracingEnabled || m_debugMode == 18 || m_debugMode == 19;
+        const bool pathTracing = isPathTracingShown();
         if (m_diffuseGIMode != 4 || pathTracing || !m_irradianceCapturePipeline || !m_irradiancePackPipeline || !m_irradianceRelightPipeline)
         {
             // Scene changes go untracked meanwhile: every probe is captured again (in turn) when the volume comes back.
@@ -382,9 +382,16 @@ namespace Nox
         }
 
         // --- This frame's captures: the queue's next probes. ---
+        // The budget is a rate, that of 60 frames a second: with two a frame at 180 Hz, land streaming in past a walking player took 2-4 ms
+        // of every frame.
+        uint32_t budget = m_irradianceProbesPerFrame;
+        const auto captureTime = std::chrono::steady_clock::now();
+        const double sinceCapture = std::chrono::duration<double>(captureTime - std::exchange(state.CaptureClock, captureTime)).count();
+        state.CaptureCredit = std::min(state.CaptureCredit + sinceCapture * 60.0 * budget, static_cast<double>(budget));
+        budget = static_cast<uint32_t>(state.CaptureCredit);
         uint32_t count = 0;
         uint32_t* probeList = static_cast<uint32_t*>(m_irradianceProbeListBuffersMapped[frameIndex]);
-        while (count < m_irradianceProbesPerFrame && state.QueueHead < state.CaptureQueue.size())
+        while (count < budget && state.QueueHead < state.CaptureQueue.size())
         {
             const uint32_t probe = state.CaptureQueue[state.QueueHead++];
             state.Queued[probe] = 0;
@@ -402,6 +409,7 @@ namespace Nox
             state.CaptureQueue.clear();
             state.QueueHead = 0;
         }
+        state.CaptureCredit = std::max(state.CaptureCredit - count, 0.0);
         m_irradianceCaptureFrame.Count = count;
 
         if (count > 0)
@@ -431,7 +439,7 @@ namespace Nox
                 std::copy(m_drawBucketStarts.begin(), m_drawBucketStarts.end(), cull.bucketStart);
                 cull.entryCount = entryCount;
                 cull.blockCount = blockCount;
-                cull.flags = shaderio::CULL_INSTANCES;
+                cull.flags = shaderio::CULL_INSTANCES | shaderio::CULL_NO_DISTANT;
                 nri::Buffer* cullViewBuffer = &m_irradianceCullViews[frameIndex][k];
                 memcpy(cullViewBuffer->map(0, sizeof(cull)), &cull, sizeof(cull));
                 cullViewBuffer->unmap();

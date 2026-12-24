@@ -12,6 +12,7 @@
 #include <box2d/box2d.h>
 #include <algorithm>
 #include <chrono>
+#include <future>
 #include <cfloat>
 #include <functional>
 #include <unordered_set>
@@ -65,6 +66,7 @@
 #include "NoxCore/Voxel/VoxelChunkMesher.h"
 #include "NoxCore/Voxel/VoxelConnectivity.h"
 #include "NoxCore/Renderer/VoxelChunkMeshes.h"
+#include "NoxCore/Renderer/VoxelFarLandMeshes.h"
 #include <NoxTasks/JobSystem.h>
 
 namespace Nox
@@ -301,6 +303,40 @@ namespace Nox
             fog.SunExponent = environment->FogSunExponent;
         }
         m_renderer->SetHeightFog(fog);
+
+        // The water the camera is in or over, else the nearest.
+        WaterSettings water;
+        double nearest = std::numeric_limits<double>::max();
+        const glm::dvec3 eye = m_renderer->GetCameraWorldPosition();
+        const double unit = WorldUnits::FromMeters(1.0f);
+        const auto waters = m_Registry.view<WaterComponent, WorldTransformComponent>(entt::exclude<InactiveInHierarchyComponent, EditorHiddenInHierarchyComponent>);
+        for (const entt::entity entity : waters)
+        {
+            const auto [component, world] = waters.get<WaterComponent, WorldTransformComponent>(entity);
+            if (!component.Enabled)
+                continue;
+            constexpr double Endless = 1.0e7; // metres
+            const glm::dvec3 at(world.WorldMatrix[3]);
+            const glm::dvec2 half = glm::dvec2(component.Size.x > 0.0f ? component.Size.x * 0.5 : Endless, component.Size.y > 0.0f ? component.Size.y * 0.5 : Endless) * unit;
+            const glm::dvec2 centre(at.x, at.z);
+            const double distance = glm::length(glm::max(glm::abs(glm::dvec2(eye.x, eye.z) - centre) - half, glm::dvec2(0.0)));
+            if (distance >= nearest)
+                continue;
+            nearest = distance;
+            water.Enabled = true;
+            water.Min = { centre.x - half.x, at.y - (component.Depth > 0.0f ? component.Depth : Endless) * unit, centre.y - half.y };
+            water.Max = { centre.x + half.x, at.y, centre.y + half.y };
+            water.Extinction = -glm::log(glm::clamp(component.Color, 0.001f, 0.999f)) / std::max(component.Visibility, 0.01f);
+            water.ScatterColor = glm::max(component.ScatterColor, glm::vec3(0.0f));
+            water.Caustics = std::max(component.Caustics, 0.0f);
+        }
+        if (water.Enabled)
+        {
+            const SkyLights lights = ResolveSkyLights(m_Registry, environment);
+            water.SunDirection = lights.Sun.Direction;
+            water.SunColor = lights.Sun.Illuminance * lights.SunTransmittance * std::max(lights.Sun.Direction.y, 0.0f) / glm::pi<float>();
+        }
+        m_renderer->SetWater(water);
     }
 
     template <typename... Component>
@@ -777,8 +813,9 @@ namespace Nox
         }
         // The voxel world is built from the components alone: Play keeps drawing the editor's instead of building it again.
         newScene->m_VoxelWorld = other->m_VoxelWorld;
-        newScene->m_VoxelChunkMeshes = other->m_VoxelChunkMeshes;
         newScene->m_VoxelModelTimes = other->m_VoxelModelTimes;
+        newScene->m_VoxelChunkMeshes = other->m_VoxelChunkMeshes;
+        newScene->m_VoxelFarLand = other->m_VoxelFarLand;
         newScene->m_VoxelWorldEntity = other->m_VoxelWorldEntity;
         newScene->m_VoxelCollision = other->m_VoxelCollision;
         newScene->m_Folders = other->m_Folders;
@@ -1068,8 +1105,8 @@ namespace Nox
         {
             const auto& world = m_Registry.get<VoxelWorldComponent>(entity);
             outHandles.insert(world.StampModel);
-            for (const Voxel::VoxelBlockTexture& block : world.BlockTextures)
             outHandles.insert(world.Generator);
+            for (const Voxel::VoxelBlockTexture& block : world.BlockTextures)
                 outHandles.insert({ block.Top, block.Side, block.Bottom });
         }
         for (auto entity : m_Registry.view<UIDocumentComponent>())
@@ -2255,6 +2292,15 @@ namespace Nox
                                                      stats.CoarseChunks });
             }
             m_renderer->SetVoxelsInRayTracing(inRayTracing);
+
+            // The land beyond the voxels (VX10).
+            const VoxelWorldComponent* voxelComponent = m_VoxelWorld && !voxelHidden && m_VoxelWorldEntity >= 0
+                ? m_Registry.try_get<VoxelWorldComponent>(static_cast<entt::entity>(m_VoxelWorldEntity)) : nullptr;
+            const float farLand = voxelComponent && voxelComponent->Endless ? voxelComponent->FarLandDistance : 0.0f;
+            if (farLand > 0.0f && !m_VoxelFarLand)
+                m_VoxelFarLand = std::make_shared<VoxelFarLandMeshes>();
+            if (m_VoxelFarLand)
+                m_VoxelFarLand->Sync(*m_renderer, m_VoxelWorld, farLand, m_VoxelWorldEntity, rebound);
         }
 
         // 3. Added, changed and removed mesh entities. An entity whose assets are not loaded yet stays pending (the
@@ -3651,7 +3697,6 @@ namespace Nox
             cache.resize(2);
     }
 
-    void Scene::UpdateVoxelWorld(bool wait)
     // Counts the times a generator's model files changed on disk (a tree saved in MagicaVoxel): looked at once a second in the editor
     // while nothing runs -- a running game keeps the world it started with.
     uint64_t Scene::VoxelModelRevision(const Voxel::VoxelWorldGen& generator, const std::filesystem::path& folder)
@@ -3670,6 +3715,7 @@ namespace Nox
         return m_VoxelModelTimes = times | 1ull;
     }
 
+    void Scene::UpdateVoxelWorld(bool wait)
     {
         NOX_PROFILE_SCOPE("Voxel World");
         std::erase_if(m_VoxelWorldsRetiring, [](const std::shared_ptr<Voxel::VoxelSceneWorld>& world) { return world->IsReady(); });
@@ -3706,7 +3752,6 @@ namespace Nox
         desc.VoxelSize = std::clamp(component->VoxelSize, 0.05f, 1.0f);
         desc.Seed = component->Seed;
         desc.Terrain = component->GenerateTerrain;
-        desc.RegionRadius = std::clamp(component->RegionRadius, 1, 32);
         if (desc.Terrain && component->Generator != 0 && AssetManager::IsAssetHandleValid(component->Generator))
         {
             if (const Ref<VoxelWorldGenAsset> generator = AssetManager::GetAsset<VoxelWorldGenAsset>(component->Generator))
@@ -3718,6 +3763,7 @@ namespace Nox
             else if (AssetManager::RequestAsset(component->Generator) == AssetState::Loading)
                 return; // (its file is being read: the world is built once it is there, never the default terrain first)
         }
+        desc.RegionRadius = std::clamp(component->RegionRadius, 1, 32);
         desc.StampPosition = component->StampPosition;
         desc.StampOnTerrain = component->StampOnTerrain;
         desc.StampSurface = component->StampFootstepSurface;
@@ -3868,6 +3914,30 @@ namespace Nox
         return sources;
     }
 
+    struct Scene::VoxelNearSnapshot
+    {
+        std::unique_ptr<Voxel::VoxelWorld> World;
+        std::vector<glm::ivec3> Left, Keep; // chunks still to copy; the ones the build is for (without the ring around them)
+    };
+
+    struct Scene::VoxelNearShapes
+    {
+        struct Result
+        {
+            std::vector<IPhysics3DScene::VoxelChunkCollider> Changed;
+            ankerl::unordered_dense::map<uint64_t, uint64_t> Hashes; // of every chunk of the build
+        };
+        std::future<Result> Job;
+        const IPhysics3DScene* For = nullptr; // whose materials the shapes have
+    };
+
+    // Threads of the near collision's build beside a running game: a quarter of the CPU's. (On all of them, with the generation's and
+    // the far land's, the main thread waited a whole time slice, 15 ms, for a core or for a lock one of them held.)
+    static uint32_t VoxelNearThreads()
+    {
+        return std::clamp(std::thread::hardware_concurrency() / 4u, 1u, 4u);
+    }
+
     void Scene::UpdateVoxelStreaming(float collisionDistanceMeters, bool wait)
     {
         // This scene's own copy streams (the editor's world, which Play started from, stays as it was; in the editor the copy's
@@ -3932,19 +4002,36 @@ namespace Nox
         for (const glm::ivec3& chunk : nearChunks)
             key = (key ^ Voxel::ChunkKey(chunk)) * 0x100000001B3ull;
 
-        if (!m_VoxelNearBuild && key != m_VoxelNearKey)
+        if (!m_VoxelNearBuild && !m_VoxelNearSnapshot && key != m_VoxelNearKey)
         {
-            NOX_PROFILE_SCOPE("Voxel Near Collision Snapshot");
-            auto snapshot = std::make_unique<Voxel::VoxelWorld>(voxels.Settings());
-            for (const glm::ivec3& chunk : chunksOf(columnsAround(radius + 1)))
-            snapshot->SetPassable(voxels.PassableShared());
-                snapshot->Insert(chunk, std::make_unique<Voxel::VoxelChunk>(*voxels.Find(chunk)));
-            m_VoxelNearBuild = std::make_shared<Voxel::VoxelCollision>(m_VoxelWorld, std::move(snapshot), nearChunks, WorldUnits::FromMeters(voxelSize));
+            m_VoxelNearSnapshot = std::make_unique<VoxelNearSnapshot>();
+            m_VoxelNearSnapshot->World = std::make_unique<Voxel::VoxelWorld>(voxels.Settings());
+            m_VoxelNearSnapshot->World->SetPassable(voxels.PassableShared());
+            m_VoxelNearSnapshot->Left = chunksOf(columnsAround(radius + 1));
+            m_VoxelNearSnapshot->Keep = nearChunks;
             m_VoxelNearBuildKey = key;
             m_VoxelNearBuildColumns.clear();
             for (const glm::ivec3& chunk : nearChunks)
                 m_VoxelNearBuildColumns.insert(Voxel::ChunkKey(glm::ivec3(chunk.x, 0, chunk.z)));
-            m_VoxelNearBuildEdits.clear();
+            m_VoxelNearBuildEdits.clear(); // (from here on: an edit may change a chunk already copied)
+        }
+        if (m_VoxelNearSnapshot)
+        {
+            // The copy, a few chunks a frame (all at once: 6 ms at every chunk border a player crossed).
+            NOX_PROFILE_SCOPE("Voxel Near Collision Snapshot");
+            const auto start = std::chrono::steady_clock::now();
+            std::vector<glm::ivec3>& left = m_VoxelNearSnapshot->Left;
+            while (!left.empty() && (wait || std::chrono::steady_clock::now() - start < std::chrono::microseconds(700)))
+            {
+                if (const Voxel::VoxelChunk* chunk = voxels.Find(left.back())) // (gone meanwhile: a player far away already)
+                    m_VoxelNearSnapshot->World->Insert(left.back(), std::make_unique<Voxel::VoxelChunk>(*chunk));
+                left.pop_back();
+            }
+            if (!left.empty())
+                return;
+            m_VoxelNearBuild = std::make_shared<Voxel::VoxelCollision>(m_VoxelWorld, std::move(m_VoxelNearSnapshot->World), std::move(m_VoxelNearSnapshot->Keep),
+                                                                       wait ? 0u : VoxelNearThreads(), WorldUnits::FromMeters(voxelSize));
+            m_VoxelNearSnapshot.reset();
         }
         if (!m_VoxelNearBuild)
             return;
@@ -3952,12 +4039,6 @@ namespace Nox
             std::this_thread::sleep_for(std::chrono::milliseconds(2));
         if (!m_VoxelNearBuild->IsReady())
             return;
-        std::shared_ptr<Voxel::VoxelCollision> built = std::move(m_VoxelNearBuild);
-        // Edits made since its snapshot: applied to it too (meshed from the scene world as it is now).
-        for (const VoxelEditBox& edit : m_VoxelNearBuildEdits)
-            built->Update(voxels, edit.Min, edit.Max, edit.Changed, edit.Loaded);
-        m_VoxelNearBuildEdits.clear();
-        // Into the physics scene by difference.
         const entt::entity owner = static_cast<entt::entity>(m_VoxelWorldEntity);
         if (m_VoxelCollisionOwner != owner)
         {
@@ -3966,18 +4047,62 @@ namespace Nox
             m_VoxelPhysicsHashes.clear();
             m_VoxelCollisionOwner = owner;
         }
-        std::vector<IPhysics3DScene::VoxelChunkCollider> changed;
-        ankerl::unordered_dense::map<uint64_t, uint64_t> hashes;
-        for (const Voxel::VoxelCollision::Chunk& chunk : built->Chunks())
+        const auto hashOf = [](const Voxel::VoxelCollision::Chunk& chunk)
         {
-            const uint64_t hash = Hash::compute(chunk.Indices.data(), chunk.Indices.size() * sizeof(uint32_t),
-                                                Hash::compute(chunk.Positions.data(), chunk.Positions.size() * sizeof(glm::vec3)));
-            const uint64_t chunkKey = Voxel::ChunkKey(chunk.Coord);
-            hashes[chunkKey] = hash;
-            if (auto old = m_VoxelPhysicsHashes.find(chunkKey); old != m_VoxelPhysicsHashes.end() && old->second == hash)
-                continue;
-            changed.push_back({ chunk.Coord, chunk.Origin, chunk.Positions, chunk.Indices, chunk.Materials });
+            return Hash::compute(chunk.Indices.data(), chunk.Indices.size() * sizeof(uint32_t),
+                                 Hash::compute(chunk.Positions.data(), chunk.Positions.size() * sizeof(glm::vec3)));
+        };
+        // Meshed: which chunks are new or other than the physics scene's, and their shapes, on worker threads too (made here they took
+        // 60 ms of one frame at every chunk border a player crossed). Until they are ready the bodies there stay as they are.
+        if (!m_VoxelNearShapes)
+        {
+            for (const VoxelEditBox& edit : m_VoxelNearBuildEdits)
+                m_VoxelNearBuild->Update(voxels, edit.Min, edit.Max, edit.Changed, edit.Loaded);
+            m_VoxelNearBuildEdits.clear();
+            m_VoxelNearShapes = std::make_unique<VoxelNearShapes>();
+            m_VoxelNearShapes->For = m_Physics3DScene.get();
+            m_VoxelNearShapes->Job = std::async(std::launch::async, [built = m_VoxelNearBuild, before = m_VoxelPhysicsHashes, hashOf,
+                                                                build = m_Physics3DScene->MakeVoxelShapeBuilder(static_cast<uint32_t>(m_VoxelWorld->MaterialTable().Size()))]()
+            {
+                Voxel::VoxelLowerThreadPriority(false); // (the frame goes first)
+                VoxelNearShapes::Result result;
+                for (const Voxel::VoxelCollision::Chunk& chunk : built->Chunks())
+                {
+                    const uint64_t hash = hashOf(chunk), chunkKey = Voxel::ChunkKey(chunk.Coord);
+                    result.Hashes[chunkKey] = hash;
+                    if (auto old = before.find(chunkKey); old == before.end() || old->second != hash)
+                        result.Changed.push_back({ chunk.Coord, chunk.Origin, chunk.Positions, chunk.Indices, chunk.Materials });
+                }
+                std::atomic<size_t> next{ 0 };
+                const auto work = [&]()
+                {
+                    Voxel::VoxelLowerThreadPriority(false);
+                    for (size_t i = next++; build && i < result.Changed.size(); i = next++)
+                        if (!result.Changed[i].Indices.empty())
+                            result.Changed[i].Shape = build(result.Changed[i]);
+                };
+                {
+                    std::vector<std::jthread> pool; // (a few: the frame goes on beside them)
+                    for (size_t t = 1; t < std::min<size_t>(VoxelNearThreads(), result.Changed.size()); ++t)
+                        pool.emplace_back(work);
+                    work();
+                }
+                return result;
+            });
         }
+        if (!wait && m_VoxelNearShapes->Job.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
+            return;
+        NOX_PROFILE_SCOPE("Voxel Near Collision Swap");
+        VoxelNearShapes::Result shapes = m_VoxelNearShapes->Job.get();
+        const bool sameScene = m_VoxelNearShapes->For == m_Physics3DScene.get();
+        m_VoxelNearShapes.reset();
+        std::shared_ptr<Voxel::VoxelCollision> built = std::move(m_VoxelNearBuild);
+        std::vector<IPhysics3DScene::VoxelChunkCollider>& changed = shapes.Changed;
+        if (!sameScene) // (Play stopped and started meanwhile: that scene's materials)
+            for (IPhysics3DScene::VoxelChunkCollider& chunk : changed)
+                chunk.Shape.reset();
+        // By difference: an edit since may have changed what the physics scene holds (its hashes say so).
+        ankerl::unordered_dense::map<uint64_t, uint64_t> hashes = std::move(shapes.Hashes);
         for (const auto& [chunkKey, hash] : m_VoxelPhysicsHashes)
             if (!hashes.contains(chunkKey))
             {
@@ -3987,7 +4112,32 @@ namespace Nox
             }
         if (!changed.empty())
             m_Physics3DScene->SetVoxelColliders(Entity(owner, this), changed);
+        changed.clear();
+        // Edits made while the shapes were built: into this collision too (meshed from the scene world as it is now), and their chunks,
+        // few and small, into the physics scene.
+        for (const VoxelEditBox& edit : m_VoxelNearBuildEdits)
+        {
+            const std::vector<Voxel::VoxelCollision::Chunk> rebuilt = built->Update(voxels, edit.Min, edit.Max, edit.Changed, edit.Loaded);
+            std::vector<IPhysics3DScene::VoxelChunkCollider> edited;
+            for (const Voxel::VoxelCollision::Chunk& chunk : rebuilt)
+                if (auto found = hashes.find(Voxel::ChunkKey(chunk.Coord)); found != hashes.end())
+                {
+                    found->second = hashOf(chunk);
+                    edited.push_back({ chunk.Coord, chunk.Origin, chunk.Positions, chunk.Indices, chunk.Materials });
+                }
+            if (!edited.empty())
+                m_Physics3DScene->SetVoxelColliders(Entity(owner, this), edited);
+        }
+        m_VoxelNearBuildEdits.clear();
         m_VoxelPhysicsHashes = std::move(hashes);
+        // (The old one's triangles and meshing state, tens of megabytes: given back on a worker thread, 10 ms here.)
+        m_VoxelCollisionInPhysics.reset();
+        if (std::shared_ptr<Voxel::VoxelCollision> old = std::exchange(m_VoxelCollision, nullptr))
+            m_VoxelNearRelease = std::async(std::launch::async, [old = std::move(old)]() mutable
+            {
+                Voxel::VoxelLowerThreadPriority(false);
+                old.reset();
+            });
         m_VoxelCollision = built;
         m_VoxelCollisionInPhysics = built; // (in the physics scene by difference: UpdateVoxelCollision leaves it)
         m_VoxelNearKey = m_VoxelNearBuildKey;
@@ -4056,7 +4206,7 @@ namespace Nox
         // The chunk meshes re-mesh the parts the edit changed at their next sync (VX5 part 4).
         if (m_VoxelChunkMeshes && m_VoxelWorld)
             m_VoxelChunkMeshes->OnWorldEdited(m_VoxelWorld, lo, hi, changedChunks, loadedChunks);
-        if (m_VoxelNearBuild)
+        if (m_VoxelNearBuild || m_VoxelNearSnapshot)
             m_VoxelNearBuildEdits.push_back({ lo, hi, changedChunks, loadedChunks }); // (the build in flight gets them when it is done)
         if (m_NavWorld && m_NavWorld->IsBaked(0) && m_NavWorld->GetSpaceMode() == NavSpaceMode::Mode3D)
             m_NavDirtyFromVoxelEdit = true;
@@ -7394,7 +7544,7 @@ namespace Nox
         using DuplicatableComponents = ComponentGroup<
             MeshComponent, MaterialComponent, MetadataComponent, ModelInstanceComponent, PrefabInstanceComponent, DirectionalLightComponent,
             PointLightComponent, SpotLightComponent, RectLightComponent, DiscLightComponent, ReflectionProbeComponent, IrradianceVolumeComponent, EnvironmentLightComponent, AnimatorComponent, TimelinePlayerComponent,
-            AudioSourceComponent, ImpactSoundComponent, AudioListenerComponent, AudioVolumeComponent, AcousticProbeVolumeComponent, PostProcessVolumeComponent, FolderComponent, ParticleEmitterComponent, TrailRendererComponent, BeamRendererComponent, DecalComponent, DistortionComponent, VolumeComponent, LocalFogVolumeComponent, VoxelWorldComponent, VfxComponent, UIDocumentComponent, SpriteRendererComponent, CircleRendererComponent, CameraComponent,
+            AudioSourceComponent, ImpactSoundComponent, AudioListenerComponent, AudioVolumeComponent, AcousticProbeVolumeComponent, PostProcessVolumeComponent, FolderComponent, ParticleEmitterComponent, TrailRendererComponent, BeamRendererComponent, DecalComponent, DistortionComponent, VolumeComponent, LocalFogVolumeComponent, WaterComponent, VoxelWorldComponent, VfxComponent, UIDocumentComponent, SpriteRendererComponent, CircleRendererComponent, CameraComponent,
             ScriptComponent, RigidBody2DComponent, BoxCollider2DComponent,
             CircleCollider2DComponent, RigidBody3DComponent, BoxCollider3DComponent, SphereCollider3DComponent, CapsuleCollider3DComponent,
             CylinderCollider3DComponent, PlaneCollider3DComponent, MeshCollider3DComponent, PhysicsJoint3DComponent, CollisionFilter3DComponent,
@@ -7983,6 +8133,11 @@ namespace Nox
 
     template <>
     void Scene::OnComponentAdded<LocalFogVolumeComponent>(Entity entity, LocalFogVolumeComponent& component)
+    {
+    }
+
+    template <>
+    void Scene::OnComponentAdded<WaterComponent>(Entity entity, WaterComponent& component)
     {
     }
 

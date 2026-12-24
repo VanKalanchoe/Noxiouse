@@ -324,7 +324,32 @@ namespace Nox
             if (next > now)
                 SDL_DelayPrecise(static_cast<Uint64>((next - now) * 1'000'000'000.0));
         }
+        else if (renderer) // VSync: the next frame one refresh after this one (FramePacer.h)
+        {
+            NOX_PROFILE_WAIT_SCOPE("Frame Pacing");
+            const double next = m_FramePacer.NextStart(now, DisplayInterval(now), renderer->getAcquireWait());
+            if (next > now)
+                SDL_DelayPrecise(static_cast<Uint64>((next - now) * 1'000'000'000.0));
+        }
         m_LastFrameEndTime = GetTime();
+    }
+
+    double Application::DisplayInterval(double now)
+    {
+        if (!renderer->getVSync() || !m_Window)
+            return 0.0;
+        if (now >= m_DisplayIntervalLook)
+        {
+            m_DisplayIntervalLook = now + 1.0;
+            const SDL_DisplayMode* mode = SDL_GetCurrentDisplayMode(SDL_GetDisplayForWindow(m_Window->getHandle()));
+            if (!mode || mode->refresh_rate < 20.0f)
+                m_DisplayInterval = 0.0;
+            else if (mode->refresh_rate_numerator > 0 && mode->refresh_rate_denominator > 0) // (exact)
+                m_DisplayInterval = static_cast<double>(mode->refresh_rate_denominator) / mode->refresh_rate_numerator;
+            else
+                m_DisplayInterval = 1.0 / mode->refresh_rate;
+        }
+        return m_DisplayInterval;
     }
 
     bool Application::IsHeadless()

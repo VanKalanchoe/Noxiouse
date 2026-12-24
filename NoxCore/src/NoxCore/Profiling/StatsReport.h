@@ -1,5 +1,6 @@
 #pragma once
 #include <filesystem>
+#include <string>
 
 namespace Nox
 {
@@ -10,4 +11,6 @@ namespace Nox
     // Main thread. Returns the written file, or an empty path on failure (logged).
     // Non-const: several renderer settings are only exposed through the editor's by-reference getters.
     std::filesystem::path SaveStatsReport(Renderer& renderer);
+    // The report's memory part: main memory, graphics memory against what Windows grants, and what each part of the engine holds of it.
+    std::string DescribeMemory();
 }

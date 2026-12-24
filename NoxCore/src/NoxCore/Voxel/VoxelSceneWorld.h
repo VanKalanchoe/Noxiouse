@@ -13,17 +13,20 @@
 #include "VoxelBrush.h"
 #include "VoxelConnectivity.h"
 #include "VoxelEdits.h"
+#include "VoxelGenerator.h"
 #include "VoxelGpuData.h"
 #include "VoxelMaterialTable.h"
 #include "VoxelWorldGen.h"
 
 #include <ankerl/unordered_dense.h>
 
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <filesystem>
 #include <future>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <thread>
@@ -161,6 +164,18 @@ namespace Nox::Voxel
             double LoadMs = 0.0, UnloadMs = 0.0, SkyMs = 0.0; // totals: putting columns in, taking them out, starting the sky light
         };
         StreamStats GetStreamStats() const;
+        // The land beyond the view distance (VoxelFarLand.h) leaves out the columns these voxels draw. ColumnsRevision is raised when
+        // DrawsColumn's answers may have changed. A column on its way out counts as not drawn a chunk before it goes.
+        bool DrawsColumn(const glm::ivec2& column) const;
+        uint64_t ColumnsRevision() const { return m_ColumnsRevision; }
+        // Whether a box (world voxels, x and z) comes near enough to a streaming source to hold a column drawn.
+        bool AnyColumnDrawnWithin(const glm::dvec2& low, const glm::dvec2& high) const;
+        // What players built and dug, seen from far away: an edited column's look is kept (in squares of FarEditCell voxels) as it is
+        // streamed out, and laid over the generated cells here. Any thread.
+        static constexpr int32_t FarEditCell = 8;
+        void ApplyFarEdits(const glm::ivec2& low, int32_t cell, int32_t count, std::vector<VoxelFarCell>& cells) const;
+        // The columns whose kept look changed since the last call (ChunkKey of (x, 0, z)).
+        std::vector<uint64_t> TakeFarEditedColumns() const;
         // GPU words written somewhere other than the buffers' ends since the generation began (VX6: reused ranges), in order: the
         // renderer uploads those after the last sequence it uploaded. A renderer behind OldestWriteSequence uploads the buffers whole.
         struct GpuWrite
@@ -341,6 +356,14 @@ namespace Nox::Voxel
         // Streaming (VX6): the loaded columns (their chunk Ys), the columns being generated, the chunks kept while unloaded.
         ankerl::unordered_dense::map<uint64_t, std::vector<int32_t>> m_Columns;
         std::vector<ColumnJob> m_ColumnJobs;
+        std::vector<glm::ivec2> m_StreamCenters; // the sources' columns at the last Stream
+        uint64_t m_ColumnsRevision = 0;
+        // Edited columns' look from far away (a copy made for editing has its own).
+        using FarColumn = std::array<VoxelFarCell, (ChunkSize / FarEditCell) * (ChunkSize / FarEditCell)>;
+        void KeepFarLook(const glm::ivec2& column);
+        mutable std::mutex m_FarEditsMutex;
+        ankerl::unordered_dense::map<uint64_t, FarColumn> m_FarEdits;
+        mutable std::vector<uint64_t> m_FarEditsChanged;
         std::unique_ptr<VoxelWorkers> m_Workers; // (made on the first Stream)
         // Set when the world goes away: queued column jobs and the sky light worker stop early (Stop of a Play session waited for
         // dozens of columns to be generated for nothing).

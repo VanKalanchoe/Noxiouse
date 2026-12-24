@@ -238,6 +238,12 @@ namespace Nox::Voxel
           m_ColumnsUnloaded(source.m_ColumnsUnloaded)
     {
         ReserveStorage(); // (a copied vector holds only its size)
+        m_StreamCenters = source.m_StreamCenters;
+        m_ColumnsRevision = source.m_ColumnsRevision + 1;
+        {
+            const std::scoped_lock lock(source.m_FarEditsMutex);
+            m_FarEdits = source.m_FarEdits;
+        }
         m_CopiedFrom = source.m_Id;
         m_BaseWriteSequence = source.m_WriteSequence;
         m_BaseSlotSequence = source.m_SlotSequence;
@@ -731,10 +737,23 @@ namespace Nox::Voxel
             found->second.pop_back();
             return true;
         }
-        if (buffer.size() + size > capacity)
+        if (buffer.size() + size <= capacity)
+        {
+            offset = static_cast<uint32_t>(buffer.size());
+            buffer.resize(buffer.size() + size, 0u);
+            return true;
+        }
+        // The buffer is handed out to its end: the front of the smallest larger free range, the rest stays free.
+        auto larger = free.end();
+        for (auto it = free.begin(); it != free.end(); ++it)
+            if (it->first > size && !it->second.empty() && (larger == free.end() || it->first < larger->first))
+                larger = it;
+        if (larger == free.end())
             return false;
-        offset = static_cast<uint32_t>(buffer.size());
-        buffer.resize(buffer.size() + size, 0u);
+        const uint32_t rest = larger->first - size;
+        offset = larger->second.back();
+        larger->second.pop_back();
+        free[rest].push_back(offset + size);
         return true;
     }
 
@@ -762,12 +781,11 @@ namespace Nox::Voxel
     void VoxelSceneWorld::RetireChunkData(uint32_t slot)
     {
         Gpu::ChunkRecord& record = m_Packed.Chunks[slot];
-        const uint32_t brickWords = Gpu::FullBrickWords((record.Flags & Gpu::ChunkTwoByteIndices) != 0u);
         for (uint32_t brick = 0; brick < Gpu::BrickTableStride; ++brick)
         {
             uint32_t& entry = m_Packed.BrickTable[slot * Gpu::BrickTableStride + brick];
             if ((entry & Gpu::EntryFull) != 0u)
-                m_RetiredPool.push_back({ entry & Gpu::EntryPayload, brickWords, m_Frame });
+                m_RetiredPool.push_back({ entry & Gpu::EntryPayload, Gpu::BrickWords(m_Packed.Pool.data() + (entry & Gpu::EntryPayload)), m_Frame });
             entry = Gpu::EntryEmpty;
         }
         if (m_PaletteWords[slot] > 0)
@@ -834,10 +852,6 @@ namespace Nox::Voxel
         const bool samePalette = record.PaletteSize == packed->Palette.size() &&
                                  record.PaletteOffset + record.PaletteSize <= m_Packed.Palettes.size() &&
                                  std::equal(packed->Palette.begin(), packed->Palette.end(), m_Packed.Palettes.begin() + record.PaletteOffset);
-        const bool oldTwoByte = (record.Flags & Gpu::ChunkTwoByteIndices) != 0u;
-        const bool sameWidth = oldTwoByte == packed->TwoByteIndices;
-        const uint32_t brickWords = Gpu::FullBrickWords(packed->TwoByteIndices);
-        const uint32_t oldBrickWords = Gpu::FullBrickWords(oldTwoByte);
         std::array<uint32_t, Gpu::BrickTableStride> entries{};
         std::vector<RetiredRange> retire;
         for (uint32_t brick = 0; brick < Gpu::BrickTableStride; ++brick)
@@ -845,6 +859,7 @@ namespace Nox::Voxel
             const uint32_t entry = packed->Entries[brick];
             const uint32_t old = m_Packed.BrickTable[slot * Gpu::BrickTableStride + brick];
             const bool oldFull = (old & Gpu::EntryFull) != 0u;
+            const uint32_t oldBrickWords = oldFull ? Gpu::BrickWords(m_Packed.Pool.data() + (old & Gpu::EntryPayload)) : 0u;
             if ((entry & Gpu::EntryFull) == 0u)
             {
                 entries[brick] = entry;
@@ -853,7 +868,8 @@ namespace Nox::Voxel
                 continue;
             }
             const uint32_t* fresh = packed->Bricks.data() + (entry & Gpu::EntryPayload);
-            if (samePalette && sameWidth && oldFull && (old & Gpu::EntryPayload) + brickWords <= m_Packed.Pool.size() &&
+            const uint32_t brickWords = Gpu::BrickWords(fresh);
+            if (samePalette && oldBrickWords == brickWords &&
                 std::equal(fresh, fresh + brickWords, m_Packed.Pool.begin() + (old & Gpu::EntryPayload)))
             {
                 entries[brick] = old;
@@ -895,7 +911,7 @@ namespace Nox::Voxel
         }
         std::copy(entries.begin(), entries.end(), m_Packed.BrickTable.begin() + static_cast<std::ptrdiff_t>(slot) * Gpu::BrickTableStride);
         record.Chunk = position;
-        record.Flags = packed->TwoByteIndices ? Gpu::ChunkTwoByteIndices : 0u;
+        record.Flags = 0u;
         m_SurfaceOf[slot] = std::move(packed->SurfaceBricks);
         SlotChanged(slot);
         return WriteSurface(slot);
@@ -1141,6 +1157,11 @@ namespace Nox::Voxel
         std::vector<glm::ivec2> centers;
         for (const glm::dvec3& source : sources)
             centers.emplace_back(FloorDiv(static_cast<int32_t>(std::floor(source.x)), ChunkSize), FloorDiv(static_cast<int32_t>(std::floor(source.z)), ChunkSize));
+        if (centers != m_StreamCenters)
+        {
+            m_StreamCenters = centers;
+            ++m_ColumnsRevision;
+        }
         auto distance2 = [&centers](const glm::ivec2& column)
         {
             int64_t best = std::numeric_limits<int64_t>::max();
@@ -1205,6 +1226,7 @@ namespace Nox::Voxel
                     batch.push_back(std::move(chunk));
                 }
                 ++m_ColumnsLoaded;
+                ++m_ColumnsRevision;
                 ++taken;
             }
             job = m_ColumnJobs.erase(job);
@@ -1273,6 +1295,8 @@ namespace Nox::Voxel
                 ++column;
                 continue;
             }
+            if (std::ranges::any_of(column->second, [&](int32_t y) { return m_EditedChunks.contains(ChunkKey(glm::ivec3(c.x, y, c.z))); }))
+                KeepFarLook({ c.x, c.z });
             for (int32_t y : column->second)
             {
                 const glm::ivec3 position(c.x, y, c.z);
@@ -1286,6 +1310,7 @@ namespace Nox::Voxel
             }
             column = m_Columns.erase(column);
             ++m_ColumnsUnloaded;
+            ++m_ColumnsRevision;
             ++dropped;
         }
         if (!out.empty())
@@ -1369,6 +1394,134 @@ namespace Nox::Voxel
         return result;
     }
 
+    bool VoxelSceneWorld::DrawsColumn(const glm::ivec2& column) const
+    {
+        if (!m_Columns.contains(ChunkKey(glm::ivec3(column.x, 0, column.y))))
+            return false;
+        const int64_t reach = std::clamp(m_Desc.ViewDistance, 1, 64) + 1;
+        return std::ranges::any_of(m_StreamCenters, [&](const glm::ivec2& center)
+        {
+            const int64_t dx = column.x - center.x, dz = column.y - center.y;
+            return dx * dx + dz * dz <= reach * reach;
+        });
+    }
+
+    bool VoxelSceneWorld::AnyColumnDrawnWithin(const glm::dvec2& low, const glm::dvec2& high) const
+    {
+        const double reach = (std::clamp(m_Desc.ViewDistance, 1, 64) + 3.0) * ChunkSize;
+        return std::ranges::any_of(m_StreamCenters, [&](const glm::ivec2& center)
+        {
+            const glm::dvec2 at = (glm::dvec2(center) + 0.5) * static_cast<double>(ChunkSize);
+            return glm::length(glm::max(glm::max(low - at, at - high), glm::dvec2(0.0))) <= reach;
+        });
+    }
+
+    void VoxelSceneWorld::KeepFarLook(const glm::ivec2& column)
+    {
+        const auto found = m_Columns.find(ChunkKey(glm::ivec3(column.x, 0, column.y)));
+        if (found == m_Columns.end() || found->second.empty())
+            return;
+        const auto [lowest, highest] = std::minmax_element(found->second.begin(), found->second.end());
+        const int32_t bottom = *lowest * ChunkSize, top = (*highest + 1) * ChunkSize - 1;
+        std::vector<const VoxelChunk*> chunks;
+        for (int32_t y = *lowest; y <= *highest; ++y)
+            chunks.push_back(m_World->Find({ column.x, y, column.y }));
+        FarColumn look{};
+        constexpr int32_t Side = ChunkSize / FarEditCell;
+        for (int32_t i = 0; i < Side * Side; ++i)
+        {
+            // Four voxel columns of each square, from the top down: the first voxels, the air below them (a crown, a roof), the ground.
+            int32_t ground = 0, low = 0, high = 0, crowns = 0;
+            VoxelFarCell& cell = look[i];
+            for (int32_t s = 0; s < 4; ++s)
+            {
+                const int32_t x = i % Side * FarEditCell + (s & 1 ? 6 : 2), z = i / Side * FarEditCell + (s & 2 ? 6 : 2);
+                auto at = [&](int32_t y) -> MaterialId
+                {
+                    const VoxelChunk* chunk = chunks[static_cast<size_t>((y - bottom) / ChunkSize)];
+                    return chunk ? chunk->Get(x, (y - bottom) % ChunkSize, z) : Air;
+                };
+                int32_t y = top;
+                while (y > bottom && at(y) == Air)
+                    --y;
+                const int32_t first = y;
+                while (y > bottom && at(y) != Air && first - y < 4 * ChunkSize)
+                    --y;
+                const int32_t under = y + 1;
+                int32_t air = 0;
+                while (y > bottom && at(y) == Air)
+                    --y, ++air;
+                if (air >= FarEditCell / 2 && y > bottom)
+                {
+                    ++crowns;
+                    high += first + 1;
+                    low += under;
+                    cell.CrownMaterial = at(first);
+                    ground += y + 1;
+                    cell.GroundMaterial = at(y);
+                }
+                else
+                {
+                    ground += first + 1;
+                    cell.GroundMaterial = at(first);
+                }
+            }
+            cell.Ground = FloorDiv(ground, 4);
+            if (crowns >= 2)
+            {
+                cell.CrownTop = FloorDiv(high, crowns);
+                cell.CrownLow = std::max(FloorDiv(low, crowns), cell.Ground);
+            }
+        }
+        const uint64_t key = ChunkKey(glm::ivec3(column.x, 0, column.y));
+        const std::scoped_lock lock(m_FarEditsMutex);
+        m_FarEdits[key] = look;
+        m_FarEditsChanged.push_back(key);
+    }
+
+    std::vector<uint64_t> VoxelSceneWorld::TakeFarEditedColumns() const
+    {
+        const std::scoped_lock lock(m_FarEditsMutex);
+        return std::exchange(m_FarEditsChanged, {});
+    }
+
+    void VoxelSceneWorld::ApplyFarEdits(const glm::ivec2& low, int32_t cell, int32_t count, std::vector<VoxelFarCell>& cells) const
+    {
+        const std::scoped_lock lock(m_FarEditsMutex);
+        if (m_FarEdits.empty())
+            return;
+        // Each square of the kept look into the cell its middle lies in (or, smaller cells, into all it covers); a cell takes the highest.
+        ankerl::unordered_dense::map<size_t, VoxelFarCell> taken;
+        constexpr int32_t Side = ChunkSize / FarEditCell;
+        const glm::ivec2 high = low + cell * count;
+        for (const auto& [key, look] : m_FarEdits)
+        {
+            const glm::ivec3 column = ChunkFromKey(key);
+            const glm::ivec2 corner(column.x * ChunkSize, column.z * ChunkSize);
+            if (corner.x + ChunkSize <= low.x || corner.x >= high.x || corner.y + ChunkSize <= low.y || corner.y >= high.y)
+                continue;
+            for (int32_t i = 0; i < Side * Side; ++i)
+            {
+                const glm::ivec2 from = corner + glm::ivec2(i % Side, i / Side) * FarEditCell;
+                for (int32_t z = cell / 2; z < FarEditCell + cell / 2; z += std::min(cell, FarEditCell))
+                    for (int32_t x = cell / 2; x < FarEditCell + cell / 2; x += std::min(cell, FarEditCell))
+                    {
+                        const glm::ivec2 at = from + (cell < FarEditCell ? glm::ivec2(x, z) : glm::ivec2(FarEditCell / 2)) - low;
+                        if (at.x >= 0 && at.y >= 0 && at.x < cell * count && at.y < cell * count)
+                        {
+                            const auto [entry, fresh] = taken.try_emplace(at.x / cell + static_cast<size_t>(at.y / cell) * count, look[i]);
+                            if (!fresh && std::max(look[i].Ground, look[i].CrownTop) > std::max(entry->second.Ground, entry->second.CrownTop))
+                                entry->second = look[i];
+                        }
+                        if (cell >= FarEditCell)
+                            z = x = FarEditCell + cell; // (once)
+                    }
+            }
+        }
+        for (const auto& [index, look] : taken)
+            cells[index] = look;
+    }
+
     void VoxelSceneWorld::FinishStreaming()
     {
         for (ColumnJob& job : m_ColumnJobs)
@@ -1444,6 +1597,7 @@ namespace Nox::Voxel
             input.Grid = m_Packed.Grid;
             m_SkyJob = std::async(std::launch::async, [input = std::move(input), kinds = m_BrickKinds, generation = m_Generation, cancel = m_Cancel]() mutable
             {
+                VoxelLowerThreadPriority(false); // (the frame goes first)
                 Gpu::ComputeSkyLight(input, kinds, cancel.get());
                 return SkyJobResult{ generation, std::move(input.SkyLight) };
             });

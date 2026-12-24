@@ -38,7 +38,7 @@ namespace Nox::Mcp
     };
 
     // The tools of both hosts: read_log, get_hierarchy, find_entities, get_entity, screenshot (with CaptureViewport), list_commands,
-    // run_command, pause, wait_for, inject_input (with HasLocalPlayer).
+    // run_command, pause, wait_for, profile (with CaptureViewport), inject_input (with HasLocalPlayer).
     std::vector<NoxMcp::Tool> CreateGameTools(const HostContext& context);
 
     // inject_input's key names: the C# KeyCode names (W, LeftShift, Space, Alpha1, F5 ...) and SDL's ("Left Shift"), case ignored.

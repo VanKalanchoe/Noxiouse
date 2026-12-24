@@ -36,7 +36,7 @@ namespace Nox
         uniformData.volumetricFogTextureIndex = 0xFFFFFFFF;
         uniformData.volumetricFogSlices = 0;
         uniformData.volumetricFogDistance = 0.0f;
-        const bool pathTracing = m_pathTracingEnabled || m_debugMode == 18 || m_debugMode == 19;
+        const bool pathTracing = isPathTracingShown();
         const bool hasLocalFog = !m_localFogVolumes.empty();
         if ((!m_volumetricFog && !hasLocalFog) || pathTracing || (uniformData.heightFogDensity <= 0.0f && !hasLocalFog) ||
             !m_volumetricFogLightPipeline || !m_volumetricFogIntegratePipeline)

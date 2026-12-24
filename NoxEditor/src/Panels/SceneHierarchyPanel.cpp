@@ -107,6 +107,8 @@ namespace Nox
                 return "lucide:aperture";
             if (entity.HasComponent<LocalFogVolumeComponent>())
                 return "lucide:cloud-fog";
+            if (entity.HasComponent<WaterComponent>())
+                return "lucide:waves";
             if (entity.HasComponent<ReflectionProbeComponent>())
                 return "lucide:globe";
             if (entity.HasComponent<IrradianceVolumeComponent>())

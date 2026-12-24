@@ -19,6 +19,9 @@
 //     needs and kept until the camera leaves that margin: walking draws one now and then instead of two every frame. And its
 //     voxels are kept in a map of their own (UE's cached whole scene shadows: the still world apart from what moves): a mesh that
 //     moves -- a walking character -- draws the meshes over a copy of it, not the voxels again.
+//   - The voxels' map scrolls: when the view leaves it, or land streams in, its texels are copied to their new place and only the
+//     uncovered strips and the changed rectangles are drawn (ShadowMapScroll.h). For that the cascades keep one long depth range along
+//     the sun, in the same place for kilometres (32 bit float depth: a hundredth of a millimetre).
 //   - The resolve (ShadowMapResolve.slang) writes the RT shadow mask's format into RawShadowMask; the deferred lighting reads it as
 //     it reads the ray traced one. The forward and particle passes look the cascades up themselves (ShadowMaps.slang).
 #include "NoxCore/Renderer/Renderer.h"
@@ -40,6 +43,8 @@ namespace Nox
         constexpr const char* kMapNames[shaderio::MaxShadowCascades] = { "Sun Shadow Map 0", "Sun Shadow Map 1", "Sun Shadow Map 2", "Sun Shadow Map 3" };
         constexpr const char* kVoxelMapNames[shaderio::MaxShadowCascades] = { "Sun Shadow Voxels 0", "Sun Shadow Voxels 1", "Sun Shadow Voxels 2",
                                                                               "Sun Shadow Voxels 3" };
+        constexpr const char* kVoxelMapNames2[shaderio::MaxShadowCascades] = { "Sun Shadow Voxels 0 (2)", "Sun Shadow Voxels 1 (2)", "Sun Shadow Voxels 2 (2)",
+                                                                               "Sun Shadow Voxels 3 (2)" };
         constexpr const char* kVoxelDepthNames[shaderio::MaxShadowCascades] = { "Sun Shadow Cascade 0 Voxels", "Sun Shadow Cascade 1 Voxels",
                                                                                 "Sun Shadow Cascade 2 Voxels", "Sun Shadow Cascade 3 Voxels" };
         constexpr const char* kVoxelCullNames[shaderio::MaxShadowCascades] = { "Sun Shadow Cascade 0 Voxel Culling", "Sun Shadow Cascade 1 Voxel Culling",
@@ -75,11 +80,14 @@ namespace Nox
         resolve.shaders.push_back({ .stage = NRI_SHADER_STAGE_MESH, .entryPoint = "meshMain", .sourcePath = "assets/shaders/ShadowMapResolve.slang" });
         resolve.shaders.push_back({ .stage = NRI_SHADER_STAGE_FRAGMENT, .entryPoint = "fragMain", .sourcePath = "assets/shaders/ShadowMapResolve.slang" });
         m_shadowMapResolvePipeline = m_device.createPipeline(resolve, m_shaderCompiler.handle());
+        resolve.colorFormats = {}; // depth only
+        resolve.shaders.back().entryPoint = "scrollFragMain";
+        m_shadowMapScrollPipeline = m_device.createPipeline(resolve, m_shaderCompiler.handle());
     }
 
     void Renderer::addShadowMapPasses()
     {
-        const bool pathTracing = m_pathTracingEnabled || m_debugMode == 18 || m_debugMode == 19;
+        const bool pathTracing = isPathTracingShown();
         const uint32_t entryCount = static_cast<uint32_t>(m_drawList.size());
         const bool cullingReady = std::all_of(m_instanceCullingPipelines.begin(), m_instanceCullingPipelines.end(), [](const auto& pipeline) { return static_cast<bool>(pipeline); });
         m_shadowCascadesDrawn = 0;
@@ -168,6 +176,12 @@ namespace Nox
         std::array<glm::vec4, shaderio::MaxShadowCascades> needed{};
         const bool voxelLayers = m_shadowCascadeCaching && voxelShadowsActive();
         const float margin = voxelLayers ? 1.12f : 1.0f;
+        // The voxel cascades' depth range: a kilometre to both sides of a place on the sun's axis that stays until the camera has gone most
+        // of the way to its end, so a cascade that follows the camera keeps every texel's depth.
+        const double anchorReach = WorldUnits::FromMeters(1000.0f);
+        const double cameraAlongSun = (lightRotationD * (m_renderOrigin + glm::dvec3(cameraPosition))).z;
+        if (std::abs(cameraAlongSun - m_sunCascadeAnchor) > anchorReach * 0.5)
+            m_sunCascadeAnchor = cameraAlongSun;
         float splitNear = nearDistance;
         for (uint32_t cascade = 0; cascade < count; ++cascade)
         {
@@ -209,8 +223,9 @@ namespace Nox
             const glm::vec3 snapped = glm::vec3(centerInLight - originInLight);
 
             // The sphere from depth casterReach to casterReach + its diameter.
-            const float depthRange = 2.0f * radius + casterReach;
-            const glm::mat4 view = glm::translate(glm::mat4(1.0f), glm::vec3(-snapped.x, -snapped.y, -snapped.z + radius + casterReach)) * lightRotation;
+            const float depthRange = voxelLayers ? static_cast<float>(2.0 * anchorReach) : 2.0f * radius + casterReach;
+            const float nearest = voxelLayers ? static_cast<float>(m_sunCascadeAnchor - anchorReach - originInLight.z) : snapped.z - radius - casterReach;
+            const glm::mat4 view = glm::translate(glm::mat4(1.0f), glm::vec3(-snapped.x, -snapped.y, -nearest)) * lightRotation;
             const glm::mat4 projection = ReverseZOrthographic(radius, depthRange);
             m_shadowCascadeViews[cascade] = view;
             m_shadowCascadeProjections[cascade] = projection;
@@ -242,12 +257,23 @@ namespace Nox
         // The voxel world the maps hold (VX3): another world, more of it uploaded, or switched on / off draws them all again.
         const uint64_t voxelRevision = voxelShadowRevision();
         const bool voxelsChanged = std::exchange(m_sunCascadeVoxelRevision, voxelRevision) != voxelRevision;
-        const bool invalidateAll = std::exchange(m_sunCascadeSettings, settings) != settings || m_frameOriginMoved || m_frameBoundsLost || voxelsChanged;
+        const bool invalidateAll = std::exchange(m_sunCascadeSettings, settings) != settings || (m_frameOriginMoved && !voxelLayers) || m_frameBoundsLost || voxelsChanged;
+        // A new render origin: the voxel cascades' cached views go over into the new render space (every kilometre all four were drawn again
+        // in one frame).
+        if (const glm::dvec3 moved = m_renderOrigin - std::exchange(m_sunCascadeOrigin, m_renderOrigin); voxelLayers && moved != glm::dvec3(0.0))
+            for (SunCascadeCache& cache : m_sunCascadeCache)
+            {
+                cache.View[3] = glm::vec4(glm::vec3(glm::dvec3(cache.View[3]) + glm::dmat3(glm::mat3(cache.View)) * moved), 1.0f);
+                for (glm::vec4& sphere : cache.ChangedVoxels)
+                    sphere = glm::vec4(glm::vec3(glm::dvec3(sphere) - moved), sphere.w);
+            }
         const GeometryStreamer::Stats& streaming = m_geometryStreamer.GetStats();
         const uint64_t pageEvents = streaming.PageLoads + streaming.PageEvictions;
         const bool geometryChanged = std::exchange(m_sunCascadePageEvents, pageEvents) != pageEvents;
         std::array<RGTexture, shaderio::MaxShadowCascades> maps{};
-        std::array<RGTexture, shaderio::MaxShadowCascades> layers{}; // the voxels alone
+        std::array<std::array<RGTexture, 2>, shaderio::MaxShadowCascades> layers{}; // the voxels alone, and the map they scroll into
+        std::array<SunVoxelLayer, shaderio::MaxShadowCascades> layerDraws{};
+        const auto sameDepths = [](const glm::mat4& a, const glm::mat4& b) { return std::abs(a[3].z - b[3].z) < WorldUnits::FromMeters(0.01f); };
         std::array<bool, shaderio::MaxShadowCascades> draw{}, whole{}; // drawn; with a new view and its voxels, not only the meshes
         for (uint32_t cascade = 0; cascade < count; ++cascade)
         {
@@ -258,10 +284,13 @@ namespace Nox
                 cache.Valid = false;
             if (voxelLayers)
             {
-                const RGTextureHistory layer = m_renderGraph.GetHistoryTexture(kVoxelMapNames[cascade], mapDesc, 1);
-                layers[cascade] = layer.Textures[0];
-                if (layer.WasReset)
-                    cache.Valid = false;
+                for (uint32_t half = 0; half < 2; ++half)
+                {
+                    const RGTextureHistory layer = m_renderGraph.GetHistoryTexture(half == 0 ? kVoxelMapNames[cascade] : kVoxelMapNames2[cascade], mapDesc, 1);
+                    layers[cascade][half] = layer.Textures[0];
+                    if (layer.WasReset && half == cache.Layer)
+                        cache.Valid = false;
+                }
             }
             if (!m_shadowCascadeCaching || !cache.Valid)
             {
@@ -285,7 +314,8 @@ namespace Nox
                 if (depth + sphere.w < (cascade == 0 ? nearDistance : cascades.splitFar[cascade - 1]) || depth - sphere.w > cascades.splitFar[cascade])
                     return false;
                 const glm::vec3 p(cache.View * glm::vec4(glm::vec3(sphere), 1.0f));
-                return across(sphere, p) && p.z + sphere.w >= casterReach && p.z - sphere.w <= cache.DepthRange;
+                const float middle = (cache.View * glm::vec4(glm::vec3(needed[cascade]), 1.0f)).z;
+                return across(sphere, p) && std::abs(p.z - middle) - sphere.w <= needed[cascade].w * margin;
             };
 
             // Another view than the map's?
@@ -296,10 +326,12 @@ namespace Nox
             {
                 // Still around what the view needs, and the same sun?
                 const float drawn = 1.0f / cache.Projection[0][0], room = drawn - needed[cascade].w;
-                const glm::vec3 p = glm::abs(glm::vec3(cache.View * glm::vec4(glm::vec3(needed[cascade]), 1.0f)) - glm::vec3(0.0f, 0.0f, casterReach + drawn));
-                viewChanged = viewChanged || glm::mat3(m_shadowCascadeViews[cascade]) != glm::mat3(cache.View) || std::max({ p.x, p.y, p.z }) > room;
+                const glm::vec2 p = glm::abs(glm::vec2(cache.View * glm::vec4(glm::vec3(needed[cascade]), 1.0f)));
+                viewChanged = viewChanged || glm::mat3(m_shadowCascadeViews[cascade]) != glm::mat3(cache.View) || std::max(p.x, p.y) > room ||
+                              !sameDepths(m_shadowCascadeViews[cascade], cache.View);
+                std::ranges::copy_if(m_voxelFrameSpheres, std::back_inserter(cache.ChangedVoxels), touches);
             }
-            cache.WholeDirty = cache.WholeDirty || viewChanged || (voxelLayers && std::ranges::any_of(m_voxelFrameSpheres, touches));
+            cache.WholeDirty = cache.WholeDirty || viewChanged || !cache.ChangedVoxels.empty();
             cache.Dirty = cache.Dirty || cache.WholeDirty || geometryChanged || std::ranges::any_of(m_frameChangedBounds, touches);
 
             // Something that moved (or deforms) where this cascade shades is drawn this frame: a map drawn a few frames ago holds it where it
@@ -348,6 +380,39 @@ namespace Nox
             }
             else if (draw[cascade])
             {
+                if (voxelLayers)
+                {
+                    // Where the old map still shows what the new one needs: moved over, the rest drawn (whole when that is most of it).
+                    SunVoxelLayer& layer = layerDraws[cascade];
+                    const int32_t size = static_cast<int32_t>(resolution);
+                    const glm::vec2 moved = (glm::vec2(cache.View[3]) - glm::vec2(m_shadowCascadeViews[cascade][3])) / cascades.texelWorldSize[cascade];
+                    if (cache.Valid && m_shadowMapScrollPipeline && m_shadowCascadeProjections[cascade] == cache.Projection &&
+                        glm::mat3(m_shadowCascadeViews[cascade]) == glm::mat3(cache.View) && sameDepths(m_shadowCascadeViews[cascade], cache.View) &&
+                        std::max(std::abs(moved.x), std::abs(moved.y)) < static_cast<float>(size))
+                    {
+                        // (Texel rows run against the light view's y.)
+                        layer.Offset = glm::ivec2(static_cast<int32_t>(std::lround(moved.x)), -static_cast<int32_t>(std::lround(moved.y)));
+                        std::vector<TexelRect> rects = UncoveredStrips(layer.Offset.x, layer.Offset.y, size);
+                        for (const glm::vec4& sphere : cache.ChangedVoxels)
+                        {
+                            const glm::vec4 p = m_shadowCascadeProjections[cascade] * m_shadowCascadeViews[cascade] * glm::vec4(glm::vec3(sphere), 1.0f);
+                            const float x = (p.x * 0.5f + 0.5f) * size, y = (0.5f - p.y * 0.5f) * size, reach = sphere.w / cascades.texelWorldSize[cascade] + 1.0f;
+                            const auto texel = [size](float v) { return static_cast<int32_t>(std::floor(std::clamp(v, -1.0f, static_cast<float>(size)))); };
+                            rects.push_back({ texel(x - reach), texel(y - reach), texel(x + reach) + 1, texel(y + reach) + 1 });
+                        }
+                        rects = JoinRects(rects, shaderio::MaxShadowMapRects, size);
+                        int64_t area = 0;
+                        for (const TexelRect& rect : rects)
+                            area += rect.Area();
+                        if (area * 3 < int64_t(size) * size * 2)
+                        {
+                            layer.Previous = layers[cascade][cache.Layer];
+                            layer.Rects = std::move(rects);
+                            cache.Layer ^= 1u;
+                        }
+                    }
+                    cache.ChangedVoxels.clear();
+                }
                 cache.View = m_shadowCascadeViews[cascade];
                 cache.Projection = m_shadowCascadeProjections[cascade];
                 cache.TexelWorld = cascades.texelWorldSize[cascade];
@@ -366,11 +431,15 @@ namespace Nox
 
         for (uint32_t cascade = 0; cascade < count; ++cascade)
         {
-            if (draw[cascade])
-                addSunDepthPasses(kCullNames[cascade], kDepthNames[cascade], kVoxelCullNames[cascade], maps[cascade], resolution, cascades.viewProj[cascade], lightForward,
-                                  &m_shadowCascadeUniforms[frameIndex][cascade], &m_shadowCascadeCullViews[frameIndex][cascade],
-                                  slopeBiasClamp[cascade], true, true,
-                                  { voxelLayers ? layers[cascade] : RGTexture{}, whole[cascade], kVoxelDepthNames[cascade] });
+            if (!draw[cascade])
+                continue;
+            SunVoxelLayer& layer = layerDraws[cascade];
+            layer.Map = voxelLayers ? layers[cascade][m_sunCascadeCache[cascade].Layer] : RGTexture{};
+            layer.Draw = whole[cascade];
+            layer.PassName = kVoxelDepthNames[cascade];
+            addSunDepthPasses(kCullNames[cascade], kDepthNames[cascade], kVoxelCullNames[cascade], maps[cascade], resolution, cascades.viewProj[cascade], lightForward,
+                              &m_shadowCascadeUniforms[frameIndex][cascade], &m_shadowCascadeCullViews[frameIndex][cascade],
+                              slopeBiasClamp[cascade], true, true, std::move(layer));
         }
 
         // The cascades into the shadow mask (the RT shadow mask's format; NRD does not run on it).
@@ -427,7 +496,7 @@ namespace Nox
         std::copy(m_drawBucketStarts.begin(), m_drawBucketStarts.end(), cull.bucketStart);
         cull.entryCount = entryCount;
         cull.blockCount = blockCount;
-        cull.flags = m_instanceCullingEnabled ? shaderio::CULL_INSTANCES : 0u;
+        cull.flags = (m_instanceCullingEnabled ? shaderio::CULL_INSTANCES : 0u) | shaderio::CULL_NO_DISTANT;
         memcpy(cullViewBuffer->map(0, sizeof(cull)), &cull, sizeof(cull));
         cullViewBuffer->unmap();
 
@@ -448,7 +517,15 @@ namespace Nox
         // occlusion, no near bricks), drawn after the meshes into the same map.
         RGBuffer voxelCounts, voxelBricks;
         const bool layered = layer.Map.IsValid();
-        const bool voxels = drawVoxels && voxelShadowsActive() && (!layered || layer.Draw);
+        const bool scrolled = layered && layer.Draw && layer.Previous.IsValid();
+        const bool voxels = drawVoxels && voxelShadowsActive() && (!layered || (layer.Draw && !(scrolled && layer.Rects.empty())));
+        std::array<glm::uvec2, shaderio::MaxShadowMapRects> packedRects{};
+        const uint32_t rectCount = scrolled ? static_cast<uint32_t>(std::min<size_t>(layer.Rects.size(), packedRects.size())) : 0u;
+        for (uint32_t i = 0; i < rectCount; ++i)
+        {
+            const TexelRect& rect = layer.Rects[i];
+            packedRects[i] = { static_cast<uint32_t>(rect.X0) | (static_cast<uint32_t>(rect.Y0) << 16u), static_cast<uint32_t>(rect.X1) | (static_cast<uint32_t>(rect.Y1) << 16u) };
+        }
         // The map's texel in world units (an orthographic view: its half size is 1 / the length of the projection's first row).
         const float voxelTexel = 2.0f / (glm::length(glm::vec3(viewProj[0][0], viewProj[1][0], viewProj[2][0])) * static_cast<float>(resolution));
         const uint32_t surface = m_voxels.ResidentSurface;
@@ -470,7 +547,7 @@ namespace Nox
                     builder.Write(voxelBricks);
                     builder.Write(unused);
                 },
-                [this, voxelCounts, voxelBricks, unused, surface, uniformBuffer, cullViewBuffer](RGPassContext& context)
+                [this, voxelCounts, voxelBricks, unused, surface, uniformBuffer, cullViewBuffer, packedRects, rectCount, resolution](RGPassContext& context)
                 {
                     nri::CommandBuffer& cmd = context.Cmd();
                     shaderio::PushConstantVoxelCull push{};
@@ -482,6 +559,9 @@ namespace Nox
                     push.nearReference = context.BufferWriteRef(unused);
                     push.hiZTextureIndex = 0xFFFFFFFF; // (no occlusion in a shadow view)
                     push.phase = 2;
+                    push.shadowRectCount = rectCount;
+                    push.shadowResolution = resolution;
+                    std::copy(packedRects.begin(), packedRects.end(), push.shadowRects);
                     cmd.bindPipeline(NRI_PIPELINE_BIND_POINT_COMPUTE, m_voxelCullPipeline);
                     cmd.pushData(&push, sizeof(push));
                     cmd.dispatch((surface + 63) / 64, 1, 1);
@@ -524,22 +604,52 @@ namespace Nox
         if (layered)
         {
             // The voxels alone into their own map when they changed, then a copy of it under the meshes.
-            if (voxels)
+            if (voxels || scrolled)
                 m_renderGraph.AddPass(layer.PassName, RGPassFlags::Raster | RGPassFlags::NeverCull,
                     [&](RGBuilder& builder)
                     {
                         builder.DepthTarget(layer.Map, NRI_LOAD_OP_CLEAR, NRI_STORE_OP_STORE, { 0.0f, 0 }); // reverse Z
                         builder.SetRenderArea(mapExtent);
-                        readBricks(builder);
+                        if (scrolled)
+                            builder.Read(layer.Previous);
+                        if (voxels)
+                            readBricks(builder);
                     },
-                    [drawBricks, depthClamp](RGPassContext& context)
+                    [this, drawBricks, depthClamp, voxels, scrolled, uniformBuffer, packedRects, rectCount, resolution, mapExtent, previous = layer.Previous,
+                     offset = layer.Offset, rects = layer.Rects](RGPassContext& context)
                     {
                         nri::CommandBuffer& cmd = context.Cmd();
                         cmd.setDepthTestEnable(true);
                         cmd.setDepthWriteEnable(true);
                         cmd.setDepthCompareOp(NRI_COMPARE_GREATER_OR_EQUAL);
+                        if (!scrolled)
+                        {
+                            cmd.setDepthClampEnable(depthClamp);
+                            drawBricks(context);
+                            cmd.setDepthClampEnable(false);
+                            return;
+                        }
+                        shaderio::PushConstantShadowMapScroll push{};
+                        push.matrixReference = bufferReadRef(*uniformBuffer);
+                        push.previousTextureIndex = context.Slot(previous);
+                        push.resolution = resolution;
+                        push.offset = offset;
+                        push.rectCount = rectCount;
+                        std::copy(packedRects.begin(), packedRects.end(), push.rects);
+                        cmd.bindPipeline(NRI_PIPELINE_BIND_POINT_GRAPHICS, m_shadowMapScrollPipeline);
+                        cmd.setCullMode(NRI_CULL_MODE_NONE);
+                        cmd.setDepthBiasEnable(false);
+                        cmd.pushData(&push, sizeof(push));
+                        nri::drawMeshTasks(cmd, 1, 1, 1);
+                        if (!voxels)
+                            return;
                         cmd.setDepthClampEnable(depthClamp);
-                        drawBricks(context);
+                        for (const TexelRect& rect : rects)
+                        {
+                            cmd.setScissorRect(rect.X0, rect.Y0, static_cast<uint32_t>(rect.X1 - rect.X0), static_cast<uint32_t>(rect.Y1 - rect.Y0));
+                            drawBricks(context);
+                        }
+                        cmd.setScissorWithCount(mapExtent);
                         cmd.setDepthClampEnable(false);
                     });
             m_renderGraph.AddPass("Sun Shadow Voxel Copy", RGPassFlags::NeverCull,
@@ -778,7 +888,7 @@ namespace Nox
     {
         m_localShadowLightCount = 0;
         m_localShadows.viewCount = 0;
-        const bool pathTracing = m_pathTracingEnabled || m_debugMode == 18 || m_debugMode == 19;
+        const bool pathTracing = isPathTracingShown();
         const uint32_t entryCount = static_cast<uint32_t>(m_drawList.size());
         const bool cullingReady = std::all_of(m_instanceCullingPipelines.begin(), m_instanceCullingPipelines.end(), [](const auto& pipeline) { return static_cast<bool>(pipeline); });
         // As the sun: a voxel world drawn by Brick Boxes / Compute Rays is not in the ray tracing structures (VX7), so while one is on screen
@@ -1011,7 +1121,7 @@ namespace Nox
             if (entry.ViewCount == 1)
             {
                 cull.frustum = shaderio::Frustum{ shadows.views[entry.FirstView].viewProj };
-                cull.flags = m_instanceCullingEnabled ? shaderio::CULL_INSTANCES : 0u;
+                cull.flags = (m_instanceCullingEnabled ? shaderio::CULL_INSTANCES : 0u) | shaderio::CULL_NO_DISTANT;
             }
             else
             {
@@ -1019,7 +1129,7 @@ namespace Nox
                 cull.frustum.planes[1] = glm::vec4(-1.0f, 0.0f, 0.0f, range + position.x);
                 cull.frustum.planes[2] = glm::vec4(0.0f, 0.0f, 1.0f, range - position.z);
                 cull.frustum.planes[3] = glm::vec4(0.0f, 0.0f, -1.0f, range + position.z);
-                cull.flags = (m_instanceCullingEnabled && range > 0.0f) ? shaderio::CULL_INSTANCES : 0u;
+                cull.flags = (m_instanceCullingEnabled && range > 0.0f ? shaderio::CULL_INSTANCES : 0u) | shaderio::CULL_NO_DISTANT;
             }
             cull.viewProj = shadows.views[entry.FirstView].viewProj;
             cull.previousViewProj = cull.viewProj;

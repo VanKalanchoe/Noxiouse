@@ -529,6 +529,22 @@ namespace Nox::Voxel
                 layer.Chance = static_cast<float>(density * layer.Cell * layer.Cell * voxelSize * voxelSize);
                 if (source.FollowGround && layer.Radius > Pad)
                     warn(where + ", " + source.Name + ": a model that follows the ground must not reach further than " + std::to_string(Pad) + " voxels");
+                // (From far away, FarCells: what it hides of the ground and the colours it does it with.)
+                size_t hidden = 0;
+                for (const std::array<VoxelStampModel, 4>& turned : layer.Models)
+                {
+                    const VoxelStampModel& model = turned[0];
+                    layer.Tall = std::max(layer.Tall, model.Size.y);
+                    for (int32_t z = 0; z < model.Size.z; ++z)
+                        for (int32_t x = 0; x < model.Size.x; ++x)
+                            if (const size_t column = x + static_cast<size_t>(z) * model.Size.x; model.Low[column] <= model.High[column])
+                            {
+                                if (hidden++ % 7 == 0 && layer.CoverTops.size() < 256)
+                                    layer.CoverTops.push_back(model.Voxels[x + model.Size.x * (model.High[column] + static_cast<size_t>(model.Size.y) * z)]);
+                            }
+                }
+                if (!layer.Models.empty())
+                    layer.Cover = static_cast<float>(std::min(static_cast<double>(layer.Chance) * hidden / layer.Models.size() / (static_cast<double>(layer.Cell) * layer.Cell), 1.0));
                 clumps.push_back(need(m_Nodes->Fractal(source.ClumpSize, 2, 0.5f), where));
                 data.Layers.push_back(std::move(layer));
             }
@@ -920,21 +936,37 @@ namespace Nox::Voxel
             if (std::none_of(region.Sites.begin(), region.Sites.end(), [b](const Region::Site& site) { return site.Biome == b; }))
                 continue;
             for (size_t l = 0; l < m_Biomes[b].Layers.size(); ++l)
-                PlaceLayer(region, b, l, low, column, *content);
+            {
+                size_t placed = content->Placements.size();
+                PlaceLayer(region, b, l, low, high, content->Placements);
+                for (; placed < content->Placements.size(); ++placed)
+                {
+                    const VoxelColumnContent::Placement& placement = content->Placements[placed];
+                    const VoxelStampModel& model = *placement.Model;
+                    if (!placement.FollowGround)
+                    {
+                        column.MaxContent = std::max(column.MaxContent, placement.Corner.y + model.Size.y - 1);
+                        continue;
+                    }
+                    for (int32_t z = std::max(low.y, placement.Corner.z); z <= std::min(high.y, placement.Corner.z + model.Size.z - 1); ++z)
+                        for (int32_t x = std::max(low.x, placement.Corner.x); x <= std::min(high.x, placement.Corner.x + model.Size.x - 1); ++x)
+                            column.MaxContent = std::max(column.MaxContent, column.Heights[(x - low.x) + (z - low.y) * ChunkSize] + placement.Corner.y +
+                                                                                model.High[(x - placement.Corner.x) + static_cast<size_t>(z - placement.Corner.z) * model.Size.x]);
+                }
+            }
         }
         column.Content = std::move(content);
         return column;
     }
 
-    void VoxelBiomeTerrain::PlaceLayer(const Region& region, size_t biome, size_t index, glm::ivec2 low, ColumnHeights& column,
-                                       VoxelColumnContent& content) const
+    void VoxelBiomeTerrain::PlaceLayer(const Region& region, size_t biome, size_t index, glm::ivec2 low, glm::ivec2 high,
+                                       std::vector<VoxelColumnContent::Placement>& out) const
     {
         const Layer& layer = m_Biomes[biome].Layers[index];
         const VoxelScatterLayer& source = m_Settings.Biomes[biome].Scatter[index];
         if (layer.Models.empty() || !(layer.Chance > 0.0f))
             return;
         const uint32_t seed = static_cast<uint32_t>(m_Seed) + SaltScatter + static_cast<uint32_t>(biome * 1021 + index) * 0x9e3779b9u;
-        const glm::ivec2 high = low + ChunkSize - 1;
         struct Place
         {
             glm::ivec2 Voxel;
@@ -1005,14 +1037,137 @@ namespace Nox::Voxel
             placement.FollowGround = source.FollowGround && !source.OnWater;
             const int32_t base = source.OnWater ? static_cast<int32_t>(std::lround(level / m_VoxelSize)) : placement.FollowGround ? 1 : FloorToInt(h[0] / m_VoxelSize) + 1;
             placement.Corner = glm::ivec3(places[i].Voxel.x, base - source.Sink, places[i].Voxel.y) - model.Pivot;
-            if (!placement.FollowGround)
-                column.MaxContent = std::max(column.MaxContent, placement.Corner.y + model.Size.y - 1);
-            else
-                for (int32_t z = std::max(low.y, placement.Corner.z); z <= std::min(high.y, placement.Corner.z + model.Size.z - 1); ++z)
-                    for (int32_t x = std::max(low.x, placement.Corner.x); x <= std::min(high.x, placement.Corner.x + model.Size.x - 1); ++x)
-                        column.MaxContent = std::max(column.MaxContent, column.Heights[(x - low.x) + (z - low.y) * ChunkSize] + placement.Corner.y +
-                                                                            model.High[(x - placement.Corner.x) + static_cast<size_t>(z - placement.Corner.z) * model.Size.x]);
-            content.Placements.push_back(placement);
+            out.push_back(placement);
+        }
+    }
+
+    // ---- From far away -------------------------------------------------------------------------------------------------------------
+
+    void VoxelBiomeTerrain::FarCells(const glm::ivec2& low, int32_t cell, int32_t count, std::vector<VoxelFarCell>& out) const
+    {
+        out.assign(static_cast<size_t>(count) * count, {});
+        if (!m_Error.empty())
+            return;
+        const glm::ivec2 high = low + cell * count - 1;
+        const Region region = MakeRegion(low - m_Reach, high + m_Reach);
+        const int32_t wide = count + 2; // (one around them, for the slopes)
+        std::vector<glm::ivec2> voxels(static_cast<size_t>(wide) * wide);
+        std::vector<float> xs(voxels.size()), zs(voxels.size());
+        for (int32_t z = 0; z < wide; ++z)
+            for (int32_t x = 0; x < wide; ++x)
+            {
+                const size_t p = x + static_cast<size_t>(z) * wide;
+                voxels[p] = low + (glm::ivec2(x, z) - 1) * cell + cell / 2;
+                xs[p] = static_cast<float>((voxels[p].x + 0.5) * m_VoxelSize);
+                zs[p] = static_cast<float>((voxels[p].y + 0.5) * m_VoxelSize);
+            }
+        Points land;
+        Evaluate(region, voxels, land);
+
+        // The ground, as Column colours it -- and the small plants it is covered with: a square shows one of them as often as they hide it.
+        const uint32_t seed = static_cast<uint32_t>(m_Seed);
+        const double level = m_Settings.Water ? m_Settings.WaterLevel : 0.0;
+        std::vector<std::vector<float>> patches(m_Biomes.size());
+        for (int32_t z = 0; z < count; ++z)
+            for (int32_t x = 0; x < count; ++x)
+            {
+                VoxelFarCell& square = out[x + static_cast<size_t>(z) * count];
+                const size_t p = (x + 1) + static_cast<size_t>(z + 1) * wide;
+                const glm::ivec2 voxel = voxels[p];
+                const float metres = land.Height[p];
+                const int32_t height = FloorToInt(metres / m_VoxelSize);
+                square.Ground = height + 1;
+                const uint8_t b = land.Biome[p];
+                const VoxelBiome& biome = m_Settings.Biomes[b];
+                const BiomeData& data = m_Biomes[b];
+                const double chance = Unit(Hash3(seed + SaltPatch, voxel.x, 0, voxel.y));
+                const double slope = std::max(std::abs(land.Height[p + 1] - land.Height[p - 1]), std::abs(land.Height[p + wide] - land.Height[p - wide])) /
+                                     (2.0 * cell * m_VoxelSize);
+                if (m_Settings.Water && !data.Shore.empty() && metres < m_Settings.WaterLevel + biome.ShoreHeight * (0.6 + 0.8 * chance))
+                {
+                    square.GroundMaterial = data.Shore[std::min(static_cast<size_t>(Unit(Hash3(seed + SaltPatch, voxel.x, 1, voxel.y)) * data.Shore.size()), data.Shore.size() - 1)];
+                    continue;
+                }
+                if (slope > biome.CliffSlope * (0.85 + 0.3 * chance))
+                {
+                    square.GroundMaterial = RockAt(data, voxel.x, height, voxel.y, true);
+                    continue;
+                }
+                if (patches[b].empty())
+                {
+                    patches[b].resize(voxels.size());
+                    m_Nodes->Patch[b]->GenPositionArray2D(patches[b].data(), static_cast<int>(voxels.size()), xs.data(), zs.data(), 0.0f, 0.0f, static_cast<int32_t>(seed + SaltPatch));
+                }
+                const double pick = std::clamp(0.5 + patches[b][p] * 0.8 + (chance - 0.5) * 0.3, 0.0, 0.9999);
+                square.GroundMaterial = data.Surface[static_cast<size_t>(pick * data.Surface.size())];
+                double open = Unit(Hash3(seed + SaltScatter, voxel.x, 2, voxel.y));
+                for (size_t l = 0; l < data.Layers.size(); ++l)
+                {
+                    const Layer& layer = data.Layers[l];
+                    const VoxelScatterLayer& source = biome.Scatter[l];
+                    if (layer.CoverTops.empty() || source.OnWater || (!source.FollowGround && layer.Tall >= cell) || slope > source.MaxSlope ||
+                        metres - level < source.MinHeight || metres - level > source.MaxHeight)
+                        continue;
+                    open -= layer.Cover;
+                    if (open >= 0.0)
+                        continue;
+                    square.GroundMaterial = layer.CoverTops[Hash3(seed + SaltScatter, voxel.x, 3, voxel.y) % layer.CoverTops.size()];
+                    break;
+                }
+            }
+
+        // What stands on it and is at least a square high: how much of each square it fills, its mean top and bottom, one of its colours.
+        std::vector<VoxelColumnContent::Placement> placements;
+        for (size_t b = 0; b < m_Biomes.size(); ++b)
+        {
+            if (std::none_of(region.Sites.begin(), region.Sites.end(), [b](const Region::Site& site) { return site.Biome == b; }))
+                continue;
+            for (size_t l = 0; l < m_Biomes[b].Layers.size(); ++l)
+                if (m_Biomes[b].Layers[l].Tall >= cell && !m_Settings.Biomes[b].Scatter[l].FollowGround)
+                    PlaceLayer(region, b, l, low, high, placements);
+        }
+        for (const Region::Landmark& landmark : region.Landmarks)
+            if (landmark.Model->Size.y >= cell)
+                placements.push_back({ landmark.Model, landmark.Corner, false, true });
+        struct Fill
+        {
+            int64_t Top = 0, Low = 0;
+            int32_t Columns = 0;
+            uint32_t Pick = 0;
+        };
+        std::vector<Fill> fills(out.size());
+        const int32_t step = std::clamp(cell / 8, 1, 8);
+        for (const VoxelColumnContent::Placement& placement : placements)
+        {
+            const VoxelStampModel& model = *placement.Model;
+            for (int32_t mz = step / 2; mz < model.Size.z; mz += step)
+                for (int32_t mx = step / 2; mx < model.Size.x; mx += step)
+                {
+                    const size_t column = mx + static_cast<size_t>(mz) * model.Size.x;
+                    const glm::ivec2 at(placement.Corner.x + mx - low.x, placement.Corner.z + mz - low.y);
+                    if (model.Low[column] > model.High[column] || at.x < 0 || at.y < 0 || at.x >= cell * count || at.y >= cell * count)
+                        continue;
+                    const size_t i = at.x / cell + static_cast<size_t>(at.y / cell) * count;
+                    Fill& fill = fills[i];
+                    const int32_t top = placement.Corner.y + model.High[column] + 1;
+                    fill.Top += top;
+                    fill.Low += placement.Corner.y + model.Low[column];
+                    ++fill.Columns;
+                    const uint32_t pick = Hash3(seed + SaltScatter, at.x + low.x, 4, at.y + low.y) | 1u;
+                    if (pick > fill.Pick)
+                    {
+                        fill.Pick = pick;
+                        out[i].CrownMaterial = model.Voxels[mx + model.Size.x * (model.High[column] + static_cast<size_t>(model.Size.y) * mz)];
+                    }
+                }
+        }
+        const int32_t enough = std::max(1, static_cast<int32_t>(0.35 * cell * cell / (step * step)));
+        for (size_t i = 0; i < out.size(); ++i)
+        {
+            if (fills[i].Columns < enough)
+                continue;
+            out[i].CrownTop = static_cast<int32_t>(fills[i].Top / fills[i].Columns);
+            out[i].CrownLow = std::max(static_cast<int32_t>(fills[i].Low / fills[i].Columns), out[i].Ground);
         }
     }
 

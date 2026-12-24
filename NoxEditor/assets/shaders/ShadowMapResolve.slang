@@ -72,3 +72,21 @@ float2 fragMain(MSOutput input, uniform PushConstantShadowMapResolve pushConstan
     const float noise = frac(52.9829189 * frac(0.06711056 * p.x + 0.00583715 * p.y));
     return float2(NRD_FP16_MAX, sun_shadow_map(ubo, cascades, worldPos, normal, noise));
 }
+
+// A cached cascade's voxel layer at its new place (Renderer::addSunDepthPasses): each texel's depth from where it was before. What the
+// map did not show before and the rectangles drawn again next stay empty (depth 0, the clear).
+[shader("fragment")]
+float scrollFragMain(MSOutput input, uniform PushConstantShadowMapScroll pushConstant) : SV_Depth
+{
+    const int2 texel = int2(input.pos.xy), before = texel + pushConstant.offset;
+    if (any(before < 0) || any(before >= int(pushConstant.resolution)))
+        discard;
+    for (uint i = 0; i < min(pushConstant.rectCount, MaxShadowMapRects); i++)
+    {
+        const uint2 rect = pushConstant.rects[i];
+        if (all(texel >= int2(rect.x & 0xFFFFu, rect.x >> 16u)) && all(texel < int2(rect.y & 0xFFFFu, rect.y >> 16u)))
+            discard;
+    }
+    const UniformBufferObject ubo = loadUbo(pushConstant.matrixReference);
+    return Texture2D<float>.Handle(uint2(ubo.imageHeapIndexOffset + pushConstant.previousTextureIndex, 0)).Load(int3(before, 0)).r;
+}

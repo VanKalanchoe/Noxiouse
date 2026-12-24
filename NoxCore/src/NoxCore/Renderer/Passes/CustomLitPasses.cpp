@@ -803,7 +803,8 @@ namespace Nox
             builds[i] = std::async(std::launch::async, [this, i, graphMasks]()
             {
                 const RayTracingPass pass = static_cast<RayTracingPass>(i);
-                if (pass == RayTracingPass::PathTracer && m_device.getAPI() == NRI_GRAPHICS_API_METAL)
+                // (the path tracer only once it is used: preparePathTracerPipeline)
+                if ((pass == RayTracingPass::PathTracer && !m_pathTracerBuilds[0].Used) || (pass == RayTracingPass::PathTracerCompute && !m_pathTracerBuilds[1].Used))
                     return nri::Pipeline{};
                 const BuildThreadPriority priority;
                 nri::PipelineDesc desc = rayTracingPassDesc(pass, graphMasks, false);
@@ -835,6 +836,8 @@ namespace Nox
         for (size_t i = 0; i < pipelines.size(); ++i)
             rayTracingPassPipeline(static_cast<RayTracingPass>(i)) = std::move(pipelines[i]);
         bakePathTracerShaderTable();
+        for (PathTracerBuild& build : m_pathTracerBuilds)
+            build.Failed = false; // (other shaders now)
         m_rayTracingGraphMasks = graphMasks;
         m_rayTracingGraphMasksHash = masksHash;
         NOX_CORE_INFO(graphMasks ? "Material graphs: ray tracing uses the graphs (Opacity Mask in shadows, AO, reflections, GI and the path tracer; the surface at reflection, GI and path tracer hits)"

@@ -33,7 +33,6 @@ namespace Nox::Voxel
         inline constexpr uint32_t EntryFull = 0x40000000u;    // low 30 bits: the brick's first word in the pool
         inline constexpr uint32_t EntryPayload = 0x3fffffffu;
         inline constexpr uint32_t MaskWords = 16;
-        inline constexpr uint32_t ChunkTwoByteIndices = 1u; // GpuVoxelChunk::flags
         inline constexpr uint32_t ChunkFree = 2u;           // a freed slot (VX6 streaming): in no grid cell, no surface list, no sky light
         inline constexpr uint32_t NoChunk = 0xffffffffu;    // a chunk grid cell without a resident chunk
         inline constexpr uint32_t SurfaceHole = 0xffffffffu; // a surface list entry without a brick (VX6: a slot's unused room; skipped)
@@ -100,7 +99,18 @@ namespace Nox::Voxel
         inline constexpr uint8_t SkyLightSolid = 255;
         inline constexpr uint32_t SkyLightWordsPerChunk = BricksPerChunk / 4u;
 
-        constexpr uint32_t FullBrickWords(bool twoByteIndices) { return MaskWords + (twoByteIndices ? 256u : 128u); }
+        // A full brick's words, only as many as it needs: the occupancy (MaskWords: bit v & 31 of word v >> 5 for voxel v = x + 8 y + 64 z),
+        // a header, the brick's own palette (indices into its chunk's palette, 16 bits each) and one entry per solid voxel, in voxel order --
+        // 0, 1, 2 or 4 bits into the brick's palette (1, 2, 4, 16 kinds), else 8 or 16 bits straight into the chunk's. An air voxel takes no
+        // room: a voxel's entry is found by counting the solid ones before it. The header: the solid voxels before slices z = 2, 4 and 6
+        // (9 bits each), so at most three words are counted, and the entries' width from bit 27 (0, or 1 + log2 of the bits). Rounded up to
+        // BrickWordStep words, so freed bricks fit new ones (VoxelSceneWorld::AllocateWords). Voxel.slang reads the same.
+        inline constexpr uint32_t BrickWidthShift = 27;
+        inline constexpr uint32_t BrickWordStep = 4;
+        // Per voxel its chunk palette index (0: air); at least one is solid. Appends the brick's words.
+        void AppendBrick(std::vector<uint32_t>& words, const std::array<uint16_t, 512>& voxels);
+        uint32_t BrickWords(const uint32_t* brick);                       // how many words the brick starting here takes
+        uint32_t BrickPaletteIndex(const uint32_t* brick, uint32_t voxel); // the chunk palette index of voxel 0..511 (0: air)
 
         // One chunk ready for upload: its full bricks back to back (entries hold offsets into Bricks; the renderer adds the pool
         // offset it allocated), its palette, and the bricks a camera can see -- non-empty and not enclosed by six solid neighbours
@@ -108,7 +118,6 @@ namespace Nox::Voxel
         struct PackedChunk
         {
             glm::ivec3 Chunk{ 0 };
-            bool TwoByteIndices = false;
             std::array<uint32_t, BrickTableStride> Entries{}; // the 512 bricks, then the coarse ones (LodFirstBrick)
             std::vector<uint32_t> Bricks;
             std::vector<uint32_t> Palette;

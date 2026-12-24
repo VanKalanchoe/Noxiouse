@@ -8,6 +8,7 @@
 #include <functional>
 #include <span>
 #include "Renderer2D.h"
+#include "NoxCore/Renderer/ShadowMapScroll.h"
 #include "NoxCore/Core/Window.h"
 #include "Mesh.h"
 #include <mutex>
@@ -295,6 +296,18 @@ namespace Nox
         float SunExponent = 8.0f;
     };
 
+    // A box of water, its top the surface (the Water component; Water.slang).
+    struct WaterSettings
+    {
+        bool Enabled = false;
+        glm::dvec3 Min{ 0.0 }, Max{ 0.0 };          // world units
+        glm::vec3 Extinction{ 0.0f };               // per metre
+        glm::vec3 ScatterColor{ 0.0f };
+        glm::vec3 SunDirection{ 0.0f, 1.0f, 0.0f }; // towards the sun
+        glm::vec3 SunColor{ 0.0f };                 // the light a level surface sends on of it
+        float Caustics = 0.0f;
+    };
+
     class Renderer
     {
     public:
@@ -433,6 +446,10 @@ namespace Nox
         static glm::vec3 ComputeSkyTransmittance(const SkyAtmosphereSettings& sky, const glm::vec3& direction, float angularRadius);
         // Per frame, main thread (Scene::SetRenderer): the fog of the scene's environment, or disabled.
         void SetHeightFog(const HeightFogSettings& settings) { m_heightFog = settings; }
+        void SetWater(const WaterSettings& settings) { m_water = settings; }
+        // On while land streams in as meshes (VoxelFarLandMeshes): the geometry streams keep some memory of removed meshes for the next ones
+        // (GeometryArena::SetIdleBytes). Off, the default: given back at once.
+        static void SetGeometryStreamingLand(bool streaming);
 
         // GPU scene (§5.5), main thread. Mesh entities live on the GPU until their owner changes them; the renderer
         // uploads only what changed.
@@ -445,9 +462,11 @@ namespace Nox
         // hidden: registered but neither drawn nor ray traced until SetMeshInstancesHidden(false) (a streamed level being added).
         // rayTracedOnly: in the ray tracing scene only, never drawn by the raster passes (VX7: a voxel world's chunk meshes while Brick
         // Boxes or Compute Rays draw it).
+        // distant: the land far away -- rasterized as any mesh, not ray traced, and no cached shadow map or light probe is redrawn when it
+        // comes or goes.
         bool AddMeshInstances(const glm::dmat4& world, const MeshComponent& mesh, const MaterialComponent* material, int32_t entityID,
                               std::vector<uint32_t>& outInstances, std::vector<AssetHandle>& outMissingAssets, bool hidden = false,
-                              bool rayTracedOnly = false, bool editorProxy = false);
+                              bool rayTracedOnly = false, bool editorProxy = false, bool distant = false);
         void RemoveMeshInstances(std::span<const uint32_t> instances);
         void SetMeshInstancesHidden(std::span<const uint32_t> instances, bool hidden);
         void SetMeshInstancesRayTracedOnly(std::span<const uint32_t> instances, bool rayTracedOnly);
@@ -602,6 +621,8 @@ namespace Nox
             double LoadMs = 0.0, UnloadMs = 0.0;
         };
         VoxelStats GetVoxelStats() const;
+        // The voxel world's memory as text, for a recording (it walks every chunk: not for each frame); empty without one.
+        std::string DescribeVoxelMemory() const;
         // One click measures the candidates (Renderer Settings > Voxel World > Measure All): each runs for a warm-up (the chunk meshes until
         // they are all drawn), then its GPU times are averaged over Profiler::WindowFrames frames; the report (the GPU frame of each -- what
         // compares all three -- their passes, resolution, API, camera) is written next to Nox.log as VoxelBenchmark_<date>.txt and copied to
@@ -735,6 +756,8 @@ namespace Nox
         void setVSync(bool enabled);
         void onViewportSizeChange(nri::Extent2D size);
         bool getVSync() const { return m_vSync; }
+        // How long the last frame waited for its frame slot and a swapchain image, in seconds.
+        double getAcquireWait() const { return m_acquireWait; }
         // Frame command buffers recorded on the JobSystem workers when there is enough work (off: one command buffer).
         void setParallelCommandRecording(bool enabled) { m_renderGraph.SetParallelRecording(enabled); }
         bool isParallelCommandRecording() const { return m_renderGraph.IsParallelRecording(); }
@@ -1047,6 +1070,10 @@ namespace Nox
             std::map<std::string, std::string> GraphErrors; // a graph that does not compile: its path -> why (which node)
         };
         const CustomLitStatus& GetCustomLitStatus() const { return m_customLitStatus; }
+        // File > Package Game: a game without the shader compiler can only path trace with these shaders' portable binaries, and the editor
+        // makes them when path tracing is first used. What compiles those missing from the shader cache, to run on any thread while the
+        // renderer lives (throws when one does not compile); empty: all are there.
+        std::function<void()> GetPathTracerPackagingBuild();
         // What this frame's passes use: the scene's volume, else the Renderer Settings.
         const PostProcessSettings& activePostEffects() const { return m_hasScenePostProcess ? m_scenePostProcess : m_postEffects; }
         // The camera of this frame's BeginScene in world space (double precision: GetRenderOrigin plus its render-space place).
@@ -1085,6 +1112,13 @@ namespace Nox
         uint32_t getEvictedBlasCount() const { return m_evictedBlasCount; }
         void setPathTracingEnabled(bool enabled) { m_pathTracingEnabled = enabled; }
         bool isPathTracingEnabled() const { return m_pathTracingEnabled; }
+        // Path tracing is on (or its debug views) and its shaders are there: what the passes ask that path tracing replaces. While they
+        // load, or when they could not be built, the hybrid renderer draws the whole image, shadows and all.
+        bool isPathTracingShown() const
+        {
+            const nri::Pipeline& pipeline = m_pathTracerCompute ? m_pathTracerComputePipeline : m_pathTracerPipeline;
+            return isPathTracingWanted() && pipeline && !pipeline.hasFailed();
+        }
         void setPathTracingAccumulation(bool enabled) { m_pathTracingAccumulation = enabled; }
         bool isPathTracingAccumulation() const { return m_pathTracingAccumulation; }
         void setNRDShadowsEnabled(bool enabled)
@@ -1247,7 +1281,7 @@ namespace Nox
         // Whether TAA resolves this frame: on, upscaler not evaluating, no path tracer.
         bool isTAAActive() const
         {
-            return m_taaEnabled && m_taaPipeline && !isUpscalerActive() && !m_pathTracingEnabled;
+            return m_taaEnabled && m_taaPipeline && !isUpscalerActive() && !isPathTracingShown();
         }
         void setCameraJitterEnabled(bool enabled) { m_cameraJitterEnabled = enabled; }
         bool getCameraJitterEnabled() const { return m_cameraJitterEnabled; }
@@ -1532,7 +1566,7 @@ namespace Nox
         template <typename MeshAsset>
         bool addSubmeshInstances(const glm::dmat4& world, const MeshAsset& mesh, const MeshComponent& component, const MaterialComponent* material,
                                  int32_t entityID, std::vector<uint32_t>& outInstances, std::vector<AssetHandle>& outMissingAssets, bool hidden,
-                                 bool rayTracedOnly, bool editorProxy = false);
+                                 bool rayTracedOnly, bool editorProxy = false, bool distant = false);
         // Shared material record of a submesh: its material asset when loaded, else the mesh's embedded material.
         MaterialData entityMaterialData(const MaterialData& meshMaterial, AssetHandle materialAsset, const MaterialComponent& component,
                                         uint32_t submesh, bool& outComplete, std::vector<AssetHandle>& outMissingAssets);
@@ -1695,12 +1729,6 @@ namespace Nox
         void addShadowMapPasses();
         // An orthographic depth view of the shadow casters from the sun (a cascade, the irradiance volume's sun map): its culling (the
         // view's side planes) and its depth pass into `map`, through `uniformBuffer` (the view's copy of the uniforms).
-        void addSunDepthPasses(const char* cullName, const char* depthName, const char* voxelCullName, RGTexture map, uint32_t resolution,
-                               const glm::mat4& viewProj, const glm::vec3& lightForward, nri::Buffer* uniformBuffer, nri::Buffer* cullViewBuffer,
-                               float slopeBiasClamp, bool voxels = true, bool depthClamp = true, SunVoxelLayer layer = {});
-        // An asset preview's shadow map (ExtraViewScene::Shadows): its view, the depth pass, the table the forward pass looks it up
-        // through (Passes/ExtraViewPasses.cpp). Invalid when the view has none this frame.
-        RGTexture addExtraViewShadowPasses(uint32_t index);
         // A map of the voxel world alone, kept from frame to frame (the sun cascades): Draw fills it again, else its contents stay; the
         // meshes go over a copy of it.
         struct SunVoxelLayer
@@ -1708,7 +1736,17 @@ namespace Nox
             RGTexture Map;
             bool Draw;
             const char* PassName;
+            // Not whole: Previous moved by whole texels into Map, and these rectangles drawn again (ShadowMapScroll.h).
+            RGTexture Previous;
+            glm::ivec2 Offset; // (given with Previous)
+            std::vector<TexelRect> Rects;
         };
+        void addSunDepthPasses(const char* cullName, const char* depthName, const char* voxelCullName, RGTexture map, uint32_t resolution,
+                               const glm::mat4& viewProj, const glm::vec3& lightForward, nri::Buffer* uniformBuffer, nri::Buffer* cullViewBuffer,
+                               float slopeBiasClamp, bool voxels = true, bool depthClamp = true, SunVoxelLayer layer = {});
+        // An asset preview's shadow map (ExtraViewScene::Shadows): its view, the depth pass, the table the forward pass looks it up
+        // through (Passes/ExtraViewPasses.cpp). Invalid when the view has none this frame.
+        RGTexture addExtraViewShadowPasses(uint32_t index);
         void createShadowMapPipelines(bool forceCompile = false);
         // Local lights' shadow maps (Passes/ShadowMapPasses.cpp): which lights, their views and tiles, culling per light, one depth pass
         // into the atlas; after Compile the atlas slot, the per-light view table and each view's copy of the uniforms.
@@ -1744,6 +1782,11 @@ namespace Nox
         // A pipeline built now (desc.buildNow) that throws when it does not build -- for the builds with a fallback of their own (Custom
         // Lit, the graph variants): NoxRHI otherwise gives back a pipeline that did not build and skips its work. Any thread.
         nri::Pipeline createBuiltPipeline(const nri::PipelineDesc& desc);
+        // The path tracer's pipeline for the current Path Tracer Dispatch, built on a worker thread the first time path tracing is on;
+        // until then, and when it failed, isPathTracingShown is false (the hybrid renderer draws the frame). Not at start-up: the GPU driver keeps memory for the
+        // largest shaders created, about 1 GB for these on an 8 GB card, whether they ever run or not.
+        void preparePathTracerPipeline();
+        bool isPathTracingWanted() const { return m_pathTracingEnabled || m_debugMode == 18 || m_debugMode == 19; }
         nri::Pipeline buildCustomLitDeferredPipeline(bool forceCompile); // (any thread; throws when it does not compile)
         // `withGraphs`: its mesh stage with the material graphs too (a graph's World Position Offset: CustomLitShaders::ForwardMeshSourcePath).
         nri::Pipeline buildCustomLitForwardPipeline(bool forceCompile, bool withGraphs, const char* fragEntry = "fragMain");
@@ -2021,6 +2064,7 @@ namespace Nox
         // it's whatever slDLSSGetOptimalSettings recommends for that mode - see applyRenderResolution().
         nri::Extent2D m_renderSize{640, 480};
         bool m_vSync = false;
+        double m_acquireWait = 0.0;
         bool m_isEditor = false;
 
         Utils::NOXWatcher m_fileWatcher;
@@ -2259,13 +2303,13 @@ namespace Nox
             uint64_t EditRevision = 0; // its edits uploaded
             uint32_t PoolUploaded = 0, PaletteUploaded = 0; // words on the GPU
             uint32_t ResidentChunks = 0;
+            bool Filled = false; // the first upload is done: chunks added since (streaming) come with the edits' uploads
             uint32_t ResidentSurface = 0;
             // The cull lists' length (render graph buffers, one per list and view): a capacity that changes rarely -- the graph's pool
             // reuses a buffer only of exactly the same size, and an endless world's surface count changes every frame (VX6: new buffers
             // every frame halved the frame rate and filled the pool). Grows with a quarter of headroom, shrinks below half.
             uint32_t ListEntries = 0;
             // The world's changed boxes (VoxelSceneWorld::ChangedBoxes) the pending copy holds: views that keep what they drew redraw
-            bool Filled = false; // the first upload is done: chunks added since (streaming) come with the edits' uploads
             // there from the frame it is drawn (PendingLost: the log no longer reached back -- everything counts as changed).
             std::vector<std::pair<glm::ivec3, glm::ivec3>> PendingBoxes;
             bool PendingLost = false;
@@ -2473,6 +2517,7 @@ namespace Nox
         nri::Pipeline m_shadowDepthPipeline;
         nri::Pipeline m_shadowDepthMaskPipeline;
         nri::Pipeline m_shadowMapResolvePipeline;
+        nri::Pipeline m_shadowMapScrollPipeline;
         std::array<std::array<nri::Buffer, shaderio::MaxShadowCascades>, MAX_FRAMES_IN_FLIGHT> m_shadowCascadeUniforms;
         std::array<std::array<void*, shaderio::MaxShadowCascades>, MAX_FRAMES_IN_FLIGHT> m_shadowCascadeUniformsMapped{};
         std::array<std::array<nri::Buffer, shaderio::MaxShadowCascades>, MAX_FRAMES_IN_FLIGHT> m_shadowCascadeCullViews;
@@ -2503,13 +2548,17 @@ namespace Nox
             uint64_t DrawnFrame = 0;
             bool Valid = false; // its map holds what View shows
             bool Dirty = true;  // drawn again when its turn comes
+            bool WholeDirty = true; // ... with a new view or changed voxels (Dirty alone, with a voxel world: only its meshes)
+            uint32_t Layer = 0;     // which of its two voxel maps holds them (the other: where it scrolls to)
+            std::vector<glm::vec4> ChangedVoxels; // spheres (render space) changed since the voxels were drawn
         };
         std::array<SunCascadeCache, shaderio::MaxShadowCascades> m_sunCascadeCache{};
         uint64_t m_sunCascadeSettings = 0; // what the maps were drawn with (resolution, slope bias, count, ...)
         uint64_t m_sunCascadeFrame = 0;
+        double m_sunCascadeAnchor = 0.0;    // along the sun (world): the middle of the voxel cascades' depth range
+        glm::dvec3 m_sunCascadeOrigin{ 0.0 }; // the render origin their cached views are in
         uint64_t m_sunCascadePageEvents = 0; // geometry pages loaded + evicted when last checked
         bool m_shadowCascadeCaching = true;
-            bool WholeDirty = true; // ... with a new view or changed voxels (Dirty alone, with a voxel world: only its meshes)
         uint32_t m_shadowCascadesDrawn = 0;
         // This frame's changed regions of the drawn scene (GpuScene::TakeChangedBounds, in updateGpuScene): the first
         // m_frameChangedBoundsStatic changed, the rest are deformed instances.
@@ -2745,6 +2794,8 @@ namespace Nox
             uint64_t SunDrawnFrame = 0;
             uint64_t SunPageEvents = 0;
             uint64_t SunVoxelRevision = 0; // voxelShadowRevision() it was drawn with
+            double CaptureCredit = 0.0; // probes that may be captured by now (a rate, not a number per frame)
+            std::chrono::steady_clock::time_point CaptureClock{};
             uint64_t CaptureVoxelRevision = 0; // voxelShadowRevision() the probes were captured with (another: every probe again)
             bool SunValid = false;
             bool SunDirty = true;
@@ -2810,6 +2861,17 @@ namespace Nox
         // Path Tracer
         nri::Pipeline m_pathTracerPipeline{};
         nri::Pipeline m_pathTracerComputePipeline{}; // the same path tracer with inline ray queries (getPathTracerCompute)
+        struct PathTracerBuild // preparePathTracerPipeline: [0] the ray tracing pipeline, [1] the compute one
+        {
+            std::future<nri::Pipeline> Task;
+            std::chrono::steady_clock::time_point Began;
+            bool GraphMasks = false; // what it compiles from (m_rayTracingGraphMasks and their hash when it began)
+            uint64_t GraphMasksHash = 0;
+            bool Failed = false;     // not tried again until its shaders change
+            std::atomic<bool> Used{ false }; // asked for once: rebuilt with the other ray tracing passes from then on
+        };
+        std::array<PathTracerBuild, 2> m_pathTracerBuilds;
+        std::filesystem::path m_shaderCacheDirectory;
         nri::Pipeline m_ptEnvironmentBuildPipeline;
         nri::Pipeline m_ptEnvironmentReducePipeline;
         nri::Buffer m_pathTracerSBTBuffer{};
@@ -3655,6 +3717,7 @@ namespace Nox
         nri::Pipeline m_previewEquirectPipeline;      // EquirectToCubemap.slang: a panorama into the scene environment's cube
         nri::Pipeline m_previewCubeResamplePipeline;  // CubemapResample.slang: a DDS cubemap into it
         HeightFogSettings m_heightFog;
+        WaterSettings m_water;
         bool m_proceduralSkyActive = false;
         bool m_skyLutsDirty = false;
         bool m_skyDirty = false;

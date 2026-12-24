@@ -227,6 +227,7 @@ namespace Nox
         // Lowercased shader stem -> current valid source hashes (computed on the main thread via Renderer's ShaderCompiler).
         // Used to strip stale historical shader hashes and GPU-specific .bin caches when packaging shaders.
         std::unordered_map<std::string, std::unordered_set<uint64_t>> CurrentShaderHashes;
+        std::function<void()> PathTracerShaders; // compiles what the shader cache lacks (Renderer::GetPathTracerPackagingBuild)
     };
 
     std::shared_ptr<PackageJob> PackageJob::Start(const PackageSettings& settings)
@@ -296,7 +297,7 @@ namespace Nox
 
         if (!settings.Server)
         {
-            if (const Renderer* renderer = Application::Get().GetRenderer(); renderer)
+            if (Renderer* renderer = Application::Get().GetRenderer(); renderer)
             {
                 const Renderer::CustomLitStatus& status = renderer->GetCustomLitStatus();
                 if (status.ShaderCount > 0 && !status.Ready)
@@ -332,6 +333,7 @@ namespace Nox
                 collectShaderHashes(plan->EngineFolder / "assets" / "shaders");
                 collectShaderHashes(plan->BinaryDirectory / "shaders");
                 collectShaderHashes(plan->BinaryDirectory / "shader_cache_noxui");
+                plan->PathTracerShaders = renderer->GetPathTracerPackagingBuild();
             }
         }
 
@@ -689,6 +691,20 @@ namespace Nox
                 {
                     report.Warnings.push_back(std::string("The engine's assets/") + folder + " folder was not found in the engine folder " + plan.EngineFolder.generic_string() +
                                               " (see the \"Engine folder\" line at the top of the Output Log; --engine-folder=<path> picks one)");
+                }
+            }
+
+            // The path tracer's shaders are compiled when path tracing is first used: here when that never happened in this editor.
+            if (plan.PathTracerShaders)
+            {
+                SetStep("Compiling the path tracer's shaders");
+                try
+                {
+                    plan.PathTracerShaders();
+                }
+                catch (const std::exception& e)
+                {
+                    report.Warnings.push_back(std::string("The path tracer's shaders do not compile (") + e.what() + "): Path Tracing shows the normal image in the game");
                 }
             }
 

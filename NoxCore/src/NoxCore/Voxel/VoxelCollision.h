@@ -41,8 +41,8 @@ namespace Nox::Voxel
         explicit VoxelCollision(std::shared_ptr<const VoxelSceneWorld> world); // starts building
         // Some chunks only (VX6, an endless world: those near the players), built on a worker thread from `snapshot` -- a copy of those
         // chunks and a ring around them (the ring's own triangles left out: its outer faces met missing chunks) -- so the scene world can
-        // stream and be edited meanwhile; `world` is the scene world they came from (Update meshes it).
-        VoxelCollision(std::shared_ptr<const VoxelSceneWorld> world, std::unique_ptr<VoxelWorld> snapshot, std::vector<glm::ivec3> keep,
+        // stream and be edited meanwhile, on `threads` threads (0: all); `world` is the scene world they came from (Update meshes it).
+        VoxelCollision(std::shared_ptr<const VoxelSceneWorld> world, std::unique_ptr<VoxelWorld> snapshot, std::vector<glm::ivec3> keep, uint32_t threads,
                        float voxelSizeWorldUnits);
         ~VoxelCollision();                                                     // stops and waits
         VoxelCollision(const VoxelCollision&) = delete;
@@ -70,7 +70,7 @@ namespace Nox::Voxel
                                   const std::vector<glm::ivec3>& changedChunks, const std::vector<glm::ivec3>& loadedChunks);
 
         // The build with its meshing state kept (what Update needs; the chunk meshes keep their own, VoxelMeshState).
-        static std::vector<Chunk> Build(const VoxelWorld& voxels, float voxelSizeWorldUnits, const std::atomic<bool>* cancel, VoxelMeshState* state);
+        static std::vector<Chunk> Build(const VoxelWorld& voxels, float voxelSizeWorldUnits, const std::atomic<bool>* cancel, VoxelMeshState* state, uint32_t threads = 0);
         // One chunk's triangles from a meshing state (a full build's and Update's: the same result).
         static Chunk BuildChunk(const VoxelMeshState& state, const glm::ivec3& chunk, float voxelSizeWorldUnits);
 

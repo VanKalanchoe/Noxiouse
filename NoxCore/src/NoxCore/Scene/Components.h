@@ -1084,6 +1084,24 @@ namespace Nox
         LocalFogVolumeComponent(const LocalFogVolumeComponent&) = default;
     };
 
+    // Water (Water.slang): a body of water whose surface is at the entity's height -- light is absorbed and scattered on its way through
+    // it, for the view from below, the view into it from above, and the sunlight on what lies in it. The surface itself is a mesh of the
+    // scene's own (usually a see-through plane at the same height). A scene has one at a time: the one the camera is in or over, else the
+    // nearest.
+    struct WaterComponent
+    {
+        bool Enabled = true;
+        glm::vec2 Size{ 0.0f, 0.0f };                 // metres in x and z around the entity; 0: without an end
+        float Depth = 0.0f;                           // metres below the surface; 0: down without an end
+        glm::vec3 Color{ 0.12f, 0.46f, 0.50f };       // what white light has become after Visibility metres
+        float Visibility = 7.0f;                      // metres
+        glm::vec3 ScatterColor{ 0.10f, 0.30f, 0.34f }; // the light the water itself sends back (its haze)
+        float Caustics = 0.6f;                        // 0..: how strongly the waves bundle the sunlight on the bed
+
+        WaterComponent() = default;
+        WaterComponent(const WaterComponent&) = default;
+    };
+
     // Voxel World (docs/Voxel_Plan_2026-11.md, VX2): the scene's voxel world -- terrain generated in a region around the world origin and
     // a MagicaVoxel model stamped into it, drawn by the voxel passes into the same visibility buffer and G-buffer as meshes. Opt-in: a
     // scene without one records no voxel pass and allocates nothing. The world sits on the world's own grid (voxel 0 at the origin): the
@@ -1105,6 +1123,9 @@ namespace Nox
         // unloaded; collision only within CollisionDistance of them.
         bool Endless = false;
         float ViewDistance = 128.0f;     // metres
+        // Endless: beyond ViewDistance the land goes on up to here as coarser and coarser blocks made straight from the generator, without
+        // voxels, collision or shadows (kilometres; 0: it ends at ViewDistance). The camera's Far Clip must reach as far.
+        float FarLandDistance = 0.0f;    // metres
         float CollisionDistance = 16.0f; // metres
         // Multiplayer (VX5 part 3): what the server allows a client's brushes (0: no limit). Brushes the server's own scripts apply are
         // not limited.
@@ -2044,7 +2065,7 @@ namespace Nox
     using AllComponents = 
         ComponentGroup<TransformComponent, WorldTransformComponent, RelationshipComponent, DirtyTransformComponent, FolderComponent,
         MeshComponent, MaterialComponent, MetadataComponent, ModelInstanceComponent, ModelNodeComponent, PrefabInstanceComponent, PrefabNodeComponent, DirectionalLightComponent, PointLightComponent, SpotLightComponent, RectLightComponent, DiscLightComponent, ReflectionProbeComponent, IrradianceVolumeComponent, EnvironmentLightComponent, AnimatorComponent,
-        TimelinePlayerComponent, AudioSourceComponent, ImpactSoundComponent, AudioListenerComponent, AudioVolumeComponent, AcousticProbeVolumeComponent, PostProcessVolumeComponent, ParticleEmitterComponent, TrailRendererComponent, BeamRendererComponent, DecalComponent, DistortionComponent, VolumeComponent, LocalFogVolumeComponent, VoxelWorldComponent, VfxComponent, UIDocumentComponent, SpriteRendererComponent,
+        TimelinePlayerComponent, AudioSourceComponent, ImpactSoundComponent, AudioListenerComponent, AudioVolumeComponent, AcousticProbeVolumeComponent, PostProcessVolumeComponent, ParticleEmitterComponent, TrailRendererComponent, BeamRendererComponent, DecalComponent, DistortionComponent, VolumeComponent, LocalFogVolumeComponent, WaterComponent, VoxelWorldComponent, VfxComponent, UIDocumentComponent, SpriteRendererComponent,
             CircleRendererComponent, CameraComponent, ScriptComponent,
             /*NativeScriptComponent,*/ RigidBody2DComponent, BoxCollider2DComponent,
             CircleCollider2DComponent, RigidBody3DComponent, BoxCollider3DComponent,

@@ -18,6 +18,9 @@ namespace Nox
         m_pageSize = 0;
         m_pageUse.clear();
         m_committedPages = 0;
+        m_idleLimit = m_idlePages = 0;
+        m_idleSince.clear();
+        m_idleQueue.clear();
 
         // Sparse: the whole element space as address space (as much of it as one buffer may reserve), memory bound as ranges need it.
         if (device.supportsSparseBuffers())
@@ -34,6 +37,7 @@ namespace Nox
                     m_capacity = reserved;
                     m_pageSize = m_buffer.getSparsePageSize();
                     m_pageUse.assign((uint64_t(reserved) * elementSize + m_pageSize - 1) / m_pageSize, 0);
+                    m_idleSince.assign(m_pageUse.size(), 0);
                     m_allocator.emplace(m_maxCapacity);
                     return;
                 }
@@ -54,6 +58,8 @@ namespace Nox
         {
             if (m_pageUse[page] != (add ? 0u : 1u))
                 continue;
+            if (add ? m_idleSince[page] != 0 : m_idleLimit > 0)
+                continue; // (has its memory still, or keeps it: below)
             if (!m_pageScratch.empty() && m_pageScratch.back().firstPage + m_pageScratch.back().pageCount == page)
                 ++m_pageScratch.back().pageCount;
             else
@@ -64,15 +70,64 @@ namespace Nox
             const std::span<const nri::SparsePageRange> changed(m_pageScratch);
             if (!m_device->updateSparseBuffer(m_buffer, add ? changed : std::span<const nri::SparsePageRange>{},
                                               add ? std::span<const nri::SparsePageRange>{} : changed))
-                return false;
+            {
+                // (Out of memory: once more without the idle pages', some of which may be this range's.)
+                return add && m_idlePages > 0 && releaseIdlePages(0) && changePageUse(offset, count, add);
+            }
         }
         for (uint64_t page = firstPage; page <= lastPage; ++page)
+        {
+            if (add && m_pageUse[page] == 0 && m_idleSince[page] != 0)
+            {
+                m_idleSince[page] = 0;
+                --m_idlePages;
+            }
             m_pageUse[page] = add ? m_pageUse[page] + 1 : m_pageUse[page] - 1;
+            if (!add && m_pageUse[page] == 0 && m_idleLimit > 0)
+            {
+                if (++m_idleCounter == 0)
+                    m_idleCounter = 1;
+                m_idleSince[page] = m_idleCounter;
+                m_idleQueue.emplace_back(page, m_idleCounter);
+                ++m_idlePages;
+            }
+        }
         uint64_t changedPages = 0;
         for (const nri::SparsePageRange& range : m_pageScratch)
             changedPages += range.pageCount;
         m_committedPages = add ? m_committedPages + changedPages : m_committedPages - std::min(m_committedPages, changedPages);
+        if (!add && m_idlePages > m_idleLimit)
+            releaseIdlePages(m_idleLimit);
         return true;
+    }
+
+    bool GeometryArena::releaseIdlePages(uint64_t keep)
+    {
+        std::vector<nri::SparsePageRange> released;
+        while (m_idlePages > keep && !m_idleQueue.empty())
+        {
+            const auto [page, since] = m_idleQueue.front();
+            m_idleQueue.pop_front();
+            if (m_idleSince[page] != since)
+                continue; // (used again meanwhile)
+            m_idleSince[page] = 0;
+            --m_idlePages;
+            released.push_back({ page, 1 });
+        }
+        if (released.empty())
+            return true;
+        m_committedPages -= std::min<uint64_t>(m_committedPages, released.size());
+        return m_device->updateSparseBuffer(m_buffer, {}, released);
+    }
+
+    void GeometryArena::SetIdleBytes(uint64_t bytes)
+    {
+        const uint64_t limit = IsSparse() ? bytes / m_pageSize : 0;
+        if (limit == m_idleLimit)
+            return;
+        m_idleLimit = limit;
+        if (m_idlePages > limit)
+            releaseIdlePages(limit);
     }
 
     GeometryRange GeometryArena::Allocate(uint32_t count, nri::Buffer& outGrownFrom)

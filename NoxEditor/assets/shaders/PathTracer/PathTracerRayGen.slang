@@ -197,7 +197,7 @@ void pathTracePixel(uint2 pixelPos)
         }
         else
         {
-            fog = heightFogTerms(ubo, cameraRay.dir, 1e30);
+            fog = waterFogTerms(ubo, heightFogTerms(ubo, cameraRay.dir, 1e30), cameraRay.dir, 1e30);
         }
         path.L.rgb = path.L.rgb * fog.a + fog.rgb;
         path.diffuseRadiance *= fog.a;

@@ -1,4 +1,5 @@
 #include "RenderGraphPanel.h"
+#include "NoxCore/Profiling/FrameRecorder.h"
 #include "Panels/PanelSplit.h"
 
 #include <algorithm>
@@ -86,7 +87,7 @@ namespace Nox
     {
         if (!m_Renderer)
             return;
-        m_Renderer->getRenderGraph().SetReportEnabled(shown);
+        m_Renderer->getRenderGraph().SetReportEnabled(shown || FrameRecorder::Get().IsRecording());
         if (!shown)
         {
             if (m_WasShown && !m_Renderer->getTextureInspection().Name.empty())

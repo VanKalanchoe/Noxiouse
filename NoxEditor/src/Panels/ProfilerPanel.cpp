@@ -806,7 +806,7 @@ namespace Nox
     }
     uint32_t State::FrameSlots() const
     {
-        const uint32_t capacity = Source == FrameSource::Spikes ? Profiler::MaxSpikeFrames : Profiler::TimelineFrames;
+        const uint32_t capacity = Source == FrameSource::Spikes ? Profiler::MaxSpikeFrames : Profiler::Get().GetTimelineCapacity();
         return std::max({ capacity, FrameCount(), 1u });
     }
     uint32_t State::ThreadCount() const

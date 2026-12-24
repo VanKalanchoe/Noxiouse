@@ -121,7 +121,9 @@ void cullMain(uint3 id: SV_DispatchThreadID, uniform PushConstantInstanceCulling
     // A material graph's World Position Offset moves them by up to its Max Displacement.
     GpuMaterial material = BufferRef<GpuMaterial>(ubo.sceneMaterialsReference)[instance.materialIndex];
     float grow = material.graphSlot != 0xFFFFFFFFu && (material.graphOutputs & MaterialGraphOutputWorldPositionOffset) != 0u ? material.graphMaxDisplacement : 0.0;
-    if (testBounds && (view.flags & CULL_INSTANCES) != 0 && !IsInsideFrustum(view, mesh, transform, grow))
+    if ((view.flags & CULL_NO_DISTANT) != 0 && (mesh.flags & GpuMeshDistant) != 0)
+        state = EntryCulled;
+    else if (testBounds && (view.flags & CULL_INSTANCES) != 0 && !IsInsideFrustum(view, mesh, transform, grow))
         state = EntryCulled;
     else if (testBounds && (view.flags & CULL_OCCLUSION) != 0 &&
              IsOccluded(pushConstant, mesh, transform.previousWorld, view.previousViewProj, grow))
