@@ -602,9 +602,18 @@ namespace Nox
         case VfxLayerType::Particles:
         {
             auto& p = layer.Particle;
+            UILayer* uiLayer = Application::Get().GetUILayer();
+            NoxUI::UIContext* uiContext = uiLayer ? &uiLayer->GetContext() : nullptr;
             body = section("Spawn & Lifetime");
             AddBoolRow(body, "GPU Simulated", &p.GpuSimulated, dirtyRestart);
             AddFloatRow(body, "Spawn Rate (/s)", &p.SpawnRate, 5.0f, 0.0f, 100000.0f, dirty);
+            {
+                InspectorCardBuilder rows{ body, {}, uiContext };
+                rows.AddUInt32("Burst", &p.Burst, 0, 100000, dirtyRestart, "Particles spawned at once when a loop starts.");
+                rows.AddUInt32("Max Particles", &p.MaxParticles, 64, 250000, dirtyRestart);
+                rows.AddEnum("Shape", { "Point", "Sphere", "Box", "Cone", "Mesh Surface" }, static_cast<int>(p.Shape),
+                    [&p, dirtyRestart](int i) { p.Shape = static_cast<ParticleShape>(i); dirtyRestart(); });
+            }
             AddFloatRow(body, "Lifetime Min (s)", &p.LifetimeMin, 0.05f, 0.02f, 30.0f, dirty);
             AddFloatRow(body, "Lifetime Max (s)", &p.LifetimeMax, 0.05f, 0.02f, 30.0f, dirty);
             AddVec3Row(body, "Shape Size (m)", &p.ShapeSize, 0.05f, dirty);
@@ -620,6 +629,24 @@ namespace Nox
             AddFloatRow(body, "HDR Intensity", &p.Intensity, 0.1f, 0.0f, 50.0f, dirty);
             AddColor4Row(body, "Color Start", &p.ColorStart, dirty);
             AddColor4Row(body, "Color End", &p.ColorEnd, dirty);
+            {
+                InspectorCardBuilder rows{ body, {}, uiContext };
+                rows.AddSlider("Size Random", &p.SizeRandom, 0.0f, 1.0f, dirty, "Each particle is bigger or smaller by up to this fraction.");
+                rows.AddFloat("Spin Min (deg/s)", &p.SpinMin, 1.0f, -3600.0f, 3600.0f, "{:.0f}", dirty);
+                rows.AddFloat("Spin Max (deg/s)", &p.SpinMax, 1.0f, -3600.0f, 3600.0f, "{:.0f}", dirty);
+                rows.AddEnum("Blend", { "Additive", "Alpha" }, static_cast<int>(p.Blend), [&p, dirty](int i) { p.Blend = static_cast<ParticleBlend>(i); dirty(); });
+                rows.AddBool("Lit", &p.Lit, dirty, "Shaded by the scene's lights; off: it glows by itself.");
+                rows.AddBool("Soft Particles", &p.SoftParticles, dirty, "Fades out where it meets geometry instead of cutting into it.");
+                rows.AddBool("Align To Velocity", &p.AlignToVelocity, dirty, "The sprite's up lies along the way it flies (no spin then); a mesh particle points that way.");
+                rows.AddFloat("Velocity Stretch", &p.VelocityStretch, 0.01f, 0.0f, 10.0f, "{:.2f}", dirty, "Sprites along their flight get longer by this fraction per meter a second: sparks, rain.");
+
+                rows.Body = section("Texture & Flipbook");
+                rows.AddAssetSlot("Texture", p.Texture, { AssetType::Texture2D }, [&p, dirty](AssetHandle h) { p.Texture = h; dirty(); }, "Soft Dot");
+                rows.AddUInt32("Flipbook Columns", &p.FlipbookColumns, 1, 64, dirty, "How many pictures the sheet has beside each other. 1 x 1: the whole texture.");
+                rows.AddUInt32("Flipbook Rows", &p.FlipbookRows, 1, 64, dirty, "How many pictures the sheet has below each other. They play left to right, top to bottom.");
+                rows.AddFloat("Flipbook Frame Rate", &p.FlipbookFPS, 0.5f, 0.0f, 240.0f, "{:.1f}", dirty, "Pictures per second, looping, each particle from a picture of its own. 0: the whole sheet once over each particle's life.");
+                rows.AddBool("Blend Frames", &p.FlipbookBlend, dirty, "Fades each picture into the next, so a sheet of a few pictures looks smooth.");
+            }
 
             // Interactive Size Over Life Curve Editor (NoxUI::UICurveEditor)
             body = section("Size Over Life");

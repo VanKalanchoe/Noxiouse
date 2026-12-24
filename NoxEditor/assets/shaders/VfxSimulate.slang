@@ -270,11 +270,34 @@ void updateMain(uint3 tid : SV_DispatchThreadID, uniform PushConstantVfxSimulate
 
     const uint totalFrames = max(params.flipbookCols * params.flipbookRows, 1u);
     uint frame = 0u;
+    float frameBlend = 0.0;
     if (totalFrames > 1u)
     {
-        frame = params.flipbookFPS > 0.0
-            ? (uint(p.age * params.flipbookFPS) % totalFrames)
-            : min(uint(t * float(totalFrames)), totalFrames - 1u);
+        // The same as ParticleSystem::Evaluate: at a rate each particle starts at a frame of its own.
+        const bool blend = params.flipbookBlend != 0u;
+        const float at = params.flipbookFPS > 0.0
+            ? p.age * params.flipbookFPS + float((p.seed >> 8) & 0xFFFFu) / 65536.0 * float(totalFrames)
+            : t * float(blend ? totalFrames - 1u : totalFrames);
+        frame = params.flipbookFPS > 0.0 ? uint(at) % totalFrames : min(uint(at), totalFrames - 1u);
+        frameBlend = blend ? frac(at) : 0.0;
+    }
+
+    uint direction = 0u;
+    float stretch = 0.0;
+    if (params.velocityStretch >= 0.0)
+    {
+        const float3 flight = params.localSpace != 0u
+            ? params.basisX * p.velocity.x + params.basisY * p.velocity.y + params.basisZ * p.velocity.z : p.velocity;
+        const float speed = length(flight);
+        if (speed > 1e-4)
+        {
+            float3 n = flight / (abs(flight.x) + abs(flight.y) + abs(flight.z));
+            if (n.z < 0.0)
+                n.xy = (1.0 - abs(n.yx)) * float2(n.x >= 0.0 ? 1.0 : -1.0, n.y >= 0.0 ? 1.0 : -1.0);
+            const uint2 packed = uint2(saturate(n.xy * 0.5 + 0.5) * 65535.0 + 0.5);
+            direction = packed.x | (packed.y << 16);
+            stretch = 1.0 + speed * params.velocityStretch;
+        }
     }
 
     float3 renderPos = p.position;
@@ -291,10 +314,10 @@ void updateMain(uint3 tid : SV_DispatchThreadID, uniform PushConstantVfxSimulate
     gp.color = color;
     gp.rotation = p.rotation;
     gp.frame = frame;
-    gp.padding0 = 0.0;
-    gp.padding1 = 0.0;
+    gp.frameBlend = frameBlend;
+    gp.direction = direction;
     gp.previousPosition = renderPrevPos;
-    gp.padding2 = 0.0;
+    gp.stretch = stretch;
 
     RWBufferRef<GpuParticle> renderParticles = RWBufferRef<GpuParticle>(pushConstant.renderParticlesReference);
     renderParticles[outSlot] = gp;

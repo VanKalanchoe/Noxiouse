@@ -313,6 +313,39 @@ namespace Nox
                 out << YAML::Key << "AttractorOffset" << YAML::Value; EmitVec3(out, p.AttractorOffset);
                 out << YAML::Key << "AttractorStrength" << YAML::Value << p.AttractorStrength;
                 out << YAML::Key << "DepthCollisionEnabled" << YAML::Value << p.DepthCollisionEnabled;
+                out << YAML::Key << "SpinMin" << YAML::Value << p.SpinMin;
+                out << YAML::Key << "SpinMax" << YAML::Value << p.SpinMax;
+                out << YAML::Key << "SizeRandom" << YAML::Value << p.SizeRandom;
+                out << YAML::Key << "FlipbookColumns" << YAML::Value << p.FlipbookColumns;
+                out << YAML::Key << "FlipbookRows" << YAML::Value << p.FlipbookRows;
+                out << YAML::Key << "FlipbookFPS" << YAML::Value << p.FlipbookFPS;
+                out << YAML::Key << "FlipbookBlend" << YAML::Value << p.FlipbookBlend;
+                out << YAML::Key << "Lit" << YAML::Value << p.Lit;
+                out << YAML::Key << "SoftParticles" << YAML::Value << p.SoftParticles;
+                out << YAML::Key << "SoftDistance" << YAML::Value << p.SoftDistance;
+                out << YAML::Key << "LocalSpace" << YAML::Value << p.LocalSpace;
+                out << YAML::Key << "VelocityStretch" << YAML::Value << p.VelocityStretch;
+                out << YAML::Key << "CurlNoiseScrollSpeed" << YAML::Value << p.CurlNoiseScrollSpeed;
+                out << YAML::Key << "AttractorRadius" << YAML::Value << p.AttractorRadius;
+                out << YAML::Key << "AttractorKillRadius" << YAML::Value << p.AttractorKillRadius;
+                out << YAML::Key << "CollisionRestitution" << YAML::Value << p.CollisionRestitution;
+                out << YAML::Key << "CollisionFriction" << YAML::Value << p.CollisionFriction;
+                out << YAML::Key << "CollisionThickness" << YAML::Value << p.CollisionThickness;
+                out << YAML::Key << "CollisionKillOnHit" << YAML::Value << p.CollisionKillOnHit;
+                out << YAML::Key << "MeshSurfaceNormalSpeed" << YAML::Value << p.MeshSurfaceNormalSpeed;
+                out << YAML::Key << "BurstSoundVolume" << YAML::Value << p.BurstSoundVolume;
+                out << YAML::Key << "Texture" << YAML::Value << static_cast<uint64_t>(p.Texture);
+                out << YAML::Key << "BurstSound" << YAML::Value << static_cast<uint64_t>(p.BurstSound);
+                out << YAML::Key << "VortexAxis" << YAML::Value; EmitVec3(out, p.VortexAxis);
+                // The curves over life, as in a scene's emitters: [time, r, g, b, a] / [time, meters].
+                out << YAML::Key << "ColorOverLife" << YAML::Value << YAML::BeginSeq;
+                for (const ParticleColorKey& key : p.ColorOverLife)
+                    out << YAML::Flow << YAML::BeginSeq << key.Time << key.Color.r << key.Color.g << key.Color.b << key.Color.a << YAML::EndSeq;
+                out << YAML::EndSeq;
+                out << YAML::Key << "SizeOverLife" << YAML::Value << YAML::BeginSeq;
+                for (const ParticleSizeKey& key : p.SizeOverLife)
+                    out << YAML::Flow << YAML::BeginSeq << key.Time << key.Size << YAML::EndSeq;
+                out << YAML::EndSeq;
                 out << YAML::EndMap;
                 break;
             }
@@ -501,6 +534,38 @@ namespace Nox
                         p.AttractorOffset = ReadVec3(n["AttractorOffset"], p.AttractorOffset);
                         if (n["AttractorStrength"]) p.AttractorStrength = n["AttractorStrength"].as<float>();
                         if (n["DepthCollisionEnabled"]) p.DepthCollisionEnabled = n["DepthCollisionEnabled"].as<bool>();
+                        if (n["SpinMin"]) p.SpinMin = n["SpinMin"].as<float>();
+                        if (n["SpinMax"]) p.SpinMax = n["SpinMax"].as<float>();
+                        if (n["SizeRandom"]) p.SizeRandom = n["SizeRandom"].as<float>();
+                        if (n["FlipbookColumns"]) p.FlipbookColumns = n["FlipbookColumns"].as<uint32_t>();
+                        if (n["FlipbookRows"]) p.FlipbookRows = n["FlipbookRows"].as<uint32_t>();
+                        if (n["FlipbookFPS"]) p.FlipbookFPS = n["FlipbookFPS"].as<float>();
+                        if (n["FlipbookBlend"]) p.FlipbookBlend = n["FlipbookBlend"].as<bool>();
+                        if (n["Lit"]) p.Lit = n["Lit"].as<bool>();
+                        if (n["SoftParticles"]) p.SoftParticles = n["SoftParticles"].as<bool>();
+                        if (n["SoftDistance"]) p.SoftDistance = n["SoftDistance"].as<float>();
+                        if (n["LocalSpace"]) p.LocalSpace = n["LocalSpace"].as<bool>();
+                        if (n["VelocityStretch"]) p.VelocityStretch = n["VelocityStretch"].as<float>();
+                        if (n["CurlNoiseScrollSpeed"]) p.CurlNoiseScrollSpeed = n["CurlNoiseScrollSpeed"].as<float>();
+                        if (n["AttractorRadius"]) p.AttractorRadius = n["AttractorRadius"].as<float>();
+                        if (n["AttractorKillRadius"]) p.AttractorKillRadius = n["AttractorKillRadius"].as<float>();
+                        if (n["CollisionRestitution"]) p.CollisionRestitution = n["CollisionRestitution"].as<float>();
+                        if (n["CollisionFriction"]) p.CollisionFriction = n["CollisionFriction"].as<float>();
+                        if (n["CollisionThickness"]) p.CollisionThickness = n["CollisionThickness"].as<float>();
+                        if (n["CollisionKillOnHit"]) p.CollisionKillOnHit = n["CollisionKillOnHit"].as<bool>();
+                        if (n["MeshSurfaceNormalSpeed"]) p.MeshSurfaceNormalSpeed = n["MeshSurfaceNormalSpeed"].as<float>();
+                        if (n["BurstSoundVolume"]) p.BurstSoundVolume = n["BurstSoundVolume"].as<float>();
+                        if (n["Texture"]) p.Texture = AssetHandle(n["Texture"].as<uint64_t>());
+                        if (n["BurstSound"]) p.BurstSound = AssetHandle(n["BurstSound"].as<uint64_t>());
+                        p.VortexAxis = ReadVec3(n["VortexAxis"], p.VortexAxis);
+                        if (const YAML::Node keys = n["ColorOverLife"]; keys && keys.IsSequence())
+                            for (const YAML::Node& key : keys)
+                                if (key.IsSequence() && key.size() == 5)
+                                    p.ColorOverLife.push_back({ key[0].as<float>(), glm::vec4(key[1].as<float>(), key[2].as<float>(), key[3].as<float>(), key[4].as<float>()) });
+                        if (const YAML::Node keys = n["SizeOverLife"]; keys && keys.IsSequence())
+                            for (const YAML::Node& key : keys)
+                                if (key.IsSequence() && key.size() == 2)
+                                    p.SizeOverLife.push_back({ key[0].as<float>(), key[1].as<float>() });
                     }
                     if (auto n = ln["Trail"]; n && n.IsMap())
                     {

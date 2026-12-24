@@ -24,6 +24,7 @@ struct ParticleVertex
     float2 uv : TEXCOORD0;
     nointerpolation float4 color : COLOR0;
     nointerpolation uint frame : FRAME;
+    nointerpolation float frameBlend : FRAME_BLEND;
     float4 currentClip : CURRENT_CLIP;   // without the jitter, for the motion vectors (fragMainMotion)
     float4 previousClip : PREVIOUS_CLIP; // the same corner last frame
 };
@@ -144,8 +145,24 @@ void meshMain(
     float3 up = cross(right, forward);
     const float c = cos(particle.rotation);
     const float s = sin(particle.rotation);
-    const float3 rotatedRight = right * c + up * s;
-    const float3 rotatedUp = up * c - right * s;
+    float3 rotatedRight = right * c + up * s;
+    float3 rotatedUp = up * c - right * s;
+    if (particle.stretch > 0.0)
+    {
+        // Along its flight: the quad turns about that axis to face the camera as well as it can.
+        const float2 oct = float2(float(particle.direction & 0xFFFFu), float(particle.direction >> 16)) / 65535.0 * 2.0 - 1.0;
+        float3 axis = float3(oct, 1.0 - abs(oct.x) - abs(oct.y));
+        const float fold = saturate(-axis.z);
+        axis.x += axis.x >= 0.0 ? -fold : fold;
+        axis.y += axis.y >= 0.0 ? -fold : fold;
+        axis = normalize(axis);
+        const float3 side = cross(forward, axis);
+        if (dot(side, side) > 1e-6) // (flying straight at the camera it stays a plain quad)
+        {
+            rotatedRight = normalize(side);
+            rotatedUp = axis * particle.stretch;
+        }
+    }
     const float halfSize = 0.5 * particle.size;
 
     float4 color = particle.color;
@@ -168,6 +185,7 @@ void meshMain(
         vertex.uv = float2(corners[corner].x * 0.5 + 0.5, 0.5 - corners[corner].y * 0.5);
         vertex.color = color;
         vertex.frame = particle.frame;
+        vertex.frameBlend = particle.frameBlend;
         vertices[threadID * 4 + corner] = vertex;
     }
     triangles[threadID * 2 + 0] = uint3(threadID * 4 + 0, threadID * 4 + 1, threadID * 4 + 2);
@@ -280,6 +298,16 @@ float4 particleTexel(UniformBufferObject ubo, ParticleVertex input, PushConstant
         Texture2D sheet = Texture2D.Handle(uint2(ubo.imageHeapIndexOffset + pushConstant.textureIndex, 0));
         SamplerState linearClamp = SamplerState.Handle(uint2(SamplerIndex::SAMPLER_LINEAR_CLAMP, 0));
         texel = sheet.Sample(linearClamp, uv);
+        if (input.frameBlend > 0.0)
+        {
+            const uint next = (frame + 1u) % (columns * rows);
+            const float2 nextCell = float2(float(next % columns), float(next / columns));
+            const float4 following = sheet.Sample(linearClamp, (nextCell + input.uv) / float2(columns, rows));
+            // (by opacity, so what one of them does not cover brings no dark fringe)
+            const float alpha = lerp(texel.a, following.a, input.frameBlend);
+            texel.rgb = alpha > 1e-5 ? lerp(texel.rgb * texel.a, following.rgb * following.a, input.frameBlend) / alpha : texel.rgb;
+            texel.a = alpha;
+        }
     }
     else
     {

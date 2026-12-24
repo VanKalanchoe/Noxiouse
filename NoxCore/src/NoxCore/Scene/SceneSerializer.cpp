@@ -721,6 +721,8 @@ namespace Nox
             out << YAML::Key << "FlipbookColumns" << YAML::Value << emitter.FlipbookColumns;
             out << YAML::Key << "FlipbookRows" << YAML::Value << emitter.FlipbookRows;
             out << YAML::Key << "FlipbookFPS" << YAML::Value << emitter.FlipbookFPS;
+            if (emitter.FlipbookBlend)
+                out << YAML::Key << "FlipbookBlend" << YAML::Value << emitter.FlipbookBlend;
             out << YAML::Key << "Blend" << YAML::Value << (emitter.Blend == ParticleBlend::Additive ? "Additive" : "Alpha");
             out << YAML::Key << "Lit" << YAML::Value << emitter.Lit;
             out << YAML::Key << "SoftParticles" << YAML::Value << emitter.SoftParticles;
@@ -769,8 +771,11 @@ namespace Nox
             {
                 out << YAML::Key << "RenderMode" << YAML::Value << "Mesh";
                 out << YAML::Key << "ParticleMesh" << YAML::Value << emitter.ParticleMesh;
-                out << YAML::Key << "AlignToVelocity" << YAML::Value << emitter.AlignToVelocity;
             }
+            if (emitter.AlignToVelocity)
+                out << YAML::Key << "AlignToVelocity" << YAML::Value << emitter.AlignToVelocity;
+            if (emitter.VelocityStretch != 0.0f)
+                out << YAML::Key << "VelocityStretch" << YAML::Value << emitter.VelocityStretch;
             out << YAML::EndMap;
         }
 
@@ -2041,6 +2046,7 @@ namespace Nox
             read("FlipbookColumns", emitter.FlipbookColumns);
             read("FlipbookRows", emitter.FlipbookRows);
             read("FlipbookFPS", emitter.FlipbookFPS);
+            read("FlipbookBlend", emitter.FlipbookBlend);
             if (particleEmitter["Blend"])
                 emitter.Blend = particleEmitter["Blend"].as<std::string>() == "Alpha" ? ParticleBlend::Alpha : ParticleBlend::Additive;
             read("Lit", emitter.Lit);
@@ -2073,6 +2079,7 @@ namespace Nox
                 emitter.RenderMode = particleEmitter["RenderMode"].as<std::string>() == "Mesh" ? ParticleRenderMode::Mesh : ParticleRenderMode::Sprite;
             read("ParticleMesh", emitter.ParticleMesh);
             read("AlignToVelocity", emitter.AlignToVelocity);
+            read("VelocityStretch", emitter.VelocityStretch);
         }
 
         DeserializeReflectedComponent<TrailRendererComponent>(entity, deserializedEntity);
