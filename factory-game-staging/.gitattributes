@@ -1,0 +1,3 @@
+*.cpp -text
+*.cs -text
+*.patch -text

@@ -1,0 +1,153 @@
+--- a/NoxCore/src/NoxCore/Scripting/DotNet/DotNetBackend.cpp
++++ b/NoxCore/src/NoxCore/Scripting/DotNet/DotNetBackend.cpp
+@@ -10,6 +10,7 @@
+ #include <SDL3/SDL_scancode.h>
+ 
+ #include "NoxCore/Asset/AssetManager.h"
++#include "NoxCore/Scene/PrefabInstance.h"
+ #include "NoxCore/Asset/Material.h"
+ #include "NoxCore/Renderer/MaterialGraph.h"
+ #include "NoxCore/Core/Application.h"
+@@ -821,6 +822,41 @@
+                                                         owner ? static_cast<int32_t>(static_cast<uint32_t>(owner)) : -1);
+         }
+ 
++        // InstanceBatch.FromPrefab(path, owner): copies of a prefab's root mesh, its materials and its scale, without an entity. The
++        // prefab is built for a moment only to read them (no physics, no scripts start) and destroyed again at the end of the script
++        // update, before anything is drawn or listed.
++        uint32_t InstanceBatchCreateFromPrefab(Coral::String path, uint64_t ownerEntityID)
++        {
++            if (!s_Scene || !OnMainThread("InstanceBatch.FromPrefab")) return 0;
++            const std::string pathText(path);
++            const AssetHandle prefab = AssetManager::ResolvePath(std::filesystem::path(pathText), AssetType::Prefab);
++            if (prefab == 0)
++            {
++                NOX_CORE_ERROR("[C#] InstanceBatch.FromPrefab: no prefab '{}' in the asset registry", pathText);
++                return 0;
++            }
++            std::vector<Entity> spawned;
++            Entity root = PrefabInstance::Instantiate(*s_Scene, prefab, glm::dvec3(0.0), spawned);
++            if (!root)
++            {
++                NOX_CORE_ERROR("[C#] InstanceBatch.FromPrefab: the prefab '{}' could not be built", pathText);
++                return 0;
++            }
++            uint32_t batch = 0;
++            if (root.HasComponent<MeshComponent>())
++            {
++                Entity owner = s_Scene->GetEntityByUUID(UUID(ownerEntityID));
++                const MaterialComponent* material = root.HasComponent<MaterialComponent>() ? &root.GetComponent<MaterialComponent>() : nullptr;
++                batch = s_Scene->GetInstanceBatches().Create(root.GetComponent<MeshComponent>(), material, root.GetComponent<TransformComponent>().Scale,
++                                                             owner ? static_cast<int32_t>(static_cast<uint32_t>(owner)) : -1);
++            }
++            else
++                NOX_CORE_ERROR("[C#] InstanceBatch.FromPrefab: the root of '{}' has no Mesh component", pathText);
++            for (Entity entity : spawned)
++                s_Scene->QueueDestroy(entity);
++            return batch;
++        }
++
+         void InstanceBatchDestroy(uint32_t batch)
+         {
+             if (s_Scene && OnMainThread("InstanceBatch.Dispose"))
+@@ -3608,6 +3644,7 @@
+         assembly.AddInternalCall("Nox.InternalCalls", "Mesh_SetData", reinterpret_cast<void*>(&MeshSetData));
+         assembly.AddInternalCall("Nox.InternalCalls", "Mesh_Clear", reinterpret_cast<void*>(&MeshClear));
+         assembly.AddInternalCall("Nox.InternalCalls", "InstanceBatch_Create", reinterpret_cast<void*>(&InstanceBatchCreate));
++        assembly.AddInternalCall("Nox.InternalCalls", "InstanceBatch_CreateFromPrefab", reinterpret_cast<void*>(&InstanceBatchCreateFromPrefab));
+         assembly.AddInternalCall("Nox.InternalCalls", "InstanceBatch_Destroy", reinterpret_cast<void*>(&InstanceBatchDestroy));
+         assembly.AddInternalCall("Nox.InternalCalls", "InstanceBatch_SetTransforms", reinterpret_cast<void*>(&InstanceBatchSetTransforms));
+         assembly.AddInternalCall("Nox.InternalCalls", "InstanceBatch_GetCount", reinterpret_cast<void*>(&InstanceBatchGetCount));
+--- a/NoxScriptCore/Source/InternalCalls.cs
++++ b/NoxScriptCore/Source/InternalCalls.cs
+@@ -75,6 +75,7 @@
+     private static delegate*<ulong, Vector3*, int, uint*, int, Vector3*, int, Vector2*, int, uint> Mesh_SetData;
+     private static delegate*<ulong, void> Mesh_Clear;
+     private static delegate*<ulong, ulong, uint> InstanceBatch_Create;
++    private static delegate*<NativeString, ulong, uint> InstanceBatch_CreateFromPrefab;
+     private static delegate*<uint, void> InstanceBatch_Destroy;
+     private static delegate*<uint, Vector3d*, Vector3*, int, int, uint> InstanceBatch_SetTransforms;
+     private static delegate*<uint, int> InstanceBatch_GetCount;
+@@ -654,6 +655,11 @@
+     internal static void ClearMesh(ulong mesh) => Mesh_Clear(mesh);
+ 
+     internal static uint CreateInstanceBatch(ulong templateEntityID, ulong ownerEntityID) => InstanceBatch_Create(templateEntityID, ownerEntityID);
++    internal static uint CreateInstanceBatchFromPrefab(string prefabPath, ulong ownerEntityID)
++    {
++        using NativeString nativePath = new(prefabPath);
++        return InstanceBatch_CreateFromPrefab(nativePath, ownerEntityID);
++    }
+     internal static void DestroyInstanceBatch(uint batch) => InstanceBatch_Destroy(batch);
+     internal static int GetInstanceBatchCount(uint batch) => InstanceBatch_GetCount(batch);
+ 
+--- a/NoxScriptCore/Source/InstanceBatch.cs
++++ b/NoxScriptCore/Source/InstanceBatch.cs
+@@ -3,7 +3,7 @@
+ /// <summary>
+ /// Many copies of one mesh drawn without an entity each (Unreal's Instanced Static Mesh, Unity's Graphics.RenderMeshInstanced,
+ /// Godot's MultiMesh): thousands of moving things (items on belts, bullets, crowds, grass) for one call a frame instead of one
+-/// entity and one transform each. The copies use a template entity's mesh, materials and scale; they draw, cast shadows, are
++/// entity and one transform each. The copies use a prefab's (or a template entity's) mesh, materials and scale; they draw, cast shadows, are
+ /// ray traced and can be picked (picking selects the owner entity) like any mesh, but have no components, no physics and no
+ /// scripts of their own.
+ /// <code>
+@@ -15,9 +15,6 @@
+ /// </summary>
+ public sealed class InstanceBatch : IDisposable
+ {
+-    private Entity _template;
+-    private readonly bool _ownsTemplate;
+-
+     public uint Handle { get; private set; }
+     public bool IsValid => Handle != 0;
+ 
+@@ -29,26 +26,17 @@
+     /// is: switch it off with <see cref="Entity.SetActive"/> when only the copies should show). <paramref name="owner"/>: what
+     /// picking a copy in the editor selects. Not valid when the template has no Mesh component (the log says so).
+     /// </summary>
+-    public InstanceBatch(Entity template, Entity owner = default)
+-    {
+-        _template = template;
+-        Handle = InternalCalls.CreateInstanceBatch(template.ID, owner.ID);
+-    }
++    public InstanceBatch(Entity template, Entity owner = default) => Handle = InternalCalls.CreateInstanceBatch(template.ID, owner.ID);
+ 
+-    private InstanceBatch(Entity template, Entity owner, bool ownsTemplate) : this(template, owner) => _ownsTemplate = ownsTemplate;
++    private InstanceBatch(uint handle) => Handle = handle;
+ 
+     /// <summary>
+-    /// A batch of copies of a prefab's root (its path under the asset directory, e.g. "Prefabs/Items/Item_Iron.nprefab"): the prefab
+-    /// is placed once, switched off and used as the template; <see cref="Dispose"/> removes it again. Not valid when there is no
+-    /// such prefab or its root has no Mesh component.
++    /// A batch of copies of a prefab's root (its path under the asset directory, e.g. "Prefabs/Items/Item_Iron.nprefab"): its mesh,
++    /// materials and scale. No entity is left in the scene (nothing shows in the Hierarchy) and the prefab's scripts do not run.
++    /// Not valid when there is no such prefab or its root has no Mesh component (the log says which).
+     /// </summary>
+-    public static InstanceBatch FromPrefab(string prefabPath, Entity owner = default)
+-    {
+-        Entity template = Scene.Instantiate(prefabPath, new Vector3d(0.0, 0.0, 0.0));
+-        if (template.IsValid)
+-            template.SetActive(false);
+-        return new InstanceBatch(template, owner, ownsTemplate: true);
+-    }
++    public static InstanceBatch FromPrefab(string prefabPath, Entity owner = default) =>
++        new(InternalCalls.CreateInstanceBatchFromPrefab(prefabPath, owner.ID));
+ 
+     /// <summary>
+     /// The copies from now on: one per position (world position, as <see cref="TransformComponent.WorldPosition"/>), turned by the
+@@ -59,14 +47,11 @@
+     public bool SetTransforms(ReadOnlySpan<Vector3d> positions, ReadOnlySpan<Vector3> rotations = default) =>
+         Handle != 0 && InternalCalls.SetInstanceBatchTransforms(Handle, positions, rotations);
+ 
+-    /// <summary>Removes the copies (and the template that <see cref="FromPrefab"/> placed).</summary>
++    /// <summary>Removes the copies.</summary>
+     public void Dispose()
+     {
+         if (Handle != 0)
+             InternalCalls.DestroyInstanceBatch(Handle);
+         Handle = 0;
+-        if (_ownsTemplate && _template.IsValid)
+-            Scene.Destroy(_template);
+-        _template = default;
+     }
+ }
