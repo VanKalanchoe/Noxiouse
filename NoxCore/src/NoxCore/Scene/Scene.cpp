@@ -230,8 +230,7 @@ namespace Nox
         const SkyLights lights = ResolveSkyLights(registry, &environment);
         const SceneSun& sun = lights.Sun;
         settings.SunDirection = sun.Direction;
-        // Real midday sun-to-sky contrast (matching UE 5.8): bright luminous sky/horizon + crisp sunlit floor & deep cool shadows.
-        settings.SunIlluminance = sun.Illuminance * 0.62f;
+        settings.SunIlluminance = sun.Illuminance; // the same sun lights the sky and the ground
         settings.SunAngularRadius = sun.AngularRadius;
         settings.GroundAlbedo = environment.GroundAlbedo;
         settings.RayleighScale = environment.RayleighScale;

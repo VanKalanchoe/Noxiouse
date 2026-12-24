@@ -80,6 +80,8 @@ Built items many of which the user has not tested yet (marked "untested"); the p
   what is behind it twice without ray tracing. The goal is 120 FPS (`docs/Raster_Performance_Plan_2026-12.md`): about 6 ms of that place's 13.5 do not depend on the resolution. Next:
   local shadow maps in a still and a moving layer (1.1 ms: a character in a light's cone has the whole view drawn again), the interface's
   glow drawn only when it changes (0.5), the lighting shader (2.8). Without DLSS that place runs at 46 FPS.
+- **2026-12-25 (built; the look untested, the user checks it):** the sky takes the sun's full Intensity (it took 62 %, `Scene.cpp`
+  `MakeSkyAtmosphereSettings`): sky, sky light and sun disc brighter in every scene with the procedural sky.
 - **2026-12-24, later (built; `NoxToolsTest`; looked at in NoxRuntime on Vulkan and DirectX 12; untested by the user):** the raster performance
   plan's steps 1, 2 and 4, half resolution GTAO and SSR, fog cells by pixels, contact shadow steps by their length on screen, a faster DLSS
   model as a setting (**Model**: Best / Fast). The same place: 74 -> about 90 FPS with DLSS Quality (about 100 with the fast model), 46 -> about 62 without.
