@@ -211,37 +211,63 @@ namespace Nox
         if (m_DirtySlots.empty())
             return;
 
-        // This slot's previous frame has finished (the frame slot was acquired), so its staging buffer is free.
-        if (staging.Capacity < m_DirtySlots.size())
+        // The edited slots as runs, in slot order. Runs a few clean records apart are joined (the clean records in between are copied
+        // too): many instances moving every second slot -- items of moving and standing belts interleaved -- made one copy region
+        // per record before. With many edits the dirty flags are scanned in order instead of sorting the list.
+        constexpr uint32_t JoinGap = 8;
+        m_Runs.clear();
+        auto addSlot = [&](uint32_t slot)
         {
-            staging.Capacity = std::max<uint64_t>({ MinimumTableCapacity, m_DirtySlots.size(), staging.Capacity * 2 });
+            if (!m_Runs.empty() && slot <= m_Runs.back().End + JoinGap)
+                m_Runs.back().End = std::max(m_Runs.back().End, slot + 1);
+            else
+                m_Runs.push_back({ slot, slot + 1 });
+        };
+        if (static_cast<uint64_t>(m_DirtySlots.size()) * 16 >= m_Records.size())
+        {
+            for (uint32_t slot = 0; slot < m_Records.size(); ++slot)
+                if (m_Dirty[slot])
+                {
+                    m_Dirty[slot] = 0;
+                    addSlot(slot);
+                }
+        }
+        else
+        {
+            std::sort(m_DirtySlots.begin(), m_DirtySlots.end());
+            for (uint32_t slot : m_DirtySlots)
+            {
+                m_Dirty[slot] = 0;
+                addSlot(slot);
+            }
+        }
+        uint64_t recordCount = 0;
+        for (const Run& run : m_Runs)
+            recordCount += run.End - run.Begin;
+
+        // This slot's previous frame has finished (the frame slot was acquired), so its staging buffer is free.
+        if (staging.Capacity < recordCount)
+        {
+            staging.Capacity = std::max<uint64_t>({ MinimumTableCapacity, recordCount, staging.Capacity * 2 });
             staging.Buffer = m_Device->createBuffer(nri::BufferDesc{
                 .size = sizeof(Record) * staging.Capacity,
                 .usage = NRI_BUFFER_USAGE_STAGING
             });
         }
 
-        // Sorted slots merge into contiguous copy regions.
-        std::sort(m_DirtySlots.begin(), m_DirtySlots.end());
-
-        const uint64_t byteCount = sizeof(Record) * m_DirtySlots.size();
+        const uint64_t byteCount = sizeof(Record) * recordCount;
         auto* mapped = static_cast<Record*>(staging.Buffer.map(0, byteCount));
-        for (size_t index = 0; index < m_DirtySlots.size(); ++index)
+        uint64_t index = 0;
+        for (const Run& run : m_Runs)
         {
-            const uint32_t slot = m_DirtySlots[index];
-            mapped[index] = m_Records[slot];
-            m_Dirty[slot] = 0;
-
-            if (index > 0 && slot == m_DirtySlots[index - 1] + 1)
-            {
-                staging.Regions.back().size += sizeof(Record);
-                continue;
-            }
+            const uint32_t count = run.End - run.Begin;
+            std::copy(m_Records.begin() + run.Begin, m_Records.begin() + run.End, mapped + index);
             staging.Regions.push_back({
                 .srcOffset = sizeof(Record) * index,
-                .dstOffset = sizeof(Record) * slot,
-                .size = sizeof(Record)
+                .dstOffset = sizeof(Record) * run.Begin,
+                .size = sizeof(Record) * count
             });
+            index += count;
         }
         staging.Buffer.unmap();
         m_DirtySlots.clear();
