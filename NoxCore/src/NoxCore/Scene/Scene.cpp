@@ -58,6 +58,7 @@
 #include "NoxCore/Voxel/VoxelChunkMesher.h"
 #include "NoxCore/Voxel/VoxelConnectivity.h"
 #include "NoxCore/Renderer/VoxelChunkMeshes.h"
+#include "NoxCore/Scene/InstanceBatches.h"
 #include <NoxTasks/JobSystem.h>
 
 namespace Nox
@@ -537,6 +538,13 @@ namespace Nox
 
             return sections;
         }
+    }
+
+    InstanceBatches& Scene::GetInstanceBatches()
+    {
+        if (!m_InstanceBatches)
+            m_InstanceBatches = std::make_unique<InstanceBatches>();
+        return *m_InstanceBatches;
     }
 
     Scene::~Scene()
@@ -2053,13 +2061,11 @@ namespace Nox
                 m_PendingMeshEntities.push_back(entity);
         }
 
-        // 2. Entities whose mesh was unloaded under their instances.
-        {
-            std::vector<int32_t> invalidated;
-            m_renderer->ConsumeInvalidatedMeshEntities(invalidated);
-            for (int32_t entityID : invalidated)
-                m_PendingMeshEntities.push_back(static_cast<entt::entity>(entityID));
-        }
+        // 2. Entities whose mesh was unloaded under their instances (kept for the instance batches, step 4a).
+        std::vector<int32_t> invalidated;
+        m_renderer->ConsumeInvalidatedMeshEntities(invalidated);
+        for (int32_t entityID : invalidated)
+            m_PendingMeshEntities.push_back(static_cast<entt::entity>(entityID));
         // ... and entities drawing a mesh made at run time that changed (new geometry, material, destroyed).
         {
             std::vector<AssetHandle> changed;
@@ -2218,6 +2224,13 @@ namespace Nox
             }
             entities.clear();
         });
+
+        // 4a. Scripts' instance batches (GS4 part 2): new copies within a budget, the transforms set this frame.
+        if (m_InstanceBatches)
+        {
+            NOX_PROFILE_SCOPE("Instance Batches");
+            m_InstanceBatches->Sync(*m_renderer, rebound, invalidated, missingAssets);
+        }
 
         // 5. This frame's joint matrices: built in parallel (each skinned mesh writes its own animator's), handed to the renderer in
         //    order.

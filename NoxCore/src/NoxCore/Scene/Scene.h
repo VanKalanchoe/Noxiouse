@@ -32,6 +32,7 @@ namespace Nox
     namespace Voxel { class VoxelSceneWorld; class VoxelCollision; struct VoxelBrush; struct VoxelSceneWorldDesc; struct BrushResult; class VoxelDebris;
                       struct LoosePiece; struct VoxelEditOptions; }
     class VoxelChunkMeshes;
+    class InstanceBatches;
     class NavWorld;
     struct AnimatorComponent;
     class IPhysics3DScene;
@@ -169,6 +170,9 @@ namespace Nox
 
         // The scene's voxel world (VX5: digging and building). Null without one, or until its first build is ready.
         const Voxel::VoxelSceneWorld* GetVoxelWorld() const { return m_VoxelWorld.get(); }
+        // Many copies of one mesh without an entity each (GS4 part 2, C# Nox.InstanceBatch); made on first use, never copied or saved.
+        InstanceBatches& GetInstanceBatches();
+        Renderer* GetRenderer() const { return m_renderer; }
         // A brush edit (Play / Simulate; the main thread): the first one gives this scene its own copy of the world (Stop discards the
         // edits, the editor's world stays), the GPU world and the collision follow. Refused (a warning, once) while Renderer Settings >
         // Voxel Primary Visibility is Chunk Meshes -- they are not rebuilt after edits yet.
@@ -775,6 +779,7 @@ namespace Nox
         entt::entity m_VoxelCollisionOwner = entt::null;
         // The world as chunk meshes while Renderer Settings > Voxel Primary Visibility is Chunk Meshes (SyncGpuScene; shared with Play).
         std::shared_ptr<VoxelChunkMeshes> m_VoxelChunkMeshes;
+        std::unique_ptr<InstanceBatches> m_InstanceBatches; // scripts' instance batches (SyncGpuScene registers them)
         // VX7: the ray traced only chunk meshes were all on the GPU once since they were wanted (from then on the voxels count as in the
         // ray tracing scene: the sun's Ray Traced shadows see them -- not switched back while streaming parts wait).
         bool m_VoxelRayTracedReady = false;
