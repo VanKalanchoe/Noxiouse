@@ -904,6 +904,13 @@ int main(int argc, char** argv)
         s_Report->flush();
         return s_Failed != 0 ? 1 : 0;
     }
+    if (argc > 1 && std::string_view(argv[1]) == "--gameui")
+    {
+        GameUITest::Run();
+        Report(s_Failed != 0, std::format("{} checks, {} failed", s_Checks, s_Failed));
+        s_Report->flush();
+        return s_Failed != 0 ? 1 : 0;
+    }
     if (argc > 1 && std::string_view(argv[1]) == "--physics2d")
     {
         TestPhysics2D();

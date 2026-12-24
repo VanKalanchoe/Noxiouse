@@ -106,7 +106,9 @@ void taskMain
         }
 
         // 2. Optional meshlet frustum culling (the instance already passed GPU instance culling).
-        if (visible && (pushConstant.meshletCulling & MESHLET_CULL_FRUSTUM) != 0)
+        // Not for skinned meshes: these bounds are the bind pose's, and a raised hand is somewhere else (InstanceCulling.slang does
+        // the same).
+        if (visible && instance.boneMatrixOffset == 0xFFFFFFFF && (pushConstant.meshletCulling & MESHLET_CULL_FRUSTUM) != 0)
         {
             float3 worldCenter = mul(instance.modelMatrix, float4(meshletBounds.center, 1.0)).xyz;
             // (grown by a material graph's World Position Offset reach: its moved vertices may leave the cluster's bounds)

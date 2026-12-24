@@ -2102,9 +2102,11 @@ struct PushConstantVolumetricFog
     float jitter;          // [0, 1): this frame's depth offset in each froxel
     vec3 albedo;           // scattering / extinction
     uint32_t localLights;  // 1: point / spot lights scatter too
-    uint64_t localFogVolumesReference; // GpuLocalFogVolume[] (step N3), 0 if none
+    uint64_t localFogVolumesReference; // GpuLocalFogVolume[] (step N3), then a float per light: its Volumetric Scattering Intensity
     uint32_t localFogVolumeCount;
-    uint32_t padFog0;
+    float jitterX;         // [0, 1): this frame's offset across each froxel, so its 8 x 8 pixels do not show as a block
+    float jitterY;
+    uint32_t lightScatteringOffset; // where the lights' floats start in that buffer (in floats)
 };
 
 struct PushConstantSSAOBlur

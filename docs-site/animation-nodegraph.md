@@ -10,7 +10,7 @@ Noxiouse provides a complete skeletal animation, visual state-machine/blend-spac
 - **Skeletons & Clips ([`Skeleton.h`](file:///E:/dev/noxiouse/NoxCore/src/NoxCore/Animation/Skeleton.h), [`AnimationSequence.h`](file:///E:/dev/noxiouse/NoxCore/src/NoxCore/Animation/AnimationSequence.h))**:
   - Supports glTF 2.0 node hierarchies, multiple skins, `Step`, `Linear`, and `CubicSpline` keyframe interpolation, morph target weight curves (`MorphCurves`), and named timeline events (`AnimationNotify`: both gameplay events and **`Sync:` phase markers** like `Sync:LeftFoot`, `Sync:RightFoot`).
 - **Two-Stage Parallel Evaluation (`Scene::UpdateAnimators`)**:
-  - **Stage 1 (Main Thread)**: `AnimationGraphInstance::Sync` non-blockingly checks if all referenced clips/montages are loaded (requesting any missing clips via `AssetManager::RequestAsset`).
+  - **Stage 1 (Main Thread)**: `AnimationGraphInstance::Sync` non-blockingly checks if all referenced clips/montages are loaded (requesting any missing clips via `AssetManager::RequestAsset`). A clip whose file is missing or broken (`AssetManager::HasAssetFailed`) is not waited for: the character shows at once, without that clip.
   - **Stage 2 (Parallel Workers)**: `JobSystem::ParallelFor` evaluates every entity's `Animator` / `AnimationGraphInstance` concurrently across CPU cores, computing bone skinning matrices (`BoneMatrices` and `PrevBoneMatrices` for accurate per-pixel velocity buffers!).
   - **Stage 3 (Main Thread)**: Consumes crossed `AnimationNotify` events (routing them to `ScriptEngine::OnAnimationEvent(entity, name)`) and applies extracted horizontal **Root Motion** deltas (`ConsumeRootMotion`) directly to the entity's `CharacterController3DComponent`, `RigidBody3DComponent`, or `TransformComponent`.
 

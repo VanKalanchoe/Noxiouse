@@ -111,3 +111,20 @@ public sealed class PlayerController : EntityBehaviour
 | [`Source/Vector2.cs`](file:///E:/dev/noxiouse/NoxScriptCore/Source/Vector2.cs) | Single-precision 2D vector (`float X, Y`). |
 | [`Source/Vector3.cs`](file:///E:/dev/noxiouse/NoxScriptCore/Source/Vector3.cs) | Single-precision 3D vector (`float X, Y, Z`) for directions, velocities, forces, Euler rotations, and scales. |
 | [`Source/Vector3d.cs`](file:///E:/dev/noxiouse/NoxScriptCore/Source/Vector3d.cs) | **64-bit double-precision 3D position vector (`double X, Y, Z`)** for Large World Coordinates, supporting mixed `Vector3d +/- Vector3` arithmetic, `Length()`, and `Distance(a, b)`. |
+
+---
+
+## Instance Batches: many copies of one mesh without an entity each (GS4, 2026-12-24)
+
+`Nox.InstanceBatch` ([`InstanceBatch.cs`](file:///E:/dev/noxiouse/NoxScriptCore/Source/InstanceBatch.cs)) draws thousands of copies of one mesh -- items on belts, bullets, crowds, grass -- with one call a frame instead of one entity and one transform each (Unreal's Instanced Static Mesh, Unity's `Graphics.RenderMeshInstanced`, Godot's MultiMesh). The copies are ordinary GPU scene instances: visibility buffer and culling, shadows, ray tracing, picking (a copy selects the batch's owner entity). They have no components, physics or scripts.
+
+| C# member | What it does |
+| :--- | :--- |
+| `InstanceBatch.FromPrefab(path, owner)` | A batch of copies of a prefab's root mesh, materials and scale (path under the asset directory). The prefab is built for a moment only to read them and removed at the end of the script update: nothing stays in the Hierarchy and the prefab's scripts do not run. |
+| `new InstanceBatch(template, owner)` | The same from an entity in the scene (its Mesh, Material and scale); the entity itself stays as it is. |
+| `SetTransforms(positions, rotations)` | The copies from now on: one per world position (`Vector3d`), turned by the Euler angles in radians beside it (`rotations` may be left empty). Fewer positions removes the rest. Only copies whose transform changed reach the renderer. |
+| `Count`, `IsValid`, `Dispose()` | Copies shown; whether the batch was made (false: no such prefab or no Mesh on its root, the log says which); removes the copies. A batch also goes when Play stops. |
+
+- **Engine side:** [`Scene/InstanceBatches.h`](file:///E:/dev/noxiouse/NoxCore/src/NoxCore/Scene/InstanceBatches.h) & [`InstanceBatches.cpp`](file:///E:/dev/noxiouse/NoxCore/src/NoxCore/Scene/InstanceBatches.cpp): `Scene::GetInstanceBatches()`; `Sync` runs in `Scene::SyncGpuScene` (step 4a, before the joint matrices) and registers new copies with `Renderer::AddMeshInstances` at most 16,384 a frame (a large batch appears over a few frames), sets moved copies with `SetMeshInstancesTransform`, and registers a batch again after a scene rebind or a mesh unload. Internal calls `InstanceBatch_Create`, `InstanceBatch_CreateFromPrefab`, `InstanceBatch_Destroy`, `InstanceBatch_SetTransforms`, `InstanceBatch_GetCount` in `DotNetBackend.cpp`. Script API version raised by one.
+- **Measured (2026-12-24, RTX 3070, 1280 x 720, Ray Traced Medium, NoxRuntime, engine profiler):** a stress test of straight belts, half of them backed up: 5k copies 98 FPS, 50k 59 FPS, 100k 47 FPS, 200k 35 FPS. Up to 100k the GPU is the limit (ray tracing); at 200k the CPU (the batches' transform updates, 14 ms).
+- **Not built yet:** the plan's per-copy custom data (tint, UV offset, animation phase) and per-copy flags (hidden, no shadow). One batch per mesh: a prefab whose root has several submeshes draws them all; children of the prefab are not drawn.

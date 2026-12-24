@@ -40,7 +40,8 @@ internal enum ComponentType
     Camera = 36,
     BoxCollider2D = 37,
     CircleCollider2D = 38,
-    Light = 39
+    Light = 39,
+    PostProcessVolume = 40
 }
 
 public abstract class Component

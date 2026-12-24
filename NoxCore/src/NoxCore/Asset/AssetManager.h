@@ -40,6 +40,11 @@ namespace Nox
             return Project::GetActiveAssetManager().IsAssetLoaded(handle);
         }
         
+        static bool HasAssetFailed(AssetHandle handle)
+        {
+            return Project::GetActiveAssetManager().HasAssetFailed(handle);
+        }
+
         static AssetType GetAssetType(AssetHandle handle)
         {
             return Project::GetActiveAssetManager().GetAssetType(handle);

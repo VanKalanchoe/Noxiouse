@@ -186,7 +186,8 @@ namespace Nox
         if (!inst || !inst->Document.Root || !inst->Visible)
             return {};
         const float scale = std::max(inst->Context.GetEffectiveUIScale(), 0.001f);
-        for (const NoxUI::UIElement* element = inst->Document.Root->HitTest({ x / scale, y / scale }); element; element = element->GetParent())
+        const glm::vec2 point = PointIn(*inst, x, y) / scale;
+        for (const NoxUI::UIElement* element = inst->Document.Root->HitTest({ point.x, point.y }); element; element = element->GetParent())
             if (!element->Name.empty())
                 return element->Name;
         return {};
@@ -202,6 +203,13 @@ namespace Nox
             return false;
         const NoxUI::UIRect& bounds = element->GetBounds();
         outMinMax = glm::vec4(bounds.Min.x, bounds.Min.y, bounds.Max.x, bounds.Max.y) * inst->Context.GetEffectiveUIScale();
+        if (inst->Effect.Curvature != 0.0f) // where it is seen: the box around its bent corners
+        {
+            const glm::vec2 view{ static_cast<float>(m_LastViewportW), static_cast<float>(m_LastViewportH) };
+            const glm::vec2 a = inst->Effect.ScreenAt({ outMinMax.x, outMinMax.y }, view), b = inst->Effect.ScreenAt({ outMinMax.z, outMinMax.y }, view),
+                            c = inst->Effect.ScreenAt({ outMinMax.x, outMinMax.w }, view), d = inst->Effect.ScreenAt({ outMinMax.z, outMinMax.w }, view);
+            outMinMax = glm::vec4(glm::min(glm::min(a, b), glm::min(c, d)), glm::max(glm::max(a, b), glm::max(c, d)));
+        }
         return true;
     }
 
@@ -230,6 +238,7 @@ namespace Nox
                                       uint32_t viewportW,
                                       uint32_t viewportH)
     {
+        m_EffectTime = std::fmod(m_EffectTime + dt, 1000.0f);
         m_LastViewportW = std::max(1u, viewportW);
         m_LastViewportH = std::max(1u, viewportH);
         m_ScreenOrder.clear();
@@ -274,6 +283,9 @@ namespace Nox
             inst.WorldMatrix = worldComp.WorldMatrix;
             inst.WorldSizeMeters = { std::max(0.05f, uiComp.WorldSize.x), std::max(0.05f, uiComp.WorldSize.y) };
             inst.DoubleSided = uiComp.DoubleSided;
+            inst.Effect = {};
+            if (uiComp.RenderSpace == UIRenderSpace::ScreenSpace)
+                inst.Effect = { uiComp.Curvature, uiComp.Glow, uiComp.ColorSplit, uiComp.Tear, uiComp.Scanlines, uiComp.Shade, m_EffectTime };
 
             // Instantiate or hot-reload when asset changes or was saved in NoxStudio
             if (inst.LoadedHandle != uiComp.Document || inst.LoadedVersion != asset->GetVersion() || !inst.Document.Root)
@@ -369,21 +381,33 @@ namespace Nox
 
         SortActiveLists();
 
-        // Composite all visible Screen-Space HUD documents into renderer's single GameUI draw list.
-        if (renderer && !m_ScreenOrder.empty())
+        // The Screen-Space documents in their order: one with a screen effect is a layer of its own, those between them share one.
+        // (laid out without a renderer too: where an element is does not depend on one)
         {
-            NoxUI::UIDrawList* composite = renderer->GetGameUIDrawList();
-            if (composite)
+            const glm::vec2 viewport{ static_cast<float>(m_LastViewportW), static_cast<float>(m_LastViewportH) };
+            NoxUI::UIDrawList* shared = nullptr;
+            for (UIInstance* inst : m_ScreenOrder)
             {
-                composite->Clear({ static_cast<float>(m_LastViewportW), static_cast<float>(m_LastViewportH) });
-                for (UIInstance* inst : m_ScreenOrder)
+                inst->Context.UpdateAndRender(inst->DrawList, viewport, dt);
+                if (!renderer)
+                    continue;
+                if (inst->Effect.Active())
                 {
-                    inst->Context.UpdateAndRender(inst->DrawList,
-                        { static_cast<float>(m_LastViewportW), static_cast<float>(m_LastViewportH) }, dt);
-                    AppendDrawList(*composite, inst->DrawList);
+                    renderer->SubmitGameUILayer(&inst->DrawList, inst->Effect);
+                    shared = nullptr;
+                    continue;
                 }
+                if (!shared)
+                    shared = renderer->AddGameUILayer(viewport);
+                AppendDrawList(*shared, inst->DrawList);
             }
         }
+    }
+
+    glm::vec2 GameUIManager::PointIn(const UIInstance& inst, float x, float y) const
+    {
+        const glm::vec2 point{ x, y };
+        return inst.Effect.Curvature == 0.0f ? point : inst.Effect.SourceAt(point, { static_cast<float>(m_LastViewportW), static_cast<float>(m_LastViewportH) });
     }
 
     void GameUIManager::Clear(Renderer* renderer)
@@ -523,7 +547,7 @@ namespace Nox
             UIInstance* inst = *it;
             if (!inst->Interactable)
                 continue;
-            if (inst->Context.OnPointerMove({ x, y }) && !consumed)
+            if (inst->Context.OnPointerMove(PointIn(*inst, x, y)) && !consumed)
                 consumed = true;
         }
 
@@ -562,7 +586,7 @@ namespace Nox
             UIInstance* inst = *it;
             if (!inst->Interactable)
                 continue;
-            if (inst->Context.OnPointerDown({ x, y }, button))
+            if (inst->Context.OnPointerDown(PointIn(*inst, x, y), button))
             {
                 m_LastPointerConsumed = true;
                 return true;
@@ -608,7 +632,7 @@ namespace Nox
             UIInstance* inst = *it;
             if (!inst->Interactable)
                 continue;
-            if (inst->Context.OnPointerUp({ x, y }, button) && !consumed)
+            if (inst->Context.OnPointerUp(PointIn(*inst, x, y), button) && !consumed)
                 consumed = true;
         }
         if (rayOrigin && rayDir)
@@ -637,7 +661,7 @@ namespace Nox
             UIInstance* inst = *it;
             if (!inst->Interactable)
                 continue;
-            inst->Context.OnPointerMove({ x, y });
+            inst->Context.OnPointerMove(PointIn(*inst, x, y));
             if (inst->Context.OnScroll({ deltaX, deltaY }))
                 return true;
         }

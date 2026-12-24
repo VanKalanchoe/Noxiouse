@@ -12,6 +12,8 @@ internal static unsafe class InternalCallsUI
     private static delegate*<ulong, float, float, byte*, int, int> UI_GetElementAt;
     private static delegate*<ulong, NativeString, float*, uint> UI_GetElementRect;
     private static delegate*<ulong, float> UI_GetScale;
+    private static delegate*<ulong, float*, void> UI_GetEffect;
+    private static delegate*<ulong, float*, void> UI_SetEffect;
     private static delegate*<void> Game_Quit;
     private static delegate*<uint> Game_GetQuitOnEscape;
     private static delegate*<uint, void> Game_SetQuitOnEscape;
@@ -50,6 +52,19 @@ internal static unsafe class InternalCallsUI
     }
 
     internal static float GetScale(ulong entityID) => UI_GetScale(entityID);
+
+    internal static UIScreenEffect GetEffect(ulong entityID)
+    {
+        float* v = stackalloc float[6] { 0, 0, 0, 0, 0, 0 };
+        UI_GetEffect(entityID, v);
+        return new UIScreenEffect(v[0], v[1], v[2], v[3], v[4], v[5]);
+    }
+
+    internal static void SetEffect(ulong entityID, UIScreenEffect effect)
+    {
+        float* v = stackalloc float[6] { effect.Curvature, effect.Glow, effect.ColorSplit, effect.Tear, effect.Scanlines, effect.Shade };
+        UI_SetEffect(entityID, v);
+    }
 
     internal static void Quit() => Game_Quit();
     internal static bool GetQuitOnEscape() => Game_GetQuitOnEscape() != 0;

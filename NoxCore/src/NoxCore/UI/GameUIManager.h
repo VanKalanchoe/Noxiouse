@@ -20,6 +20,7 @@
 #include "NoxCore/Asset/Asset.h"
 #include "NoxCore/Core/UUID.h"
 #include "NoxCore/Scene/Components.h"
+#include "NoxCore/UI/UIScreenEffect.h"
 
 namespace Nox
 {
@@ -126,6 +127,7 @@ namespace Nox
             bool Interactable = true;
             bool Started = false;
             bool BindingsDirty = true;
+            UIScreenEffect Effect; // the component's, this frame
 
             NoxUI::UIContext Context;
             Ref<NoxUI::UITheme> Theme;
@@ -162,6 +164,8 @@ namespace Nox
         bool RaycastWorldQuad(const UIInstance& inst, const glm::dvec3& rayOrigin, const glm::vec3& rayDir,
                               float& outDist, float& outPxX, float& outPxY) const;
         void SortActiveLists();
+        // Where in a screen-space document a point of the view is (its glass may be bent).
+        glm::vec2 PointIn(const UIInstance& inst, float x, float y) const;
 
         std::unordered_map<uint64_t, std::unique_ptr<UIInstance>> m_Instances;
         std::vector<UIInstance*> m_ScreenOrder; // Sorted ascending by SortOrder
@@ -170,6 +174,7 @@ namespace Nox
         uint32_t m_NextWorldSlot = 2000u;
         uint32_t m_LastViewportW = 1280u;
         uint32_t m_LastViewportH = 720u;
+        float m_EffectTime = 0.0f; // seconds, for UIScreenEffect
         bool m_LastPointerConsumed = false;
         bool m_DispatchingInjected = false;
         // A real pointer event while an automation tool has the cursor.

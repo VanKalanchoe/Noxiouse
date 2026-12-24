@@ -78,6 +78,7 @@ namespace Nox::ScriptBindings
                 NOX_COMPONENT(37, BoxCollider2DComponent);
                 NOX_COMPONENT(38, CircleCollider2DComponent);
                 NOX_COMPONENT(39, PointLightComponent);
+                NOX_COMPONENT(40, PostProcessVolumeComponent);
 #undef NOX_COMPONENT
                 default: return false;
             }

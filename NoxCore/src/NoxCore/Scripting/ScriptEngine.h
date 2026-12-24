@@ -82,6 +82,9 @@ namespace Nox
         // Connects all ScriptComponent::EventBindings across the active runtime scene (called after entities are created or reloaded).
         static void BindAllEvents();
     private:
+        // Loads them (copies of them when staged). When the newest Nox.ScriptCore is of another version than this engine (one built
+        // from newer or older sources than the program), the one that came with the program is taken.
+        static bool LoadAssemblies(std::filesystem::path core, std::filesystem::path game, std::filesystem::path editor, bool staged);
         // Exposed field values of an entity's script instances: class -> field -> value (kept across a hot reload).
         using FieldSnapshot = std::unordered_map<std::string, std::unordered_map<std::string, ScriptValue>>;
         static void CreateInstances(Entity entity, const FieldSnapshot* restore);

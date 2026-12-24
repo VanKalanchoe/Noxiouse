@@ -25,6 +25,8 @@ namespace Nox
         
         virtual bool IsAssetHandleValid(AssetHandle handle) const = 0;
         virtual bool IsAssetLoaded(AssetHandle handle) const = 0;
+        // Loading it was tried and failed (a missing or broken file): waiting for it is no use. Read-only, like IsAssetLoaded.
+        virtual bool HasAssetFailed(AssetHandle) const { return false; }
         virtual AssetType GetAssetType(AssetHandle handle) const = 0;
 
         // Read-only registry lookups (docs/Runtime_And_Packaging_Plan_2026-10.md, R2). Engine code asks the active asset

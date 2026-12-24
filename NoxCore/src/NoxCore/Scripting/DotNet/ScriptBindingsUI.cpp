@@ -3,11 +3,15 @@
 #include <Coral/Assembly.hpp>
 #include <Coral/String.hpp>
 
+#include <cmath>
 #include <cstring>
 #include <string>
 #include <vector>
 
 #include "NoxCore/Core/GameControl.h"
+#include "NoxCore/Core/Log.h"
+#include "NoxCore/Scene/Components.h"
+#include "NoxCore/Scene/Entity.h"
 #include "NoxCore/Scene/Scene.h"
 #include "NoxCore/UI/GameUIManager.h"
 
@@ -77,6 +81,36 @@ namespace Nox::ScriptBindings
             return OnMainThread("UIDocumentComponent.Scale") && GetScene() ? GetScene()->GetGameUI().GetScale(UUID(entityID)) : 1.0f;
         }
 
+        void UIGetEffect(uint64_t entityID, float* values)
+        {
+            Entity entity = OnMainThread("UIDocumentComponent.Effect") && GetScene() ? GetScene()->GetEntityByUUID(UUID(entityID)) : Entity{};
+            if (!entity || !entity.HasComponent<UIDocumentComponent>())
+                return;
+            const UIDocumentComponent& comp = entity.GetComponent<UIDocumentComponent>();
+            const float now[6] = { comp.Curvature, comp.Glow, comp.ColorSplit, comp.Tear, comp.Scanlines, comp.Shade };
+            std::memcpy(values, now, sizeof(now));
+        }
+
+        void UISetEffect(uint64_t entityID, const float* values)
+        {
+            Entity entity = OnMainThread("UIDocumentComponent.Effect") && GetScene() ? GetScene()->GetEntityByUUID(UUID(entityID)) : Entity{};
+            if (!entity || !entity.HasComponent<UIDocumentComponent>())
+                return;
+            for (int i = 0; i < 6; ++i)
+                if (!std::isfinite(values[i]))
+                {
+                    NOX_CORE_ERROR("UIDocumentComponent.Effect: a value is not a number");
+                    return;
+                }
+            UIDocumentComponent& comp = entity.GetComponent<UIDocumentComponent>();
+            comp.Curvature = values[0];
+            comp.Glow = values[1];
+            comp.ColorSplit = values[2];
+            comp.Tear = values[3];
+            comp.Scanlines = values[4];
+            comp.Shade = values[5];
+        }
+
         void GameQuit()
         {
             if (OnMainThread("Game.Quit"))
@@ -100,6 +134,8 @@ namespace Nox::ScriptBindings
         assembly.AddInternalCall(type, "UI_GetElementAt", reinterpret_cast<void*>(&UIGetElementAt));
         assembly.AddInternalCall(type, "UI_GetElementRect", reinterpret_cast<void*>(&UIGetElementRect));
         assembly.AddInternalCall(type, "UI_GetScale", reinterpret_cast<void*>(&UIGetScale));
+        assembly.AddInternalCall(type, "UI_GetEffect", reinterpret_cast<void*>(&UIGetEffect));
+        assembly.AddInternalCall(type, "UI_SetEffect", reinterpret_cast<void*>(&UISetEffect));
         assembly.AddInternalCall(type, "Game_Quit", reinterpret_cast<void*>(&GameQuit));
         assembly.AddInternalCall(type, "Game_GetQuitOnEscape", reinterpret_cast<void*>(&GameGetQuitOnEscape));
         assembly.AddInternalCall(type, "Game_SetQuitOnEscape", reinterpret_cast<void*>(&GameSetQuitOnEscape));

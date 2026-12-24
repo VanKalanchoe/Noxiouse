@@ -75,6 +75,17 @@ namespace Nox
         }
     }
 
+    void SplineMeshBuilder::MeasureForwardExtent(const std::vector<glm::vec3>& positions, SplineForwardAxis axis, float& min, float& max)
+    {
+        for (const glm::vec3& p : positions)
+        {
+            float f = 0.0f, r = 0.0f, u = 0.0f;
+            ExtractAxisCoords(p, axis, f, r, u);
+            min = std::min(min, f);
+            max = std::max(max, f);
+        }
+    }
+
     SplineMeshBuildResult SplineMeshBuilder::DeformSubmeshAlongSpline(
         const SplineCurve& curve,
         const SplineSourceSubmesh& source,
@@ -92,26 +103,29 @@ namespace Nox
         if (spanLen <= 1e-4)
             return out;
 
-        // Measure source mesh extent along chosen forward axis.
-        float minF = std::numeric_limits<float>::max();
-        float maxF = std::numeric_limits<float>::lowest();
-        for (const glm::vec3& p : source.Positions)
+        // The source's extent along the forward axis: the whole mesh's when the caller gave it, else this submesh's.
+        float minF = params.SourceForwardMin;
+        float maxF = params.SourceForwardMax;
+        if (maxF <= minF)
         {
-            float f = 0.0f, r = 0.0f, u = 0.0f;
-            ExtractAxisCoords(p, params.ForwardAxis, f, r, u);
-            minF = std::min(minF, f);
-            maxF = std::max(maxF, f);
+            minF = std::numeric_limits<float>::max();
+            maxF = std::numeric_limits<float>::lowest();
+            MeasureForwardExtent(source.Positions, params.ForwardAxis, minF, maxF);
         }
         const float srcLen = maxF - minF;
         if (srcLen <= 1e-5f)
             return out;
 
         uint32_t repeatCount = 1;
+        out.WantedRepeatCount = 1;
         if (params.TileMode == SplineMeshTileMode::Repeat)
         {
             const uint32_t maxRep = std::max<uint32_t>(1u, params.MaxRepeatCount);
-            repeatCount = static_cast<uint32_t>(std::clamp(std::round(spanLen / static_cast<double>(srcLen)), 1.0, static_cast<double>(maxRep)));
+            const double wanted = std::clamp(std::round(spanLen / static_cast<double>(srcLen)), 1.0, static_cast<double>(std::numeric_limits<uint32_t>::max()));
+            out.WantedRepeatCount = static_cast<uint32_t>(wanted);
+            repeatCount = std::min(out.WantedRepeatCount, maxRep);
         }
+        out.RepeatCount = repeatCount;
 
         const double tileLen = spanLen / static_cast<double>(repeatCount);
         const size_t srcVertCount = source.Positions.size();

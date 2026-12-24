@@ -48,4 +48,46 @@ namespace Nox
 
         bool operator==(const PostProcessSettings&) const = default;
     };
+
+    // `under` with `over` laid on it by `weight` (0 .. 1): a Post Process Volume's Blend Weight. An effect that only one of them has comes
+    // or goes by its strength, with the other values of the one that has it (a focus distance never slides in from the default's).
+    inline PostProcessSettings BlendPostProcess(const PostProcessSettings& under, const PostProcessSettings& over, float weight)
+    {
+        if (!(weight > 0.0f))
+            return under;
+        if (weight >= 1.0f)
+            return over;
+        PostProcessSettings a = under, b = over;
+        const auto toggle = [](bool PostProcessSettings::* enabled, float PostProcessSettings::* strength, PostProcessSettings& x, PostProcessSettings& y, auto&&... others)
+        {
+            if (x.*enabled == y.*enabled)
+                return;
+            PostProcessSettings &has = x.*enabled ? x : y, &lacks = x.*enabled ? y : x;
+            lacks.*enabled = true;
+            lacks.*strength = 0.0f;
+            ((lacks.*others = has.*others), ...);
+        };
+        using P = PostProcessSettings;
+        if (a.Bloom != b.Bloom)
+            (a.Bloom ? b : a).LensFlares = 0.0f;
+        toggle(&P::Bloom, &P::BloomIntensity, a, b, &P::BloomRadius);
+        toggle(&P::DepthOfField, &P::MaxBlurPixels, a, b, &P::FocusDistanceMeters, &P::FStop);
+        toggle(&P::MotionBlur, &P::MotionBlurShutter, a, b, &P::MotionBlurMaxPixels);
+        toggle(&P::Outlines, &P::OutlineThickness, a, b, &P::OutlineColor, &P::OutlineDepthSensitivity, &P::OutlineNormalSensitivity, &P::OutlineToonOnly, &P::OutlineFadeDistanceMeters);
+
+        PostProcessSettings result = b;
+        for (float P::* value : { &P::BloomIntensity, &P::BloomRadius, &P::LensFlares, &P::FocusDistanceMeters, &P::FStop, &P::MaxBlurPixels, &P::MotionBlurShutter,
+                                  &P::MotionBlurMaxPixels, &P::Saturation, &P::Contrast, &P::Vignette, &P::FilmGrain, &P::ChromaticAberration, &P::Sharpen,
+                                  &P::LutStrength, &P::OutlineThickness, &P::OutlineDepthSensitivity, &P::OutlineNormalSensitivity, &P::OutlineFadeDistanceMeters })
+            result.*value = a.*value + (b.*value - a.*value) * weight;
+        result.OutlineColor = glm::mix(a.OutlineColor, b.OutlineColor, weight);
+        result.OutlineToonOnly = weight < 0.5f ? a.OutlineToonOnly : b.OutlineToonOnly;
+        if (a.LutPath != b.LutPath) // one table at a time: the first fades out, then the second in
+        {
+            const bool first = weight < 0.5f;
+            result.LutPath = first ? a.LutPath : b.LutPath;
+            result.LutStrength = first ? a.LutStrength * (1.0f - 2.0f * weight) : b.LutStrength * (2.0f * weight - 1.0f);
+        }
+        return result;
+    }
 }

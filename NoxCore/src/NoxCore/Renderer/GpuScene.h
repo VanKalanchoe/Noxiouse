@@ -98,6 +98,11 @@ namespace Nox
         std::vector<Record> m_Records;
         std::vector<uint8_t> m_Dirty;
         std::vector<uint32_t> m_DirtySlots;
+        struct Run
+        {
+            uint32_t Begin = 0, End = 0; // slots [Begin, End)
+        };
+        std::vector<Run> m_Runs;         // PrepareUpload's scratch
         std::vector<uint32_t> m_FreeSlots;
         nri::Buffer m_Buffer;
         uint64_t m_Capacity = 0; // records

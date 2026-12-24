@@ -20,6 +20,7 @@
 
 #include "Entity.h"
 #include "Components.h"
+#include "FirstPersonView.h"
 #include "SceneGraph.h"
 #include "SceneLoader.h"
 #include "NoxCore/Animation/AnimPose.h"
@@ -66,6 +67,7 @@
 #include "NoxCore/Voxel/VoxelChunkMesher.h"
 #include "NoxCore/Voxel/VoxelConnectivity.h"
 #include "NoxCore/Renderer/VoxelChunkMeshes.h"
+#include "NoxCore/Scene/InstanceBatches.h"
 #include "NoxCore/Renderer/VoxelFarLandMeshes.h"
 #include <NoxTasks/JobSystem.h>
 
@@ -539,6 +541,11 @@ namespace Nox
                     deform.RollEndDegrees = compSnapshot.RollEndDegrees;
                     deform.UvScale = compSnapshot.UvScale;
 
+                    std::vector<SplineSourceSubmesh> sources;
+                    sources.reserve(cooked->Submeshes.size());
+                    size_t segmentVertices = 0;
+                    float forwardMin = std::numeric_limits<float>::max();
+                    float forwardMax = std::numeric_limits<float>::lowest();
                     for (size_t subIdx = 0; subIdx < cooked->Submeshes.size(); ++subIdx)
                     {
                         const MeshData& meshData = cooked->Submeshes[subIdx];
@@ -570,10 +577,28 @@ namespace Nox
 
                         if (src.Positions.empty() || src.Indices.empty())
                             continue;
+                        segmentVertices += src.Positions.size();
+                        SplineMeshBuilder::MeasureForwardExtent(src.Positions, deform.ForwardAxis, forwardMin, forwardMax);
+                        sources.push_back(std::move(src));
+                    }
 
+                    // One tile length for the whole mesh: a submesh shorter than the others keeps its place in each tile. The number
+                    // of tiles is bounded by memory only, the same for every submesh.
+                    deform.SourceForwardMin = forwardMin;
+                    deform.SourceForwardMax = forwardMax;
+                    constexpr size_t maxSplineMeshVertices = 4'000'000;
+                    deform.MaxRepeatCount = static_cast<uint32_t>(std::max<size_t>(1, maxSplineMeshVertices / std::max<size_t>(1, segmentVertices)));
+
+                    for (const SplineSourceSubmesh& src : sources)
+                    {
+                        const size_t subIdx = src.MaterialIndex;
                         SplineMeshBuildResult built = SplineMeshBuilder::DeformSubmeshAlongSpline(curve, src, deform);
                         if (built.Empty())
                             continue;
+                        if (built.RepeatCount < built.WantedRepeatCount && &src == &sources.front())
+                            NOX_CORE_WARN("Spline Mesh: '{}' would repeat {} times along this spline; the limit for a mesh of this size is {}, so its "
+                                          "copies are stretched. Split the spline into shorter ones.",
+                                          sourceMeta.FilePath.generic_string(), built.WantedRepeatCount, built.RepeatCount);
 
                         DynamicMeshes::Section sec;
                         sec.Positions = std::move(built.Positions);
@@ -620,6 +645,13 @@ namespace Nox
 
             return sections;
         }
+    }
+
+    InstanceBatches& Scene::GetInstanceBatches()
+    {
+        if (!m_InstanceBatches)
+            m_InstanceBatches = std::make_unique<InstanceBatches>();
+        return *m_InstanceBatches;
     }
 
     Scene::~Scene()
@@ -2205,6 +2237,18 @@ namespace Nox
         }
     }
 
+    glm::dmat4 Scene::GetFirstPersonTransform()
+    {
+        const Entity camera = GetPrimaryCameraEntity();
+        if (!camera || !m_Registry.all_of<CameraComponent, WorldTransformComponent>(camera))
+            return glm::dmat4(1.0);
+        const CameraComponent& component = m_Registry.get<CameraComponent>(camera);
+        if (component.Camera.GetProjectionType() != SceneCamera::ProjectionType::Perspective || (component.FirstPersonFOV <= 0.0f && component.FirstPersonScale == 1.0f))
+            return glm::dmat4(1.0);
+        return FirstPersonTransform(m_Registry.get<WorldTransformComponent>(camera).WorldMatrix, component.Camera.GetPerspectiveVerticalFOV(),
+                                    glm::radians(component.FirstPersonFOV), component.FirstPersonScale);
+    }
+
     void Scene::SyncGpuScene()
     {
         NOX_PROFILE_SCOPE("Sync GPU Scene");
@@ -2232,18 +2276,17 @@ namespace Nox
             m_SkinnedMeshEntities.clear();
             m_MorphedMeshEntities.clear();
             m_ParameterizedMeshEntities.clear();
+            m_FirstPersonMeshEntities.clear();
             m_PendingMeshEntities.clear();
             for (auto entity : m_Registry.view<MeshComponent>())
                 m_PendingMeshEntities.push_back(entity);
         }
 
-        // 2. Entities whose mesh was unloaded under their instances.
-        {
-            std::vector<int32_t> invalidated;
-            m_renderer->ConsumeInvalidatedMeshEntities(invalidated);
-            for (int32_t entityID : invalidated)
-                m_PendingMeshEntities.push_back(static_cast<entt::entity>(entityID));
-        }
+        // 2. Entities whose mesh was unloaded under their instances (kept for the instance batches, step 4a).
+        std::vector<int32_t> invalidated;
+        m_renderer->ConsumeInvalidatedMeshEntities(invalidated);
+        for (int32_t entityID : invalidated)
+            m_PendingMeshEntities.push_back(static_cast<entt::entity>(entityID));
         // ... and entities drawing a mesh made at run time that changed (new geometry, material, destroyed).
         {
             std::vector<AssetHandle> changed;
@@ -2335,6 +2378,8 @@ namespace Nox
                         std::erase(m_MorphedMeshEntities, entity);
                     if (found->second.Parameterized)
                         std::erase(m_ParameterizedMeshEntities, entity);
+                    if (found->second.FirstPerson)
+                        std::erase(m_FirstPersonMeshEntities, entity);
                     m_MeshRegistrations.erase(found);
                 }
 
@@ -2403,6 +2448,9 @@ namespace Nox
                 registration.Parameterized = material && material->HasParameters();
                 if (registration.Parameterized)
                     m_ParameterizedMeshEntities.push_back(entity);
+                registration.FirstPerson = mesh->FirstPerson && m_IsRunning;
+                if (registration.FirstPerson)
+                    m_FirstPersonMeshEntities.push_back(entity);
                 m_MeshRegistrations.emplace(entity, std::move(registration));
             }
         }
@@ -2418,6 +2466,20 @@ namespace Nox
             }
             entities.clear();
         });
+        // The hands and the weapon, reshaped around where the camera is now (it moves every frame).
+        if (!m_FirstPersonMeshEntities.empty())
+        {
+            const glm::dmat4 firstPerson = GetFirstPersonTransform();
+            for (entt::entity entity : m_FirstPersonMeshEntities)
+                m_renderer->SetMeshInstancesTransform(m_MeshRegistrations.at(entity).Instances, firstPerson * m_Registry.get<WorldTransformComponent>(entity).WorldMatrix);
+        }
+
+        // 4a. Scripts' instance batches (GS4 part 2): new copies within a budget, the transforms set this frame.
+        if (m_InstanceBatches)
+        {
+            NOX_PROFILE_SCOPE("Instance Batches");
+            m_InstanceBatches->Sync(*m_renderer, rebound, invalidated, missingAssets);
+        }
 
         // 5. This frame's joint matrices: built in parallel (each skinned mesh writes its own animator's), handed to the renderer in
         //    order.
@@ -3183,7 +3245,10 @@ namespace Nox
             sm.LastBuildSignature = completed.Signature;
             sm.Dirty = false;
 
-            auto& meshComp = ent.HasComponent<MeshComponent>() ? ent.GetComponent<MeshComponent>() : ent.AddComponent<MeshComponent>();
+            const bool newMeshComponent = !ent.HasComponent<MeshComponent>();
+            auto& meshComp = newMeshComponent ? ent.AddComponent<MeshComponent>() : ent.GetComponent<MeshComponent>();
+            if (newMeshComponent)
+                meshComp.SubmeshCount = UINT32_MAX; // every material of the source mesh
             if (meshComp.Mesh != sm.RuntimeMesh)
             {
                 meshComp.Mesh = sm.RuntimeMesh;
@@ -3351,9 +3416,24 @@ namespace Nox
                 auto& marker = child.AddComponent<TransientSplineInstanceComponent>();
                 marker.OwnerInstancer = ownerId;
                 marker.InstanceIndex = idx;
-                child.AddComponent<MeshComponent>().Mesh = si.Mesh;
+                auto& childMesh = child.AddComponent<MeshComponent>();
+                childMesh.Mesh = si.Mesh;
+                childMesh.SubmeshCount = UINT32_MAX; // every material of the mesh
                 child.SetParent(parentForInstances);
                 si.SpawnedEntities.push_back(child.GetUUID());
+            }
+
+            // The material override covers every submesh; their number is known once the mesh is loaded (tried again until then).
+            size_t overrideSlots = 1;
+            bool waitForMesh = false;
+            if (si.Material != 0 && m_renderer)
+            {
+                if (const StaticMesh* staticMesh = AssetManager::FindLoadedAsset<StaticMesh>(si.Mesh))
+                    overrideSlots = std::max<size_t>(1, staticMesh->GetSubMeshCount());
+                else if (const Mesh* mesh = AssetManager::FindLoadedAsset<Mesh>(si.Mesh))
+                    overrideSlots = std::max<size_t>(1, mesh->GetSubMeshCount());
+                else
+                    waitForMesh = !transforms.empty() && AssetManager::IsAssetHandleValid(si.Mesh);
             }
 
             // Update transforms, meshes, and material overrides in place.
@@ -3379,9 +3459,9 @@ namespace Nox
                 if (si.Material != 0)
                 {
                     auto& mat = child.HasComponent<MaterialComponent>() ? child.GetComponent<MaterialComponent>() : child.AddComponent<MaterialComponent>();
-                    if (mat.MaterialAssets.empty() || mat.MaterialAssets[0] != si.Material)
+                    if (mat.MaterialAssets.size() != overrideSlots || mat.MaterialAssets[0] != si.Material)
                     {
-                        mat.MaterialAssets = { si.Material };
+                        mat.MaterialAssets.assign(overrideSlots, si.Material);
                         OnMeshEntityChanged(m_Registry, static_cast<entt::entity>(child));
                     }
                 }
@@ -3393,7 +3473,7 @@ namespace Nox
             }
 
             si.LastBuildSignature = sig;
-            si.Dirty = false;
+            si.Dirty = waitForMesh;
         }
     }
 
@@ -4889,14 +4969,15 @@ namespace Nox
         if (!m_renderer)
             return;
         // After BeginScene: this frame's camera. Unbound volumes always apply; a bounded one while the camera is inside its box (in its
-        // entity's space, as the Level Streaming and Audio Volumes test). The highest Priority wins; a tie: the first found.
+        // entity's space, as the Level Streaming and Audio Volumes test). The higher Priority lies over the lower by its Blend Weight (a
+        // tie: the first found on top); under all of them are the renderer's own settings.
         const glm::dvec3 camera = m_renderer->GetCameraWorldPosition();
-        const PostProcessVolumeComponent* chosen = nullptr;
+        std::vector<const PostProcessVolumeComponent*> volumes;
         auto view = m_Registry.view<WorldTransformComponent, PostProcessVolumeComponent>(entt::exclude<InactiveInHierarchyComponent>);
         for (auto handle : view)
         {
             const auto& volume = view.get<PostProcessVolumeComponent>(handle);
-            if (!volume.Enabled || (chosen && volume.Priority <= chosen->Priority))
+            if (!volume.Enabled || !(volume.BlendWeight > 0.0f))
                 continue;
             if (!volume.Unbound)
             {
@@ -4905,9 +4986,18 @@ namespace Nox
                 if (!glm::all(glm::lessThanEqual(glm::abs(local), volume.HalfExtents)))
                     continue;
             }
-            chosen = &volume;
+            volumes.push_back(&volume);
         }
-        m_renderer->SetScenePostProcess(chosen ? &chosen->Settings : nullptr);
+        if (volumes.empty())
+        {
+            m_renderer->SetScenePostProcess(nullptr);
+            return;
+        }
+        std::stable_sort(volumes.begin(), volumes.end(), [](const auto* a, const auto* b) { return a->Priority > b->Priority; });
+        PostProcessSettings settings = std::as_const(*m_renderer).getPostEffects();
+        for (auto it = volumes.rbegin(); it != volumes.rend(); ++it)
+            settings = BlendPostProcess(settings, (*it)->Settings, (*it)->BlendWeight);
+        m_renderer->SetScenePostProcess(&settings);
     }
 
     void Scene::SubmitParticles()

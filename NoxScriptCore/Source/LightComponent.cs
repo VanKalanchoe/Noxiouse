@@ -28,6 +28,14 @@ public sealed class LightComponent : Component
         set => InternalCallsGame.SetLight(EntityID, 3, value, 0.0f, 0.0f);
     }
 
+    /// <summary>How much it brightens volumetric fog and local fog volumes (1 as usual, 0 surfaces only). A lamp close to the camera, such as a
+    /// flashlight, shows as a glowing spot in the haze: give it little or none. Rectangle and disc lights do not light the fog.</summary>
+    public float VolumetricScattering
+    {
+        get => InternalCallsGame.GetLight(EntityID).Scattering;
+        set => InternalCallsGame.SetLight(EntityID, 5, value, 0.0f, 0.0f);
+    }
+
     /// <summary>A spot light's cone in degrees from its axis: full brightness inside the inner angle, none outside the outer.</summary>
     public void SetCone(float innerAngle, float outerAngle) => InternalCallsGame.SetLight(EntityID, 4, innerAngle, outerAngle, 0.0f);
 }

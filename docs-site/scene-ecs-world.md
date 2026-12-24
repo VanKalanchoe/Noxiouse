@@ -38,7 +38,7 @@ Noxiouse's world representation lives in `NoxCore/src/NoxCore/Scene/` and is bui
 16. **`LightComponent`**: Unified analytic and area light (`LightType`: `Point`, `Spot`, `Directional`, `Rect`, `Disc`), `Color`, `Intensity`, `Range`, spot cone angles, area `Width`/`Height` (`TwoSided`), `CastShadows`, and `ShadowSoftness` (source radius / sun angular radius).
 17. **`SkyLightComponent`**: Environment lighting (`AssetHandle EnvironmentMap`, `Intensity`, `Rotation`, `UseProceduralSky`) plus **Hillaire 2020 Physical Sky Atmosphere**, **Volumetric Clouds** (coverage, altitude, thickness, wind speed, silver lining), **Moon & Starfield**, and **Exponential Height Fog** settings.
 18. **`DDGIVolumeComponent`**: Configures Cascaded Toroidal DDGI (`Enabled`, `CascadeCount` 1–4, `ProbeCounts`, `Cascade0Spacing`, `RaysPerProbe`, `Hysteresis`, `InfiniteBounceIntensity`, `RelocationEnabled`, `VisualizeProbes`).
-19. **`PostProcessVolumeComponent`**: Configures bloom, vignette, chromatic aberration, color grading, and tonemapping overrides.
+19. **`PostProcessVolumeComponent`**: Configures bloom, vignette, chromatic aberration, color grading, and tonemapping overrides; several blend by `Priority` and `BlendWeight`.
 20. **`CameraComponent`**: `SceneCamera Camera`, `bool Primary`, `bool FixedAspectRatio`, and **Physical / Auto-Exposure** controls (`ExposureMode`: `AutoHistogram` or `ManualPhysical`, `EV100`, `ApertureFStop`, `ShutterSpeed`, `ISO`, `ExposureCompensation`, adaptation speeds).
 21. **`SpriteRendererComponent`** & 22. **`CircleRendererComponent`**: 2D/3D sprite quad and procedural SDF circle renderers.
 
@@ -111,6 +111,15 @@ flowchart TD
 | [`HLODBake.h`](file:///E:/dev/noxiouse/NoxCore/src/NoxCore/Scene/HLODBake.h) & [`HLODBake.cpp`](file:///E:/dev/noxiouse/NoxCore/src/NoxCore/Scene/HLODBake.cpp) | CPU mesh simplifier (`meshoptimizer` or watertight dual-contouring `VoxelShell`), `xatlas` UV parameterization, and BVH ray-casting texture baker (baking BaseColor, Normal, MetallicRoughness, Emissive, Opacity, and Transmission maps). |
 | [`HLODBuilder.h`](file:///E:/dev/noxiouse/NoxCore/src/NoxCore/Scene/HLODBuilder.h) & [`HLODBuilder.cpp`](file:///E:/dev/noxiouse/NoxCore/src/NoxCore/Scene/HLODBuilder.cpp) | Multi-frame background coordinator that decodes cell meshes/BC-compressed textures (`bcdec`), runs `HLOD::Build` across grid levels `L0..LN`, cooks `.nsmesh` + `.ntex` assets, and writes `HLODComponent` proxy entities into coarser cells. |
 | [`ScriptableEntity.h`](file:///E:/dev/noxiouse/NoxCore/src/NoxCore/Scene/ScriptableEntity.h) | C++ native script base class (`OnCreate`, `OnDestroy`, `OnUpdate`). |
+
+---
+
+## Spline Mesh & Spline Instancer (December 2026)
+
+- **`SplineMeshComponent`** bends a source mesh along a `SplineComponent` on a worker thread (`SplineMeshBuilder::DeformSubmeshAlongSpline`, one call per submesh) and hands the result to a dynamic mesh. The tile length is the extent of the **whole** source mesh along the forward axis (`MeasureForwardExtent` over all submeshes, `SourceForwardMin` / `SourceForwardMax`), so every submesh repeats equally often and keeps its place in the tile.
+- **Number of tiles:** bounded by memory, not by a fixed count: 4 million vertices per Spline Mesh (it was 256 tiles). Beyond that the tiles are stretched and the log says so.
+- **Materials:** the `MeshComponent` a Spline Mesh adds, and those of a **`SplineInstancerComponent`**'s copies, draw every submesh (`SubmeshCount = UINT32_MAX`; they drew only the first). The instancer's Material override covers all submeshes.
+- **LOD:** the automatic cluster LOD, as for every mesh; there is no slot for handmade LOD meshes.
 
 ---
 

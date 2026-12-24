@@ -75,7 +75,7 @@ namespace Nox
             if (AssetManager::IsAssetHandleValid(handle) && !AssetManager::IsAssetLoaded(handle))
             {
                 missingAssets.push_back(handle);
-                resident = false;
+                resident = resident && AssetManager::HasAssetFailed(handle); // (a clip that is not there holds nobody back)
             }
         });
         m_AssetsResident = resident;

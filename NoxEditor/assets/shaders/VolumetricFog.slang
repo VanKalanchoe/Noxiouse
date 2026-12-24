@@ -6,8 +6,8 @@
 // as the aerial perspective's), each froxel:
 //   lightMain     -- the height fog's density at its position (the Environment Light's Height Fog, times extinctionScale), lit by the
 //                    sun (its cascaded shadow maps when they run, else a ray when RT shadows run; the clouds' shadow) and the point /
-//                    spot lights (their atlas shadow maps when they have them), through a Henyey-Greenstein phase, plus the sky around
-//                    (the irradiance map). Sampled at a depth that moves every frame inside the froxel, blended with last frame's
+//                    spot lights (their atlas shadow maps when they have them; each times its Volumetric Scattering Intensity), through a
+//                    Henyey-Greenstein phase, plus the sky around (the irradiance map). Sampled at a place that moves every frame inside the froxel, blended with last frame's
 //                    (reprojected) -- the temporal filter smooths the slices into continuous fog and light shafts.
 //   integrateMain -- front to back along each column: the light scattered towards the camera and the transmittance up to each
 //                    slice (energy-conserving per slice, Hillaire 2015). HeightFog.slang looks it up per pixel.
@@ -98,13 +98,19 @@ void lightMain(uint3 id : SV_DispatchThreadID, uniform PushConstantVolumetricFog
         return;
     UniformBufferObject ubo = loadUbo(pushConstant.matrixReference);
     const float3 cameraPos = ubo.cameraWorldPos.xyz;
-    const float2 uv = (float2(id.xy) + 0.5) / float2(pushConstant.gridWidth, pushConstant.gridHeight);
+    const float2 grid = float2(pushConstant.gridWidth, pushConstant.gridHeight);
+    const float2 uv = (float2(id.xy) + float2(pushConstant.jitterX, pushConstant.jitterY)) / grid;
     const float3 direction = fog_view_direction(pushConstant.invViewProj, cameraPos, uv);
+    const float3 middle = fog_view_direction(pushConstant.invViewProj, cameraPos, (float2(id.xy) + 0.5) / grid);
     const float slices = float(pushConstant.slices);
     // This frame's depth inside the froxel (between the ends of the slice before and this one).
     const float nearEnd = id.z == 0 ? 0.0 : fog_slice_distance(float(id.z) - 1.0, slices, pushConstant.maxDistance);
     const float farEnd = fog_slice_distance(float(id.z), slices, pushConstant.maxDistance);
-    const float3 position = cameraPos + direction * lerp(nearEnd, farEnd, pushConstant.jitter);
+    const float viewDistance = lerp(nearEnd, farEnd, pushConstant.jitter);
+    const float3 position = cameraPos + direction * viewDistance;
+    // How large the froxel is: closer to a lamp than that, one sample says nothing of the light in it.
+    const float across = viewDistance * length(fog_view_direction(pushConstant.invViewProj, cameraPos, (float2(id.xy) + float2(1.5, 0.5)) / grid) - middle);
+    const float froxelSize = max(farEnd - nearEnd, across);
 
     // The height fog's density there (per world unit).
     const float falloff = max(ubo.heightFogFalloff, 0.0);
@@ -163,10 +169,13 @@ void lightMain(uint3 id : SV_DispatchThreadID, uniform PushConstantVolumetricFog
         BufferRef<LightData> lights = BufferRef<LightData>(ubo.lightDataReference);
         for (uint i = 0; i < ubo.lightCount; ++i)
         {
+            const float strength = BufferRef<float>(pushConstant.localFogVolumesReference)[pushConstant.lightScatteringOffset + i];
+            if (strength <= 0.0)
+                continue;
             const LightData lightData = lights[i];
             const uint type = (uint)lightData.position.w;
             float3 toLight;
-            float3 radiance = lightData.color.rgb * lightData.color.w;
+            float3 radiance = lightData.color.rgb * lightData.color.w * strength;
             float visibility = 1.0;
             if (type == 0)
             {
@@ -185,7 +194,8 @@ void lightMain(uint3 id : SV_DispatchThreadID, uniform PushConstantVolumetricFog
                 const float3 lightVec = lightData.position.xyz - position;
                 const float distance = length(lightVec);
                 toLight = distance > 1e-4 ? lightVec / distance : float3(0.0, 1.0, 0.0);
-                radiance *= light_distance_attenuation(lightData, distance) * light_spot_attenuation(lightData, toLight);
+                // The inverse square law, held at the froxel's size (UE's distance bias): no white dot that flickers at the bulb.
+                radiance *= light_distance_attenuation(lightData, sqrt(distance * distance + froxelSize * froxelSize)) * light_spot_attenuation(lightData, toLight);
                 if (any(radiance > 0.0))
                 {
                     float mapVisibility;
@@ -214,7 +224,7 @@ void lightMain(uint3 id : SV_DispatchThreadID, uniform PushConstantVolumetricFog
     if (pushConstant.historyTextureIndex != 0xFFFFFFFF)
     {
         bool valid;
-        const float4 history = fog_history(ubo, pushConstant, cameraPos + direction * lerp(nearEnd, farEnd, 0.5), valid);
+        const float4 history = fog_history(ubo, pushConstant, cameraPos + middle * lerp(nearEnd, farEnd, 0.5), valid);
         if (valid)
             result = lerp(result, history, pushConstant.historyWeight);
     }
