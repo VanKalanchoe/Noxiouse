@@ -529,187 +529,203 @@
             const float shadowMapNoise = frac(52.9829189 * frac(0.06711056 * noisePixel.x + 0.00583715 * noisePixel.y));
             const float shadowThreshold = rtShadows ? shadow_ray_threshold(ubo, lights, worldPos) : 0.0;
 
-            LightCursor cursor = light_cursor(ubo, worldPos);
-            uint i;
-            while (light_next(ubo, cursor, i))
+            const LightCursor cursor = light_cursor(ubo, worldPos);
+            const uint chunks = light_chunks(ubo);
+            for (uint chunk = 0; chunk < chunks; ++chunk)
             {
-                LightData light = lights[i];
-                uint lightType = (uint)light.position.w;
+                uint2 lightBits = light_bits(ubo, cursor, chunk);
+                [loop]
+                while ((lightBits.x | lightBits.y) != 0u)
+                {
+                    const uint i = light_pop(lightBits, chunk);
+                    LightData light = lights[i];
+                    uint lightType = (uint)light.position.w;
 
-                // (A Custom Lit surface takes a rect / disc light as a point light at its centre: the punctual path below.)
-                if (allowAreaLights && is_area_light(lightType) && !CustomLitPass) // Rect: exact diffuse, representative-point specular (PBRLighting.slang), times its soft shadow
-                {
-                    PBRInfo rectInputs = PBRInfo(1.0, NdotV, 1.0, 1.0, 1.0, perceptualRoughness, metallic, specularEnvironmentR0,
-                                                 specularEnvironmentR90, alphaRoughness, diffuseColor, specularColor);
-                    const float3 rectLight = hasLobes ? evaluateRectLightLobes(rectInputs, lobeShading, light, worldPos, n, v)
-                                                      : evaluateRectLight(rectInputs, light, worldPos, n, v);
-                    float rectMapVisibility;
-                    if (!light_casts_shadows(light))
-                        directLighting += rectLight;
-                    else if (allowLocalShadows && any(rectLight > 0.0) && local_light_shadow_map(ubo, i, light, worldPos, n, normalize(light.position.xyz - worldPos),
-                                                                       shadowMapNoise, rectMapVisibility))
-                        directLighting += rectLight * rectMapVisibility * 
-                                          contact_shadow(ubo, depthTex, pushConstant.viewportSize, worldPos, n, normalize(light.position.xyz - worldPos),
-                                                         length(light.position.xyz - worldPos), frac(shadowMapNoise + 0.5)); // its shadow map (Settings > Local Light Shadows)
-                    else if (any(rectLight > 0.0) && light_shadow_priority(light, worldPos) < shadowThreshold)
-                        directLighting += rectLight; // over the shadow-ray budget: unshadowed
-                    else if (any(rectLight > 0.0))
-                        directLighting += rectLight * rect_light_visibility(ubo, light, worldPos, worldPos + n * raster_surface_bias(ubo, worldPos, 0.02 * ubo.unitsPerMeter),
-                                                                            uint2(pixelCoord), pushConstant.frameIndex, allowRayQuery);
-                    continue;
-                }
+                    // Rect / disc light: exact diffuse, representative-point specular (PBRLighting.slang), times its soft shadow. Its light is
+                    // worked out here and its shadow by the same code as the other lights' below: one call each of the shadow map's and the
+                    // contact shadow's code, which the driver compiles in at every call -- a second copy slows every pixel down.
+                    // (A Custom Lit surface takes it as a point light at its centre: the punctual path below.)
+                    const bool areaLight = allowAreaLights && is_area_light(lightType) && !CustomLitPass;
+                    float3 rectLight = float3(0.0);
+                    float3 l;
+                    float attenuation = 1.0;
+                    float maxDist = 100000.0 * ubo.unitsPerMeter; // a directional light: as far as a shadow ray needs to go
 
-                float3 l;
-                float attenuation = 1.0;
-                float maxDist = 100000.0 * ubo.unitsPerMeter; // a directional light: as far as a shadow ray needs to go
-
-                if (lightType == 0) // Directional Light
-                {
-                    l = normalize(light.direction.xyz);
-                    attenuation = cloud_shadow(ubo, worldPos, i, l); // the clouds' shadow (the sun / moon of a procedural sky)
-                    light.color.rgb *= water_sunlight(ubo, worldPos, l); // (in water: dimmed on its way down)
-                }
-#ifdef NOX_CUSTOM_LIT
-                else if (is_area_light(lightType)) // a rect / disc light on a Custom Lit surface: from its centre (CustomLit.slang)
-                {
-                    float distance;
-                    attenuation = custom_lit_area_attenuation(light, worldPos, l, distance);
-                    maxDist = distance;
-                }
-#endif
-                else // Point (1) or Spot (2): inverse square held at the source radius, range window, cone (shaderIO.h)
-                {
-                    float3 lightVec = light.position.xyz - worldPos;
-                    float distance = length(lightVec);
-                    l = distance > 0.0001 ? lightVec / distance : float3(0.0, 1.0, 0.0);
-                    maxDist = distance;
-                    attenuation = light_distance_attenuation(light, distance) * light_spot_attenuation(light, l);
-                }
-
-                if (attenuation <= 0.0)
-                {
-                    continue;
-                }
-
-                float NdotL_raw = dot(n, l);
-#ifdef NOX_CUSTOM_LIT
-                // A Custom Lit surface gets the lights it faces away from too (wrap lighting, rims), in shadow (its own side).
-                if (NdotL_raw <= 0.0)
-                {
-                    directLighting += custom_lit_light(customPixel.slot, customSurface,
-                                                       custom_lit_make_light(l, light.color.rgb * light.color.w * attenuation, 0.0, maxDist, min(lightType, 3u)));
-                    continue;
-                }
-                const bool backLit = false;
-#else
-                const float NdotL_signed = NdotL_raw;
-                bool isDoubleSided = gbuffer_double_sided(materialSample.a);
-                const bool backLit = isDoubleSided && !subsurface && NdotL_raw < 0.0;
-                if (backLit)
-                {
-                    // Translucent thin cloth / foliage: the light behind comes through by the material's diffuse transmission
-                    NdotL_raw = -NdotL_raw * gbuffer_back_light(materialSample.a);
-                }
-
-                if (NdotL_raw <= 0.0 && !subsurface)
-                {
-                    continue;
-                }
-#endif
-
-                float lightShadow = 1.0;
-                bool shadowMapped = false; // by a shadow map: contact shadows add the detail its texels miss
-                if (i == ubo.shadowMaskLightIndex && shadowMaskValid && (rtShadows || sunShadowMaps))
-                {
-                    shadowMapped = sunShadowMaps;
-                    // The sun (the first directional light) uses the shadow mask -- behind a leaf too: the mask looks a double-sided
-                    // surface up from the side the sun is on (ShadowMask.slang, ShadowMapResolve.slang).
-                    lightShadow = shadowFactor;
-                }
-                else if (allowLocalShadows && lightType != 0 && local_light_shadow_map(ubo, i, light, worldPos, (dot(n, l) < 0.0) ? -n : n, l, shadowMapNoise, lightShadow))
-                {
-                    // A local light's shadow map (Settings > Local Light Shadows: Shadow Maps) instead of its shadow ray.
-                    shadowMapped = true;
-                }
-                else if (rtShadows && light_casts_shadows(light))
-                {
-                    if (backLit && i == ubo.shadowMaskLightIndex)
+                    if (areaLight)
                     {
-                        // The sun behind a leaf without the mask: its own ray from the back side, whatever the shadow-ray budget.
-                        if (trace_shadow_ray(ubo, worldPos - n * (0.02 * ubo.unitsPerMeter), l, maxDist, allowRayQuery))
-                            lightShadow = 0.0;
+                        PBRInfo rectInputs = PBRInfo(1.0, NdotV, 1.0, 1.0, 1.0, perceptualRoughness, metallic, specularEnvironmentR0,
+                                                     specularEnvironmentR90, alphaRoughness, diffuseColor, specularColor);
+                        rectLight = hasLobes ? evaluateRectLightLobes(rectInputs, lobeShading, light, worldPos, n, v)
+                                             : evaluateRectLight(rectInputs, light, worldPos, n, v);
+                        if (all(rectLight <= 0.0))
+                            continue;
+                        const float3 lightVec = light.position.xyz - worldPos;
+                        maxDist = length(lightVec);
+                        l = lightVec / max(maxDist, 1e-6);
                     }
-                    else if ((lightType == 0 || (attenuation * light.color.w > 0.001)) &&
-                             (shadowThreshold <= 0.0 || light_shadow_priority(light, worldPos) >= shadowThreshold))
+                    else if (lightType == 0) // Directional Light
                     {
-                        // Any additional directional lights (moon, secondary suns) or any punctual light within range
-                        float3 shadowNormal = (dot(n, l) < 0.0) ? -n : n;
-                        float3 shadowOrigin = worldPos + shadowNormal * raster_surface_bias(ubo, worldPos, 0.02 * ubo.unitsPerMeter);
-                        // Keep the single center ray for the default. Sample the source disc only on request.
-                        uint count = (lightType == 1u || lightType == 2u) ? clamp(uint(light.spotParams.w), 1u, 16u) : 1u;
-                        if (count > 1u)
+                        l = normalize(light.direction.xyz);
+                        attenuation = cloud_shadow(ubo, worldPos, i, l); // the clouds' shadow (the sun / moon of a procedural sky)
+                        light.color.rgb *= water_sunlight(ubo, worldPos, l); // (in water: dimmed on its way down)
+                    }
+#ifdef NOX_CUSTOM_LIT
+                    else if (is_area_light(lightType)) // a rect / disc light on a Custom Lit surface: from its centre (CustomLit.slang)
+                    {
+                        float distance;
+                        attenuation = custom_lit_area_attenuation(light, worldPos, l, distance);
+                        maxDist = distance;
+                    }
+#endif
+                    else // Point (1) or Spot (2): inverse square held at the source radius, range window, cone (shaderIO.h)
+                    {
+                        float3 lightVec = light.position.xyz - worldPos;
+                        float distance = length(lightVec);
+                        l = distance > 0.0001 ? lightVec / distance : float3(0.0, 1.0, 0.0);
+                        maxDist = distance;
+                        attenuation = light_distance_attenuation(light, distance) * light_spot_attenuation(light, l);
+                    }
+
+                    if (attenuation <= 0.0)
+                    {
+                        continue;
+                    }
+
+                    float NdotL_raw = dot(n, l);
+#ifdef NOX_CUSTOM_LIT
+                    // A Custom Lit surface gets the lights it faces away from too (wrap lighting, rims), in shadow (its own side).
+                    if (NdotL_raw <= 0.0)
+                    {
+                        directLighting += custom_lit_light(customPixel.slot, customSurface,
+                                                           custom_lit_make_light(l, light.color.rgb * light.color.w * attenuation, 0.0, maxDist, min(lightType, 3u)));
+                        continue;
+                    }
+                    const bool backLit = false;
+#else
+                    const float NdotL_signed = NdotL_raw;
+                    bool isDoubleSided = gbuffer_double_sided(materialSample.a);
+                    const bool backLit = isDoubleSided && !subsurface && NdotL_raw < 0.0;
+                    if (backLit)
+                    {
+                        // Translucent thin cloth / foliage: the light behind comes through by the material's diffuse transmission
+                        NdotL_raw = -NdotL_raw * gbuffer_back_light(materialSample.a);
+                    }
+
+                    if (NdotL_raw <= 0.0 && !subsurface && !areaLight)
+                    {
+                        continue;
+                    }
+#endif
+
+                    // The side of the surface the light is on (an area light may stand behind the plane at its centre and still reach over it).
+                    const float3 lightSideNormal = (!areaLight && dot(n, l) < 0.0) ? -n : n;
+                    float lightShadow = 1.0;
+                    bool shadowMapped = false; // by a shadow map: contact shadows add the detail its texels miss
+                    if (i == ubo.shadowMaskLightIndex && shadowMaskValid && (rtShadows || sunShadowMaps))
+                    {
+                        shadowMapped = sunShadowMaps;
+                        // The sun (the first directional light) uses the shadow mask -- behind a leaf too: the mask looks a double-sided
+                        // surface up from the side the sun is on (ShadowMask.slang, ShadowMapResolve.slang).
+                        lightShadow = shadowFactor;
+                    }
+                    else if (allowLocalShadows && lightType != 0 && local_light_shadow_map(ubo, i, light, worldPos, lightSideNormal, l, shadowMapNoise, lightShadow))
+                    {
+                        // A local light's shadow map (Settings > Local Light Shadows: Shadow Maps) instead of its shadow ray.
+                        shadowMapped = true;
+                    }
+                    else if (areaLight)
+                    {
+                        // Its shadow rays; over the shadow-ray budget: unshadowed.
+                        if (light_casts_shadows(light) && light_shadow_priority(light, worldPos) >= shadowThreshold)
+                            lightShadow = rect_light_visibility(ubo, light, worldPos, worldPos + n * raster_surface_bias(ubo, worldPos, 0.02 * ubo.unitsPerMeter),
+                                                                uint2(pixelCoord), pushConstant.frameIndex, allowRayQuery);
+                    }
+                    else if (rtShadows && light_casts_shadows(light))
+                    {
+                        if (backLit && i == ubo.shadowMaskLightIndex)
                         {
-                            float visible = 0.0;
-                            [loop]
-                            for (uint j = 0; j < count; ++j)
-                            {
-                                const float2 uv = float2((float(j) + 0.5) / float(count), frac(shadowMapNoise + float(j) * 0.618033989));
-                                const LightPointSample sample = sample_light_point(light, shadowOrigin, uv);
-                                visible += trace_shadow_ray(ubo, shadowOrigin, sample.direction, sample.distance, allowRayQuery) ? 0.0 : 1.0;
-                            }
-                            lightShadow = visible / float(count);
+                            // The sun behind a leaf without the mask: its own ray from the back side, whatever the shadow-ray budget.
+                            if (trace_shadow_ray(ubo, worldPos - n * (0.02 * ubo.unitsPerMeter), l, maxDist, allowRayQuery))
+                                lightShadow = 0.0;
                         }
-                        else if (trace_shadow_ray(ubo, shadowOrigin, l, maxDist, allowRayQuery))
-                            lightShadow = 0.0;
+                        else if ((lightType == 0 || (attenuation * light.color.w > 0.001)) &&
+                                 (shadowThreshold <= 0.0 || light_shadow_priority(light, worldPos) >= shadowThreshold))
+                        {
+                            // Any additional directional lights (moon, secondary suns) or any punctual light within range
+                            float3 shadowNormal = (dot(n, l) < 0.0) ? -n : n;
+                            float3 shadowOrigin = worldPos + shadowNormal * raster_surface_bias(ubo, worldPos, 0.02 * ubo.unitsPerMeter);
+                            // Keep the single center ray for the default. Sample the source disc only on request.
+                            uint count = (lightType == 1u || lightType == 2u) ? clamp(uint(light.spotParams.w), 1u, 16u) : 1u;
+                            if (count > 1u)
+                            {
+                                float visible = 0.0;
+                                [loop]
+                                for (uint j = 0; j < count; ++j)
+                                {
+                                    const float2 uv = float2((float(j) + 0.5) / float(count), frac(shadowMapNoise + float(j) * 0.618033989));
+                                    const LightPointSample sample = sample_light_point(light, shadowOrigin, uv);
+                                    visible += trace_shadow_ray(ubo, shadowOrigin, sample.direction, sample.distance, allowRayQuery) ? 0.0 : 1.0;
+                                }
+                                lightShadow = visible / float(count);
+                            }
+                            else if (trace_shadow_ray(ubo, shadowOrigin, l, maxDist, allowRayQuery))
+                                lightShadow = 0.0;
+                        }
                     }
-                }
 
-                // Contact shadows (Settings > Contact Shadows) on what a shadow map lit.
-                if (shadowMapped && lightShadow > 0.0 && ubo.contactShadowLength > 0.0)
-                    lightShadow *= contact_shadow(ubo, depthTex, pushConstant.viewportSize, worldPos, (dot(n, l) < 0.0) ? -n : n, l, maxDist,
-                                                  frac(shadowMapNoise + 0.5));
+                    // Contact shadows (Settings > Contact Shadows) on what a shadow map lit.
+                    if (shadowMapped && lightShadow > 0.0 && ubo.contactShadowLength > 0.0)
+                        lightShadow *= contact_shadow(ubo, depthTex, pushConstant.viewportSize, worldPos, lightSideNormal, l, maxDist,
+                                                      frac(shadowMapNoise + 0.5));
 
-                float3 h = normalize(l + v);
+                    if (areaLight)
+                    {
+                        directLighting += rectLight * lightShadow;
+                        continue;
+                    }
 
-                float NdotL = clamp(NdotL_raw, 0.001, 1.0);
-                float NdotH = clamp(dot(n, h), 0.0, 1.0);
-                float LdotH = clamp(dot(l, h), 0.0, 1.0);
-                float VdotH = clamp(dot(v, h), 0.0, 1.0);
+                    float3 h = normalize(l + v);
 
-                PBRInfo pbrInputs = PBRInfo(
-                    NdotL,
-                    NdotV,
-                    NdotH,
-                    LdotH,
-                    VdotH,
-                    perceptualRoughness,
-                    metallic,
-                    specularEnvironmentR0,
-                    specularEnvironmentR90,
-                    alphaRoughness,
-                    diffuseColor,
-                    specularColor
-                );
+                    float NdotL = clamp(NdotL_raw, 0.001, 1.0);
+                    float NdotH = clamp(dot(n, h), 0.0, 1.0);
+                    float LdotH = clamp(dot(l, h), 0.0, 1.0);
+                    float VdotH = clamp(dot(v, h), 0.0, 1.0);
 
-                float3 lightRadiance = light.color.rgb * light.color.w * attenuation * lightShadow;
+                    PBRInfo pbrInputs = PBRInfo(
+                        NdotL,
+                        NdotV,
+                        NdotH,
+                        LdotH,
+                        VdotH,
+                        perceptualRoughness,
+                        metallic,
+                        specularEnvironmentR0,
+                        specularEnvironmentR90,
+                        alphaRoughness,
+                        diffuseColor,
+                        specularColor
+                    );
+
+                    float3 lightRadiance = light.color.rgb * light.color.w * attenuation * lightShadow;
 #ifdef NOX_CUSTOM_LIT
-                directLighting += custom_lit_light(customPixel.slot, customSurface,
-                                                   custom_lit_make_light(l, light.color.rgb * light.color.w * attenuation, lightShadow, maxDist, min(lightType, 3u)));
+                    directLighting += custom_lit_light(customPixel.slot, customSurface,
+                                                       custom_lit_make_light(l, light.color.rgb * light.color.w * attenuation, lightShadow, maxDist, min(lightType, 3u)));
 #else
-                // Light through a leaf or cloth from behind is diffuse: no specular highlight on the side it leaves.
-                if (backLit)
-                    directLighting += NdotL * lightRadiance * diffuse(pbrInputs);
-                else if (toon) // the light and its shadow banded together (ToonShading.slang)
-                    directLighting += toon_direct_light(ubo, toonSettings, diffuseColor, baseColor, metallic, n, v, l, NdotL, lightShadow,
-                                                        light.color.rgb * light.color.w * attenuation);
-                else if (subsurface) // wrap diffuse + backlit transmission scatter (SubsurfaceShading.slang, step R1)
-                    directLighting += subsurface_direct_light(subsurfaceSettings, pbrInputs, n, v, l, NdotL_signed, lightShadow,
-                                                              light.color.rgb * light.color.w * attenuation);
-                else if (hasLobes)
-                    directLighting += evaluateDirectLightLobes(ubo, pbrInputs, lobeShading, n, v, l, lightRadiance);
-                else
-                    directLighting += evaluateDirectLight(pbrInputs, lightRadiance);
+                    // Light through a leaf or cloth from behind is diffuse: no specular highlight on the side it leaves.
+                    if (backLit)
+                        directLighting += NdotL * lightRadiance * diffuse(pbrInputs);
+                    else if (toon) // the light and its shadow banded together (ToonShading.slang)
+                        directLighting += toon_direct_light(ubo, toonSettings, diffuseColor, baseColor, metallic, n, v, l, NdotL, lightShadow,
+                                                            light.color.rgb * light.color.w * attenuation);
+                    else if (subsurface) // wrap diffuse + backlit transmission scatter (SubsurfaceShading.slang, step R1)
+                        directLighting += subsurface_direct_light(subsurfaceSettings, pbrInputs, n, v, l, NdotL_signed, lightShadow,
+                                                                  light.color.rgb * light.color.w * attenuation);
+                    else if (hasLobes)
+                        directLighting += evaluateDirectLightLobes(ubo, pbrInputs, lobeShading, n, v, l, lightRadiance);
+                    else
+                        directLighting += evaluateDirectLight(pbrInputs, lightRadiance);
 #endif
+                }
             }
         }
 
@@ -755,15 +771,15 @@
         );
         // The raster probe volume (Diffuse GI: Raster Probe Volume): gather the 8 surrounding probes once and reuse for both
         // reflections (sky visibility + occluded room bounce) and diffuse irradiance below.
-        IrradianceVolumeSample volumeSample;
+        IrradianceVolumeLight volumeSample;
         const bool hasVolumeSample = pushConstant.diffuseGIMode == 4 &&
-                                     irradiance_volume_gather(ubo, worldPos, n, volumeSample);
+                                     irradiance_volume_light(ubo, worldPos, n, environmentReflection, volumeSample);
         float volumeSkyVisibility = 1.0;
         float3 volumeOccludedRadiance = float3(0.0);
         if (hasVolumeSample)
         {
-            volumeSkyVisibility = lerp(1.0, irradiance_volume_sky_visibility(volumeSample, environmentReflection), volumeSample.weight);
-            volumeOccludedRadiance = irradiance_volume_radiance(volumeSample, environmentReflection);
+            volumeSkyVisibility = lerp(1.0, volumeSample.skyVisibility, volumeSample.weight);
+            volumeOccludedRadiance = volumeSample.reflected;
         }
         IBLResult ibl = getIBLContributionOccluded(ubo, iblInputs, n, environmentReflection, occlusion, worldPos, volumeSkyVisibility,
                                                    volumeOccludedRadiance); // the reflection probes too
@@ -815,7 +831,7 @@
             // The irradiance volume (Diffuse GI: Raster Probe Volume, no rays): inside its box, over the environment's irradiance.
             if (hasVolumeSample)
             {
-                const float3 volumeIrradiance = irradiance_volume_radiance(volumeSample, n);
+                const float3 volumeIrradiance = volumeSample.diffuse;
                 ambientDiffuse = lerp(ambientDiffuse, volumeIrradiance * diffuseColor, volumeSample.weight);
                 specularOcclusion = volumeSkyVisibility;
             }
@@ -1125,6 +1141,17 @@
     ) : SV_Target0
     {
         return evaluateDeferredLighting(input, pushConstant, false, false, true, true, false, false, PixelsPlain);
+    }
+
+    // The same without the rect and disc lights' shading: while the frame has none (Renderer::frameHasAreaLights). It needs fewer registers,
+    // so the GPU works on more pixels at a time.
+    [shader("fragment")]
+    float4 fragMainRasterPlainNoArea(
+        MSOutput input,
+        uniform PushConstantDeferredLighting pushConstant
+    ) : SV_Target0
+    {
+        return evaluateDeferredLighting(input, pushConstant, false, false, true, false, false, false, PixelsPlain);
     }
 
     [shader("fragment")]

@@ -416,7 +416,11 @@ struct DDGICascade
     int32_t shiftZ;
 };
 
-struct UniformBufferObject 
+#ifdef __SLANG__
+struct UniformBufferData
+#else
+struct UniformBufferObject
+#endif
 {
     mat4 view;
     mat4 proj; // Jittered projection (for rasterization)
@@ -574,12 +578,12 @@ struct UniformBufferObject
     uint32_t screenGIDistanceTextureIndex;
     // Last frame's screen-probe GI for the RT reflections' hits: they read it instead of this frame's, so the reflection pass need not
     // wait for the screen probes (async compute) and runs beside them. Its result and distance (0xFFFFFFFF: none -- the first frame,
-    // a reset), the jittered view-projection and camera position it was rendered with. screenGIPrevious 1 makes sample_screen_gi read
-    // these instead of this frame's (0 in the uploaded uniforms; Reflection.slang sets it on its own copy).
+    // a reset), the jittered view-projection and camera position it was rendered with (sample_screen_gi reads these instead of this
+    // frame's after g_screenGIPrevious = true, SceneGI.slang).
     uint32_t screenGIPreviousTextureIndex;
     uint32_t screenGIPreviousDistanceTextureIndex;
-    uint32_t screenGIPrevious;
-    uint32_t screenGIPreviousPadding;
+    uint32_t screenGIPreviousPadding0;
+    uint32_t screenGIPreviousPadding1;
     mat4 screenGIPreviousViewProj;
     vec4 screenGIPreviousCameraPos;
     // The light the RT shadow mask is for (the first directional light, the sun); 0xFFFFFFFF: none, every light traces its own.
@@ -735,6 +739,17 @@ struct UniformBufferObject
     // 0: none, every light is asked.
     uint64_t lightGridReference;
 };
+
+#ifdef __SLANG__
+// What the shaders hold as `ubo` (loadUbo, ShaderHelpers.slang). On Vulkan the address: each value is read where it is used. Loaded as a
+// whole, every value a shader uses anywhere stayed in registers from its first line to its last -- the deferred lighting needed all 255
+// the GPU has, and then only a few groups of pixels fit on it at a time.
+#ifdef NOX_VULKAN
+typealias UniformBufferObject = UniformBufferData*;
+#else
+typealias UniformBufferObject = UniformBufferData;
+#endif
+#endif
 
 // The light grid (LightGrid.slang): the view in tiles and depth slices (the first from the eye to firstDepth, each further one a fixed
 // factor deeper, the last without end); per cluster `words` words, one bit per light of the light buffer.

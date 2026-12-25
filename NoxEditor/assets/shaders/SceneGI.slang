@@ -10,12 +10,15 @@
 #include "DDGICommon.slang"
 #include "IrradianceVolumeCommon.slang"
 
+// Set by a shader (Reflection.slang) before it shades a ray's hit: sample_screen_gi reads last frame's screen-probe GI.
+static bool g_screenGIPrevious = false;
+
 // The screen-probe GI of the surface at worldPos, if the camera sees that surface at the pixel worldPos lands on. With
-// ubo.screenGIPrevious: last frame's result, the camera as it was then (the RT reflections: Reflection.slang).
+// g_screenGIPrevious: last frame's result, the camera as it was then (the RT reflections: Reflection.slang).
 bool sample_screen_gi(UniformBufferObject ubo, float3 worldPos, out float3 irradiance)
 {
     irradiance = float3(0.0);
-    const bool previous = ubo.screenGIPrevious != 0;
+    const bool previous = g_screenGIPrevious;
     const uint giIndex = previous ? ubo.screenGIPreviousTextureIndex : ubo.screenGITextureIndex;
     const uint distanceIndex = previous ? ubo.screenGIPreviousDistanceTextureIndex : ubo.screenGIDistanceTextureIndex;
     if (giIndex == 0xFFFFFFFF || distanceIndex == 0xFFFFFFFF)

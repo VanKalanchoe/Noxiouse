@@ -746,20 +746,14 @@ namespace Nox
                 const bool needsRayQuery = uniformData.enableRTShadows != 0 && uniformData.tlasDeviceAddress != 0;
                 const bool needsDDGI = m_debugMode != 0 || lightingPush.diffuseGIMode == 1 || uniformData.enableDDGI != 0;
                 const bool needsLocalShadows = uniformData.localShadowsReference != 0 && uniformData.localShadowLightViewsReference != 0;
-                bool needsAreaLights = false;
-                for (const shaderio::LightData& light : m_lightBufferObjects)
-                {
-                    if (light.position.w >= 2.5f)
-                    {
-                        needsAreaLights = true;
-                        break;
-                    }
-                }
+                const bool needsAreaLights = frameHasAreaLights();
                 const bool needsExtendedShading = m_gpuScene.GetExtendedShadingMaterialCount() > 0;
                 const bool useRasterLean = !needsRayQuery && !needsDDGI && !needsLocalShadows && !needsAreaLights && !needsExtendedShading &&
                                            m_deferredLightingRasterLeanPipeline;
                 const bool split = !useRasterLean && !needsRayQuery && !needsDDGI && m_deferredLightingRasterPlainPipeline && m_deferredLightingRasterExtendedPipeline;
-                const nri::Pipeline& lightingPipe = split         ? m_deferredLightingRasterPlainPipeline
+                const nri::Pipeline& plainPipe = (!needsAreaLights && m_deferredLightingRasterPlainNoAreaPipeline) ? m_deferredLightingRasterPlainNoAreaPipeline
+                                                                                                                  : m_deferredLightingRasterPlainPipeline;
+                const nri::Pipeline& lightingPipe = split         ? plainPipe
                                                   : useRasterLean ? m_deferredLightingRasterLeanPipeline
                                                   : (!needsRayQuery && m_deferredLightingNoRTPipeline) ? m_deferredLightingNoRTPipeline
                                                                                                         : m_deferredLightingPipeline;

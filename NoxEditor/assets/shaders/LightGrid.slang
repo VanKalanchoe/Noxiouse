@@ -66,4 +66,43 @@ bool light_next(UniformBufferObject ubo, inout LightCursor cursor, out uint inde
     return true;
 }
 
+// The same lights 64 at a time, for a loop that does much per light: round `chunk` (0, 1 ... light_chunks(ubo) - 1) gives the bits of the
+// lights chunk x 64 ... + 63, light_pop takes them one by one. No memory read and no loop within the loop while they are gone through:
+// in the deferred lighting stepping through light_next's cost as much as the lamps' falloff (0.6 ms at 2560x1440 on an RTX 3070).
+uint light_chunks(UniformBufferObject ubo)
+{
+    return (ubo.lightCount + 63u) / 64u;
+}
+
+uint2 light_bits(UniformBufferObject ubo, LightCursor cursor, uint chunk)
+{
+    const uint left = ubo.lightCount - chunk * 64u;
+    uint2 bits = uint2(left >= 32u ? 0xFFFFFFFFu : (1u << left) - 1u, left >= 64u ? 0xFFFFFFFFu : left > 32u ? (1u << (left - 32u)) - 1u : 0u);
+    if (cursor.gridReference != 0)
+    {
+        const uint offset = cursor.bitsOffset + chunk * 8u;
+        bits.x &= LoadRaw<uint>(cursor.gridReference, offset);
+        if (bits.y != 0u) // (a word of its own: the grid has only as many as the lights need)
+            bits.y &= LoadRaw<uint>(cursor.gridReference, offset + 4u);
+    }
+    return bits;
+}
+
+// The next light of `bits` (not both 0), taken out of them.
+uint light_pop(inout uint2 bits, uint chunk)
+{
+    uint index;
+    if (bits.x != 0u)
+    {
+        index = firstbitlow(bits.x);
+        bits.x &= bits.x - 1u;
+    }
+    else
+    {
+        index = 32u + firstbitlow(bits.y);
+        bits.y &= bits.y - 1u;
+    }
+    return chunk * 64u + index;
+}
+
 #endif

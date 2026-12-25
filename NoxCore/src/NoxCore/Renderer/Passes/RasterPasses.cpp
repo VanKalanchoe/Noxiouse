@@ -792,31 +792,18 @@ namespace Nox
                                    pathTracerNRDNeedsVelocity || m_debugMode == 15 || inspectVelocity || m_postEffects.MotionBlur;
         m_frame.gbufferVelocityWritten = writeVelocity;
 
-        const bool useVirtualTextures = m_virtualTextures.HasRegisteredTextures();
-        const bool hasSkinnedMeshes = m_frame.computeSkinningAdded || !m_boneMatrices.empty();
-        const bool useStaticLean = !useVirtualTextures && !hasSkinnedMeshes && !m_voxelsDrawn && m_gpuScene.GetExtendedShadingMaterialCount() == 0;
-        nri::Pipeline* gbufferPipeline = nullptr;
-        if (useVirtualTextures)
-            gbufferPipeline = writeVelocity ? (m_gbufferPipeline ? &m_gbufferPipeline : nullptr) : (m_gbufferPipelineNoVelocity ? &m_gbufferPipelineNoVelocity : nullptr);
-        else if (useStaticLean)
-            gbufferPipeline = writeVelocity ? (m_gbufferPipelineStaticNoVT ? &m_gbufferPipelineStaticNoVT : (m_gbufferPipelineNoVT ? &m_gbufferPipelineNoVT : (m_gbufferPipeline ? &m_gbufferPipeline : nullptr)))
-                                            : (m_gbufferPipelineNoVelocityStaticNoVT ? &m_gbufferPipelineNoVelocityStaticNoVT : (m_gbufferPipelineNoVelocityNoVT ? &m_gbufferPipelineNoVelocityNoVT : (m_gbufferPipelineNoVelocity ? &m_gbufferPipelineNoVelocity : nullptr)));
-        else
-            gbufferPipeline = writeVelocity ? (m_gbufferPipelineNoVT ? &m_gbufferPipelineNoVT : (m_gbufferPipeline ? &m_gbufferPipeline : nullptr))
-                                            : (m_gbufferPipelineNoVelocityNoVT ? &m_gbufferPipelineNoVelocityNoVT : (m_gbufferPipelineNoVelocity ? &m_gbufferPipelineNoVelocity : nullptr));
-        // While a material has a material graph: the resolve compiled with the project's graphs (CustomLitPasses.cpp; one shader for
-        // every material, the graph a pixel's material names called by its slot). Without one, the plain resolve: no graph code costs.
-        if (m_gpuScene.GetGraphMaterialCount() > 0 && m_gbufferGraphPipeline && m_gbufferGraphPipelineNoVelocity)
-        {
-            if (useStaticLean && m_gbufferGraphPipelineStaticNoVT && m_gbufferGraphPipelineNoVelocityStaticNoVT)
-                gbufferPipeline = writeVelocity ? &m_gbufferGraphPipelineStaticNoVT : &m_gbufferGraphPipelineNoVelocityStaticNoVT;
-            else if (!useVirtualTextures && m_gbufferGraphPipelineNoVT && m_gbufferGraphPipelineNoVelocityNoVT)
-                gbufferPipeline = writeVelocity ? &m_gbufferGraphPipelineNoVT : &m_gbufferGraphPipelineNoVelocityNoVT;
-            else
-                gbufferPipeline = writeVelocity ? &m_gbufferGraphPipeline : &m_gbufferGraphPipelineNoVelocity;
-        }
+        // Two draws over the screen (GBufferMaterial.slang, resolve_plain): the plain pixels, then the rest while the scene has any. With
+        // material graphs their pixels are of the rest: the variant compiled with the project's graphs takes it (CustomLitPasses.cpp).
+        const size_t variant = GBufferResolvePipelines::Index(writeVelocity, m_virtualTextures.HasRegisteredTextures());
+        const bool useGraphs = m_gpuScene.GetGraphMaterialCount() > 0 && m_gbufferGraphPipelines;
+        const nri::Pipeline* plainPipeline = m_gbufferPipelines.Plain[variant] ? &m_gbufferPipelines.Plain[variant] : nullptr;
+        const nri::Pipeline* restPipeline = useGraphs ? &m_gbufferGraphPipelines.Rest[variant] : &m_gbufferPipelines.Rest[variant];
+        const bool hasRest = m_frame.computeSkinningAdded || !m_boneMatrices.empty() || !m_gpuScene.GetSkinnedInstances().empty() || m_voxelsDrawn ||
+                             m_gpuScene.GetExtendedShadingMaterialCount() > 0 || m_gpuScene.GetGraphMaterialCount() > 0;
+        if (!hasRest || !*restPipeline)
+            restPipeline = nullptr;
         // (a scene of voxels only resolves too: their pixels are in the visibility buffer, Passes/VoxelPasses.cpp)
-        const bool resolveMaterials = gbufferPipeline && (!m_drawList.empty() || m_voxelsDrawn);
+        const bool resolveMaterials = plainPipeline && (!m_drawList.empty() || m_voxelsDrawn);
 
         // Texture streaming feedback starts empty every frame; the material resolve and the transparent pass fill it.
         if (resolveMaterials)
@@ -848,6 +835,33 @@ namespace Nox
                 });
         }
 
+        const auto makePush = [this, res = &resources](RGPassContext& context, bool withHistory) // (withHistory: for the motion vectors)
+        {
+            shaderio::PushConstantVisibilityDebug gbufferPush{};
+            gbufferPush.matrixReference = bufferReadRef(m_uniformBuffers[frameIndex]);
+
+            bool hasBoneBuffers = frameIndex < m_boneBuffers.size() && static_cast<bool>(m_boneBuffers[frameIndex]);
+            bool hasBones = !m_boneMatrices.empty();
+            gbufferPush.boneMatrixReference = (hasBones && hasBoneBuffers) ? bufferReadRef(m_boneBuffers[frameIndex]) : 0;
+
+            if (m_frame.computeSkinningAdded && res->SkinnedVertices.IsValid())
+                gbufferPush.skinnedVertexReference = bufferReadRef(context.Buffer(res->SkinnedVertices));
+            if (withHistory && m_frame.skinnedHistoryValid && res->PreviousSkinnedVertices.IsValid())
+            {
+                gbufferPush.previousSkinnedVertexReference = bufferReadRef(context.Buffer(res->PreviousSkinnedVertices));
+                gbufferPush.skinnedHistoryValid = 1;
+            }
+
+            gbufferPush.visibilityTextureIndex = context.Slot(res->Visibility);
+            gbufferPush.depthTextureIndex = context.Slot(res->Depth);
+            gbufferPush.viewportSize = glm::vec2(static_cast<float>(m_frame.renderExtent.width), static_cast<float>(m_frame.renderExtent.height));
+            gbufferPush.debugMode = m_debugMode;
+            return gbufferPush;
+        };
+
+        if (resolveMaterials)
+            addMipFeedbackPass(makePush); // (before the resolve: with the culling's compute work, not a switch to it and back)
+
         // Decoupled material resolve, or only the clears when the scene has no meshes (entity IDs must read -1 for
         // picking, and later passes still find defined G-buffer contents).
         m_renderGraph.AddPass(resolveMaterials ? "G-Buffer" : "G-Buffer Clear", RGPassFlags::Raster,
@@ -863,9 +877,6 @@ namespace Nox
                     // resolved normal looked speckled/noisy only on curved geometry (docs/Backlog_2026.md, ortho sphere entry;
                     // this turned out to affect perspective too, since the instability has nothing to do with the projection).
                     builder.Read(resources.Depth);
-                    // Read and written: the shader skips the atomic when the slot already holds its mip.
-                    builder.Read(resources.MipFeedback);
-                    builder.Write(resources.MipFeedback);
                 }
                 ReadGpuScene(builder, resources);
                 ReadIfValid(builder, resources.SkinnedVertices);
@@ -882,17 +893,15 @@ namespace Nox
                     builder.ColorTarget(resources.GBufferVelocity, NRI_LOAD_OP_CLEAR, NRI_STORE_OP_STORE, { 0.0f, 0.0f, 0.0f, 0.0f }); // RG32F
                 builder.SetRenderArea(m_frame.renderExtent);
             },
-            [this, res = &resources, resolveMaterials, writeVelocity, gbufferPipeline](RGPassContext& context)
+            [this, makePush, resolveMaterials, writeVelocity, plainPipeline, restPipeline](RGPassContext& context)
             {
                 if (!resolveMaterials)
                     return;
 
                 nri::CommandBuffer& cmd = context.Cmd();
                 const uint32_t attachmentCount = writeVelocity ? 8u : 7u;
-                const float rw = static_cast<float>(m_frame.renderExtent.width);
-                const float rh = static_cast<float>(m_frame.renderExtent.height);
 
-                cmd.bindPipeline(NRI_PIPELINE_BIND_POINT_GRAPHICS, *gbufferPipeline);
+                cmd.bindPipeline(NRI_PIPELINE_BIND_POINT_GRAPHICS, *plainPipeline);
                 cmd.setCullMode(NRI_CULL_MODE_NONE);
                 cmd.setDepthTestEnable(false);
                 cmd.setDepthWriteEnable(false);
@@ -903,28 +912,46 @@ namespace Nox
                     cmd.setColorWriteMask(a, nri::ColorComponent::R | nri::ColorComponent::G | nri::ColorComponent::B | nri::ColorComponent::A);
                 }
 
-                shaderio::PushConstantVisibilityDebug gbufferPush{};
-                gbufferPush.matrixReference = bufferReadRef(m_uniformBuffers[frameIndex]);
-
-                bool hasBoneBuffers = frameIndex < m_boneBuffers.size() && static_cast<bool>(m_boneBuffers[frameIndex]);
-                bool hasBones = !m_boneMatrices.empty();
-                gbufferPush.boneMatrixReference = (hasBones && hasBoneBuffers) ? bufferReadRef(m_boneBuffers[frameIndex]) : 0;
-
-                if (m_frame.computeSkinningAdded && res->SkinnedVertices.IsValid())
-                    gbufferPush.skinnedVertexReference = bufferReadRef(context.Buffer(res->SkinnedVertices));
-                if (m_frame.skinnedHistoryValid && res->PreviousSkinnedVertices.IsValid())
-                {
-                    gbufferPush.previousSkinnedVertexReference = bufferReadRef(context.Buffer(res->PreviousSkinnedVertices));
-                    gbufferPush.skinnedHistoryValid = 1;
-                }
-
-                gbufferPush.visibilityTextureIndex = context.Slot(res->Visibility);
-                gbufferPush.depthTextureIndex = context.Slot(res->Depth);
-                gbufferPush.viewportSize = glm::vec2(rw, rh);
-                gbufferPush.debugMode = m_debugMode;
+                const shaderio::PushConstantVisibilityDebug gbufferPush = makePush(context, true);
                 cmd.pushData(&gbufferPush, sizeof(shaderio::PushConstantVisibilityDebug));
 
                 nri::drawMeshTasks(cmd, 1, 1, 1);
+                if (restPipeline)
+                {
+                    cmd.bindPipeline(NRI_PIPELINE_BIND_POINT_GRAPHICS, *restPipeline);
+                    cmd.pushData(&gbufferPush, sizeof(shaderio::PushConstantVisibilityDebug));
+                    nri::drawMeshTasks(cmd, 1, 1, 1);
+                }
+            });
+    }
+
+    void Renderer::addMipFeedbackPass(const std::function<shaderio::PushConstantVisibilityDebug(RGPassContext&, bool)>& makePush)
+    {
+        // Texture streaming: the resolve's own derivatives at one pixel of each 8x8 block (MipFeedback.slang). A pass of its own: inside the
+        // resolve the few pixels that report made every pixel a third dearer.
+        const FrameGraphResources& resources = m_renderGraph.GetBlackboard().Get<FrameGraphResources>();
+        const bool useGraphs = m_gpuScene.GetGraphMaterialCount() > 0 && m_gbufferGraphPipelines.MipFeedback;
+        const nri::Pipeline& pipeline = useGraphs ? m_gbufferGraphPipelines.MipFeedback : m_gbufferPipelines.MipFeedback;
+        if (!pipeline)
+            return;
+        m_renderGraph.AddPass("Mip Feedback", RGPassFlags::None,
+            [&](RGBuilder& builder)
+            {
+                builder.Read(resources.Visibility);
+                builder.Read(resources.Depth);
+                ReadGpuScene(builder, resources);
+                ReadIfValid(builder, resources.SkinnedVertices);
+                // Read and written: the shader skips the atomic when the slot already holds its mip.
+                builder.Read(resources.MipFeedback);
+                builder.Write(resources.MipFeedback);
+            },
+            [&pipeline, makePush, extent = m_frame.renderExtent](RGPassContext& context)
+            {
+                const shaderio::PushConstantVisibilityDebug push = makePush(context, false);
+                nri::CommandBuffer& cmd = context.Cmd();
+                cmd.bindPipeline(NRI_PIPELINE_BIND_POINT_COMPUTE, pipeline);
+                cmd.pushData(&push, sizeof(push));
+                cmd.dispatch((extent.width + 63) / 64, (extent.height + 63) / 64, 1); // (8x8 threads, each one block of 8x8 pixels)
             });
     }
 

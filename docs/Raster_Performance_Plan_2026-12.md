@@ -40,7 +40,25 @@ lamps and camera in Godot 4.8 Forward+; RTX 3070, 2560 x 1392, Vulkan, no upscal
 
 One effect alone costs about the same in both (ambient occlusion 0.3 / 0.45, reflections 1.0 / 1.0, bounce light 1.8 / 1.2, TAA 0.4 / 0.6). The
 gap is the base: our G-buffer resolve (2.2) alone takes longer than Godot's whole bare frame; lamp shadow lookups 1.1 against 0.2; glass 0.9.
-These three come next. Found on the way: lamp housings block their own lamps in our shadow maps (casters nearer than the near plane count).
+These three came next (below). Found on the way: lamp housings block their own lamps in our shadow maps (casters nearer than the near plane count).
+
+### After the work on materials, lamps and glass (2026-12-25, the picture unchanged)
+
+| GPU ms | Before | Now | Godot |
+|---|---|---|---|
+| Bare: models, textures, lamps, no shadows | 5.5 | 5.1 | 1.8 |
+| Bare with shadows | 6.6 | 5.9 | 2.0 |
+| All effects | 13.4 | 10.1-10.5 | 5.9 |
+| Pass: deferred lighting (all effects) | 3.9 | 2.2 | |
+| Pass: G-buffer resolve | 1.8 | 1.3 | |
+| Pass: glass | 1.1 | 0.6 | |
+
+- **The cause was registers, not arithmetic:** settings and instance data copied as a whole stay in registers from the first line of a shader
+  to its last; the lighting used all 255, so few pixels ran at a time. Read through addresses (Vulkan), light loops flat, area light code
+  only in frames with area lights, the material resolve in a plain and a rest draw, mip feedback in a compute pass of its own.
+- **Tried, no gain, left out:** separate glass shaders for simple glass. They used fewer registers and were slower (1.0-1.6 against 0.6 ms).
+- **What is left of 10.3 ms:** lighting 2.2, SSGI 1.4, G-buffer 1.3, SSR 0.6, glass 0.6, GTAO 0.5, light probe capture 0.4 while they fill.
+- **DirectX 12** is still much slower than Vulkan: 19-21 ms in the same place. It still copies the settings and instance data. Not looked into.
 
 ## Target
 RTX 3070, 2560 x 1392, Raster High, the slowest place of the lab (the firing desk). Now: 74 FPS with DLSS Quality (13.5 ms), 46 without

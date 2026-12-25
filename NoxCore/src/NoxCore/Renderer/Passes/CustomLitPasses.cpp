@@ -83,9 +83,17 @@ namespace Nox
         return desc;
     }
 
-    nri::Pipeline Renderer::buildMaterialGraphGBufferPipeline(bool forceCompile, bool writeVelocity, bool allowVirtualTextures, bool allowSkinning)
+    nri::Pipeline Renderer::buildMaterialGraphGBufferPipeline(bool forceCompile, bool writeVelocity, bool virtualTextures)
     {
-        nri::PipelineDesc desc = gbufferPipelineDesc(CustomLitShaders::GBufferSourcePath().generic_string(), writeVelocity, allowVirtualTextures, allowSkinning);
+        nri::PipelineDesc desc = gbufferPipelineDesc(CustomLitShaders::GBufferSourcePath().generic_string(), writeVelocity, virtualTextures, false);
+        desc.forceCompile = forceCompile;
+        desc.buildNow = true;
+        return createBuiltPipeline(desc);
+    }
+
+    nri::Pipeline Renderer::buildMaterialGraphMipFeedbackPipeline(bool forceCompile)
+    {
+        nri::PipelineDesc desc = mipFeedbackPipelineDesc(CustomLitShaders::GBufferSourcePath().generic_string());
         desc.forceCompile = forceCompile;
         desc.buildNow = true;
         return createBuiltPipeline(desc);
@@ -153,14 +161,13 @@ namespace Nox
             });
         };
 
-        std::array<std::future<nri::Pipeline>, 15> tasks = {
+        std::array<std::future<nri::Pipeline>, 14> tasks = {
             launch(shaders, [this, forceCompile]() { return buildCustomLitDeferredPipeline(forceCompile, m_rayTracingVoxels); }),
-            launch(graphs, [this, forceCompile]() { return buildMaterialGraphGBufferPipeline(forceCompile, true, true, true); }),
-            launch(graphs, [this, forceCompile]() { return buildMaterialGraphGBufferPipeline(forceCompile, false, true, true); }),
-            launch(graphs, [this, forceCompile]() { return buildMaterialGraphGBufferPipeline(forceCompile, true, false, true); }),
-            launch(graphs, [this, forceCompile]() { return buildMaterialGraphGBufferPipeline(forceCompile, false, false, true); }),
-            launch(graphs, [this, forceCompile]() { return buildMaterialGraphGBufferPipeline(forceCompile, true, false, false); }),
-            launch(graphs, [this, forceCompile]() { return buildMaterialGraphGBufferPipeline(forceCompile, false, false, false); }),
+            launch(graphs, [this, forceCompile]() { return buildMaterialGraphGBufferPipeline(forceCompile, true, true); }),
+            launch(graphs, [this, forceCompile]() { return buildMaterialGraphGBufferPipeline(forceCompile, false, true); }),
+            launch(graphs, [this, forceCompile]() { return buildMaterialGraphGBufferPipeline(forceCompile, true, false); }),
+            launch(graphs, [this, forceCompile]() { return buildMaterialGraphGBufferPipeline(forceCompile, false, false); }),
+            launch(graphs, [this, forceCompile]() { return buildMaterialGraphMipFeedbackPipeline(forceCompile); }),
             launch(graphs, [this, forceCompile]() { return buildMaterialGraphVisibilityPipeline(forceCompile, false); }),
             launch(graphs, [this, forceCompile]() { return buildMaterialGraphVisibilityPipeline(forceCompile, true); }),
             launch(graphs && m_isEditor, [this]() { return buildMaterialGraphEditorPipeline(false); }),
@@ -171,7 +178,7 @@ namespace Nox
             launch(shaders || graphs, [this, forceCompile, graphs]() { return buildCustomLitForwardPipeline(forceCompile, graphs, "fragMainRasterLean", false); })
         };
 
-        std::array<nri::Pipeline, 15> built;
+        std::array<nri::Pipeline, 14> built;
         std::exception_ptr firstError;
         for (size_t i = 0; i < tasks.size(); ++i)
         {
@@ -193,20 +200,17 @@ namespace Nox
             if (firstError)
                 std::rethrow_exception(firstError);
             m_customLitPipeline = std::move(built[0]);
-            m_gbufferGraphPipeline = std::move(built[1]);
-            m_gbufferGraphPipelineNoVelocity = std::move(built[2]);
-            m_gbufferGraphPipelineNoVT = std::move(built[3]);
-            m_gbufferGraphPipelineNoVelocityNoVT = std::move(built[4]);
-            m_gbufferGraphPipelineStaticNoVT = std::move(built[5]);
-            m_gbufferGraphPipelineNoVelocityStaticNoVT = std::move(built[6]);
-            m_visibilityGraphPipeline = std::move(built[7]);
-            m_shadowDepthMaskGraphPipeline = std::move(built[8]);
-            m_stableEntityDepthGraphPipeline = std::move(built[9]);
-            m_selectionMaskGraphPipeline = std::move(built[10]);
-            m_rayTracingOffsetGraphPipeline = std::move(built[11]);
-            m_transparentLitCustomPipeline = std::move(built[12]);
-            m_transparentLitCustomNoRTPipeline = std::move(built[13]);
-            m_transparentLitCustomRasterLeanPipeline = std::move(built[14]);
+            for (size_t i = 0; i < 4; ++i) // (as GBufferResolvePipelines::Index orders them)
+                m_gbufferGraphPipelines.Rest[i] = std::move(built[1 + i]);
+            m_gbufferGraphPipelines.MipFeedback = std::move(built[5]);
+            m_visibilityGraphPipeline = std::move(built[6]);
+            m_shadowDepthMaskGraphPipeline = std::move(built[7]);
+            m_stableEntityDepthGraphPipeline = std::move(built[8]);
+            m_selectionMaskGraphPipeline = std::move(built[9]);
+            m_rayTracingOffsetGraphPipeline = std::move(built[10]);
+            m_transparentLitCustomPipeline = std::move(built[11]);
+            m_transparentLitCustomNoRTPipeline = std::move(built[12]);
+            m_transparentLitCustomRasterLeanPipeline = std::move(built[13]);
         }
         catch (const std::exception& error)
         {
@@ -215,12 +219,7 @@ namespace Nox
             m_customLitStatus.Message = std::string("The Material Shaders did not compile: ") + error.what() +
                                         " (the Console / Nox.log has the compiler's message with the file and line).";
             m_customLitPipeline.reset();
-            m_gbufferGraphPipeline.reset();
-            m_gbufferGraphPipelineNoVelocity.reset();
-            m_gbufferGraphPipelineNoVT.reset();
-            m_gbufferGraphPipelineNoVelocityNoVT.reset();
-            m_gbufferGraphPipelineStaticNoVT.reset();
-            m_gbufferGraphPipelineNoVelocityStaticNoVT.reset();
+            m_gbufferGraphPipelines.reset();
             m_visibilityGraphPipeline.reset();
             m_shadowDepthMaskGraphPipeline.reset();
             m_stableEntityDepthGraphPipeline.reset();
@@ -313,19 +312,14 @@ namespace Nox
         {
             // No Material Shader and no material graph that compiles: no pipeline of theirs (nothing to compile, no pass); materials
             // naming one are Default Lit / keep their own values.
-            if (m_customLitPipeline || m_transparentLitCustomPipeline || m_gbufferGraphPipeline)
+            if (m_customLitPipeline || m_transparentLitCustomPipeline || m_gbufferGraphPipelines)
             {
                 m_device.waitIdle();
                 m_customLitPipeline.reset();
                 m_transparentLitCustomPipeline.reset();
                 m_transparentLitCustomNoRTPipeline.reset();
                 m_transparentLitCustomRasterLeanPipeline.reset();
-                m_gbufferGraphPipeline.reset();
-                m_gbufferGraphPipelineNoVelocity.reset();
-                m_gbufferGraphPipelineNoVT.reset();
-                m_gbufferGraphPipelineNoVelocityNoVT.reset();
-                m_gbufferGraphPipelineStaticNoVT.reset();
-                m_gbufferGraphPipelineNoVelocityStaticNoVT.reset();
+                m_gbufferGraphPipelines.reset();
                 m_visibilityGraphPipeline.reset();
                 m_shadowDepthMaskGraphPipeline.reset();
                 m_stableEntityDepthGraphPipeline.reset();
@@ -345,14 +339,14 @@ namespace Nox
         }
 
         const bool written = CustomLitShaders::WriteGenerated(paths, sources, graphPaths, graphSources);
-        if (!written && !slotsChanged && (m_customLitPipeline || m_gbufferGraphPipeline || !m_customLitStatus.Message.empty()))
+        if (!written && !slotsChanged && (m_customLitPipeline || m_gbufferGraphPipelines || !m_customLitStatus.Message.empty()))
         {
             // The same shader text as the last build (or its failure): nothing to compile. A graph's parameter defaults may have changed
             // (they are not in its code, so its layout is the same): the materials packed again with them.
             if (m_materialGraphPaths == graphPaths)
                 m_materialGraphPrograms = std::move(programs);
             NOX_CORE_INFO("Custom Lit / material graphs: no shader code changed (a parameter's default, or a layout change): nothing to compile");
-            updateRayTracingGraphMasks(m_gbufferGraphPipeline && GraphsUseRayTracing(m_materialGraphPrograms));
+            updateRayTracingGraphMasks(m_gbufferGraphPipelines && GraphsUseRayTracing(m_materialGraphPrograms));
             ++m_customLitStatus.Version;
             m_gpuMaterialsDirty = true;
             return;
@@ -450,12 +444,14 @@ namespace Nox
                     });
                 if (graphCount > 0 && !cancelled())
                 {
-                    nri::Pipeline gbuffer = buildMaterialGraphGBufferPipeline(false, true, true, true);
-                    nri::Pipeline gbufferNoVelocity = buildMaterialGraphGBufferPipeline(false, false, true, true);
-                    nri::Pipeline gbufferNoVT = buildMaterialGraphGBufferPipeline(false, true, false, true);
-                    nri::Pipeline gbufferNoVelocityNoVT = buildMaterialGraphGBufferPipeline(false, false, false, true);
-                    nri::Pipeline gbufferStaticNoVT = buildMaterialGraphGBufferPipeline(false, true, false, false);
-                    nri::Pipeline gbufferNoVelocityStaticNoVT = buildMaterialGraphGBufferPipeline(false, false, false, false);
+                    GBufferResolvePipelines gbuffer;
+                    for (const bool writeVelocity : { true, false })
+                    {
+                        for (const bool virtualTextures : { true, false })
+                            gbuffer.Rest[GBufferResolvePipelines::Index(writeVelocity, virtualTextures)] =
+                                buildMaterialGraphGBufferPipeline(false, writeVelocity, virtualTextures);
+                    }
+                    gbuffer.MipFeedback = buildMaterialGraphMipFeedbackPipeline(false);
                     // The Masked pipelines with the graphs' Opacity Mask, swapped in with the G-buffer resolve's (one set of slots).
                     nri::Pipeline visibility = buildMaterialGraphVisibilityPipeline(false, false);
                     nri::Pipeline shadowDepthMask = buildMaterialGraphVisibilityPipeline(false, true);
@@ -469,11 +465,6 @@ namespace Nox
                     build->StableDepth = std::move(stableDepth);
                     build->SelectionMask = std::move(selectionMask);
                     build->GBuffer = std::move(gbuffer);
-                    build->GBufferNoVelocity = std::move(gbufferNoVelocity);
-                    build->GBufferNoVT = std::move(gbufferNoVT);
-                    build->GBufferNoVelocityNoVT = std::move(gbufferNoVelocityNoVT);
-                    build->GBufferStaticNoVT = std::move(gbufferStaticNoVT);
-                    build->GBufferNoVelocityStaticNoVT = std::move(gbufferNoVelocityStaticNoVT);
                     build->Visibility = std::move(visibility);
                     build->ShadowDepthMask = std::move(shadowDepthMask);
                     build->GBufferDone = true;
@@ -529,7 +520,8 @@ namespace Nox
         if (!m_customLitBuild)
             return;
         CustomLitBuild& build = *m_customLitBuild;
-        nri::Pipeline deferred, forward, forwardNoRT, forwardRasterLean, gbuffer, gbufferNoVelocity, gbufferNoVT, gbufferNoVelocityNoVT, gbufferStaticNoVT, gbufferNoVelocityStaticNoVT, visibility, shadowDepthMask, stableDepth, selectionMask, rayTracingOffset;
+        nri::Pipeline deferred, forward, forwardNoRT, forwardRasterLean, visibility, shadowDepthMask, stableDepth, selectionMask, rayTracingOffset;
+        GBufferResolvePipelines gbuffer;
         bool failed, finished;
         std::string error;
         {
@@ -538,12 +530,7 @@ namespace Nox
             forward = std::move(build.Forward);
             forwardNoRT = std::move(build.ForwardNoRT);
             forwardRasterLean = std::move(build.ForwardRasterLean);
-            gbuffer = std::move(build.GBuffer);
-            gbufferNoVelocity = std::move(build.GBufferNoVelocity);
-            gbufferNoVT = std::move(build.GBufferNoVT);
-            gbufferNoVelocityNoVT = std::move(build.GBufferNoVelocityNoVT);
-            gbufferStaticNoVT = std::move(build.GBufferStaticNoVT);
-            gbufferNoVelocityStaticNoVT = std::move(build.GBufferNoVelocityStaticNoVT);
+            gbuffer = std::exchange(build.GBuffer, {});
             visibility = std::move(build.Visibility);
             shadowDepthMask = std::move(build.ShadowDepthMask);
             stableDepth = std::move(build.StableDepth);
@@ -560,12 +547,7 @@ namespace Nox
             {
                 // The slots and parameter layouts go with the G-buffer resolve's variant (the forward variant still running the old one
                 // leaves an unknown slot's material with its own values until its own build is done).
-                m_gbufferGraphPipeline = std::move(gbuffer);
-                m_gbufferGraphPipelineNoVelocity = std::move(gbufferNoVelocity);
-                m_gbufferGraphPipelineNoVT = std::move(gbufferNoVT);
-                m_gbufferGraphPipelineNoVelocityNoVT = std::move(gbufferNoVelocityNoVT);
-                m_gbufferGraphPipelineStaticNoVT = std::move(gbufferStaticNoVT);
-                m_gbufferGraphPipelineNoVelocityStaticNoVT = std::move(gbufferNoVelocityStaticNoVT);
+                m_gbufferGraphPipelines = std::move(gbuffer);
                 m_visibilityGraphPipeline = std::move(visibility);
                 m_shadowDepthMaskGraphPipeline = std::move(shadowDepthMask);
                 m_stableEntityDepthGraphPipeline = std::move(stableDepth);
@@ -642,15 +624,10 @@ namespace Nox
             // previous slots).
             if (!build.RayMasksOn || (build.RayPipelinesNeeded && !build.RayPipelinesInstalled))
                 updateRayTracingGraphMasks(false);
-            if (build.GraphCount == 0 && m_gbufferGraphPipeline)
+            if (build.GraphCount == 0 && m_gbufferGraphPipelines)
             {
                 m_device.waitIdle();
-                m_gbufferGraphPipeline.reset();
-                m_gbufferGraphPipelineNoVelocity.reset();
-                m_gbufferGraphPipelineNoVT.reset();
-                m_gbufferGraphPipelineNoVelocityNoVT.reset();
-                m_gbufferGraphPipelineStaticNoVT.reset();
-                m_gbufferGraphPipelineNoVelocityStaticNoVT.reset();
+                m_gbufferGraphPipelines.reset();
                 m_visibilityGraphPipeline.reset();
                 m_shadowDepthMaskGraphPipeline.reset();
                 m_stableEntityDepthGraphPipeline.reset();
@@ -1106,7 +1083,7 @@ namespace Nox
                 try
                 {
                     RayTracingPassPipelines pipelines = rayTask.get();
-                    if (m_gbufferGraphPipeline)
+                    if (m_gbufferGraphPipelines)
                         installRayTracingPassPipelines(std::move(pipelines), true, masksHash);
                     else
                         updateRayTracingGraphMasks(false);
@@ -1119,7 +1096,7 @@ namespace Nox
             }
             else
             {
-                updateRayTracingGraphMasks(m_gbufferGraphPipeline && wantsRayMasks);
+                updateRayTracingGraphMasks(m_gbufferGraphPipelines && wantsRayMasks);
             }
         }
         ++m_customLitStatus.Version;
@@ -1173,7 +1150,7 @@ namespace Nox
     {
         if (program)
             *program = nullptr;
-        if (path.empty() || !m_gbufferGraphPipeline)
+        if (path.empty() || !m_gbufferGraphPipelines)
             return 0xFFFFFFFFu;
         auto slotOf = [&](const std::string& graphPath) -> uint32_t
         {

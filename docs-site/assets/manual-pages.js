@@ -3682,7 +3682,7 @@ window.NOX_MANUAL_PAGES = [
             "1. **NoxEditor:** open the **Output Log** panel and click into the command field at its bottom, beside **Cmd** (during Play or not).",
             "2. **NoxEditor:** type `render.Quality Raster Medium` and press Enter. The preset is used for this run and not saved; `render.Quality` alone shows the current one.",
             "3. **NoxEditor:** type `render.Upscaler off` and press Enter to draw every pixel without DLSS; `native`, `quality`, `balanced`, `performance` and `ultra` are the other choices. With an NVIDIA card, `render.Upscaler quality fast` takes the faster DLSS model and `render.Upscaler quality best` goes back.",
-            "   To see what one effect costs, type `render.Feature` for the list, then for example `render.Feature ssgi off` and later `render.Feature ssgi on`. It holds until the program ends.",
+            "   To see what one effect costs, type `render.Feature` for the list, then for example `render.Feature ssgi off` and later `render.Feature ssgi on`. It holds until the program ends. `render.Feature pathtracer on` shows the path traced picture; it needs a **Ray Traced** quality.",
             "4. **NoxEditor:** press **F3** to see the frame rate and the time of each GPU pass.",
             "",
             "**Raster runs slowly?** Nox Stats lists *Last scene change*. If it always says *0 frames ago*, the thing at that place keeps the light probes around it busy: stop it, or give it a dark material and make it smaller than half a metre. Lamps with shadows cost the most where characters walk through their light: switch **Cast Shadows** off on small fill lights.",

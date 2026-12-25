@@ -3,10 +3,14 @@
 
 // Texture streaming feedback (§5.12): which mip the visible pixels want of each texture. One pixel per 8x8 tile reports,
 // a different one each frame (37 is coprime with 64, so 64 frames visit every pixel of the tile).
-bool isMipFeedbackPixel(int2 pixel, uint frame)
+uint2 mipFeedbackPixelOffset(uint frame)
 {
     const uint pick = (frame * 37u) & 63u;
-    return all((uint2(pixel) & 7u) == uint2(pick & 7u, pick >> 3u));
+    return uint2(pick & 7u, pick >> 3u);
+}
+bool isMipFeedbackPixel(int2 pixel, uint frame)
+{
+    return all((uint2(pixel) & 7u) == mipFeedbackPixelOffset(frame));
 }
 
 // The mip the UV derivatives ask of the texture, relative to the image it samples (the texture's resident mips): below 0

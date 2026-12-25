@@ -314,7 +314,11 @@ float3 volume_transmittance(float3 attenuationColor, float attenuationDistance, 
 // Cross-API UniformBufferObject loader (BDA on Vulkan, raw ByteAddressBuffer SRV on D3D12).
 UniformBufferObject loadUbo(uint64_t ref)
 {
-    return BufferRef<UniformBufferObject>(ref).Load(0);
+#ifdef NOX_VULKAN
+    return (UniformBufferData*)ref;
+#else
+    return BufferRef<UniformBufferData>(ref).Load(0);
+#endif
 }
 
 // Material textures (§5.12.2): every lookup of a material's texture -- raster, ray traced, path traced -- goes through these, by the
@@ -1213,7 +1217,61 @@ float2 material_texture_uv_delta(GpuMaterial material, int set, float2 mesh0, fl
 
 // Raster view of one GPU scene instance: the instance record joined with its transform, material and mesh (ray tracing
 // shaders read GpuRayTracingInstance instead).
-struct InstanceData
+interface IInstance
+{
+    property float4x4 modelMatrix { get; }
+    property float4x4 normalMatrix { get; }
+    property float4x4 previousModelMatrix { get; }
+    property uint32_t drawsOffset { get; }
+    property uint32_t boundsOffset { get; }
+    property uint32_t meshletCount { get; }
+    property uint32_t pageOffset { get; }
+    property uint32_t vertexColors { get; }
+    property float3 boundsMin { get; }
+    property float3 boundsMax { get; }
+    property float workflow { get; }
+    property float4 diffuseFactor { get; }
+    property float4 specularFactor { get; }
+    property float4 baseColorFactor { get; }
+    property uint32_t baseColorTextureIndex { get; }
+    property int32_t baseColorTextureSet { get; }
+    property float metallicFactor { get; }
+    property float roughnessFactor { get; }
+    property uint32_t metallicRoughnessTextureIndex { get; }
+    property int32_t physicalDescriptorTextureSet { get; }
+    property uint32_t normalTextureIndex { get; }
+    property int32_t normalTextureSet { get; }
+    property uint32_t occlusionTextureIndex { get; }
+    property int32_t occlusionTextureSet { get; }
+    property float3 emissiveFactor { get; }
+    property uint32_t emissiveTextureIndex { get; }
+    property int32_t emissiveTextureSet { get; }
+    property float emissiveStrength { get; }
+    property float transmissionFactor { get; }
+    property uint32_t transmissionTextureIndex { get; }
+    property int32_t transmissionTextureSet { get; }
+    property float ior { get; }
+    property float thickness { get; }
+    property float3 attenuationColor { get; }
+    property float attenuationDistance { get; }
+    property uint32_t alphaMode { get; }
+    property float alphaMaskCutoff { get; }
+    property uint32_t doubleSided { get; }
+    property uint32_t shadingModel { get; }
+    property float diffuseTransmission { get; }
+    property float depthBias { get; }
+    property float3[MaterialUVChannels] uvRow0 { get; }
+    property float3[MaterialUVChannels] uvRow1 { get; }
+    property uint32_t uvSources { get; }
+    property float normalScale { get; }
+    property float occlusionStrength { get; }
+    property uint32_t boneMatrixOffset { get; }
+    property uint32_t skinnedVertexOffset { get; }
+    property int entityID { get; }
+};
+
+// All of it as values: what a surface without an instance record is shaded with (a voxel: Material_TransparentLit_Mesh.slang).
+struct InstanceValues : IInstance
 {
     float4x4 modelMatrix;
     float4x4 normalMatrix;
@@ -1269,13 +1327,78 @@ struct InstanceData
     int entityID;
 };
 
-float2 instance_texture_uv(InstanceData instance, int set, float2 mesh0, float2 mesh1)
+// The scene's instances. On Vulkan the addresses of the four records, each value read where it is used: as values the matrices, the bounds
+// and the whole material were held in registers from the first line on (the G-buffer's plain resolve needed 166 for 96 now, and the
+// fewer a shader needs, the more pixels the GPU works on at a time).
+#ifdef NOX_VULKAN
+struct InstanceData : IInstance
+{
+    GpuInstance* instance;
+    GpuTransform* transform;
+    GpuMaterial* material;
+    GpuMesh* mesh;
+
+    property float4x4 modelMatrix { get { return transform.world; } }
+    property float4x4 normalMatrix { get { return transform.normal; } }
+    property float4x4 previousModelMatrix { get { return transform.previousWorld; } }
+    property uint32_t drawsOffset { get { return mesh.drawsOffset; } }
+    property uint32_t boundsOffset { get { return mesh.boundsOffset; } }
+    property uint32_t meshletCount { get { return mesh.meshletCount; } }
+    property uint32_t pageOffset { get { return mesh.pageOffset; } }
+    property uint32_t vertexColors { get { return mesh.flags & (GpuMeshVertexColors | GpuMeshVertexOcclusion); } }
+    property float3 boundsMin { get { return mesh.boundsMin; } }
+    property float3 boundsMax { get { return mesh.boundsMax; } }
+    property float workflow { get { return material.workflow; } }
+    property float4 diffuseFactor { get { return material.diffuseFactor; } }
+    property float4 specularFactor { get { return material.specularFactor; } }
+    property float4 baseColorFactor { get { return material.baseColorFactor; } }
+    property uint32_t baseColorTextureIndex { get { return material.baseColorTextureIndex; } }
+    property int32_t baseColorTextureSet { get { return material.baseColorTextureSet; } }
+    property float metallicFactor { get { return material.metallicFactor; } }
+    property float roughnessFactor { get { return material.roughnessFactor; } }
+    property uint32_t metallicRoughnessTextureIndex { get { return material.metallicRoughnessTextureIndex; } }
+    property int32_t physicalDescriptorTextureSet { get { return material.physicalDescriptorTextureSet; } }
+    property uint32_t normalTextureIndex { get { return material.normalTextureIndex; } }
+    property int32_t normalTextureSet { get { return material.normalTextureSet; } }
+    property uint32_t occlusionTextureIndex { get { return material.occlusionTextureIndex; } }
+    property int32_t occlusionTextureSet { get { return material.occlusionTextureSet; } }
+    property float3 emissiveFactor { get { return material.emissiveFactor; } }
+    property uint32_t emissiveTextureIndex { get { return material.emissiveTextureIndex; } }
+    property int32_t emissiveTextureSet { get { return material.emissiveTextureSet; } }
+    property float emissiveStrength { get { return material.emissiveStrength; } }
+    property float transmissionFactor { get { return material.transmissionFactor; } }
+    property uint32_t transmissionTextureIndex { get { return material.transmissionTextureIndex; } }
+    property int32_t transmissionTextureSet { get { return material.transmissionTextureSet; } }
+    property float ior { get { return material.ior; } }
+    property float thickness { get { return material.thickness; } }
+    property float3 attenuationColor { get { return material.attenuationColor; } }
+    property float attenuationDistance { get { return material.attenuationDistance; } }
+    property uint32_t alphaMode { get { return material.alphaMode; } }
+    property float alphaMaskCutoff { get { return material.alphaMaskCutoff; } }
+    property uint32_t doubleSided { get { return material.doubleSided; } }
+    property uint32_t shadingModel { get { return material.shadingModel; } }
+    property float diffuseTransmission { get { return material.diffuseTransmission; } }
+    property float depthBias { get { return material.depthBias; } }
+    property float3[MaterialUVChannels] uvRow0 { get { return material.uvRow0; } }
+    property float3[MaterialUVChannels] uvRow1 { get { return material.uvRow1; } }
+    property uint32_t uvSources { get { return material.uvSources; } }
+    property float normalScale { get { return material.normalScale; } }
+    property float occlusionStrength { get { return material.occlusionStrength; } }
+    property uint32_t boneMatrixOffset { get { return instance.boneMatrixOffset; } }
+    property uint32_t skinnedVertexOffset { get { return instance.skinnedVertexOffset; } }
+    property int entityID { get { return instance.entityID; } }
+};
+#else
+typealias InstanceData = InstanceValues;
+#endif
+
+float2 instance_texture_uv<I : IInstance>(I instance, int set, float2 mesh0, float2 mesh1)
 {
     const uint channel = min(uint(max(set, 0)), MaterialUVChannels - 1u);
     return uv_transform(instance.uvRow0[channel], instance.uvRow1[channel], ((instance.uvSources >> channel) & 1u) != 0u ? mesh1 : mesh0);
 }
 
-float2 instance_texture_uv_delta(InstanceData instance, int set, float2 mesh0, float2 mesh1)
+float2 instance_texture_uv_delta<I : IInstance>(I instance, int set, float2 mesh0, float2 mesh1)
 {
     const uint channel = min(uint(max(set, 0)), MaterialUVChannels - 1u);
     return uv_transform_delta(instance.uvRow0[channel], instance.uvRow1[channel], ((instance.uvSources >> channel) & 1u) != 0u ? mesh1 : mesh0);
@@ -1314,6 +1437,14 @@ struct SceneInstances
     {
         get
         {
+#ifdef NOX_VULKAN
+            InstanceData data;
+            data.instance = (GpuInstance*)instances.handle + slot;
+            data.transform = (GpuTransform*)transforms.handle + slot;
+            data.material = (GpuMaterial*)materials.handle + data.instance.materialIndex;
+            data.mesh = (GpuMesh*)meshes.handle + data.instance.meshIndex;
+            return data;
+#else
             GpuInstance instance = instances[slot];
             GpuTransform transform = transforms[slot];
             GpuMaterial material = materials[instance.materialIndex];
@@ -1373,6 +1504,7 @@ struct SceneInstances
             data.skinnedVertexOffset = instance.skinnedVertexOffset;
             data.entityID = instance.entityID;
             return data;
+#endif
         }
     }
 };

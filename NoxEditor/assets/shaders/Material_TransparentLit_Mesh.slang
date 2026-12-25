@@ -195,7 +195,7 @@ float3 rayHitNormal(GpuRayTracingInstance surface, uint primitive, float2 baryce
 // back instead); a mesh that is not closed falls back to a slab of the given thickness (out parallel to the way in). The ray
 // then goes on through the scene, past other see-through surfaces; a miss is the environment.
 NOX_NOINLINE
-float3 tracedRefraction(UniformBufferObject ubo, InstanceData instance, uint selfSlot, float3 position, float3 n, float3 v, float ior,
+float3 tracedRefraction<I : IInstance>(UniformBufferObject ubo, I instance, uint selfSlot, float3 position, float3 n, float3 v, float ior,
                         float modelScale, bool isReflection = false)
 {
     const float bias = 0.002 * ubo.unitsPerMeter;
@@ -284,7 +284,7 @@ float3 tracedRefraction(UniformBufferObject ubo, InstanceData instance, uint sel
     return environment.SampleLevel(samplerPrefiltered, travel, 0.0).rgb * ubo.scaleIBLAmbient * absorbed;
 }
 
-float3 getNormal(UniformBufferObject ubo, InstanceData instance, VSOutput vertIn, SamplerState samplerState, bool allowVirtualTextures = true)
+float3 getNormal<I : IInstance>(UniformBufferObject ubo, I instance, VSOutput vertIn, SamplerState samplerState, bool allowVirtualTextures = true)
 {
     // The G-buffer's decoding and tangent frame (normal_from_map): the per-pixel derivative frame and a blue channel taken as stored
     // flattened two-channel maps (the Bistro's headlight and spotlight lenses) into clear glass.
@@ -327,7 +327,7 @@ FSOutput shadeTransparent(VSOutput vertIn, bool isFrontFace, PushConstantMeshlet
                           bool allowRayQuery = true, bool allowVirtualTextures = true, bool allowSceneGI = true, bool allowLocalShadows = true,
                           bool allowAreaLights = true, bool allowExtendedShading = true);
 // The same with the surface's material given (shadeTransparent reads the instance's): what a voxel's forward shading passes in (VX3).
-FSOutput shadeSurface(VSOutput vertIn, bool isFrontFace, PushConstantMeshlets pushConstant, InstanceData instance, GpuMaterial gpuMaterial,
+FSOutput shadeSurface<I : IInstance>(VSOutput vertIn, bool isFrontFace, PushConstantMeshlets pushConstant, I instance, GpuMaterial gpuMaterial,
                       out float3 transmittance, bool transmittanceOnly, bool allowRayQuery = true, bool allowVirtualTextures = true,
                       bool allowSceneGI = true, bool allowLocalShadows = true, bool allowAreaLights = true, bool allowExtendedShading = true);
 
@@ -415,7 +415,7 @@ FSOutput shadeTransparent(VSOutput vertIn, bool isFrontFace, PushConstantMeshlet
                         allowRayQuery, allowVirtualTextures, allowSceneGI, allowLocalShadows, allowAreaLights, allowExtendedShading);
 }
 
-FSOutput shadeSurface(VSOutput vertIn, bool isFrontFace, PushConstantMeshlets pushConstant, InstanceData instance, GpuMaterial gpuMaterial,
+FSOutput shadeSurface<I : IInstance>(VSOutput vertIn, bool isFrontFace, PushConstantMeshlets pushConstant, I instance, GpuMaterial gpuMaterial,
                       out float3 transmittance, bool transmittanceOnly, bool allowRayQuery, bool allowVirtualTextures, bool allowSceneGI,
                       bool allowLocalShadows, bool allowAreaLights, bool allowExtendedShading)
 {
@@ -504,12 +504,14 @@ FSOutput shadeSurface(VSOutput vertIn, bool isFrontFace, PushConstantMeshlets pu
     {
         const float2 ddxUV0 = ddx(vertIn.uv0), ddyUV0 = ddy(vertIn.uv0);
         const float2 ddxUV1 = ddx(vertIn.uv1), ddyUV1 = ddy(vertIn.uv1);
-        reportMipFeedback(ubo, instance.baseColorTextureIndex, instance_texture_uv(instance, instance.baseColorTextureSet, vertIn.uv0, vertIn.uv1), instance_texture_uv_delta(instance, instance.baseColorTextureSet, ddxUV0, ddxUV1), instance_texture_uv_delta(instance, instance.baseColorTextureSet, ddyUV0, ddyUV1));
-        reportMipFeedback(ubo, instance.metallicRoughnessTextureIndex, instance_texture_uv(instance, instance.physicalDescriptorTextureSet, vertIn.uv0, vertIn.uv1), instance_texture_uv_delta(instance, instance.physicalDescriptorTextureSet, ddxUV0, ddxUV1), instance_texture_uv_delta(instance, instance.physicalDescriptorTextureSet, ddyUV0, ddyUV1));
-        reportMipFeedback(ubo, instance.normalTextureIndex, instance_texture_uv(instance, instance.normalTextureSet, vertIn.uv0, vertIn.uv1), instance_texture_uv_delta(instance, instance.normalTextureSet, ddxUV0, ddxUV1), instance_texture_uv_delta(instance, instance.normalTextureSet, ddyUV0, ddyUV1));
-        reportMipFeedback(ubo, instance.occlusionTextureIndex, instance_texture_uv(instance, instance.occlusionTextureSet, vertIn.uv0, vertIn.uv1), instance_texture_uv_delta(instance, instance.occlusionTextureSet, ddxUV0, ddxUV1), instance_texture_uv_delta(instance, instance.occlusionTextureSet, ddyUV0, ddyUV1));
-        reportMipFeedback(ubo, instance.emissiveTextureIndex, instance_texture_uv(instance, instance.emissiveTextureSet, vertIn.uv0, vertIn.uv1), instance_texture_uv_delta(instance, instance.emissiveTextureSet, ddxUV0, ddxUV1), instance_texture_uv_delta(instance, instance.emissiveTextureSet, ddyUV0, ddyUV1));
-        reportMipFeedback(ubo, instance.transmissionTextureIndex, instance_texture_uv(instance, instance.transmissionTextureSet, vertIn.uv0, vertIn.uv1), instance_texture_uv_delta(instance, instance.transmissionTextureSet, ddxUV0, ddxUV1), instance_texture_uv_delta(instance, instance.transmissionTextureSet, ddyUV0, ddyUV1));
+        // (A loop, not 6 calls: the driver compiles each call in, and they were more than half of this shader.)
+        const uint feedbackTextures[6] = { instance.baseColorTextureIndex, instance.metallicRoughnessTextureIndex, instance.normalTextureIndex, instance.occlusionTextureIndex, instance.emissiveTextureIndex, instance.transmissionTextureIndex };
+        const int feedbackSets[6] = { instance.baseColorTextureSet, instance.physicalDescriptorTextureSet, instance.normalTextureSet, instance.occlusionTextureSet, instance.emissiveTextureSet, instance.transmissionTextureSet };
+        [loop]
+        for (uint slot = 0; slot < 6; ++slot)
+            reportMipFeedback(ubo, feedbackTextures[slot], instance_texture_uv(instance, feedbackSets[slot], vertIn.uv0, vertIn.uv1),
+                              instance_texture_uv_delta(instance, feedbackSets[slot], ddxUV0, ddxUV1),
+                              instance_texture_uv_delta(instance, feedbackSets[slot], ddyUV0, ddyUV1));
     }
 
     float perceptualRoughness = 1.0;
@@ -818,176 +820,182 @@ FSOutput shadeSurface(VSOutput vertIn, bool isFrontFace, PushConstantMeshlets pu
     const float2 noisePixel = floor(vertIn.pos.xy) + float(ubo.frameIndex % 64u) * float2(5.588238, 3.45367);
     const float shadowNoise = frac(52.9829189 * frac(0.06711056 * noisePixel.x + 0.00583715 * noisePixel.y));
 
-    LightCursor cursor = light_cursor(ubo, vertIn.worldPos);
-    uint i;
-    while (light_next(ubo, cursor, i))
+    const LightCursor cursor = light_cursor(ubo, vertIn.worldPos);
+    const uint chunks = light_chunks(ubo);
+    for (uint chunk = 0; chunk < chunks; ++chunk)
     {
-        LightData light = lights[i];
-        uint lightType = (uint)light.position.w;
-
-        float3 l;
-        float attenuation = 1.0;
-        bool shadowMapped = false;
-        float lightDistance = 100000.0 * ubo.unitsPerMeter; // a directional light: as far as a shadow ray needs to go
-        float3 contribution;
-
-        // (A Custom Lit surface takes a rect / disc light as a point light at its centre: the punctual path below.)
-        if (allowAreaLights && is_area_light(lightType) && !customLit)
+        uint2 lightBits = light_bits(ubo, cursor, chunk);
+        [loop]
+        while ((lightBits.x | lightBits.y) != 0u)
         {
-            // Rect: exact diffuse, representative-point specular (PBRLighting.slang); its shadow ray to a point of it that moves
-            // with the pixel and the frame (a soft shadow's grain the temporal upscale smooths).
-            PBRInfo rectInputs = PBRInfo(1.0, NdotV, 1.0, 1.0, 1.0, perceptualRoughness, metallic, specularEnvironmentR0,
-                                         specularEnvironmentR90, alphaRoughness, diffuseColor, specularColor);
-            contribution = hasLobes ? evaluateRectLightLobes(rectInputs, lobeShading, light, vertIn.worldPos, n, v)
-                                    : evaluateRectLight(rectInputs, light, vertIn.worldPos, n, v);
-            if (!any(contribution > 0.0))
-                continue;
-            const float2 u = frac(float2(52.9829189 * frac(0.06711056 * vertIn.pos.x + 0.00583715 * vertIn.pos.y),
-                                         0.7548776662 * float(ubo.mipFeedbackFrame % 64u) + 0.5698402910 * (vertIn.pos.x + vertIn.pos.y)));
-            const LightPointSample sample = sample_light_point(light, vertIn.worldPos, u);
-            l = sample.direction;
-            lightDistance = sample.distance;
-            float rectMapVisibility;
-            if (allowLocalShadows && local_light_shadow_map(ubo, i, light, vertIn.worldPos, n, normalize(light.position.xyz - vertIn.worldPos), shadowNoise, rectMapVisibility))
+            const uint i = light_pop(lightBits, chunk);
+            LightData light = lights[i];
+            uint lightType = (uint)light.position.w;
+
+            float3 l;
+            float attenuation = 1.0;
+            bool shadowMapped = false;
+            float lightDistance = 100000.0 * ubo.unitsPerMeter; // a directional light: as far as a shadow ray needs to go
+            float3 contribution;
+
+            // (A Custom Lit surface takes a rect / disc light as a point light at its centre: the punctual path below.)
+            if (allowAreaLights && is_area_light(lightType) && !customLit)
             {
-                contribution *= rectMapVisibility; // its shadow map (Settings > Local Light Shadows) instead of the shadow ray
-                shadowMapped = true;
-            }
-        }
-        else
-        {
-            // The light's shadow map / cloud shadow (`shadow`), apart from its falloff (`attenuation`): a Custom Lit shader gets them
-            // apart (CustomLitLight), the others take their product.
-            float shadow = 1.0;
-            if (lightType == 0)
-            {
-                l = normalize(light.direction.xyz);
-                shadow = cloud_shadow(ubo, vertIn.worldPos, i, l);
-                if (i == ubo.shadowMaskLightIndex && hasSunCascades && dot(n, l) > 0.0)
+                // Rect: exact diffuse, representative-point specular (PBRLighting.slang); its shadow ray to a point of it that moves
+                // with the pixel and the frame (a soft shadow's grain the temporal upscale smooths).
+                PBRInfo rectInputs = PBRInfo(1.0, NdotV, 1.0, 1.0, 1.0, perceptualRoughness, metallic, specularEnvironmentR0,
+                                             specularEnvironmentR90, alphaRoughness, diffuseColor, specularColor);
+                contribution = hasLobes ? evaluateRectLightLobes(rectInputs, lobeShading, light, vertIn.worldPos, n, v)
+                                        : evaluateRectLight(rectInputs, light, vertIn.worldPos, n, v);
+                if (!any(contribution > 0.0))
+                    continue;
+                const float2 u = frac(float2(52.9829189 * frac(0.06711056 * vertIn.pos.x + 0.00583715 * vertIn.pos.y),
+                                             0.7548776662 * float(ubo.mipFeedbackFrame % 64u) + 0.5698402910 * (vertIn.pos.x + vertIn.pos.y)));
+                const LightPointSample sample = sample_light_point(light, vertIn.worldPos, u);
+                l = sample.direction;
+                lightDistance = sample.distance;
+                float rectMapVisibility;
+                if (allowLocalShadows && local_light_shadow_map(ubo, i, light, vertIn.worldPos, n, normalize(light.position.xyz - vertIn.worldPos), shadowNoise, rectMapVisibility))
                 {
-                    shadow *= sun_shadow_map(ubo, BufferRef<GpuShadowCascades>(ubo.sunShadowCascadesReference)[0], vertIn.worldPos, n, shadowNoise);
+                    contribution *= rectMapVisibility; // its shadow map (Settings > Local Light Shadows) instead of the shadow ray
                     shadowMapped = true;
                 }
             }
             else
             {
-                if (is_area_light(lightType)) // (a Custom Lit surface only: CustomLit.slang)
-                    attenuation = custom_lit_area_attenuation(light, vertIn.worldPos, l, lightDistance);
+                // The light's shadow map / cloud shadow (`shadow`), apart from its falloff (`attenuation`): a Custom Lit shader gets them
+                // apart (CustomLitLight), the others take their product.
+                float shadow = 1.0;
+                if (lightType == 0)
+                {
+                    l = normalize(light.direction.xyz);
+                    shadow = cloud_shadow(ubo, vertIn.worldPos, i, l);
+                    if (i == ubo.shadowMaskLightIndex && hasSunCascades && dot(n, l) > 0.0)
+                    {
+                        shadow *= sun_shadow_map(ubo, BufferRef<GpuShadowCascades>(ubo.sunShadowCascadesReference)[0], vertIn.worldPos, n, shadowNoise);
+                        shadowMapped = true;
+                    }
+                }
                 else
                 {
-                    // Inverse square held at the source radius, range window, cone (shaderIO.h).
-                    float3 lightVec = light.position.xyz - vertIn.worldPos;
-                    float distance = length(lightVec);
-                    lightDistance = distance;
-                    l = distance > 0.0001 ? lightVec / distance : float3(0.0, 1.0, 0.0);
-                    attenuation = light_distance_attenuation(light, distance) * light_spot_attenuation(light, l);
+                    if (is_area_light(lightType)) // (a Custom Lit surface only: CustomLit.slang)
+                        attenuation = custom_lit_area_attenuation(light, vertIn.worldPos, l, lightDistance);
+                    else
+                    {
+                        // Inverse square held at the source radius, range window, cone (shaderIO.h).
+                        float3 lightVec = light.position.xyz - vertIn.worldPos;
+                        float distance = length(lightVec);
+                        lightDistance = distance;
+                        l = distance > 0.0001 ? lightVec / distance : float3(0.0, 1.0, 0.0);
+                        attenuation = light_distance_attenuation(light, distance) * light_spot_attenuation(light, l);
+                    }
+                    float mapVisibility;
+                    if (allowLocalShadows && attenuation > 0.0 && dot(n, l) > 0.0 && local_light_shadow_map(ubo, i, light, vertIn.worldPos, n, l, shadowNoise, mapVisibility))
+                    {
+                        shadow = mapVisibility; // its shadow map (Settings > Local Light Shadows) instead of the shadow ray
+                        shadowMapped = true;
+                    }
                 }
-                float mapVisibility;
-                if (allowLocalShadows && attenuation > 0.0 && dot(n, l) > 0.0 && local_light_shadow_map(ubo, i, light, vertIn.worldPos, n, l, shadowNoise, mapVisibility))
-                {
-                    shadow = mapVisibility; // its shadow map (Settings > Local Light Shadows) instead of the shadow ray
-                    shadowMapped = true;
-                }
-            }
 
-            if (attenuation * shadow <= 0.0 && !customLit)
-            {
-                continue;
-            }
+                if (attenuation * shadow <= 0.0 && !customLit)
+                {
+                    continue;
+                }
 
 #ifdef NOX_CUSTOM_LIT
-            // A Custom Lit surface: its Material Shader's light() -- every light in reach, the ones it faces away from in shadow (its own
-            // side); a traced shadow ray below takes a shadowed light's share back out, as for the others.
-            if (customLit)
-            {
-                if (attenuation <= 0.0)
-                    continue;
-                const bool facing = dot(n, l) > 0.0;
-                contribution = custom_lit_light(gpuMaterial.customLitSlot, customSurface,
-                                                custom_lit_make_light(l, light.color.rgb * light.color.w * attenuation, facing ? shadow : 0.0,
-                                                                      lightDistance, min(lightType, 3u)));
-                directLighting += contribution;
-                if (!facing)
-                    continue;
-                if (traceShadows && !shadowMapped && light_casts_shadows(light))
+                // A Custom Lit surface: its Material Shader's light() -- every light in reach, the ones it faces away from in shadow (its own
+                // side); a traced shadow ray below takes a shadowed light's share back out, as for the others.
+                if (customLit)
                 {
-                    float weight = dot(contribution, float3(0.2126, 0.7152, 0.0722));
-                    uint weakest = 0;
-                    for (uint slot = 1; slot < ShadowedLightCount; ++slot)
+                    if (attenuation <= 0.0)
+                        continue;
+                    const bool facing = dot(n, l) > 0.0;
+                    contribution = custom_lit_light(gpuMaterial.customLitSlot, customSurface,
+                                                    custom_lit_make_light(l, light.color.rgb * light.color.w * attenuation, facing ? shadow : 0.0,
+                                                                          lightDistance, min(lightType, 3u)));
+                    directLighting += contribution;
+                    if (!facing)
+                        continue;
+                    if (traceShadows && !shadowMapped && light_casts_shadows(light))
                     {
-                        if (shadowedWeight[slot] < shadowedWeight[weakest])
-                            weakest = slot;
+                        float weight = dot(contribution, float3(0.2126, 0.7152, 0.0722));
+                        uint weakest = 0;
+                        for (uint slot = 1; slot < ShadowedLightCount; ++slot)
+                        {
+                            if (shadowedWeight[slot] < shadowedWeight[weakest])
+                                weakest = slot;
+                        }
+                        if (weight > shadowedWeight[weakest])
+                        {
+                            shadowedContribution[weakest] = contribution;
+                            shadowedDirection[weakest] = l;
+                            shadowedDistance[weakest] = lightDistance;
+                            shadowedWeight[weakest] = weight;
+                        }
                     }
-                    if (weight > shadowedWeight[weakest])
-                    {
-                        shadowedContribution[weakest] = contribution;
-                        shadowedDirection[weakest] = l;
-                        shadowedDistance[weakest] = lightDistance;
-                        shadowedWeight[weakest] = weight;
-                    }
+                    continue;
                 }
-                continue;
-            }
 #endif
-            attenuation *= shadow;
+                attenuation *= shadow;
 
-            const float NdotL_signed = dot(n, l);
-            const bool isSubsurface = allowExtendedShading && instance.shadingModel == ShadingModelSubsurface;
-            float NdotL = clamp(NdotL_signed, 0.001, 1.0);
-            if (NdotL_signed <= 0.0 && !isSubsurface)
-            {
-                continue;
-            }
+                const float NdotL_signed = dot(n, l);
+                const bool isSubsurface = allowExtendedShading && instance.shadingModel == ShadingModelSubsurface;
+                float NdotL = clamp(NdotL_signed, 0.001, 1.0);
+                if (NdotL_signed <= 0.0 && !isSubsurface)
+                {
+                    continue;
+                }
 
-            float3 h = normalize(l + v);
-            PBRInfo pbrInputs = PBRInfo(
-                NdotL, NdotV, clamp(dot(n, h), 0.0, 1.0), clamp(dot(l, h), 0.0, 1.0), clamp(dot(v, h), 0.0, 1.0),
-                perceptualRoughness, metallic,
-                specularEnvironmentR0, specularEnvironmentR90, alphaRoughness,
-                diffuseColor, specularColor
-            );
+                float3 h = normalize(l + v);
+                PBRInfo pbrInputs = PBRInfo(
+                    NdotL, NdotV, clamp(dot(n, h), 0.0, 1.0), clamp(dot(l, h), 0.0, 1.0), clamp(dot(v, h), 0.0, 1.0),
+                    perceptualRoughness, metallic,
+                    specularEnvironmentR0, specularEnvironmentR90, alphaRoughness,
+                    diffuseColor, specularColor
+                );
 
-            float3 lightRadiance = light.color.rgb * light.color.w * attenuation;
-            // A toon surface (ToonShading.slang). Here the light's shadow map is in its attenuation and its shadow ray comes after the
-            // sum (below), so on a transparent toon surface a soft shadow-map edge dims the light instead of being banded with it.
-            if (allowExtendedShading && instance.shadingModel == ShadingModelToon)
-                contribution = toon_direct_light(ubo, toon_settings(gpuMaterial), diffuseColor, baseColor.rgb, metallic, n, v, l, NdotL, 1.0,
-                                                 lightRadiance);
-            else if (isSubsurface)
-            {
-                float3 sssColor = gpuMaterial.subsurfaceColor;
-                if (gpuMaterial.subsurfaceColorTextureIndex != 0xFFFFFFFF)
-                    sssColor *= SampleMaterialTextureBias(ubo, gpuMaterial.subsurfaceColorTextureIndex, sampLinearHandle,
-                                                          material_texture_uv(gpuMaterial, gpuMaterial.subsurfaceColorTextureSet, vertIn.uv0, vertIn.uv1),
-                                                          ubo.textureLodBias, allowVirtualTextures).rgb;
+                float3 lightRadiance = light.color.rgb * light.color.w * attenuation;
+                // A toon surface (ToonShading.slang). Here the light's shadow map is in its attenuation and its shadow ray comes after the
+                // sum (below), so on a transparent toon surface a soft shadow-map edge dims the light instead of being banded with it.
+                if (allowExtendedShading && instance.shadingModel == ShadingModelToon)
+                    contribution = toon_direct_light(ubo, toon_settings(gpuMaterial), diffuseColor, baseColor.rgb, metallic, n, v, l, NdotL, 1.0,
+                                                     lightRadiance);
+                else if (isSubsurface)
+                {
+                    float3 sssColor = gpuMaterial.subsurfaceColor;
+                    if (gpuMaterial.subsurfaceColorTextureIndex != 0xFFFFFFFF)
+                        sssColor *= SampleMaterialTextureBias(ubo, gpuMaterial.subsurfaceColorTextureIndex, sampLinearHandle,
+                                                              material_texture_uv(gpuMaterial, gpuMaterial.subsurfaceColorTextureSet, vertIn.uv0, vertIn.uv1),
+                                                              ubo.textureLodBias, allowVirtualTextures).rgb;
 #ifdef NOX_MATERIAL_GRAPH
-                if ((graphIn.material.graphOutputs2 & MaterialGraphOutput2SubsurfaceColor) != 0u)
-                    sssColor = saturate(graphOut.subsurfaceColor);
+                    if ((graphIn.material.graphOutputs2 & MaterialGraphOutput2SubsurfaceColor) != 0u)
+                        sssColor = saturate(graphOut.subsurfaceColor);
 #endif
-                contribution = subsurface_direct_light(subsurface_settings(gpuMaterial, sssColor), pbrInputs, n, v, l, NdotL_signed, 1.0,
-                                                       lightRadiance);
+                    contribution = subsurface_direct_light(subsurface_settings(gpuMaterial, sssColor), pbrInputs, n, v, l, NdotL_signed, 1.0,
+                                                           lightRadiance);
+                }
+                else
+                    contribution = hasLobes ? evaluateDirectLightLobes(ubo, pbrInputs, lobeShading, n, v, l, lightRadiance)
+                                            : evaluateDirectLight(pbrInputs, lightRadiance);
             }
-            else
-                contribution = hasLobes ? evaluateDirectLightLobes(ubo, pbrInputs, lobeShading, n, v, l, lightRadiance)
-                                        : evaluateDirectLight(pbrInputs, lightRadiance);
-        }
-        directLighting += contribution;
+            directLighting += contribution;
 
-        if (traceShadows && !shadowMapped && light_casts_shadows(light))
-        {
-            float weight = dot(contribution, float3(0.2126, 0.7152, 0.0722));
-            uint weakest = 0;
-            for (uint slot = 1; slot < ShadowedLightCount; ++slot)
+            if (traceShadows && !shadowMapped && light_casts_shadows(light))
             {
-                if (shadowedWeight[slot] < shadowedWeight[weakest])
-                    weakest = slot;
-            }
-            if (weight > shadowedWeight[weakest])
-            {
-                shadowedContribution[weakest] = contribution;
-                shadowedDirection[weakest] = l;
-                shadowedDistance[weakest] = lightDistance;
-                shadowedWeight[weakest] = weight;
+                float weight = dot(contribution, float3(0.2126, 0.7152, 0.0722));
+                uint weakest = 0;
+                for (uint slot = 1; slot < ShadowedLightCount; ++slot)
+                {
+                    if (shadowedWeight[slot] < shadowedWeight[weakest])
+                        weakest = slot;
+                }
+                if (weight > shadowedWeight[weakest])
+                {
+                    shadowedContribution[weakest] = contribution;
+                    shadowedDirection[weakest] = l;
+                    shadowedDistance[weakest] = lightDistance;
+                    shadowedWeight[weakest] = weight;
+                }
             }
         }
     }
@@ -1071,15 +1079,15 @@ FSOutput shadeSurface(VSOutput vertIn, bool isFrontFace, PushConstantMeshlets pu
 
     // The raster probe volume (no screen-probe GI or DDGI this frame): gather the 8 surrounding probes once and reuse for both
     // reflections (sky visibility + occluded room bounce) and diffuse irradiance below.
-    IrradianceVolumeSample volumeSample;
+    IrradianceVolumeLight volumeSample;
     const bool hasVolumeSample = (!allowSceneGI || (ubo.screenGITextureIndex == 0xFFFFFFFF && ubo.enableDDGI == 0)) &&
-                                 irradiance_volume_gather(ubo, vertIn.worldPos, n, volumeSample);
+                                 irradiance_volume_light(ubo, vertIn.worldPos, n, environmentReflection, volumeSample);
     float volumeSkyVisibility = 1.0;
     float3 volumeOccludedRadiance = float3(0.0);
     if (hasVolumeSample)
     {
-        volumeSkyVisibility = lerp(1.0, irradiance_volume_sky_visibility(volumeSample, environmentReflection), volumeSample.weight);
-        volumeOccludedRadiance = irradiance_volume_radiance(volumeSample, environmentReflection);
+        volumeSkyVisibility = lerp(1.0, volumeSample.skyVisibility, volumeSample.weight);
+        volumeOccludedRadiance = volumeSample.reflected;
     }
     IBLResult ibl = getIBLContributionOccluded(ubo, iblInputs, n, environmentReflection, ao, vertIn.worldPos, volumeSkyVisibility,
                                                volumeOccludedRadiance); // the reflection probes too
@@ -1098,7 +1106,7 @@ FSOutput shadeSurface(VSOutput vertIn, bool isFrontFace, PushConstantMeshlets pu
     }
     else if (hasVolumeSample)
     {
-        const float3 volumeIrradiance = irradiance_volume_radiance(volumeSample, n);
+        const float3 volumeIrradiance = volumeSample.diffuse;
         ambientDiffuse = lerp(ambientDiffuse, volumeIrradiance * diffuseColor, volumeSample.weight);
         sceneSpecularOcclusion = volumeSkyVisibility;
     }
@@ -1483,7 +1491,7 @@ bool voxel_forward(VoxelBrickVertex input, PushConstantVoxelBricks pushConstant,
         return false;
     const GpuVoxelMaterial material = voxel_material(world, voxel_material_id_lod(world, hit.slot, hit.local, hit.lod));
 
-    InstanceData instance = (InstanceData)0;
+    InstanceValues instance = (InstanceValues)0;
     instance.modelMatrix = float4x4(1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0);
     instance.normalMatrix = instance.modelMatrix;
     instance.previousModelMatrix = instance.modelMatrix;

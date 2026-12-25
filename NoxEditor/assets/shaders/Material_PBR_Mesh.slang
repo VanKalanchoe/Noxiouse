@@ -182,7 +182,7 @@ import Math;
 
 // Find the normal for this fragment, pulling either from a predefined normal map
 // or from the interpolated mesh normal and tangent attributes.
-float3 getNormal(UniformBufferObject ubo, InstanceData instance, VSOutput vertIn, SamplerState samplerState)
+float3 getNormal<I : IInstance>(UniformBufferObject ubo, I instance, VSOutput vertIn, SamplerState samplerState)
 {
     return normal_from_map(SampleMaterialTexture(ubo, instance.normalTextureIndex, samplerState, instance_texture_uv(instance, instance.normalTextureSet, vertIn.uv0, vertIn.uv1)).xyz,
                            vertIn.normal, vertIn.tangent, instance.normalScale);

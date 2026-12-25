@@ -192,6 +192,8 @@ namespace Nox
             state.Queued.assign(probeCount, 0);
             state.CaptureQueue.clear();
             state.QueueHead = 0;
+            state.RecaptureQueue.clear();
+            state.RecaptureHead = 0;
             state.CachedCount = 0;
             state.RelightCursor = 0;
             state.RequeueAll = true;
@@ -211,7 +213,7 @@ namespace Nox
             if (state.Queued[probe])
                 return;
             state.Queued[probe] = 1;
-            state.CaptureQueue.push_back(probe);
+            (state.Cached[probe] ? state.RecaptureQueue : state.CaptureQueue).push_back(probe);
         };
 
         // The voxel world the probes saw (VX3): another world, more of it uploaded, or switched on / off captures every probe again.
@@ -219,8 +221,9 @@ namespace Nox
         if (std::exchange(state.CaptureVoxelRevision, captureVoxelRevision) != captureVoxelRevision)
             state.RequeueAll = true;
 
-        // Every probe into the capture queue, nearest the camera first (where the viewer is fills first).
-        if (state.RequeueAll)
+        // Every probe into the capture queues, nearest the camera first (where the viewer is fills first): all of them asked for again, or
+        // more changes than were tracked, which may have changed anything.
+        if (state.RequeueAll || m_frameBoundsLost)
         {
             state.RequeueAll = false;
             std::vector<uint32_t> order(state.ProbeCount);
@@ -234,20 +237,16 @@ namespace Nox
             std::stable_sort(order.begin(), order.end(), [&](uint32_t a, uint32_t b) { return distances[a] < distances[b]; });
             state.CaptureQueue.erase(state.CaptureQueue.begin(), state.CaptureQueue.begin() + static_cast<std::ptrdiff_t>(state.QueueHead));
             state.QueueHead = 0;
+            state.RecaptureQueue.erase(state.RecaptureQueue.begin(), state.RecaptureQueue.begin() + static_cast<std::ptrdiff_t>(state.RecaptureHead));
+            state.RecaptureHead = 0;
             for (uint32_t probe : order)
                 enqueue(probe);
         }
         // What changed in the scene: the probes within reach of it captured again (a moved table, a door). A new render origin moves
-        // every position but no probe's view (the cache is relative to the probe); more changes than were tracked may have changed
-        // anything.
+        // every position but no probe's view (the cache is relative to the probe).
         const glm::mat4 worldToLocal = glm::inverse(world);
         const float minScale = std::max(std::min({ scale.x, scale.y, scale.z }), 1e-6f);
-        if (m_frameBoundsLost)
-        {
-            for (uint32_t probe = 0; probe < state.ProbeCount; ++probe)
-                enqueue(probe);
-        }
-        else
+        if (!m_frameBoundsLost)
         {
             const glm::vec3 reachLocal = 2.0f * cell; // probes two cells around a change see it closely
             for (uint32_t index = 0; index < m_frameChangedBoundsStatic; ++index)
@@ -401,9 +400,15 @@ namespace Nox
         budget = static_cast<uint32_t>(state.CaptureCredit);
         uint32_t count = 0;
         uint32_t* probeList = static_cast<uint32_t*>(m_irradianceProbeListBuffersMapped[frameIndex]);
-        while (count < budget && state.QueueHead < state.CaptureQueue.size())
+        while (count < budget)
         {
-            const uint32_t probe = state.CaptureQueue[state.QueueHead++];
+            const bool recapturesLeft = state.RecaptureHead < state.RecaptureQueue.size();
+            const bool capturesLeft = state.QueueHead < state.CaptureQueue.size();
+            if (!recapturesLeft && !capturesLeft)
+                break;
+            const bool recapture = recapturesLeft && (state.RecaptureNext || !capturesLeft);
+            state.RecaptureNext = !recapture;
+            const uint32_t probe = recapture ? state.RecaptureQueue[state.RecaptureHead++] : state.CaptureQueue[state.QueueHead++];
             state.Queued[probe] = 0;
             probeList[count] = probe;
             m_irradianceCaptureFrame.Centers[count] = glm::vec3(world * glm::vec4(probeLocal(probe), 1.0f));
@@ -418,6 +423,11 @@ namespace Nox
         {
             state.CaptureQueue.clear();
             state.QueueHead = 0;
+        }
+        if (state.RecaptureHead == state.RecaptureQueue.size())
+        {
+            state.RecaptureQueue.clear();
+            state.RecaptureHead = 0;
         }
         state.CaptureCredit = std::max(state.CaptureCredit - count, 0.0);
         m_irradianceCaptureFrame.Count = count;

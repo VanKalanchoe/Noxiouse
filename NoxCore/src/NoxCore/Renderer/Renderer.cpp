@@ -468,6 +468,12 @@ namespace Nox
         return materials;
     }
 
+    // Whether GetTextureIndex gave none because the texture is still loading (not: no texture, or none there).
+    static bool IsTextureStillLoading(const std::string& path, uint32_t textureIndex)
+    {
+        return textureIndex == 0xFFFFFFFFu && !path.empty() && !s_TextureDescriptorMisses.contains(path);
+    }
+
     // Main thread (resolves textures and requests their loads).
     static shaderio::GpuMaterial PackMaterial(const MaterialData& material)
     {
@@ -488,6 +494,10 @@ namespace Nox
         packed.occlusionTextureSet = material.OcclusionTextureSet;
         packed.emissiveFactor = material.EmissiveFactor;
         packed.emissiveTextureIndex = GetTextureIndex(material.EmissiveTexturePath);
+        // The glow's texture says where the surface glows, most of it mostly nowhere: dark until it is there, or a whole wall shines for a
+        // moment -- and what captures that moment (the light probes) keeps it.
+        if (IsTextureStillLoading(material.EmissiveTexturePath, packed.emissiveTextureIndex))
+            packed.emissiveFactor = glm::vec3(0.0f);
         packed.emissiveTextureSet = material.EmissiveTextureSet;
         packed.emissiveStrength = material.emissiveStrength;
         packed.transmissionFactor = material.TransmissionFactor;
@@ -840,7 +850,7 @@ namespace Nox
         watchShader("assets/shaders/SceneOutline.slang", "SceneOutline", [this]() { createSceneOutlinePipeline(true); });
         watchShader("assets/shaders/UIScreenEffect.slang", "UIScreenEffect", [this]() { createUIScreenEffectPipelines(true); });
         watchShader("assets/shaders/ComputeSkinning.slang", "ComputeSkinning", [this]() { createComputeSkinningPipeline(true); });
-        // G-Buffer (Fix watcher to recompile m_gbufferPipeline)
+        // G-Buffer (Fix watcher to recompile m_gbufferPipelines)
         watchShader("assets/shaders/GBufferMaterial.slang", "GBuffer", [this]() { createGBufferPipeline(true); });
         // Deferred PBR Lighting
         watchShader("assets/shaders/DeferredLighting.slang", "DeferredLighting", [this]() { createDeferredLightingPipeline(true); });
@@ -2968,7 +2978,7 @@ namespace Nox
         m_computeSkinningPipeline = m_device.createPipeline(desc, m_shaderCompiler.handle());
     }
 
-    nri::PipelineDesc Renderer::gbufferPipelineDesc(const std::string& source, bool writeVelocity, bool allowVirtualTextures, bool allowSkinning)
+    nri::PipelineDesc Renderer::gbufferPipelineDesc(const std::string& source, bool writeVelocity, bool virtualTextures, bool plain)
     {
         nri::PipelineDesc desc{};
         desc.colorFormats = {
@@ -2981,9 +2991,7 @@ namespace Nox
             NRI_FORMAT_RGBA8, // 6: SV_Target6 (Specular)
             NRI_FORMAT_R32G32_SFLOAT // 7: SV_Target7 (Velocity)
         };
-        const char* entry = allowVirtualTextures ? (writeVelocity ? "fragMain" : "fragMainNoVelocity")
-                          : (allowSkinning ? (writeVelocity ? "fragMainNoVT" : "fragMainNoVelocityNoVT")
-                                           : (writeVelocity ? "fragMainStaticNoVT" : "fragMainNoVelocityStaticNoVT"));
+        const std::string entry = std::string(plain ? "fragMainPlain" : "fragMainRest") + (writeVelocity ? "" : "NoVelocity") + (virtualTextures ? "" : "NoVT");
         desc.shaders.push_back({ .stage = NRI_SHADER_STAGE_TASK, .entryPoint = "taskMain", .sourcePath = source });
         desc.shaders.push_back({ .stage = NRI_SHADER_STAGE_MESH, .entryPoint = "meshMain", .sourcePath = source });
         desc.shaders.push_back({ .stage = NRI_SHADER_STAGE_FRAGMENT, .entryPoint = entry, .sourcePath = source });
@@ -2994,26 +3002,33 @@ namespace Nox
         return desc;
     }
 
+    nri::PipelineDesc Renderer::mipFeedbackPipelineDesc(const std::string& source)
+    {
+        nri::PipelineDesc desc{};
+        desc.type = NRI_PIPELINE_COMPUTE;
+        desc.shaders.push_back({ .stage = NRI_SHADER_STAGE_COMPUTE, .entryPoint = "mipFeedbackMain", .sourcePath = source });
+        return desc;
+    }
+
     void Renderer::createGBufferPipeline(bool forceCompile)
     {
-        nri::PipelineDesc desc = gbufferPipelineDesc("assets/shaders/GBufferMaterial.slang", true, true, true);
+        const std::string source = "assets/shaders/GBufferMaterial.slang";
+        for (const bool writeVelocity : { true, false })
+        {
+            for (const bool virtualTextures : { true, false })
+            {
+                const size_t index = GBufferResolvePipelines::Index(writeVelocity, virtualTextures);
+                for (const bool plain : { true, false })
+                {
+                    nri::PipelineDesc desc = gbufferPipelineDesc(source, writeVelocity, virtualTextures, plain);
+                    desc.forceCompile = forceCompile;
+                    (plain ? m_gbufferPipelines.Plain : m_gbufferPipelines.Rest)[index] = m_device.createPipeline(desc, m_shaderCompiler.handle());
+                }
+            }
+        }
+        nri::PipelineDesc desc = mipFeedbackPipelineDesc(source);
         desc.forceCompile = forceCompile;
-        m_gbufferPipeline = m_device.createPipeline(desc, m_shaderCompiler.handle());
-        desc = gbufferPipelineDesc("assets/shaders/GBufferMaterial.slang", false, true, true);
-        desc.forceCompile = forceCompile;
-        m_gbufferPipelineNoVelocity = m_device.createPipeline(desc, m_shaderCompiler.handle());
-        desc = gbufferPipelineDesc("assets/shaders/GBufferMaterial.slang", true, false, true);
-        desc.forceCompile = forceCompile;
-        m_gbufferPipelineNoVT = m_device.createPipeline(desc, m_shaderCompiler.handle());
-        desc = gbufferPipelineDesc("assets/shaders/GBufferMaterial.slang", false, false, true);
-        desc.forceCompile = forceCompile;
-        m_gbufferPipelineNoVelocityNoVT = m_device.createPipeline(desc, m_shaderCompiler.handle());
-        desc = gbufferPipelineDesc("assets/shaders/GBufferMaterial.slang", true, false, false);
-        desc.forceCompile = forceCompile;
-        m_gbufferPipelineStaticNoVT = m_device.createPipeline(desc, m_shaderCompiler.handle());
-        desc = gbufferPipelineDesc("assets/shaders/GBufferMaterial.slang", false, false, false);
-        desc.forceCompile = forceCompile;
-        m_gbufferPipelineNoVelocityStaticNoVT = m_device.createPipeline(desc, m_shaderCompiler.handle());
+        m_gbufferPipelines.MipFeedback = m_device.createPipeline(desc, m_shaderCompiler.handle());
     }
 
     void Renderer::createDeferredLightingPipeline(bool forceCompile)
@@ -3027,6 +3042,8 @@ namespace Nox
         m_deferredLightingRasterLeanPipeline = m_device.createPipeline(rasterLean, m_shaderCompiler.handle());
         rasterLean.shaders.back().entryPoint = "fragMainRasterPlain";
         m_deferredLightingRasterPlainPipeline = m_device.createPipeline(rasterLean, m_shaderCompiler.handle());
+        rasterLean.shaders.back().entryPoint = "fragMainRasterPlainNoArea";
+        m_deferredLightingRasterPlainNoAreaPipeline = m_device.createPipeline(rasterLean, m_shaderCompiler.handle());
         rasterLean.shaders.back().entryPoint = "fragMainRasterExtended";
         m_deferredLightingRasterExtendedPipeline = m_device.createPipeline(rasterLean, m_shaderCompiler.handle());
     }
@@ -6725,7 +6742,6 @@ namespace Nox
         const bool previousScreenGI = frame.screenProbeGIAdded && frame.screenProbeGIHistoryValid;
         uniformData.screenGIPreviousTextureIndex = previousScreenGI ? graph.GetSlotOr(resources.ScreenProbeGI[frame.screenProbeGIReadIndex], NoTexture) : NoTexture;
         uniformData.screenGIPreviousDistanceTextureIndex = previousScreenGI ? graph.GetSlotOr(resources.ScreenProbeGIDistance[frame.screenProbeGIReadIndex], NoTexture) : NoTexture;
-        uniformData.screenGIPrevious = 0;
         // The SSGI for the forward passes (a decal takes its wall's).
         const bool ssgi = frame.ssgiAdded && resources.SSGI.IsValid() && resources.SSGIDepth.IsValid();
         uniformData.ssgiTextureIndex = ssgi ? graph.GetSlotOr(resources.SSGI, NoTexture) : NoTexture;

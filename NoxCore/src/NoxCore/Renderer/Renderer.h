@@ -1034,7 +1034,11 @@ namespace Nox
             uint32_t FramesAgo = 0;
         };
         const SceneChange& getLastSceneChange() const { return m_lastSceneChange; }
-        uint32_t getIrradianceProbesQueued() const { return static_cast<uint32_t>(m_irradianceVolume.CaptureQueue.size() - m_irradianceVolume.QueueHead); }
+        uint32_t getIrradianceProbesQueued() const
+        {
+            const IrradianceVolumeState& v = m_irradianceVolume;
+            return static_cast<uint32_t>((v.CaptureQueue.size() - v.QueueHead) + (v.RecaptureQueue.size() - v.RecaptureHead));
+        }
         bool isIrradianceVolumeAutomatic() const { return m_irradianceVolume.Automatic; }
         // Captures every probe again, in turn (each keeps its light until its turn: no black frames).
         void recaptureIrradianceVolume() { m_irradianceVolume.RequeueAll = true; }
@@ -1664,7 +1668,20 @@ namespace Nox
         // G-Buffer
         void createGBufferPipeline(bool forceCompile = false);
         // The G-buffer resolve's pipeline description for a source (GBufferMaterial.slang, or its material graph variant).
-        static nri::PipelineDesc gbufferPipelineDesc(const std::string& source, bool writeVelocity, bool allowVirtualTextures = true, bool allowSkinning = true);
+        // The G-buffer resolve (GBufferMaterial.slang) in two draws: first the pixels of plain materials on rigid meshes with a small
+        // shader (most of a frame), then the rest -- skinned, voxels, lobes, toon, subsurface, material graphs -- with the whole one. Each
+        // comes with and without motion vectors and virtual textures.
+        struct GBufferResolvePipelines
+        {
+            std::array<nri::Pipeline, 4> Plain;
+            std::array<nri::Pipeline, 4> Rest;
+            nri::Pipeline MipFeedback; // compute: the mips the visible pixels want (texture streaming), one pixel of each 8x8 block
+            static size_t Index(bool writeVelocity, bool virtualTextures) { return (writeVelocity ? 0u : 1u) + (virtualTextures ? 0u : 2u); }
+            explicit operator bool() const { return static_cast<bool>(Rest[0]); }
+            void reset() { *this = {}; }
+        };
+        static nri::PipelineDesc gbufferPipelineDesc(const std::string& source, bool writeVelocity, bool virtualTextures, bool plain);
+        static nri::PipelineDesc mipFeedbackPipelineDesc(const std::string& source);
         // PBR
         void createDeferredLightingPipeline(bool forceCompile = false);
         // SSAO / RTAO
@@ -1762,6 +1779,7 @@ namespace Nox
         void addNRDGuidesPass();
         // Empties the frame's mip feedback, once: before the first pass whose pixels report into it.
         void addMipFeedbackClearPass();
+        void addMipFeedbackPass(const std::function<shaderio::PushConstantVisibilityDebug(RGPassContext&, bool)>& makePush);
         void addMipFeedbackReadbackPass();
         void addClusterStatsReadbackPass();
         // Geometry streaming (§5.7.2): the frame's page activations and evictions (cluster records, resident flags), right after the
@@ -1878,7 +1896,8 @@ namespace Nox
         void startCustomLitBuild(const std::vector<CustomLitSource>& sources, const std::vector<ProjectMaterialGraph>& graphs);
         // The G-buffer resolve compiled with the material graphs (CustomLitShaders::GBufferSourcePath; any thread; throws when it does
         // not compile).
-        nri::Pipeline buildMaterialGraphGBufferPipeline(bool forceCompile, bool writeVelocity, bool allowVirtualTextures = true, bool allowSkinning = true);
+        nri::Pipeline buildMaterialGraphGBufferPipeline(bool forceCompile, bool writeVelocity, bool virtualTextures);
+        nri::Pipeline buildMaterialGraphMipFeedbackPipeline(bool forceCompile);
         // The visibility buffer's and the shadow maps' Masked pipelines with the graphs' Opacity Mask and World Position Offset
         // (CustomLitShaders::VisibilitySourcePath).
         nri::Pipeline buildMaterialGraphVisibilityPipeline(bool forceCompile, bool shadowDepth);
@@ -1894,6 +1913,11 @@ namespace Nox
         {
             return (uniformData.enableRTShadows != 0 || (m_rtRefractionEnabled && m_rayTracingEnabled)) && uniformData.tlasDeviceAddress != 0;
         }
+        // Whether a light of this frame is a rect or disc light: only then are the variants with their shading used.
+        bool frameHasAreaLights() const
+        {
+            return std::any_of(m_lightBufferObjects.begin(), m_lightBufferObjects.end(), [](const shaderio::LightData& light) { return light.position.w >= 2.5f; });
+        }
         // The forward shader into the order-independent transparency's targets: the variant without ray queries while nothing traces.
         const nri::Pipeline* forwardOITPipeline() const
         {
@@ -1905,15 +1929,7 @@ namespace Nox
         {
             const bool needsRT = forwardTracesRays();
             const bool fastPath = !needsRT && !m_virtualTextures.HasRegisteredTextures();
-            bool needsAreaLights = false;
-            for (const shaderio::LightData& light : m_lightBufferObjects)
-            {
-                if (light.position.w >= 2.5f)
-                {
-                    needsAreaLights = true;
-                    break;
-                }
-            }
+            const bool needsAreaLights = frameHasAreaLights();
             const bool needsSceneGI = uniformData.screenGITextureIndex != 0xFFFFFFFF || uniformData.enableDDGI != 0;
             const bool needsLocalShadows = uniformData.localShadowsReference != 0 && uniformData.localShadowLightViewsReference != 0;
             const bool needsExtendedShading = m_gpuScene.GetExtendedShadingMaterialCount() > 0;
@@ -2159,17 +2175,13 @@ namespace Nox
         nri::Pipeline m_visibilityPipeline{};
         nri::Pipeline m_computeSkinningPipeline{};
         // G-Buffer
-        nri::Pipeline m_gbufferPipeline{};
-        nri::Pipeline m_gbufferPipelineNoVelocity{};
-        nri::Pipeline m_gbufferPipelineNoVT{};
-        nri::Pipeline m_gbufferPipelineNoVelocityNoVT{};
-        nri::Pipeline m_gbufferPipelineStaticNoVT{};
-        nri::Pipeline m_gbufferPipelineNoVelocityStaticNoVT{};
+        GBufferResolvePipelines m_gbufferPipelines;
         // PBR
         nri::Pipeline m_deferredLightingPipeline{};
         nri::Pipeline m_deferredLightingNoRTPipeline{};
         nri::Pipeline m_deferredLightingRasterLeanPipeline{};
         nri::Pipeline m_deferredLightingRasterPlainPipeline{};    // without rays: the pixels of the plain model ...
+        nri::Pipeline m_deferredLightingRasterPlainNoAreaPipeline{}; // .. the same while the frame has no rect or disc light ..
         nri::Pipeline m_deferredLightingRasterExtendedPipeline{}; // ... then the ones with lobes, toon, subsurface
         // SSAO: mutually exclusive with a future RTAO (both would only ever feed the same occlusion slot -- see
         // PushConstantSSAO's comment in shaderIO.h), so this is a plain toggle, not an enum with only one real member.
@@ -2806,13 +2818,7 @@ namespace Nox
             std::string Error;
             std::vector<std::string> Paths;
             size_t ShaderCount = 0;
-            // The material graphs' variant of the G-buffer resolve (both pipelines: with and without motion vectors).
-            nri::Pipeline GBuffer;
-            nri::Pipeline GBufferNoVelocity;
-            nri::Pipeline GBufferNoVT;
-            nri::Pipeline GBufferNoVelocityNoVT;
-            nri::Pipeline GBufferStaticNoVT;
-            nri::Pipeline GBufferNoVelocityStaticNoVT;
+            GBufferResolvePipelines GBuffer; // the material graphs' variant of the G-buffer resolve
             nri::Pipeline Visibility;
             nri::Pipeline ShadowDepthMask;
             nri::Pipeline StableDepth;
@@ -2845,12 +2851,7 @@ namespace Nox
         std::optional<CustomLitRequest> m_customLitPending; // the newest request while a build runs
         // Material graphs (MaterialGraph.h): the G-buffer resolve's variant with them, its slots and the programs (parameter layouts)
         // materials are packed with -- all three as the variant in use has them.
-        nri::Pipeline m_gbufferGraphPipeline;
-        nri::Pipeline m_gbufferGraphPipelineNoVelocity;
-        nri::Pipeline m_gbufferGraphPipelineNoVT;
-        nri::Pipeline m_gbufferGraphPipelineNoVelocityNoVT;
-        nri::Pipeline m_gbufferGraphPipelineStaticNoVT;
-        nri::Pipeline m_gbufferGraphPipelineNoVelocityStaticNoVT;
+        GBufferResolvePipelines m_gbufferGraphPipelines; // (Rest and MipFeedback only: a graph's pixels are never plain ones)
         nri::Pipeline m_visibilityGraphPipeline;        // (Masked buckets of the visibility pass)
         nri::Pipeline m_shadowDepthMaskGraphPipeline;   // (Masked / unlit buckets of the shadow maps)
         nri::Pipeline m_stableEntityDepthGraphPipeline; // (the editor's stable entity IDs / depth)
@@ -2915,6 +2916,11 @@ namespace Nox
             std::vector<uint8_t> Queued;
             std::vector<uint32_t> CaptureQueue; // from QueueHead on
             size_t QueueHead = 0;
+            // The captured probes that no longer see what they captured: ahead of the ones never captured, in turn with them (behind them
+            // all, a probe next to the camera kept its old view until the farthest corner was filled).
+            std::vector<uint32_t> RecaptureQueue; // from RecaptureHead on
+            size_t RecaptureHead = 0;
+            bool RecaptureNext = true;
             uint32_t CachedCount = 0;
             uint32_t RelightCursor = 0;
             // The volume's sun shadow map (the whole box, cached like a cascade): the view it was drawn with.

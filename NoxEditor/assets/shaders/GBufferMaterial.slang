@@ -198,16 +198,39 @@
         return output;
     }
 
+    // Which pixels a draw resolves (Renderer::addGBufferPass draws twice): the plain ones with everything else compiled out, then the rest.
+    // Code a pixel never runs still costs it (registers, instruction cache): the whole resolve took twice the plain one's time.
+    static const uint ResolveAll = 0;
+    static const uint ResolvePlain = 1;
+    static const uint ResolveRest = 2;
+
+    // A plain pixel: a rigid mesh (nothing skinned or morphed, no voxel) with a material of the core model (no lobes, toon, subsurface or
+    // material graph). Renderer::addGBufferPass skips the second draw while a scene has nothing else: keep its test in step.
+    bool resolve_plain(UniformBufferObject ubo, uint visibilityID)
+    {
+        if ((visibilityID & VOXEL_VISIBILITY_TAG) != 0u)
+            return false;
+        const GpuInstance instance = BufferRef<GpuInstance>(ubo.sceneInstancesReference)[visibilityID - 1u];
+        if (instance.boneMatrixOffset != 0xFFFFFFFFu || instance.skinnedVertexOffset != NoSkinnedVertices)
+            return false;
+        const GpuMaterial material = BufferRef<GpuMaterial>(ubo.sceneMaterialsReference)[instance.materialIndex];
+        return material.lobes == 0u && material.graphSlot == 0xFFFFFFFFu && material.shadingModel != ShadingModelToon &&
+               material.shadingModel != ShadingModelSubsurface;
+    }
+
+    // `reportMips`: for the texture streaming feedback alone (mipFeedbackMain).
     GBufferOutput evaluateGBuffer(
         MSOutput input,
         uniform PushConstantVisibilityDebug pushConstant,
         bool writeVelocity,
-        bool allowVirtualTextures = true,
-        bool allowSkinning = true,
-        bool allowVoxels = true,
-        bool allowExtendedShading = true
+        bool allowVirtualTextures,
+        uint pixels,
+        bool reportMips = false
     )
     {
+        const bool allowSkinning = pixels != ResolvePlain;
+        const bool allowVoxels = pixels != ResolvePlain;
+        const bool allowExtendedShading = pixels != ResolvePlain;
         GBufferOutput output;
 
         UniformBufferObject ubo = loadUbo(pushConstant.matrixReference);
@@ -563,7 +586,7 @@
         float2 ddy_mr = instance_texture_uv_delta(instance, instance.physicalDescriptorTextureSet, ddy_uv0, ddy_uv1);
 
         // Texture streaming: the mips this surface's textures need, from the same derivatives the samples use.
-        if (ubo.mipFeedbackReference != 0 && isMipFeedbackPixel(pixelCoord, ubo.mipFeedbackFrame))
+        if (reportMips)
         {
             reportMipFeedback(ubo, instance.baseColorTextureIndex, baseColorUV, ddx_bc, ddy_bc);
             reportMipFeedback(ubo, instance.metallicRoughnessTextureIndex, mrUV, ddx_mr, ddy_mr);
@@ -742,7 +765,7 @@
             lobes = evaluate_material_lobes(ubo, gpuMaterial, coords, samp, geomNormal, rawGeomTangent, tangentHandedness, backFace, anisotropicT, allowVirtualTextures);
             lobes.coatNormal = lobe_facing_normal(lobes.coatNormal, -viewDir); // a coat normal map tipped away from the camera
             // Texture streaming: the lobe textures' mips, as the base textures' above.
-            if (ubo.mipFeedbackReference != 0 && isMipFeedbackPixel(pixelCoord, ubo.mipFeedbackFrame))
+            if (reportMips)
             {
                 const uint lobeTextures[10] = { gpuMaterial.clearcoatTextureIndex, gpuMaterial.clearcoatRoughnessTextureIndex, gpuMaterial.clearcoatNormalTextureIndex,
                                                 gpuMaterial.sheenColorTextureIndex, gpuMaterial.sheenRoughnessTextureIndex, gpuMaterial.specularColorTextureIndex,
@@ -874,7 +897,7 @@
             graphIn.time = ubo.timeSeconds;
             graphIn.cameraPosition = ubo.cameraWorldPos.xyz + ubo.renderOrigin;
             graphIn.material = gpuMaterial;
-            graphIn.mipFeedback = ubo.mipFeedbackReference != 0 && isMipFeedbackPixel(pixelCoord, ubo.mipFeedbackFrame);
+            graphIn.mipFeedback = reportMips;
             graphIn.ubo = ubo;
             MaterialGraphOutputs graphOut = (MaterialGraphOutputs)0;
             graphOut.baseColor = baseColor.rgb;
@@ -1013,36 +1036,26 @@
         return output;
     }
 
-    [shader("fragment")]
-    GBufferOutput fragMain(
-        MSOutput input,
-        uniform PushConstantVisibilityDebug pushConstant)
+    // One draw's pixels, the other's left alone (the background is the plain draw's: its motion vectors). Here and not in evaluateGBuffer:
+    // the compute entry point cannot have a discard in its code.
+    GBufferOutput resolve_pixels(MSOutput input, PushConstantVisibilityDebug pushConstant, bool writeVelocity, bool allowVirtualTextures, uint pixels)
     {
-        return evaluateGBuffer(input, pushConstant, true, true);
+        UniformBufferObject ubo = loadUbo(pushConstant.matrixReference);
+        Texture2D<uint4> visTex = Texture2D<uint4>.Handle(uint2(ubo.imageHeapIndexOffset + pushConstant.visibilityTextureIndex, 0));
+        const uint visibilityID = visTex.Load(int3(int2(input.pos.xy), 0)).x;
+        if ((visibilityID == 0u || resolve_plain(ubo, visibilityID)) != (pixels == ResolvePlain))
+        {
+            // The return matters: a discarded pixel may run on (Vulkan: as a helper pixel), and a voxel's ID read as an instance's lies
+            // far outside the buffer -- a lost device.
+            discard;
+            GBufferOutput none = {};
+            return none;
+        }
+        return evaluateGBuffer(input, pushConstant, writeVelocity, allowVirtualTextures, pixels);
     }
 
-    [shader("fragment")]
-    GBufferOutput fragMainNoVT(
-        MSOutput input,
-        uniform PushConstantVisibilityDebug pushConstant)
+    GBufferOutputNoVelocity without_velocity(GBufferOutput full)
     {
-        return evaluateGBuffer(input, pushConstant, true, false, true);
-    }
-
-    [shader("fragment")]
-    GBufferOutput fragMainStaticNoVT(
-        MSOutput input,
-        uniform PushConstantVisibilityDebug pushConstant)
-    {
-        return evaluateGBuffer(input, pushConstant, true, false, false, false, false);
-    }
-
-    [shader("fragment")]
-    GBufferOutputNoVelocity fragMainNoVelocity(
-        MSOutput input,
-        uniform PushConstantVisibilityDebug pushConstant)
-    {
-        GBufferOutput full = evaluateGBuffer(input, pushConstant, false, true, true);
         GBufferOutputNoVelocity output;
         output.albedo = full.albedo;
         output.normal = full.normal;
@@ -1054,36 +1067,71 @@
         return output;
     }
 
+    // The entry points (Renderer::gbufferPipelineDesc): plain or rest, with or without motion vectors, with or without virtual textures.
+#ifndef NOX_MATERIAL_GRAPH // (a graph's pixels are never plain)
     [shader("fragment")]
-    GBufferOutputNoVelocity fragMainNoVelocityNoVT(
-        MSOutput input,
-        uniform PushConstantVisibilityDebug pushConstant)
+    GBufferOutput fragMainPlain(MSOutput input, uniform PushConstantVisibilityDebug pushConstant)
     {
-        GBufferOutput full = evaluateGBuffer(input, pushConstant, false, false, true);
-        GBufferOutputNoVelocity output;
-        output.albedo = full.albedo;
-        output.normal = full.normal;
-        output.material = full.material;
-        output.emission = full.emission;
-        output.entityID = full.entityID;
-        output.lobes = full.lobes;
-        output.specular = full.specular;
-        return output;
+        return resolve_pixels(input, pushConstant, true, true, ResolvePlain);
     }
 
     [shader("fragment")]
-    GBufferOutputNoVelocity fragMainNoVelocityStaticNoVT(
-        MSOutput input,
-        uniform PushConstantVisibilityDebug pushConstant)
+    GBufferOutput fragMainPlainNoVT(MSOutput input, uniform PushConstantVisibilityDebug pushConstant)
     {
-        GBufferOutput full = evaluateGBuffer(input, pushConstant, false, false, false, false, false);
-        GBufferOutputNoVelocity output;
-        output.albedo = full.albedo;
-        output.normal = full.normal;
-        output.material = full.material;
-        output.emission = full.emission;
-        output.entityID = full.entityID;
-        output.lobes = full.lobes;
-        output.specular = full.specular;
-        return output;
+        return resolve_pixels(input, pushConstant, true, false, ResolvePlain);
+    }
+
+    [shader("fragment")]
+    GBufferOutputNoVelocity fragMainPlainNoVelocity(MSOutput input, uniform PushConstantVisibilityDebug pushConstant)
+    {
+        return without_velocity(resolve_pixels(input, pushConstant, false, true, ResolvePlain));
+    }
+
+    [shader("fragment")]
+    GBufferOutputNoVelocity fragMainPlainNoVelocityNoVT(MSOutput input, uniform PushConstantVisibilityDebug pushConstant)
+    {
+        return without_velocity(resolve_pixels(input, pushConstant, false, false, ResolvePlain));
+    }
+#endif
+
+    [shader("fragment")]
+    GBufferOutput fragMainRest(MSOutput input, uniform PushConstantVisibilityDebug pushConstant)
+    {
+        return resolve_pixels(input, pushConstant, true, true, ResolveRest);
+    }
+
+    [shader("fragment")]
+    GBufferOutput fragMainRestNoVT(MSOutput input, uniform PushConstantVisibilityDebug pushConstant)
+    {
+        return resolve_pixels(input, pushConstant, true, false, ResolveRest);
+    }
+
+    [shader("fragment")]
+    GBufferOutputNoVelocity fragMainRestNoVelocity(MSOutput input, uniform PushConstantVisibilityDebug pushConstant)
+    {
+        return without_velocity(resolve_pixels(input, pushConstant, false, true, ResolveRest));
+    }
+
+    [shader("fragment")]
+    GBufferOutputNoVelocity fragMainRestNoVelocityNoVT(MSOutput input, uniform PushConstantVisibilityDebug pushConstant)
+    {
+        return without_velocity(resolve_pixels(input, pushConstant, false, false, ResolveRest));
+    }
+
+    // Texture streaming (MipFeedback.slang): one thread for each 8x8 block of the screen, at the pixel of it whose turn it is.
+    [shader("compute")]
+    [numthreads(8, 8, 1)]
+    void mipFeedbackMain(uint3 threadID : SV_DispatchThreadID, uniform PushConstantVisibilityDebug pushConstant)
+    {
+        UniformBufferObject ubo = loadUbo(pushConstant.matrixReference);
+        const uint2 pixel = threadID.xy * 8u + mipFeedbackPixelOffset(ubo.mipFeedbackFrame);
+        if (ubo.mipFeedbackReference == 0 || any(float2(pixel) >= pushConstant.viewportSize))
+            return;
+        Texture2D<uint4> visTex = Texture2D<uint4>.Handle(uint2(ubo.imageHeapIndexOffset + pushConstant.visibilityTextureIndex, 0));
+        if (visTex.Load(int3(int2(pixel), 0)).x == 0u) // (background)
+            return;
+        MSOutput input;
+        input.pos = float4(float2(pixel) + 0.5, 0.0, 1.0);
+        input.uv = input.pos.xy / pushConstant.viewportSize;
+        evaluateGBuffer(input, pushConstant, false, true, ResolveAll, true);
     }
