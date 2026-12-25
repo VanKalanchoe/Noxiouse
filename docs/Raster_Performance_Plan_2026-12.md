@@ -76,14 +76,21 @@ These three came next (below). Found on the way: lamp housings block their own l
   | | Godot 4.8 | Unreal 5.9 | Nox (Vulkan) |
   |---|---|---|---|
   | bare, with shadows | 2.05 | 5.37 | 5.68 |
-  | bare, no shadows | 1.86 | 3.68 | 4.82 (4.07 without the light probes) |
+  | bare, no shadows | 1.86 | 3.68 | 4.82 (about 4.2 once the light probes have filled) |
   | visibility + materials | - | 1.56 | 1.53 |
   | lighting, no shadows | - | 1.00 | 1.33 (with contact shadows) |
   | all effects | - | 15.0 a frame, 67 FPS (Lumen, fog, TAA) | 10.0, 100 FPS (SSGI, SSR, GTAO, probes, fog, TAA) |
 
   So the visibility buffer + G-buffer costs what it costs in Unreal; Godot's forward renderer is the cheap one in a small scene. "All effects" are
-  different techniques, not the same picture. Our "bare" still ran the irradiance probes (0.75 ms: culling 0.12, capture 0.50, pack 0.02, relight 0.11) and
-  contact shadows, which the other two had not: the earlier gap to Godot was overstated by that. Next: the probes in a scene where nothing changes.
+  different techniques, not the same picture. Our "bare" had contact shadows on, and its light
+  probes were still filling, which the other two had not: the earlier gap to Godot was overstated by that.
+- **The light probes (irradiance volume) already rest:** they capture only while they fill after a start (lab: 2720 probes, 120 a second, 23 s; all
+  measurements above were taken in that time) and where the scene changes. Average 0.7 ms while they fill, 0.12 ms afterwards (the relight), 0.18 ms in the
+  running lab with its mobs, none waiting. Nothing to win; measure 25 s after a start. The same view 25 s after a start: 10.4 ms on average.
+- **Single frames mislead:** about 0.5 ms wanders from pass to pass (Forward 3D 0.02 or 0.67, SSGI 0.82 or 1.55), most likely other programs' work on the
+  graphics card. Compare averages (`tools/series.sh` in ClosingTimeGodot takes them several times in one start).
+- **Next candidate, SSGI (0.8-1.0 ms + filters 0.6):** its rays (2 a pixel, up to 16 steps, half resolution) read the full-size depth at scattered places. A
+  smaller copy of the depth for the far steps should be kinder to the cache; not measured yet, and it may change single pixels.
 - **Lamps inside their housings** are dark in Unreal too: not a bug of our shadows alone. Usual there: the housing casts no shadow.
 - **DirectX 12** is still much slower than Vulkan: 19-21 ms in the same place. It still copies the settings and instance data. Not looked into.
 
