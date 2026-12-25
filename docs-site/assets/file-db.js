@@ -912,6 +912,7 @@ window.NOX_FILE_DATABASE = [
         ["InstanceCulling.slang", "Two-phase GPU frustum + Reverse-Z Hi-Z occlusion culling and indirect command compaction (bounds grown by a material graph's Max World Position Offset Displacement)."],
         ["HiZBuild.slang", "Builds the Reverse-Z farthest-depth (min) mip pyramid, and the closest-depth copies the screen-space effects trace in."],
         ["LightProbeGather.slang", "Blends the eight light probes around a surface, for one pixel of each 2 x 2 block (every pixel without Half-Resolution Effects)."],
+        ["LampShadows.slang", "The lamps' shadow maps and contact shadows before the lighting: one pixel of each 2 x 2 block first, then only the edges at every pixel."],
         ["LightProbeLookup.slang", "light_probe_lookup: the gathered probe light at a pixel, with its own normal and reflection."],
         ["ComputeSkinning.slang", "Evaluates morph target deltas followed by 4-bone Linear Blend Skinning into SkinnedVertex."],
         ["RayTracingOffset.slang", "World Position Offset in the ray tracing scene: moves the vertices of instances whose material graph offsets them (from their skinned vertices when skinned) into a ray-tracing-only buffer their BLAS is refit from; compiled as its generated graph variant RayTracingOffsetMaterialGraph.slang."],

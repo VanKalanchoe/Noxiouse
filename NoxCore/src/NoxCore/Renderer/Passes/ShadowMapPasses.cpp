@@ -85,6 +85,75 @@ namespace Nox
         m_shadowMapScrollPipeline = m_device.createPipeline(resolve, m_shaderCompiler.handle());
         resolve.shaders.back().entryPoint = "clearFragMain";
         m_shadowTileClearPipeline = m_device.createPipeline(resolve, m_shaderCompiler.handle());
+
+        nri::PipelineDesc lamps{};
+        lamps.forceCompile = forceCompile;
+        lamps.colorFormats = { NRI_FORMAT_R32G32_UINT };
+        lamps.shaders.push_back({ .stage = NRI_SHADER_STAGE_TASK, .entryPoint = "taskMain", .sourcePath = "assets/shaders/LampShadows.slang" });
+        lamps.shaders.push_back({ .stage = NRI_SHADER_STAGE_MESH, .entryPoint = "meshMain", .sourcePath = "assets/shaders/LampShadows.slang" });
+        lamps.shaders.push_back({ .stage = NRI_SHADER_STAGE_FRAGMENT, .entryPoint = "checkMain", .sourcePath = "assets/shaders/LampShadows.slang" });
+        m_lampShadowCheckPipeline = m_device.createPipeline(lamps, m_shaderCompiler.handle());
+        lamps.shaders.back().entryPoint = "fragMain";
+        m_lampShadowsPipeline = m_device.createPipeline(lamps, m_shaderCompiler.handle());
+    }
+
+    void Renderer::addLampShadowPasses()
+    {
+        FrameGraphResources& resources = m_renderGraph.GetBlackboard().Get<FrameGraphResources>();
+        const bool contactShadowsOfSun = m_frame.shadowMapsAdded && uniformData.contactShadowLength > 0.0f;
+        // (A texel holds 15 lamps; with more shadow maps the lighting looks them up itself.)
+        if ((!m_frame.localShadowsAdded && !contactShadowsOfSun) || m_localShadowLightCount > 15 || uniformData.enableRTShadows != 0 ||
+            m_frame.runPathTracer || !m_lampShadowCheckPipeline || !m_lampShadowsPipeline)
+            return;
+        const auto addPass = [&](const char* name, const nri::Pipeline& pipeline, auto extent, RGTexture check)
+        {
+            RGTextureDesc desc;
+            desc.Size = RGSize::Absolute;
+            desc.Width = extent.width;
+            desc.Height = extent.height;
+            desc.Format = NRI_FORMAT_R32G32_UINT;
+            const RGTexture target = m_renderGraph.CreateTexture(name, desc);
+            m_renderGraph.AddPass(name, RGPassFlags::Raster,
+                [&](RGBuilder& builder)
+                {
+                    builder.Read(resources.Depth);
+                    builder.Read(resources.GBufferNormal);
+                    builder.Read(resources.GBufferMaterial);
+                    if (resources.LocalShadowAtlas.IsValid())
+                        builder.Read(resources.LocalShadowAtlas);
+                    if (check.IsValid())
+                    {
+                        builder.Read(check);
+                        builder.Read(resources.TracedDepth);
+                    }
+                    builder.ColorTarget(target, NRI_LOAD_OP_CLEAR, NRI_STORE_OP_STORE, { 0.0f, 0.0f, 0.0f, 0.0f });
+                    builder.SetRenderArea(extent);
+                },
+                [this, &pipeline, check, res = &resources](RGPassContext& context)
+                {
+                    nri::CommandBuffer& cmd = context.Cmd();
+                    cmd.bindPipeline(NRI_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
+                    cmd.setCullMode(NRI_CULL_MODE_NONE);
+                    cmd.setDepthTestEnable(false);
+                    cmd.setDepthWriteEnable(false);
+                    cmd.setColorBlendEnable(0, false);
+                    cmd.setColorWriteMask(0, nri::ColorComponent::All);
+                    shaderio::PushConstantLampShadows push{};
+                    push.invViewProj = uniformData.invViewProj;
+                    push.matrixReference = bufferReadRef(m_uniformBuffers[frameIndex]);
+                    push.viewportSize = glm::vec2(static_cast<float>(m_frame.renderExtent.width), static_cast<float>(m_frame.renderExtent.height));
+                    push.depthTextureIndex = context.Slot(res->Depth);
+                    push.normalTextureIndex = context.Slot(res->GBufferNormal);
+                    push.materialTextureIndex = context.Slot(res->GBufferMaterial);
+                    push.frameIndex = static_cast<uint32_t>(m_sceneFrameCounter);
+                    push.checkTextureIndex = check.IsValid() ? context.Slot(check) : 0xFFFFFFFF;
+                    cmd.pushData(&push, sizeof(push));
+                    nri::drawMeshTasks(cmd, 1, 1, 1);
+                });
+            return target;
+        };
+        const RGTexture check = tracedDepth().IsValid() ? addPass("Lamp Shadow Check", m_lampShadowCheckPipeline, TracedExtent(m_frame.renderExtent, 2), {}) : RGTexture{};
+        resources.LampShadows = addPass("Lamp Shadows", m_lampShadowsPipeline, m_frame.renderExtent, check);
     }
 
     void Renderer::addShadowMapPasses()
@@ -1619,7 +1688,7 @@ namespace Nox
         for (uint32_t lightSlot = 0; lightSlot < m_localShadowLightCount; ++lightSlot)
         {
             const LocalShadowLight& entry = m_localShadowLights[lightSlot];
-            lightViews[entry.LightIndex] = entry.FirstView | (entry.ViewCount << 16);
+            lightViews[entry.LightIndex] = entry.FirstView | (entry.ViewCount << 16) | (lightSlot < 15 ? (lightSlot + 1) << 24 : 0);
         }
         uniformData.localShadowsReference = bufferReadRef(m_localShadowBuffers[frameIndex]);
         uniformData.localShadowLightViewsReference = bufferReadRef(m_localShadowLightViewBuffers[frameIndex]);

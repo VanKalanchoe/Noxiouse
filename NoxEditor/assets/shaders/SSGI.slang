@@ -142,6 +142,8 @@ float4 trace_light(MSOutput input, PushConstantSSGI pushConstant, out float4 sur
         const float invW0 = 1.0 / clip0.w;
         const float invW1 = 1.0 / clip1.w;
         float previousT = 0.0;
+        float2 hitUV = float2(0.0);
+        float hitDepth = 0.0;
         for (uint i = 0; i < steps; ++i)
         {
             // Steps denser near the pixel (the light close by matters most).
@@ -170,30 +172,37 @@ float4 trace_light(MSOutput input, PushConstantSSGI pushConstant, out float4 sur
                 const float stepZ = abs(rayZ - 1.0 / lerp(invW0, invW1, previousT));
                 if (behind > 0.0 && behind < max(pushConstant.thickness, 1.5 * stepZ))
                 {
-                    // The back of a surface lights nothing towards the ray.
-                    const float3 hitNormal = normalTex.Load(int3(samplePixel, 0)).rgb;
-                    if (dot(hitNormal, direction) < 0.0)
-                    {
-                        const float3 hitWorld = ssgi_world_position(pushConstant.invViewProj, sampleUV, sceneDepth);
-                        const float4 previous = prev_frame_uv(ubo, hitWorld, viewportSize);
-                        const float2 previousUV = previous.xy;
-                        if (previous.w > 0.0 && all(previousUV > 0.0) && all(previousUV < 1.0))
-                        {
-                            // The cone's width where it lands, in pixels: the mip of the lit scene to read.
-                            const float travelPixels = length((sampleUV - uv0) * viewportSize);
-                            const float mip = clamp(log2(max(travelPixels * coneTan, 1.0)), min(1.0, maxMip), maxMip);
-                            float3 radiance = max(historyTex.SampleLevel(linearClamp, previousUV, mip).rgb, float3(0.0));
-                            const float luminance = dot(radiance, float3(0.2126, 0.7152, 0.0722));
-                            if (luminance > maxLuminance)
-                                radiance *= maxLuminance / luminance;
-                            radianceSum += radiance;
-                            hits += 1.0;
-                        }
-                    }
+                    hitUV = sampleUV;
+                    hitDepth = sceneDepth;
                     break;
                 }
             }
             previousT = t;
+        }
+        // (what the ray found is read after the loop: within it, the rays beside this one would wait for every hit)
+        if (hitDepth > 0.0)
+        {
+            const int2 hitPixel = int2(hitUV * viewportSize);
+            // The back of a surface lights nothing towards the ray.
+            const float3 hitNormal = normalTex.Load(int3(hitPixel, 0)).rgb;
+            if (dot(hitNormal, direction) < 0.0)
+            {
+                const float3 hitWorld = ssgi_world_position(pushConstant.invViewProj, hitUV, hitDepth);
+                const float4 previous = prev_frame_uv(ubo, hitWorld, viewportSize);
+                const float2 previousUV = previous.xy;
+                if (previous.w > 0.0 && all(previousUV > 0.0) && all(previousUV < 1.0))
+                {
+                    // The cone's width where it lands, in pixels: the mip of the lit scene to read.
+                    const float travelPixels = length((hitUV - uv0) * viewportSize);
+                    const float mip = clamp(log2(max(travelPixels * coneTan, 1.0)), min(1.0, maxMip), maxMip);
+                    float3 radiance = max(historyTex.SampleLevel(linearClamp, previousUV, mip).rgb, float3(0.0));
+                    const float luminance = dot(radiance, float3(0.2126, 0.7152, 0.0722));
+                    if (luminance > maxLuminance)
+                        radiance *= maxLuminance / luminance;
+                    radianceSum += radiance;
+                    hits += 1.0;
+                }
+            }
         }
     }
     return float4(radianceSum / float(rays), hits / float(rays));
@@ -293,13 +302,19 @@ SSGIDenoiseOutput denoiseMain(MSOutput input, uniform PushConstantSSGIDenoise pu
     return output;
 }
 
+struct SSGIUpsampleOutput
+{
+    float4 accumulated : SV_Target0;
+    float depth : SV_Target1; // view depth (what glass and decals find their surface by)
+};
+
 // The denoised light of the pixels that sent rays, at every pixel: the four around it, by distance, view depth and normal.
 [shader("fragment")]
-SSGIDenoiseOutput upsampleMain(MSOutput input, uniform PushConstantSSGIDenoise pushConstant)
+SSGIUpsampleOutput upsampleMain(MSOutput input, uniform PushConstantSSGIDenoise pushConstant)
 {
-    SSGIDenoiseOutput output;
+    SSGIUpsampleOutput output;
     output.accumulated = float4(0.0);
-    output.depthHistory = float2(0.0);
+    output.depth = 0.0;
     UniformBufferObject ubo = loadUbo(pushConstant.matrixReference);
     const float2 viewportSize = pushConstant.viewportSize;
     const int2 pixelCoord = int2(input.pos.xy);
@@ -344,6 +359,6 @@ SSGIDenoiseOutput upsampleMain(MSOutput input, uniform PushConstantSSGIDenoise p
         weightSum += w;
     }
     output.accumulated = weightSum > 1e-4 ? sum / weightSum : closest;
-    output.depthHistory = float2(viewZ, 1.0);
+    output.depth = viewZ;
     return output;
 }

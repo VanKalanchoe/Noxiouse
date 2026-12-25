@@ -667,6 +667,7 @@ namespace Nox
                 for (const RGTexture probes : resources.LightProbes)
                     builder.Read(probes);
             }
+            ReadIfValid(builder, resources.LampShadows);
             // Local lights' shadow maps (ShadowMaps.slang, through the uniforms).
             if (resources.LocalShadowAtlas.IsValid())
                 builder.Read(resources.LocalShadowAtlas);
@@ -760,6 +761,7 @@ namespace Nox
             lightingPush.lightProbeBlueIndex = probeSlot(2);
             lightingPush.lightProbeSkyIndex = probeSlot(3);
             lightingPush.lightProbeWeightIndex = probeSlot(4);
+            lightingPush.lampShadowsIndex = res->LampShadows.IsValid() ? context.Slot(res->LampShadows) : 0xFFFFFFFF;
             return lightingPush;
         };
 
@@ -780,10 +782,23 @@ namespace Nox
                 const bool needsAreaLights = frameHasAreaLights();
                 const bool needsExtendedShading = m_gpuScene.GetExtendedShadingMaterialCount() > 0;
                 const bool useRasterLean = !needsRayQuery && !needsDDGI && !needsLocalShadows && !needsAreaLights && !needsExtendedShading &&
-                                           m_deferredLightingRasterLeanPipeline;
+                                           lightingPush.lampShadowsIndex == 0xFFFFFFFF && m_deferredLightingRasterLeanPipeline;
                 const bool split = !useRasterLean && !needsRayQuery && !needsDDGI && m_deferredLightingRasterPlainPipeline && m_deferredLightingRasterExtendedPipeline;
-                const nri::Pipeline& plainPipe = (!needsAreaLights && m_deferredLightingRasterPlainNoAreaPipeline) ? m_deferredLightingRasterPlainNoAreaPipeline
-                                                                                                                  : m_deferredLightingRasterPlainPipeline;
+                // With the lamps' shadows from the pass before, the shaders without the lookups' code.
+                const bool shadowed = lightingPush.lampShadowsIndex != 0xFFFFFFFF && m_deferredLightingShadowedPlainPipeline &&
+                                      m_deferredLightingShadowedPlainNoAreaPipeline && m_deferredLightingShadowedExtendedPipeline;
+                // Nothing in the frame that only some scenes have: the shader without that code (its registers cost every pixel).
+                const bool rareInputs = uniformData.waterEnabled != 0 || uniformData.voxelWorldReference != 0 ||
+                                        uniformData.cloudShadowTextureIndex != 0xFFFFFFFF || lightingPush.aerialPerspectiveTextureIndex != 0xFFFFFFFF ||
+                                        uniformData.enableRTReflections != 0 || lightingPush.diffuseGIMode == 2 || lightingPush.diffuseGIMode == 3;
+                const bool indoor = shadowed && !rareInputs && m_deferredLightingShadowedIndoorPipeline && m_deferredLightingShadowedIndoorNoAreaPipeline;
+                const nri::Pipeline& noAreaPipe = indoor     ? m_deferredLightingShadowedIndoorNoAreaPipeline
+                                                  : shadowed ? m_deferredLightingShadowedPlainNoAreaPipeline
+                                                             : m_deferredLightingRasterPlainNoAreaPipeline;
+                const nri::Pipeline& plainPipe = !needsAreaLights && noAreaPipe ? noAreaPipe
+                                                 : indoor                       ? m_deferredLightingShadowedIndoorPipeline
+                                                 : shadowed                     ? m_deferredLightingShadowedPlainPipeline
+                                                                                : m_deferredLightingRasterPlainPipeline;
                 const nri::Pipeline& lightingPipe = split         ? plainPipe
                                                   : useRasterLean ? m_deferredLightingRasterLeanPipeline
                                                   : (!needsRayQuery && m_deferredLightingNoRTPipeline) ? m_deferredLightingNoRTPipeline
@@ -798,7 +813,7 @@ namespace Nox
                 nri::drawMeshTasks(cmd, 1, 1, 1);
                 if (split && needsExtendedShading)
                 {
-                    cmd.bindPipeline(NRI_PIPELINE_BIND_POINT_GRAPHICS, m_deferredLightingRasterExtendedPipeline);
+                    cmd.bindPipeline(NRI_PIPELINE_BIND_POINT_GRAPHICS, shadowed ? m_deferredLightingShadowedExtendedPipeline : m_deferredLightingRasterExtendedPipeline);
                     cmd.pushData(&lightingPush, sizeof(shaderio::PushConstantDeferredLighting));
                     nri::drawMeshTasks(cmd, 1, 1, 1);
                 }

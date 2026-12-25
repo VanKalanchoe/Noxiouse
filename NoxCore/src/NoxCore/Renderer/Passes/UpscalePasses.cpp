@@ -256,7 +256,7 @@ namespace Nox
 
     void Renderer::addEntityDepthBlitPass()
     {
-        const FrameGraphResources& resources = m_renderGraph.GetBlackboard().Get<FrameGraphResources>();
+        FrameGraphResources& resources = m_renderGraph.GetBlackboard().Get<FrameGraphResources>();
 
         // Editor with a jittered camera: drawn again without the jitter instead, so what reads them holds still.
         const bool stableWanted = m_isEditor && m_stableEditorDepth && m_currentJitter != glm::vec2(0.0f);
@@ -266,9 +266,18 @@ namespace Nox
             return;
         }
 
+        // Without an upscaler both are at display resolution already: what follows takes them as they are, nothing is copied. (With one,
+        // the blit even at the same size: DLAA's own command buffer state is undone in it.)
+        if (!isUpscalerActive() && m_frame.renderExtent.width == m_frame.outputExtent.width && m_frame.renderExtent.height == m_frame.outputExtent.height)
+        {
+            resources.EntityHi = resources.Entity;
+            resources.DepthHi = resources.Depth;
+            return;
+        }
+
         // Render-resolution entity IDs/depth -> display resolution. The 2D overlay depth-tests world-space 2D content
         // against the 3D scene, and picking/outline need entity IDs at full display resolution; a nearest blit avoids
-        // re-rendering the scene. Everything downstream reads the display copies, so this also runs at 1:1.
+        // re-rendering the scene. Everything downstream reads EntityHi and DepthHi.
         m_renderGraph.AddPass("Entity/Depth Blit", RGPassFlags::None,
             [&](RGBuilder& builder)
             {

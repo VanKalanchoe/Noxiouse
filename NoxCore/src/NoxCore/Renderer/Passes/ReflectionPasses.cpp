@@ -37,7 +37,8 @@ namespace Nox
         desc.shaders.back().entryPoint = "denoiseMain";
         desc.colorFormats = { NRI_FORMAT_R16G16B16A16_SFLOAT, NRI_FORMAT_R32G32_SFLOAT }; // the result, (view depth, frames)
         m_ssgiDenoisePipeline = m_device.createPipeline(desc, m_shaderCompiler.handle());
-        desc.shaders.back().entryPoint = "upsampleMain"; // the same two at every pixel
+        desc.shaders.back().entryPoint = "upsampleMain"; // the result and the view depth at every pixel
+        desc.colorFormats = { NRI_FORMAT_R16G16B16A16_SFLOAT, NRI_FORMAT_R32_SFLOAT };
         m_ssgiUpsamplePipeline = m_device.createPipeline(desc, m_shaderCompiler.handle());
     }
 
@@ -57,7 +58,7 @@ namespace Nox
         // The lit scene history (two slots: last frame's read here, this frame's written by addSSRHistoryPass), full mip chain.
         FrameGraphResources& resources = m_renderGraph.GetBlackboard().Get<FrameGraphResources>();
         RGTextureDesc historyDesc;
-        historyDesc.Format = NRI_FORMAT_R16G16B16A16_SFLOAT;
+        historyDesc.Format = NRI_FORMAT_B10G11R11_UFLOAT; // (light, blurred by what reads it: half the memory of 16-bit floats)
         historyDesc.Usage = NRI_TEXTURE_USAGE_STORAGE;
         historyDesc.MipLevels = 1;
         for (uint32_t size = std::max(m_frame.renderExtent.width, m_frame.renderExtent.height); size > 1; size >>= 1)
@@ -268,8 +269,16 @@ namespace Nox
         // written -- what the deferred lighting reads).
         RGTextureDesc desc;
         desc.Format = NRI_FORMAT_R16G16B16A16_SFLOAT;
-        const RGTexture raw = m_renderGraph.CreateTexture("SSGI Raw", desc);
-        const RGTexture surface = m_renderGraph.CreateTexture("SSGI Surface", desc); // the traced pixels' normal and depth, for its two filters
+        RGTextureDesc rawDesc = desc;
+        if (m_ssgiHalfResolution) // a pixel of them for each ray sent, not for each on screen
+        {
+            const auto rayExtent = TracedExtent(m_frame.renderExtent, 2);
+            rawDesc.Size = RGSize::Absolute;
+            rawDesc.Width = rayExtent.width;
+            rawDesc.Height = rayExtent.height;
+        }
+        const RGTexture raw = m_renderGraph.CreateTexture("SSGI Raw", rawDesc);
+        const RGTexture surface = m_renderGraph.CreateTexture("SSGI Surface", rawDesc); // the traced pixels' normal and depth, for its two filters
         // The denoiser on the pixels that sent rays only (Half-Resolution Effects), its result then brought to every pixel.
         const bool halfDenoise = m_halfResolutionEffects && m_ssgiHalfResolution && m_ssgiUpsamplePipeline;
         const uint32_t denoiseStep = halfDenoise ? 2u : 1u;
@@ -284,7 +293,8 @@ namespace Nox
         const RGTextureHistory history = m_renderGraph.GetHistoryTexture("SSGI Accumulation", desc, 2);
         RGTextureDesc depthDesc;
         depthDesc.Format = NRI_FORMAT_R32G32_SFLOAT;
-        const RGTextureDesc fullDepthDesc = depthDesc;
+        RGTextureDesc fullDepthDesc;
+        fullDepthDesc.Format = NRI_FORMAT_R32_SFLOAT; // (no frame count: nothing accumulates in it)
         depthDesc.Size = desc.Size;
         depthDesc.Width = desc.Width;
         depthDesc.Height = desc.Height;

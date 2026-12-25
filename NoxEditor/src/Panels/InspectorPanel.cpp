@@ -265,7 +265,7 @@ namespace Nox
                         f.Category = "Atmosphere";
                         f.VisibleIf = sky;
                         if (key == "AltitudeKm") number("Altitude", .01f, 0.f, 99.f, "Observer altitude in kilometers.");
-                        if (key == "AerialPerspectiveScale") number("Aerial Perspective", .01f, 0.f, 10.f, "Atmospheric distance multiplier.");
+                        if (key == "AerialPerspectiveScale") number("Aerial Perspective", .01f, 0.f, 10.f, "The haze on far-away things: 1 as in nature, more is thicker, 0 none. Use 0 in a closed building; the haze is then not computed.");
                         if (key == "SunThroughAtmosphere") f.DisplayName = "Sun Through Atmosphere";
                     }
                     result.Fields.push_back(std::move(f));

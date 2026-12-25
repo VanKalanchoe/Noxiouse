@@ -116,6 +116,7 @@ namespace Nox
         // The light probe volume's eight probes around each pixel (of each 2 x 2 block with Half-Resolution Effects), blended into one:
         // red, green, blue and sky spherical harmonics, and the weight (Renderer::addLightProbeGatherPass). Invalid without a volume.
         std::array<RGTexture, 5> LightProbes;
+        RGTexture LampShadows; // the lamps' shadows, 4 bits a lamp (Renderer::addLampShadowPasses); invalid without them
         // Screen-space GI, denoised (Renderer::addSSGIPasses): this frame's result; invalid without it.
         RGTexture SSGI;
         RGTexture SSGIDepth; // its view depth per pixel (x)

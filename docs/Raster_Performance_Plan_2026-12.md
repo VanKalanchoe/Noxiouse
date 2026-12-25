@@ -1,7 +1,7 @@
 # Raster performance plan (2026-12-24)
 
 Status: **steps 1, 2 and 4 built, step 5 measured and dropped, steps 3 and 6 replaced by cheaper changes (see Results).** The goal of
-120 FPS at the firing desk is **not** reached. Rule: the same picture for less work. Quality presets are an addition, not the way there.
+120 FPS at the firing desk is **just missed**: 113 to 118 on average (fifth round). Rule: the same picture for less work. Quality presets are an addition, not the way there.
 
 ## Results (evening of 2026-12-24)
 RTX 3070, 2560 x 1392, Raster High (no ray tracing), Vulkan. Runs vary by 1-2 ms.
@@ -197,6 +197,43 @@ quality; Godot has no contact shadows; Godot's SDFGI and our light probes are di
 - **Tried, no gain, left out:** fog, probe relight and reflection history on the compute queue; the ambient occlusion filter with grouped reads;
   no clear of the unused lobe targets; skipping lamps that add almost nothing (0.07 ms).
 - **Open:** glass 0.75, lighting 2.3, SSGI 0.95 with its filters, the first pass after the G-buffer waits about 0.25 ms.
+
+## Fifth round: code a pixel does not need (2026-12-25, evening)
+The same place and settings as the fourth round. Averages (fastest frame); a video was playing in the browser next to it, which takes 4 to 8 %
+of the graphics card.
+
+| Step | GPU ms | FPS |
+|---|---|---|
+| Before | 9.2-9.6 | 104-108 |
+| SSGI: what a ray hit is read after its loop (0.56 to 0.40) | | |
+| The lamps' shadows looked up for one pixel of 2 x 2 first (lighting 2.33 to 1.93 + 0.28) | 8.93 (8.46) | 112 |
+| ... in passes of their own (lighting 1.05, Lamp Shadow Check 0.31, Lamp Shadows 0.45) | 8.60 (8.11) | 116 |
+| Lighting without water, clouds, sky haze, voxel world and ray traced inputs, picked by itself (0.95) | 8.49 (7.89) | 118 |
+| Corners on another surface do not send a pixel to look again (0.45 to 0.38), reflection history in 4 bytes a pixel, no copy of depth and IDs without an upscaler (0.09), SSGI's depth in 4 bytes | 8.51 (7.70) | 117 |
+
+The picture against the one before the round: mean difference 0.22 of 255, two unchanged runs differ by 0.27. **120 FPS on average is just missed**
+(113 to 118 over the runs); frames nothing else interrupts take 7.7 to 7.9 ms (about 128 FPS).
+
+**What was learned:** a graphics card reserves registers for the longest way through a shader, for every pixel. The shadow lookup's code in the
+lighting shader cost 0.34 ms even where it was not used. Rare or heavy code belongs in a pass or a shader of its own. It does not hold
+everywhere: the glass shader without its rare parts became up to four times **slower** (0.75 to 2.9 ms, measured again after a fresh start), so
+every such split is measured.
+
+**Waiting, not work:** ambient occlusion (0.22 or 0.6), the SSGI denoiser (0.20 or 0.5) and other small passes have two speeds; the large ones do
+not. The settings (parallel recording, async compute) make no difference to it.
+
+**Read for this round:**
+- Variable rate compute shading, DOOM: The Dark Ages
+  (https://developer.microsoft.com/en-us/games/articles/2026/04/variable-rate-compute-shaders-doom-the-dark-ages/): smooth areas shaded for
+  several pixels at once, about 0.8 ms of its lighting. The nearest next step; it needs the lighting as a compute shader. Call of Duty does the
+  same in software (https://research.activision.com/publications/2020-09/software-based-variable-rate-shading-in-call-of-duty--modern-war).
+- Radiance cascades in 3D (https://odr.chalmers.se/items/9e42007a-bb60-440f-ba28-04410822758f): 2 ms at the lowest, 6 at medium, 26 at high
+  quality. Our bounce light takes about 0.9: not taken.
+- MegaLights (https://www.advances.realtimerendering.com/s2025/content/MegaLights_Stochastic_Direct_Lighting_2025.pdf): for ray tracing.
+
+- **Tried, no gain, left out:** glass that looks a shadow up only where its lamp can be seen (0.75 to 0.81); glass and G-buffer without virtual
+  textures, debug views, Custom Lit and the specular-glossiness materials (0.04-0.05); a wider or narrower rule for which pixels look again;
+  render targets without storage use.
 
 ## Checked after every step
 The desk, the mobs and the view from above (FPS and pass times, before and after), a picture compared pixel by pixel, NoxToolsTest, both

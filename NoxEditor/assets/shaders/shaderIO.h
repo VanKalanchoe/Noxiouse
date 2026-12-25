@@ -669,7 +669,8 @@ struct UniformBufferObject
     uint64_t sunShadowCascadesReference;
     // Local lights' shadow maps (Settings > Local Light Shadows: Shadow Maps; Renderer::addLocalShadowPasses, ShadowMaps.slang):
     // GpuLocalShadows of this frame, and per light (its index in the light buffer) (first view | view count << 16) or
-    // LOCAL_SHADOW_NONE -- a light without a map keeps its RT shadow rays. 0: no local light has a shadow map.
+    // LOCAL_SHADOW_NONE -- a light without a map keeps its RT shadow rays. 0: no local light has a shadow map. Bits 24-27: its place in the
+    // shadow texel plus one (LampShadows.slang), 0 past the first 15.
     uint64_t localShadowsReference;
     uint64_t localShadowLightViewsReference;
     // Contact shadows (RS2, Settings > Contact Shadows; ShadowMaps.slang contact_shadow): a ray this long (world units) marched
@@ -2001,6 +2002,21 @@ struct PushConstantDeferredLighting
     uint32_t lightProbeBlueIndex;
     uint32_t lightProbeSkyIndex;
     uint32_t lightProbeWeightIndex;
+    uint32_t lampShadowsIndex; // the lamps' shadows, 4 bits a lamp (LampShadows.slang); 0xFFFFFFFF: looked up in the lighting
+};
+
+// The lamps' shadows (LampShadows.slang).
+struct PushConstantLampShadows
+{
+    mat4 invViewProj;
+    uint64_t matrixReference;
+    vec2 viewportSize;
+    uint32_t depthTextureIndex;
+    uint32_t normalTextureIndex;
+    uint32_t materialTextureIndex;
+    uint32_t frameIndex;
+    uint32_t checkTextureIndex; // fragMain: checkMain's result, 0xFFFFFFFF without (every pixel looks its shadows up)
+    uint32_t padding0;
 };
 
 // The light probes around each pixel, blended into one (LightProbeGather.slang).

@@ -241,7 +241,11 @@
         bool allowAreaLights = true,
         bool allowExtendedShading = true,
         bool allowDebugViews = true,
-        uint pixelClass = PixelsAll
+        uint pixelClass = PixelsAll,
+        bool allowShadowLookups = true, // false: the lamps' shadows come from LampShadows.slang
+        // false: the frame has no water, clouds, sky haze, voxel world and nothing ray traced -- each is off by a value anyway, but its
+        // code alone costs every pixel (registers), so it is left out.
+        bool allowRareInputs = true
     )
     {
         UniformBufferObject ubo = loadUbo(pushConstant.matrixReference);
@@ -532,6 +536,11 @@
             const float shadowMapNoise = frac(52.9829189 * frac(0.06711056 * noisePixel.x + 0.00583715 * noisePixel.y));
             const float shadowThreshold = rtShadows ? shadow_ray_threshold(ubo, lights, worldPos) : 0.0;
 
+            // The lamps' shadows here, looked up by a pass of their own (LampShadows.slang).
+            uint2 lampShadows = uint2(0u);
+            if (!rtShadows && pushConstant.lampShadowsIndex != 0xFFFFFFFF)
+                lampShadows = Texture2D<uint2>.Handle(uint2(ubo.imageHeapIndexOffset + pushConstant.lampShadowsIndex, 0)).Load(int3(pixelCoord, 0));
+
             const LightCursor cursor = light_cursor(ubo, worldPos);
             const uint chunks = light_chunks(ubo);
             for (uint chunk = 0; chunk < chunks; ++chunk)
@@ -569,8 +578,9 @@
                     else if (lightType == 0) // Directional Light
                     {
                         l = normalize(light.direction.xyz);
-                        attenuation = cloud_shadow(ubo, worldPos, i, l); // the clouds' shadow (the sun / moon of a procedural sky)
-                        light.color.rgb *= water_sunlight(ubo, worldPos, l); // (in water: dimmed on its way down)
+                        attenuation = allowRareInputs ? cloud_shadow(ubo, worldPos, i, l) : 1.0; // the clouds' shadow (the sun / moon of a procedural sky)
+                        if (allowRareInputs)
+                            light.color.rgb *= water_sunlight(ubo, worldPos, l); // (in water: dimmed on its way down)
                     }
 #ifdef NOX_CUSTOM_LIT
                     else if (is_area_light(lightType)) // a rect / disc light on a Custom Lit surface: from its centre (CustomLit.slang)
@@ -624,14 +634,20 @@
                     const float3 lightSideNormal = (!areaLight && dot(n, l) < 0.0) ? -n : n;
                     float lightShadow = 1.0;
                     bool shadowMapped = false; // by a shadow map: contact shadows add the detail its texels miss
+                    const uint shadowPlace = lamp_shadow_place(ubo, i);
+                    const uint shadowBits = shadowPlace < 16u ? lamp_shadow_bits(lampShadows, shadowPlace) : 0u;
                     if (i == ubo.shadowMaskLightIndex && shadowMaskValid && (rtShadows || sunShadowMaps))
                     {
-                        shadowMapped = sunShadowMaps;
+                        shadowMapped = sunShadowMaps && shadowBits == 0u;
                         // The sun (the first directional light) uses the shadow mask -- behind a leaf too: the mask looks a double-sided
                         // surface up from the side the sun is on (ShadowMask.slang, ShadowMapResolve.slang).
-                        lightShadow = shadowFactor;
+                        lightShadow = shadowBits != 0u ? shadowFactor * (float(shadowBits - 1u) / 14.0) : shadowFactor; // (the bits: its contact shadow)
                     }
-                    else if (allowLocalShadows && lightType != 0 && local_light_shadow_map(ubo, i, light, worldPos, lightSideNormal, l, shadowMapNoise, lightShadow))
+                    else if (shadowBits != 0u)
+                        lightShadow = float(shadowBits - 1u) / 14.0;
+                    else if (!allowShadowLookups)
+                        lightShadow = shadowPlace < 16u ? 0.0 : 1.0; // (no bits: the pass found the surface facing away from it)
+                    else if (allowShadowLookups && allowLocalShadows && lightType != 0 && local_light_shadow_map(ubo, i, light, worldPos, lightSideNormal, l, shadowMapNoise, lightShadow))
                     {
                         // A local light's shadow map (Settings > Local Light Shadows: Shadow Maps) instead of its shadow ray.
                         shadowMapped = true;
@@ -677,7 +693,7 @@
                     }
 
                     // Contact shadows (Settings > Contact Shadows) on what a shadow map lit.
-                    if (shadowMapped && lightShadow > 0.0 && ubo.contactShadowLength > 0.0)
+                    if (allowShadowLookups && shadowMapped && lightShadow > 0.0 && ubo.contactShadowLength > 0.0)
                         lightShadow *= contact_shadow(ubo, depthTex, pushConstant.viewportSize, worldPos, lightSideNormal, l, maxDist,
                                                       frac(shadowMapNoise + 0.5));
 
@@ -797,7 +813,7 @@
         float3 screenProbeIrradiance = float3(0.0); // the screen probes' irradiance (rough reflections take it in place of the sky)
         bool hasScreenProbeIrradiance = false;
         // Diffuse Global Illumination: screen probes (ScreenProbeIntegrate.slang), ReSTIR GI (Screen-Space Resampling) or DDGI Probes
-        if (pushConstant.diffuseGIMode == 3 && pushConstant.screenProbeGITextureIndex != 0xFFFFFFFF)
+        if (allowRareInputs && pushConstant.diffuseGIMode == 3 && pushConstant.screenProbeGITextureIndex != 0xFFFFFFFF)
         {
             Texture2D screenProbeTex = Texture2D.Handle(uint2(ubo.imageHeapIndexOffset + pushConstant.screenProbeGITextureIndex, 0));
             screenProbeIrradiance = screenProbeTex.Load(int3(pixelCoord, 0)).rgb;
@@ -820,7 +836,7 @@
                 ambientSpecular = lerp(ambientSpecular, giSpecular, smoothstep(0.35, 0.8, perceptualRoughness));
             }
         }
-        else if ((pushConstant.diffuseGIMode == 2 || debugMode == 16) && pushConstant.restirGIDiffuseTextureIndex != 0xFFFFFFFF)
+        else if (allowRareInputs && (pushConstant.diffuseGIMode == 2 || debugMode == 16) && pushConstant.restirGIDiffuseTextureIndex != 0xFFFFFFFF)
         {
             Texture2D restirTex = Texture2D.Handle(uint2(ubo.imageHeapIndexOffset + pushConstant.restirGIDiffuseTextureIndex, 0));
             float3 restirDiffuse = NRD_UnpackSignal(pushConstant.restirGIDenoiserMode, restirTex.Load(int3(pixelCoord, 0)));
@@ -862,7 +878,7 @@
         // Underground in a voxel world (VX3): the ambient light so far -- the sky's, the probes' -- as much as the sky reaches the point
         // (voxel_sky_visibility: the bricks' sky light; a cave dug after the probes were captured stays dark). SSGI and the reflections
         // below are light really found on screen or by rays.
-        if (ubo.voxelWorldReference != 0)
+        if (allowRareInputs && ubo.voxelWorldReference != 0)
         {
             const float voxelSkyVisibility = voxel_sky_visibility(voxel_world(ubo), worldPos, n);
             ambientDiffuse *= voxelSkyVisibility;
@@ -895,7 +911,7 @@
         float3 reflectionNormal = n;
         float reflectionRoughness = perceptualRoughness;
         gbuffer_reflection_layer(lobes, reflectionNormal, reflectionRoughness);
-        const bool reflectionTraced = ubo.enableRTReflections != 0 && reflectionRoughness < maxRoughness && ubo.brdfLutIndex != 0xFFFFFFFF;
+        const bool reflectionTraced = allowRareInputs && ubo.enableRTReflections != 0 && reflectionRoughness < maxRoughness && ubo.brdfLutIndex != 0xFFFFFFFF;
         bool hasRTReflection = reflectionTraced && perceptualRoughness < maxRoughness;
         if (hasRTReflection)
         {
@@ -1095,7 +1111,7 @@
         }
 
         // In water the sky's light is dimmed on its way down.
-        const float3 skyThroughWater = water_skylight(ubo, worldPos);
+        const float3 skyThroughWater = allowRareInputs ? water_skylight(ubo, worldPos) : float3(1.0);
         ambientDiffuse *= skyThroughWater;
         ambientSpecular *= skyThroughWater;
 
@@ -1113,8 +1129,9 @@
         finalColor += emissionSample.rgb;
         const float3 toSurface = worldPos - ubo.cameraWorldPos.xyz;
         const float surfaceDistance = length(toSurface);
-        finalColor = applyAerialPerspective(finalColor, pushConstant, uv, surfaceDistance);
-        finalColor = applyHeightFog(ubo, finalColor, toSurface / max(surfaceDistance, 1e-6), surfaceDistance);
+        if (allowRareInputs)
+            finalColor = applyAerialPerspective(finalColor, pushConstant, uv, surfaceDistance);
+        finalColor = applyHeightFog(ubo, finalColor, toSurface / max(surfaceDistance, 1e-6), surfaceDistance, allowRareInputs);
 
         return float4(finalColor, 1.0);
     }
@@ -1166,6 +1183,54 @@
     ) : SV_Target0
     {
         return evaluateDeferredLighting(input, pushConstant, false, false, true, true, true, false, PixelsExtended);
+    }
+
+    // The three with the lamps' shadows from the pass before (LampShadows.slang). The lookups' code alone, also where it never ran, took a
+    // sixth of the pass: its registers are every pixel's.
+    [shader("fragment")]
+    float4 fragMainShadowedPlain(
+        MSOutput input,
+        uniform PushConstantDeferredLighting pushConstant
+    ) : SV_Target0
+    {
+        return evaluateDeferredLighting(input, pushConstant, false, false, true, true, false, false, PixelsPlain, false);
+    }
+
+    [shader("fragment")]
+    float4 fragMainShadowedPlainNoArea(
+        MSOutput input,
+        uniform PushConstantDeferredLighting pushConstant
+    ) : SV_Target0
+    {
+        return evaluateDeferredLighting(input, pushConstant, false, false, true, false, false, false, PixelsPlain, false);
+    }
+
+    // Plain pixels of a frame without water, clouds, sky haze, voxel world and ray traced inputs (allowRareInputs).
+    [shader("fragment")]
+    float4 fragMainShadowedIndoor(
+        MSOutput input,
+        uniform PushConstantDeferredLighting pushConstant
+    ) : SV_Target0
+    {
+        return evaluateDeferredLighting(input, pushConstant, false, false, true, true, false, false, PixelsPlain, false, false);
+    }
+
+    [shader("fragment")]
+    float4 fragMainShadowedIndoorNoArea(
+        MSOutput input,
+        uniform PushConstantDeferredLighting pushConstant
+    ) : SV_Target0
+    {
+        return evaluateDeferredLighting(input, pushConstant, false, false, true, false, false, false, PixelsPlain, false, false);
+    }
+
+    [shader("fragment")]
+    float4 fragMainShadowedExtended(
+        MSOutput input,
+        uniform PushConstantDeferredLighting pushConstant
+    ) : SV_Target0
+    {
+        return evaluateDeferredLighting(input, pushConstant, false, false, true, true, true, false, PixelsExtended, false);
     }
 
     [shader("fragment")]

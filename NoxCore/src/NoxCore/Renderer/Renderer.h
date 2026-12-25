@@ -1833,6 +1833,7 @@ namespace Nox
         RGTexture tracedDepth();
         void addSSGIPasses();
         void addLightProbeGatherPass();
+        void addLampShadowPasses();
         void createVolumetricFogPipelines(bool forceCompile = false);
         void addVolumetricFogPass();
         // Post effects before the tonemapper: depth of field, motion blur, bloom's chain. Returns the image the tonemapper reads (the
@@ -2188,6 +2189,8 @@ namespace Nox
         nri::Pipeline m_deferredLightingRasterLeanPipeline{};
         nri::Pipeline m_deferredLightingRasterPlainPipeline{};    // without rays: the pixels of the plain model ...
         nri::Pipeline m_deferredLightingRasterPlainNoAreaPipeline{}; // .. the same while the frame has no rect or disc light ..
+        nri::Pipeline m_deferredLightingShadowedPlainPipeline{}, m_deferredLightingShadowedPlainNoAreaPipeline{}, m_deferredLightingShadowedExtendedPipeline{}; // the three with the shadows of addLampShadowPasses
+        nri::Pipeline m_deferredLightingShadowedIndoorPipeline{}, m_deferredLightingShadowedIndoorNoAreaPipeline{}; // the plain ones for a frame without water, clouds, sky haze, voxel world, ray traced inputs
         nri::Pipeline m_deferredLightingRasterExtendedPipeline{}; // ... then the ones with lobes, toon, subsurface
         // SSAO: mutually exclusive with a future RTAO (both would only ever feed the same occlusion slot -- see
         // PushConstantSSAO's comment in shaderIO.h), so this is a plain toggle, not an enum with only one real member.
@@ -2989,6 +2992,8 @@ namespace Nox
         bool m_ssrHistoryValid = false; // it holds a lit scene (written last frame at this size)
         nri::Pipeline m_ssgiTracePipeline;
         nri::Pipeline m_lightProbeGatherPipeline; // LightProbeGather.slang
+        nri::Pipeline m_lampShadowCheckPipeline;  // LampShadows.slang: checkMain, one pixel of each 2 x 2 block
+        nri::Pipeline m_lampShadowsPipeline;      // ... fragMain, every pixel
         nri::Pipeline m_ssgiUpsamplePipeline{};
         nri::Pipeline m_ssgiDenoisePipeline;
         bool m_ssgiEnabled = false;

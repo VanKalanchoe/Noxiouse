@@ -79,14 +79,15 @@ float4 volumetricFogTermsAlong(UniformBufferObject ubo, float3 direction, float 
     return volumetricFogTerms(ubo, uv, distance);
 }
 
-float3 applyHeightFog(UniformBufferObject ubo, float3 color, float3 direction, float distance)
+// `allowWater` false (a constant): the scene has no water, and the code for it is left out of the shader.
+float3 applyHeightFog(UniformBufferObject ubo, float3 color, float3 direction, float distance, bool allowWater = true)
 {
     // The height fog beyond the volumetric fog's range, then the volumetric fog in front of it.
     const float4 fog = heightFogTerms(ubo, direction, distance);
     const float4 volumetric = volumetricFogTermsAlong(ubo, direction, distance);
     const float3 fogged = (color * fog.a + fog.rgb) * volumetric.a + volumetric.rgb;
     // The scene's water: in front of everything when the camera is in it, else behind the air above it.
-    if (!water_active(ubo))
+    if (!allowWater || !water_active(ubo))
         return fogged;
     const float3 origin = ubo.cameraWorldPos.xyz;
     if (water_depth(ubo, origin) > 0.0)

@@ -206,7 +206,7 @@ bool local_light_shadow_map(UniformBufferObject ubo, uint lightIndex, LightData 
 
     // A cube's face by the direction from the light (+X, -X, +Y, -Y, +Z, -Z).
     uint viewIndex = entry & 0xFFFFu;
-    if ((entry >> 16) == 6u)
+    if (((entry >> 16) & 0xFFu) == 6u)
     {
         const float3 d = worldPos - light.position.xyz;
         const float3 a = abs(d);
@@ -295,6 +295,25 @@ bool local_light_shadow_map(UniformBufferObject ubo, uint lightIndex, LightData 
     visibility = lit / float(SHADOW_MAP_TAPS);
     return true;
 }
+
+// --- The lamps' shadows at every pixel (LampShadows.slang) ------------------------------------------------------------------------
+// 4 bits a lamp in a RG32_UINT texel: 0 not lit by it here, 1 dark ... 15 lit (shadow map and contact shadow together).
+
+static const uint LampShadowSun = 15u; // the sun's place: its contact shadow only (its map is resolved in ShadowMapResolve.slang)
+
+// The lamp's place in the texel, 16 or more: none.
+uint lamp_shadow_place(UniformBufferObject ubo, uint lightIndex)
+{
+    if (lightIndex == ubo.shadowMaskLightIndex)
+        return LampShadowSun;
+    if (ubo.localShadowsReference == 0 || ubo.localShadowLightViewsReference == 0)
+        return 16u;
+    const uint entry = BufferRef<uint>(ubo.localShadowLightViewsReference)[lightIndex];
+    const uint place = (entry >> 24) & 0xFu;
+    return entry == LOCAL_SHADOW_NONE || place == 0u ? 16u : place - 1u;
+}
+
+uint lamp_shadow_bits(uint2 shadows, uint place) { return ((place < 8u ? shadows.x : shadows.y) >> (4u * (place & 7u))) & 0xFu; }
 
 // --- Contact shadows (RS2; UE5's screen space contact shadows) ------------------------------------------------------------------
 

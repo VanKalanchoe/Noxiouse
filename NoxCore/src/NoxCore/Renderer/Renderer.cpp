@@ -841,6 +841,7 @@ namespace Nox
         watchShader("assets/shaders/VisibilityBuffer.slang", "VisBuffer", [this]() { createVisibilityPipeline(true); createShadowMapPipelines(true); });
         watchShader("assets/shaders/ShadowMapResolve.slang", "ShadowMapResolve", [this]() { createShadowMapPipelines(true); });
         watchShader("assets/shaders/ShadowMaps.slang", "ShadowMaps", [this]() { createShadowMapPipelines(true); });
+        watchShader("assets/shaders/LampShadows.slang", "ShadowMapResolve", [this]() { createShadowMapPipelines(true); });
         watchShader("assets/shaders/SSR.slang", "SSR", [this]() { createSSRPipeline(true); });
         watchShader("assets/shaders/SSGI.slang", "SSGI", [this]() { createSSRPipeline(true); });
         watchShader("assets/shaders/ReflectionProbe.slang", "ReflectionProbe", [this]() { createReflectionProbePipelines(true); });
@@ -3053,6 +3054,16 @@ namespace Nox
         m_deferredLightingRasterPlainNoAreaPipeline = m_device.createPipeline(rasterLean, m_shaderCompiler.handle());
         rasterLean.shaders.back().entryPoint = "fragMainRasterExtended";
         m_deferredLightingRasterExtendedPipeline = m_device.createPipeline(rasterLean, m_shaderCompiler.handle());
+        rasterLean.shaders.back().entryPoint = "fragMainShadowedPlain";
+        m_deferredLightingShadowedPlainPipeline = m_device.createPipeline(rasterLean, m_shaderCompiler.handle());
+        rasterLean.shaders.back().entryPoint = "fragMainShadowedPlainNoArea";
+        m_deferredLightingShadowedPlainNoAreaPipeline = m_device.createPipeline(rasterLean, m_shaderCompiler.handle());
+        rasterLean.shaders.back().entryPoint = "fragMainShadowedIndoor";
+        m_deferredLightingShadowedIndoorPipeline = m_device.createPipeline(rasterLean, m_shaderCompiler.handle());
+        rasterLean.shaders.back().entryPoint = "fragMainShadowedIndoorNoArea";
+        m_deferredLightingShadowedIndoorNoAreaPipeline = m_device.createPipeline(rasterLean, m_shaderCompiler.handle());
+        rasterLean.shaders.back().entryPoint = "fragMainShadowedExtended";
+        m_deferredLightingShadowedExtendedPipeline = m_device.createPipeline(rasterLean, m_shaderCompiler.handle());
     }
 
     void Renderer::createSSAOPipeline(bool forceCompile)
@@ -4777,7 +4788,8 @@ namespace Nox
     // a few microseconds), declared in the graph so deferred lighting's read is ordered after it. Invalid without a sky.
     RGTexture Renderer::addAerialPerspectivePass()
     {
-        if (!m_proceduralSkyActive || !m_skyAerialPerspective || !m_skyAerialPerspectivePipeline)
+        // (Aerial Perspective 0: no haze on the scene, a closed building -- nothing to compute, and the lighting leaves its lookup out)
+        if (!m_proceduralSkyActive || !m_skyAerialPerspective || !m_skyAerialPerspectivePipeline || m_proceduralSky.AerialPerspectiveScale <= 0.0f)
             return {};
 
         const SkyAtmosphereSettings& settings = m_proceduralSky;
@@ -6329,6 +6341,7 @@ namespace Nox
                 addPreviousFrameCopyPass();
                 addPathTracerPasses();
                 addLightProbeGatherPass(); // what the lighting takes from the raster probe volume
+                addLampShadowPasses(); // the lamps' shadows at every pixel, for the lighting
                 addDeferredLightingPass();
                 addVfxDecalPass(); // Projected VFX decals (step V3a) onto opaque surfaces before transparents & particles
                 addVfxSimulatePass(); // GPU compute particles (step V1): simulates and appends indirect batches before AVBOIT / Forward 3D / Particles
