@@ -1,6 +1,7 @@
 // The file watcher (Utils/NOXWatcher): a file that changed is reported once, whole, however the program that wrote it did that.
 #include "NoxCore/Utils/NOXWatcher.h"
 
+#include <atomic>
 #include <condition_variable>
 #include <mutex>
 
@@ -25,6 +26,7 @@ void TestFileWatcher()
     std::condition_variable wake;
     std::vector<std::pair<std::string, uintmax_t>> reports; // the file's name and its size when it was reported
     {
+        std::atomic<int> first = 0, second = 0; // (outlive the watcher)
         Utils::NOXWatcher watcher;
         std::this_thread::sleep_for(50ms); // (written before the watch began)
         watcher.watch(folder, [&](const fs::path& path)
@@ -54,6 +56,24 @@ void TestFileWatcher()
         write(model, 2000, 'b');
         auto got = taken();
         Check(got.size() == 1 && got[0] == std::pair<std::string, uintmax_t>("Hunter.glb", 2000), "a file written in place is reported once");
+
+        // One file watched twice (a shader two pipelines are built from): both watches hear of every change.
+        const fs::path shader = folder.parent_path() / "NoxFileWatcherTest.slang";
+        write(shader, 100, 's');
+        std::this_thread::sleep_for(50ms);
+        watcher.watch(shader, [&](const fs::path&) { ++first; });
+        watcher.watch(shader, [&](const fs::path&) { ++second; });
+        std::this_thread::sleep_for(100ms);
+        bool bothEveryTime = true;
+        for (int change = 1; change <= 3; ++change)
+        {
+            write(shader, 100 + change, 's');
+            for (int wait = 0; wait < 60 && (first < change || second < change); ++wait)
+                std::this_thread::sleep_for(50ms);
+            std::this_thread::sleep_for(400ms); // (a second report would come now)
+            bothEveryTime = bothEveryTime && first == change && second == change;
+        }
+        Check(bothEveryTime, "a file watched twice is reported to both watches, once each");
 
         write(folder / "Models" / ".Hunter.part", 3000, 'c');
         fs::rename(folder / "Models" / ".Hunter.part", model);
@@ -90,4 +110,5 @@ void TestFileWatcher()
         Check(taken(900ms).empty(), "a file that is gone again is not");
     }
     fs::remove_all(folder, error);
+    fs::remove(folder.parent_path() / "NoxFileWatcherTest.slang", error);
 }

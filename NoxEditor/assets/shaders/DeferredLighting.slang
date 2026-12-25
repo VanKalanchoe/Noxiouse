@@ -7,7 +7,7 @@
 #include "HeightFog.slang"
 #include "ShadowMaps.slang"
 #include "LightGrid.slang"
-#include "IrradianceVolumeCommon.slang"
+#include "LightProbeLookup.slang"
 #include "VoxelCommon.slang" // (voxel_sky_visibility)
 
     import Tonemapping;
@@ -404,10 +404,13 @@
         // is screen-space/geometric contact darkening, a texture's own baked AO is per-material, and they multiply.
         float occlusion = albedoSample.a;
         float rawAmbientOcclusion = 1.0; // SSAO/RTAO alone (debug mode 22), not combined with a material's own baked AO
+        // Where this pixel finds the effects that ran for one pixel of each 2 x 2 block.
+        const float2 effectUV = ubo.tracedDepthTextureIndex != 0xFFFFFFFF ? half_resolution_uv(ubo, int2(pixelCoord), depth)
+                                                                          : (float2(pixelCoord) + 0.5) / pushConstant.viewportSize;
         if (pushConstant.ssaoTextureIndex != 0xFFFFFFFF)
         {
             Texture2D<float> ssaoTex = Texture2D<float>.Handle(uint2(ubo.imageHeapIndexOffset + pushConstant.ssaoTextureIndex, 0));
-            rawAmbientOcclusion = ssaoTex.Load(int3(pixelCoord, 0)).r;
+            rawAmbientOcclusion = ssaoTex.SampleLevel(SamplerState.Handle(uint2(SamplerIndex::SAMPLER_LINEAR_CLAMP, 0)), effectUV, 0.0);
             occlusion *= rawAmbientOcclusion;
         }
         // Mode 22: SSAO/RTAO alone, bypassing all lighting -- whether the currently-active occlusion technique is
@@ -769,11 +772,13 @@
             diffuseColor,
             specularColor
         );
-        // The raster probe volume (Diffuse GI: Raster Probe Volume): gather the 8 surrounding probes once and reuse for both
+        // The raster probe volume (Diffuse GI: Raster Probe Volume): the 8 surrounding probes, blended by a pass of their own, for both
         // reflections (sky visibility + occluded room bounce) and diffuse irradiance below.
         IrradianceVolumeLight volumeSample;
-        const bool hasVolumeSample = pushConstant.diffuseGIMode == 4 &&
-                                     irradiance_volume_light(ubo, worldPos, n, environmentReflection, volumeSample);
+        const bool hasVolumeSample = pushConstant.lightProbeRedIndex != 0xFFFFFFFF &&
+                                     light_probe_lookup(ubo, uint4(pushConstant.lightProbeRedIndex, pushConstant.lightProbeGreenIndex,
+                                                                   pushConstant.lightProbeBlueIndex, pushConstant.lightProbeSkyIndex),
+                                                        pushConstant.lightProbeWeightIndex, effectUV, n, environmentReflection, volumeSample);
         float volumeSkyVisibility = 1.0;
         float3 volumeOccludedRadiance = float3(0.0);
         if (hasVolumeSample)

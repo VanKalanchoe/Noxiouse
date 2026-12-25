@@ -1825,8 +1825,14 @@ namespace Nox
         void addSSRHistoryPass();
         // SSR's Hi-Z: the closest depth of every 2 x 2, 4 x 4 ... block of `depth` (HiZBuild.slang keepClosest), half its size at mip 0
         // (level 0 of the trace is the depth itself). Returns the pyramid; `mipLevels` its mips.
+        RGTexture screenTraceHiZ(); // FrameGraphResources::ScreenTraceHiZ, made by the first who asks for it
         RGTexture addSSRHiZPass(RGTexture depth, const char* name, uint32_t& mipLevels);
+        // The depth of the pixels the half-resolution effects trace (HiZBuild.slang): one of each 2 x 2 block, as it is, and at the
+        // smaller levels one of each 4 x 4, 8 x 8 ... -- the values they read from the depth buffer, close together in memory. Made by
+        // the first pass of a frame that asks for it; invalid without the half resolution.
+        RGTexture tracedDepth();
         void addSSGIPasses();
+        void addLightProbeGatherPass();
         void createVolumetricFogPipelines(bool forceCompile = false);
         void addVolumetricFogPass();
         // Post effects before the tonemapper: depth of field, motion blur, bloom's chain. Returns the image the tonemapper reads (the
@@ -2982,6 +2988,7 @@ namespace Nox
         uint32_t m_ssrHistoryIndex = 0; // the history slot last frame wrote (this frame reads it)
         bool m_ssrHistoryValid = false; // it holds a lit scene (written last frame at this size)
         nri::Pipeline m_ssgiTracePipeline;
+        nri::Pipeline m_lightProbeGatherPipeline; // LightProbeGather.slang
         nri::Pipeline m_ssgiUpsamplePipeline{};
         nri::Pipeline m_ssgiDenoisePipeline;
         bool m_ssgiEnabled = false;

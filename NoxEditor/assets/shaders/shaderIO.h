@@ -455,6 +455,8 @@ struct UniformBufferObject
     // The G-buffer's lobe targets (GBufferMaterial.slang; gbuffer_decode_lobes): 0xFFFFFFFF when not read this frame.
     uint gbufferLobesTextureIndex;    // RGBA32_UINT: clear coat, sheen, anisotropy, iridescence
     uint gbufferSpecularTextureIndex; // RGBA8: dielectric F0 (square root) and the specular weight
+    // The depth of the pixels the half-resolution effects ran for, one of each 2 x 2 block (half_resolution_uv); 0xFFFFFFFF without them.
+    uint tracedDepthTextureIndex;
 
     // PBR IBL
     uint irradianceMapIndex;
@@ -1312,7 +1314,8 @@ struct PushConstantHiZBuild
     uint32_t height;
     uint32_t sourceMip;
     uint32_t sourceIsDepth; // 1: level 0 from the depth buffer
-    uint32_t keepClosest;   // 0: the farthest depth of the texels covered (occlusion culling), 1: the closest (SSR's Hi-Z tracing)
+    uint32_t keepClosest;   // 0: the farthest depth of the texels covered (occlusion culling), 1: the closest (SSR's Hi-Z tracing),
+                            // 2: the first pixel of each block of 2 << sourceMip, from the depth buffer (Renderer::tracedDepth)
     uint32_t padding;
 };
 
@@ -1992,6 +1995,24 @@ struct PushConstantDeferredLighting
     // Screen-space GI (SSGI.slang, denoised: rgb the irradiance / pi its rays found on screen, a the share of rays that found
     // something), 0xFFFFFFFF when it did not run. The rest keeps the frame's other diffuse ambient.
     uint32_t ssgiTextureIndex;
+    // The light probe volume around each pixel (LightProbeGather.slang: red, green, blue, sky), 0xFFFFFFFF when it did not run.
+    uint32_t lightProbeRedIndex;
+    uint32_t lightProbeGreenIndex;
+    uint32_t lightProbeBlueIndex;
+    uint32_t lightProbeSkyIndex;
+    uint32_t lightProbeWeightIndex;
+};
+
+// The light probes around each pixel, blended into one (LightProbeGather.slang).
+struct PushConstantLightProbeGather
+{
+    mat4 invViewProj;
+    uint64_t matrixReference;
+    vec2 viewportSize;
+    uint32_t depthTextureIndex;
+    uint32_t normalTextureIndex;
+    uint32_t pixelStep; // 2: one pixel of each 2 x 2 block
+    uint32_t padding0;
 };
 
 // Raster-only ambient occlusion (SSAO.slang): hemisphere-kernel, world-space reprojection, one fullscreen pass.
@@ -2032,6 +2053,8 @@ struct PushConstantGTAO
     float shortRangePixels; // > 0: the radius at most this many pixels' width at the surface (ambient_occlusion_radius)
     uint32_t frameIndex;
     uint32_t traceStep;     // 1: every pixel; 2: the first of each 2 x 2 block (SSAOBlur.slang brings it to all of them)
+    uint32_t tracedDepthTextureIndex; // the traced pixels' depth and its smaller levels (Renderer::tracedDepth); 0xFFFFFFFF: none
+    uint32_t tracedDepthLevels;
     uint32_t padding0;
 };
 
@@ -2068,6 +2091,8 @@ struct PushConstantSSRFilter
     uint32_t materialTextureIndex; // r: roughness
     uint32_t traceStep;            // as PushConstantSSR
     vec2 viewportSize;
+    uint32_t tracedDepthTextureIndex; // as PushConstantGTAO
+    uint32_t padding0;
 };
 
 // Screen-space GI (RS5b; SSGI.slang traceMain): a few cosine-distributed rays per pixel marched through the depth buffer, the light
@@ -2122,7 +2147,7 @@ struct PushConstantSSGIDenoise
     uint32_t traceStep;   // as PushConstantSSGI
     uint32_t traceOffset;
     uint32_t denoiseStep; // 2: only the pixels that sent rays, upsampleMain brings the result to the others; 1: every pixel
-    uint32_t padding0;
+    uint32_t surfaceTextureIndex; // the traced pixels' normal and depth (traceMain's second target)
 };
 
 // Volumetric fog (RS6; VolumetricFog.slang): lightMain lights each froxel (the height fog's density, the sun and local lights with the
@@ -2167,8 +2192,10 @@ struct PushConstantSSAOBlur
     uint32_t ssaoTextureIndex; // the raw (unblurred) AO this pass reads
     uint32_t depthTextureIndex;
     vec2 viewportSize;
-    uint32_t traceStep; // the AO holds one pixel of each traceStep x traceStep block, the first (GTAO.slang); 0 or 1: every pixel
-    uint32_t padding0;
+    // The AO holds one pixel of each traceStep x traceStep block, the first (GTAO.slang), and the result is made for those: what reads
+    // it finds its place by half_resolution_uv. 0 or 1: every pixel.
+    uint32_t traceStep;
+    uint32_t tracedDepthTextureIndex; // as PushConstantGTAO
 };
 
 // Ray-traced ambient occlusion: same hemisphere kernel and per-pixel rotation as PushConstantSSAO (SSAOKernel is

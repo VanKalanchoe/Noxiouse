@@ -189,6 +189,10 @@ float4 filterMain(MSOutput input, uniform PushConstantSSRFilter pushConstant) : 
     const float roughness = saturate(materialTex.Load(int3(pixelCoord, 0)).r);
     if (roughness < 0.05 && step == 1)
         return raw; // a mirror: as traced
+    // Rough surfaces reflect nothing here (traceReflection); just above the limit the blur fades out.
+    const float fadeOut = saturate((ubo.ssrMaxRoughness + 0.1 - roughness) / 0.1);
+    if (fadeOut <= 0.0)
+        return float4(0.0);
     const float nearPlane = mul(ubo.proj, float4(0.0, 0.0, 1.0, 1.0)).z;
     const float viewZ = nearPlane / depth;
 
@@ -199,6 +203,8 @@ float4 filterMain(MSOutput input, uniform PushConstantSSRFilter pushConstant) : 
     // Of half the pixels each way, the 4 x 4 around this one (as wide as the 5 x 5 and wider), fading to nothing where they end: as
     // smooth between two traced pixels as at one.
     const int first = step > 1 ? -1 : -2;
+    Texture2D<float> tracedDepthTex = Texture2D<float>.Handle(uint2(ubo.imageHeapIndexOffset + pushConstant.tracedDepthTextureIndex, 0));
+    const bool hasTracedDepth = step > 1 && pushConstant.tracedDepthTextureIndex != 0xFFFFFFFFu;
     float4 sum = float4(0.0);
     float weightSum = 0.0;
     for (int y = first; y <= 2; ++y)
@@ -207,7 +213,7 @@ float4 filterMain(MSOutput input, uniform PushConstantSSRFilter pushConstant) : 
         {
             const int2 t = clamp(texel + int2(x, y), int2(0), lastTexel);
             const int2 p = min(t * step, int2(viewportSize) - 1);
-            const float d = depthTex.Load(int3(p, 0)).r;
+            const float d = hasTracedDepth ? tracedDepthTex.Load(int3(t, 0)).r : depthTex.Load(int3(p, 0)).r;
             if (d <= 0.0)
                 continue;
             const float2 apart = float2(p - pixelCoord);
@@ -221,5 +227,5 @@ float4 filterMain(MSOutput input, uniform PushConstantSSRFilter pushConstant) : 
             weightSum += w;
         }
     }
-    return weightSum > 1e-7 ? sum / weightSum : raw;
+    return (weightSum > 1e-7 ? sum / weightSum : raw) * fadeOut;
 }

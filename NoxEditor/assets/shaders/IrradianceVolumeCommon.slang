@@ -24,14 +24,15 @@ bool irradiance_volume_gather(UniformBufferObject ubo, float3 worldPos, float3 n
     result.scale = 1.0;
     if (ubo.irradianceVolumeReference == 0)
         return false;
-    GpuIrradianceVolume volume = BufferRef<GpuIrradianceVolume>(ubo.irradianceVolumeReference)[0];
-    const float3 extents = volume.extents.xyz;
-    const float3 localNormal = normalize(mul(volume.worldToLocal, float4(n, 0.0)).xyz);
-    const float3 local = mul(volume.worldToLocal, float4(worldPos, 1.0)).xyz + localNormal * volume.normalBias;
+    BufferRef<GpuIrradianceVolume> volume = BufferRef<GpuIrradianceVolume>(ubo.irradianceVolumeReference);
+    const float4x4 worldToLocal = volume[0].worldToLocal;
+    const float3 extents = volume[0].extents.xyz;
+    const float3 localNormal = normalize(mul(worldToLocal, float4(n, 0.0)).xyz);
+    const float3 local = mul(worldToLocal, float4(worldPos, 1.0)).xyz + localNormal * volume[0].normalBias;
     const float3 inside = extents - abs(local);
     if (any(inside <= 0.0))
         return false;
-    const uint3 counts = uint3(volume.countX, volume.countY, volume.countZ);
+    const uint3 counts = uint3(volume[0].countX, volume[0].countY, volume[0].countZ);
     const float3 cell = 2.0 * extents / float3(max(counts, uint3(2)) - 1u);
     // Fades over the outermost cell towards the box's sides (into the other ambient).
     const float3 edge = saturate(inside / cell);
@@ -40,50 +41,48 @@ bool irradiance_volume_gather(UniformBufferObject ubo, float3 worldPos, float3 n
     const float3 grid = clamp((local + extents) / cell, float3(0.0), float3(counts - 1u));
     const uint3 base = min(uint3(floor(grid)), counts - 2u);
     const float3 f = grid - float3(base);
-    BufferRef<float4> sh = BufferRef<float4>(volume.probeSHReference);
+    // The way from the lowest corner to the point; the other corners by additions instead of a matrix each.
+    const float4x4 localToWorld = volume[0].localToWorld;
+    const float3 fromBaseWorld = mul(localToWorld, float4(local - (float3(base) * cell - extents), 0.0)).xyz;
+    const float3 stepX = mul(localToWorld, float4(cell.x, 0.0, 0.0, 0.0)).xyz;
+    const float3 stepY = mul(localToWorld, float4(0.0, cell.y, 0.0, 0.0)).xyz;
+    const float3 stepZ = mul(localToWorld, float4(0.0, 0.0, cell.z, 0.0)).xyz;
+    const uint baseIndex = (base.z * counts.y + base.y) * counts.x + base.x;
+    BufferRef<float4> sh = BufferRef<float4>(volume[0].probeSHReference);
     float4 shR = float4(0.0), shG = float4(0.0), shB = float4(0.0), shSky = float4(0.0);
     float total = 0.0;
     float coverage = 0.0;
+    [unroll]
     for (uint corner = 0; corner < 8; ++corner)
     {
         const uint3 offset = uint3(corner & 1u, (corner >> 1) & 1u, (corner >> 2) & 1u);
-        const uint3 probe = base + offset;
         const float3 trilinear = lerp(1.0 - f, f, float3(offset));
+        const uint index = (baseIndex + (offset.z * counts.y + offset.y) * counts.x + offset.x) * IrradianceProbeSHStride;
+        const float seen = trilinear.x * trilinear.y * trilinear.z * saturate(sh[index + 3].x); // (0: not captured yet, left out)
+        coverage += seen;
         // In front of the surface counts more (wrap shading, as DDGI's probe weight).
-        const float3 toProbe = normalize(float3(probe) * cell - extents - local + localNormal * 1e-4);
-        const float facing = 0.5 * (dot(toProbe, localNormal) + 1.0);
-        const uint index = ((probe.z * counts.y + probe.y) * counts.x + probe.x) * IrradianceProbeSHStride;
-        // A probe not captured yet (the volume is still filling) is left out.
-        const float captured = saturate(sh[index + 3].x);
-        const float trilinearWeight = trilinear.x * trilinear.y * trilinear.z;
+        const float3 probeToPoint = fromBaseWorld - float(offset.x) * stepX - float(offset.y) * stepY - float(offset.z) * stepZ;
+        const float distance = length(probeToPoint);
+        const float facing = 0.5 * (1.0 - dot(probeToPoint, n) / max(distance, 1e-4));
         // Visibility (DDGI's Chebyshev test): how far this probe sees towards the point (its distance SH, mean and square); a point
         // beyond that is likely behind a wall from it.
         float visibility = 1.0;
+        if (distance > 1e-4)
         {
-            const float3 probeToPoint = mul(volume.localToWorld, float4(local - (float3(probe) * cell - extents), 0.0)).xyz;
-            const float distance = length(probeToPoint);
-            if (distance > 1e-4 && captured > 0.0)
-            {
-                const float3 d = probeToPoint / distance;
-                const float4 basisD = float4(0.282095, 0.488603 * d.y, 0.488603 * d.z, 0.488603 * d.x);
-                const float mean = max(dot(sh[index + 4], basisD), 0.0);
-                const float meanSquared = max(dot(sh[index + 5], basisD), 0.0);
-                if (distance > mean)
-                {
-                    const float variance = max(abs(meanSquared - mean * mean), 1e-4 * mean * mean + 1e-6);
-                    const float excess = distance - mean;
-                    const float chebyshev = variance / (variance + excess * excess);
-                    visibility = max(chebyshev * chebyshev * chebyshev, 0.02);
-                }
-            }
+            const float3 d = probeToPoint / distance;
+            const float4 basisD = float4(0.282095, 0.488603 * d.y, 0.488603 * d.z, 0.488603 * d.x);
+            const float mean = max(dot(sh[index + 4], basisD), 0.0);
+            const float excess = distance - mean;
+            const float variance = max(abs(max(dot(sh[index + 5], basisD), 0.0) - mean * mean), 1e-4 * mean * mean + 1e-6);
+            const float chebyshev = variance / (variance + excess * excess);
+            visibility = excess > 0.0 ? max(chebyshev * chebyshev * chebyshev, 0.02) : 1.0;
         }
-        const float w = trilinearWeight * (facing * facing + 0.05) * visibility * captured;
+        const float w = seen * (facing * facing + 0.05) * visibility;
         shR += sh[index + 0] * w;
         shG += sh[index + 1] * w;
         shB += sh[index + 2] * w;
         shSky += sh[index + 6] * w;
         total += w;
-        coverage += trilinearWeight * captured;
     }
     // Where the probes around are not captured yet, the other ambient shows (no black while it fills).
     weight *= saturate(coverage);
@@ -94,7 +93,7 @@ bool irradiance_volume_gather(UniformBufferObject ubo, float3 worldPos, float3 n
     result.shB = shB / total;
     result.shSky = shSky / total;
     result.weight = weight;
-    result.scale = volume.extents.w;
+    result.scale = volume[0].extents.w;
     return true;
 }
 
@@ -176,10 +175,9 @@ bool irradiance_volume_light(UniformBufferObject ubo, float3 worldPos, float3 n,
         const uint index = (baseIndex + (offset.z * counts.y + offset.y) * counts.x + offset.x) * IrradianceProbeSHStride;
         const float seen = trilinear.x * trilinear.y * trilinear.z * saturate(sh[index + 3].x); // (0: not captured yet)
         coverage += seen;
-        const float3 toProbe = normalize(float3(offset) * cell - fromBase + localNormal * 1e-4);
-        const float facing = 0.5 * (dot(toProbe, localNormal) + 1.0);
         const float3 probeToPoint = fromBaseWorld - float(offset.x) * stepX - float(offset.y) * stepY - float(offset.z) * stepZ;
         const float distance = length(probeToPoint);
+        const float facing = 0.5 * (1.0 - dot(probeToPoint, n) / max(distance, 1e-4));
         float visibility = 1.0;
         if (distance > 1e-4)
         {

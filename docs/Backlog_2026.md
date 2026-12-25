@@ -89,6 +89,9 @@ Built items many of which the user has not tested yet (marked "untested"); the p
   faster with the same picture: the lab with all effects 13.4 -> 10.3 ms, Bistro (Raster High, no upscaler) 59 -> 81 FPS. Fixed: light probes captured
   glowing materials before their glow texture was loaded (much too bright until all probes were done); DirectX 12 with ray tracing ended the
   program (NoxRHI: a compute list asked for a graphics-only state).
+- **2026-12-25 (built; `NoxToolsTest` 1329 checks; measured in NoxRuntime; untested by the user):** the firing desk 10.5 to about 9.4 ms (104-108 FPS, raster, no
+  upscaler), the picture the same; Godot with the same effects taken turns: 6.0-6.3 against 8.5-8.7 ms. 120 FPS there is **still open**
+  (`docs/Raster_Performance_Plan_2026-12.md`, Fourth round). DirectX 12: 15.5 ms. Not checked yet: Bistro, trails of fast movement with TAA.
 - **2026-12-25, open:** the same room in Godot takes 2.0 ms bare, ours 5.9 (`docs/Raster_Performance_Plan_2026-12.md`, Compared with Godot); DirectX 12
   takes about twice as long as Vulkan there; a lamp's housing blocks its own light in our shadow maps (next, without making the lab brighter);
   a texture's Virtual Texture setting (Auto / On / Off, `TextureSpec.virtualTexture`) is in the asset registry only, the editor has no field for it;

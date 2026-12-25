@@ -1072,8 +1072,7 @@ FSOutput shadeSurface<I : IInstance>(VSOutput vertIn, bool isFrontFace, PushCons
         const bool onSurfaceBehind = ubo.screenGIDistanceTextureIndex == 0xFFFFFFFF || sample_screen_gi(ubo, vertIn.worldPos, unusedIrradiance);
         if (onSurfaceBehind)
         {
-            Texture2D<float> ssaoTex = Texture2D<float>.Handle(uint2(ubo.imageHeapIndexOffset + pushConstant.ssaoTextureIndex, 0));
-            ao *= ssaoTex.Load(int3(int2(vertIn.pos.xy), 0)).r;
+            ao *= ambient_occlusion_at(ubo, pushConstant.ssaoTextureIndex, int2(vertIn.pos.xy), vertIn.pos.z);
         }
     }
 

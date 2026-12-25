@@ -59,9 +59,25 @@ float3 ssgi_world_position(float4x4 invViewProj, float2 uv, float depth)
     return h.xyz / h.w;
 }
 
-[shader("fragment")]
-float4 traceMain(MSOutput input, uniform PushConstantSSGI pushConstant) : SV_Target0
+struct SSGITraceOutput
 {
+    float4 light : SV_Target0;
+    float4 surface : SV_Target1; // the traced pixel's normal and depth (0: nothing there), beside each other for the two filters
+};
+
+float4 trace_light(MSOutput input, PushConstantSSGI pushConstant, out float4 surface);
+
+[shader("fragment")]
+SSGITraceOutput traceMain(MSOutput input, uniform PushConstantSSGI pushConstant)
+{
+    SSGITraceOutput output;
+    output.light = trace_light(input, pushConstant, output.surface);
+    return output;
+}
+
+float4 trace_light(MSOutput input, PushConstantSSGI pushConstant, out float4 surface)
+{
+    surface = float4(0.0);
     UniformBufferObject ubo = loadUbo(pushConstant.matrixReference);
     const float2 viewportSize = pushConstant.viewportSize;
     const int2 pixelCoord = ssgi_traced_pixel(int2(input.pos.xy), pushConstant.traceStep, pushConstant.traceOffset, viewportSize);
@@ -78,6 +94,7 @@ float4 traceMain(MSOutput input, uniform PushConstantSSGI pushConstant) : SV_Tar
     if (dot(rawNormal, rawNormal) < 1e-8)
         return float4(0.0);
     const float3 N = normalize(rawNormal);
+    surface = float4(N, depth);
     float3 tangent = normalize(cross(abs(N.y) < 0.999 ? float3(0.0, 1.0, 0.0) : float3(1.0, 0.0, 0.0), N));
     const float3 bitangent = cross(N, tangent);
 
@@ -204,6 +221,7 @@ SSGIDenoiseOutput denoiseMain(MSOutput input, uniform PushConstantSSGIDenoise pu
     if (depth <= 0.0)
         return output;
     Texture2D rawTex = Texture2D.Handle(uint2(ubo.imageHeapIndexOffset + pushConstant.rawTextureIndex, 0));
+    Texture2D surfaceTex = Texture2D.Handle(uint2(ubo.imageHeapIndexOffset + pushConstant.surfaceTextureIndex, 0));
     Texture2D normalTex = Texture2D.Handle(uint2(ubo.imageHeapIndexOffset + pushConstant.normalTextureIndex, 0));
     const float3 normal = normalize(normalTex.Load(int3(pixelCoord, 0)).rgb + float3(0.0, 1e-6, 0.0));
     const float nearPlane = mul(ubo.proj, float4(0.0, 0.0, 1.0, 1.0)).z;
@@ -224,11 +242,13 @@ SSGIDenoiseOutput denoiseMain(MSOutput input, uniform PushConstantSSGIDenoise pu
             const int2 rayTexel = clamp(texel + int2(x, y), int2(0), lastTexel);
             const int2 p = ssgi_traced_pixel(rayTexel, pushConstant.traceStep, pushConstant.traceOffset, viewportSize);
             const float2 apart = float2(p - pixelCoord) / float(pushConstant.traceStep);
-            const float d = depthTex.Load(int3(p, 0)).r;
-            if (d <= 0.0)
+            const float4 surface = surfaceTex.Load(int3(rayTexel, 0));
+            if (surface.a <= 0.0)
                 continue;
-            const float zWeight = saturate(1.0 - abs(nearPlane / d - viewZ) / (0.02 * viewZ));
-            const float nWeight = pow(saturate(dot(normalize(normalTex.Load(int3(p, 0)).rgb + float3(0.0, 1e-6, 0.0)), normal)), 8.0);
+            const float zWeight = saturate(1.0 - abs(nearPlane / surface.a - viewZ) / (0.02 * viewZ));
+            const float alike = saturate(dot(surface.rgb, normal));
+            const float alike2 = alike * alike;
+            const float nWeight = alike2 * alike2 * alike2 * alike2;
             const float4 sample = rawTex.Load(int3(rayTexel, 0));
             const float w = zWeight * nWeight * exp(-0.25 * dot(apart, apart)) /
                             (1.0 + dot(sample.rgb, float3(0.2126, 0.7152, 0.0722)) * exposure);
@@ -288,6 +308,7 @@ SSGIDenoiseOutput upsampleMain(MSOutput input, uniform PushConstantSSGIDenoise p
     if (depth <= 0.0)
         return output;
     Texture2D halfTex = Texture2D.Handle(uint2(ubo.imageHeapIndexOffset + pushConstant.rawTextureIndex, 0));
+    Texture2D surfaceTex = Texture2D.Handle(uint2(ubo.imageHeapIndexOffset + pushConstant.surfaceTextureIndex, 0));
     Texture2D normalTex = Texture2D.Handle(uint2(ubo.imageHeapIndexOffset + pushConstant.normalTextureIndex, 0));
     const float3 normal = normalize(normalTex.Load(int3(pixelCoord, 0)).rgb + float3(0.0, 1e-6, 0.0));
     const float nearPlane = mul(ubo.proj, float4(0.0, 0.0, 1.0, 1.0)).z;
@@ -306,19 +327,18 @@ SSGIDenoiseOutput upsampleMain(MSOutput input, uniform PushConstantSSGIDenoise p
     {
         const int2 corner = int2(i & 1, i >> 1);
         const int2 texel = clamp(base + corner, int2(0), lastTexel);
-        const int2 p = ssgi_traced_pixel(texel, pushConstant.traceStep, pushConstant.traceOffset, viewportSize);
-        const float d = depthTex.Load(int3(p, 0)).r;
-        if (d <= 0.0)
+        const float4 surface = surfaceTex.Load(int3(texel, 0));
+        if (surface.a <= 0.0)
             continue;
         const float4 value = halfTex.Load(int3(texel, 0));
-        const float apart = abs(nearPlane / d - viewZ);
+        const float apart = abs(nearPlane / surface.a - viewZ);
         if (apart < closestApart)
         {
             closestApart = apart;
             closest = value;
         }
         const float2 near = lerp(1.0 - f, f, float2(corner));
-        const float alike = saturate(dot(normalize(normalTex.Load(int3(p, 0)).rgb + float3(0.0, 1e-6, 0.0)), normal));
+        const float alike = saturate(dot(surface.rgb, normal));
         const float w = (near.x * near.y + 0.01) * saturate(1.0 - apart / (0.03 * viewZ)) * alike * alike * alike * alike;
         sum += value * w;
         weightSum += w;

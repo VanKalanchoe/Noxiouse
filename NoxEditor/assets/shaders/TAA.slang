@@ -67,12 +67,15 @@ float3 clip_to_box(float3 color, float3 boxMin, float3 boxMax)
     return largest > 1.0 ? center + offset / largest : color;
 }
 
+// The group's 8 x 8 pixels and one around them: tone mapped colour (YCoCg) and depth, read once for all the pixels that look at them.
+static const int CacheWidth = 10;
+groupshared float4 cache[CacheWidth * CacheWidth];
+
 [shader("compute")]
 [numthreads(8, 8, 1)]
-void computeMain(uint3 tid : SV_DispatchThreadID, uniform PushConstantTAA pc)
+void computeMain(uint3 tid : SV_DispatchThreadID, uint3 local : SV_GroupThreadID, uint localIndex : SV_GroupIndex, uint3 group : SV_GroupID,
+                 uniform PushConstantTAA pc)
 {
-    if (any(tid.xy >= uint2(pc.width, pc.height)))
-        return;
 
     Texture2D<float4> color = Texture2D<float4>.Handle(uint2(pc.colorIndex, 0));
     Texture2D<float> depth = Texture2D<float>.Handle(uint2(pc.depthIndex, 0));
@@ -83,43 +86,49 @@ void computeMain(uint3 tid : SV_DispatchThreadID, uniform PushConstantTAA pc)
     const int2 pixel = int2(tid.xy);
     const int2 last = int2(pc.width, pc.height) - 1;
 
+    const int2 cacheOrigin = int2(group.xy) * 8 - 1;
+    for (uint i = localIndex; i < uint(CacheWidth * CacheWidth); i += 64u)
+    {
+        const int2 p = clamp(cacheOrigin + int2(int(i) % CacheWidth, int(i) / CacheWidth), int2(0, 0), last);
+        float3 c = max(color.Load(int3(p, 0)).rgb, 0.0);
+        if (any(isnan(c)) || any(isinf(c)))
+            c = float3(0.0);
+        c = min(c, 60000.0);
+        cache[i] = float4(rgb_to_ycocg(c / (1.0 + luma(c))), depth.Load(int3(p, 0)));
+    }
+    GroupMemoryBarrierWithGroupSync();
+    if (any(tid.xy >= uint2(pc.width, pc.height)))
+        return;
+
     // The neighbourhood: its color moments and its nearest surface (reverse Z: the largest depth).
     float3 m1 = float3(0.0);
     float3 m2 = float3(0.0);
     float nearestDepth = -1.0;
-    int2 nearestPixel = pixel;
-    float3 current = float3(0.0);
+    int2 nearestOffset = int2(0, 0);
     float3 filtered = float3(0.0);
-    float filterWeight = 0.0;
+    // The jitter moved the image: what a pixel shows belongs `jitter` pixels back. A Gaussian close to the Blackman-Harris 3.3 window, as
+    // Unreal's (the product of one across and one down).
+    const float3 acrossOffsets = float3(-1.0, 0.0, 1.0) - pc.jitterX, downOffsets = float3(-1.0, 0.0, 1.0) - pc.jitterY;
+    const float3 across = exp(-2.29 * acrossOffsets * acrossOffsets), down = exp(-2.29 * downOffsets * downOffsets);
+    const float filterWeight = dot(across, float3(1.0)) * dot(down, float3(1.0));
+    [unroll]
     for (int y = -1; y <= 1; ++y)
     {
+        [unroll]
         for (int x = -1; x <= 1; ++x)
         {
-            const int2 p = clamp(pixel + int2(x, y), int2(0, 0), last);
-            float3 c = max(color.Load(int3(p, 0)).rgb, 0.0);
-            if (any(isnan(c)) || any(isinf(c)))
-                c = float3(0.0);
-            c = min(c, 60000.0);
-            if (x == 0 && y == 0)
-                current = c;
-            const float3 mapped = c / (1.0 + luma(c));
-            // The jitter moved the image: what a pixel shows belongs `jitter` pixels back. A Gaussian close to the Blackman-Harris 3.3
-            // window, as Unreal's.
-            const float2 offset = float2(x, y) - float2(pc.jitterX, pc.jitterY);
-            const float w = exp(-2.29 * dot(offset, offset));
-            filtered += mapped * w;
-            filterWeight += w;
-            const float3 ycocg = rgb_to_ycocg(mapped);
-            m1 += ycocg;
-            m2 += ycocg * ycocg;
-            const float d = depth.Load(int3(p, 0));
-            if (d > nearestDepth)
+            const float4 neighbour = cache[(int(local.y) + 1 + y) * CacheWidth + int(local.x) + 1 + x];
+            filtered += neighbour.rgb * (across[x + 1] * down[y + 1]);
+            m1 += neighbour.rgb;
+            m2 += neighbour.rgb * neighbour.rgb;
+            if (neighbour.a > nearestDepth)
             {
-                nearestDepth = d;
-                nearestPixel = p;
+                nearestDepth = neighbour.a;
+                nearestOffset = int2(x, y);
             }
         }
     }
+    const int2 nearestPixel = clamp(pixel + nearestOffset, int2(0, 0), last);
 
     const float2 size = float2(pc.width, pc.height);
     const float2 uv = (float2(pixel) + 0.5) / size;
@@ -127,16 +136,20 @@ void computeMain(uint3 tid : SV_DispatchThreadID, uniform PushConstantTAA pc)
     const bool offscreen = any(previousUV < 0.0) || any(previousUV > 1.0);
     if (pc.reset != 0 || pc.historyIndex == 0xFFFFFFFF || offscreen)
     {
-        output[tid.xy] = float4(current, 1.0);
+        float3 current = max(color.Load(int3(pixel, 0)).rgb, 0.0);
+        if (any(isnan(current)) || any(isinf(current)))
+            current = float3(0.0);
+        output[tid.xy] = float4(min(current, 60000.0), 1.0);
         swingOutput[tid.xy] = float2(0.0, 0.0);
         return;
     }
+    const float3 currentMapped = ycocg_to_rgb(filtered / filterWeight);
 
     Texture2D<float4> history = Texture2D<float4>.Handle(uint2(pc.historyIndex, 0));
     SamplerState linearClamp = SamplerState.Handle(uint2(SamplerIndex::SAMPLER_LINEAR_CLAMP, 0));
     float3 previous = sample_history_catmull_rom(history, linearClamp, previousUV, size);
     if (any(isnan(previous)) || any(isinf(previous)))
-        previous = current;
+        previous = currentMapped / max(1.0 - luma(currentMapped), 1e-4);
 
     const float2 motionPixels = abs(previousUV - uv) * size;
     const float motion = max(motionPixels.x, motionPixels.y);
@@ -155,7 +168,6 @@ void computeMain(uint3 tid : SV_DispatchThreadID, uniform PushConstantTAA pc)
     const float3 extent = 1.25 * sigma + SwingWidth * max(swing.y - abs(swing.x), 0.0);
     const float3 boxMin = mean - extent;
     const float3 boxMax = mean + extent;
-    const float3 currentMapped = filtered / filterWeight;
     float3 previousMapped = previous / (1.0 + luma(previous));
     const float offset = luma(currentMapped) - luma(previousMapped); // (from the history as it was: the clip would hide the swing)
     swingOutput[tid.xy] = lerp(swing, float2(offset, abs(offset)), 0.1);

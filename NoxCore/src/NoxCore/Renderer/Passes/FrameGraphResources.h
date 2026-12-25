@@ -20,6 +20,16 @@ namespace Nox
         cmd.resourceBarriers(std::span<const nri::TextureBarrierDesc>(&barrier, 1), {});
     }
 
+    // Renderer::tracedDepth's levels: blocks of 2, 4, 8 and 16 pixels, as far apart as the occlusion's samples get.
+    template <typename Extent>
+    uint32_t TracedDepthLevels(const Extent& traced)
+    {
+        uint32_t levels = 1;
+        while (levels < 4 && ((traced.width > traced.height ? traced.width : traced.height) >> levels) > 0)
+            ++levels;
+        return levels;
+    }
+
     // The render area of a pass that shades one pixel of each step x step block.
     template <class Extent>
     Extent TracedExtent(Extent extent, uint32_t step)
@@ -102,6 +112,10 @@ namespace Nox
         RGTexture SSR;
         RGTexture SSRHistory[2];
         RGTexture ScreenTraceHiZ;             // closest-depth pyramid of the depth buffer (half its size and down): SSR's rays, SSGI's far steps
+        RGTexture TracedDepth;                // Renderer::tracedDepth
+        // The light probe volume's eight probes around each pixel (of each 2 x 2 block with Half-Resolution Effects), blended into one:
+        // red, green, blue and sky spherical harmonics, and the weight (Renderer::addLightProbeGatherPass). Invalid without a volume.
+        std::array<RGTexture, 5> LightProbes;
         // Screen-space GI, denoised (Renderer::addSSGIPasses): this frame's result; invalid without it.
         RGTexture SSGI;
         RGTexture SSGIDepth; // its view depth per pixel (x)

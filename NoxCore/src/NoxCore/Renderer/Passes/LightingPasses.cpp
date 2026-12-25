@@ -397,19 +397,31 @@ namespace Nox
         if (!m_frame.occlusionRawAdded || !m_ssaoBlurPipeline)
             return;
 
-        const FrameGraphResources& resources = m_renderGraph.GetBlackboard().Get<FrameGraphResources>();
+        FrameGraphResources& resources = m_renderGraph.GetBlackboard().Get<FrameGraphResources>();
         const FrameGraphState& frame = m_frame;
         m_frame.ssaoAdded = true;
 
+        // With Half-Resolution Effects the filter works on the traced pixels alone; what reads the result finds its place between them by
+        // depth (ShaderHelpers.slang, half_resolution_uv).
+        const RGTexture depthOfTraced = frame.occlusionStep > 1 ? tracedDepth() : RGTexture{};
+        const auto filtered = TracedExtent(frame.renderExtent, frame.occlusionStep);
+        RGTextureDesc desc;
+        desc.Size = RGSize::Absolute;
+        desc.Width = filtered.width;
+        desc.Height = filtered.height;
+        desc.Format = NRI_FORMAT_R16_SFLOAT;
+        resources.SSAO = m_renderGraph.CreateTexture("SSAO", desc);
         m_renderGraph.AddPass("Occlusion Blur", RGPassFlags::Raster,
             [&](RGBuilder& builder)
             {
                 builder.Read(resources.SSAORaw);
+                if (depthOfTraced.IsValid())
+                    builder.Read(depthOfTraced);
                 builder.Read(resources.Depth);
                 builder.ColorTarget(resources.SSAO, NRI_LOAD_OP_CLEAR, NRI_STORE_OP_STORE, { 1.0f, 0.0f, 0.0f, 0.0f });
-                builder.SetRenderArea(frame.renderExtent);
+                builder.SetRenderArea(filtered);
             },
-            [this, res = &resources](RGPassContext& context)
+            [this, res = &resources, depthOfTraced](RGPassContext& context)
             {
                 nri::CommandBuffer& cmd = context.Cmd();
                 const FrameGraphState& frame = m_frame;
@@ -429,6 +441,7 @@ namespace Nox
                 blurPush.depthTextureIndex = context.Slot(res->Depth);
                 blurPush.viewportSize = glm::vec2(rw, rh);
                 blurPush.traceStep = m_frame.occlusionStep;
+                blurPush.tracedDepthTextureIndex = depthOfTraced.IsValid() ? context.Slot(depthOfTraced) : 0xFFFFFFFF;
                 cmd.pushData(&blurPush, sizeof(shaderio::PushConstantSSAOBlur));
 
                 nri::drawMeshTasks(cmd, 1, 1, 1);
@@ -460,15 +473,18 @@ namespace Nox
         {
             m_frame.occlusionRawAdded = true;
             m_frame.occlusionStep = m_halfResolutionEffects ? 2u : 1u;
+            const RGTexture depthOfTraced = tracedDepth();
             m_renderGraph.AddPass("GTAO", RGPassFlags::Raster,
                 [&](RGBuilder& builder)
                 {
                     builder.Read(resources.GBufferNormal);
                     builder.Read(resources.Depth);
+                    if (depthOfTraced.IsValid())
+                        builder.Read(depthOfTraced);
                     builder.ColorTarget(resources.SSAORaw, NRI_LOAD_OP_CLEAR, NRI_STORE_OP_STORE, { 1.0f, 0.0f, 0.0f, 0.0f });
                     builder.SetRenderArea(TracedExtent(frame.renderExtent, frame.occlusionStep));
                 },
-                [this, res = &resources](RGPassContext& context)
+                [this, res = &resources, depthOfTraced](RGPassContext& context)
                 {
                     nri::CommandBuffer& cmd = context.Cmd();
                     cmd.bindPipeline(NRI_PIPELINE_BIND_POINT_GRAPHICS, m_gtaoPipeline);
@@ -490,6 +506,8 @@ namespace Nox
                     push.viewportSize = glm::vec2(static_cast<float>(m_frame.renderExtent.width), static_cast<float>(m_frame.renderExtent.height));
                     push.shortRangePixels = ambientOcclusionShortRangePixels();
                     push.traceStep = m_frame.occlusionStep;
+                    push.tracedDepthTextureIndex = depthOfTraced.IsValid() ? context.Slot(depthOfTraced) : 0xFFFFFFFF;
+                    push.tracedDepthLevels = depthOfTraced.IsValid() ? TracedDepthLevels(TracedExtent(m_frame.renderExtent, 2)) : 0;
                     push.frameIndex = static_cast<uint32_t>(m_sceneFrameCounter);
                     cmd.pushData(&push, sizeof(push));
                     nri::drawMeshTasks(cmd, 1, 1, 1);
@@ -644,6 +662,11 @@ namespace Nox
                 builder.Read(resources.SSR);
             if (frame.ssgiAdded)
                 builder.Read(resources.SSGI);
+            if (resources.LightProbes[0].IsValid())
+            {
+                for (const RGTexture probes : resources.LightProbes)
+                    builder.Read(probes);
+            }
             // Local lights' shadow maps (ShadowMaps.slang, through the uniforms).
             if (resources.LocalShadowAtlas.IsValid())
                 builder.Read(resources.LocalShadowAtlas);
@@ -675,6 +698,7 @@ namespace Nox
                 builder.Read(resources.ScreenProbeGI[frame.screenProbeGIWriteIndex]);
             if (frame.ssaoAdded)
                 builder.Read(resources.SSAO);
+            ReadIfValid(builder, resources.TracedDepth); // where the half-resolution effects' results are found
             ReadIfValid(builder, resources.TLAS);
             ReadGpuScene(builder, resources);
             if (aerialPerspective.IsValid())
@@ -729,6 +753,13 @@ namespace Nox
                                                                               : 0xFFFFFFFF;
             lightingPush.ssrTextureIndex = frame.ssrAdded ? context.Slot(res->SSR) : 0xFFFFFFFF;
             lightingPush.ssgiTextureIndex = frame.ssgiAdded ? context.Slot(res->SSGI) : 0xFFFFFFFF;
+            const bool lightProbes = res->LightProbes[0].IsValid();
+            const auto probeSlot = [&](size_t target) { return lightProbes ? context.Slot(res->LightProbes[target]) : 0xFFFFFFFF; };
+            lightingPush.lightProbeRedIndex = probeSlot(0);
+            lightingPush.lightProbeGreenIndex = probeSlot(1);
+            lightingPush.lightProbeBlueIndex = probeSlot(2);
+            lightingPush.lightProbeSkyIndex = probeSlot(3);
+            lightingPush.lightProbeWeightIndex = probeSlot(4);
             return lightingPush;
         };
 

@@ -70,7 +70,7 @@
         int    entityID : SV_Target4; // Editor Entity Picking ID
         uint4  lobes    : SV_Target5; // the lobes (gbuffer_encode_lobes; RGBA32_UINT)
         float4 specular : SV_Target6; // the dielectric F0 and specular weight (gbuffer_encode_specular; RGBA8)
-        float2 velocity : SV_Target7; // Screen-Space Motion Vectors (RG32F)
+        float2 velocity : SV_Target7; // Screen-Space Motion Vectors (RG16F)
     };
 
     struct GBufferOutputNoVelocity
@@ -204,8 +204,8 @@
     static const uint ResolvePlain = 1;
     static const uint ResolveRest = 2;
 
-    // A plain pixel: a rigid mesh (nothing skinned or morphed, no voxel) with a material of the core model (no lobes, toon, subsurface or
-    // material graph). Renderer::addGBufferPass skips the second draw while a scene has nothing else: keep its test in step.
+    // A plain pixel: a rigid mesh (nothing skinned or morphed, no voxel) with a material of the core model (no lobes, toon, subsurface,
+    // Custom Lit or material graph). Its draw writes neither lobe target. Renderer::addGBufferPass skips the second draw while a scene has nothing else: keep its test in step.
     bool resolve_plain(UniformBufferObject ubo, uint visibilityID)
     {
         if ((visibilityID & VOXEL_VISIBILITY_TAG) != 0u)
@@ -215,8 +215,18 @@
             return false;
         const GpuMaterial material = BufferRef<GpuMaterial>(ubo.sceneMaterialsReference)[instance.materialIndex];
         return material.lobes == 0u && material.graphSlot == 0xFFFFFFFFu && material.shadingModel != ShadingModelToon &&
-               material.shadingModel != ShadingModelSubsurface;
+               material.shadingModel != ShadingModelSubsurface && material.shadingModel != ShadingModelCustomLit;
     }
+
+    // The normal map as a pixel read it, for the specular anti-aliasing (resolve_pixels): the UV, how far one pixel steps on this very
+    // surface, and the normal in tangent space. All 0 without a normal map.
+    struct MappedNormal
+    {
+        float2 uv;
+        float2 uvDx;
+        float2 uvDy;
+        float3 normal;
+    };
 
     // `reportMips`: for the texture streaming feedback alone (mipFeedbackMain).
     GBufferOutput evaluateGBuffer(
@@ -225,9 +235,11 @@
         bool writeVelocity,
         bool allowVirtualTextures,
         uint pixels,
+        out MappedNormal mapped,
         bool reportMips = false
     )
     {
+        mapped = (MappedNormal)0;
         const bool allowSkinning = pixels != ResolvePlain;
         const bool allowVoxels = pixels != ResolvePlain;
         const bool allowExtendedShading = pixels != ResolvePlain;
@@ -720,16 +732,11 @@
                 float3x3 TBN = float3x3(T, B, N);
                 finalNormal = normalize(mul(tangentNormal, TBN));
 
-                // Specular anti-aliasing (specular_aa_roughness): how much the mapped normal turns one pixel over, from the map
-                // itself a pixel's UV step away (at the same mip) -- the surface's own steps, so a neighbouring object across a
-                // silhouette does not count, as a ddx of the resolved normal would. AnisotropyRotationTest's groove map sparkled
-                // under TAA and DLSS: grooves finer than a pixel make a highlight no pixel can hold.
                 const float pixelStep = exp2(-ubo.textureLodBias); // one render pixel (the gradients are scaled by the LOD bias)
-                const float3 normalDx = normalize(mul(tangent_normal_from_map(SampleMaterialTextureGrad(ubo, instance.normalTextureIndex, samp,
-                    normalUV + ddx_normal * pixelStep, ddx_normal, ddy_normal, allowVirtualTextures).xyz, instance.normalScale), TBN));
-                const float3 normalDy = normalize(mul(tangent_normal_from_map(SampleMaterialTextureGrad(ubo, instance.normalTextureIndex, samp,
-                    normalUV + ddy_normal * pixelStep, ddx_normal, ddy_normal, allowVirtualTextures).xyz, instance.normalScale), TBN));
-                roughness = specular_aa_roughness(roughness, normalDx - finalNormal, normalDy - finalNormal);
+                mapped.uv = normalUV;
+                mapped.uvDx = ddx_normal * pixelStep;
+                mapped.uvDy = ddy_normal * pixelStep;
+                mapped.normal = tangentNormal;
             }
         }
         else
@@ -922,7 +929,10 @@
             if ((outputs & MaterialGraphOutputMetallic) != 0u)
                 metallic = saturate(graphOut.metallic);
             if ((outputs & MaterialGraphOutputRoughness) != 0u)
+            {
                 roughness = saturate(graphOut.roughness);
+                mapped = (MappedNormal)0; // (the graph's own word)
+            }
             if ((outputs & MaterialGraphOutputNormal) != 0u)
             {
                 // The graph's normal on the side seen (as the normal map's: flipping all three tangent axes for a back face).
@@ -1043,15 +1053,30 @@
         UniformBufferObject ubo = loadUbo(pushConstant.matrixReference);
         Texture2D<uint4> visTex = Texture2D<uint4>.Handle(uint2(ubo.imageHeapIndexOffset + pushConstant.visibilityTextureIndex, 0));
         const uint visibilityID = visTex.Load(int3(int2(input.pos.xy), 0)).x;
-        if ((visibilityID == 0u || resolve_plain(ubo, visibilityID)) != (pixels == ResolvePlain))
-        {
-            // The return matters: a discarded pixel may run on (Vulkan: as a helper pixel), and a voxel's ID read as an instance's lies
-            // far outside the buffer -- a lost device.
+        // (not evaluated for the other draw's pixels: a voxel's ID read as an instance's lies far outside the buffer -- a lost device)
+        const bool mine = (visibilityID == 0u || resolve_plain(ubo, visibilityID)) == (pixels == ResolvePlain);
+        GBufferOutput output = {};
+        MappedNormal mapped = (MappedNormal)0;
+        if (mine)
+            output = evaluateGBuffer(input, pushConstant, writeVelocity, allowVirtualTextures, pixels, mapped);
+
+        // Specular anti-aliasing (specular_aa_roughness): how much the mapped normal turns from this pixel to the next one -- grooves finer
+        // than a pixel make a highlight no pixel can hold (AnisotropyRotationTest's groove map sparkled under TAA and DLSS). The next pixel
+        // of the 2 x 2 has read the map already (Unreal takes its normal's derivatives the same way); it counts only where its UV lies
+        // one of this surface's own steps away: not across a silhouette or a seam. Before the discard: derivatives need the whole 2 x 2.
+        const float2 quadDx = ddx_fine(mapped.uv) - mapped.uvDx;
+        const float2 quadDy = ddy_fine(mapped.uv) - mapped.uvDy;
+        float3 normalDx = ddx_fine(mapped.normal);
+        float3 normalDy = ddy_fine(mapped.normal);
+        if (dot(quadDx, quadDx) > 0.25 * dot(mapped.uvDx, mapped.uvDx))
+            normalDx = float3(0.0);
+        if (dot(quadDy, quadDy) > 0.25 * dot(mapped.uvDy, mapped.uvDy))
+            normalDy = float3(0.0);
+        if (!mine)
             discard;
-            GBufferOutput none = {};
-            return none;
-        }
-        return evaluateGBuffer(input, pushConstant, writeVelocity, allowVirtualTextures, pixels);
+        if (any(mapped.normal != 0.0))
+            output.normal.a = output.material.r = specular_aa_roughness(output.material.r, normalDx, normalDy);
+        return output;
     }
 
     GBufferOutputNoVelocity without_velocity(GBufferOutput full)
@@ -1133,5 +1158,6 @@
         MSOutput input;
         input.pos = float4(float2(pixel) + 0.5, 0.0, 1.0);
         input.uv = input.pos.xy / pushConstant.viewportSize;
-        evaluateGBuffer(input, pushConstant, false, true, ResolveAll, true);
+        MappedNormal mapped;
+        evaluateGBuffer(input, pushConstant, false, true, ResolveAll, mapped, true);
     }

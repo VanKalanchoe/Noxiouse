@@ -3,7 +3,8 @@
 // Depth pyramids. For occlusion culling (§5.6.4): reverse-Z (near is 1, far is 0), a level keeps the smallest (farthest) depth
 // of the texels it covers, so it never claims an area is closer than what was drawn there. For the screen-space reflections'
 // Hi-Z tracing (keepClosest, SSRCommon.slang): the largest (closest), so a tile the ray passes in front of holds nothing it could
-// hit. Odd sizes include the extra row/column either way.
+// hit. Odd sizes include the extra row/column either way. For the half-resolution effects (keepClosest 2, Renderer::tracedDepth): the first
+// pixel of each block as it is, every level straight from the depth buffer.
 
 float hiz_reduce(float a, float b, uint keepClosest)
 {
@@ -20,6 +21,14 @@ void buildMain(uint3 dispatchThreadID: SV_DispatchThreadID, uniform PushConstant
     int2 target = int2(dispatchThreadID.xy);
     int2 source = target * 2;
     int sourceMip = int(pushConstant.sourceMip);
+
+    if (pushConstant.keepClosest == 2)
+    {
+        Texture2D<float> depth = Texture2D<float>.Handle(uint2(pushConstant.sourceTextureIndex, 0));
+        RWTexture2D<float> traced = RWTexture2D<float>.Handle(uint2(pushConstant.outputStorageIndex, 0));
+        traced[target] = depth.Load(int3(target << (sourceMip + 1), 0));
+        return;
+    }
 
     float farthest;
     if (pushConstant.sourceIsDepth != 0)

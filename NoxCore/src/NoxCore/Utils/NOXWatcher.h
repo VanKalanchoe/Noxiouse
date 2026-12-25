@@ -76,7 +76,7 @@ namespace Utils
         std::condition_variable m_wake;
         bool m_stop = false;
         std::thread m_settleThread;
-        std::unordered_map<std::string, Unsettled> m_unsettled;
+        std::unordered_map<std::string, Unsettled> m_unsettled; // by watch and path, like the next
         std::unordered_map<std::string, FileState> m_reported;
 #endif
     };

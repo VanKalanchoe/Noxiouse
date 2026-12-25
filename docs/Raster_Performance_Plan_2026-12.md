@@ -168,6 +168,36 @@ The frozen lab at the firing desk, Raster High, no upscaler: **2.95 -> 2.57 ms**
 - **Left to the settings, they change the picture:** fewer edge taps, no soft edge search (0.3 ms), contact shadows off (Unreal's default
   for a lamp).
 
+## Fourth round: fewer pixels, fewer reads (2026-12-25)
+The frozen lab at the firing desk, Raster High, Vulkan, 2560 x 1392, no upscaler; average (fastest frame) of the GPU in ms. The picture against the
+one before: mean difference 0.27 of 255, which is what two unchanged runs differ by; brightness the same.
+
+| Step | GPU ms |
+|---|---|
+| Before | 10.50 (10.03) |
+| Specular anti-aliasing from the neighbours' normals (two texture reads fewer), effects read a small depth | 10.14 (9.31) |
+| No lobe writes for plain pixels, motion vectors at half the bytes | 9.84 (9.18) |
+| Light probes gathered for one pixel of 2 x 2 (0.55 to 0.17 + lookup), TAA reads its neighbourhood once (0.33 to 0.27) | 9.70-9.84 (8.87-9.04) |
+| Small depths made before the G-buffer instead of between the effects (0.24 to 0.04) | 9.63 (8.8) |
+| Ambient occlusion filter at half resolution (0.24 to 0.07) | 9.2-9.65 (8.8) |
+
+The goal, 120 FPS (8.33 ms) at this place, is **not reached**: 104 to 108.
+
+**Godot 4.8 and ours taken turns** (`GameProjects/ClosingTimeGodot/tools/both.sh`, four rounds, averages, the browser open for both and mostly idle; both with 16x
+anisotropic filtering):
+
+| | Godot | Ours |
+|---|---|---|
+| Lamp shadows, soft shadows, ambient occlusion, reflections, bounce light, bloom, fog, TAA, contrast + saturation | 6.0-6.3 | 8.5-8.7 |
+| The same with light from all sides (Godot: SDFGI; ours: light probes) and our contact shadows | 7.2-7.5 | 9.2-9.6 |
+
+Not the same in both: ours also has film grain, sharpening and vignette (Post Process 0.22 in all); each effect is the engine's own technique and
+quality; Godot has no contact shadows; Godot's SDFGI and our light probes are different techniques.
+
+- **Tried, no gain, left out:** fog, probe relight and reflection history on the compute queue; the ambient occlusion filter with grouped reads;
+  no clear of the unused lobe targets; skipping lamps that add almost nothing (0.07 ms).
+- **Open:** glass 0.75, lighting 2.3, SSGI 0.95 with its filters, the first pass after the G-buffer waits about 0.25 ms.
+
 ## Checked after every step
 The desk, the mobs and the view from above (FPS and pass times, before and after), a picture compared pixel by pixel, NoxToolsTest, both
 back ends.

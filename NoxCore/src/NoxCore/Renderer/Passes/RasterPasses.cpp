@@ -799,7 +799,8 @@ namespace Nox
         const nri::Pipeline* plainPipeline = m_gbufferPipelines.Plain[variant] ? &m_gbufferPipelines.Plain[variant] : nullptr;
         const nri::Pipeline* restPipeline = useGraphs ? &m_gbufferGraphPipelines.Rest[variant] : &m_gbufferPipelines.Rest[variant];
         const bool hasRest = m_frame.computeSkinningAdded || !m_boneMatrices.empty() || !m_gpuScene.GetSkinnedInstances().empty() || m_voxelsDrawn ||
-                             m_gpuScene.GetExtendedShadingMaterialCount() > 0 || m_gpuScene.GetGraphMaterialCount() > 0;
+                             m_gpuScene.GetExtendedShadingMaterialCount() > 0 || m_gpuScene.GetGraphMaterialCount() > 0 ||
+                             m_gpuScene.GetCustomLitMaterialCount() > 0;
         if (!hasRest || !*restPipeline)
             restPipeline = nullptr;
         // (a scene of voxels only resolves too: their pixels are in the visibility buffer, Passes/VoxelPasses.cpp)
@@ -859,6 +860,15 @@ namespace Nox
             return gbufferPush;
         };
 
+        // The smaller depths the effects after the G-buffer read, made here with the other compute work: between the effects' draws the
+        // traced depth took 0.24 ms (2560 x 1392, RTX 3070), here 0.04. Without a reader the graph drops them.
+        if (resolveMaterials && !m_frame.runPathTracer)
+        {
+            tracedDepth();
+            if (m_ssrEnabled || m_ssgiEnabled)
+                screenTraceHiZ();
+        }
+
         if (resolveMaterials)
             addMipFeedbackPass(makePush); // (before the resolve: with the culling's compute work, not a switch to it and back)
 
@@ -890,7 +900,7 @@ namespace Nox
                 builder.ColorTarget(resources.GBufferLobes, NRI_LOAD_OP_CLEAR, NRI_STORE_OP_STORE, { 0.0f, 0.0f, 0.0f, 0.0f });    // RGBA32U lobes
                 builder.ColorTarget(resources.GBufferSpecular, NRI_LOAD_OP_CLEAR, NRI_STORE_OP_STORE, { 0.0f, 0.0f, 0.0f, 0.0f }); // RGBA8 F0, weight
                 if (writeVelocity)
-                    builder.ColorTarget(resources.GBufferVelocity, NRI_LOAD_OP_CLEAR, NRI_STORE_OP_STORE, { 0.0f, 0.0f, 0.0f, 0.0f }); // RG32F
+                    builder.ColorTarget(resources.GBufferVelocity, NRI_LOAD_OP_CLEAR, NRI_STORE_OP_STORE, { 0.0f, 0.0f, 0.0f, 0.0f }); // RG16F
                 builder.SetRenderArea(m_frame.renderExtent);
             },
             [this, makePush, resolveMaterials, writeVelocity, plainPipeline, restPipeline](RGPassContext& context)
@@ -909,7 +919,9 @@ namespace Nox
                 for (uint32_t a = 0; a < attachmentCount; ++a)
                 {
                     cmd.setColorBlendEnable(a, false);
-                    cmd.setColorWriteMask(a, nri::ColorComponent::R | nri::ColorComponent::G | nri::ColorComponent::B | nri::ColorComponent::A);
+                    // A plain pixel has no lobes: their two targets (20 of 56 bytes) stay at the clear, and nothing reads them there.
+                    const bool lobeTarget = a == 5 || a == 6;
+                    cmd.setColorWriteMask(a, lobeTarget ? 0u : uint32_t(nri::ColorComponent::All));
                 }
 
                 const shaderio::PushConstantVisibilityDebug gbufferPush = makePush(context, true);
@@ -919,6 +931,8 @@ namespace Nox
                 if (restPipeline)
                 {
                     cmd.bindPipeline(NRI_PIPELINE_BIND_POINT_GRAPHICS, *restPipeline);
+                    cmd.setColorWriteMask(5, nri::ColorComponent::All);
+                    cmd.setColorWriteMask(6, nri::ColorComponent::All);
                     cmd.pushData(&gbufferPush, sizeof(shaderio::PushConstantVisibilityDebug));
                     nri::drawMeshTasks(cmd, 1, 1, 1);
                 }
@@ -1740,7 +1754,10 @@ namespace Nox
             }
             // Transparent lit shading's specular occlusion approximation (Material_TransparentLit_Mesh.slang).
             if (m_frame.ssaoAdded)
+            {
                 builder.Read(resources.SSAO);
+                ReadIfValid(builder, resources.TracedDepth);
+            }
             // ...and the SSGI of the surface right behind (decals; through the uniforms).
             if (m_frame.ssgiAdded && resources.SSGI.IsValid() && resources.SSGIDepth.IsValid())
             {

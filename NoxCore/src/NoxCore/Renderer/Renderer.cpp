@@ -845,6 +845,7 @@ namespace Nox
         watchShader("assets/shaders/SSGI.slang", "SSGI", [this]() { createSSRPipeline(true); });
         watchShader("assets/shaders/ReflectionProbe.slang", "ReflectionProbe", [this]() { createReflectionProbePipelines(true); });
         watchShader("assets/shaders/IrradianceProbeSH.slang", "IrradianceProbeSH", [this]() { createIrradianceVolumePipelines(true); });
+        watchShader("assets/shaders/LightProbeGather.slang", "IrradianceProbeSH", [this]() { createIrradianceVolumePipelines(true); });
         watchShader("assets/shaders/VolumetricFog.slang", "VolumetricFog", [this]() { createVolumetricFogPipelines(true); });
         watchShader("assets/shaders/PostEffects.slang", "PostEffects", [this]() { createPostEffectPipelines(true); });
         watchShader("assets/shaders/SceneOutline.slang", "SceneOutline", [this]() { createSceneOutlinePipeline(true); });
@@ -2995,14 +2996,14 @@ namespace Nox
             NRI_FORMAT_R32_SINT, // 4: SV_Target4 (Entity ID)
             NRI_FORMAT_R32G32B32A32_UINT, // 5: SV_Target5 (Lobes)
             NRI_FORMAT_RGBA8, // 6: SV_Target6 (Specular)
-            NRI_FORMAT_R32G32_SFLOAT // 7: SV_Target7 (Velocity)
+            NRI_FORMAT_R16G16_SFLOAT // 7: SV_Target7 (Velocity)
         };
         const std::string entry = std::string(plain ? "fragMainPlain" : "fragMainRest") + (writeVelocity ? "" : "NoVelocity") + (virtualTextures ? "" : "NoVT");
         desc.shaders.push_back({ .stage = NRI_SHADER_STAGE_TASK, .entryPoint = "taskMain", .sourcePath = source });
         desc.shaders.push_back({ .stage = NRI_SHADER_STAGE_MESH, .entryPoint = "meshMain", .sourcePath = source });
         desc.shaders.push_back({ .stage = NRI_SHADER_STAGE_FRAGMENT, .entryPoint = entry, .sourcePath = source });
         // Native raster frames do not need motion vectors. A matching seven-target variant avoids both
-        // the RG32F attachment bandwidth and the per-pixel reprojection work in that case.
+        // the RG16F attachment bandwidth and the per-pixel reprojection work in that case.
         if (!writeVelocity)
             desc.colorFormats.pop_back();
         return desc;
@@ -3243,7 +3244,7 @@ namespace Nox
         m_particlePipeline = m_device.createPipeline(rayTracingPassDesc(RayTracingPass::Particles, false, m_rayTracingVoxels, forceCompile), m_shaderCompiler.handle());
         m_particleOITPipeline = m_device.createPipeline(rayTracingPassDesc(RayTracingPass::ParticlesOIT, false, m_rayTracingVoxels, forceCompile), m_shaderCompiler.handle());
 
-        desc.colorFormats = { NRI_FORMAT_R32G32_SFLOAT };
+        desc.colorFormats = { NRI_FORMAT_R16G16_SFLOAT };
         desc.shaders.back().entryPoint = "fragMainMotion";
         m_particleMotionPipeline = m_device.createPipeline(desc, m_shaderCompiler.handle());
     }
@@ -6327,6 +6328,7 @@ namespace Nox
                 // All ReSTIR temporal passes must read the previous snapshot before this frame replaces it.
                 addPreviousFrameCopyPass();
                 addPathTracerPasses();
+                addLightProbeGatherPass(); // what the lighting takes from the raster probe volume
                 addDeferredLightingPass();
                 addVfxDecalPass(); // Projected VFX decals (step V3a) onto opaque surfaces before transparents & particles
                 addVfxSimulatePass(); // GPU compute particles (step V1): simulates and appends indirect batches before AVBOIT / Forward 3D / Particles
@@ -6558,10 +6560,9 @@ namespace Nox
         resources.GBufferEmission = graph.CreateTexture("GBuffer Emission", renderTarget(NRI_FORMAT_R16G16B16A16_SFLOAT));
         resources.GBufferLobes = graph.CreateTexture("GBuffer Lobes", renderTarget(NRI_FORMAT_R32G32B32A32_UINT));
         resources.GBufferSpecular = graph.CreateTexture("GBuffer Specular", renderTarget(NRI_FORMAT_RGBA8));
-        resources.GBufferVelocity = graph.CreateTexture("GBuffer Velocity", renderTarget(NRI_FORMAT_R32G32_SFLOAT));
+        resources.GBufferVelocity = graph.CreateTexture("GBuffer Velocity", renderTarget(NRI_FORMAT_R16G16_SFLOAT));
         resources.HDRScene = graph.CreateTexture("HDR Scene", renderTarget(NRI_FORMAT_R16G16B16A16_SFLOAT));
         resources.SSAORaw = graph.CreateTexture("SSAO Raw", renderTarget(NRI_FORMAT_R16_SFLOAT));
-        resources.SSAO = graph.CreateTexture("SSAO", renderTarget(NRI_FORMAT_R16_SFLOAT));
         RGTextureDesc autoExposureDesc;
         autoExposureDesc.Size = RGSize::Absolute;
         autoExposureDesc.Width = autoExposureDesc.Height = 256;
@@ -6734,6 +6735,7 @@ namespace Nox
         // The G-buffer's lobe targets (gbuffer_load_lobes); a pass reading them declares the read (ReadGBufferLobes).
         uniformData.gbufferLobesTextureIndex = graph.GetSlotOr(resources.GBufferLobes, NoTexture);
         uniformData.gbufferSpecularTextureIndex = graph.GetSlotOr(resources.GBufferSpecular, NoTexture);
+        uniformData.tracedDepthTextureIndex = resources.TracedDepth.IsValid() ? graph.GetSlotOr(resources.TracedDepth, NoTexture) : NoTexture;
 
         // The atlases this frame's DDGI blend writes (the lighting pass reads them).
         uniformData.ddgiIrradianceTextureIndex = frame.ddgiAdded ? graph.GetSlotOr(resources.DDGIIrradiance[frame.ddgiWriteIndex], NoTexture) : NoTexture;

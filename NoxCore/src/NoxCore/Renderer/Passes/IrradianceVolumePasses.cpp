@@ -80,6 +80,15 @@ namespace Nox
         capture.shaders.back().entryPoint = "captureFragMainNoVT";
         m_irradianceCaptureNoVTPipeline = m_device.createPipeline(capture, m_shaderCompiler.handle());
 
+        nri::PipelineDesc gather{};
+        gather.forceCompile = forceCompile;
+        gather.colorFormats = { NRI_FORMAT_R16G16B16A16_SFLOAT, NRI_FORMAT_R16G16B16A16_SFLOAT, NRI_FORMAT_R16G16B16A16_SFLOAT,
+                                NRI_FORMAT_R16G16B16A16_SFLOAT, NRI_FORMAT_R8_UNORM };
+        gather.shaders.push_back({ .stage = NRI_SHADER_STAGE_TASK, .entryPoint = "taskMain", .sourcePath = "assets/shaders/LightProbeGather.slang" });
+        gather.shaders.push_back({ .stage = NRI_SHADER_STAGE_MESH, .entryPoint = "meshMain", .sourcePath = "assets/shaders/LightProbeGather.slang" });
+        gather.shaders.push_back({ .stage = NRI_SHADER_STAGE_FRAGMENT, .entryPoint = "fragMain", .sourcePath = "assets/shaders/LightProbeGather.slang" });
+        m_lightProbeGatherPipeline = m_device.createPipeline(gather, m_shaderCompiler.handle());
+
         nri::PipelineDesc desc{};
         desc.type = NRI_PIPELINE_COMPUTE;
         desc.forceCompile = forceCompile;
@@ -637,6 +646,56 @@ namespace Nox
                 cmd.pushData(&push, sizeof(push));
                 cmd.dispatch(relightCount, 1, 1);
                 cmd.executionBarrier();
+            });
+    }
+
+    void Renderer::addLightProbeGatherPass()
+    {
+        FrameGraphResources& resources = m_renderGraph.GetBlackboard().Get<FrameGraphResources>();
+        if (uniformData.irradianceVolumeReference == 0 || uniformData.diffuseGIMode != 4 || m_frame.runPathTracer || !m_lightProbeGatherPipeline)
+            return;
+        // One pixel of each 2 x 2 block; the lighting finds the blends of its own surface by their pixels' depth.
+        const uint32_t pixelStep = tracedDepth().IsValid() ? 2u : 1u;
+        const auto extent = TracedExtent(m_frame.renderExtent, pixelStep);
+        RGTextureDesc desc;
+        desc.Size = RGSize::Absolute;
+        desc.Width = extent.width;
+        desc.Height = extent.height;
+        desc.Format = NRI_FORMAT_R16G16B16A16_SFLOAT;
+        resources.LightProbes = { m_renderGraph.CreateTexture("Light Probes Red", desc), m_renderGraph.CreateTexture("Light Probes Green", desc),
+                                  m_renderGraph.CreateTexture("Light Probes Blue", desc), m_renderGraph.CreateTexture("Light Probes Sky", desc), {} };
+        desc.Format = NRI_FORMAT_R8_UNORM;
+        resources.LightProbes[4] = m_renderGraph.CreateTexture("Light Probes Weight", desc);
+        m_renderGraph.AddPass("Light Probe Gather", RGPassFlags::Raster,
+            [&](RGBuilder& builder)
+            {
+                builder.Read(resources.Depth);
+                builder.Read(resources.GBufferNormal);
+                for (const RGTexture target : resources.LightProbes)
+                    builder.ColorTarget(target, NRI_LOAD_OP_CLEAR, NRI_STORE_OP_STORE, { 0.0f, 0.0f, 0.0f, 0.0f });
+                builder.SetRenderArea(extent);
+            },
+            [this, res = &resources, pixelStep](RGPassContext& context)
+            {
+                nri::CommandBuffer& cmd = context.Cmd();
+                cmd.bindPipeline(NRI_PIPELINE_BIND_POINT_GRAPHICS, m_lightProbeGatherPipeline);
+                cmd.setCullMode(NRI_CULL_MODE_NONE);
+                cmd.setDepthTestEnable(false);
+                cmd.setDepthWriteEnable(false);
+                for (uint32_t attachment = 0; attachment < static_cast<uint32_t>(res->LightProbes.size()); ++attachment)
+                {
+                    cmd.setColorBlendEnable(attachment, false);
+                    cmd.setColorWriteMask(attachment, nri::ColorComponent::All);
+                }
+                shaderio::PushConstantLightProbeGather push{};
+                push.invViewProj = uniformData.invViewProj;
+                push.matrixReference = bufferReadRef(m_uniformBuffers[frameIndex]);
+                push.viewportSize = glm::vec2(static_cast<float>(m_frame.renderExtent.width), static_cast<float>(m_frame.renderExtent.height));
+                push.depthTextureIndex = context.Slot(res->Depth);
+                push.normalTextureIndex = context.Slot(res->GBufferNormal);
+                push.pixelStep = pixelStep;
+                cmd.pushData(&push, sizeof(push));
+                nri::drawMeshTasks(cmd, 1, 1, 1);
             });
     }
 

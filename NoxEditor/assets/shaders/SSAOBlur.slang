@@ -70,7 +70,7 @@ SSAOBlurOutput fragMain(MSOutput input, uniform PushConstantSSAOBlur pushConstan
 {
     SSAOBlurOutput output;
     UniformBufferObject ubo = loadUbo(pushConstant.matrixReference);
-    int2 pixelCoord = int2(input.pos.xy);
+    const int2 pixelCoord = min(int2(input.pos.xy) * int(max(pushConstant.traceStep, 1u)), int2(pushConstant.viewportSize) - 1);
 
     Texture2D<float> depthTex = Texture2D<float>.Handle(uint2(ubo.imageHeapIndexOffset + pushConstant.depthTextureIndex, 0));
     float centerDepth = depthTex.Load(int3(pixelCoord, 0)).r;
@@ -84,8 +84,8 @@ SSAOBlurOutput fragMain(MSOutput input, uniform PushConstantSSAOBlur pushConstan
 
     if (pushConstant.traceStep > 1)
     {
-        // One pixel of each block was traced: the 4 x 4 traced ones around this pixel (a cubic-like falloff over their real distance, so
-        // the result is as smooth between them as at them), on this surface: the view depth within 3 %, more on slanted ones.
+        // One pixel of each block was traced: the 4 x 4 traced ones around this one of them (a cubic-like falloff over their real
+        // distance), on this surface: the view depth within 3 %, more on slanted ones.
         const float nearPlane = mul(ubo.proj, float4(0.0, 0.0, 1.0, 1.0)).z;
         const float viewZ = nearPlane / centerDepth;
         const int step = int(pushConstant.traceStep);
@@ -96,6 +96,7 @@ SSAOBlurOutput fragMain(MSOutput input, uniform PushConstantSSAOBlur pushConstan
         const float zx = abs(nearPlane / max(depthTex.Load(int3(min(pixelCoord + int2(1, 0), lastPixel), 0)).r, 1e-9) - viewZ);
         const float zy = abs(nearPlane / max(depthTex.Load(int3(min(pixelCoord + int2(0, 1), lastPixel), 0)).r, 1e-9) - viewZ);
         const float tolerance = max(0.03 * viewZ, min(3.0 * float(step) * max(zx, zy), 0.1 * viewZ));
+        Texture2D<float> tracedDepthTex = Texture2D<float>.Handle(uint2(ubo.imageHeapIndexOffset + pushConstant.tracedDepthTextureIndex, 0));
         float sum = 0.0;
         float weights = 0.0;
         for (int ty = -1; ty <= 2; ++ty)
@@ -103,8 +104,8 @@ SSAOBlurOutput fragMain(MSOutput input, uniform PushConstantSSAOBlur pushConstan
             for (int tx = -1; tx <= 2; ++tx)
             {
                 const int2 texel = clamp(base + int2(tx, ty), int2(0), lastTexel);
-                const int2 traced = min(texel * step, lastPixel);
-                const float d = depthTex.Load(int3(traced, 0)).r;
+                const float d = pushConstant.tracedDepthTextureIndex != 0xFFFFFFFFu ? tracedDepthTex.Load(int3(texel, 0)).r
+                                                                                    : depthTex.Load(int3(min(texel * step, lastPixel), 0)).r;
                 if (d <= 0.0)
                     continue;
                 const float2 apart = max(1.0 - abs(float2(base * step + int2(tx, ty) * step - pixelCoord)) / (2.0 * float(step)), 0.0);

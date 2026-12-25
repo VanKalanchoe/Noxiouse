@@ -1172,6 +1172,35 @@ float scene_exposure(UniformBufferObject ubo, uint autoExposureTextureIndex, flo
     return max(exposure, 1e-8);
 }
 
+// Where a pixel reads what an effect worked out for one pixel of each 2 x 2 block (Half-Resolution Effects: the ambient occlusion, the
+// light probes), with a linear sampler: between the four around it while they lie on its surface; at an edge, the one nearest in depth.
+float2 half_resolution_uv(UniformBufferObject ubo, int2 pixel, float depth)
+{
+    Texture2D<float> tracedDepth = Texture2D<float>.Handle(uint2(ubo.imageHeapIndexOffset + ubo.tracedDepthTextureIndex, 0));
+    SamplerState pointClamp = SamplerState.Handle(uint2(SamplerIndex::SAMPLER_NEAREST_CLAMP, 0));
+    uint width, height, levels;
+    tracedDepth.GetDimensions(0, width, height, levels);
+    const float2 size = float2(width, height);
+    const int2 base = pixel / 2;
+    const float4 depths = tracedDepth.GatherRed(pointClamp, (float2(base) + 1.0) / size); // (0, 1), (1, 1), (1, 0), (0, 0)
+    const float4 apart = abs(depths - depth);
+    const float2 row = min(apart.xw, apart.yz); // the lower and the upper pair's nearer one
+    const bool lower = row.x < row.y;
+    const bool right = lower ? apart.y < apart.x : apart.z < apart.w;
+    const float2 place = all(apart <= 0.05 * depth) ? 0.5 * float2(pixel) : float2(base + int2(right ? 1 : 0, lower ? 1 : 0));
+    return (place + 0.5) / size;
+}
+
+// The filtered ambient occlusion (SSAOBlur.slang) at a pixel whose surface has this depth.
+float ambient_occlusion_at(UniformBufferObject ubo, uint textureIndex, int2 pixel, float depth)
+{
+    Texture2D<float> occlusion = Texture2D<float>.Handle(uint2(ubo.imageHeapIndexOffset + textureIndex, 0));
+    if (ubo.tracedDepthTextureIndex == 0xFFFFFFFF)
+        return occlusion.Load(int3(pixel, 0));
+    SamplerState linearClamp = SamplerState.Handle(uint2(SamplerIndex::SAMPLER_LINEAR_CLAMP, 0));
+    return occlusion.SampleLevel(linearClamp, half_resolution_uv(ubo, pixel, depth), 0.0);
+}
+
 // A pixel's lobes from the G-buffer lobe targets (ubo indices), default when it has none.
 GBufferLobes gbuffer_load_lobes(UniformBufferObject ubo, int2 pixel, float encodedFlags)
 {

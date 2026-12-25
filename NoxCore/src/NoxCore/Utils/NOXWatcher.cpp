@@ -202,9 +202,11 @@ namespace Utils
                 m_settleThread = std::thread([this]() { SettleLoop(); });
         }
 
+        // One file may be watched more than once (a shader two pipelines are built from): every watch hears of a change.
+        const std::string watchKey = std::to_string(m_activeWatches.size()) + '|';
         m_activeWatches.push_back(std::make_unique<filewatch::FileWatch<std::string>>(
             absolutePathStr,
-            [this, onModified, absPath, isDir, watchStart](const std::string& pathStr, const filewatch::Event change_type)
+            [this, onModified, absPath, isDir, watchStart, watchKey](const std::string& pathStr, const filewatch::Event change_type)
             {
                 // Many programs write a new file and move it over the old one, so that nobody ever sees half of it: no "modified" comes
                 // for that, only the new name (or, across volumes, a file added).
@@ -241,7 +243,7 @@ namespace Utils
 
                 const auto now = std::chrono::steady_clock::now();
                 std::scoped_lock lock(m_mutex);
-                const std::string key = modifiedPath.string();
+                const std::string key = watchKey + modifiedPath.string();
                 const auto known = m_reported.find(key);
                 // On Windows FileWatch listens for last-access, attribute and security changes too, and reports all of them as
                 // "modified" - so merely READING a file (an IDE, git, the search indexer, antivirus, grep) queued a

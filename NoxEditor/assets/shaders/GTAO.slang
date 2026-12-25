@@ -89,6 +89,11 @@ float fragMain(MSOutput input, uniform PushConstantGTAO pushConstant) : SV_Targe
     if (radiusPixels < 1.0)
         return 1.0;
     const float falloffStart = 0.6 * radius;
+    // A sample's view-space position in a perspective view: its view depth along the ray through its pixel.
+    const float2 rayHere = P.xy / P.z;
+    const float2 rayPerUV = float2(2.0 / ubo.proj[0][0], -2.0 / ubo.proj[1][1]);
+    const float nearPlane = mul(ubo.proj, float4(0.0, 0.0, 1.0, 1.0)).z;
+    Texture2D<float> tracedDepthTex = Texture2D<float>.Handle(uint2(ubo.imageHeapIndexOffset + pushConstant.tracedDepthTextureIndex, 0));
 
     // Interleaved gradient noise per pixel and frame: the slices' rotation and the steps' offset.
     const float2 noisePixel = float2(pixelCoord) + float(pushConstant.frameIndex % 64u) * float2(5.588238, 3.45367);
@@ -125,13 +130,27 @@ float fragMain(MSOutput input, uniform PushConstantGTAO pushConstant) : SV_Targe
             [unroll]
             for (uint side = 0; side < 2; ++side)
             {
-                const float2 sampleUV = side == 0 ? uv + offset : uv - offset;
+                float2 sampleUV = side == 0 ? uv + offset : uv - offset;
                 if (any(sampleUV <= 0.0) || any(sampleUV >= 1.0))
                     continue;
-                const float sampleDepth = depthTex.Load(int3(int2(sampleUV * viewportSize), 0)).r;
+                float sampleDepth;
+                if (pushConstant.tracedDepthTextureIndex != 0xFFFFFFFFu && offsetPixels > 3.0)
+                {
+                    // Far samples land all over the graphics card's memory: they take the nearest pixel that a smaller depth holds (its
+                    // blocks an eighth to a quarter of the way wide, XeGTAO's rule), at that pixel's own place.
+                    const int level = clamp(int(log2(offsetPixels)) - 3, 0, int(pushConstant.tracedDepthLevels) - 1);
+                    const int2 levelSize = max(((int2(viewportSize) + 1) / 2) >> level, int2(1));
+                    const int2 texel = min((int2(sampleUV * viewportSize) + (1 << level)) >> (level + 1), levelSize - 1);
+                    sampleDepth = tracedDepthTex.Load(int3(texel, level)).r;
+                    sampleUV = (float2(texel << (level + 1)) + 0.5) / viewportSize;
+                }
+                else
+                    sampleDepth = depthTex.Load(int3(int2(sampleUV * viewportSize), 0)).r;
                 if (sampleDepth <= 0.0)
                     continue;
-                const float3 delta = gtao_view_position(ubo, pushConstant.invViewProj, sampleUV, sampleDepth) - P;
+                const float sampleZ = nearPlane / sampleDepth;
+                const float3 delta = (perspective ? float3((rayHere + (sampleUV - uv) * rayPerUV) * sampleZ, sampleZ)
+                                                  : gtao_view_position(ubo, pushConstant.invViewProj, sampleUV, sampleDepth)) - P;
                 const float distance = length(delta);
                 if (distance < 1e-5)
                     continue;
