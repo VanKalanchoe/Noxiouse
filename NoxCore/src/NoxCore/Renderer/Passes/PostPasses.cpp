@@ -17,7 +17,7 @@ namespace Nox
 {
     void Renderer::addPostProcessPass()
     {
-        if (!m_postProcessPipeline || !m_autoExposureBuildPipeline || !m_autoExposureReducePipeline)
+        if (!m_postProcessPipeline || !m_autoExposureBuildPipeline || !m_autoExposureMeterPipeline)
             return;
 
         const FrameGraphResources& resources = m_renderGraph.GetBlackboard().Get<FrameGraphResources>();
@@ -34,9 +34,9 @@ namespace Nox
             hdrSource = frame.ptNRDAdded ? resources.PathTracerDenoised : resources.PathTracerAccum[frame.pathTracerWriteIndex];
 
         if (m_autoExposure)
-        for (uint32_t mip = 0; mip < 9; ++mip)
+        for (const uint32_t mip : { 0u, 8u }) // the image's log2 luminance, then the brightness to go by (AutoExposure.slang meterMain)
         {
-            m_renderGraph.AddPass(mip == 0 ? "Auto Exposure" : "Auto Exposure Reduce", RGPassFlags::None,
+            m_renderGraph.AddPass(mip == 0 ? "Auto Exposure" : "Auto Exposure Meter", RGPassFlags::None,
                 [&, mip, hdrSource](RGBuilder& builder)
                 {
                     builder.Read(mip == 0 ? hdrSource : resources.AutoExposure);
@@ -46,19 +46,19 @@ namespace Nox
                 {
                     nri::CommandBuffer& cmd = context.Cmd();
                     cmd.bindPipeline(NRI_PIPELINE_BIND_POINT_COMPUTE,
-                                     mip == 0 ? m_autoExposureBuildPipeline : m_autoExposureReducePipeline);
+                                     mip == 0 ? m_autoExposureBuildPipeline : m_autoExposureMeterPipeline);
 
                     shaderio::PushConstantAutoExposure push{};
                     push.sourceIndex = uniformData.imageHeapIndexOffset + context.Slot(mip == 0 ? hdrSource : res->AutoExposure);
                     push.outputIndex = context.StorageSlot(res->AutoExposure, mip);
-                    push.sourceMip = mip == 0 ? 0 : mip - 1;
+                    push.sourceMip = 0;
                     push.dimension = 256u >> mip;
                     cmd.pushData(&push, sizeof(push));
                     if (mip > 0)
-                        MipChainSourceBarrier(cmd, context.Texture(res->AutoExposure), mip - 1, true);
-                    cmd.dispatch((push.dimension + 7) / 8, (push.dimension + 7) / 8, 1);
+                        MipChainSourceBarrier(cmd, context.Texture(res->AutoExposure), 0, true);
+                    cmd.dispatch((push.dimension + 7) / 8, (push.dimension + 7) / 8, 1); // (the meter: one group)
                     if (mip > 0)
-                        MipChainSourceBarrier(cmd, context.Texture(res->AutoExposure), mip - 1, false);
+                        MipChainSourceBarrier(cmd, context.Texture(res->AutoExposure), 0, false);
                 });
         }
 

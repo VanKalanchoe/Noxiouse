@@ -1,7 +1,7 @@
 #include "shaderIO.h"
 
-// RTXPT-style log-average luminance pyramid. Mip 0 downsamples the current HDR
-// image to 256x256; the remaining mips average 2x2 blocks down to one texel.
+// The picture's brightness for the exposure: buildMain takes the HDR image down to 256 x 256 log2 luminances (mip 0), meterMain
+// writes the brightness to go by into the one texel of the last mip.
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void buildMain(uint3 tid : SV_DispatchThreadID, uniform PushConstantAutoExposure pc)
@@ -18,21 +18,51 @@ void buildMain(uint3 tid : SV_DispatchThreadID, uniform PushConstantAutoExposure
     output[tid.xy] = log2(max(luminance, 0.0001));
 }
 
+// The brightness the exposure goes by, as Unreal's histogram metering: the pixels sorted by brightness, the darkest and the
+// brightest tenth left out, the average of the rest. Black corners do not push the picture up, lamps do not pull it down.
+// One group counts the whole 256 x 256 image (groupshared, no buffer) and writes the pyramid's last mip.
+static const uint MeterBins = 128;
+static const float MeterMin = -14.0; // log2 luminance (buildMain's floor is -13.3)
+static const float MeterMax = 18.0;
+static const float MeterLowPart = 0.1;
+static const float MeterHighPart = 0.9;
+groupshared Atomic<uint> g_meter[MeterBins];
+
 [shader("compute")]
-[numthreads(8, 8, 1)]
-void reduceMain(uint3 tid : SV_DispatchThreadID, uniform PushConstantAutoExposure pc)
+[numthreads(32, 32, 1)]
+void meterMain(uint3 tid : SV_DispatchThreadID, uint index : SV_GroupIndex, uniform PushConstantAutoExposure pc)
 {
-    if (any(tid.xy >= pc.dimension)) return;
+    if (index < MeterBins)
+        g_meter[index].store(0);
+    GroupMemoryBarrierWithGroupSync();
 
+    // Each sample is shared between the two bins beside it (16 parts), so the result moves smoothly with the light.
     Texture2D<float> source = Texture2D<float>.Handle(uint2(pc.sourceIndex, 0));
-    uint2 p = tid.xy * 2;
-    float average = source.Load(int3(p + uint2(0, 0), pc.sourceMip))
-                  + source.Load(int3(p + uint2(1, 0), pc.sourceMip))
-                  + source.Load(int3(p + uint2(0, 1), pc.sourceMip))
-                  + source.Load(int3(p + uint2(1, 1), pc.sourceMip));
+    const float scale = float(MeterBins - 1) / (MeterMax - MeterMin);
+    for (uint i = 0; i < 64; ++i)
+    {
+        const float value = source.Load(int3(tid.xy * 8 + uint2(i & 7, i >> 3), 0));
+        const float position = clamp((value - MeterMin) * scale, 0.0, float(MeterBins) - 1.001);
+        const uint bin = uint(position);
+        const uint upper = uint((position - float(bin)) * 16.0 + 0.5);
+        g_meter[bin].add(16 - upper);
+        g_meter[bin + 1].add(upper);
+    }
+    GroupMemoryBarrierWithGroupSync();
+    if (index != 0)
+        return;
 
+    const float total = 65536.0 * 16.0;
+    float below = 0.0, sum = 0.0;
+    for (uint bin = 0; bin < MeterBins; ++bin)
+    {
+        const float count = float(g_meter[bin].load());
+        const float used = max(min(below + count, total * MeterHighPart) - max(below, total * MeterLowPart), 0.0);
+        sum += used * (MeterMin + float(bin) / scale);
+        below += count;
+    }
     RWTexture2D<float> output = RWTexture2D<float>.Handle(uint2(pc.outputIndex, 0));
-    output[tid.xy] = average * 0.25;
+    output[uint2(0, 0)] = sum / (total * (MeterHighPart - MeterLowPart));
 }
 
 // The eye adapts over time, not at once: the adapted log2 average (one texel, kept across frames) moves towards this frame's

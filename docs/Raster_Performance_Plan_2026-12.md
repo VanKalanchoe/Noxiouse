@@ -94,6 +94,9 @@ These three came next (below). Found on the way: lamp housings block their own l
   desk 10.6 ms (94 FPS). The earlier comparison flatters ours by about 0.8 ms. Raster High also forced Auto Exposure on: other brightness, not other
   work (0.07 ms). Old files in `shader_cache` (3.9 GB) cost disk space only: a binary is found by its name, not by a search. TAA without its flicker:
   0.33 ms (0.29).
+- **Packing the G-buffer tighter? Measured, not worth it.** A throwaway build with 36 instead of 56 bytes a pixel (normal 10 bit, emission 8 bit, lobes and
+  motion half): the pass that writes it 1.30 instead of 1.34 ms, deferred lighting the same 2.98 (firing desk, 2560 x 1392, RTX 3070). The best case is
+  under 0.1 ms and would cost banding in reflections and dim lamps' light. The time is in the shaders' work, not in the bytes.
 - **SSGI's rays read a smaller depth (built):** steps further apart than 4 pixels read SSR's closest-depth pyramid, a level smaller than the step is long
   (at most a sixteenth of the size). Fastest frames: 0.81 to 0.55 ms at the firing desk. Pictures 27 s after the start: 0.37 of 255 apart on
   average, two unchanged runs 0.31. Always a quarter of the size was as fast and further off (0.41). Without SSR the pass builds a pyramid of its own.

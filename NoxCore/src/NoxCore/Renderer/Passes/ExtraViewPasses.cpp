@@ -117,7 +117,7 @@ namespace Nox
             std::all_of(m_instanceCullingPipelines.begin(), m_instanceCullingPipelines.end(), [](const auto& pipeline) { return static_cast<bool>(pipeline); });
         const uint32_t blockCount = (entryCount + shaderio::CULL_BLOCK_SIZE - 1) / shaderio::CULL_BLOCK_SIZE;
         // The camera's exposure is shared (auto exposure measured the main view; addPostProcessPass wrote it earlier).
-        const bool postReady = m_postProcessPipeline && m_autoExposureBuildPipeline && m_autoExposureReducePipeline;
+        const bool postReady = m_postProcessPipeline && m_autoExposureBuildPipeline && m_autoExposureMeterPipeline;
         const bool cameraAutoExposure = postReady && m_autoExposure;
         const shaderio::PushConstantSkybox skyboxSun = makeSkyboxSunPush();
         const bool ddgi = m_frame.ddgiAdded;

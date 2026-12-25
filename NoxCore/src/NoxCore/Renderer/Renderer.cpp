@@ -3215,8 +3215,8 @@ namespace Nox
         desc.forceCompile = forceCompile;
         desc.shaders.push_back({ NRI_SHADER_STAGE_COMPUTE, "buildMain", "assets/shaders/AutoExposure.slang" });
         m_autoExposureBuildPipeline = m_device.createPipeline(desc, m_shaderCompiler.handle());
-        desc.shaders.front().entryPoint = "reduceMain";
-        m_autoExposureReducePipeline = m_device.createPipeline(desc, m_shaderCompiler.handle());
+        desc.shaders.front().entryPoint = "meterMain";
+        m_autoExposureMeterPipeline = m_device.createPipeline(desc, m_shaderCompiler.handle());
         desc.shaders.front().entryPoint = "adaptMain";
         m_autoExposureAdaptPipeline = m_device.createPipeline(desc, m_shaderCompiler.handle());
     }

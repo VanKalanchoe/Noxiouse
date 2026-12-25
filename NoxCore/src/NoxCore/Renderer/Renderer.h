@@ -2206,7 +2206,7 @@ namespace Nox
         nri::Pipeline m_postProcessPipeline{};
         nri::Pipeline m_previewResolvePipeline{}; // ExtraViewSupersample: the 2 x 2 average into the view's image (PostProcess.slang)
         nri::Pipeline m_autoExposureBuildPipeline;
-        nri::Pipeline m_autoExposureReducePipeline;
+        nri::Pipeline m_autoExposureMeterPipeline;
         nri::Pipeline m_autoExposureAdaptPipeline;
         std::chrono::steady_clock::time_point m_autoExposureLastTime{};
         uint64_t m_autoExposureLastFrame = 0;
