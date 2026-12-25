@@ -224,32 +224,47 @@
         return NOX_RAY_HIT(sq);
     }
 
-    // Aerial perspective over a procedural sky (SkyAtmosphere.slang aerialPerspectiveMain): the air between the camera and
-    // this surface dims it and adds the light it scatters, looked up in the camera volume at the pixel and its distance.
-    float3 applyAerialPerspective(float3 color, PushConstantDeferredLighting pushConstant, float2 uv, float distance)
+    // What the lit pixel's neighbours need to take its light (Variable Rate Lighting).
+    struct LitSurface
     {
-        const float4 aerial = aerialPerspectiveTerms(pushConstant.aerialPerspectiveTextureIndex, pushConstant.aerialPerspectiveKmPerUnit, uv, distance);
-        return color * aerial.a + aerial.rgb;
+        float3 light;        // its light without its own glow, before the haze
+        float transmittance; // how much of it the haze leaves
+    };
+
+    // A pixel that is not this pass's: nothing is written (the compute variants see the negative alpha).
+    float4 leave_pixel()
+    {
+        __stage_switch
+        {
+        case fragment:
+            discard;
+            break;
+        default:
+            break;
+        }
+        return float4(0.0, 0.0, 0.0, -1.0);
     }
 
     float4 evaluateDeferredLighting(
-        MSOutput input,
+        float2 position, // of the pixel, as SV_Position
         uniform PushConstantDeferredLighting pushConstant,
         bool allowRayQuery,
-        bool allowDDGI = true,
-        bool allowLocalShadows = true,
-        bool allowAreaLights = true,
-        bool allowExtendedShading = true,
-        bool allowDebugViews = true,
-        uint pixelClass = PixelsAll,
-        bool allowShadowLookups = true, // false: the lamps' shadows come from LampShadows.slang
+        bool allowDDGI,
+        bool allowLocalShadows,
+        bool allowAreaLights,
+        bool allowExtendedShading,
+        bool allowDebugViews,
+        uint pixelClass,
+        bool allowShadowLookups, // false: the lamps' shadows come from LampShadows.slang
         // false: the frame has no water, clouds, sky haze, voxel world and nothing ray traced -- each is off by a value anyway, but its
         // code alone costs every pixel (registers), so it is left out.
-        bool allowRareInputs = true
+        bool allowRareInputs,
+        out LitSurface lit
     )
     {
+        lit = LitSurface(float3(0.0), 0.0);
         UniformBufferObject ubo = loadUbo(pushConstant.matrixReference);
-        int2 pixelCoord = int2(input.pos.xy);
+        int2 pixelCoord = int2(position.xy);
         const uint debugMode = allowDebugViews ? uint(pushConstant.debugMode) : 0u;
 
 
@@ -344,7 +359,7 @@
                 // In Reverse-Z: 0.0 is background/skybox -> discard so skybox pass can render!
                 if (visData.x == 0 || depth <= 0.0)
                 {
-                    discard;
+                    return leave_pixel();
                 }
 
         // 2. Fetch G-Buffer Render Targets
@@ -362,15 +377,15 @@
         // pixel here, the Custom Lit pass does not run with them).
 #ifdef NOX_CUSTOM_LIT
         if (!gbuffer_custom_lit(materialSample.b))
-            discard;
+            return leave_pixel();
 #else
         if (gbuffer_custom_lit(materialSample.b) && debugMode == 0)
-            discard;
+            return leave_pixel();
 #endif
 
         // The other half of the pixels belongs to the other variant (fragMainRasterPlain / fragMainRasterExtended).
         if (pixelClass != PixelsAll && gbuffer_extended_shading(materialSample.b) != (pixelClass == PixelsExtended))
-            discard;
+            return leave_pixel();
 
         // The sun's shadow mask: ray traced (ShadowMask.slang, denoised by NRD SIGMA when it runs) or its cascaded shadow maps
         // resolved into the same format (ShadowMapResolve.slang).
@@ -613,7 +628,7 @@
                                                            custom_lit_make_light(l, light.color.rgb * light.color.w * attenuation, 0.0, maxDist, min(lightType, 3u)));
                         continue;
                     }
-                    const bool backLit = false;
+                    const bool backLit;
 #else
                     const float NdotL_signed = NdotL_raw;
                     bool isDoubleSided = gbuffer_double_sided(materialSample.a);
@@ -633,7 +648,7 @@
                     // The side of the surface the light is on (an area light may stand behind the plane at its centre and still reach over it).
                     const float3 lightSideNormal = (!areaLight && dot(n, l) < 0.0) ? -n : n;
                     float lightShadow = 1.0;
-                    bool shadowMapped = false; // by a shadow map: contact shadows add the detail its texels miss
+                    bool shadowMapped; // by a shadow map: contact shadows add the detail its texels miss
                     const uint shadowPlace = lamp_shadow_place(ubo, i);
                     const uint shadowBits = shadowPlace < 16u ? lamp_shadow_bits(lampShadows, shadowPlace) : 0u;
                     if (i == ubo.shadowMaskLightIndex && shadowMaskValid && (rtShadows || sunShadowMaps))
@@ -811,7 +826,7 @@
 
         float specularOcclusion = 1.0;
         float3 screenProbeIrradiance = float3(0.0); // the screen probes' irradiance (rough reflections take it in place of the sky)
-        bool hasScreenProbeIrradiance = false;
+        bool hasScreenProbeIrradiance;
         // Diffuse Global Illumination: screen probes (ScreenProbeIntegrate.slang), ReSTIR GI (Screen-Space Resampling) or DDGI Probes
         if (allowRareInputs && pushConstant.diffuseGIMode == 3 && pushConstant.screenProbeGITextureIndex != 0xFFFFFFFF)
         {
@@ -921,7 +936,7 @@
 
             SamplerState samplerBrdf = SamplerState.Handle(uint2(SamplerIndex::SAMPLER_BRDFLUT, 0));
             Texture2D brdfTex = Texture2D.Handle(uint2(ubo.imageHeapIndexOffset + ubo.brdfLutIndex, 0));
-            float3 brdf = brdfTex.Sample(samplerBrdf, float2(NdotV, 1.0 - perceptualRoughness)).rgb;
+            float3 brdf = brdfTex.SampleLevel(samplerBrdf, float2(NdotV, 1.0 - perceptualRoughness), 0.0).rgb;
 
             // Specular Fresnel factor: only ~0.04 (4%) for dielectrics (plants, stone), ~0.9-1.0 for metals
             float3 specularFactor = specularColor * brdf.x + specularEnvironmentR90 * brdf.y; // F90 as the IBL's (getIBLContribution)
@@ -954,7 +969,7 @@
             {
                 SamplerState samplerBrdf = SamplerState.Handle(uint2(SamplerIndex::SAMPLER_BRDFLUT, 0));
                 Texture2D brdfTex = Texture2D.Handle(uint2(ubo.imageHeapIndexOffset + ubo.brdfLutIndex, 0));
-                const float3 brdf = brdfTex.Sample(samplerBrdf, float2(NdotV, 1.0 - perceptualRoughness)).rgb;
+                const float3 brdf = brdfTex.SampleLevel(samplerBrdf, float2(NdotV, 1.0 - perceptualRoughness), 0.0).rgb;
                 const float3 specularFactor = specularColor * brdf.x + specularEnvironmentR90 * brdf.y;
                 ambientSpecular = ambientSpecular * (1.0 - saturate(ssr.a)) + ssr.rgb * specularFactor;
             }
@@ -1126,14 +1141,41 @@
 #else
         float3 finalColor = directLighting + ambientDiffuse * occlusion + ambientSpecular;
 #endif
+        lit.light = finalColor;
+        lit.transmittance = 1.0;
         finalColor += emissionSample.rgb;
         const float3 toSurface = worldPos - ubo.cameraWorldPos.xyz;
         const float surfaceDistance = length(toSurface);
         if (allowRareInputs)
-            finalColor = applyAerialPerspective(finalColor, pushConstant, uv, surfaceDistance);
-        finalColor = applyHeightFog(ubo, finalColor, toSurface / max(surfaceDistance, 1e-6), surfaceDistance, allowRareInputs);
+        {
+            const float4 aerial = aerialPerspectiveTerms(pushConstant.aerialPerspectiveTextureIndex, pushConstant.aerialPerspectiveKmPerUnit, uv, surfaceDistance);
+            finalColor = finalColor * aerial.a + aerial.rgb;
+            lit.transmittance = aerial.a;
+        }
+        float fogTransmittance;
+        finalColor = applyHeightFog(ubo, finalColor, toSurface / max(surfaceDistance, 1e-6), surfaceDistance, allowRareInputs, fogTransmittance);
+        lit.transmittance *= fogTransmittance;
 
         return float4(finalColor, 1.0);
+    }
+
+    float4 evaluateDeferredLighting(
+        MSOutput input,
+        uniform PushConstantDeferredLighting pushConstant,
+        bool allowRayQuery,
+        bool allowDDGI = true,
+        bool allowLocalShadows = true,
+        bool allowAreaLights = true,
+        bool allowExtendedShading = true,
+        bool allowDebugViews = true,
+        uint pixelClass = PixelsAll,
+        bool allowShadowLookups = true,
+        bool allowRareInputs = true
+    )
+    {
+        LitSurface lit;
+        return evaluateDeferredLighting(input.pos.xy, pushConstant, allowRayQuery, allowDDGI, allowLocalShadows, allowAreaLights, allowExtendedShading,
+                                        allowDebugViews, pixelClass, allowShadowLookups, allowRareInputs, lit);
     }
 
     [shader("fragment")]
@@ -1240,5 +1282,83 @@
     ) : SV_Target0
     {
         return evaluateDeferredLighting(input, pushConstant, false, false, false, false, false, false);
+    }
+
+    // Variable Rate Lighting: the same light for the pixels of LightingRate.slang's list. What shares a pixel's light differs from it in
+    // colour and glow only, and takes both from its own surface.
+    void light_listed_pixel(uint index, uniform PushConstantDeferredLighting pushConstant, bool allowAreaLights, bool allowShadowLookups, bool allowRareInputs)
+    {
+        BufferRef<uint> pixels = BufferRef<uint>(pushConstant.pixelsReference);
+        if (index >= pixels[0])
+            return;
+        const uint entry = pixels[1u + index];
+        const uint2 pixel = uint2(entry & 0x1FFFu, (entry >> 13u) & 0x1FFFu);
+        const uint rate = entry >> 26u;
+        LitSurface lit;
+        float4 color = evaluateDeferredLighting(float2(pixel) + 0.5, pushConstant, false, false, true, allowAreaLights, false, false, PixelsPlain,
+                                                allowShadowLookups, allowRareInputs, lit);
+        if (color.a < 0.0)
+            color = float4(0.0, 0.0, 0.0, 1.0);
+        RWTexture2D<float4> output = RWTexture2D<float4>.Handle(uint2(pushConstant.outputIndex, 0));
+        output[pixel] = color;
+        if (rate == LIGHTING_RATE_SINGLE)
+            return;
+
+        UniformBufferObject ubo = loadUbo(pushConstant.matrixReference);
+        Texture2D albedoTex = Texture2D.Handle(uint2(ubo.imageHeapIndexOffset + pushConstant.gbufferAlbedoIndex, 0));
+        Texture2D emissionTex = Texture2D.Handle(uint2(ubo.imageHeapIndexOffset + pushConstant.gbufferEmissionIndex, 0));
+        const float3 albedo = albedoTex.Load(int3(int2(pixel), 0)).rgb + 0.04; // (what a surface without colour still reflects)
+        const float3 emission = emissionTex.Load(int3(int2(pixel), 0)).rgb;
+        for (uint other = 1u; other < 4u; ++other)
+        {
+            if ((other & ~rate) != 0u)
+                continue;
+            const uint2 neighbour = pixel ^ uint2(other & 1u, other >> 1u);
+            const float3 ratio = (albedoTex.Load(int3(int2(neighbour), 0)).rgb + 0.04) / albedo;
+            const float3 change = lit.light * (ratio - 1.0) + emissionTex.Load(int3(int2(neighbour), 0)).rgb - emission;
+            output[neighbour] = float4(max(color.rgb + change * lit.transmittance, 0.0), 1.0);
+        }
+    }
+
+    [shader("compute")]
+    [numthreads(LIGHTING_RATE_GROUP, 1, 1)]
+    void computeRasterPlain(uint3 id : SV_DispatchThreadID, uniform PushConstantDeferredLighting pushConstant)
+    {
+        light_listed_pixel(id.x, pushConstant, true, true, true);
+    }
+
+    [shader("compute")]
+    [numthreads(LIGHTING_RATE_GROUP, 1, 1)]
+    void computeRasterPlainNoArea(uint3 id : SV_DispatchThreadID, uniform PushConstantDeferredLighting pushConstant)
+    {
+        light_listed_pixel(id.x, pushConstant, false, true, true);
+    }
+
+    [shader("compute")]
+    [numthreads(LIGHTING_RATE_GROUP, 1, 1)]
+    void computeShadowedPlain(uint3 id : SV_DispatchThreadID, uniform PushConstantDeferredLighting pushConstant)
+    {
+        light_listed_pixel(id.x, pushConstant, true, false, true);
+    }
+
+    [shader("compute")]
+    [numthreads(LIGHTING_RATE_GROUP, 1, 1)]
+    void computeShadowedPlainNoArea(uint3 id : SV_DispatchThreadID, uniform PushConstantDeferredLighting pushConstant)
+    {
+        light_listed_pixel(id.x, pushConstant, false, false, true);
+    }
+
+    [shader("compute")]
+    [numthreads(LIGHTING_RATE_GROUP, 1, 1)]
+    void computeShadowedIndoor(uint3 id : SV_DispatchThreadID, uniform PushConstantDeferredLighting pushConstant)
+    {
+        light_listed_pixel(id.x, pushConstant, true, false, false);
+    }
+
+    [shader("compute")]
+    [numthreads(LIGHTING_RATE_GROUP, 1, 1)]
+    void computeShadowedIndoorNoArea(uint3 id : SV_DispatchThreadID, uniform PushConstantDeferredLighting pushConstant)
+    {
+        light_listed_pixel(id.x, pushConstant, false, false, false);
     }
 #endif

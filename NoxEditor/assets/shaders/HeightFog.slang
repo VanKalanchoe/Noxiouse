@@ -80,19 +80,28 @@ float4 volumetricFogTermsAlong(UniformBufferObject ubo, float3 direction, float 
 }
 
 // `allowWater` false (a constant): the scene has no water, and the code for it is left out of the shader.
-float3 applyHeightFog(UniformBufferObject ubo, float3 color, float3 direction, float distance, bool allowWater = true)
+// `transmittance`: how much of `color` is left in the result (0 in a scene with water, whose terms are not that simple).
+float3 applyHeightFog(UniformBufferObject ubo, float3 color, float3 direction, float distance, bool allowWater, out float transmittance)
 {
     // The height fog beyond the volumetric fog's range, then the volumetric fog in front of it.
     const float4 fog = heightFogTerms(ubo, direction, distance);
     const float4 volumetric = volumetricFogTermsAlong(ubo, direction, distance);
     const float3 fogged = (color * fog.a + fog.rgb) * volumetric.a + volumetric.rgb;
+    transmittance = fog.a * volumetric.a;
     // The scene's water: in front of everything when the camera is in it, else behind the air above it.
     if (!allowWater || !water_active(ubo))
         return fogged;
+    transmittance = 0.0;
     const float3 origin = ubo.cameraWorldPos.xyz;
     if (water_depth(ubo, origin) > 0.0)
         return apply_water(ubo, fogged, origin, direction, distance);
     return (apply_water(ubo, color, origin, direction, distance) * fog.a + fog.rgb) * volumetric.a + volumetric.rgb;
+}
+
+float3 applyHeightFog(UniformBufferObject ubo, float3 color, float3 direction, float distance, bool allowWater = true)
+{
+    float transmittance;
+    return applyHeightFog(ubo, color, direction, distance, allowWater, transmittance);
 }
 
 // Aerial perspective over a procedural sky (SkyAtmosphere.slang aerialPerspectiveMain): the air between the camera and a point at

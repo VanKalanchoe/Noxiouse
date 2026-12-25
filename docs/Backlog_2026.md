@@ -93,7 +93,7 @@ Built items many of which the user has not tested yet (marked "untested"); the p
   program (NoxRHI: a compute list asked for a graphics-only state).
 - **2026-12-25 (built; `NoxToolsTest` 1329 checks; measured in NoxRuntime; untested by the user):** the firing desk 10.5 to about 9.4 ms (104-108 FPS, raster, no
   upscaler), the picture the same; Godot with the same effects taken turns: 6.0-6.3 against 8.5-8.7 ms. 120 FPS there is **still open**
-  (`docs/Raster_Performance_Plan_2026-12.md`, Fourth round; **Fifth round, the same evening: 8.5-8.8 ms, 113-118 FPS**). DirectX 12: 15.5 ms. Not checked yet: Bistro, trails of fast movement with TAA.
+  (`docs/Raster_Performance_Plan_2026-12.md`, Fourth round; **Fifth round, the same evening: 8.5-8.8 ms, 113-118 FPS**; **Sixth round, Variable Rate Lighting: 118 and 122 FPS on average in two starts, DLSS Quality 150-175**). DirectX 12: 15.5 ms. Not checked yet: Bistro, trails of fast movement with TAA.
 - **2026-12-25, open:** the same room in Godot takes 2.0 ms bare, ours 5.9 (`docs/Raster_Performance_Plan_2026-12.md`, Compared with Godot); DirectX 12
   takes about twice as long as Vulkan there; a lamp's housing blocks its own light in our shadow maps (next, without making the lab brighter);
   a texture's Virtual Texture setting (Auto / On / Off, `TextureSpec.virtualTexture`) is in the asset registry only, the editor has no field for it;

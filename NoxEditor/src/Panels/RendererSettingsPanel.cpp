@@ -555,6 +555,9 @@ namespace Nox
             gi.Check("Half-Resolution Effects", [r]() { return r->getHalfResolutionEffects(); }, [r](bool v) { r->setHalfResolutionEffects(v); },
                      "GTAO, screen-space reflections and the screen-space GI's denoiser at a quarter of the pixels, brought back to all of "
                      "them along depth and normals. Off: finer, and slower.");
+            gi.Check("Variable Rate Lighting", [r]() { return r->getVariableRateLighting(); }, [r](bool v) { r->setVariableRateLighting(v); },
+                      "Neighbouring pixels of the same smooth surface with the same shadows share their light: one of two or of four is "
+                      "lit. Edges, bumps, glossy surfaces and the borders of shadows keep every pixel. Not with ray traced shadows or DDGI.");
             gi.Check("Screen-Space GI (SSGI)", [r]() { return r->getSSGIEnabled(); }, [r](bool v) { r->setSSGIEnabled(v); },
                      "A few rays per pixel through the depth buffer: the light bouncing off what is on screen, denoised over frames. Not used "
                      "with the RT GI modes.");

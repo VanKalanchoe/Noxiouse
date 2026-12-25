@@ -856,6 +856,7 @@ namespace Nox
         watchShader("assets/shaders/GBufferMaterial.slang", "GBuffer", [this]() { createGBufferPipeline(true); });
         // Deferred PBR Lighting
         watchShader("assets/shaders/DeferredLighting.slang", "DeferredLighting", [this]() { createDeferredLightingPipeline(true); });
+        watchShader("assets/shaders/LightingRate.slang", "LightingRate", [this]() { if (m_variableRateLighting) createVariableRateLightingPipelines(true); });
         // SSAO
         watchShader("assets/shaders/SSAO.slang", "SSAO", [this]() { createSSAOPipeline(true); });
         watchShader("assets/shaders/GTAO.slang", "GTAO", [this]() { createSSAOPipeline(true); });
@@ -1448,6 +1449,7 @@ namespace Nox
             bool SSR = true; // where the RT reflections do not run (ray tracing off, its reflections off): SSR stands in, as in Unreal
             bool SSGI = false;
             bool HalfResolutionEffects = false; // GTAO, SSR and the SSGI's denoiser at half the width and height
+            bool VariableRateLighting = false;  // neighbouring pixels of a smooth surface share their light (not with ray traced shadows)
             uint32_t FogCellPixels = 8;         // volumetric fog: pixels a froxel is wide
             bool RayReconstruction = true; // DLSS Ray Reconstruction denoises the RT effects (where the GPU has it)
             int OIT = -1;                  // order-independent transparency: 0 off, 1 weighted blended, 2 AVBOIT, -1 left as it is
@@ -1469,6 +1471,7 @@ namespace Nox
                 preset.SSR = true; // screen-space reflections (reflection probes off screen)
                 preset.RayReconstruction = false;
                 preset.HalfResolutionEffects = true;
+                preset.VariableRateLighting = true;
                 preset.FogCellPixels = 16;
             };
             switch (quality)
@@ -1567,6 +1570,7 @@ namespace Nox
         setSSREnabled(preset.SSR);
         setSSGIEnabled(preset.SSGI);
         setHalfResolutionEffects(preset.HalfResolutionEffects);
+        setVariableRateLighting(preset.VariableRateLighting);
         setVolumetricFogCellPixels(preset.FogCellPixels);
         // (never the exposure: the camera's, the same picture on every rung)
         if (preset.OIT >= 0)
@@ -3064,6 +3068,34 @@ namespace Nox
         m_deferredLightingShadowedIndoorNoAreaPipeline = m_device.createPipeline(rasterLean, m_shaderCompiler.handle());
         rasterLean.shaders.back().entryPoint = "fragMainShadowedExtended";
         m_deferredLightingShadowedExtendedPipeline = m_device.createPipeline(rasterLean, m_shaderCompiler.handle());
+        if (m_variableRateLighting)
+            createVariableRateLightingPipelines(forceCompile);
+    }
+
+    void Renderer::createVariableRateLightingPipelines(bool forceCompile)
+    {
+        nri::PipelineDesc desc{};
+        desc.type = NRI_PIPELINE_COMPUTE;
+        desc.forceCompile = forceCompile;
+        desc.shaders.push_back({ .stage = NRI_SHADER_STAGE_COMPUTE, .entryPoint = "clearMain", .sourcePath = "assets/shaders/LightingRate.slang" });
+        m_lightingRateClearPipeline = m_device.createPipeline(desc, m_shaderCompiler.handle());
+        desc.shaders.back().entryPoint = "sortMain";
+        m_lightingRateSortPipeline = m_device.createPipeline(desc, m_shaderCompiler.handle());
+        static constexpr const char* kEntries[] = { "computeRasterPlain", "computeRasterPlainNoArea", "computeShadowedPlain",
+                                                    "computeShadowedPlainNoArea", "computeShadowedIndoor", "computeShadowedIndoorNoArea" };
+        desc.shaders.back().sourcePath = "assets/shaders/DeferredLighting.slang";
+        for (size_t i = 0; i < m_variableRateLightingPipelines.size(); ++i)
+        {
+            desc.shaders.back().entryPoint = kEntries[i];
+            m_variableRateLightingPipelines[i] = m_device.createPipeline(desc, m_shaderCompiler.handle());
+        }
+    }
+
+    void Renderer::setVariableRateLighting(bool enabled)
+    {
+        m_variableRateLighting = enabled;
+        if (enabled && !m_lightingRateSortPipeline)
+            createVariableRateLightingPipelines();
     }
 
     void Renderer::createSSAOPipeline(bool forceCompile)
@@ -6574,7 +6606,9 @@ namespace Nox
         resources.GBufferLobes = graph.CreateTexture("GBuffer Lobes", renderTarget(NRI_FORMAT_R32G32B32A32_UINT));
         resources.GBufferSpecular = graph.CreateTexture("GBuffer Specular", renderTarget(NRI_FORMAT_RGBA8));
         resources.GBufferVelocity = graph.CreateTexture("GBuffer Velocity", renderTarget(NRI_FORMAT_R16G16_SFLOAT));
-        resources.HDRScene = graph.CreateTexture("HDR Scene", renderTarget(NRI_FORMAT_R16G16B16A16_SFLOAT));
+        RGTextureDesc hdrDesc = renderTarget(NRI_FORMAT_R16G16B16A16_SFLOAT);
+        hdrDesc.ShaderWrite = m_variableRateLighting; // lit by compute shaders
+        resources.HDRScene = graph.CreateTexture("HDR Scene", hdrDesc);
         resources.SSAORaw = graph.CreateTexture("SSAO Raw", renderTarget(NRI_FORMAT_R16_SFLOAT));
         RGTextureDesc autoExposureDesc;
         autoExposureDesc.Size = RGSize::Absolute;

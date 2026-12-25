@@ -1,7 +1,7 @@
 # Raster performance plan (2026-12-24)
 
 Status: **steps 1, 2 and 4 built, step 5 measured and dropped, steps 3 and 6 replaced by cheaper changes (see Results).** The goal of
-120 FPS at the firing desk is **just missed**: 113 to 118 on average (fifth round). Rule: the same picture for less work. Quality presets are an addition, not the way there.
+120 FPS at the firing desk is **reached in some runs, not in all**: 118 and 122 on average (sixth round). Rule: the same picture for less work. Quality presets are an addition, not the way there.
 
 ## Results (evening of 2026-12-24)
 RTX 3070, 2560 x 1392, Raster High (no ray tracing), Vulkan. Runs vary by 1-2 ms.
@@ -234,6 +234,25 @@ not. The settings (parallel recording, async compute) make no difference to it.
 - **Tried, no gain, left out:** glass that looks a shadow up only where its lamp can be seen (0.75 to 0.81); glass and G-buffer without virtual
   textures, debug views, Custom Lit and the specular-glossiness materials (0.04-0.05); a wider or narrower rule for which pixels look again;
   render targets without storage use.
+
+## Sixth round: smooth areas share their light (2026-12-25, night)
+**Variable Rate Lighting**, a setting of its own (Renderer Settings > Raster GI, Fog and Probes), on with the raster presets. The idea of DOOM:
+The Dark Ages and Call of Duty: neighbouring pixels of one smooth surface with the same shadows light one of two or of four.
+
+| Same place and settings, off and on in turns | Lighting ms | GPU ms | FPS |
+|---|---|---|---|
+| Off | 0.96 | 8.80 | 113 |
+| On (Lighting Rate 0.15 + Deferred Lighting 0.52) | 0.67 | 8.45 | 118 |
+| Direct3D 12, off / on | 1.06 / 0.41 | 10.16 / 9.41 | |
+
+- Running the lighting as a compute shader without sharing gains nothing (1.02 + 0.09 ms): the gain is the sharing.
+- **Picture:** on against off 0.75-0.8 of 255, off against off 0.56-0.6 (lamps flicker, film grain); standing still it does not flicker more;
+  no pattern with TAA off either.
+- **Looser rules are not worth it:** any normal, colour, shadow or roughness allowed saves at most 0.04 ms more. The rules stay strict.
+- Other scenes: animation test 0.37 to 0.31, voxel world 0.34 to 0.23, lighting showcase 1.02 to about 0.7 ms.
+- **120 FPS on average is right at the edge:** 118 (114 to 120) in one start, 122 (120 to 124) in a later one.
+- **With DLSS Quality** (1707 x 928 drawn, no Ray Reconstruction), in turns with no DLSS (122 FPS): model Best 150 FPS (6.7 ms, DLSS itself
+  1.65), model Fast 175 FPS (5.7 ms, DLSS 0.8).
 
 ## Checked after every step
 The desk, the mobs and the view from above (FPS and pass times, before and after), a picture compared pixel by pixel, NoxToolsTest, both

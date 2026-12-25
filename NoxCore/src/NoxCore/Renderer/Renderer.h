@@ -998,6 +998,10 @@ namespace Nox
         // along depth and normals. Every raster quality preset; off: every pixel, about 1.2 ms more on an RTX 3070 at 1440p (DLSS Quality).
         void setHalfResolutionEffects(bool half) { m_halfResolutionEffects = half; }
         bool getHalfResolutionEffects() const { return m_halfResolutionEffects; }
+        // The deferred lighting works out one of two or four neighbouring pixels where they show the same smooth surface with the same
+        // shadows (LightingRate.slang); the others take its light with their own colour. Without ray traced shadows and DDGI.
+        void setVariableRateLighting(bool enabled);
+        bool getVariableRateLighting() const { return m_variableRateLighting; }
         void setSSGIHalfResolution(bool half) { m_ssgiHalfResolution = half; }
         bool getSSGIHalfResolution() const { return m_ssgiHalfResolution; }
         void setSSGIDistance(float distance) { m_ssgiDistanceMeters = std::clamp(WorldUnits::ToMeters(distance), 0.1f, 100.0f); }
@@ -1684,6 +1688,7 @@ namespace Nox
         static nri::PipelineDesc mipFeedbackPipelineDesc(const std::string& source);
         // PBR
         void createDeferredLightingPipeline(bool forceCompile = false);
+        void createVariableRateLightingPipelines(bool forceCompile = false);
         // SSAO / RTAO
         void createSSAOPipeline(bool forceCompile = false);
         void createSSAOBlurPipeline(bool forceCompile = false);
@@ -2191,6 +2196,9 @@ namespace Nox
         nri::Pipeline m_deferredLightingRasterPlainNoAreaPipeline{}; // .. the same while the frame has no rect or disc light ..
         nri::Pipeline m_deferredLightingShadowedPlainPipeline{}, m_deferredLightingShadowedPlainNoAreaPipeline{}, m_deferredLightingShadowedExtendedPipeline{}; // the three with the shadows of addLampShadowPasses
         nri::Pipeline m_deferredLightingShadowedIndoorPipeline{}, m_deferredLightingShadowedIndoorNoAreaPipeline{}; // the plain ones for a frame without water, clouds, sky haze, voxel world, ray traced inputs
+        // Variable Rate Lighting: LightingRate.slang's two, and the compute versions of the plain variants above (made when it is first on).
+        nri::Pipeline m_lightingRateClearPipeline{}, m_lightingRateSortPipeline{};
+        std::array<nri::Pipeline, 6> m_variableRateLightingPipelines{}; // (raster, shadowed, indoor) x (with, without area lights)
         nri::Pipeline m_deferredLightingRasterExtendedPipeline{}; // ... then the ones with lobes, toon, subsurface
         // SSAO: mutually exclusive with a future RTAO (both would only ever feed the same occlusion slot -- see
         // PushConstantSSAO's comment in shaderIO.h), so this is a plain toggle, not an enum with only one real member.
@@ -3000,6 +3008,7 @@ namespace Nox
         uint32_t m_ssgiRays = 2;
         bool m_ssgiHalfResolution = true;
         bool m_halfResolutionEffects = true;
+        bool m_variableRateLighting = false;
         uint32_t m_ssgiSteps = 16;
         float m_ssgiDistanceMeters = 5.0f;
         uint32_t m_ssgiHistoryIndex = 0;

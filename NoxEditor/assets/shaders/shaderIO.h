@@ -2003,6 +2003,33 @@ struct PushConstantDeferredLighting
     uint32_t lightProbeSkyIndex;
     uint32_t lightProbeWeightIndex;
     uint32_t lampShadowsIndex; // the lamps' shadows, 4 bits a lamp (LampShadows.slang); 0xFFFFFFFF: looked up in the lighting
+    uint32_t outputIndex;      // the compute variants (Variable Rate Lighting): storage slot of the lit scene
+    uint64_t pixelsReference;  // ... and the pixels to light (LightingRate.slang)
+};
+
+// Variable Rate Lighting (LightingRate.slang): the pixels to light, a count and then one uint each -- x (13 bits), y (13 bits), and which
+// pixels of its 2 x 2 block take its light.
+#define LIGHTING_RATE_SINGLE 0u // itself alone
+#define LIGHTING_RATE_ROW 1u    // and the one beside it
+#define LIGHTING_RATE_COLUMN 2u // and the one above / below it
+#define LIGHTING_RATE_QUAD 3u   // all four
+#define LIGHTING_RATE_GROUP 64u // pixels a group of the lighting takes
+
+struct PushConstantLightingRate
+{
+    uint64_t matrixReference;
+    uint64_t pixelsReference;
+    uint64_t argumentsReference; // the lighting's indirect dispatch
+    uint32_t width;
+    uint32_t height;
+    uint32_t depthTextureIndex;
+    uint32_t normalTextureIndex;
+    uint32_t materialTextureIndex;
+    uint32_t albedoTextureIndex;
+    uint32_t lampShadowsIndex; // 0xFFFFFFFF: none
+    uint32_t sunShadowIndex;   // 0xFFFFFFFF: none
+    uint32_t outputIndex;      // storage slot of the lit scene
+    uint32_t turn;             // counts the frames with temporal anti-aliasing, else 0
 };
 
 // The lamps' shadows (LampShadows.slang).

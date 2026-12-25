@@ -941,6 +941,7 @@ window.NOX_FILE_DATABASE = [
         ["PrefilterEnv.slang", "GGX importance-samples the environment cubemap across roughness mips for split-sum IBL."],
         ["BRDFIntegration.slang", "Integrates the 2D split-sum BRDF LUT (R,G = GGX scale/bias, B = Charlie sheen albedo)."],
         ["PBRLighting.slang", "Shared PBR library: Cook-Torrance GGX, exact polygon solid-angle area lights, split-sum IBL."],
+        ["LightingRate.slang", "Variable Rate Lighting: finds the blocks of 2 x 2 pixels that can share their light and lists the pixels the lighting works on."],
         ["DeferredLighting.slang", "Master fullscreen deferred lighting shader combining direct lights, GI, RT reflections, fog."],
         ["EmissiveLightGrid.slang", "Extracts emissive triangles, computes prefix-sum CDF, and builds 3D RIS light grid."],
         ["NRDGuides.slang", "Outputs linear viewZ and packed normal+roughness for NRD denoisers."],

@@ -115,7 +115,7 @@ namespace Nox
                     std::function<void(bool)> Set;
                 };
                 Renderer& r = m_Renderer;
-                const std::array<Feature, 15> features = { {
+                const std::array<Feature, 16> features = { {
                     { "ao", [&r] { return r.getSSAOEnabled(); }, [&r](bool on) { r.setSSAOEnabled(on); } },
                     { "ssr", [&r] { return r.getSSREnabled(); }, [&r](bool on) { r.setSSREnabled(on); } },
                     { "ssgi", [&r] { return r.getSSGIEnabled(); }, [&r](bool on) { r.setSSGIEnabled(on); } },
@@ -131,6 +131,7 @@ namespace Nox
                     { "refraction", [&r] { return r.getRefractionEnabled(); }, [&r](bool on) { r.setRefractionEnabled(on); } },
                     { "oit", [&r] { return r.getOITEnabled(); }, [&r](bool on) { r.setOITEnabled(on); } },
                     { "halfresolution", [&r] { return r.getHalfResolutionEffects(); }, [&r](bool on) { r.setHalfResolutionEffects(on); } },
+                    { "variableratelighting", [&r] { return r.getVariableRateLighting(); }, [&r](bool on) { r.setVariableRateLighting(on); } },
                     { "pathtracer", [&r] { return r.isPathTracingEnabled(); }, [&r](bool on) { r.setPathTracingEnabled(on); } },
                 } };
                 if (arguments.empty())

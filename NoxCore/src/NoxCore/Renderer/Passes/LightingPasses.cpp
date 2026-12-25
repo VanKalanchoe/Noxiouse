@@ -765,59 +765,159 @@ namespace Nox
             return lightingPush;
         };
 
-        m_renderGraph.AddPass("Deferred Lighting", RGPassFlags::Raster,
-            [&](RGBuilder& builder)
+        // Which shaders a frame needs: decided once for both ways below.
+        const auto needsRays = [this] { return uniformData.enableRTShadows != 0 && uniformData.tlasDeviceAddress != 0; };
+        const auto needsDDGI = [this] { return m_debugMode != 0 || uniformData.diffuseGIMode == 1 || uniformData.enableDDGI != 0; };
+        // Nothing in the frame that only some scenes have: the shader without that code (its registers cost every pixel).
+        const auto rareInputs = [this](const shaderio::PushConstantDeferredLighting& push)
+        {
+            return uniformData.waterEnabled != 0 || uniformData.voxelWorldReference != 0 || uniformData.cloudShadowTextureIndex != 0xFFFFFFFF ||
+                   push.aerialPerspectiveTextureIndex != 0xFFFFFFFF || uniformData.enableRTReflections != 0 || push.diffuseGIMode == 2 ||
+                   push.diffuseGIMode == 3;
+        };
+
+        // Variable Rate Lighting: the pixels sorted by how many neighbours can share their light, then lit from that list.
+        const bool variableRate = m_variableRateLighting && !needsRays() && !needsDDGI() && m_lightingRateClearPipeline && m_lightingRateSortPipeline &&
+                                  std::ranges::all_of(m_variableRateLightingPipelines, [](const nri::Pipeline& pipeline) { return static_cast<bool>(pipeline); });
+        if (variableRate)
+        {
+            const uint32_t width = frame.renderExtent.width, height = frame.renderExtent.height;
+            const RGBuffer pixels = m_renderGraph.CreateBuffer("Lighting Pixels", { sizeof(uint32_t) * (1ull + uint64_t(width) * height), NRI_BUFFER_USAGE_STORAGE });
+            const RGBuffer arguments = m_renderGraph.CreateBuffer("Lighting Dispatch", { sizeof(uint32_t) * 4, NRI_BUFFER_USAGE_INDIRECT });
+            const auto ratePush = [this, res = &resources, pixels, arguments, width, height](RGPassContext& context)
             {
-                declareReads(builder);
-                builder.ColorTarget(resources.HDRScene, NRI_LOAD_OP_CLEAR, NRI_STORE_OP_STORE, { 0.0f, 0.0f, 0.0f, 1.0f });
-                builder.SetRenderArea(frame.renderExtent);
-            },
-            [this, makePush](RGPassContext& context)
-            {
-                nri::CommandBuffer& cmd = context.Cmd();
-                const shaderio::PushConstantDeferredLighting lightingPush = makePush(context);
-                const bool needsRayQuery = uniformData.enableRTShadows != 0 && uniformData.tlasDeviceAddress != 0;
-                const bool needsDDGI = m_debugMode != 0 || lightingPush.diffuseGIMode == 1 || uniformData.enableDDGI != 0;
-                const bool needsLocalShadows = uniformData.localShadowsReference != 0 && uniformData.localShadowLightViewsReference != 0;
-                const bool needsAreaLights = frameHasAreaLights();
-                const bool needsExtendedShading = m_gpuScene.GetExtendedShadingMaterialCount() > 0;
-                const bool useRasterLean = !needsRayQuery && !needsDDGI && !needsLocalShadows && !needsAreaLights && !needsExtendedShading &&
-                                           lightingPush.lampShadowsIndex == 0xFFFFFFFF && m_deferredLightingRasterLeanPipeline;
-                const bool split = !useRasterLean && !needsRayQuery && !needsDDGI && m_deferredLightingRasterPlainPipeline && m_deferredLightingRasterExtendedPipeline;
-                // With the lamps' shadows from the pass before, the shaders without the lookups' code.
-                const bool shadowed = lightingPush.lampShadowsIndex != 0xFFFFFFFF && m_deferredLightingShadowedPlainPipeline &&
-                                      m_deferredLightingShadowedPlainNoAreaPipeline && m_deferredLightingShadowedExtendedPipeline;
-                // Nothing in the frame that only some scenes have: the shader without that code (its registers cost every pixel).
-                const bool rareInputs = uniformData.waterEnabled != 0 || uniformData.voxelWorldReference != 0 ||
-                                        uniformData.cloudShadowTextureIndex != 0xFFFFFFFF || lightingPush.aerialPerspectiveTextureIndex != 0xFFFFFFFF ||
-                                        uniformData.enableRTReflections != 0 || lightingPush.diffuseGIMode == 2 || lightingPush.diffuseGIMode == 3;
-                const bool indoor = shadowed && !rareInputs && m_deferredLightingShadowedIndoorPipeline && m_deferredLightingShadowedIndoorNoAreaPipeline;
-                const nri::Pipeline& noAreaPipe = indoor     ? m_deferredLightingShadowedIndoorNoAreaPipeline
-                                                  : shadowed ? m_deferredLightingShadowedPlainNoAreaPipeline
-                                                             : m_deferredLightingRasterPlainNoAreaPipeline;
-                const nri::Pipeline& plainPipe = !needsAreaLights && noAreaPipe ? noAreaPipe
-                                                 : indoor                       ? m_deferredLightingShadowedIndoorPipeline
-                                                 : shadowed                     ? m_deferredLightingShadowedPlainPipeline
-                                                                                : m_deferredLightingRasterPlainPipeline;
-                const nri::Pipeline& lightingPipe = split         ? plainPipe
-                                                  : useRasterLean ? m_deferredLightingRasterLeanPipeline
-                                                  : (!needsRayQuery && m_deferredLightingNoRTPipeline) ? m_deferredLightingNoRTPipeline
-                                                                                                        : m_deferredLightingPipeline;
-                cmd.bindPipeline(NRI_PIPELINE_BIND_POINT_GRAPHICS, lightingPipe);
-                cmd.setCullMode(NRI_CULL_MODE_NONE);
-                cmd.setDepthTestEnable(false);
-                cmd.setDepthWriteEnable(false);
-                cmd.setColorBlendEnable(0, false);
-                cmd.setColorWriteMask(0, nri::ColorComponent::R | nri::ColorComponent::G | nri::ColorComponent::B | nri::ColorComponent::A);
-                cmd.pushData(&lightingPush, sizeof(shaderio::PushConstantDeferredLighting));
-                nri::drawMeshTasks(cmd, 1, 1, 1);
-                if (split && needsExtendedShading)
+                shaderio::PushConstantLightingRate push{};
+                push.matrixReference = bufferReadRef(m_uniformBuffers[frameIndex]);
+                push.pixelsReference = context.BufferWriteRef(pixels);
+                push.argumentsReference = context.BufferWriteRef(arguments);
+                push.width = width;
+                push.height = height;
+                return push;
+            };
+            m_renderGraph.AddPass("Lighting Rate Clear", RGPassFlags::None,
+                [&](RGBuilder& builder)
                 {
-                    cmd.bindPipeline(NRI_PIPELINE_BIND_POINT_GRAPHICS, shadowed ? m_deferredLightingShadowedExtendedPipeline : m_deferredLightingRasterExtendedPipeline);
-                    cmd.pushData(&lightingPush, sizeof(shaderio::PushConstantDeferredLighting));
-                    nri::drawMeshTasks(cmd, 1, 1, 1);
-                }
-            });
+                    builder.Write(pixels);
+                    builder.Write(arguments);
+                },
+                [this, ratePush](RGPassContext& context)
+                {
+                    nri::CommandBuffer& cmd = context.Cmd();
+                    cmd.bindPipeline(NRI_PIPELINE_BIND_POINT_COMPUTE, m_lightingRateClearPipeline);
+                    const shaderio::PushConstantLightingRate push = ratePush(context);
+                    cmd.pushData(&push, sizeof(push));
+                    cmd.dispatch(1, 1, 1);
+                });
+            m_renderGraph.AddPass("Lighting Rate", RGPassFlags::None,
+                [&](RGBuilder& builder)
+                {
+                    builder.Read(resources.Depth);
+                    builder.Read(resources.GBufferNormal);
+                    builder.Read(resources.GBufferMaterial);
+                    builder.Read(resources.GBufferAlbedo);
+                    ReadIfValid(builder, resources.LampShadows);
+                    if (frame.shadowMapsAdded)
+                        builder.Read(resources.RawShadowMask);
+                    builder.Write(pixels);
+                    builder.Write(arguments);
+                    builder.Write(resources.HDRScene, RGTextureAccess::StorageWrite);
+                },
+                [this, ratePush, res = &resources, width, height](RGPassContext& context)
+                {
+                    nri::CommandBuffer& cmd = context.Cmd();
+                    cmd.bindPipeline(NRI_PIPELINE_BIND_POINT_COMPUTE, m_lightingRateSortPipeline);
+                    shaderio::PushConstantLightingRate push = ratePush(context);
+                    push.depthTextureIndex = context.Slot(res->Depth);
+                    push.normalTextureIndex = context.Slot(res->GBufferNormal);
+                    push.materialTextureIndex = context.Slot(res->GBufferMaterial);
+                    push.albedoTextureIndex = context.Slot(res->GBufferAlbedo);
+                    push.lampShadowsIndex = res->LampShadows.IsValid() ? context.Slot(res->LampShadows) : 0xFFFFFFFF;
+                    push.sunShadowIndex = m_frame.shadowMapsAdded ? context.Slot(res->RawShadowMask) : 0xFFFFFFFF;
+                    push.outputIndex = context.StorageSlot(res->HDRScene);
+                    // (With a jittered camera: its frames are averaged, by the engine's anti-aliasing or the upscaler.)
+                    const glm::vec2 jitter = jitterScreenOffsetUv();
+                    push.turn = jitter.x != 0.0f || jitter.y != 0.0f ? static_cast<uint32_t>(m_sceneFrameCounter) : 0u;
+                    cmd.pushData(&push, sizeof(push));
+                    cmd.dispatch((width + 15) / 16, (height + 7) / 8, 1);
+                });
+            m_renderGraph.AddPass("Deferred Lighting", RGPassFlags::None,
+                [&](RGBuilder& builder)
+                {
+                    declareReads(builder);
+                    builder.Read(pixels);
+                    builder.Read(arguments, RGBufferAccess::IndirectRead);
+                    builder.Write(resources.HDRScene, RGTextureAccess::StorageWrite);
+                },
+                [this, makePush, rareInputs, res = &resources, pixels, arguments](RGPassContext& context)
+                {
+                    nri::CommandBuffer& cmd = context.Cmd();
+                    shaderio::PushConstantDeferredLighting push = makePush(context);
+                    push.pixelsReference = context.BufferReadRef(pixels);
+                    push.outputIndex = context.StorageSlot(res->HDRScene);
+                    const bool shadowed = push.lampShadowsIndex != 0xFFFFFFFF;
+                    const size_t variant = (!shadowed ? 0 : rareInputs(push) ? 2 : 4) + (frameHasAreaLights() ? 0 : 1);
+                    cmd.bindPipeline(NRI_PIPELINE_BIND_POINT_COMPUTE, m_variableRateLightingPipelines[variant]);
+                    cmd.pushData(&push, sizeof(push));
+                    cmd.dispatchIndirect(context.Buffer(arguments));
+                });
+        }
+
+        // Every pixel in a pixel shader; after the passes above only the ones with clear coat, skin, toon ...
+        const bool extendedOnly = variableRate;
+        if (!extendedOnly || m_gpuScene.GetExtendedShadingMaterialCount() > 0)
+        {
+            m_renderGraph.AddPass(extendedOnly ? "Deferred Lighting Extended" : "Deferred Lighting", RGPassFlags::Raster,
+                [&](RGBuilder& builder)
+                {
+                    declareReads(builder);
+                    builder.ColorTarget(resources.HDRScene, extendedOnly ? NRI_LOAD_OP_LOAD : NRI_LOAD_OP_CLEAR, NRI_STORE_OP_STORE, { 0.0f, 0.0f, 0.0f, 1.0f });
+                    builder.SetRenderArea(frame.renderExtent);
+                },
+                [this, makePush, needsRays, needsDDGI, rareInputs, extendedOnly](RGPassContext& context)
+                {
+                    nri::CommandBuffer& cmd = context.Cmd();
+                    const shaderio::PushConstantDeferredLighting lightingPush = makePush(context);
+                    const bool needsRayQuery = needsRays();
+                    const bool needsLocalShadows = uniformData.localShadowsReference != 0 && uniformData.localShadowLightViewsReference != 0;
+                    const bool needsAreaLights = frameHasAreaLights();
+                    const bool needsExtendedShading = m_gpuScene.GetExtendedShadingMaterialCount() > 0;
+                    const bool useRasterLean = !needsRayQuery && !needsDDGI() && !needsLocalShadows && !needsAreaLights && !needsExtendedShading &&
+                                               lightingPush.lampShadowsIndex == 0xFFFFFFFF && m_deferredLightingRasterLeanPipeline;
+                    const bool split = !useRasterLean && !needsRayQuery && !needsDDGI() && m_deferredLightingRasterPlainPipeline && m_deferredLightingRasterExtendedPipeline;
+                    // With the lamps' shadows from the pass before, the shaders without the lookups' code.
+                    const bool shadowed = lightingPush.lampShadowsIndex != 0xFFFFFFFF && m_deferredLightingShadowedPlainPipeline &&
+                                          m_deferredLightingShadowedPlainNoAreaPipeline && m_deferredLightingShadowedExtendedPipeline;
+                    const bool indoor = shadowed && !rareInputs(lightingPush) && m_deferredLightingShadowedIndoorPipeline && m_deferredLightingShadowedIndoorNoAreaPipeline;
+                    const nri::Pipeline& noAreaPipe = indoor     ? m_deferredLightingShadowedIndoorNoAreaPipeline
+                                                      : shadowed ? m_deferredLightingShadowedPlainNoAreaPipeline
+                                                                 : m_deferredLightingRasterPlainNoAreaPipeline;
+                    const nri::Pipeline& plainPipe = !needsAreaLights && noAreaPipe ? noAreaPipe
+                                                     : indoor                       ? m_deferredLightingShadowedIndoorPipeline
+                                                     : shadowed                     ? m_deferredLightingShadowedPlainPipeline
+                                                                                    : m_deferredLightingRasterPlainPipeline;
+                    const nri::Pipeline& lightingPipe = split         ? plainPipe
+                                                      : useRasterLean ? m_deferredLightingRasterLeanPipeline
+                                                      : (!needsRayQuery && m_deferredLightingNoRTPipeline) ? m_deferredLightingNoRTPipeline
+                                                                                                            : m_deferredLightingPipeline;
+                    cmd.setCullMode(NRI_CULL_MODE_NONE);
+                    cmd.setDepthTestEnable(false);
+                    cmd.setDepthWriteEnable(false);
+                    cmd.setColorBlendEnable(0, false);
+                    cmd.setColorWriteMask(0, nri::ColorComponent::R | nri::ColorComponent::G | nri::ColorComponent::B | nri::ColorComponent::A);
+                    if (!extendedOnly)
+                    {
+                        cmd.bindPipeline(NRI_PIPELINE_BIND_POINT_GRAPHICS, lightingPipe);
+                        cmd.pushData(&lightingPush, sizeof(shaderio::PushConstantDeferredLighting));
+                        nri::drawMeshTasks(cmd, 1, 1, 1);
+                    }
+                    if ((split || extendedOnly) && needsExtendedShading)
+                    {
+                        cmd.bindPipeline(NRI_PIPELINE_BIND_POINT_GRAPHICS, shadowed ? m_deferredLightingShadowedExtendedPipeline : m_deferredLightingRasterExtendedPipeline);
+                        cmd.pushData(&lightingPush, sizeof(shaderio::PushConstantDeferredLighting));
+                        nri::drawMeshTasks(cmd, 1, 1, 1);
+                    }
+                });
+        }
 
         // Custom Lit (CustomLit.slang): the pixels of materials lit by the project's Material Shaders, which the pass above left, lit by
         // the same shader compiled with them (one pass for every Material Shader: the pixel's material names its slot). Not with the
