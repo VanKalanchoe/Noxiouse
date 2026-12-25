@@ -3079,6 +3079,7 @@ namespace Nox
             bool ssrAdded = false;          // screen-space reflections (resources.SSR)
             bool ssgiAdded = false;         // screen-space GI (resources.SSGI)
             uint32_t ssrHistoryMips = 0;
+            uint32_t screenTraceHiZLevels = 0; // FrameGraphResources::ScreenTraceHiZ's mips
             uint32_t shadowCascadeCount = 0;
             bool rtReflectionsAdded = false;
             bool nrdReflectionsAdded = false;

@@ -89,8 +89,10 @@ These three came next (below). Found on the way: lamp housings block their own l
   running lab with its mobs, none waiting. Nothing to win; measure 25 s after a start. The same view 25 s after a start: 10.4 ms on average.
 - **Single frames mislead:** about 0.5 ms wanders from pass to pass (Forward 3D 0.02 or 0.67, SSGI 0.82 or 1.55), most likely other programs' work on the
   graphics card. Compare averages (`tools/series.sh` in ClosingTimeGodot takes them several times in one start).
-- **Next candidate, SSGI (0.8-1.0 ms + filters 0.6):** its rays (2 a pixel, up to 16 steps, half resolution) read the full-size depth at scattered places. A
-  smaller copy of the depth for the far steps should be kinder to the cache; not measured yet, and it may change single pixels.
+- **SSGI's rays read a smaller depth (built):** steps further apart than 4 pixels read SSR's closest-depth pyramid, a level smaller than the step is long
+  (at most a sixteenth of the size). Fastest frames: 0.81 to 0.55 ms at the firing desk. Pictures 27 s after the start: 0.37 of 255 apart on
+  average, two unchanged runs 0.31. Always a quarter of the size was as fast and further off (0.41). Without SSR the pass builds a pyramid of its own.
+  Compare a pass's fastest frames (`tools/exp.py` prints them): averages moved by 0.2 ms from start to start.
 - **Lamps inside their housings** are dark in Unreal too: not a bug of our shadows alone. Usual there: the housing casts no shadow.
 - **DirectX 12** is still much slower than Vulkan: 19-21 ms in the same place. It still copies the settings and instance data. Not looked into.
 

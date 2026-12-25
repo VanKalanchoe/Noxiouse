@@ -80,6 +80,8 @@ namespace Nox
         const RGTexture historyRead = resources.SSRHistory[m_ssrHistoryIndex];
         uint32_t hizLevels = 0;
         const RGTexture hiZ = addSSRHiZPass(resources.Depth, "SSR Hi-Z", hizLevels);
+        resources.ScreenTraceHiZ = hiZ;
+        m_frame.screenTraceHiZLevels = hizLevels;
         const uint32_t reflectionStep = m_halfResolutionEffects ? 2u : 1u;
         m_renderGraph.AddPass("SSR", RGPassFlags::Raster,
             [&](RGBuilder& builder)
@@ -254,6 +256,9 @@ namespace Nox
         resources.SSGI = halfDenoise ? m_renderGraph.CreateTexture("SSGI", fullDesc) : historyWrite;
         resources.SSGIDepth = halfDenoise ? m_renderGraph.CreateTexture("SSGI Depth", fullDepthDesc) : depthWrite;
         m_frame.ssgiAdded = true;
+        // The rays' far steps read a smaller depth: SSR's pyramid, or one of their own where SSR does not run.
+        if (!resources.ScreenTraceHiZ.IsValid() && m_hiZBuildPipeline)
+            resources.ScreenTraceHiZ = addSSRHiZPass(resources.Depth, "SSGI Hi-Z", m_frame.screenTraceHiZLevels);
 
         m_renderGraph.AddPass("SSGI", RGPassFlags::Raster,
             [&](RGBuilder& builder)
@@ -261,6 +266,8 @@ namespace Nox
                 builder.Read(resources.Depth);
                 builder.Read(resources.GBufferNormal);
                 builder.Read(sceneHistory);
+                if (resources.ScreenTraceHiZ.IsValid())
+                    builder.Read(resources.ScreenTraceHiZ);
                 if (exposureTexture.IsValid())
                     builder.Read(exposureTexture);
                 builder.ColorTarget(raw, NRI_LOAD_OP_CLEAR, NRI_STORE_OP_STORE, { 0.0f, 0.0f, 0.0f, 0.0f });
@@ -286,6 +293,8 @@ namespace Nox
                 push.steps = m_ssgiSteps;
                 push.traceStep = traceStep;
                 push.traceOffset = traceOffset;
+                push.hizTextureIndex = res->ScreenTraceHiZ.IsValid() ? context.Slot(res->ScreenTraceHiZ) : 0xFFFFFFFF;
+                push.hizLevels = m_frame.screenTraceHiZLevels;
                 push.viewportSize = glm::vec2(static_cast<float>(m_frame.renderExtent.width), static_cast<float>(m_frame.renderExtent.height));
                 push.maxDistance = WorldUnits::FromMeters(m_ssgiDistanceMeters);
                 push.thickness = WorldUnits::FromMeters(m_ssrThicknessMeters);

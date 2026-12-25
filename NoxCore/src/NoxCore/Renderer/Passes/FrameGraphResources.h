@@ -101,6 +101,7 @@ namespace Nox
         // last frame's (read) and this frame's (written at the end of the lighting); invalid without SSR.
         RGTexture SSR;
         RGTexture SSRHistory[2];
+        RGTexture ScreenTraceHiZ;             // closest-depth pyramid of the depth buffer (half its size and down): SSR's rays, SSGI's far steps
         // Screen-space GI, denoised (Renderer::addSSGIPasses): this frame's result; invalid without it.
         RGTexture SSGI;
         RGTexture SSGIDepth; // its view depth per pixel (x)

@@ -66,6 +66,7 @@ float4 traceMain(MSOutput input, uniform PushConstantSSGI pushConstant) : SV_Tar
     const float2 viewportSize = pushConstant.viewportSize;
     const int2 pixelCoord = ssgi_traced_pixel(int2(input.pos.xy), pushConstant.traceStep, pushConstant.traceOffset, viewportSize);
     Texture2D<float> depthTex = Texture2D<float>.Handle(uint2(ubo.imageHeapIndexOffset + pushConstant.depthTextureIndex, 0));
+    Texture2D<float> hizTex = Texture2D<float>.Handle(uint2(ubo.imageHeapIndexOffset + pushConstant.hizTextureIndex, 0));
     const float depth = depthTex.Load(int3(pixelCoord, 0)).r;
     if (depth <= 0.0 || mul(ubo.proj, float4(0.0, 0.0, 2.0, 1.0)).w < 1.5)
         return float4(0.0);
@@ -120,6 +121,7 @@ float4 traceMain(MSOutput input, uniform PushConstantSSGI pushConstant) : SV_Tar
         const float4 clip1 = mul(viewProj, float4(start + direction * rayLength, 1.0));
         const float2 uv0 = ssgi_clip_to_uv(clip0);
         const float2 uv1 = ssgi_clip_to_uv(clip1);
+        const float stepLength = length((uv1 - uv0) * viewportSize) / float(steps); // pixels (an average step's)
         const float invW0 = 1.0 / clip0.w;
         const float invW1 = 1.0 / clip1.w;
         float previousT = 0.0;
@@ -133,7 +135,18 @@ float4 traceMain(MSOutput input, uniform PushConstantSSGI pushConstant) : SV_Tar
                 break;
             const float rayZ = 1.0 / lerp(invW0, invW1, t);
             const int2 samplePixel = int2(sampleUV * viewportSize);
-            const float sceneDepth = depthTex.Load(int3(samplePixel, 0)).r;
+            // Steps far apart land all over the picture, each in another part of the graphics card's memory: they read the closest-depth
+            // pyramid, a level smaller than the step is long (a third of the pass's time; the picture differs by its own noise).
+            const float stepPixels = 2.0 * s * stepLength;
+            float sceneDepth;
+            if (stepPixels > 4.0 && pushConstant.hizTextureIndex != 0xFFFFFFFFu)
+            {
+                const int mip = clamp(int(log2(stepPixels)) - 2, 0, min(int(pushConstant.hizLevels) - 1, 3));
+                const int2 levelSize = max(int2(viewportSize) >> (mip + 1), int2(1));
+                sceneDepth = hizTex.Load(int3(min(samplePixel >> (mip + 1), levelSize - 1), mip)).r;
+            }
+            else
+                sceneDepth = depthTex.Load(int3(samplePixel, 0)).r;
             if (sceneDepth > 0.0)
             {
                 const float behind = rayZ - nearPlane / sceneDepth;

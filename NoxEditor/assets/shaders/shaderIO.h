@@ -2093,6 +2093,8 @@ struct PushConstantSSGI
     float autoExposureMaxEV;
     uint32_t traceStep;   // a ray pixel per so many pixels each way (1: every pixel, 2: one of each 2 x 2 block)
     uint32_t traceOffset; // which of the block this frame: x | y << 16
+    uint32_t hizTextureIndex; // the depth's closest-depth pyramid (mip 0: half its size), 0xFFFFFFFF: none
+    uint32_t hizLevels;
     uint32_t pad2;
 };
 // SSGI's firefly limit: a hit brighter than this many times middle grey on screen counts as this bright (a lamp's bulb a ray of two
