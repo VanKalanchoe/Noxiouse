@@ -70,6 +70,21 @@ These three came next (below). Found on the way: lamp housings block their own l
   with all effects 1.45 against 1.34). Next: fewer reads per virtual texture (each of five reads filters two mips by hand), a smaller G-buffer (56 bytes a
   pixel, 16 of them lobes a plain pixel has not).
 - **Godot with 16x anisotropic materials** (`--aniso`; imported materials do not ask for it): 2.05 instead of 1.98 ms. The comparison stands.
+- **Unreal 5.9, the same lab** (`GameProjects/ClosingTimeUnreal`, not in git; same models, lamps, camera, 2560 x 1392, no upscaler, run uncooked with
+  `-game` on DirectX 12), GPU ms in one sitting:
+
+  | | Godot 4.8 | Unreal 5.9 | Nox (Vulkan) |
+  |---|---|---|---|
+  | bare, with shadows | 2.05 | 5.37 | 5.68 |
+  | bare, no shadows | 1.86 | 3.68 | 4.82 (4.07 without the light probes) |
+  | visibility + materials | - | 1.56 | 1.53 |
+  | lighting, no shadows | - | 1.00 | 1.33 (with contact shadows) |
+  | all effects | - | 15.0 a frame, 67 FPS (Lumen, fog, TAA) | 10.0, 100 FPS (SSGI, SSR, GTAO, probes, fog, TAA) |
+
+  So the visibility buffer + G-buffer costs what it costs in Unreal; Godot's forward renderer is the cheap one in a small scene. "All effects" are
+  different techniques, not the same picture. Our "bare" still ran the irradiance probes (0.75 ms: culling 0.12, capture 0.50, pack 0.02, relight 0.11) and
+  contact shadows, which the other two had not: the earlier gap to Godot was overstated by that. Next: the probes in a scene where nothing changes.
+- **Lamps inside their housings** are dark in Unreal too: not a bug of our shadows alone. Usual there: the housing casts no shadow.
 - **DirectX 12** is still much slower than Vulkan: 19-21 ms in the same place. It still copies the settings and instance data. Not looked into.
 
 ## Target
