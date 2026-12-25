@@ -526,6 +526,8 @@ namespace Nox
         bool m_ShowToolBar = true;
         bool m_ViewportMouseCaptured = false;
         bool m_CursorHidden = false;
+        bool m_PlayMouseReleased = false;  // Shift+F1 while playing: the mouse is the editor's until the viewport is clicked
+        bool m_PlayMouseHintShown = false; // (said once a session)
 
         // Tracked features intentionally deferred until their corresponding V2 panels exist:
         // - Content Browser: prefab variants, Replace References, the asset preview panel (thumbnails, browser, drag and drop,

@@ -76,6 +76,7 @@ tested since 2026-11-15 moved to "Closed" (the 2026-11-26 entry).
 
 Built items many of which the user has not tested yet (marked "untested"); the plan docs hold the details.
 
+- **2026-12-25 (fixed; tried by the user):** in NoxEditor a held mouse left the viewport and the game lost it: the guard of 2026-10-24 sat in the old UI's code and was lost with NoxUI. New: Shift+F1 takes the mouse from a playing game.
 - **2026-12-25 (built; `NoxToolsTest` 1307 checks; measured in NoxRuntime; untested by the user):** the user saw flicker and a too bright / too dark
   lab beside Unreal and Godot. TAA without its flicker on thin bright lines (1.24 % of a still picture's pixels to 0.04 %), quality presets no longer
   force Auto Exposure on, Auto Exposure leaves out the darkest and brightest tenth as Unreal's histogram does (one pass instead of eight), the shader cache deletes binaries unused for two weeks. SSGI's long steps read a smaller depth (0.81 to 0.55 ms). Contact shadows at half the cost (lighting 2.95 to 2.57 ms).

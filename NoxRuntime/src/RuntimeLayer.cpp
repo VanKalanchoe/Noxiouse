@@ -550,8 +550,11 @@ namespace Nox
         if (m_Scene && !m_Headless)
         {
             GameUIManager& gameUI = m_Scene->GetGameUI();
+            // (a held mouse -- Input.CursorLocked -- has no cursor: it neither moves over nor presses the game's UI)
             dispatcher.Dispatch<MouseMovedEvent>([&](MouseMovedEvent& e)
             {
+                if (Input::IsRelativeMouseMode())
+                    return false;
                 m_LastMouseX = static_cast<float>(e.GetX());
                 m_LastMouseY = static_cast<float>(e.GetY());
                 glm::dvec3 ro{};
@@ -561,6 +564,8 @@ namespace Nox
             });
             dispatcher.Dispatch<MouseButtonPressedEvent>([&](MouseButtonPressedEvent& e)
             {
+                if (Input::IsRelativeMouseMode())
+                    return false;
                 glm::dvec3 ro{};
                 glm::vec3 rd{};
                 const bool hasRay = computeCameraRay(m_LastMouseX, m_LastMouseY, ro, rd);
@@ -575,6 +580,8 @@ namespace Nox
             });
             dispatcher.Dispatch<MouseScrolledEvent>([&](MouseScrolledEvent& e)
             {
+                if (Input::IsRelativeMouseMode())
+                    return false;
                 glm::dvec3 ro{};
                 glm::vec3 rd{};
                 const bool hasRay = computeCameraRay(m_LastMouseX, m_LastMouseY, ro, rd);

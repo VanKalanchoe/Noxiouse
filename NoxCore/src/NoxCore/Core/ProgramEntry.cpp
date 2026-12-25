@@ -198,6 +198,15 @@ static bool IsMainWindowEvent(Nox::AppState& state, const SDL_Event& event)
     return mainWindow && event.window.windowID == SDL_GetWindowID(mainWindow);
 }
 
+// While the mouse is held (the editor camera flies, a game has locked the cursor) SDL's events still carry a position, which the motion
+// moves over the whole window. The UI must not follow it: its hidden cursor left the viewport, clicked other panels, and the game lost
+// the mouse with it. Motion, presses and the wheel stay away from the UI meanwhile; releases go through (nothing is left pressed there).
+static bool IsHeldMouseEvent(const SDL_Event& event)
+{
+    return (event.type == SDL_EVENT_MOUSE_MOTION || event.type == SDL_EVENT_MOUSE_BUTTON_DOWN || event.type == SDL_EVENT_MOUSE_WHEEL) &&
+           Nox::Input::IsRelativeMouseMode();
+}
+
 /* This function runs when a new event (mouse input, keypresses, etc) occurs. */
 SDL_AppResult SDL_AppEvent(void* appstate, SDL_Event* currentEvent)
 {
@@ -209,9 +218,15 @@ SDL_AppResult SDL_AppEvent(void* appstate, SDL_Event* currentEvent)
 
     RecordInputDevices(*currentEvent);
 
-    if (Nox::UILayer* uiLayer = applicationState->app->GetUILayer())
+    if (Nox::UILayer* uiLayer = applicationState->app->GetUILayer(); uiLayer && !IsHeldMouseEvent(*currentEvent))
     {
-        if (NoxUI_ImplSDL3_ProcessEvent(currentEvent, uiLayer->GetContext(), uiLayer->GetViewportManager()))
+        // A button let go while the mouse is held: where the UI last saw the cursor, not at the event's wandering position.
+        if (currentEvent->type == SDL_EVENT_MOUSE_BUTTON_UP && Nox::Input::IsRelativeMouseMode())
+        {
+            if (uiLayer->GetContext().OnPointerUp(static_cast<int>(currentEvent->button.button)))
+                return SDL_APP_CONTINUE;
+        }
+        else if (NoxUI_ImplSDL3_ProcessEvent(currentEvent, uiLayer->GetContext(), uiLayer->GetViewportManager()))
             return SDL_APP_CONTINUE;
     }
 

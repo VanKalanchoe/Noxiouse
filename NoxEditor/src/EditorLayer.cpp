@@ -5588,7 +5588,20 @@ namespace Nox
             }
         }
 
-        Input::SetGameInputEnabled(focused || hovered, hovered);
+        // A game that holds the mouse keeps it (and the keys) wherever the UI's cursor is. Shift+F1 (Play.ReleaseMouse) gives the mouse back
+        // to the editor until the viewport is clicked.
+        const bool playing = m_SceneState == SceneState::Play, heldByGame = playing && Input::IsRelativeMouseMode();
+        if (!playing || (hovered && Input::IsKeyDown(Key::MouseLeft)))
+            m_PlayMouseReleased = false;
+        Input::SetGameInputEnabled((focused || hovered || heldByGame) && !m_PlayMouseReleased, (hovered || heldByGame) && !m_PlayMouseReleased);
+        if (heldByGame && !m_PlayMouseHintShown)
+        {
+            m_PlayMouseHintShown = true;
+            const EditorCommand* release = m_Commands.Find("Play.ReleaseMouse");
+            const std::string keys = release ? release->Key.ToString() : std::string();
+            if (!keys.empty())
+                Notify(NoxUI::UINotificationSeverity::Info, keys + " gives the mouse back", "A click in the viewport goes on playing.");
+        }
         // Where the cursor is over the game's view (C# Input.MousePosition, Camera.ScreenPointToRay): the viewport image's bounds.
         if (UILayer* cursorLayer = Application::Get().GetUILayer(); cursorLayer && bounds.Width() > 0.0f && bounds.Height() > 0.0f)
         {
@@ -5828,7 +5841,9 @@ namespace Nox
                 mousePos = uiLayer->GetContext().GetLastMousePos();
 
             GameUIManager& gameUI = m_ActiveScene->GetGameUI();
-            const bool insideVp = vpBounds.Contains({ mousePos.x, mousePos.y });
+            // (a held mouse has no cursor: it presses nothing in the game's UI; a release still goes there)
+            const bool insideVp = vpBounds.Contains({ mousePos.x, mousePos.y }) &&
+                                  (!Input::IsRelativeMouseMode() || event.GetEventType() == EventType::MouseButtonReleased);
             const float localX = (mousePos.x - vpBounds.Min.x) * scaleX;
             const float localY = (mousePos.y - vpBounds.Min.y) * scaleY;
 

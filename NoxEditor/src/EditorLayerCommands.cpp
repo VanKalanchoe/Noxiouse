@@ -228,6 +228,13 @@ namespace Nox
         // Play.
         add("Play.Stop", "Stop", "Play", CommandScope::Level, Chord(SDL_SCANCODE_ESCAPE), [this]() { OnSceneStop(); },
             [this]() { return m_SceneState != SceneState::Edit; });
+        add("Play.ReleaseMouse", "Release the Mouse", "Play", CommandScope::Global, Chord(SDL_SCANCODE_F1, false, true),
+            [this]()
+            {
+                m_PlayMouseReleased = true;
+                Input::SetRelativeMouseMode(false);
+            },
+            [this]() { return m_SceneState == SceneState::Play; }, "Takes the mouse from the running game. A click in the viewport gives it back.");
 
         // Window.
         add("Window.ContentDrawer", "Content Drawer", "Window", CommandScope::Global, Chord(SDL_SCANCODE_SPACE, true),
