@@ -150,6 +150,24 @@ So 0.7 ms are paid for code that no pixel here runs, and about 1.0 ms for lookin
 Steps 1-5: about 3.4 ms, 13.5 -> about 10 ms (100 FPS). Step 6: about 9.5 ms. The rest to 8.3 ms (120 FPS) has to come from the G-buffer
 (1.25), glass (1.0) and DLSS (1.5), and is measured again after step 5; DLSS Balanced instead of Quality is worth about 1 ms.
 
+## Lighting pass (2026-12-25)
+The frozen lab at the firing desk, Raster High, no upscaler: **2.95 -> 2.57 ms**, the same picture (mean difference 0.2 of 255).
+
+| Part | ms |
+|---|---|
+| Contact shadows | 0.7 before, about 0.35 now |
+| Lamp shadow maps (edge taps, soft edge search) | 0.6-0.7 |
+| Light from the probe volume | 0.55 |
+| The loop over the lamps itself | about 0.5 |
+| Everything else | 0.4 |
+
+- **Built:** the contact shadow ray in even steps on screen (Unreal's screen space ray: an addition a step, no division), four depths read at
+  a time.
+- **Tried, no gain, taken out:** the lamp shadow taps read in groups (2.59), only the edge taps grouped (2.58), only the search grouped
+  (2.56), four reads a probe instead of seven (2.56).
+- **Left to the settings, they change the picture:** fewer edge taps, no soft edge search (0.3 ms), contact shadows off (Unreal's default
+  for a lamp).
+
 ## Checked after every step
 The desk, the mobs and the view from above (FPS and pass times, before and after), a picture compared pixel by pixel, NoxToolsTest, both
 back ends.

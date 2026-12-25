@@ -309,34 +309,36 @@ float contact_shadow(UniformBufferObject ubo, Texture2D<float> depthTex, float2 
     if (rayLength <= 0.0 || mul(ubo.proj, float4(0.0, 0.0, 2.0, 1.0)).w < 1.5) // off, or an orthographic camera (w = 1)
         return 1.0;
     const float nearPlane = mul(ubo.proj, float4(0.0, 0.0, 1.0, 1.0)).z; // depth x view distance (reverse-Z infinite projection)
-    const float4x4 viewProj = mul(ubo.proj, ubo.view); // jittered, as the depth buffer
     // A covering surface counts within this distance behind it (thinner than the ray: no shadow from a far wall behind an edge).
     const float thickness = max(0.5 * rayLength, 0.02 * ubo.unitsPerMeter);
     const float3 start = worldPos + n * raster_surface_bias(ubo, worldPos, 0.01 * ubo.unitsPerMeter);
-    // The ray in clip space: a line there too, so a step along it is an addition instead of a matrix.
-    const float4 clipStart = mul(viewProj, float4(start, 1.0));
-    const float4 clipRay = mul(viewProj, float4(L * rayLength, 0.0));
+    const float4 clipStart = mul(ubo.proj, mul(ubo.view, float4(start, 1.0))); // jittered, as the depth buffer
+    float4 clipRay = mul(ubo.proj, mul(ubo.view, float4(L * rayLength, 0.0)));
     if (clipStart.w <= nearPlane)
         return 1.0;
+    if (clipStart.w + clipRay.w < nearPlane * 1.01) // the part in front of the camera only
+        clipRay *= (clipStart.w - nearPlane * 1.01) / -clipRay.w;
+    const float4 clipEnd = clipStart + clipRay;
+    // The ray on screen: pixels and depth both change evenly along it there (a depth is near / distance), so a step is one addition
+    // and no division (UE5's screen space ray).
+    const float2 toPixels = float2(0.5, -0.5) * viewportSize;
+    const float3 from = float3((clipStart.xy / clipStart.w) * toPixels + 0.5 * viewportSize, nearPlane / clipStart.w);
+    const float3 to = float3((clipEnd.xy / clipEnd.w) * toPixels + 0.5 * viewportSize, nearPlane / clipEnd.w);
     // The setting's steps where the ray is long on screen, one for every few pixels it crosses where it is short (far away, or
     // pointing at the camera): more would read the same depths again.
-    const float4 clipEnd = clipStart + clipRay;
-    const float2 crossed = (clipEnd.xy / max(clipEnd.w, nearPlane) - clipStart.xy / clipStart.w) * 0.5 * viewportSize;
-    const uint steps = clamp(uint(length(crossed) / ContactShadowPixelsPerStep) + 2u, 2u, clamp(ubo.contactShadowSamples, 2u, 64u));
-    const float4 clipStep = clipRay / float(steps);
-    float4 clip = clipStart + clipStep * noise;
-    for (uint i = 0; i < steps; ++i, clip += clipStep)
+    const uint steps = clamp(uint(length(to.xy - from.xy) / ContactShadowPixelsPerStep) + 2u, 2u, clamp(ubo.contactShadowSamples, 2u, 64u));
+    const float3 along = (to - from) / float(steps);
+    float3 at = from + along * noise;
+    const float limit = thickness / nearPlane; // d - z < limit * z * d: the ray is less than the thickness behind the surface
+    // Four steps at a time, their depths read together. The sky and what is off the screen read 0: nothing in the way.
+    for (uint i = 0; i < steps; i += 4u, at += along * 4.0)
     {
-        if (clip.w <= nearPlane)
-            break;
-        const float2 uv = float2(clip.x / clip.w * 0.5 + 0.5, 0.5 - clip.y / clip.w * 0.5);
-        if (any(uv <= 0.0) || any(uv >= 1.0))
-            break;
-        const float sceneDepth = depthTex.Load(int3(int2(uv * viewportSize), 0)).r;
-        if (sceneDepth <= 0.0) // the sky
-            continue;
-        const float behind = clip.w - nearPlane / sceneDepth; // how far the ray is behind what the pixel shows
-        if (behind > 0.002 * clip.w && behind < thickness)
+        const float4 k = float4(0.0, 1.0, 2.0, 3.0);
+        const float4 x = at.x + along.x * k, y = at.y + along.y * k, z = at.z + along.z * k;
+        const float4 d = float4(depthTex.Load(int3(int(x.x), int(y.x), 0)), depthTex.Load(int3(int(x.y), int(y.y), 0)),
+                                depthTex.Load(int3(int(x.z), int(y.z), 0)), depthTex.Load(int3(int(x.w), int(y.w), 0)));
+        const bool4 hit = (d > z * 1.002) & (d - z < limit * z * d) & (float4(float(i)) + k < float(steps));
+        if (any(hit))
             return 0.0;
     }
     return 1.0;
