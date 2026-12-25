@@ -18,6 +18,7 @@
 
 #include <NoxTasks/JobSystem.h>
 #include "MeshImporter.h"
+#include "NoxCore/Core/FileLock.h"
 #include "NoxCore/Scene/ModelInstance.h"
 #include "NoxCore/Utils/NOXWatcher.h"
 #include "NoxCore/Utils/Utils.h"
@@ -25,6 +26,30 @@
 namespace Nox
 {
     using AssetRegistry = std::map<AssetHandle, AssetMetadata>;
+
+    // EditorAssetManager::ImportChanged: one asset it cooked, or failed to.
+    struct ImportedFile
+    {
+        std::filesystem::path Source; // both relative to the asset directory
+        std::filesystem::path File;
+        bool Ok = false;
+        double Seconds = 0.0;
+    };
+
+    struct ImportChangedOptions
+    {
+        bool NewModels = false;                            // models nobody imported yet too, as the import dialog does untouched
+        std::function<void(const ImportedFile&)> Progress; // called as each is done, from the thread that did it (one at a time)
+    };
+
+    struct ImportChangedReport
+    {
+        std::vector<ImportedFile> Files;
+        std::vector<std::filesystem::path> NewModels; // models in the asset folder that are not imported (without NewModels above)
+        size_t UpToDate = 0;
+        size_t Failed = 0;
+        double Seconds = 0.0;
+    };
     
     class EditorAssetManager : public AssetManagerBase
     {
@@ -86,6 +111,13 @@ namespace Nox
         void RevertHeldEdits(AssetHandle handle);
         
         void ImportAsset(const std::filesystem::path& sourcePath, const std::filesystem::path& destPath, AssetType targetType = AssetType::None, const MeshImportSettings& meshSettings = {});
+        // Cooks every model and picture whose source changed since its last cook (or that has none), all of them and at once, and returns when
+        // they are done. Needs a JobSystem but no renderer: NoxEditor --import. Main thread; nothing may be loaded or loading.
+        ImportChangedReport ImportChanged(const ImportChangedOptions& options = {});
+        // The project's registry file is there but could not be read (it is kept as <name>.unreadable).
+        bool IsRegistryUnreadable() const { return m_RegistryUnreadable; }
+        // Held by the program that edits the project (the editor from Init on, ImportChanged's command): null when another one does.
+        static std::unique_ptr<FileLock> LockProject(const std::filesystem::path& projectDirectory);
         // Registers an asset file that already exists (relative to the asset directory) and returns its handle.
         AssetHandle RegisterExistingFile(const std::filesystem::path& relativePath, AssetType type);
         // A background cook of this source file (relative to the asset directory) is still running: its per-mesh assets are not
@@ -258,6 +290,10 @@ namespace Nox
         // Registrations made while models load (textures, materials) are written to disk once a second, not once per load:
         // hundreds of per-mesh loads each rewriting the whole registry file was most of a big import's time.
         bool m_RegistryDirty = false;
+        bool m_RegistryUnreadable = false;
+        bool m_CookOnly = false; // ImportChanged is running: a registered asset is not loaded
+        std::unique_ptr<FileLock> m_ProjectLock; // (Init)
+        bool ReadAssetRegistry();
         // HoldSavedEdits: an entry's slots and sockets as the registry file keeps them while it has unsaved edits.
         struct SavedEdits
         {

@@ -238,6 +238,9 @@ namespace Nox
             return;
         // Files added while the editor was closed (a pull, the file manager): registered now, as Unreal's asset registry scans at
         // startup -- not only when the Content Browser opens their folder.
+        m_ProjectLock = LockProject(Project::GetProjectDirectory());
+        if (!m_ProjectLock)
+            NOX_CORE_WARN("The project is open in another NoxEditor too, or an import runs on it: the asset registry holds what is written last");
         ScanAndRegisterNewAssets({});
         m_AssetWatcher.watch(Project::GetActiveAssetDirectory(), [this](const std::filesystem::path& path) 
         {
@@ -2393,6 +2396,9 @@ namespace Nox
         if (m_FailedAssets.contains(handle))
             return AssetState::Failed;
 
+        if (m_CookOnly)
+            return AssetState::Failed;
+
         const AssetMetadata& metadata = m_AssetRegistry.at(handle);
         if (AssetLoader::IsStreamable(metadata.Type))
         {
@@ -2416,6 +2422,7 @@ namespace Nox
         m_Streamer.Shutdown();
         m_Loader.Shutdown();
         m_LoadedAssets.clear();
+        m_ProjectLock.reset();
     }
 
     bool EditorAssetManager::ConsumeLoadsSettledAfterSweep()
@@ -3010,7 +3017,36 @@ namespace Nox
         }
     }
 
+    std::unique_ptr<FileLock> EditorAssetManager::LockProject(const std::filesystem::path& projectDirectory)
+    {
+        return FileLock::TryLock(projectDirectory / "Cache" / "Project.lock");
+    }
+
     bool EditorAssetManager::DeserializeAssetRegistry()
+    {
+        try
+        {
+            return ReadAssetRegistry();
+        }
+        catch (const std::exception& e)
+        {
+            // The next registration writes the registry: what is in this one (every handle the scenes use) must not go with it.
+            const std::filesystem::path path = Project::GetActiveAssetRegistryPath();
+            std::filesystem::path kept = path;
+            kept += ".unreadable";
+            m_AssetRegistry.clear();
+            m_HandleByPath.clear();
+            m_RegistryUnreadable = true;
+            std::error_code error;
+            if (!m_ReadOnly)
+                std::filesystem::copy_file(path, kept, std::filesystem::copy_options::overwrite_existing, error);
+            NOX_CORE_ERROR("The asset registry '{}' cannot be read: {}{}", path.string(), e.what(),
+                           m_ReadOnly ? std::string() : error ? ". It could not be copied: " + error.message() : ". It is kept as " + kept.filename().string());
+            return false;
+        }
+    }
+
+    bool EditorAssetManager::ReadAssetRegistry()
     {
         auto path = Project::GetActiveAssetRegistryPath();
 
@@ -3020,16 +3056,7 @@ namespace Nox
             return false;
         }
         
-        YAML::Node data;
-        try
-        {
-            data = YAML::Load(VFS::ReadTextOrEmpty(path));
-        }
-        catch (YAML::ParserException e)
-        {
-            NOX_CORE_ERROR("Failed to load project file '{0}'\n    {1}", path.string(), e.what());
-        }
-
+        const YAML::Node data = YAML::Load(VFS::ReadTextOrEmpty(path));
         auto rootNode = data["AssetRegistry"];
         if (!rootNode)
             return false;

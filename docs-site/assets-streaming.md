@@ -1,4 +1,4 @@
-# Asset Pipeline, Cooking & Streaming (`NoxCore/Asset` — 44 Files)
+# Asset Pipeline, Cooking & Streaming (`NoxCore/Asset` — 45 Files)
 
 The asset subsystem in `NoxCore/src/NoxCore/Asset/` manages the entire lifecycle of engine assets: importing raw source files (`.gltf`, `.glb`, `.png`, `.jpg`, `.hdr`, `.dds`, `.ktx2`), cooking them into fast binary formats (`.nsmesh`, `.nmesh`, `.ntex`, `.nskel`, `.nanim`, `.nmat`), streaming mips and geometry pages within a **64 MB/frame upload budget**, hot-reloading modified source files on disk, and tracking transitive dependencies for `.npak` game packaging.
 
@@ -35,9 +35,18 @@ The asset subsystem in `NoxCore/src/NoxCore/Asset/` manages the entire lifecycle
 - **Cluster LOD DAG Construction (`buildClusterLod`)**: Uses `meshoptimizer` + `clusterlod.h` to partition static meshes into a hierarchy of 64-vertex / 124-triangle meshlets with locked seam boundaries (normals, UV0, UV1, colors) and packs them into 16-byte aligned **128 KB streaming pages**.
 - **Skin Unification (`UnifySkins`)**: Merges multi-skin characters and rigid bone-parented attachments into a single unified skeleton skin so the entire character animates in one `AnimatorComponent`.
 
+### Import without a window (`EditorAssetManager::ImportChanged`)
+
+`NoxEditor --import <project.nproj>` (`NoxEditor/src/ImportCommand.*`) runs before a window or the renderer exists: each program defines `RunCommand` next to `CreateApplication`, and `ProgramEntry` ends with its exit code (0: all imported, 1: something failed or nothing could be done). Its log is `NoxImport.log`.
+
+- **What is current:** `MeshImporter::IsCookCurrent` and `TextureImporter::NeedsCook`, the same tests a load uses. A cooked mesh's `.hash` holds the source file's hash and, for a `.gltf`, a second one over the buffers beside it (`.bin`), so moved vertices in the `.bin` alone count as a change. A `.hash` from before (one hash) is still compared by that one.
+- **Order** (`Asset/AssetBatchImport.cpp`): changed models, one background job per source file (its assets in turn: they share the reading of the file, its materials and skeleton: `CookMeshes`); then the pictures the models name are registered with their formats; then changed pictures, one job each. An error stops that file alone. Handles never change.
+- **One program at a time:** the editor holds `<Project>/Cache/Project.lock` (`Core/FileLock.*`, released by the system even after a crash) while a project is open; the command then does nothing and says so.
+- **An unreadable asset registry** is copied to `<name>.unreadable` before anything can write it again; the editor shows a message, the command stops.
+
 ---
 
-## 2. File-by-File Reference: `NoxCore/src/NoxCore/Asset/` (44 Files)
+## 2. File-by-File Reference: `NoxCore/src/NoxCore/Asset/` (45 Files)
 
 | File | Plain-English Summary & Key Types |
 | :--- | :--- |

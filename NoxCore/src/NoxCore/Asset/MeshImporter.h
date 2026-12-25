@@ -28,6 +28,8 @@ namespace Nox
         bool Skinned = false;
     };
 
+    struct ParsedModel; // (MeshImporter.cpp)
+
     class MeshImporter
     {
     public:
@@ -59,6 +61,12 @@ namespace Nox
         // Any thread. Cooks the asset's glTF source into its .nmesh / .nsmesh (with .hash), the skeleton and clips, and
         // one .nmat per material that does not exist yet; false when the source cannot be read.
         static bool CookMesh(const std::filesystem::path& assetDirectory, const AssetMetadata& metadata);
+        // The same for several assets of one source file, in turn, which of them succeeded; the per-mesh assets of Do Not Combine share one
+        // reading of the file.
+        static std::vector<bool> CookMeshes(const std::filesystem::path& assetDirectory, const std::vector<const AssetMetadata*>& assets);
+        // Any thread. Whether the asset's cooked mesh is there, in this version's layout, and made from its source as it is now (the .bin
+        // beside a .gltf too).
+        static bool IsCookCurrent(const std::filesystem::path& assetDirectory, const AssetMetadata& metadata);
         // Do Not Combine (Unreal): every static glTF mesh of the file cooked as an asset of its own (.nsmesh) in `directory`
         // (relative to the asset directory), sharing the materials named after `materialBase`. Any thread; one glTF parse for all.
         struct SplitMesh
@@ -108,6 +116,7 @@ namespace Nox
         static void BuildCookedGeometry(MeshData& data, std::vector<uint32_t> indices, bool generateTangents);
         
     private:
+        static bool CookParsed(const std::filesystem::path& assetDirectory, const AssetMetadata& metadata, ParsedModel& model);
         // Main thread: uploads every submesh now (synchronous loads).
         static Ref<Asset> uploadMeshAsset(AssetType type, CookedMesh& cooked);
         // With outPending the meshlets/clusters are NOT built: each submesh keeps its index buffer there (parallel to the

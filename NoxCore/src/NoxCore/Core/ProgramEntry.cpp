@@ -9,6 +9,7 @@
 #include <cctype>
 #include <cstdio>
 #include <filesystem>
+#include <optional>
 #include <string>
 #include <string_view>
 
@@ -45,12 +46,17 @@ SDL_AppResult SDL_AppInit(void** appstate, int argc, char* argv[])
     SDL_SetAppMetadata("Nox Engine", "1.0", "com.example.renderer-clear");
 
 #ifdef _WIN32
-    // A dedicated server (--server) of a distribution build, which is a windowed (no console) program: its log and console go to the
+    // A dedicated server (--server) or a command (--import) of a distribution build, which is a windowed (no console) program: its log and console go to the
     // console it was started from, else a new one -- before the log opens its console output.
     for (int index = 1; index < argc; ++index)
     {
-        if (std::string_view(argv[index]) == "--server" && !GetConsoleWindow())
+        if ((std::string_view(argv[index]) == "--server" || std::string_view(argv[index]).starts_with("--import")) && !GetConsoleWindow())
         {
+            // Output that goes to a file or another program (a script reads it) stays there.
+            const HANDLE output = GetStdHandle(STD_OUTPUT_HANDLE);
+            const DWORD kind = output && output != INVALID_HANDLE_VALUE ? GetFileType(output) : FILE_TYPE_UNKNOWN;
+            if (kind == FILE_TYPE_DISK || kind == FILE_TYPE_PIPE)
+                break;
             if (!AttachConsole(ATTACH_PARENT_PROCESS))
                 AllocConsole();
             FILE* stream = nullptr;
@@ -89,6 +95,8 @@ SDL_AppResult SDL_AppInit(void** appstate, int argc, char* argv[])
         logFile = "NoxServer.log";
     else if (args.HasSwitch("--listen"))
         logFile = "NoxListen.log";
+    else if (args.HasSwitch("--import") || args.HasSwitch("--import-new"))
+        logFile = "NoxImport.log"; // (the editor may be open: Nox.log is its)
     else if (args.Value("--connect"))
     {
         std::string name;
@@ -124,6 +132,9 @@ SDL_AppResult SDL_AppInit(void** appstate, int argc, char* argv[])
     Nox::RegisterAnimationGraphNodeTypes();
     Nox::RegisterAudioGraphNodeTypes();
     Nox::RegisterMaterialGraphNodeTypes();
+
+    if (const std::optional<int> exitCode = Nox::RunCommand(args))
+        return *exitCode == 0 ? SDL_APP_SUCCESS : SDL_APP_FAILURE;
 
     auto applicationState = new Nox::AppState();
     applicationState->app = Nox::CreateApplication(args);

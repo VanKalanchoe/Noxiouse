@@ -80,6 +80,108 @@ namespace ModelCookTests
     }
 }
 
+// EditorAssetManager::ImportChanged (NoxEditor --import): a project of its own, its files changed between the runs.
+void TestBatchImport()
+{
+    using namespace Nox;
+    std::error_code error;
+    const std::filesystem::path root = std::filesystem::temp_directory_path(error) / "NoxBatchImportTest";
+    std::filesystem::remove_all(root, error);
+    std::filesystem::create_directories(root / "Assets/Models", error);
+    std::ofstream(root / "Batch.nproj") << "Project:\n  Name: Batch\n  FormatVersion: 1\n  AssetDirectory: Assets\n  AssetRegistryPath: AssetRegistry.nxr\n"
+                                           "  ScriptsDirectory: Scripts\n  ScriptModulePath: Binaries/Scripts/Batch.dll\n  StartScene: 0\n  WorldUnitsPerMeter: 100\n";
+    std::ofstream(root / "Assets/AssetRegistry.nxr") << "AssetRegistry:\n"
+        "  - Handle: 21\n    FilePath: Models/Beast.nmesh\n    Type: AssetType::Mesh\n    SourceFilePath: Models/Beast.glb\n"
+        "  - Handle: 22\n    FilePath: Textures/Wall.ntex\n    Type: AssetType::Texture2D\n    SourceFilePath: Wall.bmp.png\n";
+    // A picture of 4 x 4 pixels: an uncompressed DDS would do as well, a PNG is what projects have. (stb reads a BMP by its content.)
+    const auto picture = [&](uint8_t red)
+    {
+        std::vector<uint8_t> bytes = { 'B', 'M', 102, 0, 0, 0, 0, 0, 0, 0, 54, 0, 0, 0, 40, 0, 0, 0, 4, 0, 0, 0, 4, 0, 0, 0, 1, 0, 24, 0, 0, 0, 0, 0, 48, 0, 0, 0,
+                                       0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
+        for (int i = 0; i < 16; ++i)
+            bytes.insert(bytes.end(), { 10, 20, red });
+        std::ofstream(root / "Assets/Wall.bmp.png", std::ios::binary | std::ios::trunc).write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+    };
+    const auto touch = [&](const char* file) // (two writes in one clock tick look the same to the hash cache)
+    {
+        static int step = 0;
+        std::filesystem::last_write_time(root / "Assets" / file, std::filesystem::file_time_type::clock::now() + std::chrono::seconds(++step), error);
+    };
+    const auto run = [&](bool newModels = false)
+    {
+        ImportChangedReport report;
+        if (Project::Load(root / "Batch.nproj"))
+            report = Project::GetActive()->GetEditorAssetManager()->ImportChanged({ newModels, {} });
+        return report;
+    };
+    const auto imported = [](const ImportChangedReport& report, const char* source)
+    {
+        return std::ranges::any_of(report.Files, [&](const ImportedFile& file) { return file.Ok && file.Source.generic_string() == source; });
+    };
+
+    ModelCookTests::WriteModel(root / "Assets/Models/Beast.glb", 3, 1.0f);
+    picture(200);
+    ImportChangedReport report = run();
+    Check(imported(report, "Models/Beast.glb") && imported(report, "Wall.bmp.png") && report.Failed == 0, "import: everything the first time");
+    Check(std::filesystem::exists(root / "Assets/Models/Beast.nmesh") && std::filesystem::exists(root / "Assets/Models/Beast.nskel") &&
+          std::filesystem::exists(root / "Assets/Textures/Wall.ntex"), "import: the cooked files are there");
+    report = run();
+    Check(report.Files.empty() && report.UpToDate == 2, "import: nothing the second time");
+    Check(Project::GetActive()->GetEditorAssetManager()->FindHandleByPath("Models/Beast.nskel", AssetType::Skeleton) != 0,
+          "import: the skeleton that came with the model is in the registry");
+
+    ModelCookTests::WriteModel(root / "Assets/Models/Beast.glb", 5, 2.0f);
+    touch("Models/Beast.glb");
+    report = run();
+    Check(report.Files.size() == 1 && imported(report, "Models/Beast.glb"), "import: the changed model alone");
+    picture(90);
+    touch("Wall.bmp.png");
+    report = run();
+    Check(report.Files.size() == 1 && imported(report, "Wall.bmp.png"), "import: the changed picture alone");
+    Check(Project::GetActive()->GetEditorAssetManager()->GetMetadata(21).FilePath == "Models/Beast.nmesh", "import: the assets keep their handles");
+
+    // A broken file fails, by name, and the others are imported all the same; put right, it is imported.
+    std::ofstream(root / "Assets/Models/Beast.glb", std::ios::trunc) << "not a model";
+    touch("Models/Beast.glb");
+    picture(30);
+    touch("Wall.bmp.png");
+    report = run();
+    Check(report.Failed == 1 && imported(report, "Wall.bmp.png") && !imported(report, "Models/Beast.glb"), "import: a broken model fails, the picture is imported");
+    Check(std::filesystem::exists(root / "Assets/Models/Beast.nmesh"), "import: the last good cook of a broken model stays");
+    Check(run().Failed == 1, "import: it fails again until it is put right");
+    ModelCookTests::WriteModel(root / "Assets/Models/Beast.glb", 4, 1.0f);
+    touch("Models/Beast.glb");
+    report = run();
+    Check(report.Failed == 0 && imported(report, "Models/Beast.glb"), "import: put right, it is imported");
+
+    // A model nobody imported: named, and imported when asked for -- one asset a mesh, its materials registered.
+    ModelCookTests::WriteTile(root / "Assets/Models/Tile.gltf", true, 0.5f);
+    report = run();
+    Check(report.Files.empty() && report.NewModels.size() == 1 && report.NewModels[0] == "Models/Tile.gltf", "import: a new model is only named");
+    report = run(true);
+    const auto assets = Project::GetActive()->GetEditorAssetManager();
+    const AssetHandle tile = assets->FindHandleByPath("Models/Tile/Meshes/Node_0.nsmesh", AssetType::StaticMesh);
+    Check(imported(report, "Models/Tile.gltf") && report.NewModels.empty() && tile != 0, "import: a new model when asked for");
+    Check(assets->FindHandleByPath("Models/Tile/Materials/Tile_Clay.nmat", AssetType::Material) != 0, "import: with its material");
+    report = run(true);
+    Check(!imported(report, "Models/Tile.gltf") && Project::GetActive()->GetEditorAssetManager()->FindHandleByPath("Models/Tile/Meshes/Node_0.nsmesh", AssetType::StaticMesh) == tile,
+          "import: imported once, with the same handle after");
+
+    // One program at a time on a project's files.
+    {
+        const auto held = EditorAssetManager::LockProject(root);
+        Check(held && !EditorAssetManager::LockProject(root), "import: a project that is open is refused");
+    }
+    Check(EditorAssetManager::LockProject(root) != nullptr, "import: free again once it is closed");
+
+    // A registry that cannot be read is kept, not written over.
+    const char* broken = "AssetRegistry:\n  - Handle: 21\n    FilePath: [\n";
+    std::ofstream(root / "Assets/AssetRegistry.nxr", std::ios::trunc) << broken;
+    Check(Project::Load(root / "Batch.nproj") && Project::GetActive()->GetEditorAssetManager()->IsRegistryUnreadable(), "import: an unreadable registry is noticed");
+    std::ifstream kept(root / "Assets/AssetRegistry.nxr.unreadable");
+    Check(std::string(std::istreambuf_iterator<char>(kept), {}) == broken, "import: and kept");
+}
+
 void TestModelCook()
 {
     using namespace Nox;
@@ -159,4 +261,16 @@ void TestModelCook()
     MaterialSerializer::Serialize(clay, edited);
     Check(cook(true, 0.4f) && picture(read().BaseColorTexturePath) == "COLOR" && read().NormalTexturePath == "Textures/Mine.png" && read().RoughnessFactor == 0.9f,
           "model cook: edits made in the engine stay, the untouched color map follows");
+
+    // The .bin beside a .gltf changed, not a character of the .gltf (an exporter moved vertices): not the cook's source any more.
+    Check(MeshImporter::IsCookCurrent(root / "Assets", tile), "model cook: a fresh cook is current");
+    {
+        std::fstream bin(root / "Assets/Models/Tile.bin", std::ios::binary | std::ios::in | std::ios::out);
+        const float moved = 0.75f;
+        bin.write(reinterpret_cast<const char*>(&moved), sizeof(moved));
+    }
+    std::filesystem::last_write_time(root / "Assets/Models/Tile.bin", std::filesystem::file_time_type::clock::now() + std::chrono::seconds(2));
+    Check(!MeshImporter::IsCookCurrent(root / "Assets", tile), "model cook: a changed .bin makes the cook out of date");
+
+    TestBatchImport();
 }

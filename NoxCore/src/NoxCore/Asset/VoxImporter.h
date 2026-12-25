@@ -18,6 +18,9 @@
 
 namespace Nox
 {
+    // The voxel size an import starts with, in centimetres.
+    inline constexpr float DefaultVoxelCentimeters = 10.0f;
+
     class VoxImporter
     {
     public:

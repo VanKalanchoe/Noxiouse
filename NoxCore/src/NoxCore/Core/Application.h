@@ -3,6 +3,7 @@
 #include <filesystem>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <vector>
 #include <string>
 #include <string_view>
@@ -163,6 +164,10 @@ namespace Nox
         using EventCallbackFn = std::function<void(Event&)>;
         EventCallbackFn EventCallback;
     };
+
+    // Defined by each program next to CreateApplication: a command that runs instead of the program (NoxEditor --import) and its exit code,
+    // or nothing. The log is open, the engine folder is the working directory; there is no window, renderer or application.
+    std::optional<int> RunCommand(const ApplicationCommandLineArgs& args);
 
     struct AppState
     {

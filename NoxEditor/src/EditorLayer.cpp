@@ -664,6 +664,9 @@ namespace Nox
         {
             startupStep("Reading the assets", "The asset registry and the files that changed since the last opening.");
             project->GetEditorAssetManager()->Init();
+            if (project->GetEditorAssetManager()->IsRegistryUnreadable())
+                Notify(NoxUI::UINotificationSeverity::Error, "Asset list not readable",
+                       "Scenes may miss their models. The old list is kept beside it (.unreadable) -- see the Output Log.");
             // A model or texture changed on disk (Blender exported over it): its Content Browser thumbnails are drawn again (the scene
             // already shows the reimported asset).
             project->GetEditorAssetManager()->SetSourcesChangedCallback([](const std::vector<AssetHandle>& handles)

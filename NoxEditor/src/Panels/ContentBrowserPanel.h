@@ -11,6 +11,7 @@
 #include <unordered_set>
 #include <vector>
 
+#include "NoxCore/Asset/VoxImporter.h"
 #include "NoxCore/Asset/Asset.h"
 #include "NoxCore/Asset/AssetMetadata.h"
 #include "NoxCore/Asset/GltfVoxelizer.h"
@@ -163,7 +164,7 @@ namespace Nox
         void CreateScript();
         // `voxelCentimeters`: a .vox's voxel size to start with (a glTF voxelized at that size keeps its size in the world).
         void OpenModelImportDialog(const std::filesystem::path& relativeSource, const std::filesystem::path& externalSource,
-                                   float voxelCentimeters = 10.0f);
+                                   float voxelCentimeters = DefaultVoxelCentimeters);
         void ShowInExplorer(const std::filesystem::path& absolutePath);
         void PickAndImport();
         // Models picked together open their import dialogs one after another (one dialog at a time): the next when one closes.

@@ -95,6 +95,8 @@ namespace Nox
         // Any thread. Cooks a PNG / JPG / DDS / KTX2 source into the asset's .ntex (and its .hash); false for other
         // sources or when it fails.
         static bool CookTexture(const std::filesystem::path& assetDirectory, const AssetMetadata& metadata);
+        // Any thread. Whether the asset has a picture to cook whose .ntex is missing or was made from another content or other settings.
+        static bool NeedsCook(const std::filesystem::path& assetDirectory, const AssetMetadata& metadata);
         // Any thread. Texels made by a tool -- `cpuData` one RGBA8 / SRGBA8 level, its Width x Height -- cooked into an .ntex at
         // `cookedPath` (absolute) with a mip chain: BC7, or BC1 with `fast` (several times smaller to encode, 4 bits a texel).
         // Registered with that .ntex as its FilePath and no source, the file is its own cook.
@@ -129,6 +131,8 @@ namespace Nox
         static bool ReadNTEX(const std::filesystem::path& path, TextureData& outData);
         // Everything up to the texels of an .ntex or a virtual texture (header.Path set).
         static bool ReadCookedHeader(std::istream& stream, CookedTextureHeader& header);
+        // Whether the cook was made from the picture as it is now, with these settings.
+        static bool CookedFromSource(const std::filesystem::path& cookedPath, const std::filesystem::path& sourcePath, const TextureSpecification& spec);
         // Whether the cooked texture is a virtual texture exactly when its settings say so (else it is cooked again).
         static bool CookedVirtualTextureMatches(const std::filesystem::path& cookedPath, const TextureSpecification& spec);
     };

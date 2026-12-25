@@ -11,6 +11,7 @@
 #include <cmath>
 #include <functional>
 #include <limits>
+#include <mutex>
 #include <set>
 #include <sstream>
 #include <unordered_map>
@@ -35,6 +36,7 @@
 #include "NoxCore/Project/Project.h"
 #include "NoxCore/Asset/MeshSerializer.h"
 #include "NoxCore/Asset/MaterialSerializer.h"
+#include "NoxCore/Asset/GltfFiles.h"
 #include "NoxCore/Asset/VoxImporter.h"
 #include "NoxCore/Utils/Utils.h"
 
@@ -441,6 +443,93 @@ namespace Nox
         }
     }
 
+    // What a cook was made from, in its .hash: the source file's hash, and for a .gltf the hash of the buffers beside it (.bin) -- an
+    // exporter can move vertices without changing a character of the .gltf. A .hash from before that holds the first alone and is
+    // compared by it. (The pictures are assets of their own, with their own cook.)
+    struct SourceHash
+    {
+        XXH128_hash_t File{};
+        XXH128_hash_t Buffers{};
+    };
+
+    static bool HasOutsideBuffers(const std::filesystem::path& sourcePath)
+    {
+        std::string extension = sourcePath.extension().string();
+        std::transform(extension.begin(), extension.end(), extension.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        return extension == ".gltf";
+    }
+
+    static XXH128_hash_t HashBuffers(const std::filesystem::path& sourcePath, const XXH128_hash_t& fileHash)
+    {
+        // Which files they are is read from the .gltf once for its content: every mesh of a split model asks.
+        static std::mutex mutex;
+        static std::unordered_map<std::string, std::pair<XXH128_hash_t, std::vector<std::filesystem::path>>> known;
+        const std::string key = sourcePath.string();
+        std::vector<std::filesystem::path> buffers;
+        bool found = false;
+        {
+            std::scoped_lock lock(mutex);
+            if (const auto entry = known.find(key); entry != known.end() && XXH128_isEqual(entry->second.first, fileHash))
+            {
+                buffers = entry->second.second;
+                found = true;
+            }
+        }
+        if (!found)
+        {
+            std::vector<GltfReferencedFile> files;
+            std::string unreadable; // (then there are none: the cook reports it)
+            GltfReferencedFiles(sourcePath, files, unreadable);
+            for (const GltfReferencedFile& file : files)
+                if (!file.Image)
+                    buffers.push_back(sourcePath.parent_path() / file.Relative);
+            std::scoped_lock lock(mutex);
+            known[key] = { fileHash, buffers };
+        }
+        std::vector<XXH128_hash_t> hashes;
+        std::error_code error;
+        for (const std::filesystem::path& buffer : buffers)
+            hashes.push_back(std::filesystem::exists(buffer, error) ? Utility::calcul_hash_streaming(buffer.string()) : XXH128_hash_t{});
+        return XXH3_128bits(hashes.data(), hashes.size() * sizeof(XXH128_hash_t));
+    }
+
+    static SourceHash HashSource(const std::filesystem::path& sourcePath)
+    {
+        SourceHash hash;
+        hash.File = Utility::calcul_hash_streaming(sourcePath.string());
+        if (HasOutsideBuffers(sourcePath))
+            hash.Buffers = HashBuffers(sourcePath, hash.File);
+        return hash;
+    }
+
+    static void SaveSourceHash(const std::filesystem::path& cookedPath, const std::filesystem::path& sourcePath, const SourceHash& hash)
+    {
+        std::ofstream out(cookedPath.string() + ".hash", std::ios::binary);
+        out.write(reinterpret_cast<const char*>(&hash.File), sizeof(hash.File));
+        if (HasOutsideBuffers(sourcePath))
+            out.write(reinterpret_cast<const char*>(&hash.Buffers), sizeof(hash.Buffers));
+    }
+
+    static bool CookedFromSource(const std::filesystem::path& cookedPath, const std::filesystem::path& sourcePath)
+    {
+        std::ifstream in(cookedPath.string() + ".hash", std::ios::binary);
+        XXH128_hash_t file{};
+        if (!in.read(reinterpret_cast<char*>(&file), sizeof(file)) || !XXH128_isEqual(Utility::calcul_hash_streaming(sourcePath.string()), file))
+            return false;
+        XXH128_hash_t buffers{};
+        if (!HasOutsideBuffers(sourcePath) || !in.read(reinterpret_cast<char*>(&buffers), sizeof(buffers)))
+            return true;
+        return XXH128_isEqual(HashBuffers(sourcePath, file), buffers);
+    }
+
+    bool MeshImporter::IsCookCurrent(const std::filesystem::path& assetDirectory, const AssetMetadata& metadata)
+    {
+        const std::filesystem::path cookedPath = assetDirectory / metadata.FilePath;
+        std::error_code error;
+        return std::filesystem::exists(cookedPath, error) && CookedFromSource(cookedPath, assetDirectory / metadata.SourceFilePath) &&
+               MeshSerializer::IsCurrentVersion(cookedPath);
+    }
+
     std::optional<CookedMesh> MeshImporter::ReadCookedMesh(const std::filesystem::path& assetDirectory, const AssetMetadata& metadata, bool streamPages)
     {
         const std::filesystem::path cookedPath = assetDirectory / metadata.FilePath;
@@ -451,13 +540,8 @@ namespace Nox
         // BuildCookedGeometry), like a texture whose file is its .ntex.
         std::error_code error;
         const bool sourceMissing = metadata.SourceFilePath.empty() || !std::filesystem::exists(sourcePath, error);
-        XXH128_hash_t cookedHash{};
-        if (!VFS::Exists(cookedPath) ||
-            (!sourceMissing && (!Utility::loadHashFromFile(cookedPath.string() + ".hash", cookedHash) ||
-                                !XXH128_isEqual(Utility::calcul_hash_streaming(sourcePath.string()), cookedHash))))
-        {
+        if (!VFS::Exists(cookedPath) || (!sourceMissing && !CookedFromSource(cookedPath, sourcePath)))
             return std::nullopt;
-        }
         // A cook in an older layout is cooked again while its source is there; without one it cannot be read (no compatibility
         // readers: MeshSerializer reads the current version only).
         if (!MeshSerializer::IsCurrentVersion(cookedPath))
@@ -1681,40 +1765,88 @@ namespace Nox
         return nodes;
     }
 
+    // A source file as the parsers give it, for the assets cooked from it.
+    struct ParsedModel
+    {
+        SourceHash Hash; // of what was read: taken before, so a file saved meanwhile is cooked again
+        std::vector<MeshData> Meshes;
+        std::vector<MaterialData> Materials;
+        std::vector<LightNodeData> Lights;
+        std::vector<MeshNodeData> Nodes;
+        std::vector<CameraNodeData> Cameras;
+        Skeleton ExtractedSkeleton;
+        std::vector<Ref<AnimationSequence>> Animations;
+        std::vector<PendingGeometry> Geometry; // clusters are built by the cook, after the import settings picked and merged the meshes
+    };
+
+    static std::filesystem::path MaterialBase(const AssetMetadata& metadata)
+    {
+        return metadata.MeshSettings.MaterialBasePath.empty() ? metadata.FilePath : metadata.MeshSettings.MaterialBasePath;
+    }
+
     bool MeshImporter::CookMesh(const std::filesystem::path& assetDirectory, const AssetMetadata& metadata)
+    {
+        return CookMeshes(assetDirectory, { &metadata }).front();
+    }
+
+    std::vector<bool> MeshImporter::CookMeshes(const std::filesystem::path& assetDirectory, const std::vector<const AssetMetadata*>& assets)
+    {
+        std::vector<bool> cooked;
+        std::unique_ptr<ParsedModel> model;
+        const AssetMetadata* parsedFor = nullptr;
+        for (const AssetMetadata* metadata : assets)
+        {
+            const std::filesystem::path sourcePath = assetDirectory / metadata->SourceFilePath;
+            NOX_CORE_INFO("Cooking {} from {} to {}", VoxImporter::IsVoxFile(sourcePath) ? "MagicaVoxel" : "GLTF", sourcePath.string(),
+                          (assetDirectory / metadata->FilePath).string());
+            // One mesh of a file (Do Not Combine) is copied out of what was read, so the next one is as well; an asset of the whole file
+            // takes it. (A .vox is read as its settings say.)
+            const bool readAlready = model && parsedFor->MeshSettings.SourceMeshIndex >= 0 && metadata->MeshSettings.SourceMeshIndex >= 0 &&
+                                     parsedFor->SourceFilePath == metadata->SourceFilePath && !VoxImporter::IsVoxFile(sourcePath) &&
+                                     parsedFor->MeshSettings.ImportSkinWeights == metadata->MeshSettings.ImportSkinWeights;
+            if (!readAlready)
+            {
+                model = std::make_unique<ParsedModel>();
+                parsedFor = metadata;
+                model->Hash = HashSource(sourcePath);
+                // A .vox gives what the glTF parser gives (static meshes and nodes only); its palette textures are named after the materials.
+                model->Meshes = VoxImporter::IsVoxFile(sourcePath)
+                    ? VoxImporter::ParseToMeshData(sourcePath, assetDirectory, MaterialBase(*metadata), metadata->MeshSettings, model->Materials, model->Nodes, model->Geometry)
+                    : ParseGltfToMeshData(sourcePath, model->Materials, model->ExtractedSkeleton, model->Animations, model->Lights, model->Nodes, model->Cameras,
+                                          &model->Geometry);
+                if (!model->Meshes.empty())
+                {
+                    if (!metadata->MeshSettings.ImportSkinWeights)
+                        ConvertSkinnedToStatic(model->Nodes, model->Geometry);
+                    else
+                        UnifySkins(model->ExtractedSkeleton, model->Meshes, model->Materials, model->Geometry, model->Nodes);
+                }
+            }
+            if (model->Meshes.empty())
+                NOX_CORE_WARN("MeshImporter::CookMesh - Failed to load or empty mesh at source path: {}", sourcePath.string());
+            cooked.push_back(!model->Meshes.empty() && CookParsed(assetDirectory, *metadata, *model));
+        }
+        return cooked;
+    }
+
+    bool MeshImporter::CookParsed(const std::filesystem::path& assetDirectory, const AssetMetadata& metadata, ParsedModel& model)
     {
         const std::filesystem::path cookedPath = assetDirectory / metadata.FilePath;
         const std::filesystem::path sourcePath = assetDirectory / metadata.SourceFilePath;
-        NOX_CORE_INFO("Cooking {} from {} to {}", VoxImporter::IsVoxFile(sourcePath) ? "MagicaVoxel" : "GLTF", sourcePath.string(), cookedPath.string());
-
-        std::vector<MaterialData> materialDataList;
-        std::vector<LightNodeData> lightDataList;
-        std::vector<MeshNodeData> nodeDataList;
-        std::vector<CameraNodeData> cameraDataList;
-        Skeleton extractedSkeleton;
-        std::vector<Ref<AnimationSequence>> extractedAnimations;
-
-        std::vector<PendingGeometry> pendingGeometry; // clusters are built below, after the import settings picked and merged the meshes
-        // A .vox gives what the glTF parser gives (static meshes and nodes only); its palette textures are named after the materials.
-        const std::filesystem::path materialBase = metadata.MeshSettings.MaterialBasePath.empty() ? metadata.FilePath : metadata.MeshSettings.MaterialBasePath;
-        std::vector<MeshData> meshDataList = VoxImporter::IsVoxFile(sourcePath)
-            ? VoxImporter::ParseToMeshData(sourcePath, assetDirectory, materialBase, metadata.MeshSettings, materialDataList, nodeDataList, pendingGeometry)
-            : ParseGltfToMeshData(sourcePath, materialDataList, extractedSkeleton, extractedAnimations, lightDataList, nodeDataList, cameraDataList,
-                                  &pendingGeometry);
-        if (meshDataList.empty())
-        {
-            NOX_CORE_WARN("MeshImporter::CookMesh - Failed to load or empty mesh at source path: {}", sourcePath.string());
-            return false;
-        }
+        const std::filesystem::path materialBase = MaterialBase(metadata);
+        std::vector<MeshData>& meshDataList = model.Meshes;
+        std::vector<MaterialData>& materialDataList = model.Materials;
+        std::vector<MeshNodeData>& nodeDataList = model.Nodes;
+        Skeleton& extractedSkeleton = model.ExtractedSkeleton;
+        std::vector<Ref<AnimationSequence>>& extractedAnimations = model.Animations;
+        std::vector<PendingGeometry>& pendingGeometry = model.Geometry;
+        std::vector<LightNodeData> lightDataList = model.Lights;
+        std::vector<CameraNodeData> cameraDataList = model.Cameras;
 
         // Import settings decide which meshes this asset holds (Unreal's static / skeletal split): a skeletal mesh
         // (.nmesh) the skinned meshes, a static mesh (.nsmesh) the rest. Lights and cameras belong to static meshes.
         // A per-mesh asset (SourceMeshIndex) holds one glTF mesh and nothing else.
         const MeshImportSettings& importSettings = metadata.MeshSettings;
-        if (!importSettings.ImportSkinWeights)
-            ConvertSkinnedToStatic(nodeDataList, pendingGeometry);
-        else
-            UnifySkins(extractedSkeleton, meshDataList, materialDataList, pendingGeometry, nodeDataList);
         const bool isStatic = metadata.Type == AssetType::StaticMesh;
         const bool singleMesh = importSettings.SourceMeshIndex >= 0;
         MeshSubset subset;
@@ -1805,7 +1937,7 @@ namespace Nox
         WriteMaterials(assetDirectory, materialBase, subset, cookedBefore);
 
         // Last: an interrupted cook leaves no hash, so the model is cooked again.
-        Utility::saveHashToFile(cookedPath.string() + ".hash", Utility::calcul_hash_streaming(sourcePath.string()));
+        SaveSourceHash(cookedPath, sourcePath, model.Hash);
         return true;
     }
 
@@ -1815,6 +1947,7 @@ namespace Nox
     {
         const std::filesystem::path sourcePath = assetDirectory / wholeFile.SourceFilePath;
         NOX_CORE_INFO("Cooking every {} mesh of {} into {}", skinned ? "skinned" : "static", sourcePath.string(), directory.generic_string());
+        const SourceHash sourceHash = HashSource(sourcePath); // (before it is read: a file saved meanwhile is cooked again)
 
         std::vector<MaterialData> materialDataList;
         std::vector<LightNodeData> lightDataList;
@@ -1844,7 +1977,6 @@ namespace Nox
         if (meshDataList.empty())
             return result;
 
-        const XXH128_hash_t sourceHash = Utility::calcul_hash_streaming(sourcePath.string());
         std::error_code error;
         std::filesystem::create_directories(assetDirectory / directory, error);
 
@@ -1920,7 +2052,7 @@ namespace Nox
                 ReplaceClipManifest(cookedPath, clips);
             }
             WriteMaterials(assetDirectory, wholeFile.FilePath, subset, cookedBefore);
-            Utility::saveHashToFile(cookedPath.string() + ".hash", sourceHash);
+            SaveSourceHash(cookedPath, sourcePath, sourceHash);
             result.push_back(std::move(split));
             if (done)
                 done->fetch_add(1);

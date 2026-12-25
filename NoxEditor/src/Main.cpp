@@ -14,11 +14,19 @@ extern "C" {
 
 #include "EditorButtonIcons.h"
 #include "EditorLayer.h"
+#include "ImportCommand.h"
 #include "ProjectManager/ProjectLibrary.h"
 #include "ProjectManager/ProjectManagerLayer.h"
 
 namespace Nox
 {
+    std::optional<int> RunCommand(const ApplicationCommandLineArgs& args)
+    {
+        if (args.HasSwitch("--import") || args.HasSwitch("--import-new"))
+            return RunImportCommand(args);
+        return std::nullopt;
+    }
+
     Application* CreateApplication(ApplicationCommandLineArgs args)
     {
         ApplicationSpecification spec;

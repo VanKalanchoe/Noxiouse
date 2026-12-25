@@ -23,6 +23,8 @@ extern "C" {
 
 namespace Nox
 {
+    std::optional<int> RunCommand(const ApplicationCommandLineArgs&) { return std::nullopt; }
+
     // The standalone player (docs/Runtime_And_Packaging_Plan_2026-10.md, R1): the engine without the editor -- no ImGui, no
     // panels, the scene rendered straight to the window. Usage: NoxRuntime [switches] [--project=]<project.nproj>
     // Networking (docs/Networking_Plan_2026-11.md, NET1; RuntimeLayer::StartNetworking):

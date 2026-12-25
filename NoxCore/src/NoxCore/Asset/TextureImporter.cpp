@@ -433,6 +433,22 @@ namespace Nox
         return file && ReadCookedHeader(*file, header) && WantsVirtualTexture(spec, header.Texture) == (header.Virtual != nullptr);
     }
 
+    bool TextureImporter::CookedFromSource(const std::filesystem::path& cookedPath, const std::filesystem::path& sourcePath, const TextureSpecification& spec)
+    {
+        XXH128_hash_t cookedHash{};
+        return Utility::loadHashFromFile(cookedPath.string() + ".hash", cookedHash) && XXH128_isEqual(TextureCookHash(sourcePath, spec), cookedHash) &&
+               CookedVirtualTextureMatches(cookedPath, spec);
+    }
+
+    bool TextureImporter::NeedsCook(const std::filesystem::path& assetDirectory, const AssetMetadata& metadata)
+    {
+        const std::filesystem::path sourcePath = GetTextureSourcePath(assetDirectory, metadata);
+        const std::filesystem::path cookedPath = GetCookedTexturePath(assetDirectory, metadata);
+        std::error_code error;
+        return IsCookableTextureSource(sourcePath) && std::filesystem::exists(sourcePath, error) &&
+               !(std::filesystem::exists(cookedPath, error) && CookedFromSource(cookedPath, sourcePath, metadata.TextureSpec));
+    }
+
     Ref<Texture2D> TextureImporter::ImportTexture2D(AssetHandle handle, const AssetMetadata& metadata)
     {
         const std::filesystem::path assetDirectory = Project::GetActiveAssetDirectory();
@@ -442,12 +458,7 @@ namespace Nox
         // A packaged game ships the cooked file without its source: with the source gone it is taken as it is.
         const bool sourceIsCooked = IsCookedTextureSource(sourcePath);
         const bool sourceExists = VFS::Exists(sourcePath);
-        const auto hashPath = cookedPath.string() + ".hash";
-        const XXH128_hash_t sourceHash = sourceIsCooked || !sourceExists ? XXH128_hash_t{} : TextureCookHash(sourcePath, metadata.TextureSpec);
-        XXH128_hash_t cookedHash{};
-        const bool cookedIsCurrent = sourceIsCooked || !sourceExists ||
-            (Utility::loadHashFromFile(hashPath, cookedHash) && XXH128_isEqual(sourceHash, cookedHash) &&
-             CookedVirtualTextureMatches(cookedPath, metadata.TextureSpec));
+        const bool cookedIsCurrent = sourceIsCooked || !sourceExists || CookedFromSource(cookedPath, sourcePath, metadata.TextureSpec);
 
         if (VFS::Exists(cookedPath) && cookedIsCurrent)
             return LoadTexture2D(cookedPath, metadata.TextureSpec);

@@ -114,6 +114,7 @@ file-reference
 
 ## What's New (November 2026)
 
+- **Import from the command line (2026-12-25).** `NoxEditor --import <project.nproj>` cooks every changed model and texture of a project and ends: no window, no graphics card (Godot's `--import`). `--import-new` also takes models that were never imported. A `.gltf` whose `.bin` alone changed is noticed now, in the editor too, and an asset registry that cannot be read is kept instead of written over.
 - **The same picture for less again: materials, lamps and glass (2026-12-25).** With raster on Vulkan (RTX 3070, Raster High, 2560 x 1392, no upscaler) the slowest place of a lab with 41 lamps went from 13.4 to 10.3 ms on the graphics card (74 to about 95 frames a second), a street view of the Bistro scene from 59 to 81; the picture is the same. Fixed: a scene could stay much too bright for up to half a minute after loading, because the light probes took glowing materials before their glow texture was there; switching to ray tracing with DirectX 12 ended the program.
 - **Auto exposure measures as Unreal does (2026-12-25).** The darkest and the brightest tenth of the picture no longer count: a dark room's black corners do not push the picture too bright, lamps do not pull it down. One pass instead of eight.
 - **Calmer edges with TAA (2026-12-25).** Thin bright lines (lamp strips, tile joints, metal trims) flickered without DLSS: 1.24 % of a still picture's pixels changed visibly from frame to frame, now 0.04 %.
