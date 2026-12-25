@@ -58,6 +58,11 @@ These three came next (below). Found on the way: lamp housings block their own l
   only in frames with area lights, the material resolve in a plain and a rest draw, mip feedback in a compute pass of its own.
 - **Tried, no gain, left out:** separate glass shaders for simple glass. They used fewer registers and were slower (1.0-1.6 against 0.6 ms).
 - **What is left of 10.3 ms:** lighting 2.2, SSGI 1.4, G-buffer 1.3, SSR 0.6, glass 0.6, GTAO 0.5, light probe capture 0.4 while they fill.
+- **Forward+ instead? No (measured 2026-12-25).** The bare lab without soft shadows takes 3.96 ms. The same passes and render targets with almost
+  no shader work in them: visibility 0.30, material resolve 0.27 (of 1.22), lighting 0.16 (of 1.20). So the design costs about 0.7 ms, the code
+  in the two shaders about 2 ms. (Not in the floor: fetching and interpolating the triangle.) John Hable measured the same way on an RTX 3070 at
+  1080p: big triangles forward 2.4 / visibility buffer 3.0 ms, triangles of about 10 pixels 5.2 / 4.2, of one pixel 15.0 / 8.9.
+  `GameProjects/ClosingTimeGodot/tools/exp_floor.py`, `exp_floor2.py`. Next: leaner material and lighting shaders for plain surfaces.
 - **DirectX 12** is still much slower than Vulkan: 19-21 ms in the same place. It still copies the settings and instance data. Not looked into.
 
 ## Target
