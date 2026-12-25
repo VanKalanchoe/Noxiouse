@@ -157,6 +157,7 @@ namespace Nox
         // Upscaling / output / editor
         RGTexture DLSSOutput;
         RGTexture TAAHistory[2]; // the engine's TAA: last frame's result and this frame's (Renderer::addTAAPass)
+        RGTexture TAASwing[2]; // how the samples swing around TAA's result: their mean offset and mean distance (TAA.slang)
         RGBuffer TLAS;
         RGBuffer PickerStaging;
         RGBuffer PickerDepthStaging; // the depth of the picked pixel (the editor's measure tool)

@@ -2389,7 +2389,11 @@ struct PushConstantTAA
     uint32_t width;
     uint32_t height;
     uint32_t reset;         // 1: no usable history (first frame, resize, cut)
-    float blend;            // the weight of this frame where the history is valid (0.1: about ten frames)
+    float blend;            // the weight of this frame where the history is valid and nothing moves (0.05: about twenty frames)
+    float jitterX;          // the camera's sub-pixel offset this frame (UniformBufferObject::jitterOffset)
+    float jitterY;
+    uint32_t swingHistoryIndex; // last frame's swing of the samples around the result (TAA.slang)
+    uint32_t swingOutputIndex;  // storage slot of this frame's
     uint32_t pad0;
     uint32_t pad1;
     uint32_t pad2;

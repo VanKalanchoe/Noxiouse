@@ -73,6 +73,9 @@ tested since 2026-11-15 moved to "Closed" (the 2026-11-26 entry).
 
 Built items many of which the user has not tested yet (marked "untested"); the plan docs hold the details.
 
+- **2026-12-25 (built; `NoxToolsTest` 1307 checks; measured in NoxRuntime; untested by the user):** the user saw flicker and a too bright / too dark
+  lab beside Unreal and Godot. TAA without its flicker on thin bright lines (1.24 % of a still picture's pixels to 0.04 %), quality presets no longer
+  force Auto Exposure on, the shader cache deletes binaries unused for two weeks. SSGI's long steps read a smaller depth (0.81 to 0.55 ms).
 - **2026-12-24 (built; `NoxToolsTest` 1295 checks; measured in NoxRuntime; untested by the user):** raster speed indoors. RTX 3070, Raster High,
   2560 x 1392 with DLSS Quality, a lab with 65 lights: 44 -> 74 FPS at the slowest place, 94 -> 121 from above. Light grid, kept local
   shadow maps, light probes that leave out characters / small dark things / what keeps moving, characters culled by their pose, half

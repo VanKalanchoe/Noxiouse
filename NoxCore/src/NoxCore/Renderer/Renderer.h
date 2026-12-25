@@ -3013,6 +3013,7 @@ namespace Nox
         };
         std::array<PathTracerBuild, 2> m_pathTracerBuilds;
         std::filesystem::path m_shaderCacheDirectory;
+        std::future<void> m_shaderCachePrune; // deletes the cache's old versions beside the start (the destructor waits for it)
         nri::Pipeline m_ptEnvironmentBuildPipeline;
         nri::Pipeline m_ptEnvironmentReducePipeline;
         nri::Buffer m_pathTracerSBTBuffer{};

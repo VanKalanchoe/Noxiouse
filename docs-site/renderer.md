@@ -127,11 +127,11 @@ it in the same scene. Each one is selectable on its own in **Settings**, and the
 | :--- | :--- |
 | **Raster Low** | No ray tracing: shadow maps (sun cascades, local light atlas), SSAO, SSR, raster probe volume GI, DLSS Performance |
 | **Raster Medium** | + contact shadows, GTAO, DLSS Balanced |
-| **Raster High** | + SSGI, Auto Exposure, OIT (AVBOIT), DLSS Quality |
+| **Raster High** | + SSGI, OIT (AVBOIT), DLSS Quality |
 | **Ray Traced Low** | RT sun shadows (the 4 strongest lights a pixel, half RT resolution), screen-probe GI (24 px probes), SSAO, DLSS Performance |
 | **Ray Traced Medium** | + RT reflections, screen-probe GI (16 px), DLSS Balanced |
 | **Ray Traced High** | + RTAO, RT glass, DLSS Quality |
-| **Ray Traced Ultra** | High with every light shadowed, DLSS Ray Reconstruction, Auto Exposure, OIT |
+| **Ray Traced Ultra** | High with every light shadowed, DLSS Ray Reconstruction, OIT |
 | **Custom** | Keeps the settings as they are (no preset at start) |
 
 Two families, as games offer them: the **Raster** rungs trace no rays at all, the **Ray Traced** rungs are the hybrid renderer's. Until 2026-12-03 the presets were Low / Medium / High (all three ray traced) / Ray Traced (All) / Raster (All); a project saved with those names opens with Ray Traced Low / Medium / High / Ultra and Raster High. Raster High is the old Raster (All) without its ray-traced reflections: it uses SSR, which reflects only what is on screen (reflections move and vanish at the screen edges); turning **Ray Traced Reflections** on in Renderer Settings brings them back (the preset then shows Custom).
@@ -168,6 +168,8 @@ blur from the motion vectors, color grading LUT, vignette, film grain, chromatic
 - **Light probes after loading:** a glowing material counts as dark until its glow texture is there (`IsTextureStillLoading`), and probes to be captured again take turns with those never captured (`IrradianceVolumeState::RecaptureQueue`). Before, probes captured too early kept a far too bright picture until all others were done.
 - **Lamp shadow maps in two layers:** a view of the atlas in which something moves keeps a second map of what stands still. Each frame the part where something moved (`CoveredRect` in `ShadowAtlasTiles.h`) is copied from it and only the moving meshes are drawn over it. Nox Stats says how many views were drawn that way.
 - **Shadow edges only:** where the first six taps of the blocker search are all covered, the pixel is in full shadow and the rest is skipped.
+- **TAA** (`TAA.slang`, where no upscaler runs; ideas of Unreal's TAA / TSR, AMD's FSR 2 and Godot): the new sample is the 3 x 3 neighbourhood weighted by each sample's distance to the pixel's centre once the jitter is taken back; the history is clipped to the neighbourhood's colors (1.25 sigma); a second history (`TAA Swing`, RG16F: mean offset and mean distance of the samples from the result) tells flicker (back and forth: the box is widened) from a change (one side: clipped as before); a sample counts less the more its brightness differs. A still pixel takes 5 % of a new frame; after a sudden change 90 % of the picture follows within 0.1 s at 100 FPS.
+- **Shader cache clean-up:** a binary's name holds its source's hash, so a changed shader writes new files beside the old ones. Loading one marks it as used (its write time, once a day); after the compiler is created `nriPruneShaderCache` (NoxRHI, `Core/ShaderCacheFiles.h`) deletes on a thread of its own the versions not used for 14 days, never a stage's last two, never anything that is not a cached shader. Not in a packaged game or without a compiler.
 - **Half-Resolution Effects** (Renderer Settings, on with the raster presets): GTAO / SSAO and SSR trace one pixel of each 2 x 2 block, their filters fill the rest along depth and normals; the denoiser of the Screen-Space GI runs at that size too.
 - **Interface:** `UIScreenCoverage.h` finds the 32-pixel cells a UI document with a screen effect reaches; glow and effect run there only.
 - **DLSS model:** `NriUpscalerEvaluateDesc::model` (**Model** in Renderer Settings, `render.Upscaler quality fast` in the console): **Best** is NVIDIA's transformer model of the mode, **Fast** the convolutional preset E, 0.8 instead of 1.6 ms at 2560 x 1392 on an RTX 3070. NVIDIA calls preset E deprecated; a later DLSS library may replace it by its default.

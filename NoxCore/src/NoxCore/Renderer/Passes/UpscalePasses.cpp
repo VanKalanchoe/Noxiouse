@@ -206,10 +206,15 @@ namespace Nox
         const RGTextureHistory history = m_renderGraph.GetHistoryTexture("TAA History", desc, 2);
         resources.TAAHistory[0] = history.Textures[0];
         resources.TAAHistory[1] = history.Textures[1];
+        RGTextureDesc swingDesc = desc;
+        swingDesc.Format = NRI_FORMAT_R16G16_SFLOAT;
+        const RGTextureHistory swing = m_renderGraph.GetHistoryTexture("TAA Swing", swingDesc, 2);
+        resources.TAASwing[0] = swing.Textures[0];
+        resources.TAASwing[1] = swing.Textures[1];
         const uint32_t readIndex = m_taaHistoryIndex;
         const uint32_t writeIndex = 1 - readIndex;
         m_taaHistoryIndex = writeIndex;
-        const bool reset = m_isFirstFrame || history.WasReset || !m_taaRanLastFrame || m_renderGraph.WasHistoryReset(DLSSHistoryKey);
+        const bool reset = m_isFirstFrame || history.WasReset || swing.WasReset || !m_taaRanLastFrame || m_renderGraph.WasHistoryReset(DLSSHistoryKey);
         m_taaRanLastFrame = true;
         frame.taaAdded = true;
         frame.taaWriteIndex = writeIndex;
@@ -221,7 +226,9 @@ namespace Nox
                 builder.Read(resources.Depth);
                 builder.Read(resources.GBufferVelocity);
                 builder.Read(resources.TAAHistory[readIndex]);
+                builder.Read(resources.TAASwing[readIndex]);
                 builder.Write(resources.TAAHistory[writeIndex], RGTextureAccess::StorageWrite);
+                builder.Write(resources.TAASwing[writeIndex], RGTextureAccess::StorageWrite);
             },
             [this, res = &resources, readIndex, writeIndex, reset](RGPassContext& context)
             {
@@ -234,7 +241,11 @@ namespace Nox
                 push.width = m_frame.renderExtent.width;
                 push.height = m_frame.renderExtent.height;
                 push.reset = reset ? 1u : 0u;
-                push.blend = 0.1f;
+                push.blend = 0.05f;
+                push.jitterX = uniformData.jitterOffset.x;
+                push.jitterY = uniformData.jitterOffset.y;
+                push.swingHistoryIndex = uniformData.imageHeapIndexOffset + context.Slot(res->TAASwing[readIndex]);
+                push.swingOutputIndex = context.StorageSlot(res->TAASwing[writeIndex]);
 
                 nri::CommandBuffer& cmd = context.Cmd();
                 cmd.bindPipeline(NRI_PIPELINE_BIND_POINT_COMPUTE, m_taaPipeline);

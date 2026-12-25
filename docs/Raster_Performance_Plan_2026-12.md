@@ -89,6 +89,11 @@ These three came next (below). Found on the way: lamp housings block their own l
   running lab with its mobs, none waiting. Nothing to win; measure 25 s after a start. The same view 25 s after a start: 10.4 ms on average.
 - **Single frames mislead:** about 0.5 ms wanders from pass to pass (Forward 3D 0.02 or 0.67, SSGI 0.82 or 1.55), most likely other programs' work on the
   graphics card. Compare averages (`tools/series.sh` in ClosingTimeGodot takes them several times in one start).
+- **Did the pictures skew the measurements? (checked, yes a little)** The lamps sat in their housings and lit less than Unreal's and Godot's (their housings
+  let the light through): with the light in the housing's opening, as the game has it now, deferred lighting takes 2.99 ms instead of 2.2 and the firing
+  desk 10.6 ms (94 FPS). The earlier comparison flatters ours by about 0.8 ms. Raster High also forced Auto Exposure on: other brightness, not other
+  work (0.07 ms). Old files in `shader_cache` (3.9 GB) cost disk space only: a binary is found by its name, not by a search. TAA without its flicker:
+  0.33 ms (0.29).
 - **SSGI's rays read a smaller depth (built):** steps further apart than 4 pixels read SSR's closest-depth pyramid, a level smaller than the step is long
   (at most a sixteenth of the size). Fastest frames: 0.81 to 0.55 ms at the firing desk. Pictures 27 s after the start: 0.37 of 255 apart on
   average, two unchanged runs 0.31. Always a quarter of the size was as fast and further off (0.41). Without SSR the pass builds a pyramid of its own.

@@ -1182,6 +1182,17 @@ namespace Nox
             m_startupScreen->Draw(true);
         }
         createCompiler();
+        // Every change of a shader leaves its former binaries in the cache: those not loaded for two weeks go, beside the start. Never a
+        // packaged game's: what it shipped is all it has.
+        if (m_shaderCompiler.canCompile() && !VFS::HasMounts())
+        {
+            m_shaderCachePrune = std::async(std::launch::async, [cache = m_shaderCacheDirectory.string()]()
+            {
+                uint64_t bytes = 0;
+                if (const uint32_t files = nriPruneShaderCache(cache.c_str(), 14, 2, &bytes))
+                    NOX_CORE_INFO("Shader cache: {} old files deleted ({:.0f} MB)", files, static_cast<double>(bytes) / (1024.0 * 1024.0));
+            });
+        }
         // The forward shader is the slowest module by far (~13 s) and many pipelines use it (transparent lit, AVBOIT, probe
         // captures, extra views): it starts compiling first, so it is done by the time they need it instead of being picked at random.
         const std::array<std::string_view, 1> precompileSources = { "assets/shaders/Material_TransparentLit_Mesh.slang" };
@@ -1437,7 +1448,6 @@ namespace Nox
             bool HalfResolutionEffects = false; // GTAO, SSR and the SSGI's denoiser at half the width and height
             uint32_t FogCellPixels = 8;         // volumetric fog: pixels a froxel is wide
             bool RayReconstruction = true; // DLSS Ray Reconstruction denoises the RT effects (where the GPU has it)
-            int AutoExposure = -1;         // the viewport's Auto Exposure: 1 on, -1 left as it is
             int OIT = -1;                  // order-independent transparency: 0 off, 1 weighted blended, 2 AVBOIT, -1 left as it is
         };
 
@@ -1479,7 +1489,6 @@ namespace Nox
                 preset.ContactShadows = true;
                 preset.AmbientOcclusion = Renderer::SSAOMethod::GTAO;
                 preset.SSGI = true;
-                preset.AutoExposure = 1;
                 preset.OIT = 2; // AVBOIT
                 break;
             // Direct light: the loop on every rung (ReSTIR DI stays selectable; the user found it broken, 2026-10-19).
@@ -1499,10 +1508,9 @@ namespace Nox
                 preset.RTRefraction = true;
                 break;
             case Renderer::RenderQuality::RayTracedUltra:
-                // Everything traced at full resolution, DLSS Ray Reconstruction, Auto Exposure (High's features, every light shadowed).
+                // Everything traced at full resolution, DLSS Ray Reconstruction (High's features, every light shadowed).
                 preset.RTAO = true;
                 preset.RTRefraction = true;
-                preset.AutoExposure = 1;
                 preset.OIT = 2; // AVBOIT
                 break;
             default:
@@ -1558,8 +1566,7 @@ namespace Nox
         setSSGIEnabled(preset.SSGI);
         setHalfResolutionEffects(preset.HalfResolutionEffects);
         setVolumetricFogCellPixels(preset.FogCellPixels);
-        if (preset.AutoExposure >= 0)
-            setViewportAutoExposure(preset.AutoExposure != 0);
+        // (never the exposure: the camera's, the same picture on every rung)
         if (preset.OIT >= 0)
         {
             setOITEnabled(preset.OIT != 0);
@@ -1575,7 +1582,7 @@ namespace Nox
 
     Renderer::RenderQuality Renderer::GetCurrentQuality() const
     {
-        // The most specific first (Ray Traced Ultra differs from Ray Traced High only by Ray Reconstruction, Auto Exposure and OIT).
+        // The most specific first (Ray Traced Ultra differs from Ray Traced High only by Ray Reconstruction and OIT).
         for (RenderQuality quality : { RenderQuality::RayTracedUltra, RenderQuality::RasterHigh, RenderQuality::RasterMedium, RenderQuality::RasterLow,
                                        RenderQuality::RayTracedLow, RenderQuality::RayTracedMedium, RenderQuality::RayTracedHigh })
         {
@@ -1583,15 +1590,14 @@ namespace Nox
             const bool upscaleMatches = !isDLSSSupported() || (m_dlssEnabled && m_dlssMode == preset.Upscale);
             const bool rrMatches = !isDLSSSupported() || !isDLSSRayReconstructionSupported() || m_dlssRayReconstructionEnabled == preset.RayReconstruction;
             const bool ssaoMatches = preset.RTAO ? m_rtaoEnabled : (m_ssaoEnabled && m_ssaoMethod == preset.AmbientOcclusion);
-            const bool exposureMatches = (preset.AutoExposure < 0 || m_viewportAutoExposure == (preset.AutoExposure != 0)) &&
-                                         (preset.OIT < 0 || (m_oitEnabled == (preset.OIT != 0) &&
-                                                             (preset.OIT == 0 || (m_oitMethod == OITMethod::AVBOIT) == (preset.OIT == 2))));
+            const bool oitMatches = preset.OIT < 0 || (m_oitEnabled == (preset.OIT != 0) &&
+                                                               (preset.OIT == 0 || (m_oitMethod == OITMethod::AVBOIT) == (preset.OIT == 2)));
             if (!m_pathTracingEnabled && m_shadowsEnabled && m_rayTracingEnabled == preset.RayTracing && m_rayTracingShadows == preset.RTShadows &&
                 m_rayTracingReflections == preset.RTReflections && ssaoMatches && m_diffuseGIMode == preset.DiffuseGI &&
                 m_directLightingMode == preset.DirectLighting && m_rtRefractionEnabled == preset.RTRefraction && upscaleMatches &&
                 m_rtSubsample == preset.RTDivisor && m_shadowRayLightLimit == preset.ShadowRayLights &&
                 m_sunShadowMode == preset.SunShadows && m_localShadowMode == preset.LocalShadows && m_contactShadows == preset.ContactShadows &&
-                m_ssrEnabled == preset.SSR && m_ssgiEnabled == preset.SSGI && rrMatches && exposureMatches)
+                m_ssrEnabled == preset.SSR && m_ssgiEnabled == preset.SSGI && rrMatches && oitMatches)
                 return quality;
         }
         return RenderQuality::Custom;

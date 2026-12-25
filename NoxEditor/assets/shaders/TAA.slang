@@ -6,6 +6,8 @@
 //   - the history read with a 5-tap Catmull-Rom filter (sharp under motion, unlike bilinear);
 //   - clipped to the box of the neighbourhood's colors (variance clipping in YCoCg): what the history holds that the pixel
 //     cannot show anymore (disocclusion, moving light) is pulled to the nearest plausible color instead of ghosting;
+//   - the new sample is the neighbourhood weighted by each sample's true distance to the pixel's centre (the jitter moved them all):
+//     a line one pixel thin no longer swings with the jitter;
 //   - blended in a tonemapped space (1 / (1 + luma)) so a few very bright samples do not flicker.
 
 float3 rgb_to_ycocg(float3 c)
@@ -51,6 +53,9 @@ float3 sample_history_catmull_rom(Texture2D<float4> history, SamplerState linear
     return max(result / max(weight, 1e-5), 0.0);
 }
 
+// How far the clip box is widened by the samples' swing around the result (their mean distance).
+static const float SwingWidth = 3.0;
+
 // Pulls a color towards the box's centre until it is inside the box.
 float3 clip_to_box(float3 color, float3 boxMin, float3 boxMax)
 {
@@ -73,6 +78,7 @@ void computeMain(uint3 tid : SV_DispatchThreadID, uniform PushConstantTAA pc)
     Texture2D<float> depth = Texture2D<float>.Handle(uint2(pc.depthIndex, 0));
     Texture2D<float2> velocity = Texture2D<float2>.Handle(uint2(pc.velocityIndex, 0));
     RWTexture2D<float4> output = RWTexture2D<float4>.Handle(uint2(pc.outputIndex, 0));
+    RWTexture2D<float2> swingOutput = RWTexture2D<float2>.Handle(uint2(pc.swingOutputIndex, 0));
 
     const int2 pixel = int2(tid.xy);
     const int2 last = int2(pc.width, pc.height) - 1;
@@ -83,6 +89,8 @@ void computeMain(uint3 tid : SV_DispatchThreadID, uniform PushConstantTAA pc)
     float nearestDepth = -1.0;
     int2 nearestPixel = pixel;
     float3 current = float3(0.0);
+    float3 filtered = float3(0.0);
+    float filterWeight = 0.0;
     for (int y = -1; y <= 1; ++y)
     {
         for (int x = -1; x <= 1; ++x)
@@ -94,7 +102,14 @@ void computeMain(uint3 tid : SV_DispatchThreadID, uniform PushConstantTAA pc)
             c = min(c, 60000.0);
             if (x == 0 && y == 0)
                 current = c;
-            const float3 ycocg = rgb_to_ycocg(c / (1.0 + luma(c)));
+            const float3 mapped = c / (1.0 + luma(c));
+            // The jitter moved the image: what a pixel shows belongs `jitter` pixels back. A Gaussian close to the Blackman-Harris 3.3
+            // window, as Unreal's.
+            const float2 offset = float2(x, y) - float2(pc.jitterX, pc.jitterY);
+            const float w = exp(-2.29 * dot(offset, offset));
+            filtered += mapped * w;
+            filterWeight += w;
+            const float3 ycocg = rgb_to_ycocg(mapped);
             m1 += ycocg;
             m2 += ycocg * ycocg;
             const float d = depth.Load(int3(p, 0));
@@ -113,6 +128,7 @@ void computeMain(uint3 tid : SV_DispatchThreadID, uniform PushConstantTAA pc)
     if (pc.reset != 0 || pc.historyIndex == 0xFFFFFFFF || offscreen)
     {
         output[tid.xy] = float4(current, 1.0);
+        swingOutput[tid.xy] = float2(0.0, 0.0);
         return;
     }
 
@@ -122,19 +138,34 @@ void computeMain(uint3 tid : SV_DispatchThreadID, uniform PushConstantTAA pc)
     if (any(isnan(previous)) || any(isinf(previous)))
         previous = current;
 
-    // Variance clipping in the tonemapped YCoCg space (gamma 1.25).
+    const float2 motionPixels = abs(previousUV - uv) * size;
+    const float motion = max(motionPixels.x, motionPixels.y);
     const float3 mean = m1 / 9.0;
     const float3 sigma = sqrt(max(m2 / 9.0 - mean * mean, 0.0));
-    const float3 boxMin = mean - 1.25 * sigma;
-    const float3 boxMax = mean + 1.25 * sigma;
-    const float3 currentMapped = current / (1.0 + luma(current));
+    // Samples that swing back and forth around the result (a lamp strip thinner than a pixel is in one jitter's 3 x 3 pixels and not in
+    // the next) are flicker: the box is widened by that swing, or it would cut the line off the history again and again. Samples that
+    // all lie on one side (a moving shadow, a light switched on) are a change: their mean offset is as large as their mean distance,
+    // nothing is left to widen the box, and the history follows at once. (Unreal's TSR and AMD's FSR 2 tell the two apart by a
+    // history of the brightness as well.)
+    Texture2D<float2> swingHistory = Texture2D<float2>.Handle(uint2(pc.swingHistoryIndex, 0));
+    const float still = 1.0 - saturate(motion * 2.0);
+    float2 swing = swingHistory.SampleLevel(linearClamp, previousUV, 0) * still;
+    if (any(isnan(swing)))
+        swing = float2(0.0);
+    const float3 extent = 1.25 * sigma + SwingWidth * max(swing.y - abs(swing.x), 0.0);
+    const float3 boxMin = mean - extent;
+    const float3 boxMax = mean + extent;
+    const float3 currentMapped = filtered / filterWeight;
     float3 previousMapped = previous / (1.0 + luma(previous));
+    const float offset = luma(currentMapped) - luma(previousMapped); // (from the history as it was: the clip would hide the swing)
+    swingOutput[tid.xy] = lerp(swing, float2(offset, abs(offset)), 0.1);
     previousMapped = ycocg_to_rgb(clip_to_box(rgb_to_ycocg(previousMapped), boxMin, boxMax));
 
     // More of the new sample where the pixel moved a lot (the history is resampled, softer each time).
-    const float2 motionPixels = abs(previousUV - uv) * size;
-    const float blend = lerp(saturate(pc.blend), 0.25, saturate(max(motionPixels.x, motionPixels.y) / 32.0));
-    const float3 resultMapped = lerp(previousMapped, currentMapped, blend);
+    const float blend = lerp(lerp(saturate(pc.blend), 0.1, saturate(motion * 2.0)), 0.25, saturate(motion / 32.0));
+    // The more a sample differs from the (clipped) history, the less it counts: the rest of the flicker, as Godot's TAA does it.
+    const float alike = 1.0 - saturate(abs(luma(currentMapped) - luma(previousMapped)));
+    const float3 resultMapped = lerp(previousMapped, currentMapped, blend * alike * alike);
     const float3 result = resultMapped / max(1.0 - luma(resultMapped), 1e-4);
     output[tid.xy] = float4(max(result, 0.0), 1.0);
 }
