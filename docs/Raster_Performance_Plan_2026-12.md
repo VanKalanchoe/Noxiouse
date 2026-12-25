@@ -63,6 +63,13 @@ These three came next (below). Found on the way: lamp housings block their own l
   in the two shaders about 2 ms. (Not in the floor: fetching and interpolating the triangle.) John Hable measured the same way on an RTX 3070 at
   1080p: big triangles forward 2.4 / visibility buffer 3.0 ms, triangles of about 10 pixels 5.2 / 4.2, of one pixel 15.0 / 8.9.
   `GameProjects/ClosingTimeGodot/tools/exp_floor.py`, `exp_floor2.py`. Next: leaner material and lighting shaders for plain surfaces.
+- **Where the material resolve's 1.22 ms go (bare lab, cut off after each part):** passes and targets 0.27, finding the triangle and its UVs about
+  0.05, colour + roughness 0.2, everything after 0.7: the normal map, its two extra reads for specular anti-aliasing, occlusion, emission. Virtual
+  textures are 0.2 of it (without them 1.02; the floor is one, from 4096 x 4096 texels up). Anisotropic filtering (16x) is 0.2. Debug views, vertex colours and
+  specular-glossiness cost nothing measurable. Tried, no gain, left out: a draw of its own for plain pixels with a virtual texture (1.16;
+  with all effects 1.45 against 1.34). Next: fewer reads per virtual texture (each of five reads filters two mips by hand), a smaller G-buffer (56 bytes a
+  pixel, 16 of them lobes a plain pixel has not).
+- **Godot with 16x anisotropic materials** (`--aniso`; imported materials do not ask for it): 2.05 instead of 1.98 ms. The comparison stands.
 - **DirectX 12** is still much slower than Vulkan: 19-21 ms in the same place. It still copies the settings and instance data. Not looked into.
 
 ## Target

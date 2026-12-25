@@ -86,6 +86,7 @@ Built items many of which the user has not tested yet (marked "untested"); the p
   program (NoxRHI: a compute list asked for a graphics-only state).
 - **2026-12-25, open:** the same room in Godot takes 2.0 ms bare, ours 5.9 (`docs/Raster_Performance_Plan_2026-12.md`, Compared with Godot); DirectX 12
   takes about twice as long as Vulkan there; a lamp's housing blocks its own light in our shadow maps (next, without making the lab brighter);
+  a texture's Virtual Texture setting (Auto / On / Off, `TextureSpec.virtualTexture`) is in the asset registry only, the editor has no field for it;
   DirectX 12 hung twice at the start with an unfinished build of that day, not again in 23 starts since.
 - **2026-12-25 (built; the look untested, the user checks it):** the sky takes the sun's full Intensity (it took 62 %, `Scene.cpp`
   `MakeSkyAtmosphereSettings`): sky, sky light and sun disc brighter in every scene with the procedural sky.
