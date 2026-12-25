@@ -25,6 +25,10 @@
   `docs-site/assets/docs-pages.js` with their Sphinx mirrors `docs-site/*.md` + `docs-site/index.md` (toctree, What's New), and new
   source files in `docs-site/assets/file-db.js`. Only what is built and say what is not yet. Check it renders (open the page in
   Chromium; table cells cannot contain `|`, even escaped).
+- **Every game project keeps a `Design.md` and commits in its own local git** (the user, 2026-12-25; Closing Time, the voxel world, the
+  factory game and every new one): what was done, what works, what is broken, what comes next, updated with each finished part and
+  committed together with it. Before starting or continuing work on a game, use the skill `game-project`
+  (`.claude/skills/game-project/SKILL.md`); an agent without skills reads that file. Agents started for a game are told the same.
 - **Checklist before every commit of a feature or fix** (the user asked for this in every session -- do not skip it):
   1. user manual page(s) in `manual-pages.js` updated (steps name the program; troubleshooting for what the user hit);
   2. technical page in `docs-pages.js` and its `docs-site/*.md` mirror updated together (same text), What's New in `index.md`;
