@@ -3713,6 +3713,87 @@ static void TestVoxelCoarseChunkMesh()
 
 // An endless world's saved edits compact too (2026-12-05; before, never: a chunk streamed out would have been snapshot empty) -- the
 // streamed-out edited chunks from the encodings the world keeps of them.
+// Glass voxels: air to what the bricks hold, faces of their own in the meshes, solid to everything else.
+static void TestVoxelGlass()
+{
+    using namespace VoxelWorldTest;
+    namespace Gpu = Nox::Voxel::Gpu;
+    SECTION("voxel glass");
+    VoxelMaterialTable table;
+    VoxelMaterial wall, pane;
+    wall.Name = "wall";
+    pane.Name = "pane";
+    pane.BaseColor = glm::vec4(0.6f, 0.8f, 0.9f, 0.25f);
+    pane.IOR = 1.3f;
+    const MaterialId stone = table.Add(wall), glass = table.Add(pane);
+    CHECK(!table.Get(stone).IsClear() && table.Get(glass).IsClear(), "only the pane is glass");
+    VoxelMaterialTable read;
+    std::string error;
+    CHECK(VoxelMaterialTable::Deserialize(table.Serialize(), read, error) && read.Get(glass) == table.Get(glass), "a glass material is saved and read back whole");
+
+    auto clear = std::make_shared<std::vector<uint8_t>>(std::vector<uint8_t>{ 0, 0, 1 });
+    const auto fill = [&](VoxelWorld& world, MaterialId window)
+    {
+        world.SetClear(clear);
+        for (int y = 0; y < 16; ++y) // (a wall across the border of two chunks, one voxel thick, a window in it)
+            for (int x = 56; x < 72; ++x)
+                world.SetVoxel(glm::ivec3(x, y, 20), x >= 60 && x < 68 && y >= 4 && y < 12 ? window : stone);
+    };
+    VoxelWorld world{ VoxelWorldSettings{} }, hole{ VoxelWorldSettings{} };
+    fill(world, glass);
+    fill(hole, Air);
+    CHECK(world.GetVoxel({ 63, 5, 20 }) == glass && world.Clone()->IsClear(glass), "the world keeps the glass voxel, a copy knows it is glass");
+    bool sameBricks = true;
+    for (int c = 0; c < 2; ++c)
+    {
+        const auto a = Gpu::PackChunk(world, { c, 0, 0 }), b = Gpu::PackChunk(hole, { c, 0, 0 });
+        sameBricks = sameBricks && a && b && *a->Paths == *b->Paths && a->SurfaceBricks == b->SurfaceBricks;
+        for (uint32_t brick = 0; sameBricks && brick < Gpu::BrickTableStride; ++brick)
+        {
+            const uint32_t ea = a->Entries[brick], eb = b->Entries[brick];
+            sameBricks = (ea & ~Gpu::EntryPayload) == (eb & ~Gpu::EntryPayload);
+            if (sameBricks && (ea & Gpu::EntryFull) != 0u)
+                for (uint32_t w = 0; w < Gpu::MaskWords; ++w)
+                    sameBricks = sameBricks && a->Bricks[(ea & Gpu::EntryPayload) + w] == b->Bricks[(eb & Gpu::EntryPayload) + w];
+        }
+    }
+    CHECK(sameBricks, "the bricks hold a window as a hole, at every level (light and rays pass it)");
+    // Solid through and through but for a pane: what it covers is still drawn.
+    VoxelWorld block{ VoxelWorldSettings{} };
+    block.SetClear(clear);
+    block.Load({ 0, 0, 0 })->Fill(stone);
+    const size_t closed = Gpu::PackChunk(block, { 0, 0, 0 })->SurfaceBricks.size();
+    block.SetVoxel({ 28, 28, 28 }, glass);
+    CHECK(Gpu::PackChunk(block, { 0, 0, 0 })->SurfaceBricks.size() > closed, "the bricks around an enclosed glass voxel are drawn");
+
+    const auto area = [&](const VoxelWorld& of, MaterialId material, bool collision, int level)
+    {
+        size_t faces = 0;
+        for (int c = 0; c < 2; ++c)
+        {
+            std::vector<VoxelQuad> quads;
+            if (level > 0)
+                MeshCoarseChunk(*of.Find({ c, 0, 0 }), level, quads, true, of.Clear());
+            else
+                for (int p = 0; p < 8; ++p)
+                    MeshChunkPart(of, { c, 0, 0 }, { p & 1, (p >> 1) & 1, p >> 2 }, quads, !collision, collision);
+            for (const VoxelQuad& quad : quads)
+                faces += quad.Material == material ? size_t(quad.W) * quad.H : 0;
+        }
+        return faces;
+    };
+    CHECK(area(world, glass, false, 0) == 2 * 64, "a pane has its two sides, nothing against the frame or between its voxels");
+    CHECK(area(world, stone, false, 0) == area(hole, stone, false, 0), "the frame behind the glass keeps every face");
+    CHECK(area(world, glass, true, 0) == 2 * 64 && area(world, stone, true, 0) + 32 == area(hole, stone, true, 0), "collision: the pane closes the wall");
+    CHECK(area(world, stone, false, 1) == area(hole, stone, false, 1) && area(world, glass, false, 1) > 0, "coarse chunks: the same rule");
+    std::vector<VoxelQuad> quads;
+    MeshChunkPart(world, { 0, 0, 0 }, { 1, 0, 0 }, quads, true);
+    const VoxelPartMesh mesh = BuildPartMesh(quads, table, 1.0f, glm::ivec3(0), glm::ivec3(0), nullptr);
+    CHECK(mesh.Surfaces.size() == 2 && std::count_if(mesh.Surfaces.begin(), mesh.Surfaces.end(), [](const VoxelMeshSurface& s)
+          { return std::abs(s.Transparency - 0.75f) < 1e-5f && s.IOR == 1.3f; }) == 1, "the glass is a surface of its own with its transparency and IOR");
+    CHECK(VoxelCornerOpenness(world, glm::vec3(64, 8, 19), 4, 4.0f) == VoxelCornerOpenness(hole, glm::vec3(64, 8, 19), 4, 4.0f), "glass does not shade");
+}
+
 static void TestVoxelEndlessCompaction()
 {
     using namespace VoxelWorldTest;

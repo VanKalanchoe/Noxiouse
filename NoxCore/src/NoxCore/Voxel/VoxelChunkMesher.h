@@ -44,6 +44,7 @@ namespace Nox::Voxel
     // `cornerLevels`: each quad's corner light levels (VoxelQuad::Corners; faces with other levels do not merge) -- the chunk meshes'
     // corner occlusion; off (collision): every face 0xFF, the fewest quads.
     // `collision`: the world's passable materials (VoxelWorld::SetPassable: grass, flowers) count as air.
+    // Not for collision, glass (VoxelWorld::SetClear) keeps the opaque faces behind it, and has faces towards air only (VoxMesher's rule).
     void MeshChunkPart(const VoxelWorld& world, const glm::ivec3& chunk, const glm::ivec3& part, std::vector<VoxelQuad>& out,
                        bool cornerLevels = false, bool collision = false);
 
@@ -51,8 +52,9 @@ namespace Nox::Voxel
     // cells), level 2: 4^3 voxels (16^3 cells) -- in cell units, the chunk as one part. A cell is solid where any of its voxels is (as
     // the brick mips: a coarse surface encloses the fine one, so a neighbour drawn finer never shows a gap behind it), its material the
     // most common solid one (ties: the lower id). The chunk's border counts as air: its outer faces are always there, whatever level a
-    // neighbour is drawn at.
-    void MeshCoarseChunk(const VoxelChunk& chunk, int level, std::vector<VoxelQuad>& out, bool cornerLevels = false);
+    // neighbour is drawn at. `clear`: VoxelWorld::Clear (glass cells: the same rule as above).
+    void MeshCoarseChunk(const VoxelChunk& chunk, int level, std::vector<VoxelQuad>& out, bool cornerLevels = false,
+                         const std::vector<uint8_t>* clear = nullptr);
 
     // A quad's four corners (part-local voxel units, counter-clockwise seen from outside: the outward normal is
     // cross(c1 - c0, c2 - c0)) and its normal.
@@ -106,6 +108,8 @@ namespace Nox::Voxel
         float Roughness = 1.0f;
         float Metallic = 0.0f;
         glm::vec3 Emission{ 0.0f }; // colour x strength
+        float Transparency = 0.0f;  // glass (VoxelMaterial::IsClear): how clear, 0..1; 0: opaque
+        float IOR = 1.5f;           // (glass)
         std::vector<glm::vec3> Positions;
         std::vector<glm::vec3> Normals;
         std::vector<glm::vec4> Colors; // linear base colour (white on a textured surface: the texture replaces it)

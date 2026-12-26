@@ -5,6 +5,10 @@ What was finished, newest first: one entry per feature or fix, in words for the 
 
 ## December 2026
 
+- **Glass voxels (2026-12-26).** Colours with the **Glass** material in MagicaVoxel are see-through in a voxel world: light comes in, they are solid to walk against, can be dug and fall with
+  what they stand on. A pane reflects nothing, as in Minecraft; its colour tints what is behind it. Meshes are drawn as before. Tested with pictures from NoxRuntime (a cabin's windows from
+  both sides, a pane dug, a block of glass falling, a mesh scene before and after) and NoxToolsTest. Inside the cabin 145 frames a second in Raster High, 38 in Ray Traced High (RTX 3070, Vulkan,
+  1920 x 1080, no upscaler in raster). Not tested: the Chunk Meshes way of drawing. Reflecting glass on meshes beside a voxel world can lose the graphics device in ray tracing (R33 in the backlog).
 - **Inspector review and Irradiance Volume A (2026-12-26).** Preview All Components shows one scrollable sample entity. The Inspector shows probe counts, capture progress and inactive volumes. Prefab actions wrap at narrow widths. Checked in NoxEditor, the CPU preview and NoxToolsTest.
 
 - **Voxels flicker far less without an upscaler (2026-12-26).** TAA holds the edges of voxels about 50 frames instead of 20 while the picture stands still, and the screen-space GI

@@ -20,6 +20,8 @@ namespace Nox::Voxel
         material.BaseColor = glm::vec4(colour, source.IsTransparent() ? 1.0f - source.Transparency : 1.0f);
         material.Roughness = source.Roughness;
         material.Metallic = source.Metallic;
+        if (material.IsClear())
+            material.IOR = source.IOR;
         if (source.Type == Vox::MaterialType::Emit && source.Emission > 0.0f)
         {
             // The import's formula (VoxImporter.h): _emit x 2^(_flux + 1) x the Emission Scale.

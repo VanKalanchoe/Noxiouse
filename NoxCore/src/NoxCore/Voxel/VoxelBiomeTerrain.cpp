@@ -367,7 +367,7 @@ namespace Nox::Voxel
             }
             scenes[file] = std::move(scene);
         }
-        using Look = std::tuple<float, float, float, float, float, float, bool, bool, bool, std::string>;
+        using Look = std::tuple<float, float, float, float, float, float, float, float, bool, bool, bool, std::string>;
         std::map<Look, MaterialId> looks;
         auto build = [&](const std::vector<std::string>& files, bool solid, const std::string& what, const std::string& leafColors = {})
         {
@@ -418,7 +418,7 @@ namespace Nox::Voxel
                         look.Passable = !solid;
                         look.Leaves = leaves[index];
                         look.Trunk = hasLeaves && !look.Leaves;
-                        const Look key{ look.BaseColor.r, look.BaseColor.g, look.BaseColor.b, look.Roughness, look.Metallic, look.EmissionStrength,
+                        const Look key{ look.BaseColor.r, look.BaseColor.g, look.BaseColor.b, look.BaseColor.a, look.IOR, look.Roughness, look.Metallic, look.EmissionStrength,
                                         look.Passable, look.Leaves, look.Trunk, what };
                         MaterialId& id = looks[key];
                         if (id == Air)

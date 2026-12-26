@@ -17,6 +17,7 @@ namespace Nox::Voxel
         float Roughness = 1.0f;
         float Metallic = 0.0f;
         glm::vec3 Emission{ 0.0f };    // linear RGB
+        float IOR = 1.5f;              // how strongly glass bends what is seen through it (IsClear)
         float EmissionStrength = 0.0f; // the emissive colour's multiplier (as a mesh material's Emissive Strength)
         float Hardness = 1.0f;         // how long a brush takes to remove it (VX5); 0: removed at once
         std::string FootstepSurface;   // the footstep / impact sound surface (VX4)
@@ -30,6 +31,9 @@ namespace Nox::Voxel
         uint64_t BottomTexture = 0;
 
         bool IsEmissive() const { return EmissionStrength > 0.0f && (Emission.r > 0.0f || Emission.g > 0.0f || Emission.b > 0.0f); }
+        // Glass: something shows through it (2 % at least; less is rounding). Its voxels are drawn as see-through meshes of their own
+        // (VoxelChunkMeshes::Faces::Glass) and are not in the bricks; they stay solid to walk on, dig and build with.
+        bool IsClear() const { return BaseColor.a <= 0.98f; }
         bool operator==(const VoxelMaterial& other) const = default;
     };
 

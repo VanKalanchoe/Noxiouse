@@ -1156,7 +1156,9 @@ FSOutput shadeSurface<I : IInstance>(VSOutput vertIn, bool isFrontFace, PushCons
     // (A pane's own light only: what is behind it, traced or not, the pass before let through -- MESHLET_GLASS_ADD.)
     if (refraction && stackedGlass && (pushConstant.meshletCulling & MESHLET_GLASS_ADD) != 0)
         tracedWeight = 1.0;
-    const bool doTracedReflection = allowRayQuery && tracedReflectionWeight > 0.0 && ubo.brdfLutIndex != 0xFFFFFFFF;
+    // (Not for a surface that reflects nothing, Specular Strength 0: glass voxels.)
+    const bool doTracedReflection = allowRayQuery && tracedReflectionWeight > 0.0 && ubo.brdfLutIndex != 0xFFFFFFFF &&
+                                    any(specularColor + specularEnvironmentR90 > 0.0);
     const bool doTracedRefraction = allowRayQuery && refraction && !(stackedGlass && (pushConstant.meshletCulling & MESHLET_GLASS_ADD) != 0) && tracedWeight > 0.0;
     float3 tracedBehind = float3(0.0);
     if (doTracedReflection || doTracedRefraction)

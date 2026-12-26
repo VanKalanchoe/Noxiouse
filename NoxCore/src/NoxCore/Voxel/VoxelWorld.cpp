@@ -155,6 +155,7 @@ namespace Nox::Voxel
         copy->m_SecretLayer = m_SecretLayer;
         copy->m_Passable = m_Passable;
         copy->m_Leaves = m_Leaves;
+        copy->m_Clear = m_Clear;
         copy->m_Chunks.reserve(m_Chunks.size());
         for (const auto& [key, chunk] : m_Chunks)
             copy->m_Chunks.emplace(key, std::make_unique<VoxelChunk>(*chunk));

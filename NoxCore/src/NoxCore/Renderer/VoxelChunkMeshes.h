@@ -52,11 +52,15 @@ namespace Nox
         // (a world of its own replaces the old meshes), a few parts uploaded and registered each frame, edited parts replaced; not
         // wanted: their instances removed (the meshes kept for the next switch; edits still followed). rebound: the renderer dropped
         // every instance (another scene rendered).
-        // lightsOnly (VX11): Brick Boxes or Compute Rays draw the world and rays meet it as boxes (VoxelRayScene.h) -- only the faces of
-        // glowing voxels are meshed, in the ray tracing scene only: the light sampling picks its points on triangles. Chunks without a
+        // faces: which are meshed. All: Chunk Meshes draw the world. Glowing (VX11): Brick Boxes or Compute Rays draw it and rays meet it as
+        // boxes (VoxelRayScene.h) -- only the faces of glowing voxels are meshed, in the ray tracing scene only: the light sampling picks its points on triangles. Chunks without a
         // glowing material take no part. Their levels switch where the boxes' do (at the end of the bricks' fade band, 1.25 LOD Distance).
+        // Glass: with those two again, the glass voxels (VoxelMaterial::IsClear), which the bricks leave out: see-through meshes at full detail.
+        enum class Faces : uint8_t { All, Glowing, Glass };
+        // A glass surface's see-through settings (none for an opaque one; the falling pieces' sections use it too).
+        static void ApplyGlass(MaterialData& material, const Voxel::VoxelMeshSurface& surface);
         void Sync(Renderer& renderer, const std::shared_ptr<const Voxel::VoxelSceneWorld>& world, bool wanted, int32_t entityID, bool rebound,
-                  bool lightsOnly = false);
+                  Faces faces = Faces::All);
 
         // The world these meshes show was edited (Scene::OnVoxelWorldEdited: every edit path), or replaced by its editable copy with the
         // same voxels before the edit (`world`: the scene's world now). The parts it changed are meshed again at the next Sync.
@@ -132,14 +136,14 @@ namespace Nox
 
         using TexturePaths = ankerl::unordered_dense::map<uint64_t, std::string>;
         static PartGeometry MeshPart(const Voxel::VoxelMeshState& state, const Voxel::VoxelSceneWorld& world, const Voxel::VoxelPart& part,
-                                     const TexturePaths* textures, bool lightsOnly);
+                                     const TexturePaths* textures, Faces faces);
         // A chunk's coarse mesh at `level` (1, 2), watertight within itself (its own corner set).
         static PartGeometry MeshCoarse(const Voxel::VoxelSceneWorld& world, const glm::ivec3& chunk, const Voxel::VoxelChunk& data, int level,
-                                       const TexturePaths* textures, bool lightsOnly);
+                                       const TexturePaths* textures, Faces faces);
         // The renderer's submeshes for a mesh (one per surface class), with clusters.
         static void FillGeometry(PartGeometry& geometry, const Voxel::VoxelPartMesh& mesh, const glm::dvec3& corner, const TexturePaths* textures,
-                                 bool lightsOnly);
-        // Whether a chunk takes part: every one, or with m_LightsOnly those whose palette has a glowing material.
+                                 Faces faces);
+        // Whether a chunk takes part: every one, or with m_Faces those whose palette has a glowing or a glass material.
         bool TakesPart(const Voxel::VoxelChunk* chunk) const;
         void Release(Renderer* renderer);
         // `fine`: the chunks drawn at full detail (null: all); `coarse`: the others with their level.
@@ -202,7 +206,7 @@ namespace Nox
         ankerl::unordered_dense::map<uint64_t, ChunkLevel> m_Levels; // chunk key -> the level it is drawn at (every loaded chunk)
         Voxel::ChunkFilter m_FineFilter;                        // the meshing state's chunks: those at level 0
         float m_LodVoxels = 0.0f;                               // Renderer Settings' LOD Distance (voxels); 0: off
-        bool m_LightsOnly = false;                              // the glowing faces only, registered ray traced only (Sync)
+        Faces m_Faces = Faces::All;                             // (Sync; the glowing ones are registered ray traced only)
         // A replaced part's old mesh while its new one waits for its BLAS (VX7): kept in the ray tracing scene (ray traced only, if it
         // was drawn) so the rays never miss the part; removed once the new mesh is traced.
         struct Fading

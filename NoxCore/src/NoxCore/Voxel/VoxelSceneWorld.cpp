@@ -145,6 +145,17 @@ namespace Nox::Voxel
             }
         }
 
+        // The table is complete now: which materials are glass.
+        auto clear = std::make_shared<std::vector<uint8_t>>(m_Table.Size(), uint8_t(0));
+        bool anyClear = false;
+        for (size_t id = 1; id < m_Table.Size(); ++id)
+        {
+            (*clear)[id] = m_Table.Get(static_cast<MaterialId>(id)).IsClear();
+            anyClear = anyClear || (*clear)[id] != 0;
+        }
+        if (anyClear)
+            m_World->SetClear(std::move(clear));
+
         // Block textures (by material name; a stamped model's materials are "<file name> <palette index>").
         for (const VoxelBlockTexture& block : m_Desc.BlockTextures)
         {
@@ -1377,7 +1388,7 @@ namespace Nox::Voxel
                 const VoxelWorldSettings settings = m_World->Settings();
                 if (!m_Workers)
                     m_Workers = std::make_unique<VoxelWorkers>(std::max(1u, std::min(VoxelBuildThreads() - 1u, 8u)));
-                auto task = std::make_shared<std::packaged_task<std::vector<StreamedChunk>()>>([generator, column, secret, minY, maxY, settings,
+                auto task = std::make_shared<std::packaged_task<std::vector<StreamedChunk>()>>([generator, column, secret, minY, maxY, settings, clear = m_World->ClearShared(),
                                                                                                cancel = m_Cancel]()
                 {
                     std::vector<StreamedChunk> chunks;
@@ -1387,6 +1398,7 @@ namespace Nox::Voxel
                     const int32_t low = std::max(FloorDiv(heights.MinSurface, ChunkSize) - 1, minY);
                     const int32_t high = std::min(FloorDiv(heights.MaxContent, ChunkSize), maxY);
                     VoxelWorld local(settings); // (the column alone: its chunks see each other, the rest is air to the surface test)
+                    local.SetClear(clear);
                     for (int32_t y = low; y <= high; ++y)
                     {
                         StreamedChunk chunk;

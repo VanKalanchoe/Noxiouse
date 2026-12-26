@@ -67,6 +67,13 @@ namespace Nox::Voxel
         std::shared_ptr<const std::vector<uint8_t>> LeavesShared() const { return m_Leaves; }
         bool IsLeaf(MaterialId material) const { return m_Leaves && material < m_Leaves->size() && (*m_Leaves)[material] == Leaf; }
 
+        // Which materials are glass (by id; VoxelMaterial::IsClear): left out of what the bricks draw, shade and trace (Gpu::PackChunk) and
+        // of the opaque faces' neighbours (MeshChunkPart); null: none. Clones copy it.
+        void SetClear(std::shared_ptr<const std::vector<uint8_t>> clear) { m_Clear = std::move(clear); }
+        const std::vector<uint8_t>* Clear() const { return m_Clear.get(); }
+        std::shared_ptr<const std::vector<uint8_t>> ClearShared() const { return m_Clear; }
+        bool IsClear(MaterialId material) const { return m_Clear && material < m_Clear->size() && (*m_Clear)[material] != 0; }
+
         // World voxel coordinates. Get: Air where no chunk is loaded. Set: loads the chunk first; ignored outside the vertical limits.
         MaterialId GetVoxel(const glm::ivec3& voxel) const;
         void SetVoxel(const glm::ivec3& voxel, MaterialId material);
@@ -90,6 +97,7 @@ namespace Nox::Voxel
         bool m_SecretLayer = true;
         std::shared_ptr<const std::vector<uint8_t>> m_Passable;
         std::shared_ptr<const std::vector<uint8_t>> m_Leaves;
+        std::shared_ptr<const std::vector<uint8_t>> m_Clear;
         ankerl::unordered_dense::map<uint64_t, std::unique_ptr<VoxelChunk>> m_Chunks;
         ankerl::unordered_dense::map<uint64_t, std::unique_ptr<ColumnHeights>> m_Columns; // key: ChunkKey(x, 0, z)
     };

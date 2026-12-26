@@ -882,6 +882,7 @@ namespace Nox
         entt::entity m_VoxelCollisionOwner = entt::null;
         // The world as chunk meshes while Renderer Settings > Voxel Primary Visibility is Chunk Meshes (SyncGpuScene; shared with Play).
         std::shared_ptr<VoxelChunkMeshes> m_VoxelChunkMeshes;
+        std::shared_ptr<VoxelChunkMeshes> m_VoxelGlass; // the glass voxels beside Brick Boxes / Compute Rays (null: the world has had none)
         std::unique_ptr<InstanceBatches> m_InstanceBatches; // scripts' instance batches (SyncGpuScene registers them)
         std::shared_ptr<VoxelFarLandMeshes> m_VoxelFarLand; // the land beyond an endless world's View Distance (shared with Play)
         std::chrono::steady_clock::time_point m_VoxelStreamSlowLog{}; // (a slow streaming step logged at most once a second)

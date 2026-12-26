@@ -100,6 +100,8 @@ without NoxUI). UI Studio has no fields yet for a picture's region, nine-slice, 
 | R12 | Scenes and prefabs as binary files in a packaged game | text, only world cells are binary. Measure first |
 | T1 | Tests on macOS in GitHub's builds; tests that draw pictures there | Windows only, no graphics card |
 | R31 | An installer for the editor | `cmake --install` makes a folder |
+| R34 | The cabin of VoxelWorld is very dark and red inside in Ray Traced High | Seen 2026-12-26 once the voxel versions of the ray tracing passes run; the same with open windows, so not from the glass. Raster High is much lighter. Not looked into |
+| R33 | Ray traced, a scene with a voxel world and reflecting glass (transmission) loses the graphics device (Vulkan, RTX 3070) | Found 2026-12-26 with VoxelWorld's cabin windows, Ray Traced High, three of three starts; Windows logs LiveKernelEvent 141. Open windows and glass without reflection (Specular Strength 0, what glass voxels have now) run. So it is the reflection ray of `Material_TransparentLit_Mesh.slang` (`tracedRefraction`, `traceRefractionRay`) in its voxel version. Glass meshes in a voxel world are not tested, expected to do the same. Cause not found |
 
 ## 7. Voxels, audio, animation
 
@@ -107,7 +109,6 @@ without NoxUI). UI Studio has no fields yet for a picture's region, nine-slice, 
 |---|---|
 | VX-T | Never run: voxels in ray tracing on Direct3D 12 and Metal; voxels in a packaged game; Import As: Voxel Model by hand |
 | VX-O | Corner shading in extra views and probe captures; Traced Occlusion there, on Chunk Meshes and on the far land; own metal, roughness and glow per voxel from glTF; models over 256 voxels a side |
-| VX-G | Glass voxels in a voxel world are drawn solid (the user wants real glass windows in VoxelWorld's cabin) | The material keeps its opacity (`VoxelStamp.cpp`), nothing draws it; `.vox` files as static meshes have see-through glass. Idea: a chunk's glass voxels as a mesh of their own through the see-through mesh pass, left out of the bricks' picture, still solid to walk on and dig |
 | MS | Music: SoundFont instruments, Step Sequencer and Drum Kit nodes (`Music_Studio_Plan_2026-12.md`); NoxStudio on the newest NoxAudio (`19a2f9d`) |
 | C9 | Stair animations: needs a character with stair clips |
 

@@ -158,6 +158,21 @@ namespace Nox::Voxel
             return;
         const std::vector<uint8_t>* passable = collision ? world.Passable() : nullptr;
         const std::vector<uint8_t>* leaves = collision ? world.Leaves() : nullptr;
+        // Drawn: the glass apart, the same way -- what lies behind it needs its faces, and glass has none against what it touches.
+        if (!collision && world.Clear() && std::any_of(chunk->Palette().begin(), chunk->Palette().end(), [&world](MaterialId id) { return world.IsClear(id); }))
+        {
+            MeshPartWithout(world, *chunk, chunkPos, part, out, cornerLevels, world.Clear(), nullptr);
+            std::vector<VoxelQuad> all;
+            MeshPartWithout(world, *chunk, chunkPos, part, all, cornerLevels, nullptr, nullptr);
+            std::copy_if(all.begin(), all.end(), std::back_inserter(out), [&world](const VoxelQuad& quad) { return world.IsClear(quad.Material); });
+            return;
+        }
+        if (!collision)
+        {
+            // (Glass in the chunk next door only: the border is air to this part's opaque faces too.)
+            MeshPartWithout(world, *chunk, chunkPos, part, out, cornerLevels, world.Clear(), nullptr);
+            return;
+        }
         // Everything but the leaves first: a closed surface of its own, also under leaves (falling pieces go through leaves and must
         // meet the ground and the wood behind them) ...
         MeshPartWithout(world, *chunk, chunkPos, part, out, cornerLevels, passable, leaves);
@@ -269,7 +284,7 @@ namespace Nox::Voxel
     }
     }
 
-    void MeshCoarseChunk(const VoxelChunk& chunk, int level, std::vector<VoxelQuad>& out, bool cornerLevels)
+    void MeshCoarseChunk(const VoxelChunk& chunk, int level, std::vector<VoxelQuad>& out, bool cornerLevels, const std::vector<uint8_t>* clear)
     {
         level = std::clamp(level, 1, 2);
         const int32_t cell = 1 << level;                 // voxels a cell, per axis
@@ -340,18 +355,26 @@ namespace Nox::Voxel
                                 materials[cellIndex(c.x, c.y, c.z)] = values[best];
                             }
                 }
-        // The padded cube: cells at 1..cells, the border (and beyond the cells at level 2) air.
+        const auto isClear = [clear](MaterialId material) { return clear && material < clear->size() && (*clear)[material] != 0; };
+        const bool glass = clear && std::any_of(materials.begin(), materials.end(), isClear);
+        // The padded cube: cells at 1..cells, the border (and beyond the cells at level 2) air. With glass twice: the opaque cells, then
+        // every cell for the glass's faces.
+        for (int pass = 0; pass < (glass ? 2 : 1); ++pass)
+        {
         std::array<std::array<uint64_t, Padded * Padded>, 3> columns{};
         for (int32_t z = 0; z < cells; ++z)
             for (int32_t y = 0; y < cells; ++y)
             {
                 uint64_t row = 0;
                 for (int32_t x = 0; x < cells; ++x)
-                    if (materials[cellIndex(x, y, z)] != Air)
+                    if (const MaterialId material = materials[cellIndex(x, y, z)]; material != Air && (pass == 1 || !isClear(material)))
                         row |= 1ull << (x + 1);
                 columns[0][(y + 1) + Padded * (z + 1)] = row;
             }
-        MeshPaddedColumns(columns, [&](int32_t x, int32_t y, int32_t z) { return materials[cellIndex(x, y, z)]; }, out, cornerLevels);
+        std::vector<VoxelQuad> quads;
+        MeshPaddedColumns(columns, [&](int32_t x, int32_t y, int32_t z) { return materials[cellIndex(x, y, z)]; }, quads, cornerLevels);
+        std::copy_if(quads.begin(), quads.end(), std::back_inserter(out), [&](const VoxelQuad& quad) { return pass == 0 || isClear(quad.Material); });
+        }
     }
 
     glm::vec3 QuadNormal(uint8_t face)
@@ -522,7 +545,7 @@ namespace Nox::Voxel
             direction[(d + 2) % 3] = Around[i].y;
             float rayOpen = 1.0f;
             for (float t = 0.75f; t < reach; t = t * 1.25f + 0.6f)
-                if (world.GetVoxel(glm::ivec3(glm::floor(point + direction * t))) != 0)
+                if (const MaterialId material = world.GetVoxel(glm::ivec3(glm::floor(point + direction * t))); material != Air && !world.IsClear(material))
                 {
                     rayOpen = t / reach;
                     break;
@@ -541,7 +564,7 @@ namespace Nox::Voxel
         const glm::vec3 offset(partOriginVoxel - anchorVoxel); // whole voxels: exact in float
         // Surface classes: materials with the same roughness, metallic, emission and block texture (of the face) share a submesh (the
         // colour is per vertex; white where a texture replaces it).
-        using Key = std::tuple<float, float, glm::vec3, uint64_t>;
+        using Key = std::tuple<float, float, glm::vec3, uint64_t, float, float>;
         std::vector<Key> classes;
         ankerl::unordered_dense::map<uint32_t, uint32_t> classOf; // material * 8 + face -> class
         std::vector<glm::vec3> points;
@@ -553,7 +576,7 @@ namespace Nox::Voxel
             auto [found, inserted] = classOf.try_emplace(static_cast<uint32_t>(quad.Material) * 8u + quad.Face, 0u);
             if (inserted)
             {
-                const Key key(m.Roughness, m.Metallic, m.Emission * m.EmissionStrength, texture);
+                const Key key(m.Roughness, m.Metallic, m.Emission * m.EmissionStrength, texture, m.IsClear() ? 1.0f - m.BaseColor.a : 0.0f, m.IsClear() ? m.IOR : 1.5f);
                 const auto existing = std::find(classes.begin(), classes.end(), key);
                 found->second = static_cast<uint32_t>(existing - classes.begin());
                 if (existing == classes.end())
@@ -564,6 +587,8 @@ namespace Nox::Voxel
                     surface.Metallic = std::get<1>(key);
                     surface.Emission = std::get<2>(key);
                     surface.Texture = texture;
+                    surface.Transparency = std::get<4>(key);
+                    surface.IOR = std::get<5>(key);
                     mesh.Surfaces.push_back(std::move(surface));
                 }
             }

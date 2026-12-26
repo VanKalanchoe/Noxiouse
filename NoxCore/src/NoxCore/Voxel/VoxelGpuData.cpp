@@ -11,16 +11,42 @@ namespace Nox::Voxel::Gpu
 {
     namespace
     {
-        bool IsSolidBrick(const VoxelChunk& chunk, int32_t brick)
+        bool HasClear(const VoxelWorld& world, const VoxelChunk& chunk)
+        {
+            return world.Clear() && std::any_of(chunk.Palette().begin(), chunk.Palette().end(), [&world](MaterialId id) { return world.IsClear(id); });
+        }
+
+        // The chunk without its glass: what the bricks hold (glass is drawn as meshes: VoxelChunkMeshes).
+        std::unique_ptr<VoxelChunk> WithoutClear(const VoxelWorld& world, const VoxelChunk& chunk)
+        {
+            std::vector<MaterialId> voxels(static_cast<size_t>(ChunkSize) * ChunkSize * ChunkSize);
+            chunk.Read(voxels);
+            for (MaterialId& voxel : voxels)
+                if (world.IsClear(voxel))
+                    voxel = Air;
+            auto opaque = std::make_unique<VoxelChunk>();
+            opaque->Assign(voxels);
+            return opaque;
+        }
+
+        bool IsSolidBrick(const VoxelWorld& world, const VoxelChunk& chunk, int32_t brick)
         {
             const BrickKind kind = chunk.GetBrickKind(brick);
             if (kind == BrickKind::Uniform)
-                return true;
+                return !world.IsClear(chunk.GetBrickMaterial(brick));
             if (kind == BrickKind::Empty)
                 return false;
             for (uint64_t word : chunk.BrickOccupancy(brick))
                 if (word != ~0ull)
                     return false;
+            if (HasClear(world, chunk)) // (a full brick with a pane in it is seen through)
+            {
+                const std::span<const uint8_t> indices = chunk.BrickIndices(brick);
+                const bool twoByte = chunk.IndexBytes() == 2;
+                for (size_t v = 0; v < static_cast<size_t>(BrickVoxels); ++v)
+                    if (world.IsClear(chunk.Palette()[twoByte ? indices[v * 2] | (indices[v * 2 + 1] << 8) : indices[v]]))
+                        return false;
+            }
             return true;
         }
 
@@ -42,7 +68,7 @@ namespace Nox::Voxel::Gpu
                 }
             }
             const VoxelChunk* owner = offset == glm::ivec3(0) ? &chunk : world.Find(chunkPos + offset);
-            return owner && IsSolidBrick(*owner, BrickInChunk(brick.x, brick.y, brick.z));
+            return owner && IsSolidBrick(world, *owner, BrickInChunk(brick.x, brick.y, brick.z));
         }
 
         // --- The ray walk, written as Voxel.slang writes it (VoxelWalk there) ---
@@ -388,6 +414,12 @@ namespace Nox::Voxel::Gpu
         const VoxelChunk* chunk = world.Find(chunkPos);
         if (!chunk)
             return std::nullopt;
+        std::unique_ptr<VoxelChunk> opaque;
+        if (HasClear(world, *chunk))
+        {
+            opaque = WithoutClear(world, *chunk);
+            chunk = opaque.get();
+        }
 
         PackedChunk packed;
         packed.Chunk = chunkPos;
@@ -425,7 +457,7 @@ namespace Nox::Voxel::Gpu
                     }
 
                     // Seen from somewhere? Not when it and its six neighbours are solid through and through.
-                    bool enclosed = IsSolidBrick(*chunk, brick);
+                    bool enclosed = IsSolidBrick(world, *chunk, brick);
                     static constexpr int32_t Neighbours[6][3] = { { 1, 0, 0 }, { -1, 0, 0 }, { 0, 1, 0 }, { 0, -1, 0 }, { 0, 0, 1 }, { 0, 0, -1 } };
                     for (int n = 0; n < 6 && enclosed; ++n)
                         enclosed = IsSolidNeighbour(world, chunkPos, *chunk, glm::ivec3(bx + Neighbours[n][0], by + Neighbours[n][1], bz + Neighbours[n][2]));

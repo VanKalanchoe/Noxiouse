@@ -714,6 +714,17 @@ upscaler, share of the picture changing by more than 10 % for 2 cm of camera mov
 
 The G-buffer pass took 0.47 ms with corners alone, 5.6 ms tracing every pixel, 0.67 ms with the cache.
 
+**Glass (2026-12-26, built).** The user: real glass windows instead of yellow blocks. Read: J. Montoya's breakdown of *Teardown* (2022, as above: its G-buffer holds
+one surface per pixel, so glass is a pattern of left out pixels, smoothed over time); M. Drobot, *Adaptive Voxel-Based Order-Independent Transparency*, Activision,
+SIGGRAPH 2025 (Advances in Real-Time Rendering; see-through surfaces blended in any order in a pass after the solid ones; the engine has it); *Aokana* (2025, above) has
+nothing see-through. No paper found on glass in brick grids. Chosen: a chunk's glass voxels as a small mesh through the see-through pass all meshes use, and air
+in the bricks, so light, shade and rays pass without a new rule in any voxel shader. Not chosen: leaving out pixels (grain without DLSS, which is off in the voxel
+game), and walking on through the brick behind the first hit (a second layer in every voxel pass, for few pixels).
+Look, judged by the user from pictures: reflections were tried (the environment's, then rays through the voxels) and taken out, they read as a white veil and as things that
+are not outside. Compared with the textures of the installed games: Minecraft's glass is fully clear with a one pixel edge and two shine marks and reflects nothing; Hytale's windows are
+frames with nothing or solid colour in them. An edge of 10 cm voxels looked like a picture frame, so a pane is clear with a light tint. Ray traced, a pane with reflections lost the
+graphics device about 3 s after the voxel versions of the passes were ready, three times out of three; with open windows and with panes that reflect nothing it ran on (R33 in the backlog).
+
 ## 8. Tests
 
 - Offline (NoxToolsTest): the `.vox` reader on hand-built files (every chunk type, broken sizes, the scene graph's rotations); chunk

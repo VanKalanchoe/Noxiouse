@@ -888,6 +888,7 @@ CATCH_TEST_CASE("Voxel edits in multiplayer", "[voxel]") { TestVoxelNetEdits(); 
 CATCH_TEST_CASE("Voxel chunk mesh edits", "[voxel]") { TestVoxelChunkMeshEdits(); }
 CATCH_TEST_CASE("Voxel chunk mesh streaming", "[voxel]") { TestVoxelChunkMeshStreaming(); }
 CATCH_TEST_CASE("Voxel coarse chunk mesh", "[voxel]") { TestVoxelCoarseChunkMesh(); }
+CATCH_TEST_CASE("Voxel glass", "[voxel]") { TestVoxelGlass(); }
 CATCH_TEST_CASE("Voxel chunk mesh fine set", "[voxel]") { TestVoxelChunkMeshFineSet(); }
 CATCH_TEST_CASE("Voxel endless compaction", "[voxel]") { TestVoxelEndlessCompaction(); }
 CATCH_TEST_CASE("Voxel debris", "[voxel]") { TestVoxelDebris(); }

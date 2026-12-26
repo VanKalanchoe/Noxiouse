@@ -61,7 +61,8 @@ namespace Nox::Voxel
             const VoxelMaterial& candidate = m_Materials[id];
             const glm::vec3 d = glm::vec3(candidate.BaseColor) - glm::vec3(look.BaseColor);
             float distance = glm::dot(d, d);
-            // A lamp must not turn into a plain block (nor the reverse), nor metal into stone.
+            // A lamp must not turn into a plain block (nor the reverse), nor a window into a wall, nor metal into stone.
+            distance += candidate.IsClear() != look.IsClear() ? 4.0f : 0.0f;
             distance += candidate.IsEmissive() != look.IsEmissive() ? 4.0f : 0.0f;
             distance += std::abs(candidate.Metallic - look.Metallic) * 0.5f + std::abs(candidate.Roughness - look.Roughness) * 0.1f;
             if (distance < bestDistance)
@@ -89,6 +90,8 @@ namespace Nox::Voxel
             EmitVec(out, &m.BaseColor.x, 4);
             out << YAML::Key << "Roughness" << YAML::Value << m.Roughness;
             out << YAML::Key << "Metallic" << YAML::Value << m.Metallic;
+            if (m.IsClear())
+                out << YAML::Key << "IOR" << YAML::Value << m.IOR;
             out << YAML::Key << "Emission" << YAML::Value;
             EmitVec(out, &m.Emission.x, 3);
             out << YAML::Key << "EmissionStrength" << YAML::Value << m.EmissionStrength;
@@ -139,6 +142,7 @@ namespace Nox::Voxel
                 }
                 m.Roughness = node["Roughness"].as<float>(1.0f);
                 m.Metallic = node["Metallic"].as<float>(0.0f);
+                m.IOR = node["IOR"].as<float>(1.5f);
                 m.EmissionStrength = node["EmissionStrength"].as<float>(0.0f);
                 m.Hardness = node["Hardness"].as<float>(1.0f);
                 m.FootstepSurface = node["FootstepSurface"].as<std::string>("");

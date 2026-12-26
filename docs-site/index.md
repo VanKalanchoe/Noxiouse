@@ -116,6 +116,10 @@ The newest entries of the [changelog](https://github.com/VanKalanchoe/Noxiouse/b
 
 <!-- news: written by scripts/docs.py from CHANGELOG.md -->
 
+- **Glass voxels (2026-12-26).** Colours with the **Glass** material in MagicaVoxel are see-through in a voxel world: light comes in, they are solid to walk against, can be dug and fall with
+  what they stand on. A pane reflects nothing, as in Minecraft; its colour tints what is behind it. Meshes are drawn as before. Tested with pictures from NoxRuntime (a cabin's windows from
+  both sides, a pane dug, a block of glass falling, a mesh scene before and after) and NoxToolsTest. Inside the cabin 145 frames a second in Raster High, 38 in Ray Traced High (RTX 3070, Vulkan,
+  1920 x 1080, no upscaler in raster). Not tested: the Chunk Meshes way of drawing. Reflecting glass on meshes beside a voxel world can lose the graphics device in ray tracing (R33 in the backlog).
 - **Inspector review and Irradiance Volume A (2026-12-26).** Preview All Components shows one scrollable sample entity. The Inspector shows probe counts, capture progress and inactive volumes. Prefab actions wrap at narrow widths. Checked in NoxEditor, the CPU preview and NoxToolsTest.
 - **Voxels flicker far less without an upscaler (2026-12-26).** TAA holds the edges of voxels about 50 frames instead of 20 while the picture stands still, and the screen-space GI
   gives a block face only its own light from earlier frames: no ripples on faces that come into view while walking. Changing by more than 4 of 255 between pictures, standing still: leaves at 1.5 m
@@ -138,6 +142,5 @@ The newest entries of the [changelog](https://github.com/VanKalanchoe/Noxiouse/b
 - **Test projects out of the repository (2026-12-26).** Facerun and the games are on the developer's disk only, each with its own local git; the engine builds, tests and installs without them. A first project comes from **New Project > Basic**. `main` is the only branch, and its history no longer holds the sounds that may not be passed on.
 - **The mouse stays with the game in NoxEditor (2026-12-25).** While a game holds the mouse (`Input.CursorLocked`) or the editor camera flies, the editor's panels no longer see its movement and clicks: before, the hidden cursor wandered off the viewport and the game stopped turning. **Shift+F1** gives the mouse back while playing, a click in the viewport returns it to the game.
 - **Variable Rate Lighting (2026-12-25).** A setting of its own in the Renderer Settings, on with the raster presets: smooth areas light one pixel of two or four, edges, bumps, gloss and shadow borders light them all. RTX 3070, Vulkan, Raster High, 2560 x 1392, no upscaler, the lab's firing desk: lighting 0.96 to about 0.67 ms, 113 to 118 frames a second on average; the picture differs by 0.8 of 255, two pictures without it by 0.6.
-- **The lab's firing desk at about 117 frames a second in raster (2026-12-25).** RTX 3070, Vulkan, Raster High, 2560 x 1392, no upscaler: about 9.4 to 8.5 ms on the graphics card, the picture within its own noise. The lamps' shadows are looked up in passes of their own (**Lamp Shadow Check** and **Lamp Shadows**) instead of inside the lighting; with **Half-Resolution Effects** on, one pixel of each 2 x 2 block looks first and only shadow edges look again at every pixel. A scene without water, clouds, sky haze, voxel world and ray traced inputs is lit by a shader without that code. **Aerial Perspective** 0 on an Environment Light now skips the haze altogether: set it in closed buildings.
 
 <!-- end of news -->

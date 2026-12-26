@@ -847,6 +847,7 @@ namespace Nox
         newScene->m_VoxelWorld = other->m_VoxelWorld;
         newScene->m_VoxelModelTimes = other->m_VoxelModelTimes;
         newScene->m_VoxelChunkMeshes = other->m_VoxelChunkMeshes;
+        newScene->m_VoxelGlass = other->m_VoxelGlass;
         newScene->m_VoxelFarLand = other->m_VoxelFarLand;
         newScene->m_VoxelWorldEntity = other->m_VoxelWorldEntity;
         newScene->m_VoxelCollision = other->m_VoxelCollision;
@@ -2376,11 +2377,19 @@ namespace Nox
                 m_VoxelChunkMeshes = std::make_shared<VoxelChunkMeshes>();
             if (m_VoxelChunkMeshes)
             {
-                m_VoxelChunkMeshes->Sync(*m_renderer, m_VoxelWorld, chunkMeshes || lights, m_VoxelWorldEntity, rebound, lights);
+                m_VoxelChunkMeshes->Sync(*m_renderer, m_VoxelWorld, chunkMeshes || lights, m_VoxelWorldEntity, rebound,
+                                         lights ? VoxelChunkMeshes::Faces::Glowing : VoxelChunkMeshes::Faces::All);
                 const VoxelChunkMeshes::Stats stats = m_VoxelChunkMeshes->GetStats();
                 m_renderer->SetVoxelChunkMeshStats({ stats.Building, stats.Parts, stats.Uploaded, stats.Quads, stats.Triangles, stats.BuildMs, stats.Drawn,
                                                      stats.CoarseChunks });
             }
+
+            // Glass voxels: the bricks leave them out, the see-through mesh pass draws them (Chunk Meshes draw their own).
+            const bool glass = m_VoxelWorld && m_VoxelWorld->IsReady() && !voxelHidden && !chunkMeshes && m_VoxelWorld->World()->Clear();
+            if (glass && !m_VoxelGlass)
+                m_VoxelGlass = std::make_shared<VoxelChunkMeshes>();
+            if (m_VoxelGlass)
+                m_VoxelGlass->Sync(*m_renderer, m_VoxelWorld, glass, m_VoxelWorldEntity, rebound, VoxelChunkMeshes::Faces::Glass);
 
             // The land beyond the voxels (VX10).
             const VoxelWorldComponent* voxelComponent = m_VoxelWorld && !voxelHidden && m_VoxelWorldEntity >= 0
@@ -4269,8 +4278,9 @@ namespace Nox
                           streamed.ColumnsOut, streamed.ChunksOut, streamed.OutMs, streamed.QueueMs);
         }
         // The chunk meshes follow (VX6 part 3: the chunks put in and taken out, meshed on a worker).
-        if (m_VoxelChunkMeshes)
-            m_VoxelChunkMeshes->OnWorldStreamed(m_VoxelWorld, streamed.Loaded.Brush.LoadedChunks, streamed.Unloaded.Brush.ChangedChunks);
+        for (const std::shared_ptr<VoxelChunkMeshes>& meshes : { m_VoxelChunkMeshes, m_VoxelGlass })
+            if (meshes)
+                meshes->OnWorldStreamed(m_VoxelWorld, streamed.Loaded.Brush.LoadedChunks, streamed.Unloaded.Brush.ChangedChunks);
 
         // Collision near the sources (VX6): only where physics runs. The chunks within the collision distance (all their loaded heights)
         // and a ring of one chunk around them are copied into a world of their own, built on a worker thread, and the result goes into
@@ -4520,8 +4530,9 @@ namespace Nox
             m_VoxelDebris->Spawn(brush->RemovedSamples, removedTotal, center, m_VoxelWorld->MaterialTable(), 1.0f / m_VoxelWorld->Desc().VoxelSize);
         }
         // The chunk meshes re-mesh the parts the edit changed at their next sync (VX5 part 4).
-        if (m_VoxelChunkMeshes && m_VoxelWorld)
-            m_VoxelChunkMeshes->OnWorldEdited(m_VoxelWorld, lo, hi, changedChunks, loadedChunks);
+        for (const std::shared_ptr<VoxelChunkMeshes>& meshes : { m_VoxelChunkMeshes, m_VoxelGlass })
+            if (meshes && m_VoxelWorld)
+                meshes->OnWorldEdited(m_VoxelWorld, lo, hi, changedChunks, loadedChunks);
         if (m_VoxelNearBuild || m_VoxelNearSnapshot)
             m_VoxelNearBuildEdits.push_back({ lo, hi, changedChunks, loadedChunks }); // (the build in flight gets them when it is done)
         if (m_NavWorld && m_NavWorld->IsBaked(0) && m_NavWorld->GetSpaceMode() == NavSpaceMode::Mode3D)
@@ -4635,6 +4646,7 @@ namespace Nox
         piece.Mesh = mesh;
         piece.Grid = std::move(grid);
         piece.Grid->SetLeaves(m_VoxelWorld->World()->LeavesShared());
+        piece.Grid->SetClear(m_VoxelWorld->World()->ClearShared());
         piece.Center = center;
         piece.Lifetime = component ? std::max(component->PieceLifetime, 0.0f) : 30.0f;
         piece.Key = key;
@@ -4823,6 +4835,7 @@ namespace Nox
         auto& piece = entity.GetComponent<VoxelPieceComponent>();
         piece.Grid = std::move(grid);
         piece.Grid->SetLeaves(m_VoxelWorld->World()->LeavesShared());
+        piece.Grid->SetClear(m_VoxelWorld->World()->ClearShared());
         piece.Center = center;
         glm::vec3 linear(0.0f), angular(0.0f);
         if (m_Physics3DScene)
@@ -4939,6 +4952,7 @@ namespace Nox
                 section.Material.RoughnessFactor = std::clamp(surface.Roughness, 0.0f, 1.0f);
                 section.Material.MetallicFactor = std::clamp(surface.Metallic, 0.0f, 1.0f);
                 section.Material.EmissiveFactor = surface.Emission;
+                VoxelChunkMeshes::ApplyGlass(section.Material, surface);
                 section.Positions = std::move(surface.Positions);
                 for (glm::vec3& position : section.Positions)
                     position += shift;
@@ -5098,8 +5112,9 @@ namespace Nox
     void Scene::MakeVoxelWorldEditable(bool editsLogged)
     {
         // A chunk-mesh build still reading the world finishes before it is edited.
-        if (m_VoxelChunkMeshes)
-            m_VoxelChunkMeshes->WaitForBuild();
+        for (const std::shared_ptr<VoxelChunkMeshes>& meshes : { m_VoxelChunkMeshes, m_VoxelGlass })
+            if (meshes)
+                meshes->WaitForBuild();
         // The first edit: this scene's own copy (the world it was handed -- the editor's, which Play started from, or one the world cache
         // holds for other scenes -- stays as it was), and of its collision.
         if (m_VoxelWorldEditable || !m_VoxelWorld)
@@ -5120,14 +5135,16 @@ namespace Nox
         m_VoxelWorldEditsLogged = editsLogged;
         // The chunk meshes follow (VX5 part 4): shared with the scene Play started from, this scene takes its own copy (sharing the parts
         // it does not change); either way they are the copy's world's now -- no build.
-        if (m_VoxelChunkMeshes)
+        for (std::shared_ptr<VoxelChunkMeshes>* own : { &m_VoxelChunkMeshes, &m_VoxelGlass })
         {
-            if (m_VoxelChunkMeshes.use_count() > 1)
+            if (!*own)
+                continue;
+            if (own->use_count() > 1)
             {
-                std::shared_ptr<VoxelChunkMeshes> meshes = m_VoxelChunkMeshes->CloneForEditing(m_renderer);
-                m_VoxelChunkMeshes = meshes ? meshes : std::make_shared<VoxelChunkMeshes>();
+                std::shared_ptr<VoxelChunkMeshes> meshes = (*own)->CloneForEditing(m_renderer);
+                *own = meshes ? meshes : std::make_shared<VoxelChunkMeshes>();
             }
-            m_VoxelChunkMeshes->AdoptWorld(m_VoxelWorld);
+            (*own)->AdoptWorld(m_VoxelWorld);
         }
     }
 

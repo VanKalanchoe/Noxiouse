@@ -130,7 +130,8 @@ namespace Nox::Voxel
             std::vector<uint16_t> SurfaceBricks; // brick indices: the surface bricks of every level (a coarse one when one of its children is)
         };
 
-        // Null when the chunk is not loaded. Reads the six neighbouring chunks for the surface test.
+        // Null when the chunk is not loaded. Reads the six neighbouring chunks for the surface test. Glass (VoxelWorld::SetClear) is packed
+        // as air: light, shade and rays pass it, its own faces are meshes.
         std::optional<PackedChunk> PackChunk(const VoxelWorld& world, const glm::ivec3& chunk);
         // The coarse bricks of a packed chunk's fine ones (PackChunk calls it; the tests check them against the voxels).
         void PackCoarseBricks(const VoxelChunk& chunk, PackedChunk& packed);

@@ -489,6 +489,7 @@ namespace Nox::Voxel
         task.Unloaded = std::move(unloaded);
         task.Loaded = std::move(loaded);
         task.Snapshot = std::make_unique<VoxelWorld>(world.Settings());
+        task.Snapshot->SetClear(world.ClearShared());
         for (const glm::ivec3& chunk : VoxelMeshState::SnapshotChunks(world, task.Parts))
             task.Snapshot->Insert(chunk, std::make_unique<VoxelChunk>(*world.Find(chunk)));
         task.SnapshotChunks = task.Snapshot->ChunkCount();
