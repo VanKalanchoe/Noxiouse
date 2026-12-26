@@ -306,6 +306,133 @@ float voxel_corner_occlusion(GpuVoxelWorld world, int3 voxel, uint face, float2 
     return 1.0 - world.cornerOcclusion * (3.0 - level) / 3.0;
 }
 
+// Occupancy of a level's cells for many tests close together: the last brick's entry is kept, most tests need no other one.
+struct VoxelCellReader
+{
+    int3 brick;
+    uint entry;
+};
+bool voxel_cell_solid(GpuVoxelWorld world, int3 cell, uint lod, inout VoxelCellReader reader)
+{
+    const int3 brick = cell >> 3; // (a brick is 8^3 cells at every level)
+    if (any(brick != reader.brick))
+    {
+        reader.brick = brick;
+        reader.entry = 0u;
+        const int3 chunk = brick >> (3 - int(lod));
+        const int3 g = chunk - world.gridMin;
+        if (all(g >= 0) && all(g < world.gridSize))
+        {
+            const uint slot = BufferRef<uint>(world.gridReference)[uint(g.x + world.gridSize.x * (g.y + world.gridSize.y * g.z))];
+            if (slot != VOXEL_NO_CHUNK && slot < world.chunkCount)
+                reader.entry = voxel_brick_entry(world, slot, voxel_lod_brick_index(lod, brick - chunk * (8 >> int(lod))));
+        }
+    }
+    if (reader.entry == 0u)
+        return false;
+    return (reader.entry & VOXEL_ENTRY_UNIFORM) != 0u || voxel_solid(world, reader.entry & VOXEL_ENTRY_PAYLOAD, cell & 7);
+}
+
+// How open the space in front of a face's corner is (0..1): twelve fixed rays from the corner over the half-space, each as open as it gets
+// far before a solid cell. The rays depend on the corner alone, so the faces sharing it agree, and nothing changes with the camera.
+float voxel_corner_openness(GpuVoxelWorld world, float3 corner, int d, float side, uint lod, float reach, inout VoxelCellReader reader)
+{
+    // Around the normal: eight low rays (30 degrees up) and four high ones (60), none along the cells' borders. Cosine weights.
+    static const float2 around[12] = { float2(0.80010, 0.33141), float2(0.33141, 0.80010), float2(-0.33141, 0.80010), float2(-0.80010, 0.33141),
+                                       float2(-0.80010, -0.33141), float2(-0.33141, -0.80010), float2(0.33141, -0.80010), float2(0.80010, -0.33141),
+                                       float2(0.35355, 0.35355), float2(-0.35355, 0.35355), float2(-0.35355, -0.35355), float2(0.35355, -0.35355) };
+    float open = 0.0;
+    for (int i = 0; i < 12; ++i)
+    {
+        const float up = i < 8 ? 0.5 : 0.86603;
+        float3 direction;
+        direction[d] = up * side;
+        direction[(d + 1) % 3] = around[i].x;
+        direction[(d + 2) % 3] = around[i].y;
+        float rayOpen = 1.0;
+        for (float t = 0.75; t < reach; t = t * 1.25 + 0.6) // (steps grow: a far cell matters less)
+        {
+            if (voxel_cell_solid(world, int3(floor(corner + direction * t)), lod, reader))
+            {
+                rayOpen = t / reach;
+                break;
+            }
+        }
+        open += rayOpen * up;
+    }
+    return open / (8.0 * 0.5 + 4.0 * 0.86603);
+}
+
+uint voxel_occlusion_hash(uint seed, int3 corner, uint what, uint version)
+{
+    uint h = seed;
+    const uint words[5] = { uint(corner.x), uint(corner.y), uint(corner.z), what, version };
+    for (int i = 0; i < 5; ++i)
+    {
+        h = (h ^ words[i]) * 0x9E3779B1u;
+        h ^= h >> 15u;
+        h *= 0x85EBCA77u;
+        h ^= h >> 13u;
+    }
+    return h;
+}
+
+// voxel_corner_openness through the cache (GpuVoxelWorld::occlusionCacheReference). An entry is one word, so pixels writing the same corner
+// at once write the same value; a corner that finds no entry traces its rays, whatever the cache holds: the picture never depends on it.
+float voxel_corner_openness_cached(GpuVoxelWorld world, int3 corner, uint face, uint lod, float reach, uint version, inout VoxelCellReader reader)
+{
+    const int d = int(face >> 1u);
+    const float side = (face & 1u) != 0u ? -1.0 : 1.0;
+    if (world.occlusionCacheReference == 0)
+        return voxel_corner_openness(world, float3(corner), d, side, lod, reach, reader);
+    RWBufferRef<uint> cache = RWBufferRef<uint>(world.occlusionCacheReference);
+    const uint what = face | (lod << 3u);
+    const uint bucket = (voxel_occlusion_hash(0x27D4EB2Fu, corner, what, version) & (VOXEL_OCCLUSION_BUCKETS - 1u)) * 4u;
+    const uint print = (voxel_occlusion_hash(0x165667B1u, corner, what, version) | 1u) << 7u; // (never 0: an empty entry)
+    for (uint i = 0u; i < 4u; ++i)
+    {
+        const uint entry = cache.Load(bucket + i);
+        if ((entry & ~0x7Fu) == print)
+            return float(entry & 0x7Fu) / 127.0;
+    }
+    const uint value = uint(voxel_corner_openness(world, float3(corner), d, side, lod, reach, reader) * 127.0 + 0.5);
+    // (any of the four, another one every frame: corners no longer seen make room for those that are)
+    cache.Store(bucket + ((world.lodFrame + (print >> 8u)) & 3u), print | value);
+    return float(value) / 127.0; // (as it will be read)
+}
+
+// The traced occlusion at a point of a face: its four corners' openness, bilinear over the face (as voxel_corner_occlusion).
+float voxel_traced_occlusion(GpuVoxelWorld world, int3 voxel, uint face, float2 inFace, uint lod = 0u)
+{
+    const float reach = world.tracedOcclusionDistance / float(1u << lod);
+    if (world.tracedOcclusion <= 0.0 || face >= 6u || reach <= 0.75)
+        return 1.0;
+    const int d = int(face >> 1u), u = (d + 1) % 3, v = (d + 2) % 3;
+    uint version = 0u;
+    if (world.occlusionVersionsReference != 0)
+    {
+        const int3 region = (voxel << int(lod)) >> int(VOXEL_OCCLUSION_REGION_SHIFT);
+        const uint3 at = uint3(region) & uint3(VOXEL_OCCLUSION_REGIONS_XZ - 1u, VOXEL_OCCLUSION_REGIONS_Y - 1u, VOXEL_OCCLUSION_REGIONS_XZ - 1u);
+        version = BufferRef<uint>(world.occlusionVersionsReference)[at.x + VOXEL_OCCLUSION_REGIONS_XZ * (at.z + VOXEL_OCCLUSION_REGIONS_XZ * at.y)] ^
+                  world.occlusionEpoch;
+    }
+    VoxelCellReader reader;
+    reader.brick = int3(0x7FFFFFFF, 0x7FFFFFFF, 0x7FFFFFFF);
+    reader.entry = 0u;
+    float openness[4];
+    for (int i = 0; i < 4; ++i)
+    {
+        int3 corner = voxel;
+        corner[d] += (face & 1u) != 0u ? 0 : 1;
+        corner[u] += i & 1;
+        corner[v] += i >> 1;
+        openness[i] = voxel_corner_openness_cached(world, corner, face, lod, reach, version, reader);
+    }
+    const float2 t = saturate(inFace);
+    const float open = lerp(lerp(openness[0], openness[1], t.x), lerp(openness[2], openness[3], t.x), t.y);
+    return 1.0 - world.tracedOcclusion * (1.0 - open);
+}
+
 // The point's place on its face (0..1 along the face's u and v axes; u = (d + 1) % 3, v = (d + 2) % 3): voxelPos in voxel units relative
 // to originVoxel, voxel the absolute voxel.
 float2 voxel_in_face(GpuVoxelWorld world, int3 voxel, uint face, float3 voxelPos)
@@ -667,6 +794,19 @@ float voxel_view_depth(UniformBufferObject ubo, float3 renderPos, bool jitterFre
 {
     const float4 clip = mul(mul(jitterFree ? ubo.nonJitteredProj : ubo.proj, ubo.view), float4(renderPos, 1.0));
     return clip.w > 1e-6 ? clip.z / clip.w : 1.0;
+}
+
+// Whether the screen's ambient occlusion darkens what this pixel shows (`visibilityID`: the visibility buffer's x). Without Voxel World >
+// Screen-Space AO it leaves out the voxels and the meshes made of them (chunk meshes, the far land, falling pieces: their vertices
+// carry the corner occlusion); every other mesh keeps it.
+bool voxel_takes_screen_occlusion(UniformBufferObject ubo, uint visibilityID)
+{
+    if (voxel_world(ubo).screenOcclusion != 0u)
+        return true;
+    if ((visibilityID & VOXEL_VISIBILITY_TAG) != 0u)
+        return false;
+    const uint mesh = BufferRef<GpuInstance>(ubo.sceneInstancesReference)[visibilityID - 1u].meshIndex;
+    return (BufferRef<GpuMesh>(ubo.sceneMeshesReference)[mesh].flags & GpuMeshVertexOcclusion) == 0u;
 }
 
 // --- Sky visibility (VX3; Gpu::ComputeSkyLight, the plan's "underground darkness in the raster preset") ----------------------------

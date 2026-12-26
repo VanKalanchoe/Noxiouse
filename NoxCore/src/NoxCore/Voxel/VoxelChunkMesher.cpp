@@ -503,6 +503,35 @@ namespace Nox::Voxel
         }
     }
 
+    float VoxelCornerOpenness(const VoxelWorld& world, const glm::vec3& point, uint8_t face, float reach)
+    {
+        if (reach <= 0.75f)
+            return 1.0f;
+        static constexpr glm::vec2 Around[12] = { { 0.80010f, 0.33141f }, { 0.33141f, 0.80010f }, { -0.33141f, 0.80010f }, { -0.80010f, 0.33141f },
+                                                  { -0.80010f, -0.33141f }, { -0.33141f, -0.80010f }, { 0.33141f, -0.80010f }, { 0.80010f, -0.33141f },
+                                                  { 0.35355f, 0.35355f }, { -0.35355f, 0.35355f }, { -0.35355f, -0.35355f }, { 0.35355f, -0.35355f } };
+        const int d = face >> 1;
+        const float side = (face & 1) != 0 ? -1.0f : 1.0f;
+        float open = 0.0f;
+        for (int i = 0; i < 12; ++i)
+        {
+            const float up = i < 8 ? 0.5f : 0.86603f;
+            glm::vec3 direction;
+            direction[d] = up * side;
+            direction[(d + 1) % 3] = Around[i].x;
+            direction[(d + 2) % 3] = Around[i].y;
+            float rayOpen = 1.0f;
+            for (float t = 0.75f; t < reach; t = t * 1.25f + 0.6f)
+                if (world.GetVoxel(glm::ivec3(glm::floor(point + direction * t))) != 0)
+                {
+                    rayOpen = t / reach;
+                    break;
+                }
+            open += rayOpen * up;
+        }
+        return open / (8.0f * 0.5f + 4.0f * 0.86603f);
+    }
+
     VoxelPartMesh BuildPartMesh(const std::vector<VoxelQuad>& quads, const VoxelMaterialTable& materials, float voxelSizeWorldUnits,
                                 const glm::ivec3& partOriginVoxel, const glm::ivec3& anchorVoxel, const VoxelCornerSet* corners, float cellVoxels,
                                 float cornerOcclusion)

@@ -571,6 +571,17 @@ namespace Nox
                     .Tooltip("The block look: each voxel face darkens towards its edges and corners where solid voxels stand next to it, in "
                              "the ambient and indirect light (0: off, 1: a corner between two solid neighbours black). Brick Boxes, "
                              "Compute Rays and Chunk Meshes")
+                .Field("TracedOcclusion", &VoxelWorldComponent::TracedOcclusion)
+                    .DisplayName("Traced Occlusion").Range(0.0, 1.0).Slider()
+                    .Tooltip("Deeper shade in gaps, under leaves and between plants, on top of Corner Occlusion: short rays through the voxels "
+                             "from every block corner (0: off). It stays on the blocks when the camera moves. Brick Boxes")
+                .Field("OcclusionDistance", &VoxelWorldComponent::OcclusionDistance)
+                    .DisplayName("Occlusion Distance (m)").Range(0.1, 4.0)
+                    .Tooltip("How far Traced Occlusion looks for voxels that take light away. Longer: wider, softer shade, and slower")
+                .Field("ScreenSpaceOcclusion", &VoxelWorldComponent::ScreenSpaceOcclusion)
+                    .DisplayName("Screen-Space AO")
+                    .Tooltip("Classic SSAO or GTAO darkens the voxels too, on top of Corner Occlusion: deeper gaps, but the dark places shift "
+                             "on the blocks as the camera moves. Off: only Corner Occlusion, which stays still. Meshes always keep it")
                 .Field("FallingPieces",   &VoxelWorldComponent::FallingPieces)
                     .DisplayName("Falling Pieces")
                     .Tooltip("In Play: a dig takes out what it leaves unconnected to the ground (a pillar cut at its foot, an overhang dug "

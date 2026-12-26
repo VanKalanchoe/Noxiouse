@@ -74,7 +74,7 @@ namespace Nox
                 const ProjectRendererSettings& renderer = config.Renderer;
                 if (renderer.RayTracingResolution >= 0 || renderer.DiffuseGI >= 0 || renderer.ShadowedLights >= 0 || renderer.OIT >= 0 || renderer.Upscaler >= 0 || renderer.TAA >= 0 ||
                     renderer.Shadows >= 0 || renderer.SunShadows >= 0 || renderer.LocalShadows >= 0 || renderer.ContactShadows >= 0 ||
-                    renderer.SSAOMethod >= 0 || renderer.SSR >= 0 || renderer.SSGI >= 0 || renderer.VolumetricFog >= 0 ||
+                    renderer.SSAOMethod >= 0 || renderer.SSR >= 0 || renderer.SSGI >= 0 || renderer.VariableRateLighting >= 0 || renderer.VolumetricFog >= 0 ||
                     renderer.Bloom >= 0 || renderer.DepthOfField >= 0 || renderer.MotionBlur >= 0)
                 {
                     out << YAML::Key << "Renderer" << YAML::Value << YAML::BeginMap;
@@ -91,6 +91,7 @@ namespace Nox
                     if (renderer.SSAOMethod >= 0) out << YAML::Key << "SSAOMethod" << YAML::Value << renderer.SSAOMethod;
                     if (renderer.SSR >= 0) out << YAML::Key << "SSR" << YAML::Value << renderer.SSR;
                     if (renderer.SSGI >= 0) out << YAML::Key << "SSGI" << YAML::Value << renderer.SSGI;
+                    if (renderer.VariableRateLighting >= 0) out << YAML::Key << "VariableRateLighting" << YAML::Value << renderer.VariableRateLighting;
                     if (renderer.VolumetricFog >= 0) out << YAML::Key << "VolumetricFog" << YAML::Value << renderer.VolumetricFog;
                     if (renderer.Bloom >= 0) out << YAML::Key << "Bloom" << YAML::Value << renderer.Bloom;
                     if (renderer.DepthOfField >= 0) out << YAML::Key << "DepthOfField" << YAML::Value << renderer.DepthOfField;
@@ -225,6 +226,7 @@ namespace Nox
             read("SSAOMethod", config.Renderer.SSAOMethod);
             read("SSR", config.Renderer.SSR);
             read("SSGI", config.Renderer.SSGI);
+            read("VariableRateLighting", config.Renderer.VariableRateLighting);
             read("VolumetricFog", config.Renderer.VolumetricFog);
             read("Bloom", config.Renderer.Bloom);
             read("DepthOfField", config.Renderer.DepthOfField);

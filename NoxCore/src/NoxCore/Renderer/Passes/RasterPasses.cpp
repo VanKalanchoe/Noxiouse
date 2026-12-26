@@ -887,6 +887,11 @@ namespace Nox
                     // resolved normal looked speckled/noisy only on curved geometry (docs/archive/Progress_2026.md, ortho sphere entry;
                     // this turned out to affect perspective too, since the instability has nothing to do with the projection).
                     builder.Read(resources.Depth);
+                    if (resources.VoxelOcclusionCache.IsValid()) // (the voxels' traced occlusion: read, and written where it was missing)
+                    {
+                        builder.Read(resources.VoxelOcclusionCache);
+                        builder.Write(resources.VoxelOcclusionCache);
+                    }
                 }
                 ReadGpuScene(builder, resources);
                 ReadIfValid(builder, resources.SkinnedVertices);

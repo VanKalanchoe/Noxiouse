@@ -1130,10 +1130,27 @@ struct GpuVoxelWorld
     // Corner ambient occlusion (the block look; Voxel World > Corner Occlusion): how dark a face's corner between two solid neighbours
     // gets in the ambient light (0: none, 1: black) -- voxel_corner_occlusion. The chunk meshes bake the same per vertex.
     float cornerOcclusion;
+    // 1: SSAO / GTAO darkens the voxels too (Voxel World > Screen-Space AO); 0: only their corner occlusion, which stays on the blocks
+    // when the camera moves (voxel_takes_screen_occlusion).
+    uint32_t screenOcclusion;
+    // Traced occlusion (Voxel World > Traced Occlusion / Occlusion Distance): short rays through the voxels from each corner of a face,
+    // on top of the corner occlusion (voxel_traced_occlusion). Strength 0: none; the distance in voxels.
+    float tracedOcclusion;
+    float tracedOcclusionDistance;
+    uint32_t occlusionEpoch;       // the traced occlusion's cache: another value, everything in it is stale
     // The boxes the rays walk (Renderer/VoxelRayScene.h): uint slot << VOXEL_SURFACE_SHIFT | brick per box of a chunk's structure, a chunk's
     // from (instance ID & 0x7fffff) x 8 on (VoxelRays.slang).
     uint64_t rayEntriesReference;
+    // Traced occlusion's cache (voxel_corner_openness_cached): uint per entry, buckets of 4, a fingerprint of the corner and its 7 bit
+    // openness. A corner's rays are traced once and kept until voxels change near it: the versions (uint per VOXEL_OCCLUSION_REGION^3
+    // voxels, repeating every VOXEL_OCCLUSION_REGIONS_XZ / _Y regions) are part of the fingerprint. 0: no cache.
+    uint64_t occlusionCacheReference;
+    uint64_t occlusionVersionsReference;
 };
+STATIC_CONST uint32_t VOXEL_OCCLUSION_BUCKETS = 1u << 20; // 4 entries each: 16 MB
+STATIC_CONST uint32_t VOXEL_OCCLUSION_REGION_SHIFT = 5;   // 32 voxels
+STATIC_CONST uint32_t VOXEL_OCCLUSION_REGIONS_XZ = 64;    // (powers of two)
+STATIC_CONST uint32_t VOXEL_OCCLUSION_REGIONS_Y = 16;
 
 // Brick box culling (Voxel.slang cullMain / cullLateMain), in the two phases of the meshlets (§5.6.4): phase 1 tests every surface brick
 // against the frustum and last frame's depth pyramid -- visible ones are drawn, occluded ones wait for phase 2, which tests them against

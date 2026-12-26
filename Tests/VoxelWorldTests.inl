@@ -998,6 +998,37 @@ static void TestVoxelChunkMesher()
           parts, quads, faces, quads ? double(faces) / double(quads) : 0.0, parts ? ms * 1000.0 / double(parts) : 0.0, mesh.Surfaces.size());
 }
 
+// Traced occlusion's rays (VoxelCornerOpenness; the shader's voxel_corner_openness is the same walk).
+static void TestVoxelCornerOpenness()
+{
+    using namespace Nox::Voxel;
+    VoxelWorld world(VoxelWorldSettings{});
+    for (int z = 0; z < 40; ++z)
+        for (int x = 0; x < 40; ++x)
+            world.SetVoxel(glm::ivec3(x, 10, z), 1);
+    const uint8_t up = 2; // (+Y)
+    const float flat = VoxelCornerOpenness(world, glm::vec3(20.0f, 11.0f, 20.0f), up, 8.0f);
+    CHECK(flat > 0.999f, "open ground is fully open ({:.3f})", flat);
+
+    for (int y = 11; y < 24; ++y)
+        for (int z = 0; z < 40; ++z)
+            world.SetVoxel(glm::ivec3(25, y, z), 1); // a wall along z
+    const float beside = VoxelCornerOpenness(world, glm::vec3(25.0f, 11.0f, 20.0f), up, 8.0f);
+    const float close = VoxelCornerOpenness(world, glm::vec3(22.0f, 11.0f, 20.0f), up, 8.0f);
+    const float away = VoxelCornerOpenness(world, glm::vec3(10.0f, 11.0f, 20.0f), up, 8.0f);
+    CHECK(beside < close && close < away && away > 0.999f && beside > 0.4f && beside < 0.6f, "a wall takes about half the space at its foot, less farther away ({:.3f}, {:.3f}, {:.3f})",
+          beside, close, away);
+    // Mirrored: the other side of the wall sees the same.
+    const float mirrored = VoxelCornerOpenness(world, glm::vec3(26.0f, 11.0f, 20.0f), up, 8.0f);
+    CHECK(std::abs(mirrored - beside) < 1e-4f, "both sides of the wall alike ({:.4f}, {:.4f})", mirrored, beside);
+
+    for (int z = 18; z < 23; ++z)
+        for (int x = 18; x < 23; ++x)
+            world.SetVoxel(glm::ivec3(x, 12, z), 1); // a roof one voxel above the ground
+    const float under = VoxelCornerOpenness(world, glm::vec3(20.0f, 11.0f, 20.0f), up, 8.0f);
+    CHECK(under < beside && under < 0.5f, "darker under a low roof than beside the wall ({:.3f})", under);
+}
+
 // The block look: corner occlusion (each quad's four corner light levels, as Minecraft's smooth lighting, from the voxels in front of its
 // faces -- across part, chunk, edge and corner borders -- and only faces with the same levels merged) and block textures (a surface per
 // face texture, UVs in voxels, the colour white where the texture replaces it).

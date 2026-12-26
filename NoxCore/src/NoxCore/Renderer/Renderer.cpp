@@ -1721,6 +1721,8 @@ namespace Nox
             setSSREnabled(settings.SSR != 0);
         if (settings.SSGI >= 0)
             setSSGIEnabled(settings.SSGI != 0);
+        if (settings.VariableRateLighting >= 0)
+            setVariableRateLighting(settings.VariableRateLighting != 0);
         if (settings.VolumetricFog >= 0)
             setVolumetricFogEnabled(settings.VolumetricFog != 0);
         if (settings.Bloom >= 0)
@@ -6768,6 +6770,8 @@ namespace Nox
         if (frameIndex < m_pickerDepthStagingBuffers.size() && m_pickerDepthStagingBuffers[frameIndex])
             resources.PickerDepthStaging = graph.ImportBuffer("Picker Depth Staging", m_pickerDepthStagingBuffers[frameIndex].handle());
         resources.MipFeedback = graph.ImportBuffer("Mip Feedback", m_mipFeedbackBuffer.handle());
+        if (m_voxelsDrawn && m_voxelHeader.occlusionCacheReference != 0)
+            resources.VoxelOcclusionCache = graph.ImportBuffer("Voxel Occlusion Cache", m_voxelOcclusionCache.handle());
         resources.ClusterStats = graph.ImportBuffer("Cluster Stats", m_clusterStatsBuffer.handle());
 
         updateDDGIVolume();

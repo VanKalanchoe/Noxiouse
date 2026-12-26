@@ -137,7 +137,7 @@
     // and the face its ray entered): the material from the voxel world's palette and material table, the face's normal, the position
     // from this pixel's depth (as the mesh path below). Default Lit, no lobes; the world does not move (its motion is the camera's).
     GBufferOutput evaluateVoxelGBuffer(MSOutput input, uniform PushConstantVisibilityDebug pushConstant, UniformBufferObject ubo, uint2 visData,
-                                       int2 pixelCoord, bool writeVelocity, bool allowVirtualTextures = true)
+                                       int2 pixelCoord, bool writeVelocity, bool allowVirtualTextures = true, bool withOcclusion = true)
     {
         GBufferOutput output;
         const GpuVoxelWorld world = voxel_world(ubo);
@@ -168,16 +168,12 @@
         // Corner ambient occlusion -- at full detail per voxel; on a coarse level per cell, its neighbours read at that level (as the coarse
         // chunk meshes bake it).
         float occlusion = 1.0;
-        if (face < 6u)
+        if (face < 6u && withOcclusion)
         {
             const int3 voxel = BufferRef<GpuVoxelChunk>(world.chunksReference)[slot].chunk * 64 + local;
-            if (lod == 0u)
-                occlusion = voxel_corner_occlusion(world, voxel, face, voxel_in_face(world, voxel, face, voxelPos));
-            else
-            {
-                const int3 cell = voxel >> int(lod); // (local: the cell's lowest corner voxel)
-                occlusion = voxel_corner_occlusion(world, cell, face, voxel_in_cell_face(world, cell, lod, face, voxelPos), lod);
-            }
+            const int3 cell = voxel >> int(lod); // (local: the cell's lowest corner voxel)
+            const float2 inFace = voxel_in_cell_face(world, cell, lod, face, voxelPos);
+            occlusion = voxel_corner_occlusion(world, cell, face, inFace, lod) * voxel_traced_occlusion(world, cell, face, inFace, lod);
         }
         output.albedo = float4(saturate(surface * lodTint), occlusion);
         output.normal = (pushConstant.debugMode == 2) ? float4(normal * 0.5 + 0.5, roughness) : float4(normal, roughness);
@@ -292,7 +288,7 @@
         }
 
         if (allowVoxels && (visData.x & VOXEL_VISIBILITY_TAG) != 0u)
-            return evaluateVoxelGBuffer(input, pushConstant, ubo, visData, pixelCoord, writeVelocity, allowVirtualTextures);
+            return evaluateVoxelGBuffer(input, pushConstant, ubo, visData, pixelCoord, writeVelocity, allowVirtualTextures, !reportMips);
 
         // Decode Visibility Buffer IDs
         uint instanceSlot = visData.x - 1;

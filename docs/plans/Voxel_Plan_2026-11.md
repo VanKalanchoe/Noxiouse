@@ -699,6 +699,21 @@ Culling Algorithm*, Minecraft, 2014, tomcc.github.io): per brick which of its si
 Light goes on through a partly filled brick from side to side, one level less as through air. Nothing new on the graphics card. Not chosen: a brick's share of
 filled voxels as its density (light through thin roofs).
 
+**Ambient occlusion (2026-12-26, built).** The user: AO moves over the blocks close up. Read: O. Therrien et al., *Screen Space Indirect Lighting with Visibility
+Bitmask*, 2023 (arXiv 2301.11376: horizon based AO such as GTAO handles thin things badly); J. Montoya's breakdown of *Teardown* (2022, juandiegomontoya.github.io:
+10 cm voxels, two random rays a pixel through the voxel volume, denoised over time, no global illumination). No paper found that compares AO methods on small voxels.
+Chosen: rays through the voxels like Teardown's, but fixed ones from the block corners, interpolated over the face and kept in a cache in world space: no noise, no
+denoiser. Not chosen: GTAO (slides), ray traced AO in raster (grain without a denoiser, 70 against 180 FPS). Ours, RTX 3070, Vulkan, Raster High, 1920 x 1080, no
+upscaler, share of the picture changing by more than 10 % for 2 cm of camera movement:
+
+| Place | GTAO and corners | Corners alone | Traced, cached |
+|---|---|---|---|
+| Birch leaves at 1.5 m | 10.6 % | 0.5 to 1.1 % | 1.0 % |
+| Oak crown at 2 m | 3.2 % | 0.2 % | 0.5 % |
+| Grass at an oak's foot | 5.1 % | 0.2 to 0.3 % | 0.5 % |
+
+The G-buffer pass took 0.47 ms with corners alone, 5.6 ms tracing every pixel, 0.67 ms with the cache.
+
 ## 8. Tests
 
 - Offline (NoxToolsTest): the `.vox` reader on hand-built files (every chunk type, broken sizes, the scene graph's rotations); chunk

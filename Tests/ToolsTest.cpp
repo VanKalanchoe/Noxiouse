@@ -875,6 +875,7 @@ CATCH_TEST_CASE("Skin bounds", "[renderer]") { TestSkinBounds(); }
 CATCH_TEST_CASE("Voxel far land", "[voxel]") { TestVoxelFarLand(); }
 CATCH_TEST_CASE("World Generator", "[voxel][voxelgen]") { TestVoxelWorldGen(); }
 CATCH_TEST_CASE("Voxel world", "[voxel]") { TestVoxelWorld(); }
+CATCH_TEST_CASE("Voxel traced occlusion", "[voxel]") { TestVoxelCornerOpenness(); }
 CATCH_TEST_CASE("Voxel data for the graphics card", "[voxel][voxelgpu]") { TestVoxelGpuData(); }
 CATCH_TEST_CASE("Voxel chunk mesher", "[voxel]") { TestVoxelChunkMesher(); }
 CATCH_TEST_CASE("Voxel sky light", "[voxel]") { TestVoxelSkyLight(); }

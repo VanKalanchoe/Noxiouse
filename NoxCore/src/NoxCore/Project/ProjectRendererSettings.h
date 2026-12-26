@@ -21,6 +21,7 @@ namespace Nox
         int32_t SSAOMethod = -1;           // screen-space AO: 0 classic SSAO, 1 GTAO
         int32_t SSR = -1;                  // screen-space reflections (where RT reflections are off): 0 off, 1 on
         int32_t SSGI = -1;                 // screen-space GI (with the environment / raster probe volume GI): 0 off, 1 on
+        int32_t VariableRateLighting = -1; // neighbouring pixels of a smooth surface share their light: 0 off, 1 on
         int32_t VolumetricFog = -1;        // the height fog in froxels with shadows: 0 off, 1 on
         int32_t Bloom = -1;                // post effects: 0 off, 1 on (their amounts are the renderer's defaults)
         int32_t DepthOfField = -1;

@@ -126,6 +126,9 @@ namespace Nox::Voxel
     VoxelPartMesh BuildPartMesh(const std::vector<VoxelQuad>& quads, const VoxelMaterialTable& materials, float voxelSizeWorldUnits,
                                 const glm::ivec3& partOriginVoxel = glm::ivec3(0), const glm::ivec3& anchorVoxel = glm::ivec3(0),
                                 const VoxelCornerSet* corners = nullptr, float cellVoxels = 1.0f, float cornerOcclusion = 0.0f);
+    // Voxel World > Traced Occlusion on the CPU, for voxels drawn as a mesh (falling pieces): how open (0..1) the space in front of a point of
+    // a face is, the point in world voxels, the reach in voxels. The same rays as VoxelCommon.slang's voxel_corner_openness: keep them in step.
+    float VoxelCornerOpenness(const VoxelWorld& world, const glm::vec3& point, uint8_t face, float reach);
     // The block texture a face of a material shows: Top on +Y faces, Bottom on -Y (Side when it has none), Side on the others (0: none).
     uint64_t FaceTexture(const VoxelMaterial& material, uint8_t face);
     // A face's texture coordinates at a point (voxels, world): the face's two axes, oriented so a side texture stands upright and is not

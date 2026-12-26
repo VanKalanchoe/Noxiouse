@@ -1147,6 +1147,11 @@ namespace Nox
         // Corner ambient occlusion (the block look): a face darkens towards its edges and corners where solid voxels stand next to it, in
         // the ambient and indirect light. 0: none; 1: a corner between two solid neighbours black.
         float CornerOcclusion = 0.5f;
+        // SSAO / GTAO on the voxels on top of it: darker gaps, but it only sees the screen, so it shifts on the blocks as the camera moves.
+        bool ScreenSpaceOcclusion = false;
+        // Deeper shade in gaps and between plants: short rays through the voxels from every block corner. It stays on the blocks.
+        float TracedOcclusion = 0.0f;
+        float OcclusionDistance = 0.8f;
         // Falling pieces (VX8): in Play, a dig takes out what it leaves unconnected to the ground (up to MaxPieceVoxels voxels; a larger
         // group counts as attached) and drops it as a physics body that lasts PieceLifetime seconds (0: until Play stops).
         bool FallingPieces = true;

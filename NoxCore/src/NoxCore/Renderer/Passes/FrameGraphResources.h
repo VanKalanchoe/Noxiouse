@@ -177,6 +177,7 @@ namespace Nox
         RGBuffer PickerStaging;
         RGBuffer PickerDepthStaging; // the depth of the picked pixel (the editor's measure tool)
         RGBuffer MipFeedback;
+        RGBuffer VoxelOcclusionCache; // while a voxel world with Traced Occlusion is drawn
         RGBuffer Light2DShadows; // the 2D lights' shadow rows this frame (invalid: none) // texture streaming feedback (§5.12)
         RGBuffer ClusterStats; // what the visibility passes drew after the LOD cut (§5.7)
 

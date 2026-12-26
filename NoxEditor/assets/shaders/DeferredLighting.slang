@@ -426,7 +426,8 @@
         // Where this pixel finds the effects that ran for one pixel of each 2 x 2 block.
         const float2 effectUV = ubo.tracedDepthTextureIndex != 0xFFFFFFFF ? half_resolution_uv(ubo, int2(pixelCoord), depth)
                                                                           : (float2(pixelCoord) + 0.5) / pushConstant.viewportSize;
-        if (pushConstant.ssaoTextureIndex != 0xFFFFFFFF)
+        if (pushConstant.ssaoTextureIndex != 0xFFFFFFFF &&
+            (!allowRareInputs || ubo.voxelWorldReference == 0 || voxel_takes_screen_occlusion(ubo, visData.x)))
         {
             Texture2D<float> ssaoTex = Texture2D<float>.Handle(uint2(ubo.imageHeapIndexOffset + pushConstant.ssaoTextureIndex, 0));
             rawAmbientOcclusion = ssaoTex.SampleLevel(SamplerState.Handle(uint2(SamplerIndex::SAMPLER_LINEAR_CLAMP, 0)), effectUV, 0.0);

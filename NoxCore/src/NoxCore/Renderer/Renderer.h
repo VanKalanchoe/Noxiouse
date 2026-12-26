@@ -2534,6 +2534,14 @@ namespace Nox
         // sampled texels of its first atlas tile hold a caster, read back every frame and logged when they change from frame to frame,
         // next to the counts the CPU expects from the same world and light. Steady numbers mean the GPU drew the same shadow every frame.
         nri::Pipeline m_voxelCoveragePipeline;
+        // Voxel World > Traced Occlusion's cache (shaderIO.h, GpuVoxelWorld::occlusionCacheReference) and its regions' versions: raised where
+        // the drawn voxels change, copied into the frame slot's buffer when it is behind.
+        nri::Buffer m_voxelOcclusionCache;
+        std::vector<uint32_t> m_voxelOcclusionVersions;
+        uint64_t m_voxelOcclusionChange = 1;
+        std::vector<nri::Buffer> m_voxelOcclusionVersionBuffers;
+        std::vector<void*> m_voxelOcclusionVersionMapped;
+        std::array<uint64_t, MAX_FRAMES_IN_FLIGHT> m_voxelOcclusionCopied{};
         shaderio::GpuVoxelWorld m_voxelHeader{}; // this frame's header (the self-check's CPU side)
         std::vector<nri::Buffer> m_localVoxelCheckReadback; // per frame slot: VoxelCullCounts per light slot, then uint4 coverage per slot
         struct LocalVoxelCheckSlot
@@ -2579,6 +2587,8 @@ namespace Nox
         void createVoxelPipelines(bool forceCompile = false);
         // Before recording (after the GPU scene): the submitted world's uploads, this frame's GpuVoxelWorld, uniformData.voxelWorldReference.
         void updateVoxelWorld(uint32_t currentImage);
+        void raiseVoxelOcclusionVersions(float reachVoxels); // where the pending copy's boxes changed the voxels (it is drawn from now on)
+        void useVoxelOcclusionCache(shaderio::GpuVoxelWorld& header, uint32_t frameSlot);
         // The world's materials with their block textures' bindless slots (Renderer.cpp: the textures load in the background; pending:
         // some do not have a slot yet).
         static std::vector<Voxel::Gpu::Material> resolveVoxelBlockTextures(const Voxel::VoxelSceneWorld& world, bool& pending,

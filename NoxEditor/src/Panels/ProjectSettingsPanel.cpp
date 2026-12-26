@@ -517,6 +517,7 @@ namespace Nox
             choice("Screen-Space AO", &ProjectRendererSettings::SSAOMethod, { { 0, "Classic SSAO" }, { 1, "GTAO" } });
             choice("Screen-Space Reflections", &ProjectRendererSettings::SSR, { { 0, "Off" }, { 1, "On" } });
             choice("Screen-Space GI", &ProjectRendererSettings::SSGI, { { 0, "Off" }, { 1, "On" } });
+            choice("Variable Rate Lighting", &ProjectRendererSettings::VariableRateLighting, { { 0, "Off" }, { 1, "On" } });
             choice("Volumetric Fog", &ProjectRendererSettings::VolumetricFog, { { 0, "Off" }, { 1, "On" } });
             choice("Bloom", &ProjectRendererSettings::Bloom, { { 0, "Off" }, { 1, "On" } });
             choice("Depth of Field", &ProjectRendererSettings::DepthOfField, { { 0, "Off" }, { 1, "On" } });

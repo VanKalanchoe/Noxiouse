@@ -3897,6 +3897,9 @@ namespace Nox
         desc.Edits = component->Edits;
         desc.BlockTextures = component->BlockTextures;
         desc.CornerOcclusion = std::clamp(component->CornerOcclusion, 0.0f, 1.0f);
+        desc.ScreenSpaceOcclusion = component->ScreenSpaceOcclusion;
+        desc.TracedOcclusion = std::clamp(component->TracedOcclusion, 0.0f, 1.0f);
+        desc.OcclusionDistance = std::clamp(component->OcclusionDistance, 0.0f, 4.0f);
         // A multiplayer client that hides underground content generates the public layer only (the server reveals the rest, §3b).
         desc.SecretLayer = !(component->HideUndergroundContent && m_NetMode == NetMode::Client);
         // An endless world (VX6): streamed around the camera and the players; the view distance in chunks of 64 voxels.
@@ -4909,6 +4912,19 @@ namespace Nox
             const auto& [chunk, part, quads] = parts[i];
             meshes[i] = Voxel::BuildPartMesh(quads, world.MaterialTable(), static_cast<float>(voxelUnits), Voxel::PartOrigin(chunk, part),
                                              glm::ivec3(0), &corners, 1.0f, world.Desc().CornerOcclusion);
+            // The world's traced occlusion too: a tree keeps its shade when it is cut and falls.
+            const float traced = world.Desc().TracedOcclusion;
+            const float reach = world.Desc().OcclusionDistance / world.Desc().VoxelSize;
+            if (traced > 0.0f)
+                for (Voxel::VoxelMeshSurface& surface : meshes[i].Surfaces)
+                    for (size_t v = 0; v < surface.Positions.size(); ++v)
+                    {
+                        const glm::vec3& normal = surface.Normals[v];
+                        const int d = std::abs(normal.x) > 0.5f ? 0 : std::abs(normal.y) > 0.5f ? 1 : 2;
+                        const uint8_t face = static_cast<uint8_t>(d * 2 + (normal[d] < 0.0f ? 1 : 0));
+                        const glm::vec3 point = glm::round(surface.Positions[v] / static_cast<float>(voxelUnits) * 2.0f) * 0.5f; // (half voxels: the fans' centres)
+                        surface.Colors[v].a *= 1.0f - traced * (1.0f - Voxel::VoxelCornerOpenness(grid, point, face, reach));
+                    }
         });
         // One section per part and look (block texture, roughness, metallic, emission) -- the chunk meshes' surfaces, so a piece has the
         // world's block textures and corner shading.

@@ -59,6 +59,9 @@ namespace Nox::Voxel
         int32_t ViewDistance = 8;        // chunks (64 voxels each), horizontally
         std::vector<VoxelBlockTexture> BlockTextures; // applied to the material table after generation and stamping
         float CornerOcclusion = 0.5f;    // corner ambient occlusion (0: none, 1: a corner between two solid neighbours black in ambient light)
+        bool ScreenSpaceOcclusion = false; // SSAO / GTAO on the voxels as well
+        float TracedOcclusion = 0.0f;      // short rays through the voxels, on top of the corners (0: none)
+        float OcclusionDistance = 0.8f;    // their length, metres
         bool operator==(const VoxelSceneWorldDesc& other) const
         {
             const bool editsEqual = Edits == other.Edits || ((!Edits || Edits->Empty()) && (!other.Edits || other.Edits->Empty())) ||
@@ -67,7 +70,9 @@ namespace Nox::Voxel
             return generatorEqual && AssetFolder == other.AssetFolder && ModelRevision == other.ModelRevision && VoxelSize == other.VoxelSize && Seed == other.Seed && Terrain == other.Terrain && RegionRadius == other.RegionRadius &&
                    StampFile == other.StampFile && StampPosition == other.StampPosition && StampOnTerrain == other.StampOnTerrain && StampSurface == other.StampSurface && editsEqual &&
                    SecretLayer == other.SecretLayer && Streaming == other.Streaming && ViewDistance == other.ViewDistance &&
-                   BlockTextures == other.BlockTextures && CornerOcclusion == other.CornerOcclusion;
+                   BlockTextures == other.BlockTextures && CornerOcclusion == other.CornerOcclusion &&
+                   ScreenSpaceOcclusion == other.ScreenSpaceOcclusion && TracedOcclusion == other.TracedOcclusion &&
+                   OcclusionDistance == other.OcclusionDistance;
         }
     };
 

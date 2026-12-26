@@ -150,6 +150,59 @@ namespace Nox
             slot.Pending = false;
     }
 
+    void Renderer::raiseVoxelOcclusionVersions(float reachVoxels)
+    {
+        if (m_voxelOcclusionVersions.empty())
+            return;
+        // A corner's rays reach that far, a coarse cell's corner lies up to four voxels from the voxel its region is taken from.
+        const glm::ivec3 around(static_cast<int32_t>(std::ceil(reachVoxels)) + 5);
+        const glm::ivec3 regions(shaderio::VOXEL_OCCLUSION_REGIONS_XZ, shaderio::VOXEL_OCCLUSION_REGIONS_Y, shaderio::VOXEL_OCCLUSION_REGIONS_XZ);
+        ++m_voxelOcclusionChange;
+        for (const auto& [min, max] : m_voxels.PendingBoxes)
+        {
+            const glm::ivec3 low = (min - around) >> static_cast<int32_t>(shaderio::VOXEL_OCCLUSION_REGION_SHIFT);
+            // (the regions repeat: more of them than there are along an axis are all of them)
+            const glm::ivec3 high = glm::min((max + around) >> static_cast<int32_t>(shaderio::VOXEL_OCCLUSION_REGION_SHIFT), low + regions - 1);
+            for (int32_t y = low.y; y <= high.y; ++y)
+                for (int32_t z = low.z; z <= high.z; ++z)
+                    for (int32_t x = low.x; x <= high.x; ++x)
+                    {
+                        const glm::ivec3 at = glm::ivec3(x, y, z) & (regions - 1);
+                        m_voxelOcclusionVersions[at.x + regions.x * (at.z + regions.z * at.y)] = static_cast<uint32_t>(m_voxelOcclusionChange);
+                    }
+        }
+    }
+
+    void Renderer::useVoxelOcclusionCache(shaderio::GpuVoxelWorld& header, uint32_t frameSlot)
+    {
+        constexpr uint64_t regionCount = uint64_t(shaderio::VOXEL_OCCLUSION_REGIONS_XZ) * shaderio::VOXEL_OCCLUSION_REGIONS_XZ * shaderio::VOXEL_OCCLUSION_REGIONS_Y;
+        if (!m_voxelOcclusionCache)
+        {
+            m_voxelOcclusionCache = m_device.createBuffer(nri::BufferDesc{ .size = sizeof(uint32_t) * 4ull * shaderio::VOXEL_OCCLUSION_BUCKETS,
+                                                                           .usage = NRI_BUFFER_USAGE_STORAGE_STATIC });
+            m_voxelOcclusionCache.setDebugName("Voxel Occlusion Cache");
+            m_voxelOcclusionVersions.assign(regionCount, 0u);
+            for (uint32_t i = 0; i < MAX_FRAMES_IN_FLIGHT; ++i)
+            {
+                m_voxelOcclusionVersionBuffers.push_back(m_device.createBuffer(nri::BufferDesc{ .size = sizeof(uint32_t) * regionCount, .usage = NRI_BUFFER_USAGE_UNIFORM }));
+                m_voxelOcclusionVersionBuffers.back().setDebugName("Voxel Occlusion Versions");
+                m_voxelOcclusionVersionMapped.push_back(m_voxelOcclusionVersionBuffers.back().map(0, sizeof(uint32_t) * regionCount));
+            }
+        }
+        if (m_voxelOcclusionCopied[frameSlot] != m_voxelOcclusionChange)
+        {
+            memcpy(m_voxelOcclusionVersionMapped[frameSlot], m_voxelOcclusionVersions.data(), sizeof(uint32_t) * regionCount);
+            m_voxelOcclusionCopied[frameSlot] = m_voxelOcclusionChange;
+        }
+        // Another world or a whole upload, the chunks still arriving at the start (no boxes tell of them), another distance: all of it anew.
+        uint64_t epoch = m_voxelContentEpoch * 0x9E3779B97F4A7C15ull;
+        epoch = (epoch ^ (m_voxels.Filled ? 0ull : m_sceneFrameCounter + 1)) * 0xC2B2AE3D27D4EB4Full;
+        epoch = (epoch ^ std::bit_cast<uint32_t>(header.tracedOcclusionDistance)) * 0x9E3779B97F4A7C15ull;
+        header.occlusionEpoch = static_cast<uint32_t>(epoch >> 32);
+        header.occlusionCacheReference = bufferWriteRef(m_voxelOcclusionCache);
+        header.occlusionVersionsReference = bufferReadRef(m_voxelOcclusionVersionBuffers[frameSlot]);
+    }
+
     void Renderer::updateVoxelWorld(uint32_t currentImage)
     {
         m_voxelsDrawn = false;
@@ -542,6 +595,7 @@ namespace Nox
                     const glm::dvec3 origin = GetRenderOrigin();
                     std::vector<glm::vec4> spheres;
                     spheres.reserve(m_voxels.PendingBoxes.size());
+                    raiseVoxelOcclusionVersions(submission.World->Desc().OcclusionDistance / std::max(submission.World->Desc().VoxelSize, 1e-6f));
                     for (const auto& [min, max] : m_voxels.PendingBoxes)
                     {
                         // (A tall column in pieces as high as it is wide: one sphere around it would reach far to its sides, and land
@@ -713,7 +767,12 @@ namespace Nox
         header.lodEye = glm::vec3(GetCameraWorldPosition() / voxelSize - origin);
         header.lodTint = m_voxelShowLod ? 1u : 0u;
         header.cornerOcclusion = std::clamp(submission.World->Desc().CornerOcclusion, 0.0f, 1.0f);
+        header.screenOcclusion = submission.World->Desc().ScreenSpaceOcclusion || m_rtaoEnabled ? 1u : 0u; // (traced AO sees the voxels themselves)
+        header.tracedOcclusion = submission.World->Desc().TracedOcclusion;
+        header.tracedOcclusionDistance = submission.World->Desc().OcclusionDistance / std::max(submission.World->Desc().VoxelSize, 1e-6f); // (both metres)
         header.lodFrame = static_cast<uint32_t>(m_sceneFrameCounter);
+        if (header.tracedOcclusion > 0.0f)
+            useVoxelOcclusionCache(header, currentImage);
         memcpy(m_voxelHeaderMapped[currentImage], &header, sizeof(header));
         m_voxelHeader = header;
         uniformData.voxelWorldReference = bufferReadRef(m_voxelHeaderBuffers[currentImage]);

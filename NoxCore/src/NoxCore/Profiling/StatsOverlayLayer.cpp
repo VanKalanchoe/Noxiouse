@@ -115,8 +115,10 @@ namespace Nox
                     std::function<void(bool)> Set;
                 };
                 Renderer& r = m_Renderer;
-                const std::array<Feature, 17> features = { {
+                const std::array<Feature, 19> features = { {
                     { "ao", [&r] { return r.getSSAOEnabled(); }, [&r](bool on) { r.setSSAOEnabled(on); } },
+                    { "raytracing", [&r] { return r.getRayTracingEnabled(); }, [&r](bool on) { r.setRayTracingEnabled(on); } }, // (each effect keeps its own choice)
+                    { "rtao", [&r] { return r.getRTAOEnabled(); }, [&r](bool on) { if (on) r.setRTAOEnabled(true); else r.setSSAOEnabled(true); } }, // (needs raytracing; off: the screen-space one)
                     { "ssr", [&r] { return r.getSSREnabled(); }, [&r](bool on) { r.setSSREnabled(on); } },
                     { "ssgi", [&r] { return r.getSSGIEnabled(); }, [&r](bool on) { r.setSSGIEnabled(on); } },
                     { "probes", [&r] { return r.getDiffuseGIMode() == 4; }, [&r](bool on) { r.setDiffuseGIMode(on ? 4u : 0u); } }, // (the raster probe volume; off: the sky alone)
