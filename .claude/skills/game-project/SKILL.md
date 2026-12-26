@@ -1,6 +1,6 @@
 ---
 name: game-project
-description: Keeps a game project's Design.md and local git current, so anyone can see what was done, what works, what is broken and what comes next. Use it whenever a game made with Noxiouse is started, continued, changed, tested, fixed or shelved (anything in GameProjects/, such as Closing Time, the voxel world or the factory game), before the first change and again after every finished part. Also use it when the user asks where a game stands.
+description: Keeps a game project's Design.md, local git and editable asset files (.blend, .aseprite, .nsong) current, so anyone can see what was done, what works, what is broken and what comes next. Use it whenever a game made with Noxiouse is started, continued, changed, tested, fixed or shelved (anything in GameProjects/, such as Closing Time, the voxel world or the factory game), before the first change and again after every finished part. Also use it when the user asks where a game stands.
 ---
 
 # Game project: Design.md and commits
@@ -16,7 +16,7 @@ that file alone. The user asked for this so that work is never lost, whether or 
 3. No `Design.md` yet: create it from the template below. Take the state from an existing README, handoff or plan and leave a
    link there, so the state is written in one place only.
 4. No git in the game's folder yet: `git init -b main` there, with a `.gitignore` for `Binaries/`, `Cache/`, `Intermediate/`,
-   `Saved/`, `obj/`, cooked `*.nsmesh` / `*.ntex` and `.nox/` (it holds the access token of this computer).
+   `Saved/`, `obj/`, `*.blend1`, cooked `*.nsmesh` / `*.ntex` and `.nox/` (it holds the access token of this computer).
 
 ## While you work
 
@@ -39,6 +39,29 @@ Then commit in the game's own git, `Design.md` in the same commit as the work it
 - The game's git is local: no remote and no push unless the user asks.
 - Game files never go into the engine's git. An engine change made for the game is committed there on its own, and
   `Design.md` names it with its commit, or says that it is not committed yet.
+
+## Every asset keeps its editable project file
+
+The user opens and changes the assets themselves later. So whatever program makes an asset, its own project file is saved in the game's
+folder, not only the exported result:
+
+| Asset | Project file | Where | The game uses |
+|---|---|---|---|
+| Models, rigs, animations | Blender `.blend` | `Art/` | exported `.glb` in `Assets/` |
+| Pixel art, sprites, icons, painted textures | Aseprite `.aseprite`, with its layers, frames and tags | `Art/` | exported `.png` in `Assets/` |
+| Music and sound effects | NoxStudio `.nsong` | beside the exported sound in `Assets/Audio/` | exported `.wav` |
+| Voxel models | MagicaVoxel `.vox` | in `Assets/`, the engine reads it directly | the same file |
+| Anything from another program | that program's own project file | `Art/` | its export |
+
+- Make it so it can be edited: objects, materials, bones, layers, tracks and instruments have names; modifiers stay unapplied where the
+  export allows it; pictures a `.blend` uses are packed into it or lie in `Art/` with relative paths.
+- An asset made by a script is opened from its saved project file afterwards: the project file is the source from then on, not the script. A later
+  change is made in that file and exported again, so the user's own edits are never overwritten. Before changing one, look whether
+  the user has changed it since the last commit.
+- Same name for the project file and its export. Project file and export go into the same commit (`*.blend1` backups go into `.gitignore`).
+- A downloaded asset: keep the original file, with its source and licence noted in `Design.md`.
+- `Design.md`, **Where things are**, names the project files and how each is exported (program, menu, settings).
+- An asset without a project file is not finished: write it under **Problems** until it has one.
 
 ## Rules for the text
 
@@ -103,5 +126,5 @@ Next) is at the top and **Progress** exists.
 
 ## Before you end
 
-Check: `Design.md` describes what is in the folder now, `git status` shows nothing of yours, and **Next** says what to do first.
+Check: `Design.md` describes what is in the folder now, every new asset has its project file (`.blend`, `.aseprite`, `.nsong`), `git status` shows nothing of yours, and **Next** says what to do first.
 Tell the user in a few sentences what changed, what is broken and what comes next.
