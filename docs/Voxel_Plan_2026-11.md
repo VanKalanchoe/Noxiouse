@@ -553,6 +553,11 @@ All four tested by the user (2026-12-05).
 **2026-12-25:** the reach is a setting (Max Piece Reach (m), was 64 voxels), and the flood walks down first: open ground is proved attached
 after about as many voxels as lie under it, so large limits cost nothing while digging. Needed for felling trees in VoxelWorld.
 
+**2026-12-26, leaves:** a material can be leaves (a scatter layer's Leaf Colors): leaves hold nothing up, a loose trunk takes its
+whole model as the generator planted it, also where its crown has grown into the next one (the standing tree keeps all of its own; leaves of
+no known plant go to the nearest trunk), and falling pieces go through leaves (collision meshed in two, their contacts rejected). The decision is still the voxels' alone, so multiplayer
+stays in step.
+
 **VX8 part 2 built (2026-12-05): diggable pieces** -- a fallen piece keeps its voxels in a grid of its own (VoxelPieceComponent::Grid);
 digs reach it however it lies (voxel centres mapped through its transform, tested with the brush's fixed point), its mesh and box
 compound are made again and its body keeps its velocity; dug through it splits (each group a piece), dug away it goes. Multiplayer:
@@ -667,6 +672,32 @@ kinds in one frame (chunk meshes beside other meshes); without fast builds the p
 **Open:** not tested: running on D3D12, Metal, a packaged game.
 
 **To push:** the engine and NoxRHI together (NoxRHI's `main` first). Nothing of this is pushed yet.
+
+## 7b. Research
+
+The user, 2026-12-26: every piece of voxel work is checked against current papers and talks first (`CLAUDE.md`). What was read, and what follows.
+
+**Memory (2026-12-26; read, nothing built from it yet).**
+
+| Source | What it measured (its scenes and card, not ours) | For us |
+|---|---|---|
+| Arbore et al., *Hybrid Voxel Formats for Efficient Ray Tracing*, 2024 (arXiv 2410.14128) | 40 formats, 512^3 and 2048^3, RTX 2060 Super. Recommended: a grid whose cells hold small sparse voxel DAGs (a tree whose equal parts are stored once); up to 4.7 times less storage and 2.1 times the speed from its optimizations | Our chunk grid over bricks is the same idea with one level of bricks in place of the DAG |
+| Fang et al., *Aokana*, 2025 (arXiv 2505.02017), open world games | DAG per 256^3 chunk, colours apart in compressed blocks, about 5 % of the world in graphics memory. San Miguel 64K: 424 MB against 2484 MB (plain DAG); at 16K it needs more than the plain DAG (293 against 243 MB). No editing, nothing see-through | Its gain comes from streaming and very large worlds. We stream too; we need digging and glass |
+| Careil et al., *HashDAG*, 2020 | A DAG that can be edited, colours too | The candidate if equal bricks turn out to be common |
+| Modisett and Billeter, 2025 | Occupancy stored in a DAG's memory addresses | Only for a DAG |
+
+What we have: on the graphics card a brick of 8^3 takes 64 bytes of occupancy, a header, its own small palette and 0 to 4 bits (rarely 8 or 16) per solid
+voxel; empty and one-material bricks take none (539 MB for 160 m of 10 cm voxels, 2026-12-24). In main memory it is looser: a full brick takes one or two
+bytes for every voxel, air too, and a brick emptied by digging keeps its room.
+
+Open, to be measured on our worlds before anything is built: (1) how many bricks are equal (a DAG or shared bricks pay only then: planted trees stand at any
+voxel, so their bricks rarely line up); (2) giving an emptied brick's room back in main memory and packing it as on the graphics card.
+
+**Sky light (2026-12-26, built).** The user: places the sky should reach are pitch black. Shown by switching the term off: it is the bricks' sky light, not
+Ambient Occlusion. Light stopped at every partly filled brick, so one blade of grass closed 80 cm. Chosen: T. Checchi's visibility graph (*The Advanced Cave
+Culling Algorithm*, Minecraft, 2014, tomcc.github.io): per brick which of its six sides its air connects, 15 bits, found on the worker threads that pack chunks.
+Light goes on through a partly filled brick from side to side, one level less as through air. Nothing new on the graphics card. Not chosen: a brick's share of
+filled voxels as its density (light through thin roofs).
 
 ## 8. Tests
 

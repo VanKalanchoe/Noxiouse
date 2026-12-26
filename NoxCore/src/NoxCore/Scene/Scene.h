@@ -727,7 +727,7 @@ namespace Nox
         // A piece from its grid: its mesh and boxes made (again); false when it has no voxels left.
         bool RebuildVoxelPiece(Entity entity);
         Entity SpawnVoxelPiece(std::shared_ptr<Voxel::VoxelWorld> grid, const glm::dvec3& center, const TransformComponent& transform,
-                               uint64_t key = 0, UUID id = 0);
+                               uint64_t key = 0, UUID id = 0, bool later = false);
         void OnVoxelPieceDestroyed(entt::registry& registry, entt::entity entity);
         glm::dmat4 VoxelPieceToWorldVoxels(Entity entity) const;
         std::vector<entt::entity> m_PendingActiveChanges;
@@ -850,6 +850,19 @@ namespace Nox
         std::future<void> m_VoxelNearRelease; // the collision before, freed off the frame
         struct VoxelNearShapes;
         std::unique_ptr<VoxelNearShapes> m_VoxelNearShapes;
+        // An edit's chunk shapes, made on worker threads (tens of milliseconds a chunk) and put into the physics scene a few frames later;
+        // the pieces that came loose wait for them with their bodies: until then the old ground is still where they are.
+        struct VoxelEditShapes;
+        std::unique_ptr<VoxelEditShapes> m_VoxelEditShapes;
+        VoxelEditShapes& VoxelEditQueue();
+        void UpdateVoxelEditShapes();
+        void DropVoxelEditShapes();
+        // A piece's mesh and boxes from its voxels (any thread), and into its entity.
+        struct VoxelPieceBuild;
+        static VoxelPieceBuild BuildVoxelPiece(const Voxel::VoxelWorld& grid, const glm::dvec3& center, const Voxel::VoxelSceneWorld& world);
+        void ApplyVoxelPieceBuild(Entity entity, VoxelPieceBuild&& build);
+        void BuildVoxelPieceLater(Entity entity);
+        void FinishVoxelPiece(Entity entity); // (its build in flight, if any, in now)
         uint64_t m_VoxelNearKey = 0, m_VoxelNearBuildKey = 0;
         uint64_t VoxelModelRevision(const Voxel::VoxelWorldGen& generator, const std::filesystem::path& folder);
         uint64_t m_VoxelModelTimes = 0; // (0: not looked yet)

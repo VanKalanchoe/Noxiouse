@@ -24,7 +24,11 @@ namespace Nox
 
     // `positions` world units relative to the body's position, scaled by `nativePerWorld`; `materials` one per triangle, `joltMaterialOf`
     // the Jolt material of each voxel material id (made beforehand on one thread: Jolt materials are shared and reference counted).
+    // `roles` (Voxel::VoxelWorld::LeafRole of each material id; may be empty): the leaves' triangles become mesh shapes of their own with
+    // the user data VoxelLeafShape, so what goes through leaves passes them over whole (JoltContactEvents::ShouldCollide).
+    // `quick`: made while somebody waits for it (a dig): the tree is built for a short build, queries take a little longer.
+    constexpr uint64_t VoxelLeafShape = 0x7665614C'6C786F56ull;
     JoltVoxelChunkShape CreateVoxelChunkShape(std::span<const glm::vec3> positions, std::span<const uint32_t> indices,
                                               std::span<const uint16_t> materials, std::span<const JPH::PhysicsMaterial* const> joltMaterialOf,
-                                              float nativePerWorld);
+                                              float nativePerWorld, bool quick = false, std::span<const uint8_t> roles = {});
 }

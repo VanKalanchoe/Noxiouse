@@ -19,6 +19,7 @@
 
 #include <array>
 #include <atomic>
+#include <memory>
 #include <optional>
 #include <vector>
 
@@ -112,6 +113,10 @@ namespace Nox::Voxel
         uint32_t BrickWords(const uint32_t* brick);                       // how many words the brick starting here takes
         uint32_t BrickPaletteIndex(const uint32_t* brick, uint32_t voxel); // the chunk palette index of voxel 0..511 (0: air)
 
+        // How light passes a chunk's bricks: LightPathAir, LightPathSolid, or a partly filled one's BrickLightPaths (15 bits).
+        inline constexpr uint16_t LightPathAir = 0xffff, LightPathSolid = 0x8000;
+        using LightPaths = std::array<uint16_t, BricksPerChunk>;
+
         // One chunk ready for upload: its full bricks back to back (entries hold offsets into Bricks; the renderer adds the pool
         // offset it allocated), its palette, and the bricks a camera can see -- non-empty and not enclosed by six solid neighbours
         // (a neighbour in a chunk that is not loaded counts as air: the region's edge shows its cut).
@@ -121,6 +126,7 @@ namespace Nox::Voxel
             std::array<uint32_t, BrickTableStride> Entries{}; // the 512 bricks, then the coarse ones (LodFirstBrick)
             std::vector<uint32_t> Bricks;
             std::vector<uint32_t> Palette;
+            std::shared_ptr<const LightPaths> Paths; // how light passes each of the 512 bricks
             std::vector<uint16_t> SurfaceBricks; // brick indices: the surface bricks of every level (a coarse one when one of its children is)
         };
 
@@ -177,6 +183,8 @@ namespace Nox::Voxel
             std::vector<uint32_t> Grid;
             // Sky light (ComputeSkyLight): SkyLightWordsPerChunk words per chunk slot, a byte per brick.
             std::vector<uint32_t> SkyLight;
+            // Per chunk slot how light passes its bricks (not uploaded; shared with the world's copies and the sky light's worker).
+            std::vector<std::shared_ptr<const LightPaths>> Paths;
             // The GPU buffers' sizes (ReserveCapacity; 0: exactly the data): room for edits (VX5) -- chunk slots (the brick table, chunk
             // records, sky light and surface list follow them), pool words and palette words -- so an edit appends instead of needing
             // new buffers.
@@ -193,18 +201,16 @@ namespace Nox::Voxel
         // with them (the words per chunk so far, a quarter more).
         void ReserveCapacity(PackedWorld& world, uint32_t minChunks = 0);
         // The sky light of every brick (AssembleWorld runs it after the grid): each grid column's bricks from the top get SkyLightMax down to
-        // the first that is not empty; from those it spreads through empty bricks, one less per brick in every direction. A partial brick
-        // (some voxels solid) takes light but does not pass it on (a cave's ceiling bricks are partial: the cave stays dark); a solid
-        // (uniform) brick neither. Missing chunks inside the grid are empty (all air).
-        void ComputeSkyLight(PackedWorld& world);
-        // The same from each slot's brick kinds instead of the brick table (VX6: the worker's input is 128 bytes a slot, not 2 KB):
-        // BrickKindWords words per slot, 2 bits a brick (BrickKindAir / Partial / Solid). Reads Chunks, GridMin, GridSize.
-        inline constexpr uint32_t BrickKindWords = BricksPerChunk / 16u;
-        inline constexpr uint32_t BrickKindAir = 0u, BrickKindPartial = 1u, BrickKindSolid = 2u;
-        // `cancel` set: it stops early (the result is then incomplete -- a world going away).
-        void ComputeSkyLight(PackedWorld& world, const std::vector<uint32_t>& brickKinds, const std::atomic<bool>* cancel = nullptr);
-        // A slot's brick kinds from its brick table entries (BrickKindWords words).
-        void BrickKinds(const uint32_t* entries, uint32_t* kinds);
+        // the first that is not empty; from those it spreads one less per brick in every direction, through empty bricks and through partly
+        // filled ones from side to side as far as their air reaches (LightPaths): between leaves and grass, not through a wall or a cave's
+        // ceiling, however thin. Missing chunks inside the grid are empty (all air). Reads Chunks, GridMin, GridSize and LightPaths (a slot
+        // without them: BrickTable, partly filled bricks closed). `cancel` set: it stops early (the result is then incomplete -- a world
+        // going away).
+        void ComputeSkyLight(PackedWorld& world, const std::atomic<bool>* cancel = nullptr);
+        // Which of a brick's six sides (+X, -X, +Y, -Y, +Z, -Z) its air connects, from its occupancy (MaskWords words): a bit per pair of
+        // sides (LightPathBit). The visibility graph of T. Checchi's "Advanced Cave Culling Algorithm" (Minecraft, 2014), for light.
+        uint16_t BrickLightPaths(const uint32_t* occupancy);
+        constexpr uint32_t LightPathBit(uint32_t a, uint32_t b) { return a < b ? a * (11u - a) / 2u + (b - a - 1u) : b * (11u - b) / 2u + (a - b - 1u); }
         uint8_t SkyLightAt(const PackedWorld& world, uint32_t slot, uint32_t brick);
 
         // The first solid voxel along a ray. Positions in voxel units relative to `originVoxel` (an integer voxel): world voxel

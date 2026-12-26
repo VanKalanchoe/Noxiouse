@@ -60,6 +60,12 @@ namespace Nox::Voxel
         void SetPassable(std::shared_ptr<const std::vector<uint8_t>> passable) { m_Passable = std::move(passable); }
         const std::vector<uint8_t>* Passable() const { return m_Passable.get(); }
         std::shared_ptr<const std::vector<uint8_t>> PassableShared() const { return m_Passable; }
+        // Which materials are leaves and which the wood of plants with leaves (by id; LeafRole); null: none. Clones copy it.
+        enum LeafRole : uint8_t { NoLeaf = 0, Leaf = 1, Trunk = 2 };
+        void SetLeaves(std::shared_ptr<const std::vector<uint8_t>> leaves) { m_Leaves = std::move(leaves); }
+        const std::vector<uint8_t>* Leaves() const { return m_Leaves.get(); }
+        std::shared_ptr<const std::vector<uint8_t>> LeavesShared() const { return m_Leaves; }
+        bool IsLeaf(MaterialId material) const { return m_Leaves && material < m_Leaves->size() && (*m_Leaves)[material] == Leaf; }
 
         // World voxel coordinates. Get: Air where no chunk is loaded. Set: loads the chunk first; ignored outside the vertical limits.
         MaterialId GetVoxel(const glm::ivec3& voxel) const;
@@ -83,6 +89,7 @@ namespace Nox::Voxel
         int32_t m_MaxChunkY = 0;
         bool m_SecretLayer = true;
         std::shared_ptr<const std::vector<uint8_t>> m_Passable;
+        std::shared_ptr<const std::vector<uint8_t>> m_Leaves;
         ankerl::unordered_dense::map<uint64_t, std::unique_ptr<VoxelChunk>> m_Chunks;
         ankerl::unordered_dense::map<uint64_t, std::unique_ptr<ColumnHeights>> m_Columns; // key: ChunkKey(x, 0, z)
     };

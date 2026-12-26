@@ -96,6 +96,10 @@ namespace Nox::Voxel
             out << YAML::Key << "FootstepSurface" << YAML::Value << m.FootstepSurface;
             if (m.Passable)
                 out << YAML::Key << "Passable" << YAML::Value << true;
+            if (m.Leaves)
+                out << YAML::Key << "Leaves" << YAML::Value << true;
+            if (m.Trunk)
+                out << YAML::Key << "Trunk" << YAML::Value << true;
             out << YAML::Key << "TopTexture" << YAML::Value << m.TopTexture;
             out << YAML::Key << "SideTexture" << YAML::Value << m.SideTexture;
             out << YAML::Key << "BottomTexture" << YAML::Value << m.BottomTexture;
@@ -139,6 +143,8 @@ namespace Nox::Voxel
                 m.Hardness = node["Hardness"].as<float>(1.0f);
                 m.FootstepSurface = node["FootstepSurface"].as<std::string>("");
                 m.Passable = node["Passable"].as<bool>(false);
+                m.Leaves = node["Leaves"].as<bool>(false);
+                m.Trunk = node["Trunk"].as<bool>(false);
                 m.TopTexture = node["TopTexture"].as<uint64_t>(0);
                 m.SideTexture = node["SideTexture"].as<uint64_t>(0);
                 m.BottomTexture = node["BottomTexture"].as<uint64_t>(0);

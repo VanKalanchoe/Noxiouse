@@ -21,7 +21,7 @@ namespace Nox::Voxel
         {
             a("Name", v.Name); a("Models", v.Models); a("Density", v.Density); a("Clumping", v.Clumping); a("ClumpSize", v.ClumpSize);
             a("MaxSlope", v.MaxSlope); a("MinHeight", v.MinHeight); a("MaxHeight", v.MaxHeight); a("LandmarkClearance", v.LandmarkClearance);
-            a("Sink", v.Sink); a("FollowGround", v.FollowGround); a("OnWater", v.OnWater); a("Solid", v.Solid);
+            a("Sink", v.Sink); a("FollowGround", v.FollowGround); a("OnWater", v.OnWater); a("Solid", v.Solid); a.NonEmpty("LeafColors", v.LeafColors);
         }
         template<typename A> void Fields(A& a, VoxelBiome& v)
         {
@@ -57,6 +57,12 @@ namespace Nox::Voxel
         struct Writer
         {
             YAML::Emitter& Out;
+            // (written only when set: a generator without it keeps its text, and with it the hash the saved edits of its worlds carry)
+            void NonEmpty(const char* key, std::string& value)
+            {
+                if (!value.empty())
+                    (*this)(key, value);
+            }
             template<typename T> void operator()(const char* key, T& value)
             {
                 Out << YAML::Key << key << YAML::Value;
@@ -82,6 +88,7 @@ namespace Nox::Voxel
         struct Reader
         {
             YAML::Node Node;
+            void NonEmpty(const char* key, std::string& value) { (*this)(key, value); }
             template<typename T> void operator()(const char* key, T& value)
             {
                 const YAML::Node node = std::as_const(Node)[key]; // (const: a missing key is not added)
@@ -109,6 +116,47 @@ namespace Nox::Voxel
                 }
             }
         };
+    }
+
+    bool ParseColorNumbers(const std::string& text, std::array<bool, 256>& colors, std::string& error)
+    {
+        colors.fill(false);
+        size_t at = 0;
+        auto skipSpaces = [&]() { while (at < text.size() && (text[at] == ' ' || text[at] == '\t')) ++at; };
+        auto number = [&](int& value)
+        {
+            skipSpaces();
+            const size_t first = at;
+            value = 0;
+            while (at < text.size() && text[at] >= '0' && text[at] <= '9' && at - first < 4)
+                value = value * 10 + (text[at++] - '0');
+            skipSpaces();
+            return at > first && value >= 1 && value <= 255;
+        };
+        skipSpaces();
+        while (at < text.size())
+        {
+            int from = 0, to = 0;
+            bool good = number(from);
+            to = from;
+            if (good && at < text.size() && text[at] == '-')
+            {
+                ++at;
+                good = number(to) && to >= from;
+            }
+            if (!good || (at < text.size() && text[at] != ','))
+            {
+                error = "'" + text + "' is not a list of colour numbers from 1 to 255 (like 1-4, 9)";
+                colors.fill(false);
+                return false;
+            }
+            for (int index = from; index <= to; ++index)
+                colors[static_cast<size_t>(index)] = true;
+            if (at < text.size())
+                ++at; // (the comma)
+            skipSpaces();
+        }
+        return true;
     }
 
     VoxelWorldGen VoxelWorldGen::Starter()

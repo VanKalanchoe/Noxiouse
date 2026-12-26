@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <bit>
 #include <climits>
+#include <iterator>
 #include <cmath>
 #include <tuple>
 
@@ -141,16 +142,45 @@ namespace Nox::Voxel
         }
     }
 
+    namespace
+    {
+        // A part's rectangles with the voxels of the materials marked 1 in `skipA` and `skipB` (either may be null; VoxelWorld::Leaf
+        // is 1, trunks stay) counted as air.
+        void MeshPartWithout(const VoxelWorld& world, const VoxelChunk& chunkData, const glm::ivec3& chunkPos, const glm::ivec3& part, std::vector<VoxelQuad>& out,
+                             bool cornerLevels, const std::vector<uint8_t>* skipA, const std::vector<uint8_t>* skipB);
+    }
+
     void MeshChunkPart(const VoxelWorld& world, const glm::ivec3& chunkPos, const glm::ivec3& part, std::vector<VoxelQuad>& out, bool cornerLevels,
                        bool collision)
     {
         const VoxelChunk* chunk = world.Find(chunkPos);
         if (!chunk)
             return;
-
         const std::vector<uint8_t>* passable = collision ? world.Passable() : nullptr;
-        auto passes = [passable](MaterialId material) { return passable && material < passable->size() && (*passable)[material] != 0; };
-        const bool filtered = passable && std::any_of(chunk->Palette().begin(), chunk->Palette().end(), passes);
+        const std::vector<uint8_t>* leaves = collision ? world.Leaves() : nullptr;
+        // Everything but the leaves first: a closed surface of its own, also under leaves (falling pieces go through leaves and must
+        // meet the ground and the wood behind them) ...
+        MeshPartWithout(world, *chunk, chunkPos, part, out, cornerLevels, passable, leaves);
+        // ... then the leaves' outer faces, for everything that stands on them.
+        if (leaves && std::any_of(chunk->Palette().begin(), chunk->Palette().end(), [&world](MaterialId material) { return world.IsLeaf(material); }))
+        {
+            std::vector<VoxelQuad> all;
+            MeshPartWithout(world, *chunk, chunkPos, part, all, cornerLevels, passable, nullptr);
+            std::copy_if(all.begin(), all.end(), std::back_inserter(out), [&world](const VoxelQuad& quad) { return world.IsLeaf(quad.Material); });
+        }
+    }
+
+    namespace
+    {
+    void MeshPartWithout(const VoxelWorld& world, const VoxelChunk& chunkData, const glm::ivec3& chunkPos, const glm::ivec3& part, std::vector<VoxelQuad>& out,
+                         bool cornerLevels, const std::vector<uint8_t>* skipA, const std::vector<uint8_t>* skipB)
+    {
+        const VoxelChunk* const chunk = &chunkData;
+        auto passes = [skipA, skipB](MaterialId material)
+        {
+            return (skipA && material < skipA->size() && (*skipA)[material] == 1) || (skipB && material < skipB->size() && (*skipB)[material] == 1);
+        };
+        const bool filtered = (skipA || skipB) && std::any_of(chunk->Palette().begin(), chunk->Palette().end(), passes);
 
         // Column masks: per axis d, for each (u, v) of the padded square a 64-bit column whose bit i says whether the voxel at i along d
         // is solid (u = (d + 1) % 3, v = (d + 2) % 3). The x columns come straight from the bricks' occupancy masks (8 bits a row), the
@@ -236,6 +266,7 @@ namespace Nox::Voxel
         }
         MeshPaddedColumns(columns, [&](int32_t x, int32_t y, int32_t z) { return chunk->Get(local0.x + x, local0.y + y, local0.z + z); }, out,
                           cornerLevels);
+    }
     }
 
     void MeshCoarseChunk(const VoxelChunk& chunk, int level, std::vector<VoxelQuad>& out, bool cornerLevels)

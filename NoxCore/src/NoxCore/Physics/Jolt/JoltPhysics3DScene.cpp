@@ -3,6 +3,7 @@
 #include "NoxCore/Math/Math.h"
 #include "JoltUtils.h"
 #include "JoltVoxelShape.h"
+#include "NoxCore/Voxel/VoxelWorld.h"
 #include "NoxCore/Physics/PhysicsEngine.h"
 #include "NoxCore/Physics/MeshColliderGeometry.h"
 #include "NoxCore/Scene/Scene.h"
@@ -40,6 +41,8 @@
 #include <Jolt/Physics/Body/BodyFilter.h>
 
 #include <spdlog/spdlog.h>
+#include <map>
+#include <tuple>
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -314,6 +317,7 @@ namespace Nox {
         m_RollingResistance = std::make_unique<JoltRollingResistance>();
         m_ContactEvents = std::make_unique<JoltContactEvents>(m_RollingResistance.get());
         m_PhysicsSystem->SetContactListener(m_ContactEvents.get());
+        m_PhysicsSystem->SetSimShapeFilter(m_ContactEvents.get());
 
         // Create bodies for all entities currently possessing RigidBody3DComponent
         if (m_Scene)
@@ -397,13 +401,18 @@ namespace Nox {
             {
                 // A falling voxel piece (VX8): its boxes as one compound -- its exact shape.
                 const auto& piece = entity.GetComponent<VoxelPieceComponent>();
+                // (Boxes of one size share one shape: a tree has thousands, most of them a few voxels.)
                 JPH::StaticCompoundShapeSettings compound;
+                compound.mSubShapes.reserve(piece.Boxes.size());
+                std::map<std::tuple<float, float, float, bool>, JPH::RefConst<JPH::Shape>> shapes;
                 for (const VoxelPieceComponent::Box& box : piece.Boxes)
                 {
                     const glm::vec3 half = glm::max(box.HalfExtents * worldScale, glm::vec3(0.001f)) * nativePerWorld;
                     const float convexRadius = std::min(JPH::cDefaultConvexRadius, 0.5f * std::min({ half.x, half.y, half.z }));
-                    compound.AddShape(JoltUtils::ToJolt(box.Center * worldScale * nativePerWorld), JPH::Quat::sIdentity(),
-                                      JPH::BoxShapeSettings(JoltUtils::ToJolt(half), convexRadius).Create().Get());
+                    JPH::RefConst<JPH::Shape>& boxShape = shapes[{ half.x, half.y, half.z, box.Leaves }];
+                    if (!boxShape)
+                        boxShape = JPH::BoxShapeSettings(JoltUtils::ToJolt(half), convexRadius, box.Leaves ? JoltContactEvents::PieceLeaves() : nullptr).Create().Get();
+                    compound.AddShape(JoltUtils::ToJolt(box.Center * worldScale * nativePerWorld), JPH::Quat::sIdentity(), boxShape);
                 }
                 if (!piece.Boxes.empty())
                 {
@@ -695,6 +704,8 @@ namespace Nox {
         // (a script: its OnCollisionEnter / Exit)
         if (entity.HasComponent<ImpactSoundComponent>() || entity.HasComponent<ScriptComponent>())
             m_ContactEvents->SetReporting(body->GetID(), true);
+        if (entity.HasComponent<VoxelPieceComponent>())
+            m_ContactEvents->SetThroughLeaves(body->GetID(), true); // (a felled tree does not hang in the next one's crown)
     }
 
     JPH::Ref<JPH::Shape> JoltPhysics3DScene::MeshColliderShape(const MeshCollider3DComponent& collider, bool convex)
@@ -909,6 +920,7 @@ namespace Nox {
                 bodyInterface.DestroyBody(bodyId);
                 m_RollingResistance->Untrack(bodyId);
                 m_ContactEvents->SetReporting(bodyId, false);
+                m_ContactEvents->SetThroughLeaves(bodyId, false);
 
                 m_BodyToEntityMap.erase(bodyId.GetIndexAndSequenceNumber());
             }
@@ -1006,7 +1018,7 @@ namespace Nox {
         m_BodyToEntityMap.erase(body.GetIndexAndSequenceNumber());
     }
 
-    IPhysics3DScene::VoxelShapeBuilder JoltPhysics3DScene::MakeVoxelShapeBuilder(uint32_t materialCount)
+    IPhysics3DScene::VoxelShapeBuilder JoltPhysics3DScene::MakeVoxelShapeBuilder(uint32_t materialCount, bool quick)
     {
         // The Jolt materials are made here, on this thread, and held by the builder.
         std::vector<JPH::RefConst<JPH::PhysicsMaterial>> held;
@@ -1018,10 +1030,22 @@ namespace Nox {
             materials.push_back(SubmeshMaterial(material));
             held.emplace_back(materials.back());
         }
-        return [held = std::move(held), materials = std::move(materials), scale = PhysicsScale()](const VoxelChunkCollider& chunk) -> std::shared_ptr<const void>
+        return [held = std::move(held), materials = std::move(materials), scale = PhysicsScale(), quick, roles = m_VoxelLeafRoles](const VoxelChunkCollider& chunk) -> std::shared_ptr<const void>
         {
-            return std::make_shared<JoltVoxelChunkShape>(CreateVoxelChunkShape(chunk.Positions, chunk.Indices, chunk.Materials, materials, scale));
+            return std::make_shared<JoltVoxelChunkShape>(CreateVoxelChunkShape(chunk.Positions, chunk.Indices, chunk.Materials, materials, scale, quick, roles));
         };
+    }
+
+    void JoltPhysics3DScene::SetVoxelLeaves(Entity owner, std::span<const uint8_t> leaves)
+    {
+        if (!m_ContactEvents || !owner)
+            return;
+        m_VoxelLeafRoles.assign(leaves.begin(), leaves.end());
+        JoltContactEvents::MaterialSet leaf, trunk;
+        for (uint32_t material = 0; material < leaves.size(); ++material)
+            if (leaves[material] != Voxel::VoxelWorld::NoLeaf)
+                (leaves[material] == Voxel::VoxelWorld::Leaf ? leaf : trunk).insert(SubmeshMaterial(material));
+        m_ContactEvents->SetLeaves(static_cast<uint64_t>(static_cast<uint32_t>(owner)), std::move(leaf), std::move(trunk));
     }
 
     void JoltPhysics3DScene::SetVoxelColliders(Entity owner, std::span<const VoxelChunkCollider> chunks, float friction)
@@ -1081,7 +1105,7 @@ namespace Nox {
                     const VoxelChunkCollider& chunk = *work[i].Source;
                     if (chunk.Shape)
                         continue; // (made beforehand)
-                    work[i].Result = CreateVoxelChunkShape(chunk.Positions, chunk.Indices, chunk.Materials, joltMaterialOf, nativePerWorld);
+                    work[i].Result = CreateVoxelChunkShape(chunk.Positions, chunk.Indices, chunk.Materials, joltMaterialOf, nativePerWorld, !firstBodies, m_VoxelLeafRoles);
                 }
             };
             const uint32_t threads = std::clamp<uint32_t>(std::thread::hardware_concurrency(), 1u, 16u);

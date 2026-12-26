@@ -5,6 +5,7 @@
 //
 // The whole of it except the ores is the public layer (every machine generates it alike); the ores are the secret layer (Voxel_Plan §3b).
 
+#include <array>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -23,6 +24,10 @@ namespace Nox::Voxel
         bool operator==(const VoxelGenMaterial&) const = default;
     };
 
+    // Palette colours written as numbers and ranges ("1-4, 9"): a flag for each index 0 .. 255. False on anything else than numbers
+    // 1 .. 255 (`error` says what).
+    bool ParseColorNumbers(const std::string& text, std::array<bool, 256>& colors, std::string& error);
+
     // Models spread over a biome's ground: trees, flowers, stones.
     struct VoxelScatterLayer
     {
@@ -39,6 +44,9 @@ namespace Nox::Voxel
         bool FollowGround = false;       // every voxel column of the model stands on the ground below it (grass on a slope)
         bool OnWater = false;            // lies on the water instead of the ground (water lilies)
         bool Solid = true;               // off: characters and bodies pass through it (grass, flowers)
+        // The models' palette colours that are leaves ("1-4, 9": MagicaVoxel's numbers, 1 .. 255; empty: none). Leaves hold nothing up: a
+        // tree cut through falls although its crown touches the next one, and falling pieces go through leaves.
+        std::string LeafColors;
         bool operator==(const VoxelScatterLayer&) const = default;
     };
 

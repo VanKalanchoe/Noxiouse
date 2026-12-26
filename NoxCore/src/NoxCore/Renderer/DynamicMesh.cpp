@@ -10,6 +10,8 @@
 #include "NoxCore/Renderer/Mesh.h"
 #include "NoxCore/Renderer/Renderer.h"
 
+#include <NoxTasks/JobSystem.h>
+
 namespace Nox
 {
     namespace
@@ -163,7 +165,7 @@ namespace Nox
         return true;
     }
 
-    bool DynamicMeshes::SetSections(AssetHandle handle, std::span<const Section> sections, bool alphaIsOcclusion)
+    bool DynamicMeshes::SetSections(AssetHandle handle, std::span<const Section> sections, bool alphaIsOcclusion, bool fastBuild)
     {
         DynamicMesh* entry = Find(handle, "SetSections");
         if (!entry)
@@ -182,32 +184,58 @@ namespace Nox
                 return false;
             }
         }
+        // The sections' clusters on worker threads (the slow part), then uploaded here in order.
+        std::vector<MeshData> built(sections.size());
+        if (sections.size() > 1)
+            NoxTasks::JobSystem::Get().ParallelFor("Dynamic Mesh Sections", static_cast<uint32_t>(sections.size()), 1, [&](uint32_t, uint32_t begin, uint32_t end)
+            {
+                for (uint32_t index = begin; index < end; ++index)
+                    built[index] = BuildSection(sections[index], alphaIsOcclusion, fastBuild);
+            });
+        else if (!sections.empty())
+            built[0] = BuildSection(sections[0], alphaIsOcclusion, fastBuild);
+        return SetSections(handle, sections, built);
+    }
+
+    MeshData DynamicMeshes::BuildSection(const Section& section, bool alphaIsOcclusion, bool fastBuild)
+    {
+        MeshData data;
+        if (section.Positions.empty() || section.Indices.empty())
+            return data;
+        data.FastBuildBlas = fastBuild;
+        data.Name = section.Material.Name.empty() ? "Dynamic Mesh Section" : section.Material.Name;
+        data.VertexColors = !section.Colors.empty();
+        data.VertexColorOcclusion = data.VertexColors && alphaIsOcclusion;
+        data.Vertices.resize(section.Positions.size());
+        for (size_t v = 0; v < section.Positions.size(); ++v)
+        {
+            shaderio::Vertex& vertex = data.Vertices[v];
+            vertex.pos = section.Positions[v];
+            const float length = glm::length(section.Normals[v]);
+            vertex.normal = length > 1e-12f ? section.Normals[v] / length : glm::vec3(0.0f, 1.0f, 0.0f);
+            vertex.tangent = TangentFor(glm::vec3(vertex.normal));
+            if (!section.UVs.empty())
+                vertex.uv0 = section.UVs[v];
+            if (!section.Colors.empty())
+                vertex.color = section.Colors[v];
+        }
+        MeshImporter::BuildRuntimeGeometry(data, section.Indices, false, fastBuild);
+        return data;
+    }
+
+    bool DynamicMeshes::SetSections(AssetHandle handle, std::span<const Section> sections, std::span<const MeshData> built)
+    {
+        DynamicMesh* entry = Find(handle, "SetSections");
+        if (!entry || built.size() != sections.size())
+            return false;
         std::vector<MeshHandle> uploaded;
         std::vector<MaterialData> materials;
         std::vector<std::string> names;
         Triangles triangles;
-        for (const Section& section : sections)
+        for (size_t index = 0; index < sections.size(); ++index)
         {
-            if (section.Positions.empty() || section.Indices.empty())
-                continue;
-            MeshData data;
-            data.Name = section.Material.Name.empty() ? "Dynamic Mesh Section" : section.Material.Name;
-            data.VertexColors = !section.Colors.empty();
-            data.VertexColorOcclusion = data.VertexColors && alphaIsOcclusion;
-            data.Vertices.resize(section.Positions.size());
-            for (size_t v = 0; v < section.Positions.size(); ++v)
-            {
-                shaderio::Vertex& vertex = data.Vertices[v];
-                vertex.pos = section.Positions[v];
-                const float length = glm::length(section.Normals[v]);
-                vertex.normal = length > 1e-12f ? section.Normals[v] / length : glm::vec3(0.0f, 1.0f, 0.0f);
-                vertex.tangent = TangentFor(glm::vec3(vertex.normal));
-                if (!section.UVs.empty())
-                    vertex.uv0 = section.UVs[v];
-                if (!section.Colors.empty())
-                    vertex.color = section.Colors[v];
-            }
-            MeshImporter::BuildRuntimeGeometry(data, section.Indices, false);
+            const Section& section = sections[index];
+            const MeshData& data = built[index];
             if (data.Draws.empty())
                 continue;
             uploaded.push_back(Renderer::UploadMesh(data, section.Material.Mode == AlphaMode::Opaque));

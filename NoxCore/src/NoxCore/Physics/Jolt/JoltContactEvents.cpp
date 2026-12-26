@@ -1,9 +1,12 @@
 #include "NoxCore/Physics/Jolt/JoltContactEvents.h"
+#include "JoltVoxelShape.h"
 
 #include <Jolt/Physics/Body/Body.h>
+#include <Jolt/Physics/Collision/CollideShape.h>
 #include <Jolt/Physics/Collision/ContactListener.h>
 
 #include <algorithm>
+#include <utility>
 
 namespace Nox
 {
@@ -15,9 +18,38 @@ namespace Nox
             m_Reporting.erase(body.GetIndexAndSequenceNumber());
     }
 
+    void JoltContactEvents::SetLeaves(uint64_t owner, MaterialSet leaves, MaterialSet trunks)
+    {
+        m_LeafOwner = owner;
+        m_LeafMaterials = std::move(leaves);
+        m_TrunkMaterials = std::move(trunks);
+    }
+
+    const JPH::PhysicsMaterial* JoltContactEvents::PieceLeaves()
+    {
+        static const JPH::RefConst<JPH::PhysicsMaterial> material = new JPH::PhysicsMaterial();
+        return material.GetPtr();
+    }
+
+    void JoltContactEvents::SetThroughLeaves(JPH::BodyID body, bool through)
+    {
+        if (through)
+            m_ThroughLeaves.insert(body.GetIndexAndSequenceNumber());
+        else
+            m_ThroughLeaves.erase(body.GetIndexAndSequenceNumber());
+    }
+
+    bool JoltContactEvents::ThroughLeaves(const JPH::Body& piece, const JPH::Body& other) const
+    {
+        return other.IsStatic() && other.GetUserData() == m_LeafOwner && m_ThroughLeaves.contains(piece.GetID().GetIndexAndSequenceNumber());
+    }
+
     void JoltContactEvents::Clear()
     {
         m_Reporting.clear();
+        m_ThroughLeaves.clear();
+        m_LeafMaterials.clear();
+        m_TrunkMaterials.clear();
         std::lock_guard lock(m_Mutex);
         m_Contacts.clear();
         m_Touching.clear();
@@ -47,9 +79,32 @@ namespace Nox
         out.swap(m_Contacts);
     }
 
+    bool JoltContactEvents::ShouldCollide(const JPH::Body& body1, const JPH::Shape* shape1, const JPH::SubShapeID&, const JPH::Body& body2,
+                                          const JPH::Shape* shape2, const JPH::SubShapeID&) const
+    {
+        if (shape2->GetUserData() == VoxelLeafShape)
+            return !ThroughLeaves(body1, body2);
+        if (shape1->GetUserData() == VoxelLeafShape)
+            return !ThroughLeaves(body2, body1);
+        return true;
+    }
+
     JPH::ValidateResult JoltContactEvents::OnContactValidate(const JPH::Body& body1, const JPH::Body& body2, JPH::RVec3Arg baseOffset,
                                                             const JPH::CollideShapeResult& result)
     {
+        // A fallen voxel piece and a chunk with leaves: each contact on its own (accepting all of the pair would let the leaves' in too).
+        if (!m_LeafMaterials.empty() && !m_ThroughLeaves.empty())
+        {
+            const bool first = ThroughLeaves(body1, body2);
+            if (first || ThroughLeaves(body2, body1))
+            {
+                const JPH::PhysicsMaterial* on1 = body1.GetShape()->GetMaterial(result.mSubShapeID1);
+                const JPH::PhysicsMaterial* on2 = body2.GetShape()->GetMaterial(result.mSubShapeID2);
+                const JPH::PhysicsMaterial* world = first ? on2 : on1;
+                const bool through = m_LeafMaterials.contains(world) || ((first ? on1 : on2) == PieceLeaves() && m_TrunkMaterials.contains(world));
+                return through ? JPH::ValidateResult::RejectContact : JPH::ValidateResult::AcceptContact;
+            }
+        }
         return m_Next ? m_Next->OnContactValidate(body1, body2, baseOffset, result) : JPH::ValidateResult::AcceptAllContactsForThisBodyPair;
     }
 

@@ -126,10 +126,15 @@ namespace Nox {
             std::shared_ptr<const void> Shape;    // made beforehand by a VoxelShapeBuilder of this scene; empty: made while it is set
         };
         // Makes a chunk's shape (building the triangles' tree is the slow part: tens of milliseconds a chunk) and may be called from any
-        // thread, so land that comes near a player is ready before the frame that takes it in. Materials up to materialCount.
+        // thread, so land that comes near a player is ready before the frame that takes it in. Materials up to materialCount. `quick`: a
+        // shorter build whose queries take a little longer (an edit's chunks: the game waits for them).
         using VoxelShapeBuilder = std::function<std::shared_ptr<const void>(const VoxelChunkCollider&)>;
-        virtual VoxelShapeBuilder MakeVoxelShapeBuilder(uint32_t materialCount) { return {}; }
+        virtual VoxelShapeBuilder MakeVoxelShapeBuilder(uint32_t materialCount, bool quick = false) { return {}; }
         virtual void SetVoxelColliders(Entity owner, std::span<const VoxelChunkCollider> chunks, float friction = 0.5f) {}
+        // Which voxel materials are leaves and trunks (Voxel::VoxelWorld::LeafRole for each material id; empty: none): of the owner's colliders,
+        // fallen voxel pieces go through the leaves and their own leaves through the trunks too; everything else meets all of it. Set
+        // before the colliders.
+        virtual void SetVoxelLeaves(Entity owner, std::span<const uint8_t> leaves) {}
         // A body or character held where it is (an endless voxel world's ground not built under it yet: beyond Collision Distance of
         // every player): no gravity, no velocity, not stepped; released, it goes on as before. Unreal holds what lies outside the
         // loaded cells the same way instead of letting it fall.

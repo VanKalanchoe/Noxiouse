@@ -391,6 +391,8 @@ namespace Nox::Voxel::Gpu
 
         PackedChunk packed;
         packed.Chunk = chunkPos;
+        auto paths = std::make_shared<LightPaths>();
+        paths->fill(LightPathAir);
         const bool twoByte = chunk->IndexBytes() == 2;
         packed.Palette.assign(chunk->Palette().begin(), chunk->Palette().end());
 
@@ -403,15 +405,23 @@ namespace Nox::Voxel::Gpu
                     if (kind == BrickKind::Empty)
                         continue;
                     if (kind == BrickKind::Uniform)
+                    {
                         packed.Entries[brick] = EntryUniform | chunk->GetBrickMaterial(brick);
+                        (*paths)[brick] = LightPathSolid;
+                    }
                     else
                     {
-                        packed.Entries[brick] = EntryFull | static_cast<uint32_t>(packed.Bricks.size());
                         const std::span<const uint8_t> indices = chunk->BrickIndices(brick);
+                        // Emptied voxel by voxel (the chunk keeps its storage): air to everything here -- as a brick with something in it,
+                        // it stopped the sky light, and the place a felled tree had stood in stayed black.
+                        if (std::all_of(indices.begin(), indices.end(), [](uint8_t byte) { return byte == 0; }))
+                            continue;
+                        packed.Entries[brick] = EntryFull | static_cast<uint32_t>(packed.Bricks.size());
                         std::array<uint16_t, BrickVoxels> voxels;
                         for (size_t v = 0; v < voxels.size(); ++v)
                             voxels[v] = twoByte ? static_cast<uint16_t>(indices[v * 2] | (indices[v * 2 + 1] << 8)) : indices[v];
                         AppendBrick(packed.Bricks, voxels);
+                        (*paths)[brick] = BrickLightPaths(packed.Bricks.data() + (packed.Entries[brick] & EntryPayload));
                     }
 
                     // Seen from somewhere? Not when it and its six neighbours are solid through and through.
@@ -422,6 +432,7 @@ namespace Nox::Voxel::Gpu
                     if (!enclosed)
                         packed.SurfaceBricks.push_back(static_cast<uint16_t>(brick));
                 }
+        packed.Paths = std::move(paths);
         PackCoarseBricks(*chunk, packed);
         return packed;
     }
@@ -466,6 +477,7 @@ namespace Nox::Voxel::Gpu
             }
             for (uint16_t brick : chunk.SurfaceBricks)
                 world.SurfaceList.push_back(SurfaceEntry(static_cast<uint32_t>(slot), brick));
+            world.Paths.push_back(chunk.Paths);
             world.PoolEnd.push_back(static_cast<uint32_t>(world.Pool.size()));
             world.PaletteEnd.push_back(static_cast<uint32_t>(world.Palettes.size()));
             world.SurfaceEnd.push_back(static_cast<uint32_t>(world.SurfaceList.size()));
@@ -492,46 +504,59 @@ namespace Nox::Voxel::Gpu
         }
     }
 
-    void BrickKinds(const uint32_t* entries, uint32_t* kinds)
+    uint16_t BrickLightPaths(const uint32_t* occupancy)
     {
-        std::fill_n(kinds, BrickKindWords, 0u);
-        for (uint32_t brick = 0; brick < BricksPerChunk; ++brick)
-        {
-            const uint32_t entry = entries[brick];
-            const uint32_t kind = entry == EntryEmpty ? BrickKindAir : ((entry & EntryUniform) != 0u ? BrickKindSolid : BrickKindPartial);
-            kinds[brick / 16u] |= kind << ((brick % 16u) * 2u);
-        }
+        // Slices of 8 x 8 (bit x + 8 y), flooded 64 voxels at a time.
+        constexpr uint64_t lowX = 0x0101010101010101ull, highX = 0x8080808080808080ull;
+        std::array<uint64_t, 8> air;
+        for (int z = 0; z < 8; ++z)
+            air[z] = ~(uint64_t(occupancy[z * 2]) | uint64_t(occupancy[z * 2 + 1]) << 32);
+        constexpr uint64_t rim = lowX | highX | 0xffull | 0xffull << 56;
+        uint16_t paths = 0;
+        for (int start = 0; start < 8; ++start)
+            for (uint64_t seeds = air[start] & (start == 0 || start == 7 ? ~0ull : rim); seeds != 0; seeds = air[start] & (start == 0 || start == 7 ? ~0ull : rim))
+            {
+                // One pocket of air that touches a side, taken out of `air`.
+                std::array<uint64_t, 8> pocket{};
+                pocket[start] = seeds & (0ull - seeds);
+                for (bool grown = true; grown;)
+                {
+                    grown = false;
+                    auto grow = [&](int z)
+                    {
+                        uint64_t m = pocket[z];
+                        const uint64_t before = m;
+                        m |= (z > 0 ? pocket[z - 1] : 0ull) | (z < 7 ? pocket[z + 1] : 0ull);
+                        m &= air[z];
+                        for (uint64_t last = 0; last != m;)
+                        {
+                            last = m;
+                            m |= ((m & ~highX) << 1 | (m & ~lowX) >> 1 | m << 8 | m >> 8) & air[z];
+                        }
+                        pocket[z] = m;
+                        grown = grown || m != before;
+                    };
+                    for (int z = 0; z < 8; ++z)
+                        grow(z);
+                    for (int z = 7; z >= 0; --z)
+                        grow(z);
+                }
+                uint64_t all = 0;
+                for (int z = 0; z < 8; ++z)
+                {
+                    all |= pocket[z];
+                    air[z] &= ~pocket[z];
+                }
+                const bool touches[6] = { (all & highX) != 0, (all & lowX) != 0, (all >> 56) != 0, (all & 0xffull) != 0, pocket[7] != 0, pocket[0] != 0 };
+                for (uint32_t a = 0; a < 6; ++a)
+                    for (uint32_t b = a + 1; b < 6; ++b)
+                        if (touches[a] && touches[b])
+                            paths |= static_cast<uint16_t>(1u << LightPathBit(a, b));
+            }
+        return paths;
     }
 
-    namespace
-    {
-        // kindOf(slot, brick): 0 air, 1 partial, 2 solid.
-        template<typename KindOf>
-        void ComputeSkyLightFrom(PackedWorld& world, const KindOf& kindOf, const std::atomic<bool>* cancel = nullptr);
-    }
-
-    void ComputeSkyLight(PackedWorld& world)
-    {
-        ComputeSkyLightFrom(world, [&world](uint32_t slot, uint32_t brick) -> uint8_t
-        {
-            const uint32_t entry = world.BrickTable[slot * BrickTableStride + brick];
-            return entry == EntryEmpty ? 0 : ((entry & EntryUniform) != 0u ? 2 : 1);
-        });
-    }
-
-    void ComputeSkyLight(PackedWorld& world, const std::vector<uint32_t>& brickKinds, const std::atomic<bool>* cancel)
-    {
-        ComputeSkyLightFrom(world, [&brickKinds](uint32_t slot, uint32_t brick) -> uint8_t
-        {
-            const size_t word = size_t(slot) * BrickKindWords + brick / 16u;
-            return word < brickKinds.size() ? static_cast<uint8_t>((brickKinds[word] >> ((brick % 16u) * 2u)) & 3u) : 0;
-        }, cancel);
-    }
-
-    namespace
-    {
-    template<typename KindOf>
-    void ComputeSkyLightFrom(PackedWorld& world, const KindOf& kindOf, const std::atomic<bool>* cancel)
+    void ComputeSkyLight(PackedWorld& world, const std::atomic<bool>* cancel)
     {
         auto cancelled = [cancel]() { return cancel && cancel->load(std::memory_order_relaxed); };
         world.SkyLight.assign(world.Chunks.size() * SkyLightWordsPerChunk, 0u);
@@ -539,9 +564,9 @@ namespace Nox::Voxel::Gpu
             return;
         const glm::ivec3 dims = world.GridSize * BricksPerAxis;
         const size_t count = static_cast<size_t>(dims.x) * dims.y * dims.z;
-        enum : uint8_t { Air = 0, Partial = 1, Solid = 2 };
-        std::vector<uint8_t> kind(count, Air);
+        std::vector<uint16_t> paths(count, LightPathAir);
         std::vector<uint8_t> level(count, 0);
+        std::vector<uint8_t> left(count, 0); // a partly filled brick: the sides light went out through already
         auto indexOf = [&dims](const glm::ivec3& b) { return b.x + static_cast<size_t>(dims.x) * (b.y + static_cast<size_t>(dims.y) * b.z); };
         auto brickCoords = [](uint32_t brick) { return glm::ivec3(static_cast<int>(brick & 7u), static_cast<int>((brick >> 3u) & 7u), static_cast<int>(brick >> 6u)); };
         for (uint32_t slot = 0; slot < world.Chunks.size(); ++slot)
@@ -549,47 +574,74 @@ namespace Nox::Voxel::Gpu
             if ((world.Chunks[slot].Flags & ChunkFree) != 0u)
                 continue; // (a freed slot: its position may be another slot's now)
             const glm::ivec3 base = (world.Chunks[slot].Chunk - world.GridMin) * BricksPerAxis;
+            const LightPaths* known = slot < world.Paths.size() ? world.Paths[slot].get() : nullptr;
             for (uint32_t brick = 0; brick < BricksPerChunk; ++brick)
-                kind[indexOf(base + brickCoords(brick))] = kindOf(slot, brick);
+            {
+                uint16_t path = LightPathAir;
+                if (known)
+                    path = (*known)[brick];
+                else if (const size_t at = size_t(slot) * BrickTableStride + brick; at < world.BrickTable.size() && world.BrickTable[at] != EntryEmpty)
+                    path = (world.BrickTable[at] & EntryUniform) != 0u ? LightPathSolid : uint16_t(0);
+                paths[indexOf(base + brickCoords(brick))] = path;
+            }
         }
 
-        // The open sky: each column from the top down to its first brick that is not empty (which takes the light too).
-        std::vector<uint32_t> queue;
+        // A brick light goes on from: at `Light`, through the sides `Out`.
+        struct Step
+        {
+            uint32_t Brick;
+            uint8_t Light, Out;
+        };
+        std::vector<Step> queue;
         queue.reserve(static_cast<size_t>(dims.x) * dims.z * 4);
+        // Light reaches brick i through its side `in`.
+        auto reach = [&](size_t i, uint32_t in, uint8_t light)
+        {
+            const uint16_t path = paths[i];
+            if (path == LightPathSolid)
+                return;
+            const bool brighter = light > level[i];
+            if (brighter)
+                level[i] = light;
+            uint8_t out = 0;
+            if (path == LightPathAir)
+                out = brighter ? uint8_t(0x3f) : uint8_t(0);
+            else
+            {
+                for (uint32_t side = 0; side < 6; ++side)
+                    if (side != in && (path >> LightPathBit(in, side) & 1u) != 0u)
+                        out |= static_cast<uint8_t>(1u << side);
+                out &= static_cast<uint8_t>(~left[i]);
+                left[i] |= out;
+            }
+            if (out != 0 && light > 1)
+                queue.push_back({ static_cast<uint32_t>(i), light, out });
+        };
+        // The open sky: each column from the top down to its first brick that is not empty (which takes the light too).
         for (int z = 0; z < dims.z; ++z)
             for (int x = 0; x < dims.x; ++x)
                 for (int y = dims.y - 1; y >= 0; --y)
                 {
                     const size_t i = indexOf(glm::ivec3(x, y, z));
-                    if (kind[i] == Solid)
+                    reach(i, 2u, SkyLightMax);
+                    if (paths[i] != LightPathAir)
                         break;
-                    level[i] = SkyLightMax;
-                    if (kind[i] == Partial)
-                        break;
-                    queue.push_back(static_cast<uint32_t>(i));
                 }
-        // Through the empty bricks, one less per brick (a breadth-first flood: each brick once at its highest level).
+        // On from there, one less per brick (breadth first: a brick, and each side of a partly filled one, is reached at its highest light).
         constexpr glm::ivec3 kSteps[6] = { { 1, 0, 0 }, { -1, 0, 0 }, { 0, 1, 0 }, { 0, -1, 0 }, { 0, 0, 1 }, { 0, 0, -1 } };
         for (size_t head = 0; head < queue.size(); ++head)
         {
             if ((head & 65535u) == 0 && cancelled())
                 return;
-            const size_t i = queue[head];
-            const uint8_t light = level[i];
-            if (light <= 1)
-                continue;
+            const Step step = queue[head];
+            const size_t i = step.Brick;
             const glm::ivec3 b(static_cast<int>(i % dims.x), static_cast<int>((i / dims.x) % dims.y), static_cast<int>(i / (static_cast<size_t>(dims.x) * dims.y)));
-            for (const glm::ivec3& step : kSteps)
+            for (uint32_t side = 0; side < 6; ++side)
             {
-                const glm::ivec3 n = b + step;
-                if (n.x < 0 || n.y < 0 || n.z < 0 || n.x >= dims.x || n.y >= dims.y || n.z >= dims.z)
+                const glm::ivec3 n = b + kSteps[side];
+                if ((step.Out >> side & 1u) == 0u || n.x < 0 || n.y < 0 || n.z < 0 || n.x >= dims.x || n.y >= dims.y || n.z >= dims.z)
                     continue;
-                const size_t j = indexOf(n);
-                if (kind[j] == Solid || level[j] >= light - 1)
-                    continue;
-                level[j] = static_cast<uint8_t>(light - 1);
-                if (kind[j] == Air)
-                    queue.push_back(static_cast<uint32_t>(j));
+                reach(indexOf(n), side ^ 1u, static_cast<uint8_t>(step.Light - 1));
             }
         }
 
@@ -601,11 +653,10 @@ namespace Nox::Voxel::Gpu
             for (uint32_t brick = 0; brick < BricksPerChunk; ++brick)
             {
                 const size_t i = indexOf(base + brickCoords(brick));
-                const uint32_t value = kind[i] == Solid ? SkyLightSolid : level[i];
+                const uint32_t value = paths[i] == LightPathSolid ? SkyLightSolid : level[i];
                 world.SkyLight[slot * SkyLightWordsPerChunk + brick / 4u] |= value << ((brick % 4u) * 8u);
             }
         }
-    }
     }
 
     uint8_t SkyLightAt(const PackedWorld& world, uint32_t slot, uint32_t brick)

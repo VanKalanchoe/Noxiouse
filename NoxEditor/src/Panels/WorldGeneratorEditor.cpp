@@ -1333,6 +1333,12 @@ namespace Nox
             plants.Check("Follow Ground", [this]() { return Layer() && Layer()->FollowGround; }, [this](bool v) { if (Layer()) Layer()->FollowGround = v; Changed(); }, "Every column of the model stands on the ground below it: grass on a slope.");
             plants.Check("On Water", [this]() { return Layer() && Layer()->OnWater; }, [this](bool v) { if (Layer()) Layer()->OnWater = v; Changed(); }, "Lies on the water: water lilies.");
             plants.Check("Solid", [this]() { return Layer() && Layer()->Solid; }, [this](bool v) { if (Layer()) Layer()->Solid = v; Changed(); }, "Off: characters walk through it.");
+            plants.Row("Leaf Colors", NoxUI::MakeUI<CommitTextInput>(Layer()->LeafColors, "None", [this, at = m_Layer](const std::string& text)
+            {
+                if (Biome() && at < Biome()->Scatter.size())
+                    Biome()->Scatter[at].LeafColors = text;
+                Changed();
+            }), "The models' palette colours that are leaves, by MagicaVoxel's numbers: 1-4, 9. Leaves hold nothing up: a tree cut through falls although its crown touches the next one, and it falls through other leaves.");
         }
     }
 }

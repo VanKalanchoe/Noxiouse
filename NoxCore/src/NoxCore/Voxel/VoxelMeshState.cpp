@@ -63,7 +63,7 @@ namespace Nox::Voxel
         };
         const int low = t_LowPriority;
         std::vector<std::thread> workers;
-        for (uint32_t t = 1; t < std::max(threads, 1u); ++t)
+        for (uint32_t t = 1; t < std::max(threads, 1u) && t < count; ++t)
             workers.emplace_back([&work, low]()
             {
                 if (low != 0)
@@ -249,12 +249,14 @@ namespace Nox::Voxel
                 dirty.push_back(part);
         };
         std::vector<glm::ivec3> changedCorners;
-        for (const VoxelPart& part : candidates)
+        // (Meshed on worker threads -- a large tree that comes loose touches dozens of parts -- and put in one by one, in order.)
+        std::vector<std::vector<VoxelQuad>> fresh(candidates.size());
+        VoxelParallelFor(candidates.size(), VoxelBuildThreads(), [&](size_t i)
         {
-            std::vector<VoxelQuad> fresh;
-            MeshChunkPart(voxels, part.Chunk, part.Offset(), fresh, m_CornerLevels, m_Collision);
-            SetPartQuads(part, std::move(fresh), changedCorners, markDirty);
-        }
+            MeshChunkPart(voxels, candidates[i].Chunk, candidates[i].Offset(), fresh[i], m_CornerLevels, m_Collision);
+        });
+        for (size_t i = 0; i < candidates.size(); ++i)
+            SetPartQuads(candidates[i], std::move(fresh[i]), changedCorners, markDirty);
         // 3. A corner that came or went splits (or no longer splits) the edges of every part whose closed box holds it -- also across
         //    part and chunk boundaries.
         MarkCornerParts(changedCorners, markDirty);

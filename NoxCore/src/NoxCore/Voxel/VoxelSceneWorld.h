@@ -339,7 +339,6 @@ namespace Nox::Voxel
         std::vector<SurfaceRange> m_SurfaceRanges;                   // per slot its range of the surface list
         ankerl::unordered_dense::map<uint32_t, std::vector<uint32_t>> m_FreeSurface; // free ranges by size (no quarantine: the
                                                                      // renderer writes the list into a copy no frame in flight reads)
-        std::vector<uint32_t> m_BrickKinds;                          // Gpu::BrickKindWords per slot
         // GPU space (VX6): reusable ranges by size (pool: brick words; palettes: power-of-two classes) and slots; freed ones wait in
         // quarantine for a few frames first.
         ankerl::unordered_dense::map<uint32_t, std::vector<uint32_t>> m_FreePool, m_FreePalettes;

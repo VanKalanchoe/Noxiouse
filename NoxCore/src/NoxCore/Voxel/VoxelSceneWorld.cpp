@@ -6,6 +6,7 @@
 #include "VoxelMeshState.h"
 #include "VoxelStamp.h"
 #include "NoxCore/Core/VirtualFileSystem.h"
+#include "NoxCore/Profiling/Profiler.h"
 
 #include <algorithm>
 #include <array>
@@ -45,7 +46,7 @@ namespace Nox::Voxel
         settings.Seed = m_Desc.Seed;
 
         std::shared_ptr<const VoxelGenerator> generator;
-        std::shared_ptr<const std::vector<uint8_t>> passableMaterials;
+        std::shared_ptr<const std::vector<uint8_t>> passableMaterials, leafMaterials; // (null: none)
         if (m_Desc.Terrain && m_Desc.Generator)
         {
             auto biomes = std::make_shared<VoxelBiomeTerrain>(*m_Desc.Generator, settings.VoxelSize, settings.Seed, m_Table,
@@ -64,9 +65,18 @@ namespace Nox::Voxel
                 m_GeneratorHash = biomes->Hash();
                 generator = std::make_shared<VoxelGenerator>(biomes, settings.VoxelSize, settings.Seed);
                 auto passable = std::make_shared<std::vector<uint8_t>>(m_Table.Size(), uint8_t(0));
+                auto leaves = std::make_shared<std::vector<uint8_t>>(m_Table.Size(), uint8_t(0));
+                bool anyLeaves = false;
                 for (size_t id = 0; id < m_Table.Size(); ++id)
-                    (*passable)[id] = m_Table.Get(static_cast<MaterialId>(id)).Passable;
+                {
+                    const VoxelMaterial& material = m_Table.Get(static_cast<MaterialId>(id));
+                    (*passable)[id] = material.Passable;
+                    (*leaves)[id] = material.Leaves ? VoxelWorld::Leaf : material.Trunk ? VoxelWorld::Trunk : VoxelWorld::NoLeaf;
+                    anyLeaves = anyLeaves || material.Leaves;
+                }
                 passableMaterials = std::move(passable);
+                if (anyLeaves)
+                    leafMaterials = std::move(leaves);
                 m_Warning = biomes->Warning();
             }
             else
@@ -81,6 +91,7 @@ namespace Nox::Voxel
         }
         m_World = std::make_unique<VoxelWorld>(settings, generator);
         m_World->SetPassable(passableMaterials);
+        m_World->SetLeaves(leafMaterials);
         m_World->SetSecretLayer(m_Desc.SecretLayer); // (a client that hides underground content: the public layer only, §3b)
 
         // The region: every column of it, from one chunk below its lowest surface to its highest (chunks above are empty, chunks further
@@ -225,7 +236,7 @@ namespace Nox::Voxel
           m_GpuSource(source.GpuSource()), m_Generation(source.m_Generation), m_EditRevision(source.m_EditRevision),
           m_EditsSinceRepack(source.m_EditsSinceRepack), m_SlotOf(source.m_SlotOf), m_EditedChunks(source.m_EditedChunks),
           m_GeneratorHash(source.m_GeneratorHash), m_SurfaceOf(source.m_SurfaceOf), m_SurfaceRanges(source.m_SurfaceRanges),
-          m_FreeSurface(source.m_FreeSurface), m_BrickKinds(source.m_BrickKinds), m_FreePool(source.m_FreePool),
+          m_FreeSurface(source.m_FreeSurface), m_FreePool(source.m_FreePool),
           m_FreePalettes(source.m_FreePalettes), m_FreeSlots(source.m_FreeSlots), m_PaletteWords(source.m_PaletteWords),
           m_RetiredPool(source.m_RetiredPool),
           m_RetiredPalettes(source.m_RetiredPalettes), m_RetiredSlots(source.m_RetiredSlots), m_Frame(source.m_Frame),
@@ -281,9 +292,6 @@ namespace Nox::Voxel
             m_SurfaceRanges[slot] = { begin, m_Packed.SurfaceEnd[slot] - begin };
         }
         m_FreeSurface.clear();
-        m_BrickKinds.assign(m_Packed.Chunks.size() * Gpu::BrickKindWords, 0u);
-        for (uint32_t slot = 0; slot < m_Packed.Chunks.size(); ++slot)
-            Gpu::BrickKinds(m_Packed.BrickTable.data() + size_t(slot) * Gpu::BrickTableStride, m_BrickKinds.data() + size_t(slot) * Gpu::BrickKindWords);
         ++m_SurfaceSequence; // (the renderer uploads the list whole)
     }
 
@@ -460,7 +468,7 @@ namespace Nox::Voxel
         m_Packed.SurfaceEnd.reserve(slots);
         m_Packed.Pool.reserve(std::max<size_t>(m_Packed.PoolCapacity, m_Packed.Pool.size()));
         m_Packed.Palettes.reserve(std::max<size_t>(m_Packed.PaletteCapacity, m_Packed.Palettes.size()));
-        m_BrickKinds.reserve(slots * Gpu::BrickKindWords);
+        m_Packed.Paths.reserve(slots);
     }
 
     void VoxelSceneWorld::NoteChanged(const glm::ivec3& min, const glm::ivec3& max)
@@ -491,9 +499,6 @@ namespace Nox::Voxel
     void VoxelSceneWorld::SlotChanged(uint32_t slot)
     {
         RecordSlot(m_SlotWrites, slot);
-        if (m_BrickKinds.size() < (size_t(slot) + 1) * Gpu::BrickKindWords)
-            m_BrickKinds.resize((size_t(slot) + 1) * Gpu::BrickKindWords, 0u);
-        Gpu::BrickKinds(m_Packed.BrickTable.data() + size_t(slot) * Gpu::BrickTableStride, m_BrickKinds.data() + size_t(slot) * Gpu::BrickKindWords);
     }
 
     void VoxelSceneWorld::Repack()
@@ -575,6 +580,7 @@ namespace Nox::Voxel
         // Falling pieces (VX8): what the dig left hanging, out of the world -- the same on every machine (the voxels alone decide).
         if (options.LoosePieces && !only && brush.Operation == BrushOperation::Subtract && result.Brush.ChangedVoxels > 0)
         {
+            NOX_PROFILE_SCOPE("Voxel Loose Pieces");
             result.Pieces = FindLoosePieces(*m_World, brush.MinVoxel(), brush.MaxVoxel(), options.PieceLimits);
             ankerl::unordered_dense::set<uint64_t> listed;
             for (const std::vector<glm::ivec3>* list : { &result.Brush.ChangedChunks, &result.Brush.LoadedChunks })
@@ -582,17 +588,18 @@ namespace Nox::Voxel
                     listed.insert(ChunkKey(chunk));
             for (const LoosePiece& piece : result.Pieces)
             {
-                for (const glm::ivec3& voxel : piece.Voxels)
+                TakeOut(piece, [&](const glm::ivec3& voxel, MaterialId material)
                 {
                     VoxelChunk* chunk = m_World->Find(ChunkOf(voxel));
                     if (!chunk)
-                        continue;
+                        return;
                     const glm::ivec3 local = LocalOf(voxel);
-                    chunk->Set(local.x, local.y, local.z, Air);
-                    ++result.Brush.ChangedVoxels;
+                    chunk->Set(local.x, local.y, local.z, material);
+                    if (material == Air)
+                        ++result.Brush.ChangedVoxels;
                     if (listed.insert(ChunkKey(ChunkOf(voxel))).second)
                         result.Brush.ChangedChunks.push_back(ChunkOf(voxel));
-                }
+                });
                 result.ChangedMin = glm::min(result.ChangedMin, piece.Min);
                 result.ChangedMax = glm::max(result.ChangedMax, piece.Max);
             }
@@ -913,6 +920,8 @@ namespace Nox::Voxel
         record.Chunk = position;
         record.Flags = 0u;
         m_SurfaceOf[slot] = std::move(packed->SurfaceBricks);
+        m_Packed.Paths.resize(m_Packed.Chunks.size());
+        m_Packed.Paths[slot] = std::move(packed->Paths);
         SlotChanged(slot);
         return WriteSurface(slot);
     }
@@ -950,6 +959,8 @@ namespace Nox::Voxel
                 const uint32_t slot = found->second;
                 RetireChunkData(slot);
                 m_Packed.Chunks[slot].Flags = Gpu::ChunkFree;
+                if (slot < m_Packed.Paths.size())
+                    m_Packed.Paths[slot].reset();
                 m_SurfaceOf[slot].clear();
                 WriteSurface(slot); // (frees its range: cannot fail)
                 const glm::ivec3 g = position - m_Packed.GridMin;
@@ -1030,6 +1041,7 @@ namespace Nox::Voxel
 
     void VoxelSceneWorld::CommitEdit(EditResult& result, const glm::ivec3& lo, const glm::ivec3& hi, bool edited)
     {
+        NOX_PROFILE_SCOPE("Voxel Edit Commit");
         if (edited)
             for (const std::vector<glm::ivec3>* list : { &result.Brush.ChangedChunks, &result.Brush.LoadedChunks })
                 for (const glm::ivec3& chunk : *list)
@@ -1076,8 +1088,10 @@ namespace Nox::Voxel
         // spare room (VX6: freed ranges come back after a quarantine). Out of room: everything repacked; a chunk outside the grid: only
         // the grid built again around the slots.
         bool repack = false, regrid = false;
-        for (const glm::ivec3& position : result.RepackedChunks)
-            if (!PackIntoSlot(position, regrid))
+        std::vector<std::optional<Gpu::PackedChunk>> packed(result.RepackedChunks.size()); // (packed on worker threads, put in here)
+        VoxelParallelFor(packed.size(), VoxelBuildThreads(), [&](size_t i) { packed[i] = Gpu::PackChunk(*m_World, result.RepackedChunks[i]); });
+        for (size_t i = 0; i < packed.size(); ++i)
+            if (packed[i] && !PackIntoSlot(result.RepackedChunks[i], regrid, std::move(packed[i])))
             {
                 repack = true;
                 break;
@@ -1589,16 +1603,17 @@ namespace Nox::Voxel
         {
             m_SkyLightStale = false;
             m_LastSkyStart = std::chrono::steady_clock::now();
-            // (The records and the brick kinds -- 128 bytes a slot, not the 2 KB brick table: a copy on this thread.)
+            // (The records and a pointer a slot to how light passes its bricks: a copy on this thread.)
             Gpu::PackedWorld input;
             input.Chunks = m_Packed.Chunks;
             input.GridMin = m_Packed.GridMin;
             input.GridSize = m_Packed.GridSize;
             input.Grid = m_Packed.Grid;
-            m_SkyJob = std::async(std::launch::async, [input = std::move(input), kinds = m_BrickKinds, generation = m_Generation, cancel = m_Cancel]() mutable
+            input.Paths = m_Packed.Paths;
+            m_SkyJob = std::async(std::launch::async, [input = std::move(input), generation = m_Generation, cancel = m_Cancel]() mutable
             {
                 VoxelLowerThreadPriority(false); // (the frame goes first)
-                Gpu::ComputeSkyLight(input, kinds, cancel.get());
+                Gpu::ComputeSkyLight(input, cancel.get());
                 return SkyJobResult{ generation, std::move(input.SkyLight) };
             });
         }

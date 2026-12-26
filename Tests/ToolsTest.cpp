@@ -1009,6 +1009,7 @@ int main(int argc, char** argv)
     TestSceneVoxelizer();
     TestGltfReferencedFiles();
     TestVoxelFallingPieces();
+    TestVoxelLeaves();
     TestVoxelDiggablePieces();
     TestVoxelPieceReplication();
     TestVoxelPhysics();

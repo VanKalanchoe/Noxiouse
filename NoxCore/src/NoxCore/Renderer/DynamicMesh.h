@@ -47,7 +47,12 @@ namespace Nox
             std::vector<uint32_t> Indices;
             MaterialData Material;
         };
-        static bool SetSections(AssetHandle mesh, std::span<const Section> sections, bool alphaIsOcclusion = false);
+        // `fastBuild`: clusters and ray tracing structure built as the voxel chunk meshes' (quick to make, a little slower to draw): a
+        // mesh made while the game waits for it.
+        static bool SetSections(AssetHandle mesh, std::span<const Section> sections, bool alphaIsOcclusion = false, bool fastBuild = false);
+        // The same in two steps: BuildSection on any thread (the slow part), then the built sections in, one each, in their order.
+        static MeshData BuildSection(const Section& section, bool alphaIsOcclusion, bool fastBuild);
+        static bool SetSections(AssetHandle mesh, std::span<const Section> sections, std::span<const MeshData> built);
         // No geometry (the mesh stays, drawing nothing).
         static void Clear(AssetHandle mesh);
         // The mesh's own material: base color (alpha below 1 is drawn see-through), metallic, roughness, emission.

@@ -21,6 +21,8 @@ namespace Nox::Voxel
         float Hardness = 1.0f;         // how long a brush takes to remove it (VX5); 0: removed at once
         std::string FootstepSurface;   // the footstep / impact sound surface (VX4)
         bool Passable = false;         // no collision: characters and bodies pass through it (grass, flowers)
+        bool Leaves = false;           // holds nothing up: what only hangs in it falls, and falling pieces go through it (a tree's crown)
+        bool Trunk = false;            // the wood of a plant with leaves: the leaves of a falling piece give way to it
         // Block textures (AssetHandles of textures; 0: the base colour instead) for block-style worlds, sampled at the hit point on the
         // voxel face: top (+Y), side, bottom (-Y).
         uint64_t TopTexture = 0;

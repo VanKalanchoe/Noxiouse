@@ -73,6 +73,10 @@ does not have it; the engine builds and tests without it. Commit changes to it i
 When a feature needs an animated character (animation replication, IK, root motion, montages), use these and ask the user to test
 with them; reference them by handle or path, and say that the files live only on the user's machine.
 
+- **Voxel work is checked against current research first** (the user, 2026-12-26): before building or changing how voxels are stored, drawn,
+  lit or traced, look up recent papers and talks (SIGGRAPH and its Advances in Real-Time Rendering course, HPG, I3D, Eurographics) for a way
+  that gives the same picture with less memory or time. Name the sources, what they measured and what was chosen in
+  `docs/Voxel_Plan_2026-11.md`, section *Research*, and measure our own numbers; a paper's numbers are never given as ours.
 - **Editor UI rules** (the user's, `docs/Editor_UI_Overhaul_Plan_2026-12.md`): flat + rounded, no blue, every button the same neutral
   look with an icon (red only on the confirm button of "Are you sure?"), no black text, no "..." on any label ("Open", not "Open..."), text at least 13 px (body 16-17 px), no nested
   collapsing sections or boxes inside boxes, help text in tooltips. Show concepts and ask before changing the look.

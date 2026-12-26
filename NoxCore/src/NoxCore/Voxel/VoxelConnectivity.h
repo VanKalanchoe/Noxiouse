@@ -1,17 +1,22 @@
 #pragma once
 // Falling pieces (docs/Voxel_Plan_2026-11.md VX8): after a dig, the solid voxels around it that are no longer connected to the ground --
-// a pillar cut at its foot, an overhang dug free -- found by a flood through face neighbours. A group is attached (stays) when it grows
+// a pillar cut at its foot, an overhang dug free -- found by a flood through face neighbours. Leaves (VoxelMaterial::Leaves) hold nothing
+// up: only what is no leaf proves a group attached. A tree the generator planted falls as its whole model, and one it had grown into keeps
+// all of its own (VoxelPlant); any other leaf goes with the nearest thing that is none (leaves hold together across edges and corners
+// too). A group is attached (stays) when it grows
 // past MaxVoxels, reaches farther than MaxReach from the dig, touches a chunk that is not loaded or the world's bottom; otherwise it is a
 // loose piece. Only the world's voxels decide (no physics, no randomness): every machine that applies the same brush to the same world
 // finds the same pieces, so multiplayer stays in step. The scene world takes the pieces out (VoxelSceneWorld::Apply) and the scene drops
 // them as physics bodies.
 
+#include "VoxelBiomeTerrain.h"
 #include "VoxelBrush.h"
 #include "VoxelWorld.h"
 
 #include <glm/glm.hpp>
 
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <span>
 #include <string>
@@ -24,13 +29,27 @@ namespace Nox::Voxel
         std::vector<glm::ivec3> Voxels;      // world voxels, in the order found (deterministic)
         std::vector<MaterialId> Materials;   // each voxel's material
         glm::ivec3 Min{ 0 }, Max{ 0 };       // bounds (inclusive)
+        // Voxels of it that are not air in the world without it: a standing plant's, whose crown it had grown into (both are whole then).
+        std::vector<std::pair<glm::ivec3, MaterialId>> Left;
     };
 
     struct LoosePieceLimits
     {
         uint32_t MaxVoxels = 20000; // a larger group counts as attached (cave ceilings, the terrain itself)
         int32_t MaxReach = 64;      // voxels beyond the dig's box a group may reach before it counts as attached
+        // The plants in a box (x, z; world voxels, both corners included); none given: the world's generator knows them.
+        std::function<std::vector<VoxelPlant>(glm::ivec2 low, glm::ivec2 high)> Plants;
     };
+
+    // Takes a piece out of the world: `set(voxel, material)` for each voxel (air, or what is left there).
+    template<typename Set>
+    void TakeOut(const LoosePiece& piece, Set&& set)
+    {
+        for (const glm::ivec3& voxel : piece.Voxels)
+            set(voxel, Air);
+        for (const auto& [voxel, material] : piece.Left)
+            set(voxel, material);
+    }
 
     // The loose pieces next to an edit that changed [editMin, editMax] (the solid voxels within a voxel of that box seed the floods).
     std::vector<LoosePiece> FindLoosePieces(const VoxelWorld& world, const glm::ivec3& editMin, const glm::ivec3& editMax,
@@ -42,6 +61,9 @@ namespace Nox::Voxel
         glm::ivec3 Min{ 0 }, Max{ 0 }; // inclusive world voxels
     };
     std::vector<VoxelBox> MergeIntoBoxes(const std::vector<glm::ivec3>& voxels);
+    // Leaves as a collider: lumps of `cell` voxels a side that are at least half leaves, whole ones merged, the others as large as the leaves
+    // in them (exact boxes have thousands of a crown's single leaves, and each is tested every step). Few leaves: exact.
+    std::vector<VoxelBox> LeafLumps(const std::vector<glm::ivec3>& leaves, int32_t cell);
 
     // ---- A fallen piece's own voxels (VX8 part 2): a small world in the piece's local voxel coordinates (from 0), which moves with its
     // body. The scene maps it to the world with the body's transform: local voxel point p (voxel units) -> world voxel point M p.
@@ -61,7 +83,8 @@ namespace Nox::Voxel
     // A world brush on a piece: every solid local voxel whose centre, mapped by `localToWorld` (local voxel units -> world voxel units),
     // the brush holds (VoxelBrush::ContainsPoint) becomes air.
     PieceDigResult DigPiece(VoxelWorld& piece, const VoxelBrush& brush, const glm::dmat4& localToWorld);
-    // The piece's solid voxels in groups that touch by a face, the largest first (ties: the first voxel in order).
+    // The piece's solid voxels in groups that touch by a face (leaves, VoxelWorld::SetLeaves: by an edge or a corner too), the largest
+    // first (ties: the first voxel in order).
     std::vector<std::vector<glm::ivec3>> ConnectedGroups(const VoxelWorld& piece);
 
     // A ray on a piece: origin, direction and distances in world voxel units; `localToWorld` as DigPiece's, a rotation and a move only

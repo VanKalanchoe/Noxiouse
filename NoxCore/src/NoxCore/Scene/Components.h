@@ -1173,6 +1173,7 @@ namespace Nox
         {
             glm::vec3 Center{ 0.0f };      // world units, in the entity's space
             glm::vec3 HalfExtents{ 0.0f };
+            bool Leaves = false;           // (give way to other plants' trunks)
         };
         std::vector<Box> Boxes;
         float Friction = 0.7f;

@@ -3,6 +3,7 @@
 // with its material, falling bodies come to rest on the terrain, and a character controller set up as the engine's (CreateCharacter)
 // walks over chunk seams, a change of material and a one-voxel step without catching, leaving the ground or sinking, standing on the
 // material under its feet (its footsteps). Included by ToolsTest.cpp (CHECK as there).
+#include "NoxCore/Physics/Jolt/JoltContactEvents.h"
 #include "NoxCore/Physics/Jolt/JoltVoxelShape.h"
 #include "NoxCore/Voxel/VoxelCollision.h"
 #include "NoxCore/Voxel/VoxelSceneWorld.h"
@@ -70,7 +71,7 @@ namespace VoxelPhysicsTest
             System.Init(4096, 0, 8192, 8192, BroadPhase, ObjectVsBroad, Pairs);
         }
         // The chunk bodies as the engine makes them (world units = metres here: WorldUnits::PerMeter 1).
-        size_t AddChunks(const std::vector<Nox::Voxel::VoxelCollision::Chunk>& chunks, size_t materialCount)
+        size_t AddChunks(const std::vector<Nox::Voxel::VoxelCollision::Chunk>& chunks, size_t materialCount, std::span<const uint8_t> roles = {})
         {
             while (Materials.size() < materialCount)
             {
@@ -84,7 +85,7 @@ namespace VoxelPhysicsTest
             JPH::BodyInterface& bodies = System.GetBodyInterface();
             for (const auto& chunk : chunks)
             {
-                const Nox::JoltVoxelChunkShape shape = Nox::CreateVoxelChunkShape(chunk.Positions, chunk.Indices, chunk.Materials, joltOf, 1.0f);
+                const Nox::JoltVoxelChunkShape shape = Nox::CreateVoxelChunkShape(chunk.Positions, chunk.Indices, chunk.Materials, joltOf, 1.0f, false, roles);
                 if (!shape.Shape)
                 {
                     Error = shape.Error;
@@ -333,5 +334,57 @@ static void TestVoxelPhysics()
         }
         CHECK(bodies == 1 && world.Error.empty() && right == 40, "40 materials in one chunk ({} body{}): {} of 40 stripes report their material",
               bodies, world.Error.empty() ? "" : " -- " + world.Error, right);
+    }
+
+    // 4. Leaves: a fallen piece (JoltContactEvents::SetThroughLeaves) goes through a crown and lands on the ground under a bush of leaves,
+    // another body stays on the crown; both are the same box. With the leaves' own shapes (passed over whole) and without (contact by contact).
+    for (const bool ownShapes : { true, false })
+    {
+        constexpr float size = 0.1f;
+        VoxelWorld voxels(VoxelWorldSettings{});
+        const std::vector<uint8_t> roles{ 0, 0, VoxelWorld::Leaf, VoxelWorld::Trunk };
+        voxels.SetLeaves(std::make_shared<std::vector<uint8_t>>(roles));
+        for (int32_t z = 0; z < 40; ++z)
+            for (int32_t x = 0; x < 40; ++x)
+            {
+                for (int32_t y = 0; y < 4; ++y)
+                    voxels.SetVoxel({ x, y, z }, 1);
+                for (int32_t y = 4; y < 7; ++y)
+                    voxels.SetVoxel({ x, y, z }, 2); // (leaves lying on the ground: its faces under them must be there)
+                for (int32_t y = 20; y < 24; ++y)
+                    voxels.SetVoxel({ x, y, z }, 2);
+                if (z >= 28 && z < 36)
+                    for (int32_t y = 12; y < 14; ++y)
+                        voxels.SetVoxel({ x, y, z }, 3); // (a branch across, lower than the crown)
+            }
+        const std::vector<VoxelCollision::Chunk> chunks = VoxelCollision::Build(voxels, size);
+        Nox::JoltContactEvents events(nullptr); // (before the world: its system keeps a pointer to it)
+        World world;
+        world.AddChunks(chunks, 4, ownShapes ? std::span<const uint8_t>(roles) : std::span<const uint8_t>());
+        world.System.SetContactListener(&events);
+        world.System.SetSimShapeFilter(&events);
+        events.SetLeaves(0, { world.Materials[2].GetPtr() }, { world.Materials[3].GetPtr() }); // (the chunk bodies' user data is 0 here)
+        JPH::BodyInterface& bodies = world.System.GetBodyInterface();
+        auto drop = [&](float x, float z = 1.5f, const JPH::PhysicsMaterial* material = nullptr)
+        {
+            JPH::BodyCreationSettings settings(new JPH::BoxShape(JPH::Vec3(0.4f, 0.3f, 0.4f), JPH::cDefaultConvexRadius, material), JPH::RVec3(x, 3.2, z), JPH::Quat::sIdentity(), JPH::EMotionType::Dynamic, Moving);
+            settings.mUserData = 7;
+            return bodies.CreateAndAddBody(settings, JPH::EActivation::Activate);
+        };
+        const JPH::BodyID piece = drop(1.0f), other = drop(3.0f);
+        const JPH::BodyID wood = drop(1.0f, 3.2f), crown = drop(3.0f, 3.2f, Nox::JoltContactEvents::PieceLeaves()); // (over the branch)
+        for (const JPH::BodyID through : { piece, wood, crown })
+            events.SetThroughLeaves(through, true);
+        JPH::JobSystemSingleThreaded jobs(JPH::cMaxPhysicsJobs);
+        for (int tick = 0; tick < 240; ++tick)
+            world.System.Update(1.0f / 60.0f, 1, &temp, &jobs);
+        const double pieceY = bodies.GetPosition(piece).GetY(), otherY = bodies.GetPosition(other).GetY();
+        const double woodY = bodies.GetPosition(wood).GetY(), crownY = bodies.GetPosition(crown).GetY();
+        JPH::RayCastResult top, trunk;
+        const bool reported = world.System.GetNarrowPhaseQuery().CastRay({ JPH::RVec3(2.0, 4.0, 1.5), JPH::Vec3(0, -4, 0) }, top) && world.MaterialOf(top.mBodyID, top.mSubShapeID2) == 2 &&
+                              world.System.GetNarrowPhaseQuery().CastRay({ JPH::RVec3(2.0, 1.9, 3.2), JPH::Vec3(0, -1, 0) }, trunk) && world.MaterialOf(trunk.mBodyID, trunk.mSubShapeID2) == 3;
+        CHECK(reported && std::abs(pieceY - 0.7) < 0.03 && std::abs(otherY - 2.7) < 0.03 && std::abs(woodY - 1.7) < 0.03 && std::abs(crownY - 0.7) < 0.03 && !bodies.IsActive(piece),
+              "leaves ({}): a fallen piece goes through them to the ground ({:.2f} m, 0.70), another body lies on the crown ({:.2f} m, 2.70); a piece's wood lies on a branch ({:.2f} m, 1.70), its leaves go through that too ({:.2f} m, 0.70); it sleeps {}; rays report their materials {}",
+              ownShapes ? "shapes of their own" : "contact by contact", pieceY, otherY, woodY, crownY, !bodies.IsActive(piece), reported);
     }
 }

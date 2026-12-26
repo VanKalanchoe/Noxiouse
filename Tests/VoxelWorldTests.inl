@@ -1584,6 +1584,328 @@ static void TestVoxelFallingPieces()
           sceneExpected, pieceVoxelsLeft, rays, rayWrong, sameOnB);
 }
 
+// Leaves (VoxelMaterial::Leaves, 2026-12-26): two trees whose crowns grow into each other, a trunk cut through -- the tree falls with the
+// leaves nearest to its wood (and a branch only leaves hold), the other keeps a whole crown connected to its trunk; without the flag the
+// crowns hold it. Leaves cut off from all wood fall; a bush of leaves on the ground stays.
+static void TestVoxelLeaves()
+{
+    using namespace VoxelWorldTest;
+    SECTION("falling pieces: leaves hold nothing up");
+    constexpr MaterialId Ground = 1, Wood = 2, Leaf = 3;
+    auto leaves = std::make_shared<std::vector<uint8_t>>(std::vector<uint8_t>{ 0, 0, 0, 1 });
+    auto grow = [&](VoxelWorld& world)
+    {
+        world.LoadRegion(glm::ivec3(0), glm::ivec3(0));
+        for (int z = 0; z < 64; ++z)
+            for (int y = 0; y < 4; ++y)
+                for (int x = 0; x < 64; ++x)
+                    world.SetVoxel({ x, y, z }, Ground);
+        for (const int32_t trunk : { 24, 38 }) // (14 apart, crowns of radius 9: they overlap)
+            for (int z = -9; z <= 9; ++z)
+                for (int y = -9; y <= 9; ++y)
+                    for (int x = -9; x <= 9; ++x)
+                        if (x * x + y * y + z * z <= 81)
+                            world.SetVoxel({ trunk + x, 24 + y, 32 + z }, Leaf);
+        for (const int32_t trunk : { 24, 38 })
+            for (int y = 4; y < 28; ++y)
+                for (int z = 31; z < 33; ++z)
+                    for (int x = 0; x < 2; ++x)
+                        world.SetVoxel({ trunk + x, y, z }, Wood);
+        world.SetVoxel({ 20, 26, 32 }, Wood); // a branch's end, held by leaves alone
+        world.SetVoxel({ 14, 25, 33 }, Leaf); // the crown's rim: two leaves that touch the next one at a corner only
+        world.SetVoxel({ 13, 26, 34 }, Leaf);
+        for (int z = 50; z < 56; ++z) // a bush: leaves on the ground
+            for (int y = 4; y < 8; ++y)
+                for (int x = 6; x < 12; ++x)
+                    world.SetVoxel({ x, y, z }, Leaf);
+    };
+    auto cut = [](VoxelWorld& world, int32_t trunk)
+    {
+        for (int y = 8; y < 10; ++y)
+            for (int z = 31; z < 33; ++z)
+                for (int x = 0; x < 2; ++x)
+                    world.SetVoxel({ trunk + x, y, z }, Air);
+    };
+    const glm::ivec3 lo(24, 8, 31), hi(25, 9, 32);
+
+    VoxelWorld held(VoxelWorldSettings{}); // no leaves flagged
+    grow(held);
+    cut(held, 24);
+    const bool heldStays = FindLoosePieces(held, lo, hi).empty();
+
+    VoxelWorld world(VoxelWorldSettings{});
+    world.SetLeaves(leaves);
+    grow(world);
+    const bool uncutStays = FindLoosePieces(world, lo, hi).empty();
+    cut(world, 24);
+    const std::vector<LoosePiece> pieces = FindLoosePieces(world, lo, hi), again = FindLoosePieces(*world.Clone(), lo, hi);
+    size_t wood = 0, crown = 0, tooFar = 0;
+    bool branch = false;
+    int rim = 0;
+    if (pieces.size() == 1)
+        for (size_t i = 0; i < pieces[0].Voxels.size(); ++i)
+        {
+            const glm::ivec3 v = pieces[0].Voxels[i];
+            (pieces[0].Materials[i] == Wood ? wood : crown) += 1;
+            branch = branch || v == glm::ivec3(20, 26, 32);
+            rim += v == glm::ivec3(14, 25, 33) || v == glm::ivec3(13, 26, 34);
+            tooFar += v.x > 32; // (nearer to the other trunk)
+        }
+    const bool repeatable = pieces.size() == 1 && again.size() == 1 && again[0].Voxels == pieces[0].Voxels && again[0].Materials == pieces[0].Materials;
+    // What is left, the piece taken out: every leaf still reaches the other trunk or the ground.
+    for (const LoosePiece& piece : pieces)
+        for (const glm::ivec3& v : piece.Voxels)
+            world.SetVoxel(v, Air);
+    std::vector<glm::ivec3> open;
+    std::set<std::tuple<int, int, int>> reached;
+    size_t left = 0;
+    for (int z = 0; z < 64; ++z)
+        for (int y = 0; y < 64; ++y)
+            for (int x = 0; x < 64; ++x)
+                if (const MaterialId m = world.GetVoxel({ x, y, z }); m != Air)
+                {
+                    ++left;
+                    if (y == 0 && reached.insert({ x, y, z }).second)
+                        open.push_back({ x, y, z });
+                }
+    while (!open.empty())
+    {
+        const glm::ivec3 v = open.back();
+        open.pop_back();
+        for (const glm::ivec3& step : { glm::ivec3(1, 0, 0), glm::ivec3(-1, 0, 0), glm::ivec3(0, 1, 0), glm::ivec3(0, -1, 0), glm::ivec3(0, 0, 1), glm::ivec3(0, 0, -1) })
+            if (world.GetVoxel(v + step) != Air && reached.insert({ v.x + step.x, v.y + step.y, v.z + step.z }).second)
+                open.push_back(v + step);
+    }
+    const size_t hanging = left - reached.size();
+    // A fallen crown stays one piece across a corner; without the flag it is two.
+    const std::shared_ptr<VoxelWorld> corner = MakePieceWorld({ { 0, 0, 0 }, { 1, 1, 1 }, { 2, 1, 1 } }, { Leaf, Leaf, Wood }, VoxelWorldSettings{});
+    const size_t groupsApart = ConnectedGroups(*corner).size();
+    corner->SetLeaves(leaves);
+    const size_t groupsTogether = ConnectedGroups(*corner).size();
+    // A crown as a collider: far fewer boxes than its exact shape, none reaching beyond its leaves; a small tuft exact.
+    std::vector<glm::ivec3> ball;
+    for (int z = -12; z <= 12; ++z)
+        for (int y = -12; y <= 12; ++y)
+            for (int x = -12; x <= 12; ++x)
+                if (x * x + y * y + z * z <= 144 && (x * 7 + y * 13 + z * 5) % 11 != 0)
+                    ball.push_back({ x + 12, y + 12, z + 12 });
+    const std::vector<VoxelBox> lumps = LeafLumps(ball, 4);
+    const size_t exactBoxes = MergeIntoBoxes(ball).size();
+    glm::ivec3 lumpLo(1000), lumpHi(-1000);
+    for (const VoxelBox& box : lumps)
+    {
+        lumpLo = glm::min(lumpLo, box.Min);
+        lumpHi = glm::max(lumpHi, box.Max);
+    }
+    const bool tuftExact = LeafLumps({ { 0, 0, 0 }, { 2, 0, 0 } }, 4).size() == 2;
+    CHECK(lumps.size() * 8 < exactBoxes && lumpLo.y >= 0 && lumpHi.y <= 24 && lumpHi.y - lumpLo.y > 18 && tuftExact,
+          "a crown of {} leaves as a collider: {} lumps for {} exact boxes, {} to {} high (0 to 24); a small tuft exact {}", ball.size(), lumps.size(),
+          exactBoxes, lumpLo.y, lumpHi.y, tuftExact);
+    LoosePieceLimits tight;
+    tight.MaxVoxels = 500; // (more than the wood, less than the tree)
+    VoxelWorld large(VoxelWorldSettings{});
+    large.SetLeaves(leaves);
+    grow(large);
+    cut(large, 24);
+    const bool tooLargeStays = FindLoosePieces(large, lo, hi, tight).empty();
+
+    // A tuft of leaves in the air falls once a dig touches it; the bush keeps standing on the ground.
+    VoxelWorld tufts(VoxelWorldSettings{});
+    tufts.SetLeaves(leaves);
+    grow(tufts);
+    for (int x = 50; x < 54; ++x)
+        tufts.SetVoxel({ x, 40, 10 }, Leaf);
+    const std::vector<LoosePiece> tuft = FindLoosePieces(tufts, { 54, 40, 10 }, { 54, 40, 10 });
+    const bool bushStays = FindLoosePieces(tufts, { 12, 6, 52 }, { 12, 6, 52 }).empty();
+    CHECK(heldStays && uncutStays && wood == 4 * 18 + 1 && branch && rim == 2 && groupsApart == 2 && groupsTogether == 1 && crown > 1500 && tooFar == 0 && hanging == 0 && repeatable && tooLargeStays &&
+              tuft.size() == 1 && tuft[0].Voxels.size() == 4 && bushStays,
+          "a trunk cut between two crowns: held without the flag {}, uncut stays {}; it falls with {} wood (73) and {} leaves, its loose branch {}, {} of 2 leaves at its rim's corners, {} of the "
+          "neighbour's; {} voxels left hanging; the same again {}; larger than Max Voxels stays {}; a tuft in the air: {} piece(s); a bush on the ground stays {}; "
+          "a crown touching at a corner is {} piece(s), {} without the flag",
+          heldStays, uncutStays, wood, crown, branch, rim, tooFar, hanging, repeatable, tooLargeStays, tuft.size(), bushStays, groupsTogether, groupsApart);
+
+    // Trees the generator planted, their crowns grown into each other: the one cut falls as its whole model above the cut, the other is
+    // left as if it had always stood alone, whichever of them was planted first (a shared voxel is the first one's); then that one too.
+    // Dug leaves come back in neither.
+    VoxelStampModel tree;
+    tree.Size = { 19, 31, 19 };
+    tree.Pivot = { 9, 0, 9 };
+    tree.Voxels.assign(19 * 31 * 19, Air);
+    tree.Low.assign(19 * 19, 1);
+    tree.High.assign(19 * 19, 0);
+    for (int z = 0; z < 19; ++z)
+        for (int x = 0; x < 19; ++x)
+            for (int y = 0, any = 0; y < 31; ++y)
+            {
+                const int dx = x - 9, dy = y - 21, dz = z - 9;
+                const bool trunk = (dx == 0 || dx == 1) && (dz == 0 || dz == 1) && y < 26, limb = dz == 0 && std::abs(dx) <= 7 && y == 19;
+                if (!trunk && !limb && dx * dx + dy * dy + dz * dz > 81)
+                    continue;
+                tree.Voxels[x + 19 * (y + 31 * static_cast<size_t>(z))] = trunk || limb ? Wood : Leaf;
+                if (trunk || limb)
+                    tree.Wood.push_back({ x, y, z });
+                if (!any++)
+                    tree.Low[x + 19 * z] = static_cast<int16_t>(y);
+                tree.High[x + 19 * z] = static_cast<int16_t>(y);
+            }
+    int wholeTrees = 0, asAlone = 0, both = 0, dugStays = 0;
+    size_t wrongFallen = 0, wrongLeft = 0, shared = 0;
+    size_t drawnWrong = 0, drawnFaces = 0;
+    double drawnArea = 0.0;
+    for (const bool cutFirst : { true, false })
+    {
+        const VoxelPlant cutTree{ &tree, { 14, 4, 20 } }, otherTree{ &tree, { 27, 4, 23 } };
+        const std::vector<VoxelPlant> order = cutFirst ? std::vector<VoxelPlant>{ cutTree, otherTree } : std::vector<VoxelPlant>{ otherTree, cutTree };
+        const glm::ivec3 dug(28, 25, 29);
+        auto plant = [&](const std::vector<VoxelPlant>& trees)
+        {
+            auto out = std::make_unique<VoxelWorld>(VoxelWorldSettings{});
+            out->SetLeaves(leaves);
+            out->LoadRegion(glm::ivec3(0), glm::ivec3(0));
+            for (int z = 0; z < 64; ++z)
+                for (int y = 0; y < 4; ++y)
+                    for (int x = 0; x < 64; ++x)
+                        out->SetVoxel({ x, y, z }, Ground);
+            for (const VoxelPlant& one : trees)
+                for (int z = 0; z < 19; ++z)
+                    for (int y = 0; y < 31; ++y)
+                        for (int x = 0; x < 19; ++x)
+                            if (const MaterialId m = tree.At({ x, y, z }); m != Air && out->GetVoxel(one.Corner + glm::ivec3(x, y, z)) == Air)
+                                out->SetVoxel(one.Corner + glm::ivec3(x, y, z), m);
+            return out;
+        };
+        LoosePieceLimits planted;
+        planted.Plants = [&](glm::ivec2 low, glm::ivec2 high)
+        {
+            std::vector<VoxelPlant> in = order;
+            std::erase_if(in, [&](const VoxelPlant& p) { return p.Corner.x > high.x || p.Corner.x + 18 < low.x || p.Corner.z > high.y || p.Corner.z + 18 < low.y; });
+            return in;
+        };
+        auto fell = [&](VoxelWorld& where, const VoxelPlant& which)
+        {
+            const glm::ivec3 from = which.Corner + glm::ivec3(9, 4, 9), to = from + glm::ivec3(1);
+            for (int z = from.z; z <= to.z; ++z)
+                for (int y = from.y; y <= to.y; ++y)
+                    for (int x = from.x; x <= to.x; ++x)
+                        where.SetVoxel({ x, y, z }, Air);
+            std::vector<LoosePiece> fallen = FindLoosePieces(where, from, to, planted);
+            for (const LoosePiece& piece : fallen)
+                TakeOut(piece, [&](const glm::ivec3& v, MaterialId material) { where.SetVoxel(v, material); });
+            // The model above the cut, voxel by voxel.
+            size_t wrong = fallen.size() == 1 ? 0 : 1, count = 0;
+            if (fallen.size() == 1)
+                for (size_t i = 0; i < fallen[0].Voxels.size(); ++i)
+                    wrong += tree.At(fallen[0].Voxels[i] - which.Corner) != fallen[0].Materials[i];
+            for (int z = 0; z < 19; ++z)
+                for (int y = 6; y < 31; ++y)
+                    for (int x = 0; x < 19; ++x)
+                        count += tree.At({ x, y, z }) != Air && which.Corner + glm::ivec3(x, y, z) != dug;
+            wrong += fallen.size() == 1 && fallen[0].Voxels.size() != count ? 1 : 0;
+            shared += fallen.empty() ? 0 : fallen[0].Left.size();
+            // Drawn whole: the triangles of its mesh, made as Scene::BuildVoxelPiece does, cover exactly its open faces and face outwards.
+            if (fallen.size() == 1)
+            {
+                std::vector<glm::ivec3> local;
+                for (const glm::ivec3& v : fallen[0].Voxels)
+                    local.push_back(v - fallen[0].Min);
+                const std::shared_ptr<VoxelWorld> grid = MakePieceWorld(local, fallen[0].Materials, where.Settings());
+                grid->SetLeaves(leaves);
+                VoxelMaterialTable looks;
+                for (int m = 0; m < 3; ++m)
+                    looks.Add(VoxelMaterial{ .Name = "Look " + std::to_string(m) });
+                double area = 0.0, inwards = 0.0;
+                size_t faces = 0;
+                for (const glm::ivec3& v : local)
+                    for (int d = 0; d < 6; ++d)
+                        faces += grid->GetVoxel(v + (d < 2 ? glm::ivec3(d * 2 - 1, 0, 0) : d < 4 ? glm::ivec3(0, d * 2 - 5, 0) : glm::ivec3(0, 0, d * 2 - 9))) == Air;
+                for (int c = 0; c < 8; ++c)
+                    for (int p = 0; p < 8; ++p)
+                    {
+                        const glm::ivec3 chunk(c & 1, c >> 1 & 1, c >> 2), part(p & 1, p >> 1 & 1, p >> 2);
+                        std::vector<VoxelQuad> quads;
+                        MeshChunkPart(*grid, chunk, part, quads, true);
+                        const VoxelPartMesh mesh = BuildPartMesh(quads, looks, 1.0f, PartOrigin(chunk, part), glm::ivec3(0), nullptr, 1.0f, 0.5f);
+                        for (const VoxelMeshSurface& surface : mesh.Surfaces)
+                            for (size_t i = 0; i + 2 < surface.Indices.size(); i += 3)
+                            {
+                                const glm::vec3 a = surface.Positions[surface.Indices[i]], b = surface.Positions[surface.Indices[i + 1]], e = surface.Positions[surface.Indices[i + 2]];
+                                const float twice = glm::dot(glm::cross(b - a, e - a), surface.Normals[surface.Indices[i]]);
+                                (twice > 0.0f ? area : inwards) += std::abs(twice) * 0.5;
+                            }
+                    }
+                drawnWrong += std::abs(area - static_cast<double>(faces)) > 0.5 || inwards > 0.0;
+                drawnFaces += faces;
+                drawnArea += area;
+            }
+            return wrong;
+        };
+        auto differs = [&](const VoxelWorld& a, const VoxelWorld& b, const VoxelPlant* without)
+        {
+            size_t wrong = 0;
+            for (int z = 0; z < 64; ++z)
+                for (int y = 0; y < 64; ++y)
+                    for (int x = 0; x < 64; ++x)
+                    {
+                        const glm::ivec3 v(x, y, z);
+                        const bool stump = without && y < 10 && v.x >= without->Corner.x + 9 && v.x <= without->Corner.x + 10 && v.z >= without->Corner.z + 9 && v.z <= without->Corner.z + 10;
+                        wrong += !stump && v != dug && a.GetVoxel(v) != b.GetVoxel(v);
+                    }
+            return wrong;
+        };
+        const auto grown = plant(order), alone = plant({ otherTree });
+        grown->SetVoxel(dug, Air);
+        const size_t fallenWrong = fell(*grown, cutTree), leftWrong = differs(*grown, *alone, &cutTree);
+        dugStays += grown->GetVoxel(dug) == Air;
+        const size_t secondWrong = fell(*grown, otherTree);
+        size_t inTheAir = 0;
+        for (int z = 0; z < 64; ++z)
+            for (int y = 10; y < 64; ++y)
+                for (int x = 0; x < 64; ++x)
+                    inTheAir += grown->GetVoxel({ x, y, z }) != Air;
+        wholeTrees += fallenWrong == 0;
+        asAlone += leftWrong == 0;
+        both += secondWrong == 0 && inTheAir == 0;
+        wrongFallen += fallenWrong + secondWrong;
+        wrongLeft += leftWrong + inTheAir;
+    }
+    CHECK(wholeTrees == 2 && asAlone == 2 && both == 2 && dugStays == 2 && shared > 100 && drawnWrong == 0,
+          "planted trees grown into each other ({} voxels shared): the one cut falls as its whole model {} of 2 ({} voxels wrong), the other stands as if alone {} of 2 "
+          "({} wrong), cut too it falls whole and nothing stays in the air {} of 2; a dug leaf stays dug {} of 2; {} of 4 fallen meshes wrong ({:.1f} drawn of {} faces)",
+          shared, wholeTrees, wrongFallen, asAlone, wrongLeft, both, dugStays, drawnWrong, drawnArea, drawnFaces);
+
+    // The collision: the ground and wood closed under the leaves, the leaves' outer faces beside them; after an edit the same as built anew.
+    VoxelWorld faces(VoxelWorldSettings{});
+    faces.SetLeaves(leaves);
+    faces.SetVoxel({ 5, 5, 5 }, Wood);
+    faces.SetVoxel({ 5, 6, 5 }, Leaf);
+    auto count = [](const VoxelMeshState& state, MaterialId material)
+    {
+        size_t n = 0;
+        for (const VoxelQuad& quad : state.Quads({ { 0, 0, 0 }, 0 }))
+            n += quad.Material == material;
+        return n;
+    };
+    VoxelMeshState solid(false, true), drawn;
+    solid.Build(faces);
+    drawn.Build(faces);
+    const size_t woodSolid = count(solid, Wood), leafSolid = count(solid, Leaf), allDrawn = drawn.Quads({ { 0, 0, 0 }, 0 }).size();
+    faces.SetVoxel({ 6, 5, 5 }, Leaf);
+    solid.Update(faces, { 6, 5, 5 }, { 6, 5, 5 }, { { 0, 0, 0 } }, {});
+    VoxelMeshState fresh(false, true);
+    fresh.Build(faces);
+    const bool updateSame = solid.Quads({ { 0, 0, 0 }, 0 }) == fresh.Quads({ { 0, 0, 0 }, 0 });
+    std::array<bool, 256> colors{};
+    std::string error;
+    const bool parsed = ParseColorNumbers("1-4, 9", colors, error) && std::count(colors.begin(), colors.end(), true) == 5 && colors[1] && colors[4] && colors[9] &&
+                        ParseColorNumbers("", colors, error) && std::count(colors.begin(), colors.end(), true) == 0;
+    bool refused = true;
+    for (const char* bad : { "0", "256", "4-1", "1-", "leaves", "1 2", "1,,2" })
+        refused = refused && !ParseColorNumbers(bad, colors, error);
+    CHECK(woodSolid == 6 && leafSolid == 5 && allDrawn == 10 && updateSame && parsed && refused,
+          "a leaf on wood: {} wood faces to collide with (6, closed), {} leaf faces (5), {} drawn (10); after an edit as built anew {}; colour numbers read {}, wrong ones refused {}",
+          woodSolid, leafSolid, allDrawn, updateSame, parsed, refused);
+}
+
 // Multiplayer pieces (2026-12-10): a piece's key from its voxels (the same on every machine, another for other voxels) and its contents
 // as bytes for the replication -- read back exactly (voxels and materials, Center, key); cut short, padded or garbled bytes refused.
 static void TestVoxelPieceReplication()
@@ -1838,6 +2160,100 @@ static void TestVoxelSkyLight()
           "sky light: open air {}, rock marked solid {}, a closed cave dark {}; with a shaft the cave under it {} (15), beside it {} (14), "
           "two bricks from the lit column {} (13); a partial brick on the shaft takes {} (15) and passes none on ({} below)",
           airLit, rockSolid, caveDark, shaftBottom, caveSide, caveFar, cap, underCap);
+
+    // Taken out voxel by voxel (a felled tree's crown): its bricks keep their storage in the chunk, but are air for the light and drawing.
+    Nox::Voxel::VoxelWorld grove(Nox::Voxel::VoxelWorldSettings{});
+    grove.LoadRegion(glm::ivec3(0), glm::ivec3(0));
+    auto fill = [&grove](int from, int to, Nox::Voxel::MaterialId material)
+    {
+        for (int z = 0; z < 64; ++z)
+            for (int y = from; y < to; ++y)
+                for (int x = 0; x < 64; ++x)
+                    grove.SetVoxel(glm::ivec3(x, y, z), material);
+    };
+    auto underCrown = [&]()
+    {
+        std::vector<Gpu::PackedChunk> chunks;
+        chunks.push_back(*Gpu::PackChunk(grove, glm::ivec3(0)));
+        const size_t surface = chunks[0].SurfaceBricks.size();
+        return std::make_pair(Gpu::SkyLightAt(Gpu::AssembleWorld(chunks, 0), 0, brickOf(4, 1, 4)), surface);
+    };
+    fill(0, 4, 1);
+    fill(17, 31, 2);
+    const auto [covered, crownBricks] = underCrown();
+    fill(17, 31, Nox::Voxel::Air);
+    const auto [cleared, groundBricks] = underCrown();
+    CHECK(covered == 0 && cleared == Gpu::SkyLightMax && crownBricks == 228 && groundBricks == 84, // (three levels: 192 + 32 + 4, 64 + 16 + 4)
+          "sky light where a crown was taken out voxel by voxel: {} under it (0), {} after (15); {} bricks drawn (228), {} after (84)", covered,
+          cleared, crownBricks, groundBricks);
+
+    // Which sides of a brick its air connects, against a plain flood voxel by voxel: random bricks from nearly empty to nearly full.
+    std::mt19937 random(7);
+    size_t wrongPaths = 0, connected = 0, closedPairs = 0;
+    for (int run = 0; run < 2000; ++run)
+    {
+        std::array<uint32_t, Gpu::MaskWords> solid{};
+        for (int v = 0; v < 512; ++v)
+            if (static_cast<int>(random() % 100) < run % 100)
+                solid[v >> 5] |= 1u << (v & 31);
+        uint16_t expected = 0;
+        std::array<bool, 512> seen{};
+        for (int start = 0; start < 512; ++start)
+        {
+            if (seen[start] || (solid[start >> 5] >> (start & 31) & 1u) != 0u)
+                continue;
+            std::vector<int> pocket{ start };
+            seen[start] = true;
+            std::array<bool, 6> touches{};
+            for (size_t head = 0; head < pocket.size(); ++head)
+            {
+                const glm::ivec3 at(pocket[head] & 7, pocket[head] >> 3 & 7, pocket[head] >> 6);
+                for (int side = 0; side < 6; ++side)
+                {
+                    glm::ivec3 next = at;
+                    next[side / 2] += side % 2 == 0 ? 1 : -1;
+                    if (next[side / 2] < 0 || next[side / 2] > 7)
+                    {
+                        touches[side] = true;
+                        continue;
+                    }
+                    const int v = next.x + next.y * 8 + next.z * 64;
+                    if (!seen[v] && (solid[v >> 5] >> (v & 31) & 1u) == 0u)
+                    {
+                        seen[v] = true;
+                        pocket.push_back(v);
+                    }
+                }
+            }
+            for (uint32_t x = 0; x < 6; ++x)
+                for (uint32_t y = x + 1; y < 6; ++y)
+                    if (touches[x] && touches[y])
+                        expected |= static_cast<uint16_t>(1u << Gpu::LightPathBit(x, y));
+        }
+        wrongPaths += Gpu::BrickLightPaths(solid.data()) != expected;
+        connected += std::popcount(expected);
+        closedPairs += 15 - std::popcount(expected);
+    }
+    CHECK(wrongPaths == 0 && connected > 1000 && closedPairs > 1000,
+          "light paths of 2000 random bricks: {} differ from a flood voxel by voxel ({} pairs of sides connected, {} closed)", wrongPaths, connected, closedPairs);
+
+    // A meadow (every other voxel of the ground's lowest air layer) under a loose crown, then under a roof one voxel thick with the same
+    // crown on it: light between the leaves, none through the roof.
+    fill(4, 40, Nox::Voxel::Air);
+    for (int z = 0; z < 64; ++z)
+        for (int x = 0; x < 64; ++x)
+        {
+            if ((x + z) % 2 == 0)
+                grove.SetVoxel(glm::ivec3(x, 4, z), 2);
+            for (int y = 24; y < 32; ++y)
+                if (random() % 100 < 40)
+                    grove.SetVoxel(glm::ivec3(x, y, z), 2);
+        }
+    const uint8_t underLeaves = underCrown().first;
+    fill(23, 24, 1);
+    const uint8_t underRoof = underCrown().first;
+    CHECK(underLeaves == 13 && underRoof == 0, "sky light below a loose crown: {} two bricks under it (13), {} with a closed roof one voxel thick (0)",
+          underLeaves, underRoof);
 }
 
 

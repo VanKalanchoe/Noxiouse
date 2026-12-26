@@ -3967,6 +3967,7 @@ namespace Nox
         if (m_VoxelWorld && m_VoxelWorld->IsReady() && !m_VoxelWorldBuilding && m_VoxelWorld->Desc().Streaming)
             UpdateVoxelStreaming(component->CollisionDistance, wait);
         UpdateVoxelCollision();
+        UpdateVoxelEditShapes();
         UpdateVoxelSuspension();
     }
 
@@ -4041,6 +4042,14 @@ namespace Nox
         return sources;
     }
 
+    // What the physics scene holds of a chunk: its triangles and their materials (steps, leaves).
+    static uint64_t VoxelColliderHash(const Voxel::VoxelCollision::Chunk& chunk)
+    {
+        return Hash::compute(chunk.Indices.data(), chunk.Indices.size() * sizeof(uint32_t),
+                             Hash::compute(chunk.Positions.data(), chunk.Positions.size() * sizeof(glm::vec3),
+                                           Hash::compute(chunk.Materials.data(), chunk.Materials.size() * sizeof(Voxel::MaterialId))));
+    }
+
     struct Scene::VoxelNearSnapshot
     {
         std::unique_ptr<Voxel::VoxelWorld> World;
@@ -4060,6 +4069,176 @@ namespace Nox
 
     // Threads of the near collision's build beside a running game: a quarter of the CPU's. (On all of them, with the generation's and
     // the far land's, the main thread waited a whole time slice, 15 ms, for a core or for a lock one of them held.)
+    struct Scene::VoxelPieceBuild
+    {
+        std::vector<DynamicMeshes::Section> Sections;
+        std::vector<MeshData> Meshes;       // one per section
+        std::vector<uint64_t> Textures;     // ... and its block texture (0: none)
+        std::vector<VoxelPieceComponent::Box> Boxes;
+        uint32_t Voxels = 0;
+        float Mass = 1.0f;
+    };
+
+    struct Scene::VoxelEditShapes
+    {
+        struct Item
+        {
+            Voxel::VoxelCollision::Chunk Triangles;
+            uint64_t Hash = 0;
+            std::shared_ptr<const void> Shape;
+        };
+        struct Piece
+        {
+            UUID Id;
+            uint64_t Edit = 0;                  // its body waits for this edit's shapes
+            std::future<VoxelPieceBuild> Build; // its mesh and boxes, until they are in
+        };
+        std::vector<VoxelEditBox> Edits; // not meshed yet: in the frame after them, which has the dig's own work already
+        bool Fresh = false;              // (made since the last update)
+        std::vector<Item> Waiting;       // the newest triangles of each chunk edited since the job began
+        std::future<std::vector<Item>> Job;
+        uint64_t Queued = 0, Meshed = 0, Running = 0, Done = 0; // edits: the last one made, meshed, in the job, in the physics scene
+        std::vector<Piece> Pieces;
+    };
+
+    Scene::VoxelEditShapes& Scene::VoxelEditQueue()
+    {
+        if (!m_VoxelEditShapes)
+            m_VoxelEditShapes = std::make_unique<VoxelEditShapes>();
+        return *m_VoxelEditShapes;
+    }
+
+    void Scene::UpdateVoxelEditShapes()
+    {
+        if (!m_VoxelEditShapes)
+            return;
+        if (!m_Physics3DScene || !m_VoxelWorld || !m_VoxelWorld->IsReady() || !m_VoxelCollision || !m_VoxelCollision->IsReady())
+        {
+            DropVoxelEditShapes();
+            return;
+        }
+        VoxelEditShapes& edits = *m_VoxelEditShapes;
+        const bool streaming = m_VoxelWorld->Desc().Streaming;
+        // The shapes made since: in, by difference.
+        if (edits.Job.valid() && edits.Job.wait_for(std::chrono::seconds(0)) == std::future_status::ready)
+        {
+            NOX_PROFILE_SCOPE("Voxel Edit Shapes");
+            const std::vector<VoxelEditShapes::Item> made = edits.Job.get();
+            std::vector<IPhysics3DScene::VoxelChunkCollider> colliders;
+            for (const VoxelEditShapes::Item& item : made)
+            {
+                // (An endless world: gone since, or replaced by the collision built around the players, which has the edit too.)
+                const Voxel::VoxelCollision::Chunk& chunk = item.Triangles;
+                const auto held = m_VoxelPhysicsHashes.find(Voxel::ChunkKey(chunk.Coord));
+                if (streaming && (held == m_VoxelPhysicsHashes.end() || held->second != item.Hash) &&
+                    std::ranges::none_of(edits.Waiting, [&](const VoxelEditShapes::Item& newer) { return newer.Triangles.Coord == chunk.Coord; }))
+                    continue;
+                colliders.push_back({ chunk.Coord, chunk.Origin, chunk.Positions, chunk.Indices, chunk.Materials, item.Shape });
+            }
+            if (!colliders.empty() && m_VoxelCollisionOwner != entt::null)
+                m_Physics3DScene->SetVoxelColliders(Entity(m_VoxelCollisionOwner, this), colliders);
+            edits.Done = edits.Running;
+        }
+        // The edits meshed (from the world as it is now), one frame after the first of them.
+        if (!edits.Edits.empty() && !std::exchange(edits.Fresh, false))
+        {
+            NOX_PROFILE_SCOPE("Voxel Edit Collision");
+            for (const VoxelEditBox& edit : std::exchange(edits.Edits, {}))
+                for (Voxel::VoxelCollision::Chunk& chunk : m_VoxelCollision->Update(*m_VoxelWorld->World(), edit.Min, edit.Max, edit.Changed, edit.Loaded))
+                {
+                    // (An endless world: the chunks near the players only -- those the physics scene has.)
+                    const uint64_t hash = VoxelColliderHash(chunk);
+                    if (m_VoxelCollisionInPhysics != m_VoxelCollision)
+                        continue;
+                    if (streaming)
+                    {
+                        const auto held = m_VoxelPhysicsHashes.find(Voxel::ChunkKey(chunk.Coord));
+                        if (held == m_VoxelPhysicsHashes.end())
+                            continue;
+                        held->second = hash;
+                    }
+                    auto same = std::ranges::find_if(edits.Waiting, [&](const VoxelEditShapes::Item& item) { return item.Triangles.Coord == chunk.Coord; });
+                    if (same == edits.Waiting.end())
+                        same = edits.Waiting.insert(edits.Waiting.end(), VoxelEditShapes::Item{});
+                    same->Triangles = std::move(chunk);
+                    same->Hash = hash;
+                }
+            edits.Meshed = edits.Queued;
+        }
+        if (!edits.Job.valid() && edits.Waiting.empty())
+            edits.Done = edits.Meshed; // (nothing of them in the physics scene)
+        else if (!edits.Job.valid())
+        {
+            edits.Running = edits.Meshed;
+            edits.Job = std::async(std::launch::async, [items = std::exchange(edits.Waiting, {}),
+                                                        build = m_Physics3DScene->MakeVoxelShapeBuilder(static_cast<uint32_t>(m_VoxelWorld->MaterialTable().Size()), true)]() mutable
+            {
+                Voxel::VoxelParallelFor(items.size(), Voxel::VoxelBuildThreads(), [&](size_t i)
+                {
+                    const Voxel::VoxelCollision::Chunk& chunk = items[i].Triangles;
+                    if (build && !chunk.Indices.empty())
+                        items[i].Shape = build({ chunk.Coord, chunk.Origin, chunk.Positions, chunk.Indices, chunk.Materials });
+                });
+                return std::move(items);
+            });
+        }
+        // The pieces: seen as soon as they are built, their bodies once the ground they came from is out of the physics scene.
+        std::erase_if(edits.Pieces, [&](VoxelEditShapes::Piece& piece)
+        {
+            Entity entity = GetEntityByUUID(piece.Id);
+            if (!entity || !entity.HasComponent<VoxelPieceComponent>())
+                return true;
+            if (piece.Build.valid())
+            {
+                if (piece.Build.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
+                    return false;
+                ApplyVoxelPieceBuild(entity, piece.Build.get());
+            }
+            if (piece.Edit > edits.Done)
+                return false;
+            m_PendingPhysics3D.insert(piece.Id);
+            return true;
+        });
+        if (edits.Edits.empty() && edits.Waiting.empty() && !edits.Job.valid() && edits.Pieces.empty())
+            m_VoxelEditShapes.reset();
+    }
+
+    void Scene::DropVoxelEditShapes()
+    {
+        // (What is in flight is waited for; the pieces waiting get what they wait for.)
+        const std::unique_ptr<VoxelEditShapes> edits = std::exchange(m_VoxelEditShapes, nullptr);
+        if (!edits)
+            return;
+        for (VoxelEditShapes::Piece& piece : edits->Pieces)
+            if (Entity entity = GetEntityByUUID(piece.Id); entity && entity.HasComponent<VoxelPieceComponent>())
+            {
+                if (piece.Build.valid())
+                    ApplyVoxelPieceBuild(entity, piece.Build.get());
+                m_PendingPhysics3D.insert(piece.Id);
+            }
+    }
+
+    void Scene::BuildVoxelPieceLater(Entity entity)
+    {
+        VoxelEditShapes& edits = VoxelEditQueue();
+        const auto& piece = entity.GetComponent<VoxelPieceComponent>();
+        m_PendingPhysics3D.erase(entity.GetUUID());
+        // (FinishVoxelPiece before its voxels change: nothing else writes them.)
+        edits.Pieces.push_back({ entity.GetUUID(), edits.Queued, std::async(std::launch::async, [grid = piece.Grid, center = piece.Center, world = m_VoxelWorld]()
+        {
+            return BuildVoxelPiece(*grid, center, *world);
+        }) });
+    }
+
+    void Scene::FinishVoxelPiece(Entity entity)
+    {
+        if (!m_VoxelEditShapes)
+            return;
+        for (VoxelEditShapes::Piece& piece : m_VoxelEditShapes->Pieces)
+            if (piece.Id == entity.GetUUID() && piece.Build.valid())
+                ApplyVoxelPieceBuild(entity, piece.Build.get());
+    }
+
     static uint32_t VoxelNearThreads()
     {
         return std::clamp(std::thread::hardware_concurrency() / 4u, 1u, 4u);
@@ -4134,6 +4313,7 @@ namespace Nox
             m_VoxelNearSnapshot = std::make_unique<VoxelNearSnapshot>();
             m_VoxelNearSnapshot->World = std::make_unique<Voxel::VoxelWorld>(voxels.Settings());
             m_VoxelNearSnapshot->World->SetPassable(voxels.PassableShared());
+            m_VoxelNearSnapshot->World->SetLeaves(voxels.LeavesShared());
             m_VoxelNearSnapshot->Left = chunksOf(columnsAround(radius + 1));
             m_VoxelNearSnapshot->Keep = nearChunks;
             m_VoxelNearBuildKey = key;
@@ -4176,8 +4356,7 @@ namespace Nox
         }
         const auto hashOf = [](const Voxel::VoxelCollision::Chunk& chunk)
         {
-            return Hash::compute(chunk.Indices.data(), chunk.Indices.size() * sizeof(uint32_t),
-                                 Hash::compute(chunk.Positions.data(), chunk.Positions.size() * sizeof(glm::vec3)));
+            return VoxelColliderHash(chunk);
         };
         // Meshed: which chunks are new or other than the physics scene's, and their shapes, on worker threads too (made here they took
         // 60 ms of one frame at every chunk border a player crossed). Until they are ready the bodies there stay as they are.
@@ -4187,6 +4366,7 @@ namespace Nox
                 m_VoxelNearBuild->Update(voxels, edit.Min, edit.Max, edit.Changed, edit.Loaded);
             m_VoxelNearBuildEdits.clear();
             m_VoxelNearShapes = std::make_unique<VoxelNearShapes>();
+            m_Physics3DScene->SetVoxelLeaves(Entity(owner, this), voxels.Leaves() ? std::span<const uint8_t>(*voxels.Leaves()) : std::span<const uint8_t>());
             m_VoxelNearShapes->For = m_Physics3DScene.get();
             m_VoxelNearShapes->Job = std::async(std::launch::async, [built = m_VoxelNearBuild, before = m_VoxelPhysicsHashes, hashOf,
                                                                 build = m_Physics3DScene->MakeVoxelShapeBuilder(static_cast<uint32_t>(m_VoxelWorld->MaterialTable().Size()))]()
@@ -4237,6 +4417,7 @@ namespace Nox
                 gone.Chunk = Voxel::ChunkFromKey(chunkKey); // (no triangles: its body goes)
                 changed.push_back(std::move(gone));
             }
+        m_Physics3DScene->SetVoxelLeaves(Entity(owner, this), voxels.Leaves() ? std::span<const uint8_t>(*voxels.Leaves()) : std::span<const uint8_t>());
         if (!changed.empty())
             m_Physics3DScene->SetVoxelColliders(Entity(owner, this), changed);
         changed.clear();
@@ -4251,6 +4432,8 @@ namespace Nox
                 {
                     found->second = hashOf(chunk);
                     edited.push_back({ chunk.Coord, chunk.Origin, chunk.Positions, chunk.Indices, chunk.Materials });
+                    if (m_VoxelEditShapes) // (in now, with this edit)
+                        std::erase_if(m_VoxelEditShapes->Waiting, [&](const VoxelEditShapes::Item& item) { return item.Triangles.Coord == chunk.Coord; });
                 }
             if (!edited.empty())
                 m_Physics3DScene->SetVoxelColliders(Entity(owner, this), edited);
@@ -4285,6 +4468,7 @@ namespace Nox
             return;
         if (m_VoxelCollisionInPhysics && m_VoxelCollisionOwner != entt::null)
             m_Physics3DScene->RemoveVoxelColliders(Entity(m_VoxelCollisionOwner, this));
+        DropVoxelEditShapes(); // (all of it comes new)
         m_VoxelCollisionInPhysics = m_VoxelCollision;
         m_VoxelCollisionOwner = entt::null;
         if (!m_VoxelCollision || m_VoxelWorldEntity < 0)
@@ -4305,6 +4489,8 @@ namespace Nox
         }
         NOX_CORE_INFO("Voxel World collision: {} chunks, {} triangles ({:.1f} MB) built in {:.0f} ms", chunks.size(), m_VoxelCollision->Triangles(),
                       static_cast<double>(bytes) / (1024.0 * 1024.0), m_VoxelCollision->BuildMilliseconds());
+        const std::vector<uint8_t>* leaves = m_VoxelCollision->World()->World()->Leaves();
+        m_Physics3DScene->SetVoxelLeaves(Entity(m_VoxelCollisionOwner, this), leaves ? std::span<const uint8_t>(*leaves) : std::span<const uint8_t>());
         m_Physics3DScene->SetVoxelColliders(Entity(m_VoxelCollisionOwner, this), chunks);
     }
 
@@ -4339,26 +4525,17 @@ namespace Nox
             m_NavDirtyFromVoxelEdit = true;
         if (!m_VoxelCollision || !m_VoxelCollision->IsReady() || !m_VoxelWorld)
             return;
-        const std::vector<Voxel::VoxelCollision::Chunk> rebuilt = m_VoxelCollision->Update(*m_VoxelWorld->World(), lo, hi, changedChunks, loadedChunks);
-        if (m_Physics3DScene && m_VoxelCollisionInPhysics == m_VoxelCollision && m_VoxelCollisionOwner != entt::null && !rebuilt.empty())
+        if (m_Physics3DScene)
         {
-            const bool streaming = m_VoxelWorld->Desc().Streaming;
-            std::vector<IPhysics3DScene::VoxelChunkCollider> chunks;
-            chunks.reserve(rebuilt.size());
-            for (const Voxel::VoxelCollision::Chunk& chunk : rebuilt)
-            {
-                // (An endless world: the chunks near the players only -- those the physics scene has.)
-                const uint64_t chunkKey = Voxel::ChunkKey(chunk.Coord);
-                if (streaming && !m_VoxelPhysicsHashes.contains(chunkKey))
-                    continue;
-                if (streaming)
-                    m_VoxelPhysicsHashes[chunkKey] = Hash::compute(chunk.Indices.data(), chunk.Indices.size() * sizeof(uint32_t),
-                                                                   Hash::compute(chunk.Positions.data(), chunk.Positions.size() * sizeof(glm::vec3)));
-                chunks.push_back({ chunk.Coord, chunk.Origin, chunk.Positions, chunk.Indices, chunk.Materials });
-            }
-            if (!chunks.empty())
-                m_Physics3DScene->SetVoxelColliders(Entity(m_VoxelCollisionOwner, this), chunks);
+            // While the game runs: meshed in the next frame, its shapes made on worker threads (UpdateVoxelEditShapes).
+            VoxelEditShapes& edits = VoxelEditQueue();
+            if (edits.Edits.empty())
+                edits.Fresh = true;
+            edits.Edits.push_back({ lo, hi, changedChunks, loadedChunks });
+            ++edits.Queued;
+            return;
         }
+        m_VoxelCollision->Update(*m_VoxelWorld->World(), lo, hi, changedChunks, loadedChunks);
     }
 
     Scene::VoxelEditSummary Scene::ApplyVoxelBrush(const Voxel::VoxelBrush& brush)
@@ -4423,18 +4600,21 @@ namespace Nox
             local.reserve(piece.Voxels.size());
             for (const glm::ivec3& v : piece.Voxels)
                 local.push_back(v - piece.Min);
+            NOX_PROFILE_SCOPE("Voxel Piece Spawn");
             std::shared_ptr<Voxel::VoxelWorld> grid = Voxel::MakePieceWorld(local, piece.Materials, m_VoxelWorld->World()->Settings());
             const glm::dvec3 center = glm::dvec3(piece.Max - piece.Min + glm::ivec3(1)) * 0.5;
             TransformComponent transform;
             transform.Translation = (glm::dvec3(piece.Min) + center) * voxelUnits;
-            if (Entity entity = SpawnVoxelPiece(std::move(grid), center, transform, Voxel::PieceKey(piece)))
-                NOX_CORE_INFO("Voxel World: a piece of {} voxels fell ({} boxes){}", piece.Voxels.size(), entity.GetComponent<VoxelPieceComponent>().Boxes.size(),
+            if (Entity entity = SpawnVoxelPiece(std::move(grid), center, transform, Voxel::PieceKey(piece), 0, true))
+            {
+                NOX_CORE_INFO("Voxel World: a piece of {} voxels fell{}", piece.Voxels.size(),
                               m_NetMode == NetMode::Client ? " -- shown until the server's arrives" : m_NetMode == NetMode::Server ? " -- replicated" : "");
+            }
         }
     }
 
     Entity Scene::SpawnVoxelPiece(std::shared_ptr<Voxel::VoxelWorld> grid, const glm::dvec3& center, const TransformComponent& transform,
-                                  uint64_t key, UUID id)
+                                  uint64_t key, UUID id, bool later)
     {
         Entity owner(static_cast<entt::entity>(m_VoxelWorldEntity), this);
         const VoxelWorldComponent* component = owner && owner.HasComponent<VoxelWorldComponent>() ? &owner.GetComponent<VoxelWorldComponent>() : nullptr;
@@ -4443,12 +4623,15 @@ namespace Nox
             return {};
         Entity entity = id != 0 ? CreateEntityWithUUID(id, "Voxel Piece") : CreateEntity("Voxel Piece");
         entity.GetComponent<TransformComponent>() = transform;
-        entity.AddComponent<MeshComponent>().Mesh = mesh;
+        auto& drawn = entity.AddComponent<MeshComponent>();
+        drawn.Mesh = mesh;
+        drawn.SubmeshCount = UINT32_MAX; // (a section per part and look: all of them)
         auto& body = entity.AddComponent<RigidBody3DComponent>();
         body.Type = RigidBody3DComponent::BodyType::Dynamic;
         auto& piece = entity.AddComponent<VoxelPieceComponent>();
         piece.Mesh = mesh;
         piece.Grid = std::move(grid);
+        piece.Grid->SetLeaves(m_VoxelWorld->World()->LeavesShared());
         piece.Center = center;
         piece.Lifetime = component ? std::max(component->PieceLifetime, 0.0f) : 30.0f;
         piece.Key = key;
@@ -4463,7 +4646,15 @@ namespace Nox
             piece.Predicted = true;
             piece.Lifetime = PredictedPieceSeconds;
         }
-        if (!RebuildVoxelPiece(entity))
+        if (later)
+        {
+            std::vector<glm::ivec3> voxels;
+            Voxel::PieceVoxels(*piece.Grid, voxels);
+            piece.Voxels = static_cast<uint32_t>(voxels.size());
+            ++piece.ContentVersion;
+            BuildVoxelPieceLater(entity);
+        }
+        else if (!RebuildVoxelPiece(entity))
         {
             DestroyEntity(entity); // (its mesh goes with it: OnVoxelPieceDestroyed)
             return {};
@@ -4524,7 +4715,9 @@ namespace Nox
         const auto& piece = entity.GetComponent<VoxelPieceComponent>();
         if (!piece.Grid)
             return false;
-        // Where its voxels lie in the world (a turned piece filled into the grid as it lies), into air only.
+        NOX_PROFILE_SCOPE("Voxel Piece Settle");
+        // Where its voxels lie in the world (a turned piece filled into the grid as it lies), into air, and wood into
+        // the leaves it fell through.
         const std::vector<std::pair<glm::ivec3, Voxel::MaterialId>> covered = Voxel::PieceToWorldVoxels(*piece.Grid, VoxelPieceToWorldVoxels(entity));
         const Voxel::VoxelWorld& world = *m_VoxelWorld->World();
         auto key = [](const glm::ivec3& v)
@@ -4536,17 +4729,17 @@ namespace Nox
         std::unordered_set<uint64_t> own;
         std::vector<std::pair<glm::ivec3, uint16_t>> placed;
         for (const auto& [voxel, material] : covered)
-            if (world.GetVoxel(voxel) == Voxel::Air)
+            if (const Voxel::MaterialId there = world.GetVoxel(voxel); there == Voxel::Air || (world.IsLeaf(there) && !world.IsLeaf(material)))
             {
                 placed.emplace_back(voxel, material);
                 own.insert(key(voxel));
             }
-        // It must stand on the world (a voxel of the world under one of its own): one lying on another piece waits for that one.
+        // It must stand on the world (a voxel of the world under one of its own, no leaf): one lying on another piece waits for that one.
         bool supported = false;
         for (const auto& [voxel, material] : placed)
         {
             const glm::ivec3 below = voxel - glm::ivec3(0, 1, 0);
-            if (!own.contains(key(below)) && world.GetVoxel(below) != Voxel::Air)
+            if (const Voxel::MaterialId there = world.GetVoxel(below); !own.contains(key(below)) && there != Voxel::Air && !world.IsLeaf(there))
             {
                 supported = true;
                 break;
@@ -4600,7 +4793,7 @@ namespace Nox
             }
         for (Entity entity : predicted)
             DestroyEntity(entity);
-        Entity entity = SpawnVoxelPiece(std::move(grid), center, transform, key, id);
+        Entity entity = SpawnVoxelPiece(std::move(grid), center, transform, key, id, true);
         if (!entity)
             return {};
         entity.AddComponent<NetworkIdentityComponent>().AlwaysRelevant = true;
@@ -4623,8 +4816,10 @@ namespace Nox
             NOX_CORE_ERROR("Voxel World: the server's piece {} could not be read: {}", static_cast<uint64_t>(entity.GetUUID()), error);
             return false;
         }
+        FinishVoxelPiece(entity);
         auto& piece = entity.GetComponent<VoxelPieceComponent>();
         piece.Grid = std::move(grid);
+        piece.Grid->SetLeaves(m_VoxelWorld->World()->LeavesShared());
         piece.Center = center;
         glm::vec3 linear(0.0f), angular(0.0f);
         if (m_Physics3DScene)
@@ -4640,16 +4835,45 @@ namespace Nox
 
     bool Scene::RebuildVoxelPiece(Entity entity)
     {
-        auto& piece = entity.GetComponent<VoxelPieceComponent>();
+        const auto& piece = entity.GetComponent<VoxelPieceComponent>();
         if (!piece.Grid || !m_VoxelWorld)
             return false;
-        std::vector<glm::ivec3> voxels;
-        Voxel::PieceVoxels(*piece.Grid, voxels);
-        piece.Voxels = static_cast<uint32_t>(voxels.size());
-        if (voxels.empty())
+        VoxelPieceBuild build = BuildVoxelPiece(*piece.Grid, piece.Center, *m_VoxelWorld);
+        if (build.Voxels == 0)
             return false;
-        const double voxelUnits = static_cast<double>(WorldUnits::FromMeters(m_VoxelWorld->Desc().VoxelSize));
-        const double voxelMeters = m_VoxelWorld->Desc().VoxelSize;
+        ApplyVoxelPieceBuild(entity, std::move(build));
+        ++entity.GetComponent<VoxelPieceComponent>().ContentVersion; // (the server sends its voxels again)
+        // Its body made (again) with the next physics sync -- unless it waits for the ground it came from.
+        if (!m_VoxelEditShapes || std::ranges::none_of(m_VoxelEditShapes->Pieces, [&](const VoxelEditShapes::Piece& held) { return held.Id == entity.GetUUID(); }))
+            m_PendingPhysics3D.insert(entity.GetUUID());
+        return true;
+    }
+
+    void Scene::ApplyVoxelPieceBuild(Entity entity, VoxelPieceBuild&& build)
+    {
+        NOX_PROFILE_SCOPE("Voxel Piece Mesh");
+        auto& piece = entity.GetComponent<VoxelPieceComponent>();
+        for (size_t i = 0; i < build.Sections.size(); ++i)
+            if (build.Textures[i] != 0 && AssetManager::IsAssetHandleValid(build.Textures[i]))
+                build.Sections[i].Material.BaseColorTexturePath = AssetManager::GetMetadata(build.Textures[i]).FilePath.generic_string();
+        DynamicMeshes::SetSections(piece.Mesh, build.Sections, build.Meshes);
+        piece.Boxes = std::move(build.Boxes);
+        piece.Voxels = build.Voxels;
+        entity.GetComponent<RigidBody3DComponent>().Mass = build.Mass;
+    }
+
+    Scene::VoxelPieceBuild Scene::BuildVoxelPiece(const Voxel::VoxelWorld& grid, const glm::dvec3& center, const Voxel::VoxelSceneWorld& world)
+    {
+        NOX_PROFILE_SCOPE("Voxel Piece Build");
+        std::vector<glm::ivec3> voxels;
+        std::vector<Voxel::MaterialId> materials;
+        Voxel::PieceVoxels(grid, voxels, &materials);
+        VoxelPieceBuild build;
+        build.Voxels = static_cast<uint32_t>(voxels.size());
+        if (voxels.empty())
+            return build;
+        const double voxelUnits = static_cast<double>(WorldUnits::FromMeters(world.Desc().VoxelSize));
+        const double voxelMeters = world.Desc().VoxelSize;
         glm::ivec3 lo = voxels.front(), hi = voxels.front();
         for (const glm::ivec3& v : voxels)
         {
@@ -4668,65 +4892,61 @@ namespace Nox
                         const glm::ivec3 origin = Voxel::PartOrigin(chunk, part);
                         if (glm::any(glm::greaterThan(origin, hi)) || glm::any(glm::lessThan(origin + glm::ivec3(Voxel::MeshPartSize - 1), lo)))
                             continue;
-                        std::vector<Voxel::VoxelQuad> quads;
-                        Voxel::MeshChunkPart(*piece.Grid, chunk, part, quads, true);
-                        if (quads.empty())
-                            continue;
-                        corners.Add(chunk, part, quads);
-                        parts.emplace_back(chunk, part, std::move(quads));
+                        parts.emplace_back(chunk, part, std::vector<Voxel::VoxelQuad>{});
                     }
-        // One section per look (block texture, roughness, metallic, emission) -- the chunk meshes' surfaces, so a piece has the world's
-        // block textures and corner shading.
-        std::vector<DynamicMeshes::Section> sections;
-        std::vector<std::tuple<uint64_t, float, float, glm::vec3>> looks;
-        const glm::vec3 shift = glm::vec3(-piece.Center * voxelUnits);
+        // (Its parts on worker threads: a large tree is a dozen of them.)
+        Voxel::VoxelParallelFor(parts.size(), Voxel::VoxelBuildThreads(), [&](size_t i)
+        {
+            auto& [chunk, part, quads] = parts[i];
+            Voxel::MeshChunkPart(grid, chunk, part, quads, true);
+        });
+        std::erase_if(parts, [](const auto& part) { return std::get<2>(part).empty(); });
         for (const auto& [chunk, part, quads] : parts)
+            corners.Add(chunk, part, quads);
+        std::vector<Voxel::VoxelPartMesh> meshes(parts.size());
+        Voxel::VoxelParallelFor(parts.size(), Voxel::VoxelBuildThreads(), [&](size_t i)
         {
-            const Voxel::VoxelPartMesh mesh = Voxel::BuildPartMesh(quads, m_VoxelWorld->MaterialTable(), static_cast<float>(voxelUnits), Voxel::PartOrigin(chunk, part),
-                                                                   glm::ivec3(0), &corners, 1.0f, m_VoxelWorld->Desc().CornerOcclusion);
-            for (const Voxel::VoxelMeshSurface& surface : mesh.Surfaces)
+            const auto& [chunk, part, quads] = parts[i];
+            meshes[i] = Voxel::BuildPartMesh(quads, world.MaterialTable(), static_cast<float>(voxelUnits), Voxel::PartOrigin(chunk, part),
+                                             glm::ivec3(0), &corners, 1.0f, world.Desc().CornerOcclusion);
+        });
+        // One section per part and look (block texture, roughness, metallic, emission) -- the chunk meshes' surfaces, so a piece has the
+        // world's block textures and corner shading.
+        const glm::vec3 shift = glm::vec3(-center * voxelUnits);
+        for (Voxel::VoxelPartMesh& mesh : meshes)
+            for (Voxel::VoxelMeshSurface& surface : mesh.Surfaces)
             {
-                const auto look = std::make_tuple(surface.Texture, surface.Roughness, surface.Metallic, surface.Emission);
-                size_t at = std::find(looks.begin(), looks.end(), look) - looks.begin();
-                if (at == looks.size())
-                {
-                    looks.push_back(look);
-                    DynamicMeshes::Section section;
-                    section.Material.Name = "Voxel Piece";
-                    section.Material.BaseColorFactor = glm::vec4(1.0f); // (the colour is the vertices')
-                    section.Material.RoughnessFactor = std::clamp(surface.Roughness, 0.0f, 1.0f);
-                    section.Material.MetallicFactor = std::clamp(surface.Metallic, 0.0f, 1.0f);
-                    section.Material.EmissiveFactor = surface.Emission;
-                    if (surface.Texture != 0 && AssetManager::IsAssetHandleValid(surface.Texture))
-                        section.Material.BaseColorTexturePath = AssetManager::GetMetadata(surface.Texture).FilePath.generic_string();
-                    sections.push_back(std::move(section));
-                }
-                DynamicMeshes::Section& section = sections[at];
-                const uint32_t first = static_cast<uint32_t>(section.Positions.size());
-                for (size_t v = 0; v < surface.Positions.size(); ++v)
-                {
-                    section.Positions.push_back(surface.Positions[v] + shift);
-                    section.Normals.push_back(surface.Normals[v]);
-                    section.Colors.push_back(surface.Colors[v]);
-                    section.UVs.push_back(v < surface.UVs.size() ? surface.UVs[v] : glm::vec2(0.0f));
-                }
-                for (uint32_t index : surface.Indices)
-                    section.Indices.push_back(first + index);
+                DynamicMeshes::Section& section = build.Sections.emplace_back();
+                build.Textures.push_back(surface.Texture);
+                section.Material.Name = "Voxel Piece";
+                section.Material.BaseColorFactor = glm::vec4(1.0f); // (the colour is the vertices')
+                section.Material.RoughnessFactor = std::clamp(surface.Roughness, 0.0f, 1.0f);
+                section.Material.MetallicFactor = std::clamp(surface.Metallic, 0.0f, 1.0f);
+                section.Material.EmissiveFactor = surface.Emission;
+                section.Positions = std::move(surface.Positions);
+                for (glm::vec3& position : section.Positions)
+                    position += shift;
+                section.Normals = std::move(surface.Normals);
+                section.Colors = std::move(surface.Colors);
+                section.UVs = std::move(surface.UVs);
+                section.UVs.resize(section.Positions.size(), glm::vec2(0.0f));
+                section.Indices = std::move(surface.Indices);
             }
-        }
-        DynamicMeshes::SetSections(piece.Mesh, sections, true);
-        // Its collider: the voxels merged into boxes (the exact shape); its mass from its voxels (rock: 2 t/m^3).
-        piece.Boxes.clear();
-        for (const Voxel::VoxelBox& box : Voxel::MergeIntoBoxes(voxels))
-        {
-            const glm::dvec3 boxLo(box.Min), boxHi(glm::dvec3(box.Max) + glm::dvec3(1.0));
-            piece.Boxes.push_back({ glm::vec3(((boxLo + boxHi) * 0.5 - piece.Center) * voxelUnits), glm::vec3((boxHi - boxLo) * 0.5 * voxelUnits) });
-        }
-        entity.GetComponent<RigidBody3DComponent>().Mass =
-            static_cast<float>(std::clamp(voxels.size() * voxelMeters * voxelMeters * voxelMeters * 2000.0, 1.0, 1.0e7));
-        ++piece.ContentVersion; // (the server sends its voxels again)
-        m_PendingPhysics3D.insert(entity.GetUUID()); // (its body made (again) with the next physics sync)
-        return true;
+        build.Meshes.resize(build.Sections.size());
+        Voxel::VoxelParallelFor(build.Meshes.size(), Voxel::VoxelBuildThreads(), [&](size_t i) { build.Meshes[i] = DynamicMeshes::BuildSection(build.Sections[i], true, true); });
+        // Its collider: the voxels merged into boxes (the exact shape; leaves in lumps of 40 cm); its mass from its voxels (rock: 2 t/m^3).
+        std::vector<glm::ivec3> wood, leaves;
+        for (size_t i = 0; i < voxels.size(); ++i)
+            (grid.IsLeaf(materials[i]) ? leaves : wood).push_back(voxels[i]);
+        const int32_t lump = std::max(1, static_cast<int32_t>(std::lround(0.4 / voxelMeters)));
+        for (const std::vector<glm::ivec3>* part : { &wood, &leaves })
+            for (const Voxel::VoxelBox& box : part == &leaves ? Voxel::LeafLumps(*part, lump) : Voxel::MergeIntoBoxes(*part))
+            {
+                const glm::dvec3 boxLo(box.Min), boxHi(glm::dvec3(box.Max) + glm::dvec3(1.0));
+                build.Boxes.push_back({ glm::vec3(((boxLo + boxHi) * 0.5 - center) * voxelUnits), glm::vec3((boxHi - boxLo) * 0.5 * voxelUnits), part == &leaves });
+            }
+        build.Mass = static_cast<float>(std::clamp(voxels.size() * voxelMeters * voxelMeters * voxelMeters * 2000.0, 1.0, 1.0e7));
+        return build;
     }
 
     glm::dmat4 Scene::VoxelPieceToWorldVoxels(Entity entity) const
@@ -4761,6 +4981,7 @@ namespace Nox
             const glm::dvec3 position = entity.GetComponent<TransformComponent>().Translation / voxelUnits;
             if (glm::length(position - brushCenter) > brushReach + glm::length(piece.Center) * 2.0 + 2.0)
                 continue;
+            FinishVoxelPiece(entity);
             const Voxel::PieceDigResult dug = Voxel::DigPiece(*piece.Grid, brush, VoxelPieceToWorldVoxels(entity));
             if (dug.Removed == 0)
                 continue;
@@ -7902,6 +8123,7 @@ namespace Nox
 
     void Scene::OnPhysics3DStop()
     {
+        DropVoxelEditShapes();
         m_Physics3DScene.reset();
         m_VoxelCollisionInPhysics.reset();
         m_PendingPhysics3D.clear();

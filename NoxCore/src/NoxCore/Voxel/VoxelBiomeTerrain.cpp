@@ -367,11 +367,16 @@ namespace Nox::Voxel
             }
             scenes[file] = std::move(scene);
         }
-        using Look = std::tuple<float, float, float, float, float, float, bool, std::string>;
+        using Look = std::tuple<float, float, float, float, float, float, bool, bool, bool, std::string>;
         std::map<Look, MaterialId> looks;
-        auto build = [&](const std::vector<std::string>& files, bool solid, const std::string& what)
+        auto build = [&](const std::vector<std::string>& files, bool solid, const std::string& what, const std::string& leafColors = {})
         {
             Layer layer;
+            std::array<bool, 256> leaves{};
+            std::string leafError;
+            if (!ParseColorNumbers(leafColors, leaves, leafError))
+                warn(what + ", Leaf Colors: " + leafError);
+            const bool hasLeaves = std::find(leaves.begin(), leaves.end(), true) != leaves.end();
             for (const std::string& file : files)
             {
                 const auto found = scenes.find(file);
@@ -411,8 +416,10 @@ namespace Nox::Voxel
                     {
                         VoxelMaterial look = MaterialFromVox(scene, index, 1.0f);
                         look.Passable = !solid;
+                        look.Leaves = leaves[index];
+                        look.Trunk = hasLeaves && !look.Leaves;
                         const Look key{ look.BaseColor.r, look.BaseColor.g, look.BaseColor.b, look.Roughness, look.Metallic, look.EmissionStrength,
-                                        look.Passable, what };
+                                        look.Passable, look.Leaves, look.Trunk, what };
                         MaterialId& id = looks[key];
                         if (id == Air)
                         {
@@ -472,10 +479,17 @@ namespace Nox::Voxel
                                 any = true;
                             }
                         }
+                    if (hasLeaves)
+                        for (int32_t z = 0; z < model.Size.z; ++z)
+                            for (int32_t y = 0; y < model.Size.y; ++y)
+                                for (int32_t x = 0; x < model.Size.x; ++x)
+                                    if (const MaterialId m = model.At({ x, y, z }); m != Air && !table.Get(m).Leaves)
+                                        model.Wood.push_back({ x, y, z });
                     layer.Radius = std::max({ layer.Radius, model.Pivot.x, model.Size.x - model.Pivot.x, model.Pivot.z, model.Size.z - model.Pivot.z });
                 }
             }
             m_Reach = std::max(m_Reach, layer.Radius);
+            layer.Leafy = hasLeaves;
             return layer;
         };
         for (const VoxelLandmark& landmark : m_Settings.Landmarks)
@@ -521,7 +535,7 @@ namespace Nox::Voxel
             std::vector<Nodes::Node>& clumps = m_Nodes->Clump.emplace_back();
             for (const VoxelScatterLayer& source : biome.Scatter)
             {
-                Layer layer = build(source.Models, source.Solid, source.Name.empty() ? "Model" : source.Name);
+                Layer layer = build(source.Models, source.Solid, source.Name.empty() ? "Model" : source.Name, source.LeafColors);
                 // One place is tried in each square; half the squares have one on average, so a group can hold twice the average.
                 const double density = std::max(static_cast<double>(source.Density), 0.0) / 100.0; // per m2
                 const double cell = density > 0.0 ? std::sqrt(0.5 / density) / voxelSize : 64.0;
@@ -1039,6 +1053,23 @@ namespace Nox::Voxel
             placement.Corner = glm::ivec3(places[i].Voxel.x, base - source.Sink, places[i].Voxel.y) - model.Pivot;
             out.push_back(placement);
         }
+    }
+
+    std::vector<VoxelPlant> VoxelBiomeTerrain::PlantsIn(glm::ivec2 low, glm::ivec2 high) const
+    {
+        std::vector<VoxelPlant> out;
+        if (!m_Error.empty())
+            return out;
+        const int32_t around = m_Reach + SlopeReach;
+        const Region region = MakeRegion(low - around, high + around);
+        std::vector<VoxelColumnContent::Placement> placements;
+        for (size_t b = 0; b < m_Biomes.size(); ++b)
+            for (size_t l = 0; l < m_Biomes[b].Layers.size(); ++l)
+                if (m_Biomes[b].Layers[l].Leafy && !m_Settings.Biomes[b].Scatter[l].FollowGround)
+                    PlaceLayer(region, b, l, low, high, placements);
+        for (const VoxelColumnContent::Placement& placement : placements)
+            out.push_back({ placement.Model, placement.Corner });
+        return out;
     }
 
     // ---- From far away -------------------------------------------------------------------------------------------------------------

@@ -29,6 +29,19 @@ namespace Nox::Voxel
         glm::ivec3 Pivot{ 0 };             // the middle of its lowest voxels: a tree's trunk
         std::vector<MaterialId> Voxels;    // x fastest, then y, then z
         std::vector<int16_t> Low, High;    // per (x, z): the lowest and highest voxel (Low > High: none)
+        std::vector<glm::ivec3> Wood;      // of a plant with leaves: its voxels that are none (its trunk and branches)
+        MaterialId At(const glm::ivec3& v) const
+        {
+            return glm::any(glm::lessThan(v, glm::ivec3(0))) || glm::any(glm::greaterThanEqual(v, Size))
+                       ? Air : Voxels[v.x + Size.x * (v.y + static_cast<size_t>(Size.y) * v.z)];
+        }
+    };
+
+    // A plant standing in the world as the generator put it there.
+    struct VoxelPlant
+    {
+        const VoxelStampModel* Model = nullptr;
+        glm::ivec3 Corner{ 0 }; // world voxels
     };
 
     // What the terrain adds to a column's heights.
@@ -80,6 +93,9 @@ namespace Nox::Voxel
             glm::ivec2 Voxel{ 0 };
         };
         std::vector<LandmarkPlace> LandmarksIn(glm::ivec2 low, glm::ivec2 high) const;
+        // The plants with leaves (Leaf Colors) whose models reach into a box of the world (world voxels, both corners included), in the order
+        // they were put in: where two overlap, the first one's voxel is in the world.
+        std::vector<VoxelPlant> PlantsIn(glm::ivec2 low, glm::ivec2 high) const;
         // A biome's ground colour (linear) (its surface colours' average), for the map.
         glm::vec3 GroundColor(size_t biome) const { return m_GroundColors[biome]; }
 
@@ -103,6 +119,7 @@ namespace Nox::Voxel
             float Cover = 0.0f;
             std::vector<MaterialId> CoverTops;
             int32_t Tall = 0;
+            bool Leafy = false; // some of its colours are leaves
         };
         struct BiomeData
         {

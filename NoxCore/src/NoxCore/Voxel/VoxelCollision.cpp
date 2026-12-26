@@ -1,6 +1,7 @@
 #include "VoxelCollision.h"
 
 #include "NoxCore/Core/WorldUnits.h"
+#include "NoxCore/Profiling/Profiler.h"
 #include "NoxCore/Voxel/VoxelChunkMesher.h"
 #include "NoxCore/Voxel/VoxelSceneWorld.h"
 #include "NoxCore/Voxel/VoxelWorld.h"
@@ -147,16 +148,25 @@ namespace Nox::Voxel
         if (!m_State)
             return rebuilt;
         // The parts whose triangles changed (VoxelMeshState::Update), then their chunks rebuilt whole.
-        const std::vector<VoxelPart> parts = m_State->Update(voxels, editMin, editMax, changedChunks, loadedChunks);
+        std::vector<VoxelPart> parts;
+        {
+            NOX_PROFILE_SCOPE("Voxel Edit Meshing");
+            parts = m_State->Update(voxels, editMin, editMax, changedChunks, loadedChunks);
+        }
+        NOX_PROFILE_SCOPE("Voxel Edit Triangles");
         ankerl::unordered_dense::set<uint64_t> rebuild; // chunks whose triangles change
         for (const VoxelPart& part : parts)
             rebuild.insert(ChunkKey(part.Chunk));
 
         // 4. Those chunks' triangles from their rectangles and the corner set (the same as a full build gives).
         uint64_t triangles = m_Triangles;
-        for (uint64_t key : rebuild)
+        const std::vector<uint64_t> keys(rebuild.begin(), rebuild.end());
+        std::vector<Chunk> built(keys.size());
+        VoxelParallelFor(keys.size(), VoxelBuildThreads(), [&](size_t i) { built[i] = BuildChunk(*m_State, ChunkFromKey(keys[i]), m_VoxelSize); });
+        for (size_t i = 0; i < keys.size(); ++i)
         {
-            Chunk result = BuildChunk(*m_State, ChunkFromKey(key), m_VoxelSize);
+            const uint64_t key = keys[i];
+            Chunk& result = built[i];
             if (const auto found = m_ChunkIndex.find(key); found != m_ChunkIndex.end())
             {
                 triangles -= m_Chunks[found->second].Indices.size() / 3;
