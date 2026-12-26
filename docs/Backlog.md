@@ -107,6 +107,7 @@ without NoxUI). UI Studio has no fields yet for a picture's region, nine-slice, 
 |---|---|
 | VX-T | Never run: voxels in ray tracing on Direct3D 12 and Metal; voxels in a packaged game; Import As: Voxel Model by hand |
 | VX-O | Corner shading in extra views and probe captures; Traced Occlusion there, on Chunk Meshes and on the far land; own metal, roughness and glow per voxel from glTF; models over 256 voxels a side |
+| VX-G | Glass voxels in a voxel world are drawn solid (the user wants real glass windows in VoxelWorld's cabin) | The material keeps its opacity (`VoxelStamp.cpp`), nothing draws it; `.vox` files as static meshes have see-through glass. Idea: a chunk's glass voxels as a mesh of their own through the see-through mesh pass, left out of the bricks' picture, still solid to walk on and dig |
 | MS | Music: SoundFont instruments, Step Sequencer and Drum Kit nodes (`Music_Studio_Plan_2026-12.md`); NoxStudio on the newest NoxAudio (`19a2f9d`) |
 | C9 | Stair animations: needs a character with stair clips |
 
