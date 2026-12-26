@@ -1,4 +1,4 @@
-// Material graphs (Renderer/MaterialGraph.h; docs/Stylized_Rendering_And_Material_Graph_Plan_2026-11.md step 4): what the code generated
+// Material graphs (Renderer/MaterialGraph.h; docs/plans/Stylized_Rendering_And_Material_Graph_Plan_2026-11.md step 4): what the code generated
 // from a .nmatgraph reads and writes. Each graph becomes, inside the generated project shader file (CustomLitShaders.slang),
 //
 //   namespace MaterialGraph<slot> { static const uint Outputs = ...; void surface(MaterialGraphInputs i, inout MaterialGraphOutputs o) }

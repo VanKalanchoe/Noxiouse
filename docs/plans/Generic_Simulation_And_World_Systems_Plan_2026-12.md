@@ -1,6 +1,6 @@
 # Generic Simulation, World-Building & Extensibility Systems -- Architecture Plan (2026-12)
 
-Status: **Architecture locked in (2026-12-15)** — all 4 design decisions finalized (§5); ready for phased `GS0`–`GS8` implementation. Checked against Unreal Engine 5, Unity, Godot 4, and Bevy. Designed to stay 100% genre-agnostic in `NoxCore` while giving individual game projects clean extension points for game-specific logic and custom editor/runtime interfaces. Relates to `docs/Backlog_2026.md` (**GS**) and builds on `docs/Splines_And_Navigation_Plan_2026-12.md`.
+Status: **Architecture locked in (2026-12-15)** — all 4 design decisions finalized (§5); ready for phased `GS0`–`GS8` implementation. Checked against Unreal Engine 5, Unity, Godot 4, and Bevy. Designed to stay 100% genre-agnostic in `NoxCore` while giving individual game projects clean extension points for game-specific logic and custom editor/runtime interfaces. Relates to `docs/archive/Progress_2026.md` (**GS**) and builds on `docs/plans/Splines_And_Navigation_Plan_2026-12.md`.
 
 ---
 

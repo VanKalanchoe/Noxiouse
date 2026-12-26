@@ -1,4 +1,4 @@
-// Offline unit tests for SplineCurve (SP0) and SplineGraph (SP3) -- docs/Splines_And_Navigation_Plan_2026-12.md.
+// Offline unit tests for SplineCurve (SP0) and SplineGraph (SP3) -- docs/plans/Splines_And_Navigation_Plan_2026-12.md.
 #include "NoxCore/Spline/SplineCurve.h"
 #include "NoxCore/Spline/SplineGraph.h"
 #include "NoxCore/Spline/SplineMeshBuilder.h"

@@ -1,5 +1,5 @@
 #pragma once
-// Debris of voxel edits (docs/Voxel_Plan_2026-11.md §2, VX5 part 4b): a dig throws small pieces out of the hole, each in the colour of a
+// Debris of voxel edits (docs/plans/Voxel_Plan_2026-11.md §2, VX5 part 4b): a dig throws small pieces out of the hole, each in the colour of a
 // voxel it removed (BrushResult::RemovedSamples: where they were and what they were made of). They fly up and out, fall, bounce off the
 // voxels (and come to rest on them), and fade. Cosmetic and local: every machine makes its own from the edits it applies (nothing is
 // sent), a dedicated server none. Positions in world voxels (double), so the collision is a voxel lookup.

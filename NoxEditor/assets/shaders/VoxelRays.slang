@@ -1,5 +1,5 @@
 #pragma once
-// Rays through the voxel world's bricks (docs/Voxel_Plan_2026-11.md, VX11): in the ray tracing scene a chunk is one structure of boxes, a box
+// Rays through the voxel world's bricks (docs/plans/Voxel_Plan_2026-11.md, VX11): in the ray tracing scene a chunk is one structure of boxes, a box
 // per surface brick (Renderer/VoxelRayScene.h), and a ray that enters a box walks the brick's voxels here -- no triangles.
 //
 // Included by every shader that traces the scene (through ShaderHelpers.slang). Without NOX_VOXEL_RAYS the macros below are the plain ray

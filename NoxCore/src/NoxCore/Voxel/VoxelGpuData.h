@@ -1,5 +1,5 @@
 #pragma once
-// The voxel world as the GPU reads it (docs/Voxel_Plan_2026-11.md §5 GPU side, VX2), and a CPU copy of the shaders' ray stepping
+// The voxel world as the GPU reads it (docs/plans/Voxel_Plan_2026-11.md §5 GPU side, VX2), and a CPU copy of the shaders' ray stepping
 // (Voxel.slang) that the offline tests compare against a plain voxel walk. No GPU code here: the renderer (Passes/VoxelPasses.cpp)
 // uploads what PackChunk returns into its brick pool.
 //

@@ -5,7 +5,7 @@
 
 namespace Nox
 {
-    // The CPU side of ParticleEmitterComponent (docs/Hybrid_Renderer_Plan_2026-10.md §6 V1). Simulated on the CPU, like Unity's
+    // The CPU side of ParticleEmitterComponent (docs/plans/Hybrid_Renderer_Plan_2026-10.md §6 V1). Simulated on the CPU, like Unity's
     // particle system and Niagara's CPU emitters: a few thousand particles per emitter cost well under a millisecond, the state is
     // plain data scripts can drive (Emit, Play / Stop), and nothing waits on the GPU. The renderer gets the particles to draw each
     // frame (Renderer::SubmitParticles).

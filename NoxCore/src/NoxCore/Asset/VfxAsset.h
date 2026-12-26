@@ -68,7 +68,7 @@ namespace Nox
         VfxLightLayerSettings Light{};
     };
 
-    // Unified Multi-Layer VFX Asset (.nvfx, docs/VFX_And_Volumes_Plan_2026-11.md step V4).
+    // Unified Multi-Layer VFX Asset (.nvfx, docs/plans/VFX_And_Volumes_Plan_2026-11.md step V4).
     // Combines GPU particle emitters, mesh particles, ribbons/trails, lightning beams, decals,
     // screen-space distortion, heterogeneous volumes, local fog, and dynamic point lights in one reusable asset.
     class VfxAsset : public Asset

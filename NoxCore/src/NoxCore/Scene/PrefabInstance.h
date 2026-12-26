@@ -13,7 +13,7 @@ namespace Nox
     class Prefab;
     class Scene;
 
-    // Prefab instances (Stage C, docs/Prefab_Architecture_Plan_2026.md): a prefab (.nprefab) placed in a scene as one root
+    // Prefab instances (Stage C, docs/plans/Prefab_Architecture_Plan_2026.md): a prefab (.nprefab) placed in a scene as one root
     // entity (PrefabInstanceComponent) whose entities are spawned from the prefab asset -- like model instances, the scene
     // saves the root only, never the spawned entities. Main thread.
     namespace PrefabInstance

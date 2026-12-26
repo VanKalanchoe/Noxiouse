@@ -15,7 +15,7 @@ namespace Nox
 {
     class Scene;
 
-    // Build HLODs (docs/Engine_Architecture_Plan_2026.md §5.13.2, World Partition panel): for every world cell, its static meshes
+    // Build HLODs (docs/plans/Engine_Architecture_Plan_2026.md §5.13.2, World Partition panel): for every world cell, its static meshes
     // merged, simplified, laid out and baked (HLODBake) into a glTF in the cells' HLOD folder, imported like any model, and its HLOD
     // entity written into the HLOD grid's cell files and the world's index (the scene is saved afterwards by the editor).
     //

@@ -1,4 +1,4 @@
-// Tilemaps (docs/2D_Systems_Plan_2026-12.md, T1-T3): the cells' text, grids, tile set files, terrains, editing and colliders.
+// Tilemaps (docs/plans/2D_Systems_Plan_2026-12.md, T1-T3): the cells' text, grids, tile set files, terrains, editing and colliders.
 #include "NoxCore/Tilemap/PolygonDecompose.h"
 #include "NoxCore/Tilemap/TileGrid.h"
 #include "NoxCore/Tilemap/TilemapCollision.h"

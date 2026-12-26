@@ -15,7 +15,7 @@
 #include "NoxCore/Scene/Scene.h"
 #include "NoxCore/Scene/SceneSerializer.h"
 
-// MCP2 (docs/MCP_Plan_2026-11.md §5): editing the open scene. Every write is validated first (the component's fields and their kinds
+// MCP2 (docs/plans/MCP_Plan_2026-11.md §5): editing the open scene. Every write is validated first (the component's fields and their kinds
 // from its example: its defaults under its current values; ids must name an existing asset or entity), applied through the scene
 // serializer (what loading a scene does), read back (what the engine stored, values it clamped reported), rolled back when it fails,
 // and recorded as one undo step. Edit mode only: Play and Simulate change a copy that Stop throws away.

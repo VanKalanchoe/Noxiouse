@@ -12,7 +12,7 @@
 
 namespace Nox
 {
-    // World partition (docs/Engine_Architecture_Plan_2026.md §5.13.1, Unreal 5's World Partition): a scene's spatially loaded
+    // World partition (docs/plans/Engine_Architecture_Plan_2026.md §5.13.1, Unreal 5's World Partition): a scene's spatially loaded
     // entities are kept in grid cells, each in its own file, and streamed in and out around the streaming sources like levels.
 
     // A cell of a hierarchical grid: level 0 cells are the grid's cell size wide, each level up twice as wide (big things live in big

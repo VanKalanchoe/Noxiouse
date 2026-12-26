@@ -8,7 +8,7 @@
 
 #include "NoxCore/NodeGraph/NodeGraph.h"
 
-// The material graph (docs/Stylized_Rendering_And_Material_Graph_Plan_2026-11.md step 4): a NodeGraph of the "MaterialGraph" domain
+// The material graph (docs/plans/Stylized_Rendering_And_Material_Graph_Plan_2026-11.md step 4): a NodeGraph of the "MaterialGraph" domain
 // (.nmatgraph, Unreal's Material Editor graph) whose nodes compute a surface -- base colour, metallic, roughness, normal, emissive,
 // ambient occlusion, opacity -- and that CompileMaterialGraph turns into Slang source. The renderer puts every graph of the project in a
 // namespace of its own inside the generated project shader file (CustomLitShaders.h) and calls the one a material names by slot, in the

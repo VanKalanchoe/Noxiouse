@@ -89,6 +89,7 @@ VCPKG_PKGS=(
     tinyobjloader
     gamenetworkingsockets
     nlohmann-json
+    catch2
 )
 if [[ "${MINIMAL}" -eq 0 ]]; then
     VCPKG_PKGS+=(thorvg "ffmpeg[core,avcodec,avformat,swscale,dav1d]")

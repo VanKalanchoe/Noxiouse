@@ -9,7 +9,7 @@
 
 namespace Nox
 {
-    // Meshes made at run time from vertex arrays (docs/Runtime_And_Packaging_Plan_2026-10.md §4: a script's Mesh, a voxel
+    // Meshes made at run time from vertex arrays (docs/plans/Runtime_And_Packaging_Plan_2026-10.md §4: a script's Mesh, a voxel
     // chunk, a procedural rock). Each one is a StaticMesh with one submesh that the active asset manager holds as a memory
     // asset, so a MeshComponent naming its handle draws, casts shadows, is ray traced, picked and outlined like an imported
     // mesh. New geometry swaps in under the same handle: entities drawing the mesh register again in the same frame.

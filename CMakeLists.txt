@@ -40,12 +40,12 @@ if(CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64|amd64|i.86")
 else()
     set(USE_AVX2 OFF CACHE BOOL "" FORCE)
 endif()
-# Large world coordinates (docs/Engine_Architecture_Plan_2026.md §5.14a): body positions in double precision (JPH_DOUBLE_PRECISION,
+# Large world coordinates (docs/plans/Engine_Architecture_Plan_2026.md §5.14a): body positions in double precision (JPH_DOUBLE_PRECISION,
 # public on the Jolt target, so the engine's Jolt code sees the same RVec3 = DVec3).
 set(DOUBLE_PRECISION ON CACHE BOOL "" FORCE)
 add_subdirectory(NoxCore/vendors/JoltPhysics/Build NoxCore/vendors/JoltPhysics/Build EXCLUDE_FROM_ALL)
 
-# Voxels (docs/Voxel_Plan_2026-11.md §3), all from submodules, nothing downloaded at configure time:
+# Voxels (docs/plans/Voxel_Plan_2026-11.md §3), all from submodules, nothing downloaded at configure time:
 # FastNoise2 generates the world -- strict floating point: every SIMD level (SSE2 .. AVX-512, NEON) gives bit-identical noise, so
 # every machine generates the same chunks (§3a) -- with its FastSIMD from NoxCore/vendors/FastSIMD (CPM's local-source override);
 # zstd compresses chunks; unordered_dense (header-only) is the chunk index.
@@ -63,7 +63,7 @@ set(ZSTD_LEGACY_SUPPORT OFF CACHE BOOL "" FORCE)
 add_subdirectory(NoxCore/vendors/zstd/build/cmake NoxCore/vendors/zstd EXCLUDE_FROM_ALL)
 add_subdirectory(NoxCore/vendors/unordered_dense NoxCore/vendors/unordered_dense EXCLUDE_FROM_ALL)
 
-# The shipping build of a game (docs/Runtime_And_Packaging_Plan_2026-10.md R7): build the Release configuration with it on.
+# The shipping build of a game (docs/plans/Runtime_And_Packaging_Plan_2026-10.md R7): build the Release configuration with it on.
 # NoxRuntime then has no console window, no stats overlay / profiler, and logs into the user's folder (SDL_GetPrefPath)
 # instead of the working directory; asserts are already off outside Debug. It builds NoxRuntime.
 option(NOX_DIST "Shipping build of the runtime: no console, no profiler, log in the user's folder" OFF)
@@ -73,7 +73,7 @@ if(NOX_DIST)
     set(NOX_BUILD_RUNTIME ON CACHE BOOL "" FORCE)
 endif()
 
-# The MCP server (docs/MCP_Plan_2026-11.md): AI tools read and use the running editor -- and the games it starts (NoxRuntime --mcp,
+# The MCP server (docs/plans/MCP_Plan_2026-11.md): AI tools read and use the running editor -- and the games it starts (NoxRuntime --mcp,
 # not in NOX_DIST builds) -- over the Model Context Protocol. The shared part is the NoxMcp library, the editor's own tools are
 # NoxEditor/src/Mcp; OFF leaves both out of the build (and the few NOX_WITH_MCP lines in the editor and the runtime).
 option(NOX_WITH_MCP "Build the MCP server (editor: Tools > MCP Server, off at run time until enabled; NoxRuntime: --mcp)" ON)
@@ -155,7 +155,7 @@ if(NOX_WITH_MCP)
 endif()
 add_subdirectory(NoxEditor)
 
-# The standalone player (docs/Runtime_And_Packaging_Plan_2026-10.md, R1). Off by default until it has been built and tried.
+# The standalone player (docs/plans/Runtime_And_Packaging_Plan_2026-10.md, R1). Off by default until it has been built and tried.
 option(NOX_BUILD_RUNTIME "Build NoxRuntime, the standalone player (no editor)" ON)
 if(NOX_BUILD_RUNTIME)
     add_subdirectory(NoxRuntime)
@@ -164,6 +164,7 @@ endif()
 # Engine tests that run without a window or GPU (Tests/): NoxNetTest (servers and clients over loopback and UDP, NET1).
 option(NOX_BUILD_TESTS "Build the engine's command-line tests (NoxNetTest, NoxToolsTest)" OFF)
 if(NOX_BUILD_TESTS)
+    enable_testing()
     add_subdirectory(Tests)
 endif()
 

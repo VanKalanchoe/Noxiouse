@@ -507,7 +507,7 @@ namespace Nox
             return root ? static_cast<uint64_t>(root.GetUUID()) : 0;
         }
 
-        // Nox.Network (docs/Networking_Plan_2026-11.md, NET2): the role in a multiplayer game, ownership, spawning and RPCs; all of it
+        // Nox.Network (docs/plans/Networking_Plan_2026-11.md, NET2): the role in a multiplayer game, ownership, spawning and RPCs; all of it
         // goes to the running Net::NetReplication (none outside a multiplayer game: standalone).
         int32_t NetworkGetMode()
         {
@@ -2752,7 +2752,7 @@ namespace Nox
                 player->Speed = speed;
         }
 
-        // Audio (Nox.Audio, Nox.AudioSourceComponent; docs/Audio_Architecture_Plan_2026.md §9). A sound -- an audio clip or an audio
+        // Audio (Nox.Audio, Nox.AudioSourceComponent; docs/plans/Audio_Architecture_Plan_2026.md §9). A sound -- an audio clip or an audio
         // graph -- by its path under the asset directory, its extension optional ("Sounds/Explosion" finds Sounds/Explosion.wav /
         // .ogg / .flac / .mp3 / .naudiograph).
         AssetHandle FindSound(const std::string& path, const char* call)

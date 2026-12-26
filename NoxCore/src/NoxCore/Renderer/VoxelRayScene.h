@@ -1,5 +1,5 @@
 #pragma once
-// The voxel world in the ray tracing scene, on the GPU (docs/Voxel_Plan_2026-11.md, VX11): one bottom level structure of boxes per chunk --
+// The voxel world in the ray tracing scene, on the GPU (docs/plans/Voxel_Plan_2026-11.md, VX11): one bottom level structure of boxes per chunk --
 // its surface bricks at the level it is traced at (Voxel/VoxelRayBoxes.h) -- and the list of surface entries its boxes name, which the
 // shaders walk (VoxelRays.slang). No triangles: a chunk costs its boxes, not its faces.
 //

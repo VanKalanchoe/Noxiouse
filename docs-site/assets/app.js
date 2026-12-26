@@ -39,6 +39,12 @@
         document.documentElement.setAttribute("data-theme", state.theme);
     } catch (e) {}
 
+    // A file on GitHub; the libraries of ours have repositories of their own.
+    function fileUrl(path) {
+        var library = path.match(/^NoxCore\/vendors\/(Nox\w+)\/(.+)$/);
+        return "https://github.com/VanKalanchoe/" + (library ? library[1] + "/blob/main/" + library[2] : "Noxiouse/blob/main/" + path);
+    }
+
     // Simple Markdown to HTML parser
     function parseMarkdown(md) {
         if (!md) return "";
@@ -381,10 +387,10 @@
         if (!mount) return;
 
         var files = window.NOX_FILE_DATABASE || [];
-        var categories = ["All", "Root & Build", "NRI Graphics", "Vulkan 1.4", "Render Graph", "Renderer", "Renderer Passes", "Shaders", "Core & Engine", "Tasks & Workers", "Profiling", "Scene & ECS", "Assets & Streaming", "Physics", "Animation", "NodeGraph", "Scripting C++", "NoxScriptCore C#", "Editor & Runtime", "Editor Panels", "Sample Project", "Scripts & Docs"];
+        var categories = ["All"].concat((window.NOX_FILE_DATABASE || []).map(function (f) { return f.category; }).filter(function (k, i, all) { return all.indexOf(k) === i; }));
 
         var controlsHtml = '<div class="explorer-controls">';
-        controlsHtml += '<input type="text" id="file-filter-input" class="explorer-search" placeholder="Filter 489 files by name, path, class, or keyword..." value="' + (state.fileSearchQuery || "") + '">';
+        controlsHtml += '<input type="text" id="file-filter-input" class="explorer-search" placeholder="Filter all files by name, path, class, or keyword..." value="' + (state.fileSearchQuery || "") + '">';
         controlsHtml += '<div class="category-pills" id="category-pills-bar">';
         for (var c = 0; c < categories.length; c++) {
             var cat = categories[c];
@@ -425,7 +431,7 @@
             for (var i = 0; i < filtered.length; i++) {
                 var it = filtered[i];
                 rHtml += '<tr>';
-                rHtml += '<td><a href="file:///E:/dev/noxiouse/' + it.path + '" target="_blank" rel="noopener"><code>' + it.path + '</code></a></td>';
+                rHtml += '<td><a href="' + fileUrl(it.path) + '" target="_blank" rel="noopener"><code>' + it.path + '</code></a></td>';
                 rHtml += '<td><span class="cat-tag">' + it.category + '</span></td>';
                 rHtml += '<td>' + it.type + '</td>';
                 rHtml += '<td>' + it.desc + '</td>';
@@ -515,11 +521,11 @@
                 sHtml += '<div class="table-wrap"><table class="docutils"><thead><tr><th>File Path</th><th>Category</th><th>Description</th></tr></thead><tbody>';
                 for (var j = 0; j < Math.min(matchedFiles.length, 50); j++) {
                     var mf = matchedFiles[j];
-                    sHtml += '<tr><td><a href="file:///E:/dev/noxiouse/' + mf.path + '" target="_blank"><code>' + mf.path + '</code></a></td><td><span class="cat-tag">' + mf.category + '</span></td><td>' + mf.desc + '</td></tr>';
+                    sHtml += '<tr><td><a href="' + fileUrl(mf.path) + '" target="_blank"><code>' + mf.path + '</code></a></td><td><span class="cat-tag">' + mf.category + '</span></td><td>' + mf.desc + '</td></tr>';
                 }
                 sHtml += '</tbody></table></div>';
                 if (matchedFiles.length > 50) {
-                    sHtml += '<p style="font-size:0.85rem; color:var(--text-muted);">...and ' + (matchedFiles.length - 50) + ' more files. Use the <a href="#file-reference">Interactive 489-File Master Explorer</a> for full filtering.</p>';
+                    sHtml += '<p style="font-size:0.85rem; color:var(--text-muted);">...and ' + (matchedFiles.length - 50) + ' more files. Use the <a href="#file-reference">list of all files</a> for full filtering.</p>';
                 }
             }
 

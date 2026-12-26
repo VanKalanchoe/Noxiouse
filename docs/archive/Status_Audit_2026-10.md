@@ -153,7 +153,7 @@ for history. File references are to the code as of this audit.
 
 ### 0.4 Docs that no longer match the code
 
-Fixed 2026-10-20: the root docs (`README.md`, `PROJECT_CONTEXT.md`, `architecture.md`, `GEMINI.md`) were rewritten against the code
+Fixed 2026-10-20: the root docs (`README.md`, `docs/Architecture.md`, `docs/Architecture.md`, `GEMINI.md`) were rewritten against the code
 (C++20, Jolt + Box2D, Coral / .NET 9, Taskflow `JobSystem`, `VK_EXT_descriptor_heap`, render graph, GPU scene, GI, NoxRuntime and
 packaging, 23 debug views, Hable UC2 default tonemapper, `PathTracer/*.slang`); the plan docs' stale headers and status tables
 (Engine §3b / D9 / skinned BLAS / compaction / extra views, RayTracing phases 5-7, Prefab / Units / Runtime headers, Animation
@@ -167,7 +167,7 @@ older path tracer only on the hot-reload watch list (no pipeline compiles it); C
 
 | Doc | Last touched | What it covers | State it describes | Stale or wrong (checked against code) |
 |---|---|---|---|---|
-| `README.md`, `PROJECT_CONTEXT.md`, `GEMINI.md`, `architecture.md` | 2026-09-11 | Overview, NRI rules, visibility-buffer migration record | Phases 0-7 of the VisBuffer migration done | **Stale overview.** Says Box2D is "the" physics engine and Taskflow is vendored but unused. Today: Jolt (3D) next to Box2D, Taskflow drives the frame (`JobSystem`), C# scripting through Coral, render graph, GPU scene. The NRI zero-leak and Slang rules are still current. |
+| `README.md`, `docs/Architecture.md`, `GEMINI.md`, `docs/Architecture.md` | 2026-09-11 | Overview, NRI rules, visibility-buffer migration record | Phases 0-7 of the VisBuffer migration done | **Stale overview.** Says Box2D is "the" physics engine and Taskflow is vendored but unused. Today: Jolt (3D) next to Box2D, Taskflow drives the frame (`JobSystem`), C# scripting through Coral, render graph, GPU scene. The NRI zero-leak and Slang rules are still current. |
 | `Engine_Architecture_Plan_2026.md` | 2026-09-25 | Threading, render graph, GPU scene, memory, async IO, streaming, profiling | Phases 0-5 and 6a built; 6b-1 (cluster DAG + GPU cut) built, 6b streaming paused, RT fallback LOD reverted; 6c (world streaming) and 7 not started | §3b "current state" is still the *pre-plan* snapshot (lists "single-threaded main loop", "no profiler", which phases 0-2 removed). **D9 "Editor vs runtime asset managers"** is still open, and the code shows why: `RuntimeAssetManager` is an empty class (see F7). |
 | `RayTracing_Architecture_Plan_2026.md` | 2026-09-12 | Lighting, GI, denoising, DLSS/RR, path tracer | Phase 5 Track B (ReSTIR GI) "next up", phases 6-8 not started | **Behind the code.** ReSTIR GI, ReSTIR DI and ReSTIR PT passes and shaders exist (`ReSTIRPasses.cpp`, `RTXDI/DI`, `RTXDI/GI`, `RTXDI/PT`), RTAO exists (`RTAO.slang`, phase 7 part 1) and SSAO was added. **Not in code:** LTC area lights, volumetric froxels, Reflex. The progress table (§6) needs a refresh. |
 | `Animation_Graph_Architecture_Plan_2026.md` | 2026-09-26 | Node-graph core, animation graph, character controller, UE5-style import | Steps 1-7 built (7b/7c untested in Play), step 8 (audio graph) future; import stages A/B done, C became the prefab plan | Node types in code: `Clip`, `Blend2D`, `GetParameter`, `StateMachine`, `Output`. **Missing for F3:** no 1D blend space, no layered blend / per-bone mask, no additive, no sync groups or notifies, no root motion, no sequencer/timeline, no way to edit or author clips. "Step 8 audio graph" is the only planned phase left. |

@@ -1,6 +1,6 @@
-# Noxiouse scripting architecture and implementation status
+# C# scripting: how it is built
 
-Last updated: 2026-09-22
+Using it is in the user manual; every class of the C# interface in `docs-site/scripting.md`.
 
 ## Goals
 
@@ -34,7 +34,7 @@ vendored working copy and does not need a Git submodule checkout.
 
 - Declaration: `NoxCore/CMake/Dependencies.cmake`
 - Repository: `https://github.com/StudioCherno/Coral.git`
-- Pinned commit: `d53b2685725f7535bc4d1deaa8a22bf16d112fe2`
+- Pinned commit: `320c90d` (.NET 10)
 - Coral examples and tests are disabled.
 - `NoxCore` links `Coral.Native`.
 - `Coral.Managed.dll`, `.deps.json`, and `.runtimeconfig.json` are copied next
@@ -42,19 +42,11 @@ vendored working copy and does not need a Git submodule checkout.
 - Set `FETCHCONTENT_SOURCE_DIR_CORAL` to a local Coral checkout for offline
   development.
 
-The pinned Coral revision has two compatibility defects handled
-deterministically during configure:
+CMake changes two things in the downloaded copy: `Coral.Managed` is built with `dotnet build` instead of as a Visual Studio project, and
+`FPUGuard` gets its missing constructor on ARM64. Remove a change when Coral has it itself.
 
-1. Its .NET check excludes exactly runtime 9.0.0 despite requiring 9.0+.
-2. Its Windows diagnostic sends `wchar_t*` to `std::cerr`, rejected by newer
-   MSVC. Nox patches this fetched build-tree copy to use `std::wcerr`.
-
-Remove these patches when the pinned Coral revision contains upstream fixes.
-
-Requirements are CMake, Git, and the .NET 9 SDK/runtime. A clean configure
-downloads Coral automatically. Release packaging must later decide between a
-framework-dependent .NET runtime requirement and shipping a self-contained
-runtime.
+Requirements are CMake, Git and the .NET 10 SDK. A packaged game takes the player's .NET, or brings its own (File > Package Game >
+Self-Contained .NET).
 
 ## Current source layout
 
@@ -64,17 +56,12 @@ NoxCore/src/NoxCore/Scripting/
   IScriptBackend.h           backend contract
   ScriptEngine.h/.cpp        scene-facing facade, instance registry, finding and staging the assemblies
   DotNet/
-    DotNetBackend.h/.cpp     Coral host, ALC, reflection, internal calls, API version check
+    DotNetBackend.h/.cpp     Coral host, ALC, reflection, API version check
+    ScriptBindings*.cpp      the internal calls by topic (entity, game, audio, 2D, physics 2D, tilemap, UI)
 
 NoxEditor/src/ScriptBuilder.h/.cpp   dotnet build of the project's scripts, build on save, reload
 
-NoxScriptCore/                       the managed engine API (Nox.ScriptCore.dll)
-  Source/
-    EntityBehaviour.cs  Entity.cs  Component.cs  TransformComponent.cs  Transform.cs
-    RigidBody3DComponent.cs  CharacterControllerComponent.cs  AnimatorComponent.cs
-    ParticleEmitterComponent.cs  TimelinePlayerComponent.cs  Physics.cs  Mesh.cs  Jobs.cs
-    Scene.cs  Input.cs  Log.cs  Time.cs  WorldUnits.cs  Vector2.cs  Vector3.cs
-    ExposeAttribute.cs  DisallowSelfAttribute.cs  ScriptApi.cs  InternalCalls.cs
+NoxScriptCore/Source/                the managed engine API (Nox.ScriptCore.dll), one file per class
 
 <Project>/Scripts/                   a project's game scripts (Facerun: Facerun.csproj, Source/*.cs); Assets/Scripts before 2026-12-18
 ```
@@ -286,7 +273,7 @@ output in `obj/NoxBuild.log`). A reload:
 
 ## API version
 
-`Nox.ScriptApi.Version` (`ScriptApi.cs`) must equal `DotNetBackend::kScriptApiVersion`.
+`Nox.ScriptApi.Version` (`ScriptApi.cs`) must equal `DotNetBackend::kScriptApiVersion` (35 on 2026-12-26).
 Raise both whenever the internal calls change: the engine refuses a Nox.ScriptCore of
 another version (logged) instead of calling functions that moved.
 
@@ -375,68 +362,6 @@ public sealed class MyBehaviour : EntityBehaviour
 
 Saving the file builds and reloads the scripts (Build on Save); Ctrl+B does it on
 request.
-
-## Smoke tests
-
-### WASD movement
-
-Run `Facerun/Scripts/config/config-win.bat`, then open the generated
-`Facerun/Scripts/build/win/Facerun.sln` in Visual Studio or Rider. This
-follows Coral's managed example: normal SDK-style C# projects are checked in,
-and CMake invokes `dotnet build` from the engine build. Only the solution is
-generated locally. It explicitly includes both `Facerun.csproj` and
-`Nox.ScriptCore.csproj`, so both `Source` folders appear in Solution Explorer.
-Run the config script after cloning or when project structure changes. VS Code can open
-the repository folder and use the C# Dev Kit. Source belongs under
-`Scripts/Source`; generated DLL/PDB/obj output goes to the project's
-`Intermediate/Scripts/` and `Binaries/Scripts/` (since 2026-12-18) and must not be imported as
-a game asset.
-
-1. Add a Script component to an entity with a Transform.
-2. Enter `Facerun.WASDMovement` in the Class field.
-3. Enter Play mode.
-4. W/S move on Z and A/D move on X.
-5. `OnCreate` writes the entity UUID to the engine log.
-
-The initial example moves the transform directly. A physics example should
-use a new Rigidbody internal API and apply impulse/force in `FixedUpdate`
-rather than writing the transform of a dynamic body.
-
-### Camera test
-
-Name the moving entity `BlenderBox` and attach `Facerun.CameraFollow` to the
-camera entity. On creation and every update, the script places the camera at
-the target world position plus `(0, Height, Distance)` (defaults to +10 on Z)
-and computes the camera Euler rotation in C# so local `-Z` points toward the
-target with local `+Y` as up. Native code only exposes transform data; gameplay
-camera behavior remains managed. This keeps the target centered and works
-across parent/child hierarchies. Assign `Target` in the Script inspector using
-the entity picker or hierarchy drag/drop. The reference survives ordinary
-renaming; imported nodes use model-instance UUID plus node index. Optional
-camera interpolation is still future work.
-
-## Status
-
-Completed:
-
-- Coral integration, unloadable per-generation Assembly Load Contexts, subclass
-  discovery, scene runtime integration, multiple behaviours per entity.
-- `OnCreate`, `OnUpdate`, `OnFixedUpdate` (60 Hz), `OnLateUpdate`, `OnDestroy`,
-  `OnAfterReload`, `OnAnimationEvent`.
-- APIs: log, input, entities and components, transforms, rigidbody forces / impulses /
-  velocity, character controller, animator, particles, timelines, raycasts, run-time
-  meshes and mesh colliders, jobs, world units, scene loading.
-- `[Expose]` fields with units, tooltip, range, read-only; entity references, model
-  nodes; values persisted in the scene and kept across reloads.
-- Per-project game assembly; build on save and Ctrl+B; transactional reload (a broken
-  build keeps the running scripts); job fence; API version check; debugger wait.
-- Content Browser C# script creation from a template.
-
-Next:
-
-1. Replace class-name entries with stable script behaviour IDs / script assets.
-2. Asset references as exposed fields.
-3. A Lua backend without changing Scene or serialization contracts.
 
 ## Important invariants
 

@@ -5,8 +5,8 @@
 > pipeline, async loading, texture/geometry/world streaming, ray tracing at scale, profiling.
 > **Target API:** Vulkan 1.4 through NRI — full extension/feature/shader baseline in §3 (Renderer Technology Baseline)
 > **Companion documents:**
-> - `docs/RayTracing_Architecture_Plan_2026.md` — lighting, GI, denoising, RTXDI/NRD/DLSS (unchanged by this plan)
-> - `architecture.md` — the NRI, render graph and job system as built (rewritten 2026-10-20; its §7 summarizes the
+> - `docs/plans/RayTracing_Architecture_Plan_2026.md` — lighting, GI, denoising, RTXDI/NRD/DLSS (unchanged by this plan)
+> - `docs/Architecture.md` — the NRI, render graph and job system as built (rewritten 2026-10-20; its §7 summarizes the
 >   earlier v2/v3 proposals). Where an older proposal differs, this document wins (see §5.4.9).
 > **Status 2026-10-20:** phases 0-5 and 6a built; 6b-1 (cluster DAG + GPU cut) built, 6b page streaming paused, the RT
 > fallback LOD reverted; 6c and 7 not started. **2026-10-24:** 6c-0 level streaming and 6c-1 world partition (grid cells, streaming,
@@ -64,7 +64,7 @@
 ### Non-Goals (for this plan)
 - Multiple graphics APIs. NRI keeps the abstraction boundary, but only the Vulkan backend is in scope.
 - Networking, audio, scripting runtime, physics beyond the existing Box2D integration. (Since then, outside this plan:
-  Jolt 3D physics and C# scripting through Coral; see `PROJECT_CONTEXT.md`.)
+  Jolt 3D physics and C# scripting through Coral; see `docs/Architecture.md`.)
 - Replacing the lighting/GI architecture — this plan provides the scene, memory and scheduling
   foundations that architecture runs on.
 
@@ -72,7 +72,7 @@
 
 ## 2. Collaboration Contract
 
-Inherits §1 of `docs/RayTracing_Architecture_Plan_2026.md` (execution policy, class layout, NRI zero-leak
+Inherits §1 of `docs/plans/RayTracing_Architecture_Plan_2026.md` (execution policy, class layout, NRI zero-leak
 boundary, infinite reverse-Z) plus:
 
 1. **The user builds and runs.** Changes are verified by code inspection, standalone shader compiles
@@ -186,7 +186,7 @@ Not enabled yet; each is added to §3.1–3.3 when implemented.
 > **Pre-plan snapshot.** This section records the engine as it was *before* this plan's phases, as the baseline they were
 > measured against. Most limits in §3b.2 have been removed since (task system, render graph, GPU scene and culling, unified
 > geometry, async loading, texture streaming, profiler, BLAS compaction). For the current state see the phase tables in §5,
-> the roadmap in §6 and `PROJECT_CONTEXT.md`.
+> the roadmap in §6 and `docs/Architecture.md`.
 
 ### 3b.1 What exists and works
 | Area | State |
@@ -684,7 +684,7 @@ The graph therefore tracks **access and lifetime**, not state:
 - The only layout transition in the engine is the **swapchain image for present**, emitted by the
   graph's final present pass.
 
-The old `NRI::ResourceState` layout model in `architecture.md` v3 is replaced by this access model.
+The old `NRI::ResourceState` layout model in `docs/Architecture.md` v3 is replaced by this access model.
 
 **Async compute (built 2026-10-23, D6).** `RGPassFlags::AsyncCompute` marks a compute pass that may run on the device's
 compute-only queue (`NRI::QueueType::Compute`, a family with compute but not graphics: its own front end, so its work runs beside
@@ -767,7 +767,7 @@ Data systems plug in without the graph owning their data:
 3. **Consume outputs** asynchronously where needed (streaming feedback buffers, readbacks) through the
    graph's readback mechanism.
 
-#### 5.4.9 Relationship to `architecture.md`
+#### 5.4.9 Relationship to `docs/Architecture.md`
 Kept: RenderGraph-as-compiler concept, Taskflow-based execution, transient aliasing.
 Changed: resource-state/layout model → access model (§5.4.4); `RenderJob` semaphores → queue partitions
 submitted on the main thread; RAII render-pass scopes → optional sugar, since pass setup is derived by
@@ -2114,7 +2114,7 @@ Phases 1, 2 and 3 are architecture-defining and each gets its own plan-mode desi
 | D6 | Additional queues (**transfer and async compute decided**) | ~~one combined graphics/compute queue~~ · **dedicated transfer queue for uploads (Phase 5a, §5.11.6)** · **async compute queue: a compute-only family, render graph blocks with fork / join timeline points (§5.4.4), first user the screen-probe GI** | Transfer: multi-queue device creation, queue-family detection, timeline semaphores and per-queue command pools in NRI; concurrent sharing instead of ownership transfers |
 | D7 | IO backend | IoRing/overlapped IO vs DirectStorage | DirectStorage enables GPU decompression |
 | D8 | RT geometry LOD policy | ~~dedicated coarse RT LOD~~ (tried in 6b-2, reverted: holes in the path tracer, shadows lost to ray offsets) · RT from the same clusters as raster: cluster acceleration structures per frame (nvpro-samples vk_lod_clusters, `VK_NV_cluster_acceleration_structure`, NVIDIA only for now) | Until then ray tracing uses the original clusters (resident, full detail); streamed meshes trace their finest resident clusters (§5.7.2) |
-| D9 | ~~Editor vs runtime asset managers~~ **Decided and built** | **One loading pipeline, two modes:** `RuntimeAssetManager` is `EditorAssetManager` in read-only mode (no file watcher, reimports, registry writes or recooks); engine code uses read-only lookups on `AssetManagerBase`; a packaged game reads through `VirtualFileSystem` (`.npak`) | Decided and built October 2026 (`docs/Runtime_And_Packaging_Plan_2026-10.md` R2, R4) |
+| D9 | ~~Editor vs runtime asset managers~~ **Decided and built** | **One loading pipeline, two modes:** `RuntimeAssetManager` is `EditorAssetManager` in read-only mode (no file watcher, reimports, registry writes or recooks); engine code uses read-only lookups on `AssetManagerBase`; a packaged game reads through `VirtualFileSystem` (`.npak`) | Decided and built October 2026 (`docs/plans/Runtime_And_Packaging_Plan_2026-10.md` R2, R4) |
 | D10 | Budgets & targets | per-category VRAM shares, frame-time targets per reference scene | set after Phase 0 baselines |
 | D11 | ~~ECS parallelism~~ **Decided** | **Declared system read/write sets** (`ComponentAccess` + `SystemGraph`, §5.2.6) | Decided September 2026 (Phase 1) |
 | D12 | ~~Scene file format~~ **Decided** | **YAML per cell** (the scene file format; a cooked binary form waits for a binary scene form) | Decided October 2026 (§5.13.1); per-entity files if cells conflict in version control |

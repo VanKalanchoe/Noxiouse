@@ -1,6 +1,6 @@
 # 2D Systems (sprites, tilemaps, lights, physics)
 
-2D content lives in the same scene as 3D: entities on the X / Y plane, seen by an orthographic camera that looks down -Z. The components are in `Scene/Components2D.h`; the plan with the comparison to Godot 4.7 is `docs/2D_Systems_Plan_2026-12.md`.
+2D content lives in the same scene as 3D: entities on the X / Y plane, seen by an orthographic camera that looks down -Z. The components are in `Scene/Components2D.h`; the plan with the comparison to Godot 4.7 is `docs/plans/2D_Systems_Plan_2026-12.md`.
 
 ---
 

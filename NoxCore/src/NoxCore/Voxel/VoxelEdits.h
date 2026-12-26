@@ -1,5 +1,5 @@
 #pragma once
-// The saved edits of a scene's voxel world (docs/Voxel_Plan_2026-11.md §1 Edits, VX5 part 2): what level design changed on top of the
+// The saved edits of a scene's voxel world (docs/plans/Voxel_Plan_2026-11.md §1 Edits, VX5 part 2): what level design changed on top of the
 // generated terrain and the stamp -- a log of brushes, compacted into chunk snapshots once the log grows larger than the chunks it
 // changed. Saved with the scene (its text: undo history and packaged games carry it too), replayed by the world's build after
 // generation and stamping. The generator settings' hash, the seed and the voxel size the edits were made on are stored with them: a

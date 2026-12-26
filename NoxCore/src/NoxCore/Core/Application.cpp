@@ -122,7 +122,7 @@ namespace Nox
         {
             NoxTasks::JobSystem::Get().Dispatch("NoxNet", count, 1, body);
         });
-        // Its own mixer and stream threads, apart from the JobSystem (docs/Audio_Architecture_Plan_2026.md §8). A headless server opens
+        // Its own mixer and stream threads, apart from the JobSystem (docs/plans/Audio_Architecture_Plan_2026.md §8). A headless server opens
         // no output device: the engine runs as on a machine without one (sound off, every call a no-op).
         AudioEngine::Init(!m_Specification.Headless);
         AudioMixer::Init();  // the default buses, until a project's mixer is loaded

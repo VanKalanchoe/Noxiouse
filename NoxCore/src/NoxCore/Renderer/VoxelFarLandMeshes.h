@@ -1,5 +1,5 @@
 #pragma once
-// The land beyond an endless voxel world's View Distance as meshes (docs/Voxel_Plan_2026-11.md, VX10; Voxel/VoxelFarLand.h says which
+// The land beyond an endless voxel world's View Distance as meshes (docs/plans/Voxel_Plan_2026-11.md, VX10; Voxel/VoxelFarLand.h says which
 // tiles and what is in them): worker threads make the tiles, a few a frame go to the GPU, each is a memory StaticMesh registered as an
 // instance of the Voxel World entity -- so it is culled, lit and fogged as every mesh. A tile stays drawn until everything that replaces
 // it is on the GPU -- and, while the scene is ray traced, in a BLAS of its own: the rays see the same land. It redraws no cached shadow map or

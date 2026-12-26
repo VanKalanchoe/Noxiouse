@@ -535,7 +535,7 @@ struct UniformBufferObject
     uint32_t lodFullDetail; // LOD_FULL_DETAIL, LOD_SHOW_LEVELS
     uint64_t clusterStatsReference;
 
-    // World units per meter (docs/Units_And_World_Tools_Plan_2026.md, U6): 1 while the project is in meters, 100 for a centimeter
+    // World units per meter (docs/plans/Units_And_World_Tools_Plan_2026.md, U6): 1 while the project is in meters, 100 for a centimeter
     // project. Every shader-side distance that is a physical length in meters (self-shadowing ray offsets, TMin epsilons, ...)
     // multiplies its literal by this instead of assuming meters.
     float unitsPerMeter;
@@ -1045,7 +1045,7 @@ struct CullView
     uint32_t flags;
 };
 
-// The voxel world (docs/Voxel_Plan_2026-11.md §5 GPU side, VX2; Voxel.slang, NoxCore/Voxel/VoxelGpuData.h, which packs it and walks
+// The voxel world (docs/plans/Voxel_Plan_2026-11.md §5 GPU side, VX2; Voxel.slang, NoxCore/Voxel/VoxelGpuData.h, which packs it and walks
 // rays the same way on the CPU for the tests). Positions: world voxels are integers; the shaders work in voxel units relative to
 // GpuVoxelWorld::originVoxel (a voxel near the render origin), render space = voxel space x voxelSize + originOffset.
 // Brick table entry (per chunk slot VOXEL_BRICK_TABLE_STRIDE: its 512 bricks in BrickInChunk order, then the coarse bricks of the brick
@@ -2195,7 +2195,7 @@ struct PushConstantSSGIDenoise
 
 // Volumetric fog (RS6; VolumetricFog.slang): lightMain lights each froxel (the height fog's density, the sun and local lights with the
 // frame's shadow maps or a sun ray, the sky around) and blends it with last frame's; integrateMain accumulates along each column.
-// Local Volumetric Fog Volume injected into VolumetricFog.slang froxels (docs/VFX_And_Volumes_Plan_2026-11.md step N3).
+// Local Volumetric Fog Volume injected into VolumetricFog.slang froxels (docs/plans/VFX_And_Volumes_Plan_2026-11.md step N3).
 struct GpuLocalFogVolume
 {
     mat4 invModel;             // render space -> unit local space [-1, 1]^3
@@ -2504,7 +2504,7 @@ struct PushConstantParticles
     float softDistance;           // world units
 };
 
-// GPU Compute VFX core (docs/VFX_And_Volumes_Plan_2026-11.md step V1): per-emitter GPU particle pool, dead/alive ping-pong lists,
+// GPU Compute VFX core (docs/plans/VFX_And_Volumes_Plan_2026-11.md step V1): per-emitter GPU particle pool, dead/alive ping-pong lists,
 // atomic counters and indirect mesh-task dispatch arguments.
 struct GpuVfxParticle
 {
@@ -2538,7 +2538,7 @@ struct GpuVfxIndirectCommand
     uint32_t pad0;
 };
 
-// GPU VFX Module Flags (docs/VFX_And_Volumes_Plan_2026-11.md step V2)
+// GPU VFX Module Flags (docs/plans/VFX_And_Volumes_Plan_2026-11.md step V2)
 STATIC_CONST uint32_t VFX_MOD_CURL_NOISE      = 1u << 0;
 STATIC_CONST uint32_t VFX_MOD_VORTEX          = 1u << 1;
 STATIC_CONST uint32_t VFX_MOD_ATTRACTOR       = 1u << 2;
@@ -2626,7 +2626,7 @@ struct PushConstantVfxSimulate
     uint32_t normalTextureIndex;       // RenderGraph G-buffer normal slot (0xFFFFFFFF if unused)
 };
 
-// VFX Ribbons, Trails & Beams (docs/VFX_And_Volumes_Plan_2026-11.md step V3a)
+// VFX Ribbons, Trails & Beams (docs/plans/VFX_And_Volumes_Plan_2026-11.md step V3a)
 struct GpuVfxRibbonNode
 {
     vec3 position; // render-space world units
@@ -2658,7 +2658,7 @@ struct PushConstantVfxRibbon
     uint32_t padRibbon0;
 };
 
-// VFX Projected Decals (docs/VFX_And_Volumes_Plan_2026-11.md step V3a)
+// VFX Projected Decals (docs/plans/VFX_And_Volumes_Plan_2026-11.md step V3a)
 struct GpuVfxDecal
 {
     mat4 model;                  // unit cube [-0.5, 0.5]^3 -> render space
@@ -2685,7 +2685,7 @@ struct PushConstantVfxDecal
     vec2 viewportSize;
 };
 
-// GPU Mesh Particles (docs/VFX_And_Volumes_Plan_2026-11.md step V3b)
+// GPU Mesh Particles (docs/plans/VFX_And_Volumes_Plan_2026-11.md step V3b)
 STATIC_CONST uint32_t VFX_MESH_ALIGN_VELOCITY = 1u << 4;
 
 struct PushConstantVfxMeshParticle
@@ -2709,7 +2709,7 @@ struct PushConstantVfxMeshParticle
     uint32_t padMesh0;
 };
 
-// Screen-Space Distortion (docs/VFX_And_Volumes_Plan_2026-11.md step V3b): shockwave rings, heat haze, portal warping.
+// Screen-Space Distortion (docs/plans/VFX_And_Volumes_Plan_2026-11.md step V3b): shockwave rings, heat haze, portal warping.
 struct GpuVfxDistortion
 {
     vec3 position;         // render-space world units
@@ -2735,7 +2735,7 @@ struct PushConstantVfxDistortion
     uint32_t pad0;
 };
 
-// Heterogeneous Volumes (docs/VFX_And_Volumes_Plan_2026-11.md step N2):
+// Heterogeneous Volumes (docs/plans/VFX_And_Volumes_Plan_2026-11.md step N2):
 // Ray-marched FP16 .nvdb volumes (or procedural fire/smoke fallback) with Beer-Lambert transmittance,
 // physical blackbody emission, Henyey-Greenstein scattering, self-shadowing, and Reverse-Z depth occlusion.
 STATIC_CONST uint32_t VOLUME_FLAG_HAS_DENSITY     = 1u << 0;

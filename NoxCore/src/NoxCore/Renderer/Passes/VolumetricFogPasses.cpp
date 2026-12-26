@@ -1,4 +1,4 @@
-// Volumetric fog (RS6, docs/Backlog_2026.md "Raster versions of the RT features"; Settings > Volumetric Fog): UE5's volumetric fog on
+// Volumetric fog (RS6, docs/archive/Progress_2026.md "Raster versions of the RT features"; Settings > Volumetric Fog): UE5's volumetric fog on
 // the exponential height fog (VolumetricFog.slang). A froxel grid (16 x 16 pixels a cell by default, `slices` along the view ray out to its
 // distance) lit per froxel -- the sun with its shadow maps (or a ray with RT shadows), point / spot lights with their atlas shadow maps,
 // the sky around -- at a depth that moves every frame, blended with last frame's, then integrated along each column. HeightFog.slang

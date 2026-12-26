@@ -1,5 +1,5 @@
 #pragma once
-// Meshes to voxels (docs/Voxel_Plan_2026-11.md VX9): a triangle soup with its materials and textures turned into a voxel model -- the
+// Meshes to voxels (docs/plans/Voxel_Plan_2026-11.md VX9): a triangle soup with its materials and textures turned into a voxel model -- the
 // surface's voxels coloured from the textures, the inside filled solid (a statue dug into shows stone inside, not a hollow shell),
 // the colours brought down to a palette of at most 255. No engine types and no file formats: Asset/GltfVoxelizer reads glTF into
 // this, Voxel/VoxWriter writes the result as a MagicaVoxel .vox (which the .vox import and the Voxel World's stamp take as they are).

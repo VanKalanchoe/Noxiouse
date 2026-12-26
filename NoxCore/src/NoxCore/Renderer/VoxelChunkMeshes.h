@@ -1,5 +1,5 @@
 #pragma once
-// The block preset's third primary-visibility candidate (docs/Voxel_Plan_2026-11.md §1 Block-style worlds, VX2 part 2): the voxel world
+// The block preset's third primary-visibility candidate (docs/plans/Voxel_Plan_2026-11.md §1 Block-style worlds, VX2 part 2): the voxel world
 // drawn as ordinary meshes. Each 32^3 part of every chunk is meshed by binary greedy meshing (Voxel/VoxelChunkMesher.h) on worker threads
 // and becomes a memory StaticMesh -- one submesh per surface class (roughness, metallic, emission) with the voxels' base colours as vertex
 // colours -- registered as mesh instances of the Voxel World entity. So the chunk meshes get everything a mesh has: the visibility

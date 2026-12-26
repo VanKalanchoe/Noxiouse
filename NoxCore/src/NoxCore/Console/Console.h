@@ -7,7 +7,7 @@
 #include <string_view>
 #include <vector>
 
-// The engine console (Unreal's console commands and console variables; docs/MCP_Plan_2026-11.md §4): named commands and variables
+// The engine console (Unreal's console commands and console variables; docs/plans/MCP_Plan_2026-11.md §4): named commands and variables
 // registered by the engine, the editor and games, run from the editor's Output Log input line, the dedicated server's terminal and
 // tools (MCP's run_command). Main thread only: callers on other threads queue their lines to it.
 //

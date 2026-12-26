@@ -25,7 +25,7 @@ namespace Nox
 
         // The near/far clip planes and the default orbit distance are real 3D lengths, but this camera is a long-lived object
         // constructed before a project (and so its WorldUnits::PerMeter()) is known -- default member initializers would bake in
-        // whatever unit was live at app start. Call this once a project has loaded instead (docs/Units_And_World_Tools_Plan_2026.md, U6).
+        // whatever unit was live at app start. Call this once a project has loaded instead (docs/plans/Units_And_World_Tools_Plan_2026.md, U6).
         void ApplyWorldUnitDefaults();
 
         // acceptInput false: no new mouse navigation starts (the mouse went down outside this camera's viewport); a fly that is

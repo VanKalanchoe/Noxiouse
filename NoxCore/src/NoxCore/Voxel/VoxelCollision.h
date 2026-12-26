@@ -1,5 +1,5 @@
 #pragma once
-// The voxel world's collision (docs/Voxel_Plan_2026-11.md §7, VX4): per chunk a static triangle mesh from the binary greedy mesher -- the
+// The voxel world's collision (docs/plans/Voxel_Plan_2026-11.md §7, VX4): per chunk a static triangle mesh from the binary greedy mesher -- the
 // same watertight triangles as the chunk meshes (corners of neighbouring rectangles inserted on every edge: no T-junction gaps for a
 // character's foot or a ray), welded, each triangle with its voxel material (a hit's surface: footsteps). Built on worker threads once
 // the world is ready; Scene hands the chunks to the physics scene as static bodies (IPhysics3DScene::SetVoxelChunkCollider) while Play or

@@ -1,5 +1,5 @@
 #pragma once
-// Brush edits of the voxel world (docs/Voxel_Plan_2026-11.md §2, §1 Edits; VX5): a shape (sphere, box, cylinder) at a position and size,
+// Brush edits of the voxel world (docs/plans/Voxel_Plan_2026-11.md §2, §1 Edits; VX5): a shape (sphere, box, cylinder) at a position and size,
 // an operation (subtract, add a material, paint a material) and edge noise -- the hand tool's lumpy 30-50 cm blob, the chisel's 10-20 cm,
 // the drill, an explosion, a builder's cube are all brushes. Evaluated in integer fixed-point voxel coordinates (1/256 voxel), the noise
 // an integer hash: the same brush gives the same voxels on every machine and compiler (what multiplayer's prediction and the server's

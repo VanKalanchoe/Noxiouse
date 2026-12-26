@@ -1,4 +1,4 @@
-// Modular GPU VFX Simulation Library (docs/VFX_And_Volumes_Plan_2026-11.md step V2):
+// Modular GPU VFX Simulation Library (docs/plans/VFX_And_Volumes_Plan_2026-11.md step V2):
 // Curl Noise / Turbulence, Vortex, Point Attractor, Reverse-Z Depth Buffer Collisions,
 // 16-stop Color & Size Curves over Life, and Static / Skinned Mesh Surface Sampling.
 #pragma once

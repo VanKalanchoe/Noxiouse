@@ -67,7 +67,7 @@ namespace Nox
         Blend  = 2
     };
 
-    // How a material is lit (Unreal's Shading Model; docs/Stylized_Rendering_And_Material_Graph_Plan_2026-11.md): physically
+    // How a material is lit (Unreal's Shading Model; docs/plans/Stylized_Rendering_And_Material_Graph_Plan_2026-11.md): physically
     // (Default Lit), not at all (Unlit: its base colour and emissive as they are), with toon lighting (bands or a ramp, a sharp
     // highlight, a rim), or by a lighting function of the project's own (Custom Lit: a Material Shader, MaterialData::CustomShader;
     // Renderer/CustomLitShaders.h). One byte in the .nmat / cooked layouts, where 0 / 1 were the old Unlit flag.

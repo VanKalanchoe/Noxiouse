@@ -15,7 +15,7 @@ namespace Nox
 
 namespace Nox::Mcp
 {
-    // NoxRuntime's MCP server (docs/MCP_Plan_2026-11.md, MCP5): an AI tool reads and drives the running game -- a player window or a
+    // NoxRuntime's MCP server (docs/plans/MCP_Plan_2026-11.md, MCP5): an AI tool reads and drives the running game -- a player window or a
     // dedicated server -- the way it drives the editor's Play: the log, the scene's entities, screenshots of the game's view, the
     // console, input, waiting, pause; plus get_runtime_status and quit. Off unless the command line asks for it:
     //

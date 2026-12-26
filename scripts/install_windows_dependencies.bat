@@ -1,27 +1,32 @@
 @echo off
-echo Configuring Noxiouse with Visual Studio 2026 + ClangCL...
+rem Runs from any folder (the paths below are relative to scripts). GitHub's builds set CI: no waiting for a key then.
+cd /d "%~dp0"
 echo Installing dependencies
 
 :: Add local vcpkg folder to PATH temporarily
 set "VCPKG_ROOT=%~dp0..\NoxCore\vendors\vcpkg"
 set "PATH=%VCPKG_ROOT%;%PATH%"
+set VCPKG_COMMIT=2f8bf7a5bad48aaef99d80b221fca712f016ab8f
 
 :: Define vendors directory anchored to this script's directory
 set "VENDORS_DIR=%~dp0..\NoxCore\vendors"
 
-:: Check if vcpkg is installed
-where vcpkg >nul 2>nul
-if %ERRORLEVEL% neq 0 (
+:: The engine's own vcpkg: setup_windows_build.bat takes its toolchain file from this folder, another vcpkg on the PATH does not help
+if not exist "%VCPKG_ROOT%\vcpkg.exe" (
     echo vcpkg not found. Installing automatically...
 
-    :: Clone vcpkg if the folder doesn't exist
+    :: The commit the engine is tested with (its packages' versions come with it)
     if not exist "%VCPKG_ROOT%" (
-        echo Cloning vcpkg into "%VCPKG_ROOT%"...
-        git clone https://github.com/Microsoft/vcpkg.git "%VCPKG_ROOT%"
+        echo Downloading vcpkg into "%VCPKG_ROOT%"...
+        git init -q "%VCPKG_ROOT%"
+        git -C "%VCPKG_ROOT%" remote add origin https://github.com/microsoft/vcpkg.git
+        git -C "%VCPKG_ROOT%" fetch -q --depth 1 origin %VCPKG_COMMIT%
         if errorlevel 1 (
-            echo Failed to clone vcpkg.
+            echo Failed to download vcpkg.
+            rmdir /S /Q "%VCPKG_ROOT%"
             exit /b 1
         )
+        git -C "%VCPKG_ROOT%" checkout -q FETCH_HEAD
     ) else (
         echo vcpkg folder already exists at "%VCPKG_ROOT%"
     )
@@ -47,14 +52,19 @@ if %ERRORLEVEL% neq 0 (
 
 :: Enable binary caching for vcpkg
 echo Enabling binary caching for vcpkg...
-set VCPKG_BINARY_SOURCES=clear;files,%TEMP%\vcpkg-cache,readwrite
-
+if not defined NOX_VCPKG_CACHE set "NOX_VCPKG_CACHE=%TEMP%\vcpkg-cache"
 :: Create cache directory if it doesn't exist
-if not exist %TEMP%\vcpkg-cache mkdir %TEMP%\vcpkg-cache
+if not exist "%NOX_VCPKG_CACHE%" mkdir "%NOX_VCPKG_CACHE%"
+for %%I in ("%NOX_VCPKG_CACHE%") do set "NOX_VCPKG_CACHE=%%~fI"
+set "VCPKG_BINARY_SOURCES=clear;files,%NOX_VCPKG_CACHE%,readwrite"
 
 :: Install all dependencies at once using vcpkg with parallel installation
 echo Installing all dependencies...
-vcpkg install sdl3[vulkan] glm entt spdlog xxhash yaml-cpp box2d freetype skia stb ktx[vulkan] tinyobjloader gamenetworkingsockets openvdb thorvg ffmpeg --triplet=x64-windows
+vcpkg install sdl3[vulkan] glm entt spdlog xxhash yaml-cpp box2d freetype skia stb ktx[vulkan] tinyobjloader gamenetworkingsockets openvdb thorvg ffmpeg catch2 --triplet=x64-windows
+if errorlevel 1 (
+    echo Installing the vcpkg packages failed.
+    exit /b 1
+)
 
 :: slang
 set SLANG_VERSION=2026.22.1
@@ -184,7 +194,7 @@ if not exist "%DEST_DIR%" (
         echo DirectX 12 Agility SDK already installed in "%AGILITYSDK_DIR%", skipping.
     )
 
-    rem Steam Audio (Valve, Apache 2.0): HRTF, occlusion / transmission, reflections (docs/Audio_Architecture_Plan_2026.md, A4)
+    rem Steam Audio (Valve, Apache 2.0): HRTF, occlusion / transmission, reflections (docs/plans/Audio_Architecture_Plan_2026.md, A4)
     set STEAMAUDIO_VERSION=4.8.1
     set STEAMAUDIO_URL=https://github.com/ValveSoftware/steam-audio/releases/download/v%STEAMAUDIO_VERSION%/steamaudio_%STEAMAUDIO_VERSION%.zip
     set "STEAMAUDIO_DIR=%VENDORS_DIR%\steamaudio"
@@ -210,7 +220,7 @@ if not exist "%DEST_DIR%" (
         git clone --depth 1 https://github.com/NVIDIA-RTX/RTXDI-Library.git "%RTXDI_DIR%"
         if errorlevel 1 (
             echo Failed to clone RTXDI Library.
-            pause
+            if not defined CI pause
             exit /b 1
         )
         echo RTXDI Library installed successfully in "%RTXDI_DIR%".
@@ -228,7 +238,7 @@ if not exist "%FILEWATCH_DIR%" (
 
     if errorlevel 1 (
         echo Failed to clone FileWatch.
-        pause
+        if not defined CI pause
         exit /b 1
     )
 
@@ -242,16 +252,6 @@ echo.
 echo Don't forget to install the Vulkan SDK from https://vulkan.lunarg.com/
 echo.
 
-echo All dependencies have been installed successfully!
-echo You can now use CMake to build your Vulkan project.
-
-if %errorlevel% neq 0 (
-    echo.
-    echo CMake configuration failed.
-    pause
-    exit /b %errorlevel%
-)
-
-echo.
-echo CMake configuration successful.
-pause
+echo All dependencies are installed. Next: scripts\setup_windows_build.bat
+if not defined CI pause
+exit /b 0

@@ -1,8 +1,9 @@
-// NoxNetTest (docs/Networking_Plan_2026-11.md, NET1): the sessions and transports end to end, without a window or GPU --
+// NoxNetTest (docs/plans/Networking_Plan_2026-11.md, NET1): the sessions and transports end to end, without a window or GPU --
 // NetServer / NetClient over LoopbackTransport and GnsTransport (real UDP on 127.0.0.1, ports 7100-7260): the handshake and its
 // refusals (protocol, project, content checksum, server full), game messages both ways, network emulation (round trip, loss,
 // reliable order under 20 % loss), kick, handshake time-out, garbage, dead links (with and without traffic), server shutdown,
-// and the message reader against random bytes. Build with -DNOX_BUILD_TESTS=ON; run NoxNetTest (exit code 0: all passed).
+// and the message reader against random bytes. Build with -DNOX_BUILD_TESTS=ON; run NoxNetTest (exit code 0: all passed), or
+// NoxNetTest ~[udp] for everything that opens no socket.
 #include <NoxNet/GnsTransport.h>
 #include <NoxNet/LoopbackTransport.h>
 #include <NoxNet/NetClient.h>
@@ -15,6 +16,10 @@
 #include <NoxNet/NetPhysicsReplication.h>
 #include <NoxNet/NetAnimation.h>
 #include "NoxCore/Core/Log.h"
+
+#define CATCH_CONFIG_PREFIX_ALL // (CHECK is this file's own)
+#include <catch2/catch_session.hpp>
+#include <catch2/catch_test_macros.hpp>
 
 #include <cstdio>
 #include <cstring>
@@ -30,11 +35,16 @@ using namespace Nox::Net;
 
 static int s_Failures = 0;
 static int s_Checks = 0;
+// One line per check in the output; Catch2 reports a failed one with its place, and the test goes on.
 #define CHECK(condition, ...)                                                                                                          \
     do {                                                                                                                               \
+        const bool checkPassed = static_cast<bool>(condition);                                                                         \
+        const std::string checkMessage = std::format(__VA_ARGS__);                                                                     \
         ++s_Checks;                                                                                                                    \
-        if (!(condition)) { ++s_Failures; std::printf("FAIL %s:%d: %s -- %s\n", __FILE__, __LINE__, #condition, std::format(__VA_ARGS__).c_str()); } \
-        else std::printf("ok   %s\n", std::format(__VA_ARGS__).c_str());                                                               \
+        s_Failures += checkPassed ? 0 : 1;                                                                                             \
+        std::printf("%s %s\n", checkPassed ? "ok  " : "FAIL", checkMessage.c_str());                                                   \
+        if (checkPassed) CATCH_SUCCEED();                                                                                              \
+        else CATCH_FAIL_CHECK(#condition << " -- " << checkMessage);                                                                   \
     } while (0)
 
 static NetCompatibility Game(uint64_t checksum = 0x1234, uint32_t protocol = ProtocolVersion, std::string name = "Facerun")
@@ -1393,33 +1403,39 @@ static void TestAnimationCodec()
     CHECK(failures == 0, "{} random animation states survive the round trip; 50000 random byte strings read without a crash ({} well-formed)", roundTrips, accepted);
 }
 
+CATCH_TEST_CASE("Message reader against random bytes", "[protocol]") { TestReaderFuzz(); }
+CATCH_TEST_CASE("Snapshots", "[replication]") { TestSnapshots(); }
+CATCH_TEST_CASE("Relevancy", "[replication]") { TestRelevancy(); }
+CATCH_TEST_CASE("Bandwidth budget", "[replication]") { TestBudget(); }
+CATCH_TEST_CASE("Many clients", "[replication]") { TestManyClients(); }
+CATCH_TEST_CASE("Lag compensation", "[prediction]") { TestLagCompensation(); }
+CATCH_TEST_CASE("Physics correction", "[prediction]") { TestPhysicsCorrection(); }
+CATCH_TEST_CASE("Animation codec", "[replication]") { TestAnimationCodec(); }
+CATCH_TEST_CASE("Quantized values", "[protocol]") { TestQuantize(); }
+CATCH_TEST_CASE("Prediction", "[prediction]") { TestPrediction(); }
+CATCH_TEST_CASE("Clock and interpolation", "[prediction]") { TestClockAndInterpolation(); }
+
+// The sessions, over the loopback transport and over real UDP on this computer.
+CATCH_TEST_CASE("Handshake, loopback", "[session][loopback]") { TestHandshake(true, 7100); }
+CATCH_TEST_CASE("Handshake, UDP", "[session][udp]") { TestHandshake(false, 7200); }
+CATCH_TEST_CASE("Network emulation, loopback", "[session][loopback]") { TestEmulation(true, 7110); }
+CATCH_TEST_CASE("Network emulation, UDP", "[session][udp]") { TestEmulation(false, 7210); }
+CATCH_TEST_CASE("Refused clients, loopback", "[session][loopback]") { TestRefusals(true, 7120); }
+CATCH_TEST_CASE("Refused clients, UDP", "[session][udp]") { TestRefusals(false, 7220); }
+CATCH_TEST_CASE("Bad clients, loopback", "[session][loopback]") { TestBadClients(true, 7130); }
+CATCH_TEST_CASE("Bad clients, UDP", "[session][udp]") { TestBadClients(false, 7230); }
+CATCH_TEST_CASE("Time-outs, loopback", "[session][loopback]") { TestTimeouts(true, 7140); }
+CATCH_TEST_CASE("Time-outs, UDP", "[session][udp]") { TestTimeouts(false, 7240); }
+CATCH_TEST_CASE("Server shutdown, loopback", "[session][loopback]") { TestShutdown(true, 7150); }
+CATCH_TEST_CASE("Server shutdown, UDP", "[session][udp]") { TestShutdown(false, 7250); }
+
 int main(int argc, char** argv)
 {
-    Nox::Log::Init();
-    const bool offline = argc > 1 && std::strcmp(argv[1], "--offline") == 0; // (only the tests without sockets)
-    TestReaderFuzz();
-    TestSnapshots();
-    TestRelevancy();
-    TestBudget();
-    TestManyClients();
-    TestLagCompensation();
-    TestPhysicsCorrection();
-    TestAnimationCodec();
-    TestQuantize();
-    TestPrediction();
-    TestClockAndInterpolation();
-    for (bool loopback : { true, false })
-    {
-        if (offline)
-            break;
-        const uint16_t base = loopback ? 7100 : 7200;
-        TestHandshake(loopback, base + 0);
-        TestEmulation(loopback, base + 10);
-        TestRefusals(loopback, base + 20);
-        TestBadClients(loopback, base + 30);
-        TestTimeouts(loopback, base + 40);
-        TestShutdown(loopback, base + 50);
-    }
-    std::printf("\n%d checks, %d failed\n", s_Checks, s_Failures);
-    return s_Failures == 0 ? 0 : 1;
+    Nox::Log::Init("NoxNetTest.log");
+    Catch::Session session;
+    session.configData().runOrder = Catch::TestRunOrder::Declared; // (--order rand changes it)
+    const int result = session.run(argc, argv);
+    if (s_Checks > 0) // (the editor's MCP tool run_tests reads this line)
+        std::printf("\n%d checks, %d failed\n", s_Checks, s_Failures);
+    return result;
 }

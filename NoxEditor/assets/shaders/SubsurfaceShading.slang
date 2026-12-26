@@ -1,4 +1,4 @@
-// The Subsurface shading model (MaterialShadingModel::Subsurface; docs/Stylized_Rendering_And_Material_Graph_Plan_2026-11.md step R1):
+// The Subsurface shading model (MaterialShadingModel::Subsurface; docs/plans/Stylized_Rendering_And_Material_Graph_Plan_2026-11.md step R1):
 // light scattered beneath a translucent solid (skin, wax, marble, jade) -- shared between DeferredLighting.slang (settings decoded from
 // the G-buffer lobe target: gbuffer_decode_subsurface) and Material_TransparentLit_Mesh.slang (from GpuMaterial: subsurface_settings).
 //

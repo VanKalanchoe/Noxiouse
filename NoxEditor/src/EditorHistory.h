@@ -11,7 +11,7 @@ namespace Nox
 {
     class Scene;
 
-    // Editor undo / redo (docs/Future.md item 12), Ctrl+Z / Ctrl+Y.
+    // Editor undo / redo (docs/archive/Future.md item 12), Ctrl+Z / Ctrl+Y.
     //
     // Every step is the whole scene as its scene-file text (SceneSerializer::SerializeToText), so undoing is loading that text into a
     // new scene: the same thing as saving and reopening the scene, whatever was changed -- a field in the Properties panel, a gizmo

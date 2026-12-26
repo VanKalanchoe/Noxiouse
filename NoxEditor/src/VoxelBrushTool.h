@@ -1,5 +1,5 @@
 #pragma once
-// The editor's Voxel Brush tool (docs/Voxel_Plan_2026-11.md §2, VX5 part 2): while it is on, a left click in the viewport digs, builds or
+// The editor's Voxel Brush tool (docs/plans/Voxel_Plan_2026-11.md §2, VX5 part 2): while it is on, a left click in the viewport digs, builds or
 // paints the scene's voxel world where the pointer aims (Scene::ApplyEditorVoxelBrush), each click an undo step; the edits are saved
 // with the scene. Its settings are shown on the Voxel World card in the Inspector and toggled with the Viewport.VoxelBrush command (V).
 // Editor state only (not saved).

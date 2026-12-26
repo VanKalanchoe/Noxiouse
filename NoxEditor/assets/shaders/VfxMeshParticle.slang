@@ -1,4 +1,4 @@
-// GPU-Instanced Mesh Particles (docs/VFX_And_Volumes_Plan_2026-11.md step V3b):
+// GPU-Instanced Mesh Particles (docs/plans/VFX_And_Volumes_Plan_2026-11.md step V3b):
 // Draws arbitrary 3D meshes (or a built-in 3D crystal shard when no mesh is assigned) directly from GPU particle
 // pools via DrawMeshTasksIndirect (groupID.x = 32-triangle mesh chunk, groupID.y = alive particle index).
 #include "shaderIO.h"

@@ -1,5 +1,5 @@
 #pragma once
-// MagicaVoxel .vox files (docs/Voxel_Plan_2026-11.md §4, VX0): the models, the palette, the materials and the scene graph, read
+// MagicaVoxel .vox files (docs/plans/Voxel_Plan_2026-11.md §4, VX0): the models, the palette, the materials and the scene graph, read
 // into plain data. No engine types: the importer (MeshImporter, VoxMesher) turns it into meshes. Every size is checked against the
 // file -- a broken or truncated file is an error with a message, never a crash or a read past the end.
 //

@@ -1,5 +1,5 @@
 #pragma once
-// Falling pieces (docs/Voxel_Plan_2026-11.md VX8): after a dig, the solid voxels around it that are no longer connected to the ground --
+// Falling pieces (docs/plans/Voxel_Plan_2026-11.md VX8): after a dig, the solid voxels around it that are no longer connected to the ground --
 // a pillar cut at its foot, an overhang dug free -- found by a flood through face neighbours. Leaves (VoxelMaterial::Leaves) hold nothing
 // up: only what is no leaf proves a group attached. A tree the generator planted falls as its whole model, and one it had grown into keeps
 // all of its own (VoxelPlant); any other leaf goes with the nearest thing that is none (leaves hold together across edges and corners

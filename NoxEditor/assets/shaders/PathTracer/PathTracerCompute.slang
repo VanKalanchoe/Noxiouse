@@ -3,7 +3,7 @@
 // and the shader binding table. One thread per pixel; the closest hit, miss and alpha test run as the functions those stages call
 // (pathTracerClosestHit, pathTracerMiss, pathTracerAlphaAccepts), the path packed and unpacked around each ray as a payload is, so
 // both give the same image. Chosen in the Renderer Settings (Path Tracer Dispatch); the default on D3D12, whose ray tracing
-// pipeline hung the GPU at the path tracer's DispatchRays (docs/Backlog_2026.md).
+// pipeline hung the GPU at the path tracer's DispatchRays (docs/archive/Progress_2026.md).
 #pragma once
 
 #define NOX_PATH_TRACER_COMPUTE 1

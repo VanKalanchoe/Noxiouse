@@ -1,7 +1,7 @@
 #include "shaderIO.h"
 #include "PBRLighting.slang"
 
-// DLSS Ray Reconstruction guides (Streamline docs/ProgrammingGuideDLSS_RR.md 4.1.1, 4.1.2, 4.2.1). RR divides the lit
+// DLSS Ray Reconstruction guides (Streamline's ProgrammingGuideDLSS_RR.md 4.1.1, 4.1.2, 4.2.1). RR divides the lit
 // image by the diffuse and specular albedo, denoises the lighting and multiplies back, so both must be the reflectance
 // the image was shaded with: the diffuse and specular color of DeferredLighting.slang, the specular pre-integrated over
 // the view angle and roughness (EnvBRDFApprox2, as given by the guide). And how reflections move: RTXPT's specular motion

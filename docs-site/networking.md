@@ -1,6 +1,6 @@
-# Networking (`NoxCore/Network` -- 32 Files)
+# Networking (`NoxCore/Network`)
 
-Server-authoritative multiplayer in Unreal's model: one server owns the game, clients show its world, predict their own character and send their input. Plan and status: `docs/Networking_Plan_2026-11.md` (NET0-NET5 and NET6 part 1 built; Steam sessions N6-S and a separate NoxServer target N6-L open). How to use it: the manual's **Multiplayer: Servers, Clients & Replication** page.
+Server-authoritative multiplayer in Unreal's model: one server owns the game, clients show its world, predict their own character and send their input. Plan and status: `docs/plans/Networking_Plan_2026-11.md` (NET0-NET5 and NET6 part 1 built; Steam sessions N6-S and a separate NoxServer target N6-L open). How to use it: the manual's **Multiplayer: Servers, Clients & Replication** page.
 
 ---
 
@@ -50,4 +50,4 @@ Server-authoritative multiplayer in Unreal's model: one server owns the game, cl
 
 ## Tests
 
-`Tests/NetTest.cpp` (target **NoxNetTest**, `-DNOX_BUILD_TESTS=ON`): handshakes and refusals, emulation, time-outs, shutdown, snapshot deltas and acknowledgements, quantization, prediction and reconciliation, relevancy, lag compensation and the debug trace -- 106 checks; `--offline` skips the socket tests.
+`Tests/NetTest.cpp` (target **NoxNetTest**, `-DNOX_BUILD_TESTS=ON`): handshakes and refusals, emulation, time-outs, shutdown, snapshot deltas and acknowledgements, quantization, prediction and reconciliation, relevancy, lag compensation and the debug trace -- 106 checks; `NoxNetTest ~[udp]` leaves the socket tests out. Written with Catch2, like NoxToolsTest: `--list-tests` lists them, `[prediction]` runs one topic.

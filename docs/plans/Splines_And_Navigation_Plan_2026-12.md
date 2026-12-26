@@ -1,6 +1,6 @@
 # Splines, Spatial Route Graphs & Navigation (NavMesh) -- Architecture Plan (2026-12)
 
-Status: **Architecture locked in (2026-12-14)** — all 6 design decisions finalized (§9); ready for `SP0` / `NAV0` implementation. Relates to Backlog item **N2** (`docs/Backlog_2026.md`) and server-side navigation in `docs/Networking_Plan_2026-11.md`.
+Status: **Architecture locked in (2026-12-14)** — all 6 design decisions finalized (§9); ready for `SP0` / `NAV0` implementation. Relates to Backlog item **N2** (`docs/archive/Progress_2026.md`) and server-side navigation in `docs/plans/Networking_Plan_2026-11.md`.
 
 ---
 

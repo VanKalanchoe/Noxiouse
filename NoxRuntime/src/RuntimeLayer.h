@@ -38,7 +38,7 @@ namespace Nox
     // no file watching. For testing a game at its real cost and as the base of the packaged player (R7). Headless (--server): the same
     // game as a dedicated server -- no rendering, a status line in the log every 10 s and a console on stdin.
     //
-    // Networking (docs/Networking_Plan_2026-11.md, NET1; Unreal's net modes): Standalone; DedicatedServer (--server) and
+    // Networking (docs/plans/Networking_Plan_2026-11.md, NET1; Unreal's net modes): Standalone; DedicatedServer (--server) and
     // ListenServer (--listen) accept clients on --port (7777); Client (--connect=<address>) starts on the project's start scene,
     // joins the server and plays the scene the server plays, and goes back to the start scene when the session ends. The frame:
     // receive (UpdateNetworking) -> the scene's update -> send (FlushNetworking). NET2 replicates the game through these sessions.

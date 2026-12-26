@@ -302,3 +302,12 @@ Changed:
   tools/list schemas, errors, token / Host / Origin refusals, operations, idempotent retry, time-outs) and the component patch /
   validation against scenes, like NoxNetTest.
 - **On your machine**: each phase ships a test guide naming the program for every step (NoxEditor, NoxRuntime, Claude Code).
+
+## Notes kept from CLAUDE.md (2026-12-26)
+
+- MCP plan: `docs/plans/MCP_Plan_2026-11.md` (MCP0-MCP5 built). Shared server code is the `NoxMcp/` library (protocol, HTTP, token,
+  game tools); the editor's tools are `NoxEditor/src/Mcp`; NoxRuntime's server is `NoxRuntime/src/McpRuntime` (`--mcp`,
+  `--mcp-port` 8770, `--mcp-access` write by default -- `quit` needs execute). Editor MCP port 8765; multiplayer Play's games with
+  "Players' MCP servers" use editor port + 1 (dedicated server) / + n (player n). One token per project in `<Project>/.nox/mcp-token`.
+  When the user tests runtime features, remind them to **build NoxRuntime too** (building NoxEditor does not). Offline tests:
+  `Tests/McpTests.inl` + `Tests/ToolsTest.cpp` in NoxToolsTest (235 checks).

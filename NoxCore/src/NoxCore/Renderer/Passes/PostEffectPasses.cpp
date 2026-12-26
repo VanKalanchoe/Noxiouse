@@ -1,4 +1,4 @@
-// Post effects (PP1, docs/Backlog_2026.md; Settings > Post Effects): what UE / Godot put between the lighting and the display, every
+// Post effects (PP1, docs/archive/Progress_2026.md; Settings > Post Effects): what UE / Godot put between the lighting and the display, every
 // one off by default. Here the HDR passes before the tonemapper (PostEffects.slang): depth of field, then motion blur, then bloom's
 // down / up chain; the tonemap pass (PostProcess.slang) adds the bloom and lens flares, grades the colour and applies sharpening, the
 // LUT, vignette, grain and chromatic aberration.

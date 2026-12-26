@@ -26,24 +26,24 @@ This page explains how Noxiouse is configured, built, and structured on disk in 
 
 | File Path | Plain-English Explanation |
 | :--- | :--- |
-| [`CMakeLists.txt`](file:///E:/dev/noxiouse/CMakeLists.txt) | Root CMake build definition (`C++20`). Defines build options (`NOX_DIST`, `NOX_BUILD_EDITOR`, `NOX_BUILD_RUNTIME`), configures **Jolt Physics v5.7** (`JPH_DOUBLE_PRECISION=ON` for 64-bit LWC), fetches **Coral `320c90d`** (.NET 10 C++/C# interop) and **D3D12MemoryAllocator v3.3.0**, adds `msdf-atlas-gen`, and includes `NoxCore`, `NoxEditor`, and `NoxRuntime`. |
-| [`README.md`](file:///E:/dev/noxiouse/README.md) | Quick-start overview of the repository, prerequisites, and build steps. |
-| [`PROJECT_CONTEXT.md`](file:///E:/dev/noxiouse/PROJECT_CONTEXT.md) | High-level architectural map of the engine's modules, conventions, and frame flow. |
-| [`architecture.md`](file:///E:/dev/noxiouse/architecture.md) | Deep-dive specification of the `NRI` abstraction layer and the frame-compiled `RenderGraph` design decisions (`D1–D15`). |
-| [`GEMINI.md`](file:///E:/dev/noxiouse/GEMINI.md) | Repository engineering rules (Zero Graphics Leak, Bindless, Reverse-Z, Render Graph passes, and Rendering Pipeline invariants). |
-| [`NoxCore/CMakeLists.txt`](file:///E:/dev/noxiouse/NoxCore/CMakeLists.txt) | Builds the `NoxCore` static library with precompiled header `src/NoxPCH.h`, linking `NoxRHI` (Vulkan 1.4 + D3D12), `NoxUI`, `NoxTasks`, `NoxAudio`, `NoxNet`, `Coral.Native`, SDL3, GLM, EnTT, Slang `2026.22.1`, Streamline `2.14.16`, NRD `v4.18.0`, RTXDI, `meshoptimizer v1.3`, `OffsetAllocator`, `bc7enc`/`rgbcx`, `xatlas`, `bcdec`, `yaml-cpp`, `spdlog`, `xxHash`, `box2d v3.1`, `msdf-atlas-gen`, `KTX`, and `Jolt v5.7`. |
-| [`NoxEditor/CMakeLists.txt`](file:///E:/dev/noxiouse/NoxEditor/CMakeLists.txt) | Builds the `NoxEditor` executable (`NoxUI`), runs `dotnet build` on `NoxScriptCore/Nox.ScriptCore.csproj` (and on `Facerun/Scripts/Facerun.csproj` when that test project is there) (`net10.0`), and copies required runtime DLLs (`nethost.dll`, `Coral.Managed.dll`, SDL3, Slang, Streamline/DLSS/NGX, NRD, DirectX 12 Agility SDK `1.620.2`, Steam Audio, KTX) next to `NoxEditor.exe`. |
-| [`NoxRuntime/CMakeLists.txt`](file:///E:/dev/noxiouse/NoxRuntime/CMakeLists.txt) | Builds the lightweight `NoxRuntime` shipping game executable (`WIN32` windowed subsystem when `NOX_DIST=ON`) and copies runtime DLLs so **File > Package Game** can bundle it directly. |
+| [`CMakeLists.txt`](https://github.com/VanKalanchoe/Noxiouse/blob/main/CMakeLists.txt) | Root CMake build definition (`C++20`). Defines build options (`NOX_DIST`, `NOX_BUILD_RUNTIME`, `NOX_BUILD_TESTS`, `NOX_WITH_MCP`), configures **Jolt Physics v5.7** (`JPH_DOUBLE_PRECISION=ON` for 64-bit LWC), fetches **Coral `320c90d`** (.NET 10 C++/C# interop) and **D3D12MemoryAllocator v3.3.0**, adds `msdf-atlas-gen`, and includes `NoxCore`, `NoxEditor`, and `NoxRuntime`. |
+| [`README.md`](https://github.com/VanKalanchoe/Noxiouse/blob/main/README.md) | Quick-start overview of the repository, prerequisites, and build steps. |
+| [`docs/Architecture.md`](https://github.com/VanKalanchoe/Noxiouse/blob/main/docs/Architecture.md) | How the engine works today: parts, frame, rules, conventions. |
+| [`CLAUDE.md`](https://github.com/VanKalanchoe/Noxiouse/blob/main/CLAUDE.md) | The rules for coding assistants (`AGENTS.md` and `GEMINI.md` point to it). |
+| [`NoxCore/CMakeLists.txt`](https://github.com/VanKalanchoe/Noxiouse/blob/main/NoxCore/CMakeLists.txt) | Builds the `NoxCore` static library with precompiled header `src/NoxPCH.h`, linking `NoxRHI` (Vulkan 1.4 + D3D12), `NoxUI`, `NoxTasks`, `NoxAudio`, `NoxNet`, `Coral.Native`, SDL3, GLM, EnTT, Slang `2026.22.1`, Streamline `2.14.16`, NRD `v4.18.0`, RTXDI, `meshoptimizer v1.3`, `OffsetAllocator`, `bc7enc`/`rgbcx`, `xatlas`, `bcdec`, `yaml-cpp`, `spdlog`, `xxHash`, `box2d v3.1`, `msdf-atlas-gen`, `KTX`, and `Jolt v5.7`. |
+| [`NoxEditor/CMakeLists.txt`](https://github.com/VanKalanchoe/Noxiouse/blob/main/NoxEditor/CMakeLists.txt) | Builds the `NoxEditor` executable (`NoxUI`), runs `dotnet build` on `NoxScriptCore/Nox.ScriptCore.csproj` (and on `Facerun/Scripts/Facerun.csproj` when that test project is there) (`net10.0`), and copies required runtime DLLs (`nethost.dll`, `Coral.Managed.dll`, SDL3, Slang, Streamline/DLSS/NGX, NRD, DirectX 12 Agility SDK `1.620.2`, Steam Audio, KTX) next to `NoxEditor.exe`. |
+| [`NoxRuntime/CMakeLists.txt`](https://github.com/VanKalanchoe/Noxiouse/blob/main/NoxRuntime/CMakeLists.txt) | Builds the lightweight `NoxRuntime` shipping game executable (`WIN32` windowed subsystem when `NOX_DIST=ON`) and copies runtime DLLs so **File > Package Game** can bundle it directly. |
 
 ### Key CMake Options
 
 | Option | Default | What It Does |
 | :--- | :--- | :--- |
-| `NOX_BUILD_EDITOR` | `ON` | Builds the `NoxEditor` authoring application. |
+| `NOX_BUILD_RUNTIME` | `ON` | Builds NoxRuntime, the player (File > Package Game needs it). |
+| `NOX_BUILD_TESTS` | `OFF` | Builds the tests (Catch2): NoxToolsTest, NoxNetTest, NoxAudioTest. `ctest --test-dir build -C Release` runs them all. |
+| `NOX_WITH_MCP` | `ON` | Builds the MCP server (off at run time until switched on). |
 | `NOX_DIST` | `OFF` | Enables distribution/shipping mode: strips developer overlays, hides the console window on `NoxRuntime`, and locks runtime configurations. |
 | `NOX_PROFILE_STATS` | `ON` | Compiles the built-in CPU/GPU/Memory/Streaming telemetry collector and **F3** in-game stats overlay. |
 | `NOX_ENABLE_TRACY` | `OFF` | Compiles the on-demand **Tracy v0.14.1** profiler client into `NoxCore`. |
-| `ENABLE_CPP20_MODULE` | `OFF` | Optional C++20 module compilation for `vulkan.cppm`. |
 
 ---
 
@@ -90,4 +90,4 @@ Project:
 | **`.nanimgraph`** | YAML | Animation Graph | Visual node graph asset with state machines, blend spaces, montage slots, and parameters. |
 | **`.nmat`** | YAML / Binary (`NMA3`) | Material | PBR + OpenPBR/glTF multi-lobe material definition. |
 | **`.ntimeline`** | YAML | Sequencer Timeline | Cutscene/sequence asset with 11 track types (transforms, lights, FOV, camera cuts, sub-timelines, morphs, materials, events). |
-| **`.npak`** | Binary (`NPAK` v1) | Packaged Archive | Contiguous read-only archive produced by **File > Package Game**, mounted at runtime via `VirtualFileSystem`. |
+| **`.npak`** | Binary (`NOXPAK02`, Zstandard) | Packaged Archive | Contiguous read-only archive produced by **File > Package Game**, mounted at runtime via `VirtualFileSystem`. |

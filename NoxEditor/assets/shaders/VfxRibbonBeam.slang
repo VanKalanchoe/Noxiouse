@@ -1,4 +1,4 @@
-// Camera-facing Ribbons, Trails & Lightning Beams (docs/VFX_And_Volumes_Plan_2026-11.md step V3a):
+// Camera-facing Ribbons, Trails & Lightning Beams (docs/plans/VFX_And_Volumes_Plan_2026-11.md step V3a):
 // Expands GpuVfxRibbonNode strips into screen-aligned quad ribbons with Ribbon UV (u along length, v across width),
 // Reverse-Z scene depth test + soft depth fade, and procedural energy/lightning core when no texture is bound.
 #include "shaderIO.h"

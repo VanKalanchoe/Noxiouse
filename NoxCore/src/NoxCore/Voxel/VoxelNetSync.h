@@ -1,5 +1,5 @@
 #pragma once
-// Voxel edits in multiplayer (docs/Voxel_Plan_2026-11.md §1 Edits, §3a; VX5 part 3). Every machine builds the scene's world itself (the
+// Voxel edits in multiplayer (docs/plans/Voxel_Plan_2026-11.md §1 Edits, §3a; VX5 part 3). Every machine builds the scene's world itself (the
 // same seed, generator and saved edits give the same voxels); during the game only edits travel, as brush operations, and chunks only
 // where a machine's copy differs from the server's.
 //

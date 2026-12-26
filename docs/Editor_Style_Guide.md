@@ -1,6 +1,6 @@
 # Nox editor style guide (Unified Slate)
 
-Unified Slate supersedes earlier palette decisions. See [the iteration plan](Editor_Workspace_Iterations.md).
+Unified Slate supersedes earlier palette decisions. See [the iteration plan](plans/Editor_Workspace_Iterations.md).
 The layout and spacing retain the Style F foundation. This is the binding description of how every editor panel looks. It is taken from the agreed concept
 `docs/ui-concepts/style-F.png` (its CSS: `base.css` + skin F, a 1400 x 900 window at 100 % scaling).
 **Every panel follows it: the Project Manager, Project Settings, Renderer Settings, the Inspector, the Hierarchy, the Content

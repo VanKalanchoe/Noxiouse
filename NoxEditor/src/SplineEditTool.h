@@ -1,5 +1,5 @@
 #pragma once
-// Interactive Editor viewport Spline & SplineGraph authoring tool (SP4 -- docs/Splines_And_Navigation_Plan_2026-12.md).
+// Interactive Editor viewport Spline & SplineGraph authoring tool (SP4 -- docs/plans/Splines_And_Navigation_Plan_2026-12.md).
 // Editor-only state (not serialized). Toggled from the SplineComponent / SplineGraphComponent Inspector card.
 //
 // Controls while enabled in Edit mode:

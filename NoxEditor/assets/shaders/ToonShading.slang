@@ -1,4 +1,4 @@
-// The Toon shading model (MaterialShadingModel::Toon; docs/Stylized_Rendering_And_Material_Graph_Plan_2026-11.md step 1): one
+// The Toon shading model (MaterialShadingModel::Toon; docs/plans/Stylized_Rendering_And_Material_Graph_Plan_2026-11.md step 1): one
 // directional / point / spot light on a toon surface -- the deferred lighting pass (DeferredLighting.slang, settings from the
 // G-buffer: gbuffer_decode_toon) and the forward transparent one (Material_TransparentLit_Mesh.slang, settings from the material:
 // toon_settings) light it with the same functions.

@@ -29,7 +29,7 @@ namespace Nox
         virtual bool HasAssetFailed(AssetHandle) const { return false; }
         virtual AssetType GetAssetType(AssetHandle handle) const = 0;
 
-        // Read-only registry lookups (docs/Runtime_And_Packaging_Plan_2026-10.md, R2). Engine code asks the active asset
+        // Read-only registry lookups (docs/plans/Runtime_And_Packaging_Plan_2026-10.md, R2). Engine code asks the active asset
         // manager through these and never casts it to the editor's, so the same code runs on a runtime asset manager.
         // The registered metadata of an asset (default-constructed for an unknown handle).
         virtual AssetMetadata GetMetadata(AssetHandle handle) const = 0;

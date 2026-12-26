@@ -8,7 +8,7 @@
 
 namespace Nox::HLOD
 {
-    // The geometry and material bake of an HLOD (docs/Engine_Architecture_Plan_2026.md §5.13.2), Unreal 5's "Approximated Mesh"
+    // The geometry and material bake of an HLOD (docs/plans/Engine_Architecture_Plan_2026.md §5.13.2), Unreal 5's "Approximated Mesh"
     // HLOD: a cell's meshes merged, simplified, laid out in a new UV atlas, and their materials baked into that atlas by projection
     // onto the source surfaces (as Unreal's ProxyLOD bakes, on the CPU). Engine independent (glm, meshoptimizer, xatlas), any thread.
 

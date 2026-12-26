@@ -694,7 +694,7 @@ float reflection_miss_distance(UniformBufferObject ubo)
     return min(10000.0 * ubo.unitsPerMeter, 60000.0);
 }
 
-// ---- Light evaluation every shader shares (docs/Hybrid_Renderer_Plan_2026-10.md §7) ----
+// ---- Light evaluation every shader shares (docs/plans/Hybrid_Renderer_Plan_2026-10.md §7) ----
 
 // The directional lights' discs a ray sees (over a procedural sky, UniformBufferObject::skyDiscs): each its illuminance over its
 // solid angle, capped as the skybox's sun is (the real ratio only saturates the tonemapper harder). For the rays nothing else

@@ -884,7 +884,7 @@ namespace Nox
                     // pixel's world position directly, instead of re-deriving it from a world-space ray/triangle-plane
                     // intersection whose division becomes numerically unstable for triangles seen at a grazing angle to the
                     // view ray -- common all over a curved surface (a sphere), rare on a flat one (a cube), which is why the
-                    // resolved normal looked speckled/noisy only on curved geometry (docs/Backlog_2026.md, ortho sphere entry;
+                    // resolved normal looked speckled/noisy only on curved geometry (docs/archive/Progress_2026.md, ortho sphere entry;
                     // this turned out to affect perspective too, since the instability has nothing to do with the projection).
                     builder.Read(resources.Depth);
                 }

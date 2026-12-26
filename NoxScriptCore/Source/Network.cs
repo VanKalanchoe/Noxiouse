@@ -76,7 +76,7 @@ public enum NetMode
 }
 
 /// <summary>
-/// Multiplayer (docs/Networking_Plan_2026-11.md): the role of this game, spawning replicated entities, who owns what, and the server's
+/// Multiplayer (docs/plans/Networking_Plan_2026-11.md): the role of this game, spawning replicated entities, who owns what, and the server's
 /// player events. Start NoxRuntime with --server (dedicated), --listen (plays and accepts clients) or --connect=address (joins).
 /// </summary>
 public static class Network

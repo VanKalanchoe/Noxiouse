@@ -20,7 +20,7 @@
                         <span>Noxiouse Manual</span>
                     </a>
                     <div class="version-badge">
-                        <span>User Guide &amp; C# API (2026.11)</span>
+                        <span>User Guide &amp; C# API (2026.12)</span>
                     </div>
                     <div class="search-box-wrap">
                         <input type="text" id="global-search-input" placeholder="Search guides & C# APIs..." aria-label="Search docs">
@@ -107,47 +107,14 @@
                         <a href="#intro">Manual</a> &raquo; <span>Getting Started</span> &raquo; <span>Introduction &amp; Engine Overview</span>
                     </div>
                     <div class="top-actions">
-                        <a href="index.html" class="btn-top" style="background:var(--border-subtle); color:var(--text-main); font-weight:700;">⚙️ Engine Architecture &amp; 489 Files</a>
+                        <a href="index.html" class="btn-top" style="background:var(--border-subtle); color:var(--text-main); font-weight:700;">⚙️ Engine Architecture &amp; All Files</a>
                         <button class="btn-top" id="theme-toggle-btn">&#9728; Light Mode</button>
                     </div>
                 </div>
 
                 <!-- Dynamic Page Markdown Body (Pre-rendered default home page) -->
                 <article role="main" class="rst-content" id="doc-content-body">
-                    <h1>Introduction to Noxiouse Engine</h1>
-                    <p>Welcome to the <strong>Noxiouse Engine User Manual &amp; Gameplay Programming Guide</strong>. Whether you are building an atmospheric action game, a massive open-world RPG, or a high-fidelity cinematic simulation, this guide teaches you how to use Noxiouse's editor, visual tools, and C# scripting API to bring your game to life.</p>
-
-                    <div class="admonition tip">
-                        <div class="admonition-title">TIP</div>
-                        <div class="admonition-body">
-                            <p><strong>Looking for low-level engine internals?</strong></p>
-                            <p>If you are contributing to the engine's C++20 / Vulkan 1.4 core or inspecting the 489 source files, click the <strong><a href="index.html">⚙️ Engine Architecture &amp; 489 Files</a></strong> button in the top right. This manual focuses purely on <strong>creating games, authoring content, and writing gameplay code</strong>.</p>
-                        </div>
-                    </div>
-
-                    <hr>
-
-                    <h2>What Makes Noxiouse Unique?</h2>
-                    <ol>
-                        <li><strong>GPU-Driven Visibility Buffer &amp; Unified Geometry Arena</strong>: Traditional engines choke on thousands of draw calls and material switches. Noxiouse uses a 64-bit Visibility Buffer with Nanite-style Cluster LOD DAG streaming, drawing millions of triangles with near-zero CPU driver overhead.</li>
-                        <li><strong>Large World Coordinates (LWC)</strong>: Every entity translation is stored in 64-bit <code>double</code> precision. You can build worlds thousands of kilometers across with millimeter-level physics precision, with zero floating-point camera jitter.</li>
-                        <li><strong>Stateful C# Hot Reload</strong>: Gameplay scripts are written in standard <strong>C# (.NET 9)</strong>. Save your script in VS Code or Visual Studio, and Noxiouse reloads the code live in the editor in milliseconds while preserving your player position and component state.</li>
-                        <li><strong>Decoupled Real-Time Hardware Ray Tracing &amp; ReSTIR</strong>: Enjoy soft ray-traced sun shadows (denoised by NVIDIA NRD SIGMA), specular reflections (REBLUR / RELAX), and dynamic Global Illumination (Screen-Probe GI, Cascaded DDGI, and RTXDI ReSTIR DI/GI) alongside full NVIDIA DLSS Super Resolution and Ray Reconstruction.</li>
-                        <li><strong>Jolt 3D Physics Built-in</strong>: Industry-leading multi-threaded 3D physics with double-precision Large World Coordinates, rolling resistance for spheres/cylinders, virtual character controllers, and 7 constraint types.</li>
-                        <li><strong>Visual Animation Graphs &amp; Sequencer</strong>: Author state machines, 1D/2D blend spaces with footstep phase synchronization, montage slots, and cinematic cutscenes with an 11-track curve editor.</li>
-                    </ol>
-
-                    <hr>
-
-                    <h2>Quick Links for Creators</h2>
-                    <ul>
-                        <li><a href="#first-game"><strong>Step-by-Step: Your First 3D Game</strong></a> — Build a playable character and room in 10 minutes.</li>
-                        <li><a href="#editor-interface"><strong>Editor Viewport &amp; Gizmos</strong></a> — Master navigation, snapping tools, and hotkeys.</li>
-                        <li><a href="#csharp-scripting-guide"><strong>C# Scripting Fundamentals</strong></a> — Learn <code>EntityBehaviour</code>, lifecycle hooks, and Inspector attributes.</li>
-                        <li><a href="#csharp-api-reference"><strong>Complete C# API Reference</strong></a> — Copy-pasteable code examples for all <code>Nox</code> gameplay classes.</li>
-                        <li><a href="#materials-authoring"><strong>Material Authoring &amp; OpenPBR</strong></a> — Create glass, car paint, cloth, iridescence, and metals.</li>
-                        <li><a href="#packaging-shipping"><strong>Packaging &amp; Shipping</strong></a> — Export your standalone <code>.npak</code> and executable with 1 click.</li>
-                    </ul>
+                    <p>The pages are drawn by <code>assets/app.js</code>: open this file in a browser with JavaScript switched on.</p>
                 </article>
 
                 <!-- Prev / Next Footer Buttons -->

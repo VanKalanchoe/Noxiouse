@@ -13,7 +13,7 @@
 
 namespace Nox
 {
-    // Where a project's mixer is when its .nproject does not say (docs/Audio_Architecture_Plan_2026.md §7).
+    // Where a project's mixer is when its .nproject does not say (docs/plans/Audio_Architecture_Plan_2026.md §7).
     inline constexpr const char* kDefaultAudioMixerPath = "Audio/Mixer.nmixer";
 
     // A mapping context every scene of the game starts with (Project Settings > Input; Unreal's default mapping contexts).
@@ -50,7 +50,7 @@ namespace Nox
         // Optional per-project native plugins (GS0/GS8: shared library names/paths under <Project>/Plugins/).
         std::vector<std::string> Plugins;
 
-        // World units per meter (docs/Units_And_World_Tools_Plan_2026.md, U6): 100 = 1 unit is 1 cm (like UE5), the project default.
+        // World units per meter (docs/plans/Units_And_World_Tools_Plan_2026.md, U6): 100 = 1 unit is 1 cm (like UE5), the project default.
         // 1 (meters) was the default through U1-U5 while the tools were being built; existing scenes/prefabs built under it are not
         // converted (no compatibility tooling) -- re-place / re-tune them by hand after re-importing assets.
         float WorldUnitsPerMeter = 100.0f;
@@ -61,7 +61,7 @@ namespace Nox
         // The renderer's quality preset the project opens with (Renderer::RenderQuality by name): "Auto" picks the one this GPU
         // should run (Renderer::GetRecommendedQuality); "Custom" leaves the renderer's own defaults.
         std::string RenderQuality = "Auto";
-        // Rendering style (docs/Stylized_Rendering_And_Material_Graph_Plan_2026-11.md step 6): "Physical" (PBR default, flags Toon /
+        // Rendering style (docs/plans/Stylized_Rendering_And_Material_Graph_Plan_2026-11.md step 6): "Physical" (PBR default, flags Toon /
         // Custom Lit materials in Project Settings and the Material Editor) or "Stylized".
         std::string RenderingStyle = "Physical";
         // How sprites, tiles and 2D particles read their textures when neither they nor the texture say (SpriteFilter::ProjectDefault):

@@ -1,5 +1,5 @@
 #pragma once
-// glTF to voxels at import (docs/Voxel_Plan_2026-11.md VX9): a .gltf / .glb's static meshes, through their node transforms, voxelized
+// glTF to voxels at import (docs/plans/Voxel_Plan_2026-11.md VX9): a .gltf / .glb's static meshes, through their node transforms, voxelized
 // (Voxel/MeshVoxelizer: solid inside, colours from the base colour textures and factors) and written as a MagicaVoxel .vox
 // (Voxel/VoxWriter): a model of any size, in pieces of 256 voxels, its glass and lights as MagicaVoxel materials -- then the .vox is what the Content Browser imports (Import Voxel Model) and what a Voxel World stamps.
 

@@ -1,5 +1,5 @@
 #pragma once
-// The land of an endless voxel world beyond its View Distance, kilometres far (docs/Voxel_Plan_2026-11.md, VX10): square tiles of
+// The land of an endless voxel world beyond its View Distance, kilometres far (docs/plans/Voxel_Plan_2026-11.md, VX10): square tiles of
 // 64 x 64 cells, made straight from the generator (VoxelGenerator::FarCells) -- no voxels in between -- whose cells are twice as large at
 // each doubling of the distance, so a cell covers about the same few pixels everywhere and a view of kilometres costs a few hundred
 // tiles. Next to the streamed voxels the finest tiles leave out the chunk columns the voxels draw.

@@ -1,5 +1,5 @@
 #pragma once
-// The voxel world's units (docs/Voxel_Plan_2026-11.md §1, §5): chunks of 64^3 voxels, each 8 x 8 x 8 bricks of 8^3 voxels; a voxel is a
+// The voxel world's units (docs/plans/Voxel_Plan_2026-11.md §1, §5): chunks of 64^3 voxels, each 8 x 8 x 8 bricks of 8^3 voxels; a voxel is a
 // material id of the project's voxel material table (0: air). Engine axes (Y up), integer voxel coordinates; the voxel size (a project
 // setting, 5 cm - 1 m, 10 cm by default) only turns them into metres.
 

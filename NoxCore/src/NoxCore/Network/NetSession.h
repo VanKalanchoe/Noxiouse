@@ -9,7 +9,7 @@
 
 #include "NoxCore/Asset/Asset.h"
 
-// A game session (docs/Networking_Plan_2026-11.md, NET6; Unreal's net driver + travel on join): a dedicated or listen server, or a
+// A game session (docs/plans/Networking_Plan_2026-11.md, NET6; Unreal's net driver + travel on join): a dedicated or listen server, or a
 // client, with the scene's replication -- what NoxRuntime and the editor's multiplayer Play both run. The host owns the scene; the
 // session tells it which scene to play (a client travels to the server's on join, and back when the session ends) and is called around
 // the host's frame: Receive (joins, leaves, snapshots; others interpolated) -> the scene's update -> AfterScene (snapshots) -> Send.

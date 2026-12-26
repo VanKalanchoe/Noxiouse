@@ -17,7 +17,7 @@
 #include "NoxCore/Utils/PlatformUtils.h"
 #include "NoxCore/Renderer/MemoryBudget.h"
 
-// Engine instrumentation layer (docs/Engine_Architecture_Plan_2026.md 5.1). Engine code only uses the
+// Engine instrumentation layer (docs/plans/Engine_Architecture_Plan_2026.md 5.1). Engine code only uses the
 // NOX_PROFILE_* macros below; they feed the in-engine Nox Stats (NOX_PROFILE_STATS) and Tracy
 // (NOX_ENABLE_TRACY). Neither Tracy nor Vulkan headers are included here.
 

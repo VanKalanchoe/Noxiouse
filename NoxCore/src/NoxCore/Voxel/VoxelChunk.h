@@ -1,5 +1,5 @@
 #pragma once
-// One chunk of the voxel world (docs/Voxel_Plan_2026-11.md §5, VX1): 64^3 voxels as 512 bricks of 8^3. A brick is empty (all air),
+// One chunk of the voxel world (docs/plans/Voxel_Plan_2026-11.md §5, VX1): 64^3 voxels as 512 bricks of 8^3. A brick is empty (all air),
 // uniform (one material) or full (512 palette indices). The chunk's palette maps those indices to material ids of the project's voxel
 // material table -- index 0 is air -- so a brick costs one byte per voxel; a chunk that needs more than 256 materials first drops the
 // palette entries no voxel uses any more (Compact), then widens its indices to two bytes for itself only (Minecraft's PalettedContainer

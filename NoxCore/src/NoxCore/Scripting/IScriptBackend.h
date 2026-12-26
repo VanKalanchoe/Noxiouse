@@ -61,7 +61,7 @@ namespace Nox
                                         const glm::vec3& normal, float impactSpeed) = 0;
         virtual void SetSceneContext(Scene* scene) = 0;
 
-        // Networking (docs/Networking_Plan_2026-11.md, NET2): the scripts encode and decode their own values (Nox.NetCodec); the
+        // Networking (docs/plans/Networking_Plan_2026-11.md, NET2): the scripts encode and decode their own values (Nox.NetCodec); the
         // engine moves the bytes. [Replicated] fields in the class's order (by name).
         virtual uint32_t GetReplicatedFieldCount(ScriptInstanceHandle instance) = 0;
         // Each replicated field's encoded value (cleared first; nothing for a class without any).

@@ -1,4 +1,4 @@
-// Screen-probe GI (docs/Hybrid_Renderer_Plan_2026-10.md §2c), the final gather Lumen uses: probes placed on the visible
+// Screen-probe GI (docs/plans/Hybrid_Renderer_Plan_2026-10.md §2c), the final gather Lumen uses: probes placed on the visible
 // surfaces (one per tileSize x tileSize pixels), each tracing a hemisphere of rays against the TLAS. The hits are shaded with
 // direct light + the DDGI cascades (the world radiance cache: the second bounce and beyond), the misses read the sky. Then:
 //   ScreenProbePlace       where this frame's probes stand (a jittered pixel per tile)

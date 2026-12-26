@@ -1,4 +1,4 @@
-// The editor's extra views (docs/Future.md item 5): the viewports besides the active one. Each is a camera of its own drawn
+// The editor's extra views (docs/archive/Future.md item 5): the viewports besides the active one. Each is a camera of its own drawn
 // raster only after the main view -- frustum culling, one forward pass (opaque and masked surfaces lit by
 // Material_TransparentLit_Mesh, with its ray-query shadows of the strongest lights, unlit, the sky, transparent surfaces),
 // tonemapping into the view's texture, then the 2D overlay's world-space batch with the view's own grid. No G-buffer, RT

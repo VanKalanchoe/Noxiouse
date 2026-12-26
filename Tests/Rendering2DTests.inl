@@ -1,4 +1,4 @@
-// The 2D renderer's data (docs/2D_Systems_Plan_2026-12.md, R1-R5): pixel art cooking, the project's 2D filter, the sprite, text and
+// The 2D renderer's data (docs/plans/2D_Systems_Plan_2026-12.md, R1-R5): pixel art cooking, the project's 2D filter, the sprite, text and
 // circle fields in a scene file, and the structs the shaders share.
 #include <NoxTasks/NoxTasks.h>
 #include "NoxCore/Asset/TextureImporter.h"

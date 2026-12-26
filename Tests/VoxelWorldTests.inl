@@ -1,4 +1,4 @@
-// Voxel world (docs/Voxel_Plan_2026-11.md §5, VX1): chunks, palettes, encoding, the material table, the generator, the world map and
+// Voxel world (docs/plans/Voxel_Plan_2026-11.md §5, VX1): chunks, palettes, encoding, the material table, the generator, the world map and
 // stamping a .vox. Included by ToolsTest.cpp (CHECK as there).
 #include "NoxCore/Voxel/VoxelBrush.h"
 #include <cstring>

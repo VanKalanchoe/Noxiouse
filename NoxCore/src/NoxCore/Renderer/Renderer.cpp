@@ -667,10 +667,10 @@ namespace Nox
             api = NRI_GRAPHICS_API_D3D12;
 #endif
 #endif
-        // The path tracer as a compute shader on D3D12 (its ray tracing pipeline hung the GPU there; docs/Backlog_2026.md)
+        // The path tracer as a compute shader on D3D12 (its ray tracing pipeline hung the GPU there; docs/archive/Progress_2026.md)
         // and on Metal (inline ray queries in compute rather than Vulkan/DXR ray-tracing pipelines).
         m_pathTracerCompute = (api == NRI_GRAPHICS_API_D3D12 || api == NRI_GRAPHICS_API_METAL);
-        // Start-up phases timed for the log (docs/Backlog_2026.md R11): the device (Streamline / NGX, Vulkan), then the pipelines.
+        // Start-up phases timed for the log (docs/archive/Progress_2026.md R11): the device (Streamline / NGX, Vulkan), then the pipelines.
         const auto startupBegin = std::chrono::steady_clock::now();
         auto millisecondsSince = [](std::chrono::steady_clock::time_point from)
         {

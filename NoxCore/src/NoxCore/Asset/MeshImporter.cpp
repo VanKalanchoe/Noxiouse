@@ -1163,7 +1163,7 @@ namespace Nox
     // Clusters (§5.7): static geometry gets the cluster LOD DAG; skinned geometry one level (simplified in the bind pose,
     // it would deform wrongly).
     // Like Unreal's Import Uniform Scale: baked into the cooked geometry once, at cook time, instead of a per-placement multiplier
-    // (docs/Units_And_World_Tools_Plan_2026.md, U4 follow-up). Every vertex position, and every node's local translation (so a
+    // (docs/plans/Units_And_World_Tools_Plan_2026.md, U4 follow-up). Every vertex position, and every node's local translation (so a
     // multi-node file's meshes keep their relative positions), are scaled; rotations and node/vertex-normal directions are unaffected
     // by a uniform scale. An entity this asset is attached to then defaults to Scale 1.0 -- "as authored" -- not a unit-conversion
     // multiplier the Inspector has to show and the reset button has to know about.

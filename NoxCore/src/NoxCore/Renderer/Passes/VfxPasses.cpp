@@ -1,4 +1,4 @@
-// GPU Compute VFX Simulation (docs/VFX_And_Volumes_Plan_2026-11.md step V1):
+// GPU Compute VFX Simulation (docs/plans/VFX_And_Volumes_Plan_2026-11.md step V1):
 // Persistent per-entity GPU particle pools (DeadList, ping-pong AliveLists, atomic counters, IndirectArgs) simulated by
 // VfxSimulate.slang and drawn indirectly by Particles.slang in addParticlePass().
 #include "NoxCore/Renderer/Renderer.h"

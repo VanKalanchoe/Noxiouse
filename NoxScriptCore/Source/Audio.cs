@@ -1,7 +1,7 @@
 namespace Nox;
 
 /// <summary>
-/// The game's sound (docs/Audio_Architecture_Plan_2026.md): fire-and-forget sounds and the mixer's bus volumes. Sounds on entities
+/// The game's sound (docs/plans/Audio_Architecture_Plan_2026.md): fire-and-forget sounds and the mixer's bus volumes. Sounds on entities
 /// are <see cref="AudioSourceComponent"/>s. Sounds -- audio clips and audio graphs -- are named by their path under the asset directory,
 /// the extension optional (<c>"Sounds/Explosion"</c> finds <c>Sounds/Explosion.wav</c>, <c>.ogg</c>, <c>.flac</c>, <c>.mp3</c> or
 /// <c>.naudiograph</c>).

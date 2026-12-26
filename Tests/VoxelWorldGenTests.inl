@@ -1,4 +1,4 @@
-// The world generator (docs/Voxel_World_Generator_Plan_2026-12.md): its settings as YAML, the same land on every machine (SIMD level,
+// The world generator (docs/plans/Voxel_World_Generator_Plan_2026-12.md): its settings as YAML, the same land on every machine (SIMD level,
 // chunk order, chunk borders), the biomes' shares, models that stand on the ground, the hidden ores and what characters pass through.
 // Included by ToolsTest.cpp after VoxelWorldTests.inl.
 #include "NoxCore/Voxel/VoxelBiomeTerrain.h"

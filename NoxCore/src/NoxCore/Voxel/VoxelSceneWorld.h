@@ -1,5 +1,5 @@
 #pragma once
-// A scene's voxel world (docs/Voxel_Plan_2026-11.md §5, VX2): what a Voxel World component describes -- generated terrain in a region
+// A scene's voxel world (docs/plans/Voxel_Plan_2026-11.md §5, VX2): what a Voxel World component describes -- generated terrain in a region
 // around the world origin, a MagicaVoxel model stamped into it -- built on a worker thread (generation, stamping, packing for the GPU),
 // then handed to the renderer whole. One build per description: a changed description starts a new build, the old world stays drawn
 // until the new one is ready. Streaming by distance replaces the fixed region in VX6.

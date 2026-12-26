@@ -1,4 +1,4 @@
-// Projected VFX Decals (docs/VFX_And_Volumes_Plan_2026-11.md step V3a):
+// Projected VFX Decals (docs/plans/VFX_And_Volumes_Plan_2026-11.md step V3a):
 // Renders a unit bounding cube (front-face culled so it works when camera is inside), reconstructs scene surface
 // world position from Reverse-Z Depth, projects into decal local space along -Y, fades by normal angle & box edge,
 // and blends an optional texture or procedural glowing arcane rune circle onto HDRScene.

@@ -4,7 +4,7 @@
 
 namespace Nox
 {
-    // The world's unit (docs/Units_And_World_Tools_Plan_2026.md). Everything that is a physical length asks here instead of assuming
+    // The world's unit (docs/plans/Units_And_World_Tools_Plan_2026.md). Everything that is a physical length asks here instead of assuming
     // meters or centimeters: `PerMeter` is a project setting, read when the project loads. 1 = the world is in meters (what the engine is
     // today), 100 = 1 unit is 1 cm (Unreal's convention, where the project moves in phase U6).
     namespace WorldUnits

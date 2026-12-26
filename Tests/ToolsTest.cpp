@@ -1,6 +1,7 @@
-// NoxToolsTest: the engine console's registry (docs/MCP_Plan_2026-11.md §4), from MCP0 the MCP protocol layer, the MagicaVoxel
-// reader / mesher (VoxTests.inl) and the voxel world's chunks, generator and stamping (VoxelWorldTests.inl; docs/Voxel_Plan_2026-11.md)
-// -- without a window, GPU or editor. Exit code 0 when every check passed; the results also go to NoxToolsTest.log (working folder).
+// NoxToolsTest: the engine console's registry (docs/plans/MCP_Plan_2026-11.md §4), from MCP0 the MCP protocol layer, the MagicaVoxel
+// reader / mesher (VoxTests.inl) and the voxel world's chunks, generator and stamping (VoxelWorldTests.inl; docs/plans/Voxel_Plan_2026-11.md)
+// -- without a window, GPU or editor. Written with Catch2: every test is a CATCH_TEST_CASE at the end of this file. Exit code 0 when every check
+// passed; the results also go to NoxToolsTest.log (working folder). One topic: NoxToolsTest [voxel]; the lists: --list-tests, --list-tags.
 #include "NoxCore/Asset/GltfFiles.h"
 #include "NoxCore/Asset/GltfVoxelizer.h"
 #include "NoxCore/Console/Console.h"
@@ -19,6 +20,10 @@
 #include <format>
 #include <memory>
 #include <string>
+
+#define CATCH_CONFIG_PREFIX_ALL // (CHECK and SECTION are this file's own: a line per check in the log)
+#include <catch2/catch_session.hpp>
+#include <catch2/catch_test_macros.hpp>
 
 namespace
 {
@@ -46,7 +51,12 @@ namespace
         ++s_Checks;
         if (!ok)
             ++s_Failed;
-        Report(!ok, std::string(ok ? "ok   " : "FAIL ") + std::format(format, std::forward<Args>(args)...));
+        const std::string message = std::format(format, std::forward<Args>(args)...);
+        Report(!ok, (ok ? "ok   " : "FAIL ") + message);
+        if (ok)
+            CATCH_SUCCEED();
+        else
+            CATCH_FAIL_CHECK(message); // (the test goes on)
     }
 }
 // An environment variable's value ("" when unset) -- _dupenv_s on Windows (getenv is deprecated there: not thread-safe), getenv elsewhere.
@@ -249,7 +259,7 @@ static void TestConsole()
     CHECK(console.FindVariable("test.Quality") == nullptr, "a variable is unregistered");
 }
 
-// Custom Lit (docs/Stylized_Rendering_And_Material_Graph_Plan_2026-11.md step 3): the generated file the renderer compiles the project's
+// Custom Lit (docs/plans/Stylized_Rendering_And_Material_Graph_Plan_2026-11.md step 3): the generated file the renderer compiles the project's
 // Material Shaders into, and the slots it gives them (CustomLitShaders.h). (Whether it compiles is the Slang check in the docs' test guide.)
 static void TestCustomLitShaders()
 {
@@ -846,6 +856,96 @@ static void TestEntityGraphParameters()
           "FindGraphParameter matches name, kind and slot");
 }
 
+// ---- the tests, in the order they run
+CATCH_TEST_CASE("Console", "[core]") { TestConsole(); }
+CATCH_TEST_CASE("Reflection", "[core]") { TestReflection(); }
+CATCH_TEST_CASE("Custom lit shaders", "[material]") { TestCustomLitShaders(); }
+CATCH_TEST_CASE("Material graph", "[material]") { TestMaterialGraph(); }
+CATCH_TEST_CASE("Entity graph parameters", "[material]") { TestEntityGraphParameters(); }
+CATCH_TEST_CASE("MagicaVoxel reader", "[voxel]") { TestVoxReader(); }
+CATCH_TEST_CASE("MagicaVoxel mesher", "[voxel]") { TestVoxMesher(); }
+CATCH_TEST_CASE("Voxel chunk", "[voxel]") { TestVoxelChunk(); }
+CATCH_TEST_CASE("Voxel generator", "[voxel][voxelgen]") { TestVoxelGenerator(); }
+CATCH_TEST_CASE("Frame digest", "[renderer]") { TestFrameDigest(); }
+CATCH_TEST_CASE("Frame pacer", "[renderer]") { TestFramePacer(); }
+CATCH_TEST_CASE("Shadow map scroll", "[renderer]") { TestShadowMapScroll(); }
+CATCH_TEST_CASE("Light grid", "[renderer]") { TestLightGrid(); }
+CATCH_TEST_CASE("Shadow atlas tiles", "[renderer]") { TestShadowAtlasTiles(); }
+CATCH_TEST_CASE("Skin bounds", "[renderer]") { TestSkinBounds(); }
+CATCH_TEST_CASE("Voxel far land", "[voxel]") { TestVoxelFarLand(); }
+CATCH_TEST_CASE("World Generator", "[voxel][voxelgen]") { TestVoxelWorldGen(); }
+CATCH_TEST_CASE("Voxel world", "[voxel]") { TestVoxelWorld(); }
+CATCH_TEST_CASE("Voxel data for the graphics card", "[voxel][voxelgpu]") { TestVoxelGpuData(); }
+CATCH_TEST_CASE("Voxel chunk mesher", "[voxel]") { TestVoxelChunkMesher(); }
+CATCH_TEST_CASE("Voxel sky light", "[voxel]") { TestVoxelSkyLight(); }
+CATCH_TEST_CASE("Voxel collision", "[voxel]") { TestVoxelCollision(); }
+CATCH_TEST_CASE("Voxel brush", "[voxel]") { TestVoxelBrush(); }
+CATCH_TEST_CASE("Voxel editing", "[voxel][voxelgpu]") { TestVoxelEditing(); }
+CATCH_TEST_CASE("Voxel collision edits", "[voxel]") { TestVoxelCollisionEdits(); }
+CATCH_TEST_CASE("Voxel saved edits", "[voxel]") { TestVoxelSavedEdits(); }
+CATCH_TEST_CASE("Voxel edits in multiplayer", "[voxel]") { TestVoxelNetEdits(); }
+CATCH_TEST_CASE("Voxel chunk mesh edits", "[voxel]") { TestVoxelChunkMeshEdits(); }
+CATCH_TEST_CASE("Voxel chunk mesh streaming", "[voxel]") { TestVoxelChunkMeshStreaming(); }
+CATCH_TEST_CASE("Voxel coarse chunk mesh", "[voxel]") { TestVoxelCoarseChunkMesh(); }
+CATCH_TEST_CASE("Voxel chunk mesh fine set", "[voxel]") { TestVoxelChunkMeshFineSet(); }
+CATCH_TEST_CASE("Voxel endless compaction", "[voxel]") { TestVoxelEndlessCompaction(); }
+CATCH_TEST_CASE("Voxel debris", "[voxel]") { TestVoxelDebris(); }
+CATCH_TEST_CASE("Voxel secrets in multiplayer", "[voxel]") { TestVoxelNetSecrets(); }
+CATCH_TEST_CASE("Voxel streaming", "[voxel][voxelgpu]") { TestVoxelStreaming(); }
+CATCH_TEST_CASE("Voxel brick mips", "[voxel][voxelgpu]") { TestVoxelBrickMips(); }
+CATCH_TEST_CASE("Voxel rays at a distance", "[voxel][voxelgpu]") { TestVoxelRaysLod(); }
+CATCH_TEST_CASE("Voxel ray boxes", "[voxel][voxelgpu]") { TestVoxelRayBoxes(); }
+CATCH_TEST_CASE("Voxel stop write back", "[voxel]") { TestVoxelStopWriteBack(); }
+CATCH_TEST_CASE("Voxel near collision", "[voxel]") { TestVoxelNearCollision(); }
+CATCH_TEST_CASE("Voxel block look", "[voxel]") { TestVoxelBlockLook(); }
+CATCH_TEST_CASE("Mesh voxelizer", "[voxel]") { TestMeshVoxelizer(); }
+CATCH_TEST_CASE("Scene voxelizer", "[voxel]") { TestSceneVoxelizer(); }
+CATCH_TEST_CASE("glTF referenced files", "[asset]") { TestGltfReferencedFiles(); }
+CATCH_TEST_CASE("Voxel falling pieces", "[voxel]") { TestVoxelFallingPieces(); }
+CATCH_TEST_CASE("Voxel leaves", "[voxel]") { TestVoxelLeaves(); }
+CATCH_TEST_CASE("Voxel diggable pieces", "[voxel]") { TestVoxelDiggablePieces(); }
+CATCH_TEST_CASE("Voxel piece replication", "[voxel]") { TestVoxelPieceReplication(); }
+CATCH_TEST_CASE("Voxel physics", "[voxel]") { TestVoxelPhysics(); }
+CATCH_TEST_CASE("Spline curve", "[spline]") { TestSplineCurve(); }
+CATCH_TEST_CASE("Spline graph", "[spline]") { TestSplineGraph(); }
+CATCH_TEST_CASE("Spline reflection", "[spline]") { TestSplineReflection(); }
+CATCH_TEST_CASE("Spline mesh builder", "[spline]") { TestSplineMeshBuilder(); }
+CATCH_TEST_CASE("Navigation mesh 3D", "[navigation]") { TestNavMesh3D(); }
+CATCH_TEST_CASE("Navigation mesh 2D", "[navigation]") { TestNavMesh2D(); }
+CATCH_TEST_CASE("Tilemaps", "[2d]") { TestTilemaps(); }
+CATCH_TEST_CASE("Sprites 2D", "[2d]") { TestSprites2D(); }
+CATCH_TEST_CASE("Audio", "[audio]") { TestAudio(); }
+CATCH_TEST_CASE("Physics 2D", "[2d]") { TestPhysics2D(); }
+CATCH_TEST_CASE("Rendering 2D", "[2d]") { TestRendering2D(); }
+CATCH_TEST_CASE("Editor 2D", "[editor][2d]") { TestEditor2D(); }
+CATCH_TEST_CASE("Navigation crowds and splines", "[navigation]") { TestNavCrowdBridgeAndReflection(); }
+CATCH_TEST_CASE("Project library", "[editor]") { TestProjectLibrary(); }
+CATCH_TEST_CASE("Startup screen", "[editor]") { TestStartupScreen(); }
+CATCH_TEST_CASE("Engine folder", "[editor]") { TestEngineFolder(); }
+CATCH_TEST_CASE("Input", "[core]") { TestInput(); }
+CATCH_TEST_CASE("Shipping settings and packages", "[editor]") { TestShipping(); }
+CATCH_TEST_CASE("Editor sections remembered", "[editor]") { TestEditorUIState(); }
+CATCH_TEST_CASE("Simulation scheduler", "[simulation]") { TestSimScheduler(); }
+CATCH_TEST_CASE("Generic systems (data tags placement distribution plugins)", "[simulation]") { TestGenericSystemsGS2ToGS8(); }
+CATCH_TEST_CASE("Model node world transforms", "[asset]") { TestModelNodeWorldTransforms(); }
+CATCH_TEST_CASE("Gameplay 3D", "[gameplay]") { TestGameplay3D(); }
+CATCH_TEST_CASE("File watcher", "[asset]") { TestFileWatcher(); }
+CATCH_TEST_CASE("Shader cache prune", "[renderer]") { TestShaderCachePrune(); }
+CATCH_TEST_CASE("Model cook", "[asset]") { TestModelCook(); }
+CATCH_TEST_CASE("Game UI documents", "[gameui]") { GameUITest::Run(); }
+#ifdef NOX_TOOLS_TEST_MCP
+CATCH_TEST_CASE("MCP protocol", "[mcp]") { TestMcp(); }
+CATCH_TEST_CASE("MCP validation", "[mcp]") { TestMcpValidation(); }
+CATCH_TEST_CASE("MCP input player", "[mcp]") { TestMcpInputPlayer(); }
+CATCH_TEST_CASE("MCP assets", "[mcp]") { TestMcpAssets(); }
+CATCH_TEST_CASE("MCP component shapes", "[mcp]") { TestMcpComponentShapes(); }
+CATCH_TEST_CASE("MCP graphs", "[mcp]") { TestMcpGraphs(); }
+#endif
+#ifdef NOX_TOOLS_TEST_MCP_SERVER
+CATCH_TEST_CASE("MCP server over HTTP", "[mcp]") { TestMcpServer(); }
+CATCH_TEST_CASE("MCP client over HTTP", "[mcp]") { TestMcpClient(); }
+#endif
+
 int main(int argc, char** argv)
 {
     Log::Init("NoxToolsTest.log");
@@ -854,22 +954,6 @@ int main(int argc, char** argv)
         s_Report = std::make_shared<spdlog::logger>("TEST", sinks.begin(), sinks.end());
         s_Report->set_level(spdlog::level::trace);
         s_Report->flush_on(spdlog::level::trace);
-    }
-    const bool gsOnly = (argc > 1 && std::string_view(argv[1]) == "--gs");
-    if (argc > 1 && std::string_view(argv[1]) == "--gameplay3d")
-    {
-        TestGameplay3D();
-        TestFileWatcher();
-        TestShaderCachePrune();
-        TestModelCook();
-#ifdef NOX_TOOLS_TEST_MCP
-        TestMcp();
-        TestMcpValidation();
-        TestMcpInputPlayer();
-#endif
-        Report(s_Failed != 0, std::format("{} checks, {} failed", s_Checks, s_Failed));
-        s_Report->flush();
-        return s_Failed != 0 ? 1 : 0;
     }
     // --voxelize <model.gltf> <out.vox> <centimetres> [solid]: the import dialog's Voxel Model (.vox) on a file of this machine, no checks.
     if (argc > 4 && std::string_view(argv[1]) == "--voxelize")
@@ -885,177 +969,16 @@ int main(int argc, char** argv)
         s_Report->flush();
         return ok ? 0 : 1;
     }
-    if (argc > 1 && std::string_view(argv[1]) == "--profile")
+    Catch::Session session;
+    session.configData().runOrder = Catch::TestRunOrder::Declared; // (--order rand changes it)
+    const int result = session.run(argc, argv);
+    if (s_Checks > 0)
     {
-        TestFrameDigest();
-        TestFramePacer();
-        TestShadowMapScroll();
-        TestLightGrid();
-        TestShadowAtlasTiles();
-        TestSkinBounds();
-        TestVoxelFarLand();
-        Report(s_Failed != 0, std::format("{} checks, {} failed", s_Checks, s_Failed));
-        s_Report->flush();
-        return s_Failed != 0 ? 1 : 0;
-    }
-    if (argc > 1 && std::string_view(argv[1]) == "--voxelgpu")
-    {
-        TestVoxelGpuData();
-        TestVoxelEditing();
-        TestVoxelStreaming();
-        TestVoxelBrickMips();
-        TestVoxelRaysLod();
-        TestVoxelRayBoxes();
-        Report(s_Failed != 0, std::format("{} checks, {} failed", s_Checks, s_Failed));
-        s_Report->flush();
-        return s_Failed != 0 ? 1 : 0;
-    }
-    if (argc > 1 && std::string_view(argv[1]) == "--voxelgen")
-    {
-        TestVoxelGenerator();
-        TestVoxelWorldGen();
-        Report(s_Failed != 0, std::format("{} checks, {} failed", s_Checks, s_Failed));
-        s_Report->flush();
-        return s_Failed != 0 ? 1 : 0;
-    }
-    if (argc > 1 && std::string_view(argv[1]) == "--audio")
-    {
-        TestAudio();
-        Report(s_Failed != 0, std::format("{} checks, {} failed", s_Checks, s_Failed));
-        s_Report->flush();
-        return s_Failed != 0 ? 1 : 0;
-    }
-    if (argc > 1 && std::string_view(argv[1]) == "--gameui")
-    {
-        GameUITest::Run();
-        Report(s_Failed != 0, std::format("{} checks, {} failed", s_Checks, s_Failed));
-        s_Report->flush();
-        return s_Failed != 0 ? 1 : 0;
-    }
-    if (argc > 1 && std::string_view(argv[1]) == "--physics2d")
-    {
-        TestPhysics2D();
-        Report(s_Failed != 0, std::format("{} checks, {} failed", s_Checks, s_Failed));
-        s_Report->flush();
-        return s_Failed != 0 ? 1 : 0;
-    }
-    if (argc > 1 && std::string_view(argv[1]) == "--sprites2d")
-    {
-        TestSprites2D();
-        Report(s_Failed != 0, std::format("{} checks, {} failed", s_Checks, s_Failed));
-        s_Report->flush();
-        return s_Failed != 0 ? 1 : 0;
-    }
-    if (argc > 1 && std::string_view(argv[1]) == "--editor2d")
-    {
-        TestEditor2D();
-        Report(s_Failed != 0, std::format("{} checks, {} failed", s_Checks, s_Failed));
-        s_Report->flush();
-        return s_Failed != 0 ? 1 : 0;
-    }
-    if (gsOnly)
-    {
-        TestProjectLibrary();
-        TestSimScheduler();
-        TestGenericSystemsGS2ToGS8();
-        Report(s_Failed != 0, std::format("{} checks, {} failed", s_Checks, s_Failed));
+        Report(s_Failed != 0, std::format("{} checks, {} failed", s_Checks, s_Failed)); // (the editor's MCP tool run_tests reads this line)
         std::error_code error;
         Report(false, "Report written to " + std::filesystem::absolute("NoxToolsTest.log", error).string());
-        s_Report->flush();
-        return s_Failed != 0 ? 1 : 0;
     }
-    TestConsole();
-    TestReflection();
-    TestCustomLitShaders();
-    TestMaterialGraph();
-    TestEntityGraphParameters();
-    TestVoxReader();
-    TestVoxMesher();
-    TestVoxelChunk();
-    TestVoxelGenerator();
-    TestFrameDigest();
-    TestFramePacer();
-    TestShadowMapScroll();
-    TestLightGrid();
-    TestShadowAtlasTiles();
-    TestSkinBounds();
-    TestVoxelFarLand();
-    TestVoxelWorldGen();
-    TestVoxelWorld();
-    TestVoxelGpuData();
-    TestVoxelChunkMesher();
-    TestVoxelSkyLight();
-    TestVoxelCollision();
-    TestVoxelBrush();
-    TestVoxelEditing();
-    TestVoxelCollisionEdits();
-    TestVoxelSavedEdits();
-    TestVoxelNetEdits();
-    TestVoxelChunkMeshEdits();
-    TestVoxelChunkMeshStreaming();
-    TestVoxelCoarseChunkMesh();
-    TestVoxelChunkMeshFineSet();
-    TestVoxelEndlessCompaction();
-    TestVoxelDebris();
-    TestVoxelNetSecrets();
-    TestVoxelStreaming();
-    TestVoxelBrickMips();
-    TestVoxelRaysLod();
-    TestVoxelRayBoxes();
-    TestVoxelStopWriteBack();
-    TestVoxelNearCollision();
-    TestVoxelBlockLook();
-    TestMeshVoxelizer();
-    TestSceneVoxelizer();
-    TestGltfReferencedFiles();
-    TestVoxelFallingPieces();
-    TestVoxelLeaves();
-    TestVoxelDiggablePieces();
-    TestVoxelPieceReplication();
-    TestVoxelPhysics();
-    TestSplineCurve();
-    TestSplineGraph();
-    TestSplineReflection();
-    TestSplineMeshBuilder();
-    TestNavMesh3D();
-    TestNavMesh2D();
-    TestTilemaps();
-    TestSprites2D();
-    TestAudio();
-    TestPhysics2D();
-    TestRendering2D();
-    TestEditor2D();
-    TestNavCrowdBridgeAndReflection();
-    TestProjectLibrary();
-    TestStartupScreen();
-    TestEngineFolder();
-    TestInput();
-    TestShipping();
-    TestEditorUIState();
-    TestSimScheduler();
-    TestGenericSystemsGS2ToGS8();
-    TestModelNodeWorldTransforms();
-    TestGameplay3D();
-    TestFileWatcher();
-    TestShaderCachePrune();
-    TestModelCook();
-    GameUITest::Run();
-#ifdef NOX_TOOLS_TEST_MCP
-    TestMcp();
-    TestMcpValidation();
-    TestMcpInputPlayer();
-    TestMcpAssets();
-    TestMcpComponentShapes();
-    TestMcpGraphs();
-#endif
-#ifdef NOX_TOOLS_TEST_MCP_SERVER
-    TestMcpServer();
-    TestMcpClient();
-#endif
-    Report(s_Failed != 0, std::format("{} checks, {} failed", s_Checks, s_Failed));
-    std::error_code error;
-    Report(false, "Report written to " + std::filesystem::absolute("NoxToolsTest.log", error).string());
     s_Report->flush();
     Log::GetCoreLogger()->flush();
-    return s_Failed == 0 ? 0 : 1;
+    return result;
 }

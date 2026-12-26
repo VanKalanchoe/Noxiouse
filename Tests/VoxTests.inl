@@ -1,4 +1,4 @@
-// The MagicaVoxel reader and mesher (NoxCore/Voxel, docs/Voxel_Plan_2026-11.md §4 / §8, VX0) on .vox files built here byte by byte:
+// The MagicaVoxel reader and mesher (NoxCore/Voxel, docs/plans/Voxel_Plan_2026-11.md §4 / §8, VX0) on .vox files built here byte by byte:
 // every chunk kind, the default palette, materials, the scene graph's rotations and hidden nodes / layers, broken files (every
 // truncation and random corruption: an error, never a crash), and the meshes (closed surfaces, outward faces, greedy merging, the
 // glass rule, placements against MagicaVoxel's own formula). Included by ToolsTest.cpp (needs CHECK).

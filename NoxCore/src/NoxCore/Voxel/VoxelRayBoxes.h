@@ -1,5 +1,5 @@
 #pragma once
-// The voxel world in the ray tracing scene (docs/Voxel_Plan_2026-11.md, VX11): a chunk is one acceleration structure of boxes, one per
+// The voxel world in the ray tracing scene (docs/plans/Voxel_Plan_2026-11.md, VX11): a chunk is one acceleration structure of boxes, one per
 // surface brick of the level it is traced at, and a ray that enters a box walks the brick's voxels in the shader (VoxelRays.slang) -- no
 // triangles. This is the part without the GPU: a chunk's boxes from the packed world, and a CPU copy of the shader's walk that the offline
 // tests compare with the world walk. The renderer builds the structures (Renderer/VoxelRayScene.h).

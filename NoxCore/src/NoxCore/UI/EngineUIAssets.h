@@ -3,7 +3,7 @@
 namespace Nox
 {
     // The engine's UI font and icons for NoxUI, the same in the editor, the game UI during the editor's Play, the UI Studio preview and
-    // a packaged game (docs/Editor_UI_Overhaul_Plan_2026-12.md). Call before the first NoxUI text is measured.
+    // a packaged game (docs/plans/Editor_UI_Overhaul_Plan_2026-12.md). Call before the first NoxUI text is measured.
     //  - Font: Inter, from the engine folder's assets/fonts/inter. Inter-Regular becomes the default font; the weights "Regular",
     //    "Medium", "SemiBold", "Bold" and "Italic" are registered by name, for a widget's FontName. Text that names its own font file
     //    is not affected.

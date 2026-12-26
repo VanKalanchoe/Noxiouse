@@ -1,4 +1,4 @@
-// EditorLayer: the MCP server (docs/MCP_Plan_2026-11.md) -- NoxEditor's MCP tools, reached only through Mcp::EditorContext, which
+// EditorLayer: the MCP server (docs/plans/MCP_Plan_2026-11.md) -- NoxEditor's MCP tools, reached only through Mcp::EditorContext, which
 // this file fills from NoxEditor (D1). Tools > MCP Server is the menu.
 #include "EditorLayer.h"
 

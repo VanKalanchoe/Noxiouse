@@ -22,7 +22,7 @@ namespace Nox {
         // Factory method to instantiate active backend (default: Jolt)
         static std::unique_ptr<IPhysics3DScene> Create(Scene* scene);
 
-        // The backend's own simulation unit, in world units per meter of it (docs/Units_And_World_Tools_Plan_2026.md section 4.2):
+        // The backend's own simulation unit, in world units per meter of it (docs/plans/Units_And_World_Tools_Plan_2026.md section 4.2):
         // Jolt works in meters, so its backend returns 1. A backend crosses this boundary wherever it hands its physics library a
         // length that came from world-unit data -- positions, collider half extents / radii / offsets, linear velocities, forces,
         // impulses, ray / cast distances and hit points -- through ToNative() below, and converts back with ToWorld() when it reads
@@ -50,7 +50,7 @@ namespace Nox {
         virtual void CreateCharacter(Entity entity) = 0;
         virtual void DestroyCharacter(Entity entity) = 0;
 
-        // Networking (docs/Networking_Plan_2026-11.md, NET3): a character's movement state, so a client can predict its own character
+        // Networking (docs/plans/Networking_Plan_2026-11.md, NET3): a character's movement state, so a client can predict its own character
         // and correct it to the server's (world units).
         struct CharacterNetState
         {

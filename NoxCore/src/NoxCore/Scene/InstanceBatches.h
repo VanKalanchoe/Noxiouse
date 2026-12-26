@@ -1,5 +1,5 @@
 #pragma once
-// Instance batches (GS4 part 2, docs/Generic_Simulation_And_World_Systems_Plan_2026-12.md): many copies of one mesh drawn without an entity
+// Instance batches (GS4 part 2, docs/plans/Generic_Simulation_And_World_Systems_Plan_2026-12.md): many copies of one mesh drawn without an entity
 // each -- Unreal's Instanced Static Mesh, Unity's Graphics.RenderMeshInstanced, Godot's MultiMesh. A script makes a batch from a template
 // entity (its mesh, its materials and its scale) and hands it all transforms in one call per frame (C# Nox.InstanceBatch); the copies
 // are ordinary GPU scene instances, so they get the visibility buffer and its culling, shadows, ray tracing and picking like any mesh

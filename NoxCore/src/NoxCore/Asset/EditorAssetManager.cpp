@@ -39,7 +39,7 @@
 
 namespace Nox
 {
-    // What a headless server never loads (docs/Networking_Plan_2026-11.md, NET0): what only a GPU draws (textures, fonts' atlases) or
+    // What a headless server never loads (docs/plans/Networking_Plan_2026-11.md, NET0): what only a GPU draws (textures, fonts' atlases) or
     // a speaker plays (sounds, baked acoustics). The server's world has every entity and component as the client's; only these assets
     // stay unloaded (a material keeps its texture handles, a font component its font handle).
     static bool SkippedWhileHeadless(AssetType type)
@@ -3180,7 +3180,7 @@ namespace Nox
             }
         }
 
-        // Stale entries (docs/Future.md item 14), as Unity treats a deleted source: what came from it goes with it.
+        // Stale entries (docs/archive/Future.md item 14), as Unity treats a deleted source: what came from it goes with it.
         //  - neither the asset's file nor its source exists any more (deleted in the file explorer, left by an older import);
         //  - an imported asset (cooked mesh / texture) whose source is gone: the cooked file is a cache of something that no longer
         //    exists -- dropped, and the cooked file deleted;

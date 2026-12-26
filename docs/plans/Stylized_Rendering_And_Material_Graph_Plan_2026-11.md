@@ -222,3 +222,29 @@ material JSON fields, an NMA5 round trip and an NMA4 file; Slang -- the template
 output compile in the check, deferred and forward files (from a folder outside the engine's shaders, as next to the executable), the
 standard DeferredLighting / TransparentLit / GBufferMaterial still compile, and an error in a Material Shader names its file and line.
 Not tested here: the pass on a GPU, the look, the live rebuild and packaging -- the user's test.
+
+## Notes kept from CLAUDE.md (2026-12-26)
+
+- Stylized rendering / material graph plan: `docs/plans/Stylized_Rendering_And_Material_Graph_Plan_2026-11.md` (step 1 Toon and step 2
+  outlines + Post Process Volume built and tested; step 3 Custom Lit with hand-written Material Shaders built; step 4a material graph built (`.nmatgraph`, `Renderer/MaterialGraph.h`, `MaterialGraph.slang`; graphs in the generated `MaterialGraphs.slang`
+  (Material Shaders in `CustomLitShaders.slang`; pipelines cached by source hash, not force-compiled), the G-buffer resolve's variant `GBufferMaterialGraph.slang` + the forward variant; `GpuMaterial::graphSlot` /
+  `graphParameters`; `.nmat` NMA6 `SurfaceGraph` + `GraphParameters`); 4b part 1 Opacity Mask built and tested (`opacity_mask()` per graph, `VisibilityBufferMaterialGraph.slang` for Masked
+  buckets + shadow mask depth, editor overlays' variants; shared `material_graph_mask_cuts`); generated variants build on high-priority
+  threads (drafts and remembered compile times were tried and removed); start-up compiles `Material_TransparentLit_Mesh.slang` first (`Device::precompileShaderModules`); 4b part 2 WPO built (`world_position_offset()`, `material_graph_offset` in
+  `MaterialGraph.slang`; WPO materials in the Masked buckets; generated `ForwardMeshMaterialGraph.slang`; `previousTimeSeconds` for motion vectors; bounds by
+  `graphMaxDisplacement`; tested); 4c part 1 per-object graph parameters built (`MaterialComponent::GraphParameters`, C# `MeshComponent.SetScalarParameter`
+  etc., script API 23; tested); 4c part 2 Opacity Mask in ray tracing built (`RayHitAlpha`/`RayHitCoverage` + `NOX_MATERIAL_GRAPH_MASK` ->
+  `material_graph_ray_mask`; `MaterialGraphMasks.slang`; `<name>GraphMask.slang` variants, `Renderer::updateRayTracingGraphMasks`; tested; forward shader's secondary-ray functions `[noinline]` --
+  its fragMain was 4.7 MB SPIR-V and ~30 s in the GPU driver; "GPU driver compiled ... in N ms" log; modules from `CompileModulesNow` pinned until a pipeline takes them; graph variants compiled in parallel; `CustomLitStatus::GraphsLive` -> "Built on opaque surfaces" status; RT pass pipelines: one description each in `Renderer::rayTracingPassDesc`, built by the build's threads (`buildRayTracingPassPipelines`, buildNow) and swapped in by `installRayTracingPassPipelines` -- a main-thread `createPipeline` builds on the pool and the first bind waits; `CompileMaterialGraph` generates the mask first so `MaskCode` never depends on the surface); 4c part 3 graph surface at ray hits built
+  (`SurfaceCode` -> `MaterialGraphSurfaces.slang`, `RayTracingMaskVariant::Surface` on 7 variants, `NOX_MATERIAL_GRAPH_SURFACE` ->
+  `material_graph_ray_surface` in shadeRayHit / PathTracerBridge / ScreenProbeTrace / DDGIRadiance / ReSTIR GI + PT; tested; shader cache files never renamed over (`writeFileAtomic` replace only when forced), unreadable binaries compiled again);
+  4c part 4 WPO in the ray tracing scene built (`RayTracingOffset.slang` -> `RayTracingOffsetMaterialGraph.slang`, `updateRayTracingOffsetLayout`,
+  "Ray Tracing Offset" pass, dynamic BLAS per WPO instance in `updateAnimatedBLAS`; tested); 4c part 5 graph Custom Lit output built (Material
+  Output pins 9/10 Custom Light / Custom Ambient -> `MaterialGraphProgram::LightCode`, Lit Surface / Light / Ambient Light nodes, graph as a
+  `CustomLitSource{Graph}` slot in the Material Shaders' dispatcher, `material_graph_lit_inputs`; not yet user-tested); a Local Position
+  node open (UAL1 mannequin: all UVs one point, so UV dissolves vanish at once); surface
+  code, Physical / Stylized setting open). Custom Lit: `.slang` assets (`AssetType::MaterialShader`) with `light()` / `ambient()`
+  (`CustomLit.slang`), generated into `<exe>/shaders/Generated` (`Renderer/CustomLitShaders.h`), lit by the "Custom Lit" pass after the
+  deferred lighting (G-buffer model bits 0xC0) and the forward variant (`forwardLitPipeline()`); push-constant vec4s sit on 16 bytes. Post effects + outlines live in `PostProcessSettings`; a scene's
+  `PostProcessVolumeComponent` (saved, ships) replaces the editor's Renderer Settings copy (not saved); outlines: `SceneOutline.slang`. `MaterialData::ShadingModel` (Default Lit / Unlit / Toon) replaced `Unlit`; toon pixels use G-buffer flag 0x40 and carry
+  their settings in the lobe target; lighting in `ToonShading.slang`. Material Editor labels use Unreal's names (labels only).

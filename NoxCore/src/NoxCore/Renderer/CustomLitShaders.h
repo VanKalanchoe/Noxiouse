@@ -6,7 +6,7 @@
 #include <string_view>
 #include <vector>
 
-// Custom Lit (MaterialShadingModel::CustomLit; docs/Stylized_Rendering_And_Material_Graph_Plan_2026-11.md step 3): the project's Material
+// Custom Lit (MaterialShadingModel::CustomLit; docs/plans/Stylized_Rendering_And_Material_Graph_Plan_2026-11.md step 3): the project's Material
 // Shaders -- .slang files in its Assets, each with a light() and an ambient() function (NoxEditor/assets/shaders/CustomLit.slang) -- as the
 // renderer compiles them. Every Material Shader goes into one generated file, each in a namespace of its own, with two functions that call
 // the one a pixel's material names by its slot (custom_lit_light / custom_lit_ambient). Two small generated files then compile the

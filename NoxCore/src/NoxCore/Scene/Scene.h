@@ -101,7 +101,7 @@ namespace Nox
         }
 
         bool IsRunning() const { return m_IsRunning; }
-        // The scene's part in a multiplayer game (docs/Networking_Plan_2026-11.md, NET2; Unreal's ENetMode): on a client the entities
+        // The scene's part in a multiplayer game (docs/plans/Networking_Plan_2026-11.md, NET2; Unreal's ENetMode): on a client the entities
         // with a NetworkIdentityComponent are the server's, shown here -- their physics bodies follow the replicated transform and
         // their character controllers are not simulated. Set before OnRuntimeStart.
         enum class NetMode : uint8_t { Standalone, Server, Client };
@@ -144,7 +144,7 @@ namespace Nox
         };
         const GameClock& GetClock() const { return m_Clock; }
 
-        // The fixed simulation tick (docs/Networking_Plan_2026-11.md): scripts' OnFixedUpdate and the 3D physics step together, as
+        // The fixed simulation tick (docs/plans/Networking_Plan_2026-11.md): scripts' OnFixedUpdate and the 3D physics step together, as
         // many a frame as its time holds (AdvanceTicks) -- the tick the network numbers its snapshots and inputs by.
         static constexpr uint32_t TickRate = 60;
         static constexpr float TickSeconds = 1.0f / static_cast<float>(TickRate);
@@ -341,7 +341,7 @@ namespace Nox
         // The root entities of a sub-level, in this scene or kept aside while it is hidden (the scene they are in: outScene).
         std::vector<Entity> GetSubLevelRoots(AssetHandle level, Scene*& outScene);
 
-        // World partition (WorldPartition.h, docs/Engine_Architecture_Plan_2026.md §5.13.1): the spatially loaded root entities are
+        // World partition (WorldPartition.h, docs/plans/Engine_Architecture_Plan_2026.md §5.13.1): the spatially loaded root entities are
         // kept in grid cells, each in its own file next to the scene, and streamed like levels -- around the streaming sources in Play
         // and Simulate (WorldStreamingSourceComponent, the camera), by hand in the editor.
         WorldPartition& GetWorldPartition() { return m_World; }
@@ -625,7 +625,7 @@ namespace Nox
         // Before the first edit: this scene's own copy of the world and its collision (`editsLogged`: the editor's, whose edits go into
         // the component's log and the world's description).
         void MakeVoxelWorldEditable(bool editsLogged);
-        // Audio (docs/Audio_Architecture_Plan_2026.md): Play / Simulate start the Play On Start sources and stop every game voice at
+        // Audio (docs/plans/Audio_Architecture_Plan_2026.md): Play / Simulate start the Play On Start sources and stop every game voice at
         // the end; each frame the listener (an AudioListenerComponent, else the camera) and the playing sources' positions and
         // settings go to the AudioEngine, after the late update.
         void StartAudio();

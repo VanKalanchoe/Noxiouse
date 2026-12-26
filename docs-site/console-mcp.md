@@ -1,6 +1,6 @@
 # Console, Output Log & MCP Server (`NoxCore/Console`, `NoxMcp`, `NoxEditor/src/Mcp`)
 
-The engine console is one registry of commands and variables in NoxCore that every front end uses: the editor's Output Log Cmd line, the dedicated server's terminal, `--exec`, and the MCP servers. The editor's MCP server lets AI assistants read, edit and play the scene, build its scripts, work with its assets and graphs, run the tests and package the game; NoxRuntime's (`--mcp`, MCP5) lets them look at and drive a running game -- a player window or a dedicated server -- and the editor forwards to the players its multiplayer Play starts (`runtime_call`). Plan and status: `docs/MCP_Plan_2026-11.md` (C1 console and MCP0-MCP5 built). How to use them: the manual's **The Engine Console** and **AI Assistants (MCP Server)** pages.
+The engine console is one registry of commands and variables in NoxCore that every front end uses: the editor's Output Log Cmd line, the dedicated server's terminal, `--exec`, and the MCP servers. The editor's MCP server lets AI assistants read, edit and play the scene, build its scripts, work with its assets and graphs, run the tests and package the game; NoxRuntime's (`--mcp`, MCP5) lets them look at and drive a running game -- a player window or a dedicated server -- and the editor forwards to the players its multiplayer Play starts (`runtime_call`). Plan and status: `docs/plans/MCP_Plan_2026-11.md` (C1 console and MCP0-MCP5 built). How to use them: the manual's **The Engine Console** and **AI Assistants (MCP Server)** pages.
 
 ---
 

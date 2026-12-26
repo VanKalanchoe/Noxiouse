@@ -1,4 +1,4 @@
-// Screen-Space Distortion Pass (docs/VFX_And_Volumes_Plan_2026-11.md step V3b):
+// Screen-Space Distortion Pass (docs/plans/VFX_And_Volumes_Plan_2026-11.md step V3b):
 // Warps a copy of HDRScene for Shockwave Rings, Heat Haze, and Portal Swirls with Reverse-Z depth occlusion,
 // foreground anti-bleed masking (UE5/Unity standard), RGB chromatic aberration, and subtle energy rim tint.
 #include "shaderIO.h"

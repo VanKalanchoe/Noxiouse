@@ -1,4 +1,4 @@
-// The editor's 2D side (docs/2D_Systems_Plan_2026-12.md, E1-E3) without its windows: new assets, ready-made entities, the project
+// The editor's 2D side (docs/plans/2D_Systems_Plan_2026-12.md, E1-E3) without its windows: new assets, ready-made entities, the project
 // template's scene, and what the tile tools do to a map (Editor2D::ApplyTool, the function the viewport's strokes call).
 #include "Assets2D.h"
 #include "Editor2D.h"

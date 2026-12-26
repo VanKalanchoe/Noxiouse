@@ -1,4 +1,4 @@
-# NoxRuntime: the standalone player (docs/Runtime_And_Packaging_Plan_2026-10.md, R1). Built with -DNOX_BUILD_RUNTIME=ON.
+# NoxRuntime: the standalone player (docs/plans/Runtime_And_Packaging_Plan_2026-10.md, R1). Built with -DNOX_BUILD_RUNTIME=ON.
 set (PROJECT_NAME "NoxRuntime")
 
 add_executable(${PROJECT_NAME})
@@ -9,7 +9,7 @@ file(GLOB_RECURSE NOXRUNTIME_FILES
     "${CMAKE_CURRENT_SOURCE_DIR}/src/*.h"
 )
 
-# The MCP server (--mcp; docs/MCP_Plan_2026-11.md, MCP5): AI tools read and drive the running game. Never in a shipping build
+# The MCP server (--mcp; docs/plans/MCP_Plan_2026-11.md, MCP5): AI tools read and drive the running game. Never in a shipping build
 # (NOX_DIST): a packaged game has no MCP server at all.
 if(NOX_WITH_MCP AND NOT NOX_DIST)
     target_compile_definitions(${PROJECT_NAME} PRIVATE NOX_RUNTIME_MCP=1)

@@ -1,0 +1,19 @@
+[
+  { "id": "index", "section": "Overview", "title": "Noxiouse Engine Documentation", "badge": "Home" },
+  { "id": "getting-started", "section": "Getting Started & Core", "title": "Getting Started, Build System & Project Structure", "badge": "" },
+  { "id": "core-tasks-profiling", "section": "Getting Started & Core", "title": "Core Engine, Multithreading, Project & Profiling", "badge": "" },
+  { "id": "nri-vulkan", "section": "Graphics & Rendering", "title": "Graphics Layer (NoxRHI)", "badge": "" },
+  { "id": "render-graph", "section": "Graphics & Rendering", "title": "Render Graph", "badge": "" },
+  { "id": "renderer", "section": "Graphics & Rendering", "title": "Renderer", "badge": "" },
+  { "id": "shaders", "section": "Graphics & Rendering", "title": "Shaders", "badge": "" },
+  { "id": "scene-ecs-world", "section": "World, Assets & Gameplay", "title": "Scene, Components, Prefabs & World Partition", "badge": "" },
+  { "id": "assets-streaming", "section": "World, Assets & Gameplay", "title": "Assets, Cooking, Streaming & Voxels", "badge": "" },
+  { "id": "2d-systems", "section": "World, Assets & Gameplay", "title": "2D Systems (sprites, tilemaps, lights, physics)", "badge": "" },
+  { "id": "physics", "section": "World, Assets & Gameplay", "title": "Physics (Jolt 3D, Box2D)", "badge": "" },
+  { "id": "animation-nodegraph", "section": "World, Assets & Gameplay", "title": "Animation, Graphs & Sequencer", "badge": "" },
+  { "id": "scripting", "section": "World, Assets & Gameplay", "title": "C# Scripting", "badge": "" },
+  { "id": "networking", "section": "Networking & Automation", "title": "Networking: Sessions, Replication & Prediction", "badge": "" },
+  { "id": "console-mcp", "section": "Networking & Automation", "title": "Console, Output Log & MCP Server", "badge": "" },
+  { "id": "editor-runtime-sample", "section": "Authoring & Tools", "title": "NoxEditor & NoxRuntime", "badge": "" },
+  { "id": "file-reference", "section": "Authoring & Tools", "title": "All Files", "badge": "" }
+]

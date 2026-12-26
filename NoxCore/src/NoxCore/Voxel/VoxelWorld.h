@@ -1,5 +1,5 @@
 #pragma once
-// The voxel world's chunks in memory (docs/Voxel_Plan_2026-11.md §5, VX1): an index from chunk position to chunk (ankerl
+// The voxel world's chunks in memory (docs/plans/Voxel_Plan_2026-11.md §5, VX1): an index from chunk position to chunk (ankerl
 // unordered_dense, the position packed into 64 bits), the generator that fills a chunk the first time it is loaded, and the columns'
 // surface heights (generated once per 64 x 64 column, shared by its chunks). Endless horizontally; vertically between the world's
 // minimum and maximum height (-512 m .. +512 m by default) -- chunks outside it are never loaded. Not thread-safe: one thread uses the

@@ -15,7 +15,7 @@ Decided by the user: the look "Autumn woods"; models as MagicaVoxel files (`.vox
 | Asset | `NoxCore/src/NoxCore/Voxel/VoxelWorldGenAsset.h/.cpp` | `.nvoxgen` (YAML), `AssetType::VoxelWorldGenerator` |
 | Terrain | `NoxCore/src/NoxCore/Voxel/VoxelBiomeTerrain.h/.cpp` | turns the data and a seed into chunk columns and chunks |
 | Use | `VoxelWorldComponent::Generator` | the asset a Voxel World is made from; none: the old default terrain, unchanged to the voxel |
-| Tests | `Tests/VoxelWorldGenTests.inl` | `NoxToolsTest --voxelgen` |
+| Tests | `Tests/VoxelWorldGenTests.inl` | `NoxToolsTest [voxelgen]` |
 | Map | `NoxCore/src/NoxCore/Voxel/VoxelWorldGenMap.h/.cpp` | the picture of the land from above (biomes or height) |
 | Window | `NoxEditor/src/Panels/WorldGeneratorEditor.h/.cpp` | NoxEditor: the live map with draggable borders, world and biome settings |
 

@@ -18,7 +18,7 @@ window.NOX_MANUAL_PAGES = [
             "",
             ":::{tip}",
             "**Looking for low-level engine internals?**",
-            "If you are contributing to the engine's C++20 / Vulkan 1.4 core or inspecting the 489 source files, visit the [Engine Architecture & File Catalog](index.html). This manual focuses purely on **creating games, authoring content, and writing gameplay code**.",
+            "If you are contributing to the engine's C++20 / Vulkan 1.4 core or looking for a source file, visit the [Engine Architecture & File Catalog](index.html). This manual focuses purely on **creating games, authoring content, and writing gameplay code**.",
             ":::",
             "",
             "---",
@@ -336,7 +336,7 @@ window.NOX_MANUAL_PAGES = [
             "",
             "## The editor's look: font, icons and colours (December 2026)",
             "",
-            "The editor is getting a new, flat look (the plan: `docs/Editor_UI_Overhaul_Plan_2026-12.md`). The first part is in: the **Inter** font, **Lucide** line icons, and neutral grey colours with no blue. The panels' layout has not changed yet.",
+            "The editor is getting a new, flat look (the plan: `docs/plans/Editor_UI_Overhaul_Plan_2026-12.md`). The first part is in: the **Inter** font, **Lucide** line icons, and neutral grey colours with no blue. The panels' layout has not changed yet.",
             "",
             "**What you see after updating (NoxEditor):**",
             "",
@@ -1540,7 +1540,7 @@ window.NOX_MANUAL_PAGES = [
         badge: "Assets",
         markdown: [
             "# Voxel Models: MagicaVoxel `.vox` Files",
-            "Models made in **MagicaVoxel** (free, ephtracy.github.io) come into the engine like glTF models: each one becomes a **static mesh** with exact palette colours, and the palette's materials (metal, glass, emission) come along. This is step **VX0** of the voxel plan (`docs/Voxel_Plan_2026-11.md`): `.vox` files as meshes. A voxel *world* you can dig in (brick maps, terrain) comes in the later steps and is not built yet.",
+            "Models made in **MagicaVoxel** (free, ephtracy.github.io) come into the engine like glTF models: each one becomes a **static mesh** with exact palette colours, and the palette's materials (metal, glass, emission) come along. This is step **VX0** of the voxel plan (`docs/plans/Voxel_Plan_2026-11.md`): `.vox` files as meshes. A voxel *world* you can dig in (brick maps, terrain) comes in the later steps and is not built yet.",
             "",
             "---",
             "",
@@ -1680,7 +1680,7 @@ window.NOX_MANUAL_PAGES = [
         badge: "World",
         markdown: [
             "# Voxel World: Terrain and Stamped Models",
-            "A **Voxel World** component puts a voxel world into a scene: terrain generated around the world origin (grass, dirt, stone, iron ore, caves) and, if you like, a MagicaVoxel model stamped into it voxel for voxel. It is drawn by the raster renderer and lit like any mesh, and meshes and voxels hide each other correctly. This is step **VX2** of the voxel plan (`docs/Voxel_Plan_2026-11.md`). Characters and physics bodies stand on it (VX4); digging and building and ray tracing come in later steps (see the note at the end).",
+            "A **Voxel World** component puts a voxel world into a scene: terrain generated around the world origin (grass, dirt, stone, iron ore, caves) and, if you like, a MagicaVoxel model stamped into it voxel for voxel. It is drawn by the raster renderer and lit like any mesh, and meshes and voxels hide each other correctly. This is step **VX2** of the voxel plan (`docs/plans/Voxel_Plan_2026-11.md`). Characters and physics bodies stand on it (VX4); digging and building and ray tracing come in later steps (see the note at the end).",
             "",
             "A scene without a Voxel World component is not touched: nothing is allocated or compiled for voxels.",
             "",
@@ -3614,7 +3614,7 @@ window.NOX_MANUAL_PAGES = [
             "- **The log filled with `WorldToScreenMatrix not invertible`** -- that is NVIDIA DLSS rejecting the camera it got. It is now reported once per 5 s with the camera's values (`[Streamline] NGX: ... the camera DLSS got: ...`), and a camera that is not valid skips DLSS for that frame with `DLSS skipped: the camera it would get is not valid (...)`. Send that line if you see it: it says which value was wrong.",
             "- **NoxRuntime / a packaged game:** a development run builds the graphs from the project's files; a packaged game ships the built shader and the graphs (package after **Built** -- the packager warns otherwise). Build **NoxRuntime** too after updating the engine.",
             "",
-            "**Not built yet** (`docs/Stylized_Rendering_And_Material_Graph_Plan_2026-11.md`): a Local Position node, a glowing graph as a light in the path tracer's light sampling, a graph's Opacity at ray hits, tile classification, Custom Lit with order-independent transparency, and the Physical / Stylized project setting.",
+            "**Not built yet** (`docs/plans/Stylized_Rendering_And_Material_Graph_Plan_2026-11.md`): a Local Position node, a glowing graph as a light in the path tracer's light sampling, a graph's Opacity at ray hits, tile classification, Custom Lit with order-independent transparency, and the Physical / Stylized project setting.",
             "",
             "---",
             "",
@@ -4355,7 +4355,7 @@ window.NOX_MANUAL_PAGES = [
         markdown: [
             "# Audio: Sounds, Audio Sources & the Listener",
             "",
-            "Nox plays sound through its own mixer (built on miniaudio): sounds are files you drop into the project, **Audio Source** components play them on entities, an **Audio Listener** hears them, and the project's **mixer** (Window > Mixer: Music, SFX, Voice, UI, Ambience, Reverb, all into Master) sets their volumes and effects. This is phase A1 of `docs/Audio_Architecture_Plan_2026.md`; audio graphs (A2) and the Mixer (A3) have their own pages, Steam Audio (A4) comes next.",
+            "Nox plays sound through its own mixer (built on miniaudio): sounds are files you drop into the project, **Audio Source** components play them on entities, an **Audio Listener** hears them, and the project's **mixer** (Window > Mixer: Music, SFX, Voice, UI, Ambience, Reverb, all into Master) sets their volumes and effects. This is phase A1 of `docs/plans/Audio_Architecture_Plan_2026.md`; audio graphs (A2) and the Mixer (A3) have their own pages, Steam Audio (A4) comes next.",
             "",
             "---",
             "",
@@ -4460,7 +4460,7 @@ window.NOX_MANUAL_PAGES = [
         markdown: [
             "# Audio Graphs: Procedural Sounds (MetaSounds-style)",
             "",
-            "An **audio graph** (`.naudiograph`) is a sound built from nodes instead of one file: clips, oscillators and noise, triggers, envelopes, math, mixers and filters, wired in the same node editor as animation graphs. An Audio Source plays it like a clip; every playing copy has its own state (playheads, filter memory), and its **parameters** (RPM, Wind Strength, a \"Fire\" trigger) are set per entity and by scripts. This is phase A2 of `docs/Audio_Architecture_Plan_2026.md`.",
+            "An **audio graph** (`.naudiograph`) is a sound built from nodes instead of one file: clips, oscillators and noise, triggers, envelopes, math, mixers and filters, wired in the same node editor as animation graphs. An Audio Source plays it like a clip; every playing copy has its own state (playheads, filter memory), and its **parameters** (RPM, Wind Strength, a \"Fire\" trigger) are set per entity and by scripts. This is phase A2 of `docs/plans/Audio_Architecture_Plan_2026.md`.",
             "",
             "---",
             "",
@@ -4764,7 +4764,7 @@ window.NOX_MANUAL_PAGES = [
         badge: "Audio",
         markdown: [
             "# The Mixer: Buses, Effects, Snapshots and Audio Volumes",
-            "The **mixer** is where every sound goes (Unity's Audio Mixer, Godot's audio buses, Unreal's submixes). Each Audio Source plays into one **bus**; buses sit in a tree under **Master**; each bus has a **fader**, a chain of **effects**, **sends** to other buses and **ducking**. **Snapshots** blend the whole mix into another state (a pause menu, underwater). This is phase A3 of `docs/Audio_Architecture_Plan_2026.md`.",
+            "The **mixer** is where every sound goes (Unity's Audio Mixer, Godot's audio buses, Unreal's submixes). Each Audio Source plays into one **bus**; buses sit in a tree under **Master**; each bus has a **fader**, a chain of **effects**, **sends** to other buses and **ducking**. **Snapshots** blend the whole mix into another state (a pause menu, underwater). This is phase A3 of `docs/plans/Audio_Architecture_Plan_2026.md`.",
             "",
             "## Where it lives",
             "- One per project: the asset **`Assets/Audio/Mixer.nmixer`** (the project file's `AudioMixer` setting). Opening a project that has none creates it with the default buses.",
@@ -4863,7 +4863,7 @@ window.NOX_MANUAL_PAGES = [
         badge: "Audio",
         markdown: [
             "# Spatial Audio: HRTF, Occlusion and Acoustic Materials (Steam Audio)",
-            "3D sounds go through **Steam Audio** (Valve's spatial audio library, as in its Unity and Unreal plugins): with headphones you hear them in 3D through an **HRTF** (above, below and behind, not only left / right); far sounds lose their highs (**air absorption**); walls between a sound and the listener **muffle it**, by what they are made of (**acoustic materials**). This is phase A4a of `docs/Audio_Architecture_Plan_2026.md`; reflections, baked reverb probes and pathing (sound around corners) are A4b.",
+            "3D sounds go through **Steam Audio** (Valve's spatial audio library, as in its Unity and Unreal plugins): with headphones you hear them in 3D through an **HRTF** (above, below and behind, not only left / right); far sounds lose their highs (**air absorption**); walls between a sound and the listener **muffle it**, by what they are made of (**acoustic materials**). This is phase A4a of `docs/plans/Audio_Architecture_Plan_2026.md`; reflections, baked reverb probes and pathing (sound around corners) are A4b.",
             "",
             "## Setup (once)",
             "- Run **`scripts/install_windows_dependencies.bat`** again: it downloads Steam Audio 4.8.1 into `NoxCore/vendors/steamaudio`. Then rebuild; the build copies `phonon.dll` next to `NoxEditor.exe`. The Console shows `Steam Audio 4.8.1: HRTF, occlusion, transmission, reflections, baked reverb and pathing on (Embree)` at startup (`built-in ray tracer` instead of `Embree`: it works, but slower with many objects).",
@@ -4924,7 +4924,7 @@ window.NOX_MANUAL_PAGES = [
         badge: "Audio",
         markdown: [
             "# Voices, Concurrency, Impact Sounds and Particle Sounds",
-            "A game plays far more sounds than anyone can hear at once: a hundred crates tumbling, a firefight, rain. Like Unreal and Wwise, Nox keeps that in check two ways: each **sound** says how many of it may play at once (**concurrency**) and how important it is (**priority**); the mixer mixes only the loudest x most important ones (**real voices**) and keeps the rest **virtual** -- silent, their playhead still running, faded back in the moment they matter. This is phase A5a of `docs/Audio_Architecture_Plan_2026.md`.",
+            "A game plays far more sounds than anyone can hear at once: a hundred crates tumbling, a firefight, rain. Like Unreal and Wwise, Nox keeps that in check two ways: each **sound** says how many of it may play at once (**concurrency**) and how important it is (**priority**); the mixer mixes only the loudest x most important ones (**real voices**) and keeps the rest **virtual** -- silent, their playhead still running, faded back in the moment they matter. This is phase A5a of `docs/plans/Audio_Architecture_Plan_2026.md`.",
             "",
             "## Sound Settings (on the sound asset)",
             "In the **Content Browser**, right-click the sound file itself (an audio clip such as `knock.wav`, or an audio graph) -- or select several and right-click one of them -- and choose **Sound Settings...** (below Play / Load Type in that menu). A small window opens with **Priority**, **Max Count**, **When Full** and **Retrigger Time**; change them and press **OK** (Cancel discards, Defaults resets). They belong to the sound, so every Audio Source, one-shot, impact and particle that plays it follows them.",
@@ -4962,7 +4962,7 @@ window.NOX_MANUAL_PAGES = [
         badge: "Audio",
         markdown: [
             "# Footsteps by Surface, Sequencer Audio and Graphs inside Graphs",
-            "Phase A5b of `docs/Audio_Architecture_Plan_2026.md`: sounds that come from animation (footsteps that change on grass, wood, stone), sounds in cutscenes (the Timeline's Audio track), and audio graphs built from other audio graphs.",
+            "Phase A5b of `docs/plans/Audio_Architecture_Plan_2026.md`: sounds that come from animation (footsteps that change on grass, wood, stone), sounds in cutscenes (the Timeline's Audio track), and audio graphs built from other audio graphs.",
             "",
             "## Physical Surfaces",
             "- **The list**: Settings window > **Physical Surfaces** (Unreal's Surface Types). Default is always first; **Add Surface**, rename (type, then click elsewhere), **Remove**. Saved in the project file. Default list: Concrete, Stone, Grass, Dirt, Sand, Gravel, Wood, Metal, Water, Snow, Carpet, Tile, Glass.",
@@ -5006,7 +5006,7 @@ window.NOX_MANUAL_PAGES = [
         markdown: [
             "# Multiplayer: Servers, Clients & Replication",
             "",
-            "Nox uses Unreal's model: **one authoritative server and clients that join it**. The server runs the real game; each client shows the server's world, predicts its own character so it reacts at once, and sends its input to the server. The transport is Valve's GameNetworkingSockets (UDP with reliable and unreliable messages, encryption and time-outs), installed by `scripts/install_windows_dependencies.bat`. The design and its status: `docs/Networking_Plan_2026-11.md`.",
+            "Nox uses Unreal's model: **one authoritative server and clients that join it**. The server runs the real game; each client shows the server's world, predicts its own character so it reacts at once, and sends its input to the server. The transport is Valve's GameNetworkingSockets (UDP with reliable and unreliable messages, encryption and time-outs), installed by `scripts/install_windows_dependencies.bat`. The design and its status: `docs/plans/Networking_Plan_2026-11.md`.",
             "",
             ":::{note}",
             "**Built:** sessions, replication, client prediction and interpolation, relevancy and bandwidth budgets, physics and animation replication, lag compensation, multiplayer Play in the editor and Package Server (NET0-NET6 part 1). **Not yet:** Steam sessions and lobbies (backlog N6-S) and a separate `NoxServer` build target for Linux servers (backlog N6-L).",
@@ -5141,7 +5141,7 @@ window.NOX_MANUAL_PAGES = [
             "## The demo and the tests",
             "",
             "- **Demo:** `Scenes/NetDemo.nox` -- NoxRuntime `--server --scene=Scenes/NetDemo.nox` and NoxRuntime `--windowed --connect=localhost:7777 --scene=Scenes/NetDemo.nox` (several clients: each its own player, WASD and Space). With NET3 the own player moves at once (prediction) and the others are smooth (interpolation). NET4: north of the start a field of 400 boxes and 16 bots -- walk there and they appear ahead (boxes within 50 m, bots within 80 m) and disappear behind you. NET5: click into the window to capture the mouse (Tab lets it go), the mouse turns the view, the left button shoots: boxes fly off, bots hop, the server logs each hit and how far back it looked. With the Game Mode's **Animated Players** on, the players are the animated UAL1 character (`Prefabs/NetPlayerAnimated.nprefab`): their locomotion animation is replicated to the other clients.",
-            "- **NoxNetTest** (configure with `-DNOX_BUILD_TESTS=ON`) runs servers and clients over loopback and UDP and checks the handshake, refusals, emulation, time-outs, snapshot deltas, quantization, prediction, relevancy, lag compensation and the debug trace: 106 checks, exit code 0 when all pass. `--offline` skips the socket tests.",
+            "- **NoxNetTest** (configure with `-DNOX_BUILD_TESTS=ON`) runs servers and clients over loopback and UDP and checks the handshake, refusals, emulation, time-outs, snapshot deltas, quantization, prediction, relevancy, lag compensation and the debug trace: 106 checks, exit code 0 when all pass. `NoxNetTest ~[udp]` leaves the socket tests out.",
         ]
     },
 
@@ -5234,7 +5234,7 @@ window.NOX_MANUAL_PAGES = [
             "NoxEditor can let an AI assistant on your computer -- **Claude Code**, Codex CLI, Gemini CLI, Cursor or any other client that speaks the **Model Context Protocol** -- look at and work in the running editor: read the scene and the log, take screenshots, edit entities and components, press Play, drive the game with keys and check the result. A running game (NoxRuntime) can offer the same for itself -- its window or a dedicated server -- so an assistant can also play the other players of a multiplayer test. The assistant does the thinking; the editor (or the game) offers it **tools** and checks every call.",
             "",
             ":::{note}",
-            "**Built:** MCP0-MCP5 -- reading, editing (undoable, validated, atomic batches), playing (Play / Stop, waiting, input, camera), building the C# scripts with their errors as data, materials, prefabs, importing and placing models, animation and audio graphs as JSON, running the engine's test programs and packaging; and (MCP5) an MCP server in NoxRuntime (`--mcp`) that multiplayer Play can give every other player and the dedicated server, reached through the editor with `runtime_call`. **Not built:** a packaged (shipping) game never has one. Plan: `docs/MCP_Plan_2026-11.md`.",
+            "**Built:** MCP0-MCP5 -- reading, editing (undoable, validated, atomic batches), playing (Play / Stop, waiting, input, camera), building the C# scripts with their errors as data, materials, prefabs, importing and placing models, animation and audio graphs as JSON, running the engine's test programs and packaging; and (MCP5) an MCP server in NoxRuntime (`--mcp`) that multiplayer Play can give every other player and the dedicated server, reached through the editor with `runtime_call`. **Not built:** a packaged (shipping) game never has one. Plan: `docs/plans/MCP_Plan_2026-11.md`.",
             ":::",
             "",
             "## Connect Claude Code, step by step",

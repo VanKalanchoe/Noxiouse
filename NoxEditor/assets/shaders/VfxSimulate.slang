@@ -1,4 +1,4 @@
-// GPU Compute Particle Simulation (docs/VFX_And_Volumes_Plan_2026-11.md step V1):
+// GPU Compute Particle Simulation (docs/plans/VFX_And_Volumes_Plan_2026-11.md step V1):
 // DeadList / ping-pong AliveList particle pool simulated entirely on the GPU, writing compact GpuParticle render records
 // and MeshTasksIndirectCommand arguments for Particles.slang's indirect mesh-shader draw.
 #include "shaderIO.h"

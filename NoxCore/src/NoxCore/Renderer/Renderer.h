@@ -502,7 +502,7 @@ namespace Nox
         static void MarkMeshMaterialsChanged();
 
         // Per frame, from the scene's submit systems (one call at a time): an emitter's particles, drawn after the forward pass
-        // (Particles.slang; docs/Hybrid_Renderer_Plan_2026-10.md §6). Alpha-blended emitters are sorted back to front here.
+        // (Particles.slang; docs/plans/Hybrid_Renderer_Plan_2026-10.md §6). Alpha-blended emitters are sorted back to front here.
         struct ParticleBatchSettings
         {
             uint32_t TextureSlot = UINT32_MAX; // the flipbook sheet's bindless slot, UINT32_MAX: soft round dots
@@ -514,7 +514,7 @@ namespace Nox
             float SoftDistance = 0.0f;         // world units
         };
         void SubmitParticles(const ParticleBatchSettings& settings, std::span<const shaderio::GpuParticle> particles);
-        // GPU Compute VFX emitter (docs/VFX_And_Volumes_Plan_2026-11.md step V1): simulated on the GPU in VfxPasses.cpp and drawn
+        // GPU Compute VFX emitter (docs/plans/VFX_And_Volumes_Plan_2026-11.md step V1): simulated on the GPU in VfxPasses.cpp and drawn
         // indirectly by Particles.slang (entityId keys its persistent GPU particle pool across frames).
         struct VfxMeshParticleOptions
         {
@@ -553,7 +553,7 @@ namespace Nox
         };
         void SubmitHeterogeneousVolume(const GpuVolumeSubmission& submission);
 
-        // The scene's voxel world (Scene::SubmitVoxelWorld; docs/Voxel_Plan_2026-11.md, VX2), submitted each frame the scene updates -- or an
+        // The scene's voxel world (Scene::SubmitVoxelWorld; docs/plans/Voxel_Plan_2026-11.md, VX2), submitted each frame the scene updates -- or an
         // empty submission: then no voxel pass is recorded and the voxel buffers are freed (opt-in). A new world replaces the old one; its
         // chunks are uploaded a few each frame (SetVoxelUploadBudget), nearest the origin first. The renderer keeps the last submission.
         struct VoxelWorldSubmission
@@ -658,7 +658,7 @@ namespace Nox
         Ref<Texture2D> GetSceneResourceRef() const { return m_sceneResource; }
         bool IsSurfaceFormatBGRA() const { return m_device && m_device.isSurfaceFormatBGRA(); }
 
-        // Extra editor views (docs/Future.md item 5: the viewports besides the active one). Each draws another camera raster only --
+        // Extra editor views (docs/archive/Future.md item 5: the viewports besides the active one). Each draws another camera raster only --
         // forward-lit opaque, unlit, sky and transparent geometry, tonemapped, with the 2D overlay's world lines and its own grid -- into
         // a texture of its own. Submit it every frame it should draw, from OnUpdate (before ImGui shows the texture). GetExtraViewTexture is
         // the last image drawn completely (after a resize the old one, until the new size has been drawn once; null before the first).
@@ -1337,7 +1337,7 @@ namespace Nox
         // jitter instead of blitted, so the grid, gizmo lines, collider wireframes and picking hold still. Costs a depth-only pass.
         void setStableEditorDepth(bool enabled) { m_stableEditorDepth = enabled; }
         bool getStableEditorDepth() const { return m_stableEditorDepth; }
-        // Quality presets (docs/Hybrid_Renderer_Plan_2026-10.md §2), as games offer them: two families of rungs.
+        // Quality presets (docs/plans/Hybrid_Renderer_Plan_2026-10.md §2), as games offer them: two families of rungs.
         // Raster Low / Medium / High: no ray tracing at all (shadow maps, SSAO or GTAO, contact shadows, SSR, the raster probe volume, SSGI
         // on High) -- what a GPU without ray tracing to spare runs. Ray Traced Low / Medium / High / Ultra: the hybrid renderer's rungs
         // (Low: RT sun shadows, the 4 strongest lights a pixel at half ray tracing resolution, screen probes, SSAO, DLSS Performance; up to

@@ -10,7 +10,7 @@
 
 namespace Nox
 {
-    // How the engine reads asset files (docs/Runtime_And_Packaging_Plan_2026-10.md R4): a loose file on disk when there is one,
+    // How the engine reads asset files (docs/plans/Runtime_And_Packaging_Plan_2026-10.md R4): a loose file on disk when there is one,
     // else the entry of a mounted pack file (.npak) that holds it. The editor mounts nothing, so every read is the loose file;
     // a packaged game mounts Game/*.npak over its asset directory and reads assets out of them, only the table of contents
     // staying in memory.

@@ -1,16 +1,18 @@
-# The engine's command-line tests (-DNOX_BUILD_TESTS=ON): no window, no GPU; exit code 0 when every check passed.
+# The engine's command-line tests (-DNOX_BUILD_TESTS=ON): no window, no GPU, written with Catch2; exit code 0 when every check passed.
+# All of them: ctest --test-dir build -C Release. One topic: NoxToolsTest [voxel]. The list: NoxToolsTest --list-tests, --list-tags.
+find_package(Catch2 3 CONFIG REQUIRED)
 
-# NoxNetTest: servers and clients over the loopback and GameNetworkingSockets transports (docs/Networking_Plan_2026-11.md, NET1).
+# NoxNetTest: servers and clients over the loopback and GameNetworkingSockets transports (docs/plans/Networking_Plan_2026-11.md, NET1).
 add_executable(NoxNetTest NetTest.cpp)
-target_link_libraries(NoxNetTest PRIVATE NoxCore)
+target_link_libraries(NoxNetTest PRIVATE NoxCore Catch2::Catch2)
 target_precompile_headers(NoxNetTest PRIVATE "${CMAKE_SOURCE_DIR}/NoxCore/src/NoxPCH.h")
 # Next to NoxEditor.exe, where the DLLs it loads already are (GameNetworkingSockets and its dependencies, copied by vcpkg).
 set_target_properties(NoxNetTest PROPERTIES RUNTIME_OUTPUT_DIRECTORY "$<TARGET_FILE_DIR:NoxEditor>")
 add_dependencies(NoxNetTest NoxEditor)
 
-# NoxToolsTest: the engine console's registry (docs/MCP_Plan_2026-11.md §4) and the MCP protocol layer, without the editor.
+# NoxToolsTest: the engine console's registry (docs/plans/MCP_Plan_2026-11.md §4) and the MCP protocol layer, without the editor.
 add_executable(NoxToolsTest ToolsTest.cpp)
-target_link_libraries(NoxToolsTest PRIVATE NoxCore)
+target_link_libraries(NoxToolsTest PRIVATE NoxCore Catch2::Catch2)
 target_precompile_headers(NoxToolsTest PRIVATE "${CMAKE_SOURCE_DIR}/NoxCore/src/NoxPCH.h")
 set_target_properties(NoxToolsTest PROPERTIES RUNTIME_OUTPUT_DIRECTORY "$<TARGET_FILE_DIR:NoxEditor>")
 add_dependencies(NoxToolsTest NoxEditor)
@@ -41,4 +43,20 @@ if(NOX_WITH_MCP)
     target_include_directories(NoxToolsTest PRIVATE "${CMAKE_SOURCE_DIR}/NoxEditor/src/Mcp" "${CMAKE_SOURCE_DIR}/NoxEditor/src" "${CMAKE_SOURCE_DIR}/Tests"
                                "${CMAKE_SOURCE_DIR}/NoxCore/vendors/cpp-httplib")
     target_compile_definitions(NoxToolsTest PRIVATE NOX_TOOLS_TEST_MCP=1 NOX_TOOLS_TEST_MCP_SERVER=1)
+endif()
+
+# What ctest runs. Each part has a folder of its own: the programs write their log into the working folder.
+function(nox_add_test name target)
+    set(folder "${CMAKE_CURRENT_BINARY_DIR}/run/${name}")
+    file(MAKE_DIRECTORY "${folder}")
+    add_test(NAME ${name} COMMAND ${target} ${ARGN} WORKING_DIRECTORY "${folder}")
+    set_tests_properties(${name} PROPERTIES TIMEOUT 900)
+endfunction()
+nox_add_test(Voxels NoxToolsTest "[voxel]")
+nox_add_test(Editor NoxToolsTest "[editor],[mcp]")
+nox_add_test(Engine NoxToolsTest "~[voxel]~[editor]~[mcp]")
+nox_add_test(Network NoxNetTest)
+# The scripting interface's plain .NET parts.
+if(NOX_DOTNET_EXECUTABLE)
+    nox_add_test(Scripts "${NOX_DOTNET_EXECUTABLE}" run --project "${CMAKE_CURRENT_SOURCE_DIR}/ScriptCoreTests" -c Release)
 endif()

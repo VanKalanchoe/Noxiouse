@@ -1,4 +1,4 @@
-// The irradiance volume (RS5a, docs/Backlog_2026.md "Raster versions of the RT features"; Diffuse GI: Raster Probe Volume): the
+// The irradiance volume (RS5a, docs/archive/Progress_2026.md "Raster versions of the RT features"; Diffuse GI: Raster Probe Volume): the
 // diffuse GI without rays, measured against the screen-probe GI and DDGI. A grid of probes over the Irradiance Volume entity's box (or
 // the whole scene's), lit at runtime the way Enlighten / Frostbite relight precomputed visibility:
 //   - Capture (what a probe sees): six small faces (IrradianceProbeFaceSize) drawn as an unlit G-buffer -- diffuse albedo, emission,

@@ -1,4 +1,4 @@
-// Custom Lit (MaterialShadingModel::CustomLit; docs/Stylized_Rendering_And_Material_Graph_Plan_2026-11.md step 3): what a Material Shader
+// Custom Lit (MaterialShadingModel::CustomLit; docs/plans/Stylized_Rendering_And_Material_Graph_Plan_2026-11.md step 3): what a Material Shader
 // codes against. A Material Shader is a .slang file in the project's Assets (Content Browser > + Add > Material Shader) with two
 // functions:
 //

@@ -1,5 +1,5 @@
 #pragma once
-// The 2D components (docs/2D_Systems_Plan_2026-12.md). Included by Components.h, which declares SpriteRendererComponent and the
+// The 2D components (docs/plans/2D_Systems_Plan_2026-12.md). Included by Components.h, which declares SpriteRendererComponent and the
 // 2D bodies and box / circle colliders. Conventions: the 2D plane is XY with +Y up, an orthographic camera looks down -Z, angles are
 // around Z; sizes and positions are world units (a sprite's pixels become world units by its PixelsPerUnit).
 

@@ -1,5 +1,5 @@
 #pragma once
-// MagicaVoxel .vox files as model sources (docs/Voxel_Plan_2026-11.md §4, VX0): a .vox is a MeshSource like a .gltf, imported with
+// MagicaVoxel .vox files as model sources (docs/plans/Voxel_Plan_2026-11.md §4, VX0): a .vox is a MeshSource like a .gltf, imported with
 // the same dialog and cooked by the same code (MeshImporter::CookMesh / CookSplitMeshes) -- this turns it into what the glTF parser
 // gives them: submeshes (each model's opaque and glass faces), their materials, the node table (a root at the pivot, one node per
 // placed model) and the triangles before cluster building. So Combine / Do Not Combine / file layout work as for a glTF.

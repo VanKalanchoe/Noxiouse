@@ -1,5 +1,5 @@
 #pragma once
-// The project's voxel materials (docs/Voxel_Plan_2026-11.md §5): what a voxel's material id means -- its look (a colour, or block
+// The project's voxel materials (docs/plans/Voxel_Plan_2026-11.md §5): what a voxel's material id means -- its look (a colour, or block
 // textures for 50 cm - 1 m blocks: top / side / bottom), its light, and its gameplay (hardness for brushes, footstep surface). Id 0 is
 // air and always the first entry. Chunk palettes store these ids; a stamped .vox adds entries or maps to the nearest (VoxelStamp.h).
 

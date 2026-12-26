@@ -679,7 +679,7 @@ namespace Nox
                          args.Out[0] = Constant("i.pixelDepth", 1);
                          return true;
                      });
-            // VFX Input Nodes (docs/VFX_And_Volumes_Plan_2026-11.md step V3b)
+            // VFX Input Nodes (docs/plans/VFX_And_Volumes_Plan_2026-11.md step V3b)
             Register("Particle Age", "VFX", {},
                      { V("Age", "Normalized particle lifetime in [0, 1] (0 on non-particle meshes)") }, {},
                      [](EmitArgs& args) { args.Out[0] = Constant("i.particleAge", 1); return true; });

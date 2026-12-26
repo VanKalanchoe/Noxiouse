@@ -156,7 +156,7 @@ namespace Nox
         ApplicationCommandLineArgs CommandLineArgs;
         WindowSpecification WindowSpec;
         bool isEditor = false;
-        // A dedicated server (docs/Networking_Plan_2026-11.md, NET0): no window, no renderer, no audio device; the main loop
+        // A dedicated server (docs/plans/Networking_Plan_2026-11.md, NET0): no window, no renderer, no audio device; the main loop
         // runs at TickRate and sleeps in between (nothing paces it otherwise). Assets load without the GPU (Application::IsHeadless).
         bool Headless = false;
         uint32_t TickRate = 60; // updates a second while headless

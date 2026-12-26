@@ -1,4 +1,4 @@
-// Voxel world collision in Jolt (docs/Voxel_Plan_2026-11.md §7, VX4): the chunk bodies the engine makes (CreateVoxelChunkShape, the
+// Voxel world collision in Jolt (docs/plans/Voxel_Plan_2026-11.md §7, VX4): the chunk bodies the engine makes (CreateVoxelChunkShape, the
 // same function JoltPhysics3DScene::SetVoxelColliders calls) in a Jolt physics system of their own. Rays from above hit the top voxel
 // with its material, falling bodies come to rest on the terrain, and a character controller set up as the engine's (CreateCharacter)
 // walks over chunk seams, a change of material and a one-voxel step without catching, leaving the ground or sinking, standing on the

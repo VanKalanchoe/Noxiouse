@@ -1,5 +1,5 @@
 #pragma once
-// Binary greedy meshing of the voxel world (docs/Voxel_Plan_2026-11.md §1, VX2 part 2; cgerikj/binary-greedy-meshing's algorithm, MIT,
+// Binary greedy meshing of the voxel world (docs/plans/Voxel_Plan_2026-11.md §1, VX2 part 2; cgerikj/binary-greedy-meshing's algorithm, MIT,
 // written here on the chunk format): a chunk is meshed in 2 x 2 x 2 parts of 32^3 voxels. Each part's voxels plus a one-voxel border
 // (34 per axis) become 64-bit column masks per axis; a face exists where a solid bit has an air bit next to it (two shifts and an AND
 // per column), and the faces of one direction, depth and material are merged into rectangles row by row with bit operations. Only faces

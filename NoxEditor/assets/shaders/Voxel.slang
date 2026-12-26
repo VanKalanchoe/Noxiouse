@@ -2,7 +2,7 @@
 #include "VoxelCommon.slang"
 #include "DDGICommon.slang" // (oct_encode: the probe capture's normals, as captureFragMain packs them)
 
-// The voxel world's primary visibility (docs/Voxel_Plan_2026-11.md §5, VX2; Renderer::addVoxelPasses in Passes/VoxelPasses.cpp). Voxel
+// The voxel world's primary visibility (docs/plans/Voxel_Plan_2026-11.md §5, VX2; Renderer::addVoxelPasses in Passes/VoxelPasses.cpp). Voxel
 // pixels go into the same visibility buffer and depth as meshes (VOXEL_VISIBILITY_TAG in .x), so the depth test orders meshes and voxels,
 // the depth pyramid, the meshes' occlusion culling and every later pass see them, and the G-buffer resolve reads their material.
 // Two candidates, measured against each other (Renderer Settings > Voxel Primary Visibility):

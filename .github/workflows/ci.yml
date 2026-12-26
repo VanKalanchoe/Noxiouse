@@ -1,0 +1,105 @@
+# After every push to main: checks the documents, builds the engine and runs every test that needs no window and no graphics card
+# (GitHub's machines have none: nothing here looks at a picture or measures speed).
+name: CI
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  documents:
+    name: Documents
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Links, file list, tables, generated pages
+        run: python scripts/docs.py check
+
+  windows:
+    name: Windows x64 (Release)
+    # Visual Studio 2026, the version the setup scripts use.
+    runs-on: windows-2025-vs2026
+    timeout-minutes: 350
+    env:
+      VULKAN_VERSION: 1.4.363.1
+      NOX_VCPKG_CACHE: C:\vcpkg-cache
+    steps:
+      - name: Checkout with the libraries
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: .NET 10
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Vulkan SDK
+        shell: pwsh
+        run: |
+          $installer = "$env:RUNNER_TEMP\vulkansdk.exe"
+          curl.exe -fSL "https://sdk.lunarg.com/sdk/download/$env:VULKAN_VERSION/windows/vulkansdk-windows-X64-$env:VULKAN_VERSION.exe" -o $installer
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $run = Start-Process $installer -ArgumentList '--root', "C:\VulkanSDK\$env:VULKAN_VERSION", '--accept-licenses', '--default-answer', '--confirm-command', 'install' -Wait -PassThru
+          if ($run.ExitCode -ne 0) { exit $run.ExitCode }
+          "VULKAN_SDK=C:\VulkanSDK\$env:VULKAN_VERSION" >> $env:GITHUB_ENV
+          "C:\VulkanSDK\$env:VULKAN_VERSION\Bin" >> $env:GITHUB_PATH
+
+      # The packages take hours to build the first time. What is built is kept, also when the time runs out: the next run goes on from there.
+      - name: Packages from the last run
+        id: packages
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ env.NOX_VCPKG_CACHE }}
+          key: vcpkg-${{ runner.os }}-${{ hashFiles('scripts/install_windows_dependencies.bat') }}-complete
+          restore-keys: |
+            vcpkg-${{ runner.os }}-${{ hashFiles('scripts/install_windows_dependencies.bat') }}-
+            vcpkg-${{ runner.os }}-
+
+      - name: Packages and SDKs
+        id: install
+        timeout-minutes: 270
+        shell: cmd
+        run: call scripts\install_windows_dependencies.bat
+
+      - name: Keep the packages
+        if: always() && steps.install.outcome != 'skipped' && steps.packages.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ env.NOX_VCPKG_CACHE }}
+          key: vcpkg-${{ runner.os }}-${{ hashFiles('scripts/install_windows_dependencies.bat') }}-${{ steps.install.outcome == 'success' && 'complete' || github.run_id }}
+
+      - name: Configure
+        shell: cmd
+        run: call scripts\setup_windows_build.bat -DNOX_BUILD_TESTS=ON
+
+      - name: Build
+        shell: cmd
+        run: cmake --build build --config Release --parallel
+
+      - name: Test
+        shell: cmd
+        run: ctest --test-dir build -C Release --output-on-failure --no-tests=error
+
+      - name: Logs of the tests
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-logs
+          path: |
+            build/Testing/Temporary/LastTest.log
+            build/**/Nox*Test.log
+          if-no-files-found: ignore

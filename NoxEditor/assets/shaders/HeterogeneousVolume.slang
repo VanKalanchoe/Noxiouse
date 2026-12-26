@@ -1,4 +1,4 @@
-// Heterogeneous Volume Ray-Marcher (docs/VFX_And_Volumes_Plan_2026-11.md step N2):
+// Heterogeneous Volume Ray-Marcher (docs/plans/VFX_And_Volumes_Plan_2026-11.md step N2):
 // Ray-marches cooked FP16 .nvdb volumes (or a procedural fire/smoke vortex when no volume asset is bound)
 // with Beer-Lambert transmittance, Frostbite/UE5 analytical scattering integration, physical blackbody
 // temperature emission, Henyey-Greenstein phase, sun self-shadowing, IGN temporal jitter & Reverse-Z occlusion.

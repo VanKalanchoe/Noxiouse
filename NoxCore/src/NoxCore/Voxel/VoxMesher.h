@@ -1,5 +1,5 @@
 #pragma once
-// A MagicaVoxel scene (VoxReader) as triangle meshes (docs/Voxel_Plan_2026-11.md §4, VX0): per model its visible faces, merged into
+// A MagicaVoxel scene (VoxReader) as triangle meshes (docs/plans/Voxel_Plan_2026-11.md §4, VX0): per model its visible faces, merged into
 // rectangles per palette entry (greedy meshing), opaque and transparent apart; per placed model a node with its transform. In the
 // engine's axes (Y up: MagicaVoxel's x, y, z become x, z, -y -- a rotation, so nothing is mirrored) and in voxels (one voxel = 1;
 // the import scale makes that the voxel size).

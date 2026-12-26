@@ -1,5 +1,5 @@
 #pragma once
-// The editor's 2D tools in the viewport (docs/2D_Systems_Plan_2026-12.md): painting a tilemap's cells, dragging the points of a polygon
+// The editor's 2D tools in the viewport (docs/plans/2D_Systems_Plan_2026-12.md): painting a tilemap's cells, dragging the points of a polygon
 // collider / light occluder / line, and the outlines of what 2D entities do (colliders, camera limits and view, light radius, emission
 // shapes, joints). Editor state only, not saved. The viewport's canvas (EditorViewport.cpp) asks it first for the left button and lets
 // it draw over the picture; the settings are shown by the Tile Palette window and the Inspector's 2D cards.

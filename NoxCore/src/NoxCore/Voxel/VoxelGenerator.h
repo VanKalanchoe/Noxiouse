@@ -1,5 +1,5 @@
 #pragma once
-// The voxel world's generator (docs/Voxel_Plan_2026-11.md §5, §3a, §3b; VX1): FastNoise2 node trees -- the encoded strings its Node
+// The voxel world's generator (docs/plans/Voxel_Plan_2026-11.md §5, §3a, §3b; VX1): FastNoise2 node trees -- the encoded strings its Node
 // Editor makes -- turned into chunks. Two layers:
 //   public: the shape (a 2D height tree, a 3D cave tree carving below the surface) and the surface materials by depth (surface,
 //           subsurface, bulk); every machine generates it.

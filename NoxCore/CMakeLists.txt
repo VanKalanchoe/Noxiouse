@@ -39,7 +39,7 @@ set(OFFSETALLOCATOR_SOURCES "${OFFSETALLOCATOR_DIR}/offsetAllocator.cpp")
 set(BC7ENC_DIR "${CMAKE_CURRENT_SOURCE_DIR}/vendors/bc7enc_rdo")
 set(BC7ENC_SOURCES "${BC7ENC_DIR}/bc7enc.cpp" "${BC7ENC_DIR}/rgbcx.cpp") # rgbcx: BC4 / BC5 for grayscale and normal maps
 
-# HLOD building (docs/Engine_Architecture_Plan_2026.md §5.13.2): xatlas lays out the HLOD's UV atlas, bcdec decodes BC1-BC7 textures
+# HLOD building (docs/plans/Engine_Architecture_Plan_2026.md §5.13.2): xatlas lays out the HLOD's UV atlas, bcdec decodes BC1-BC7 textures
 # on the CPU to bake the source materials (header-only, implemented in Scene/HLODBuilder.cpp).
 set(XATLAS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/vendors/xatlas/source/xatlas")
 set(XATLAS_SOURCES "${XATLAS_DIR}/xatlas.cpp")
@@ -96,7 +96,7 @@ target_include_directories(${PROJECT_NAME} PRIVATE ${CLUSTERLOD_DIR})
 target_link_libraries(${PROJECT_NAME} PRIVATE FastNoise2 libzstd_static)
 target_link_libraries(${PROJECT_NAME} PUBLIC unordered_dense::unordered_dense)
 
-# Navigation Mesh backends (NAV0 -- docs/Splines_And_Navigation_Plan_2026-12.md):
+# Navigation Mesh backends (NAV0 -- docs/plans/Splines_And_Navigation_Plan_2026-12.md):
 # Recast/Detour (3D baker + unified runtime + TileCache + Crowd) and Clipper2 (exact 2D polygon baker).
 # Built as static libraries and linked PRIVATE to NoxCore so zero third-party headers leak outside Navigation/Backends/.
 set(RECAST_DIR "${CMAKE_CURRENT_SOURCE_DIR}/vendors/recastnavigation")
@@ -126,7 +126,7 @@ set_target_properties(NoxClipper2 PROPERTIES CXX_STANDARD 17)
 target_link_libraries(${PROJECT_NAME} PRIVATE NoxRecastNav NoxClipper2)
 
 # -----------------------------------------------------------------------------
-# Profiling (docs/Engine_Architecture_Plan_2026.md 5.1)
+# Profiling (docs/plans/Engine_Architecture_Plan_2026.md 5.1)
 # -----------------------------------------------------------------------------
 option(NOX_PROFILE_STATS "Build the in-engine Nox Stats profiler (F3 overlay)" ON)
 option(NOX_ENABLE_TRACY "Build with the Tracy profiler client (connect with Tracy GUI v0.14.1)" OFF)
@@ -163,7 +163,7 @@ target_compile_definitions(${PROJECT_NAME} PUBLIC
     NOX_DIST=$<BOOL:${NOX_DIST}>
 )
 
-# Large world coordinates (docs/Engine_Architecture_Plan_2026.md §5.14a): world positions are double precision, and glm's
+# Large world coordinates (docs/plans/Engine_Architecture_Plan_2026.md §5.14a): world positions are double precision, and glm's
 # conversions between double and float (and between vector / matrix sizes) are explicit, so no world position loses its
 # precision silently -- every narrowing is written out (Unreal's FVector3f(FVector) is explicit for the same reason).
 target_compile_definitions(${PROJECT_NAME} PUBLIC GLM_FORCE_EXPLICIT_CTOR)

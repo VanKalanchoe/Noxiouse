@@ -1,5 +1,5 @@
 // Offline unit tests for Navigation Mesh (NAV0: Recast 3D + Clipper2 2D + Detour runtime + TileCache + NOXNAV01 Zstd)
-// -- docs/Splines_And_Navigation_Plan_2026-12.md.
+// -- docs/plans/Splines_And_Navigation_Plan_2026-12.md.
 #include "NoxCore/Navigation/NavWorld.h"
 #include "NoxCore/Navigation/NavSplineBridge.h"
 #include "NoxCore/Reflection/ComponentReflection.h"

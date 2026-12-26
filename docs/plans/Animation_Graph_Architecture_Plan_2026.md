@@ -12,7 +12,7 @@
 
 ## 1. Collaboration Contract
 
-Inherits §1 of `docs/RayTracing_Architecture_Plan_2026.md` and §2 of `docs/Engine_Architecture_Plan_2026.md`
+Inherits §1 of `docs/plans/RayTracing_Architecture_Plan_2026.md` and §2 of `docs/plans/Engine_Architecture_Plan_2026.md`
 in full (execution policy, phase gates, no-compatibility-code, class layout, module boundaries, Release-only
 performance measurement). The points that matter most for this plan:
 

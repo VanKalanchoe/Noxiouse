@@ -1,4 +1,4 @@
-// The voxel world's passes (docs/Voxel_Plan_2026-11.md §5 GPU side, VX2; shaders Voxel.slang + VoxelCommon.slang): uploads of the scene's
+// The voxel world's passes (docs/plans/Voxel_Plan_2026-11.md §5 GPU side, VX2; shaders Voxel.slang + VoxelCommon.slang): uploads of the scene's
 // voxel world (Voxel/VoxelSceneWorld.h packs it on a worker thread), and its primary visibility into the visibility buffer and depth --
 // candidate (a) brick boxes in the meshes' two culling phases, or candidate (b) compute rays -- which the G-buffer resolve turns into
 // G-buffer pixels like any mesh's. Nothing is recorded or allocated while the scene has no Voxel World component.

@@ -79,7 +79,7 @@ namespace Nox
         float Radius = 0.0f; // the asset's bounding sphere (world units)
     };
 
-    // Rendered previews of assets (docs/Editor_Features_Plan_2026-10.md B1 / B2), drawn by the renderer's extra views
+    // Rendered previews of assets (docs/plans/Editor_Features_Plan_2026-10.md B1 / B2), drawn by the renderer's extra views
     // (Renderer::SubmitExtraView with preview on). The asset is placed on a preview stage 10 km below the world -- out of every
     // camera's sight, and the preview views trace no shadow rays, so the scene above casts nothing on it -- and a camera framing it
     // from the front right draws it raster only, lit by the scene's lights and environment.

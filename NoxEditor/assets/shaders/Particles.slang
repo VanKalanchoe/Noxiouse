@@ -1,4 +1,4 @@
-// Particles (docs/Hybrid_Renderer_Plan_2026-10.md §6 V1 / V2): one camera-facing quad per particle of a ParticleEmitterComponent
+// Particles (docs/plans/Hybrid_Renderer_Plan_2026-10.md §6 V1 / V2): one camera-facing quad per particle of a ParticleEmitterComponent
 // (simulated on the CPU, Scene/ParticleSystem.cpp), 32 particles per mesh workgroup, blended over the lit HDR scene after the
 // forward pass.
 //

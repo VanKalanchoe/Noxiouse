@@ -1,64 +1,62 @@
 # Noxiouse
 
-A 3D game engine and editor written from scratch in C++20 on Vulkan 1.4.
+[![CI](https://github.com/VanKalanchoe/Noxiouse/actions/workflows/ci.yml/badge.svg)](https://github.com/VanKalanchoe/Noxiouse/actions/workflows/ci.yml)
 
-- **NoxCore** (engine library): NRI, a thin graphics layer over Vulkan (bindless through `VK_EXT_descriptor_heap`); a render
-  graph; a GPU scene with GPU culling and cluster LOD; a visibility-buffer + deferred renderer with ray-traced shadows,
-  reflections and AO, GI (DDGI, screen probes, ReSTIR GI), ReSTIR DI, a path tracer with ReSTIR PT, NRD denoising, DLSS /
-  DLSS-RR and TAA; EnTT scenes, prefabs, animation graphs and timelines; Jolt (3D) and Box2D (2D) physics; C# scripting
-  through Coral on .NET 9; a Taskflow job system.
-- **NoxEditor**: the editor.
-- **NoxRuntime**: the standalone player, also used by File > Package Game.
-- **NoxScriptCore**: the C# API for game scripts.
+A game engine and editor written from scratch in C++20, with C# for games. Vulkan 1.4 and Direct3D 12 on Windows, Metal on macOS.
+
+| Folder | What it is |
+|---|---|
+| `NoxCore` | The engine: renderer (raster and ray traced), scenes, 2D and 3D physics, animation, audio, voxel worlds, assets, networking |
+| `NoxEditor` | The editor |
+| `NoxRuntime` | Plays a project without the editor; File > Package Game builds games with it |
+| `NoxScriptCore` | The C# interface for game scripts (.NET 10) |
+| `NoxMcp` | Lets AI tools read and use the running editor or game; off until switched on |
+| `Tests` | Tests without a window or a graphics card |
+| `NoxCore/vendors` | Libraries. Our own: NoxRHI (graphics), NoxUI (interface), NoxAudio, NoxNet, NoxTasks, NoxMCP |
 
 ## Documentation
 
-| File | What it covers |
-|---|---|
-| `PROJECT_CONTEXT.md` | Overview, directory map, frame flow, current features, design rules |
-| `architecture.md` | NRI, descriptor heaps, render graph, GPU scene, job system |
-| `GEMINI.md` | Rules for coding agents working in this repo |
-| `docs/Status_Audit_2026-10.md` | What is built and what is open, checked against the code |
-| `docs/Backlog_2026.md` | Index of open work |
-| `docs/Engine_Architecture_Plan_2026.md` | Threading, render graph, GPU scene, memory, streaming, profiling (with measurements) |
-| `docs/RayTracing_Architecture_Plan_2026.md` | Lighting, GI, denoising, DLSS, path tracer |
-| `docs/Hybrid_Renderer_Plan_2026-10.md` | Hybrid renderer quality levels, procedural sky, VFX |
-| `docs/Scripting_Architecture_and_Status.md` | C# scripting |
-| `docs/Animation_Graph_Architecture_Plan_2026.md`, `docs/Prefab_Architecture_Plan_2026.md`, `docs/Units_And_World_Tools_Plan_2026.md`, `docs/Runtime_And_Packaging_Plan_2026-10.md`, `docs/Editor_Features_Plan_2026-10.md` | Feature plans with status logs |
+- **Using the engine:** open `docs-site/manual.html` in a browser.
+- **How the code works:** `docs-site/index.html` (technical pages, a list of every file) and [docs/Architecture.md](docs/Architecture.md).
+- **What changed:** [CHANGELOG.md](CHANGELOG.md). **What is open:** [docs/Backlog.md](docs/Backlog.md).
+- **All documents and plans:** [docs/README.md](docs/README.md).
 
-## Building (Windows)
+## Building on Windows
 
-The setup scripts target Windows with Visual Studio 2026 and ClangCL.
+1. Install [Visual Studio 2026](https://visualstudio.microsoft.com/) with *Desktop development with C++* and the *C++ Clang tools for Windows*, the
+   [Vulkan SDK](https://vulkan.lunarg.com/) 1.4.363.1 or newer and the [.NET 10 SDK](https://dotnet.microsoft.com/download).
+2. Get the code with its libraries:
 
-1. Install the **Vulkan SDK 1.4.350 or newer** (CMake requires it) and the **.NET 9 SDK** (the editor build runs
-   `dotnet build` for `NoxScriptCore`).
-2. Fetch the git submodules in `NoxCore/vendors/` (taskflow, imgui, ImGuizmo, tinygltf, meshoptimizer, msdf-atlas-gen,
-   JoltPhysics, tracy, OffsetAllocator, bc7enc_rdo, VulkanMemoryAllocator-Hpp, xatlas, bcdec, miniaudio): `git submodule update --init`.
-3. Run `scripts/install_windows_dependencies.bat`. It installs vcpkg into `NoxCore/vendors/vcpkg` and the vcpkg packages
-   (SDL3, GLM, EnTT, spdlog, xxHash, yaml-cpp, Box2D, stb, KTX, tinyobjloader, ...), and downloads Slang, Steam Audio, NVIDIA Streamline,
-   NRD, the RTXDI library and filewatch into `NoxCore/vendors/`.
-4. Put [imgui-node-editor](https://github.com/thedmd/imgui-node-editor) (master) in `NoxCore/vendors/imgui-node-editor`. The
-   script does not fetch it; `NoxCore/CMakeLists.txt` lists the files it compiles, including `utilities/drawing.cpp` and
-   `utilities/widgets.cpp` from its blueprints example.
-5. Run `scripts/setup_windows_build.bat` to configure into `build/`, then build. Coral is fetched by CMake
-   (`NoxCore/CMake/Dependencies.cmake`).
+   ```
+   git clone --recursive https://github.com/VanKalanchoe/Noxiouse.git
+   ```
 
-CMake options:
+3. Run `scripts/install_windows_dependencies.bat`. It builds the packages with vcpkg and downloads the SDKs (Slang, Streamline, NRD, RTXDI, Steam
+   Audio, Agility SDK) into `NoxCore/vendors`. The first time takes long, hours on a slow computer.
+4. Run `scripts/setup_windows_build.bat`. It writes the Visual Studio solution into `build/`.
+5. Build **NoxEditor** in the *Release* configuration, and **NoxRuntime** for playing and packaging games.
 
-| Option | Default | Effect |
+On macOS: `scripts/install_macos_dependencies.sh`, then `scripts/setup_macos_build.sh`.
+
+| CMake option | Default | Effect |
 |---|---|---|
-| `NOX_BUILD_RUNTIME` | `OFF` | Also build `NoxRuntime` (needed for File > Package Game). |
-| `NOX_DIST` | `OFF` | Shipping runtime: no console, no profiler, log in the user's folder. Use with the Release configuration; turns `NOX_BUILD_RUNTIME` on. |
-| `NOX_PROFILE_STATS` | `ON` | The Nox Stats overlay (F3). |
-| `NOX_ENABLE_TRACY` | `OFF` | Tracy profiler client. |
+| `NOX_BUILD_RUNTIME` | `ON` | Build NoxRuntime |
+| `NOX_BUILD_TESTS` | `OFF` | Build the tests (`scripts/setup_windows_build_test.bat` switches it on) |
+| `NOX_WITH_MCP` | `ON` | Build the MCP server |
+| `NOX_DIST` | `OFF` | Shipping runtime: no console, no profiler, the log in the user's folder. Use it with *Release* |
+| `NOX_PROFILE_STATS` | `ON` | The statistics overlay (F3) |
+| `NOX_ENABLE_TRACY` | `OFF` | Tracy profiler client |
 
-Run the editor from `NoxEditor/` as the working directory (Visual Studio is set up that way) and open
-a project (pass its `.nproj` on the command line, or make one in the Project Manager: **New Project > Basic**). `NoxRuntime <project.nproj>` plays a
-project's start scene. Timings are only compared in Release builds.
+## Running
 
-Command-line switches start with `--` and can go anywhere on the line, before or after the project file: `--vk` / `--vulkan`
-(the default) or `--dx12` / `--d3d12` (Windows) pick the graphics API (the last one given wins), `--windowed` keeps the runtime in
-a window. The first argument that is not a switch is the project file; with none, the editor shows its project picker.
+Start NoxEditor from Visual Studio; the Project Manager opens: **New Project > Basic**. `NoxRuntime <project.nproj>` plays a project's start scene.
+Switches start with `--`: `--vk` (the default on Windows) or `--dx12` choose the graphics API, `--windowed` keeps the game in a window,
+`NoxEditor --import <project.nproj>` cooks changed assets without a window.
+
+## Tests
+
+`ctest --test-dir build -C Release` runs everything. The C++ tests use [Catch2](https://github.com/catchorg/Catch2); one topic:
+`NoxToolsTest [voxel]`, one test: `NoxToolsTest "Audio"`, the list: `NoxToolsTest --list-tests`. GitHub runs them after every push to `main`.
 
 ## Third-Party Notices
 

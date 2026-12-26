@@ -1,5 +1,5 @@
 #pragma once
-// What the voxel world's meshes are built from, kept for edits (docs/Voxel_Plan_2026-11.md §5 / §7, VX4 / VX5): every 32^3 part's
+// What the voxel world's meshes are built from, kept for edits (docs/plans/Voxel_Plan_2026-11.md §5 / §7, VX4 / VX5): every 32^3 part's
 // rectangles from the binary greedy mesher and the corner set over all of them (a rectangle's edge is split wherever another
 // rectangle's corner lies on it: watertight, no T-junctions, also across parts and chunks). The collision (VoxelCollision, per chunk) and
 // the chunk meshes (Renderer/VoxelChunkMeshes, per part) both build their triangles from it, so both stay the same as a full build

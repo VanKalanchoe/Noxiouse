@@ -70,7 +70,7 @@ namespace Nox::Mcp
         };
         constexpr TestSuite Suites[] = {
             { "tools", "NoxToolsTest", "the console, the MCP protocol, component checks, materials, graphs, build diagnostics" },
-            { "network", "NoxNetTest", "sessions, replication, prediction, relevancy, lag compensation (--offline: no sockets)" },
+            { "network", "NoxNetTest", "sessions, replication, prediction, relevancy, lag compensation (\"~[udp]\": no sockets)" },
         };
 
         struct TestRun
@@ -342,16 +342,16 @@ namespace Nox::Mcp
                     run->Log = logs / (name + ".log");
                     const bool offline = name == "network" && arguments.value("offline", false);
 #ifdef _WIN32
-                    std::string command = std::format("cd /d \"{}\" && \"{}\"{} > \"{}\" 2>&1", directory.string(), executable.string(), offline ? " --offline" : "",
+                    std::string command = std::format("cd /d \"{}\" && \"{}\"{} > \"{}\" 2>&1", directory.string(), executable.string(), offline ? " \"~[udp]\"" : "",
                                                       run->Log.string());
                     command = "\"" + command + "\""; // (cmd /c drops the outer quotes)
 #else
-                    std::string command = std::format("cd \"{}\" && \"{}\"{} > \"{}\" 2>&1", directory.string(), executable.string(), offline ? " --offline" : "",
+                    std::string command = std::format("cd \"{}\" && \"{}\"{} > \"{}\" 2>&1", directory.string(), executable.string(), offline ? " \"~[udp]\"" : "",
                                                       run->Log.string());
 #endif
                     run->Started = Now();
                     run->Process = std::async(std::launch::async, [command]() { return std::system(command.c_str()); });
-                    NOX_CORE_INFO("MCP: running {}{}", executableName, offline ? " --offline" : "");
+                    NOX_CORE_INFO("MCP: running {}{}", executableName, offline ? " without the socket tests" : "");
                 }
                 const double start = Now();
                 const double timeout = arguments.value("timeout", 45.0);

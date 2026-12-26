@@ -1,5 +1,5 @@
 #pragma once
-// A world generator as people write it (docs/Voxel_World_Generator_Plan_2026-12.md): the data of a World Generator asset (.nvoxgen,
+// A world generator as people write it (docs/plans/Voxel_World_Generator_Plan_2026-12.md): the data of a World Generator asset (.nvoxgen,
 // YAML) -- the land's colours, its biomes with their share of the world, what grows in them (MagicaVoxel models scattered by the seed),
 // rivers and water, landmarks (a house), caves and hidden ores. Everything is in metres and names; VoxelBiomeTerrain turns it into voxels.
 //

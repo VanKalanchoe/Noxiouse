@@ -1,5 +1,5 @@
 #pragma once
-// A MagicaVoxel scene stamped into the voxel world (docs/Voxel_Plan_2026-11.md §5, VX1): every visible model's voxels written at its
+// A MagicaVoxel scene stamped into the voxel world (docs/plans/Voxel_Plan_2026-11.md §5, VX1): every visible model's voxels written at its
 // place in the scene graph, one .vox voxel = one world voxel, in engine axes (MagicaVoxel's x, y, z become x, z, -y, as for meshes:
 // VoxMesher.h). Its palette entries become voxel materials: new table entries, or the nearest material the table already has.
 // Air in the model leaves the world's voxels as they are.

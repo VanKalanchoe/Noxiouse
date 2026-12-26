@@ -28,8 +28,9 @@ target_precompile_headers(${PROJECT_NAME} PRIVATE "${CMAKE_SOURCE_DIR}/NoxCore/s
 
 target_include_directories(${PROJECT_NAME} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src" "${CMAKE_CURRENT_SOURCE_DIR}")
 
+# (PATHS: the folders below only when the PATH has none; a dotnet in the user folder may be an older one)
 find_program(NOX_DOTNET_EXECUTABLE dotnet
-    HINTS
+    PATHS
         /usr/local/share/dotnet
         /opt/homebrew/bin
         "$ENV{HOME}/.dotnet"

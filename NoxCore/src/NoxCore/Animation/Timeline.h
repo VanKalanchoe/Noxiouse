@@ -12,7 +12,7 @@ namespace Nox
 {
     struct TypeDesc;
     struct FieldDesc;
-    // A sequencer timeline (docs/Editor_Features_Plan_2026-10.md A8; UE's Sequencer, Unity's Timeline, Godot's AnimationPlayer):
+    // A sequencer timeline (docs/plans/Editor_Features_Plan_2026-10.md A8; UE's Sequencer, Unity's Timeline, Godot's AnimationPlayer):
     // tracks of keyed entity properties over time -- doors, elevators, light flicker, camera moves, cutscenes. A
     // TimelinePlayerComponent plays it on its entity. A track's target is found from the player by a path of entity names ("" the
     // player itself, "Door/Hinge" its child Door's child Hinge), so one timeline drives every copy of a prefab.

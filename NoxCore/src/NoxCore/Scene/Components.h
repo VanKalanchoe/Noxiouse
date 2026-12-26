@@ -265,7 +265,7 @@ namespace Nox
         ModelNodeComponent(const ModelNodeComponent&) = default;
     };
 
-    // One field of one component of one entity of a prefab instance that differs from the prefab (docs/Prefab_Architecture_Plan_2026.md
+    // One field of one component of one entity of a prefab instance that differs from the prefab (docs/plans/Prefab_Architecture_Plan_2026.md
     // P5). Found by comparing the entity's serialized components with the prefab's, so it works for every component; applied by
     // patching the prefab's text before the entities are built.
     struct PrefabPropertyOverride
@@ -309,7 +309,7 @@ namespace Nox
         std::vector<PrefabNestedChange> Nested; // instances inside the inner one
     };
 
-    // Root of a prefab instance placed in a scene (Stage C, docs/Prefab_Architecture_Plan_2026.md): the entities of the
+    // Root of a prefab instance placed in a scene (Stage C, docs/plans/Prefab_Architecture_Plan_2026.md): the entities of the
     // prefab (.nprefab) are spawned from the asset once it is loaded (PrefabInstance::SpawnPending), and only this component,
     // the root's own name/transform/parent/folder are saved for them.
     struct PrefabInstanceComponent
@@ -565,7 +565,7 @@ namespace Nox
         bool Playing = true;
 
         // Drives the skeleton through a compiled NodeGraph (.nanimgraph) instead of Animator's single clip --
-        // see docs/Animation_Graph_Architecture_Plan_2026.md. A mode on this component rather than a separate
+        // see docs/plans/Animation_Graph_Architecture_Plan_2026.md. A mode on this component rather than a separate
         // component type (matching UE5's AnimationSingleNode/AnimationBlueprint split on USkeletalMeshComponent):
         // it needs the exact same Skeleton/NodeEntities/Playing/SkinMatrices machinery Animator already has,
         // including the joint-entity-driven skinning path real imported skeletal meshes use, so duplicating all
@@ -653,7 +653,7 @@ namespace Nox
         }
     };
 
-    // A sound on an entity (docs/Audio_Architecture_Plan_2026.md §4; Unity's AudioSource, Unreal's Audio Component): plays its Sound --
+    // A sound on an entity (docs/plans/Audio_Architecture_Plan_2026.md §4; Unity's AudioSource, Unreal's Audio Component): plays its Sound --
     // an Audio Clip, or an Audio Graph -- in Play and Simulate, from the start (Play On Start) or when a script calls Play, at the entity's
     // position, panned and attenuated around the listener (3D) or as it is (2D: music, UI). Distances are in meters, whatever the
     // world unit. An audio graph's parameters are its defaults unless overridden here (saved, like the Animator's) or set by scripts.
@@ -725,7 +725,7 @@ namespace Nox
         bool Listening = true; // (a member: entt keeps no instances of empty types)
     };
 
-    // A box where sound changes (docs/Audio_Architecture_Plan_2026.md §4; Unreal's Audio Volume, Godot's Area3D reverb bus): 3D sounds
+    // A box where sound changes (docs/plans/Audio_Architecture_Plan_2026.md §4; Unreal's Audio Volume, Godot's Area3D reverb bus): 3D sounds
     // inside it send to its Reverb Bus, and between inside and outside sounds are turned down and muffled -- a room's walls. A sound
     // inside heard from outside gets the Interior volume and low pass; a sound outside heard from inside gets the Exterior ones.
     // Overlapping volumes: the highest Priority counts. The box is HalfExtents in the entity's space (it moves, turns and scales with
@@ -744,7 +744,7 @@ namespace Nox
     };
 
     // Unreal's Post Process Volume: the post effects and outlines (PostProcessSettings) for the whole scene (Unbound) or while the camera
-    // is inside the box (HalfExtents in the entity's space). Of the volumes that apply, the highest Priority wins (no blending yet); none:
+    // is inside the box (HalfExtents in the entity's space). Of the volumes that apply, the highest Priority comes last, over the others by its Blend Weight; none:
     // the editor's Renderer Settings. Saved with the scene, so they ship with the game (Scene::SubmitPostProcess each frame).
     struct PostProcessVolumeComponent
     {
@@ -756,7 +756,7 @@ namespace Nox
         PostProcessSettings Settings;
     };
 
-    // A box whose acoustics are baked (docs/Audio_Architecture_Plan_2026.md §11 "A4c as built"; Steam Audio's Probe Batch, as its
+    // A box whose acoustics are baked (docs/plans/Audio_Architecture_Plan_2026.md §11 "A4c as built"; Steam Audio's Probe Batch, as its
     // Unity and Unreal plugins have it): sound probes over the floors inside it, the reverb heard at each (the Acoustic Reverb effect
     // applies the one where the listener is) and the paths between them (sounds with Pathing find their way around corners). The
     // Inspector's Bake writes BakedData (.nacoustics); the box is HalfExtents in the entity's space, and the bake keeps the box it
@@ -769,7 +769,7 @@ namespace Nox
         AssetHandle BakedData = 0; // AcousticData
     };
 
-    // A particle emitter (docs/Hybrid_Renderer_Plan_2026-10.md §6, V1 / V2): particles spawned around the entity and simulated on
+    // A particle emitter (docs/plans/Hybrid_Renderer_Plan_2026-10.md §6, V1 / V2): particles spawned around the entity and simulated on
     // the CPU (Scene/ParticleSystem.h: gravity, drag, spin), drawn as camera-facing quads -- a texture (a flipbook sheet of
     // columns x rows frames) or soft round dots -- added (fire, sparks) or alpha blended (smoke, dust), optionally lit by the
     // scene's lights and environment, faded where they meet geometry. Runs in Edit, Simulate and Play.
@@ -894,7 +894,7 @@ namespace Nox
         AssetHandle BurstSound = 0;     // an AudioClip or an AudioGraph
         float BurstSoundVolume = 1.0f;
 
-        // GPU VFX Module Stack (docs/VFX_And_Volumes_Plan_2026-11.md step V2, active when GpuSimulated = true).
+        // GPU VFX Module Stack (docs/plans/VFX_And_Volumes_Plan_2026-11.md step V2, active when GpuSimulated = true).
         bool CurlNoiseEnabled = false;
         float CurlNoiseStrength = 4.0f;      // m/s^2
         float CurlNoiseFrequency = 1.5f;     // cycles per meter
@@ -920,7 +920,7 @@ namespace Nox
 
         float MeshSurfaceNormalSpeed = 0.5f; // m/s initial push along vertex normal when Shape == MeshSurface
 
-        // GPU Mesh Particles (docs/VFX_And_Volumes_Plan_2026-11.md step V3b, active when GpuSimulated = true).
+        // GPU Mesh Particles (docs/plans/VFX_And_Volumes_Plan_2026-11.md step V3b, active when GpuSimulated = true).
         ParticleRenderMode RenderMode = ParticleRenderMode::Sprite;
         AssetHandle ParticleMesh = 0;        // optional Mesh asset (0: procedural 3D crystal shard)
         bool AlignToVelocity = false;        // orient along the flight direction (a sprite: its picture's up; no spin then)
@@ -944,7 +944,7 @@ namespace Nox
         float Time = 0.0f;
     };
 
-    // Camera-facing Ribbon / Trail VFX (docs/VFX_And_Volumes_Plan_2026-11.md step V3a): sword slashes, projectile trails, magic ribbons.
+    // Camera-facing Ribbon / Trail VFX (docs/plans/VFX_And_Volumes_Plan_2026-11.md step V3a): sword slashes, projectile trails, magic ribbons.
     struct TrailRendererComponent
     {
         bool Emitting = true;
@@ -968,7 +968,7 @@ namespace Nox
         TrailRendererComponent(const TrailRendererComponent&) = default;
     };
 
-    // A -> B Lightning Bolt / Laser Beam VFX (docs/VFX_And_Volumes_Plan_2026-11.md step V3a).
+    // A -> B Lightning Bolt / Laser Beam VFX (docs/plans/VFX_And_Volumes_Plan_2026-11.md step V3a).
     struct BeamRendererComponent
     {
         bool Enabled = true;
@@ -994,7 +994,7 @@ namespace Nox
         BeamRendererComponent(const BeamRendererComponent&) = default;
     };
 
-    // Projected Decal VFX (docs/VFX_And_Volumes_Plan_2026-11.md step V3a): ground runes, scorch marks, magic circles.
+    // Projected Decal VFX (docs/plans/VFX_And_Volumes_Plan_2026-11.md step V3a): ground runes, scorch marks, magic circles.
     // Projects along the entity's local -Y axis onto any solid surface inside its Size box.
     struct DecalComponent
     {
@@ -1018,7 +1018,7 @@ namespace Nox
         PortalSwirl   = 2  // swirling lens vortex distortion
     };
 
-    // Screen-Space Distortion VFX (docs/VFX_And_Volumes_Plan_2026-11.md step V3b): shockwaves, heat haze, portal warping.
+    // Screen-Space Distortion VFX (docs/plans/VFX_And_Volumes_Plan_2026-11.md step V3b): shockwaves, heat haze, portal warping.
     struct DistortionComponent
     {
         bool Enabled = true;
@@ -1035,7 +1035,7 @@ namespace Nox
         DistortionComponent(const DistortionComponent&) = default;
     };
 
-    // Heterogeneous Volume Renderer (docs/VFX_And_Volumes_Plan_2026-11.md step N2):
+    // Heterogeneous Volume Renderer (docs/plans/VFX_And_Volumes_Plan_2026-11.md step N2):
     // Ray-marches cooked .nvdb / OpenVDB .vdb volumes (or a built-in procedural fire/smoke vortex when empty)
     // with Beer-Lambert transmittance, blackbody fire emission, Henyey-Greenstein scattering & Reverse-Z occlusion.
     struct VolumeComponent
@@ -1068,7 +1068,7 @@ namespace Nox
         Cylinder = 2
     };
 
-    // Local Volumetric Fog Volume (docs/VFX_And_Volumes_Plan_2026-11.md step N3):
+    // Local Volumetric Fog Volume (docs/plans/VFX_And_Volumes_Plan_2026-11.md step N3):
     // Injected directly into VolumetricFog.slang froxels (catches real sun shafts, point/spot lights & sky IBL)
     // for glowing magic mist, portal auras, and dungeon fog.
     struct LocalFogVolumeComponent
@@ -1107,7 +1107,7 @@ namespace Nox
         WaterComponent(const WaterComponent&) = default;
     };
 
-    // Voxel World (docs/Voxel_Plan_2026-11.md, VX2): the scene's voxel world -- terrain generated in a region around the world origin and
+    // Voxel World (docs/plans/Voxel_Plan_2026-11.md, VX2): the scene's voxel world -- terrain generated in a region around the world origin and
     // a MagicaVoxel model stamped into it, drawn by the voxel passes into the same visibility buffer and G-buffer as meshes. Opt-in: a
     // scene without one records no voxel pass and allocates nothing. The world sits on the world's own grid (voxel 0 at the origin): the
     // entity's transform does not move it. One per scene for now (the first enabled one is drawn). Built on a worker thread when the
@@ -1207,7 +1207,7 @@ namespace Nox
         std::unordered_map<std::string, glm::vec4> ColorParams;
     };
 
-    // Unified Multi-Layer VFX Component (.nvfx, docs/VFX_And_Volumes_Plan_2026-11.md step V4).
+    // Unified Multi-Layer VFX Component (.nvfx, docs/plans/VFX_And_Volumes_Plan_2026-11.md step V4).
     // Plays a reusable VfxAsset containing any combination of GPU particles, ribbons/trails,
     // lightning beams, projected decals, screen-space distortion, heterogeneous volumes,
     // local volumetric fog, and dynamic point lights.
@@ -1626,7 +1626,7 @@ namespace Nox
     {
         // Defaults follow Unreal's third-person character (its centimeters as meters): capsule 34 cm x 176 cm, 45 cm steps,
         // 44.8 degree slopes, gravity x1.75, air control 0.35, 20.5 m/s^2 acceleration (2048 cm/s^2) and 20 m/s^2 braking.
-        // Lengths go through WorldUnits so this stays the same real-world size whatever the project's world unit is (docs/Units_And_World_Tools_Plan_2026.md, U6).
+        // Lengths go through WorldUnits so this stays the same real-world size whatever the project's world unit is (docs/plans/Units_And_World_Tools_Plan_2026.md, U6).
         float Radius = WorldUnits::FromMeters(0.34f);
         float Height = WorldUnits::FromMeters(1.08f); // length of the straight part between the two caps; total height = Height + 2 * Radius
         float StepHeight = WorldUnits::FromMeters(0.45f);
@@ -1724,7 +1724,7 @@ namespace Nox
         float LoadingRangeScale = 1.0f; // times the grid's loading range (Unreal's FStreamingSourceShape::LoadingRangeScale)
     };
 
-    // Replication (docs/Networking_Plan_2026-11.md, NET2; Unreal's bReplicates): the entity exists on the server and on its clients,
+    // Replication (docs/plans/Networking_Plan_2026-11.md, NET2; Unreal's bReplicates): the entity exists on the server and on its clients,
     // and the server's copy is the authority. The server sends its transform and its scripts' [Replicated] fields in snapshots; on a
     // client it is a proxy -- its physics body follows the replicated transform (kinematic) and a character controller is not
     // simulated there. Level entities are matched by their UUID (the same scene on both sides); entities spawned while the game runs
@@ -1802,7 +1802,7 @@ namespace Nox
     };
 
     // -------------------------------------------------------------------------
-    // Splines & Spatial Route Graphs (docs/Splines_And_Navigation_Plan_2026-12.md)
+    // Splines & Spatial Route Graphs (docs/plans/Splines_And_Navigation_Plan_2026-12.md)
     // -------------------------------------------------------------------------
 
     // A 2D or 3D continuous parametric spline owned by an entity (knots in local space, transformed by WorldTransformComponent).

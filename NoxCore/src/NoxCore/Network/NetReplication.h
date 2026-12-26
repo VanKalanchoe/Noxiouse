@@ -22,7 +22,7 @@
 
 #include <memory>
 
-// Replication (docs/Networking_Plan_2026-11.md, NET2; Unreal's replication driver): the scene's entities with a
+// Replication (docs/plans/Networking_Plan_2026-11.md, NET2; Unreal's replication driver): the scene's entities with a
 // NetworkIdentityComponent, from the server to its clients, and RPCs both ways.
 //
 // Server: every 1 / SnapshotRate s it reads each replicated entity -- the prefab it came from, its owner, its transform (position,

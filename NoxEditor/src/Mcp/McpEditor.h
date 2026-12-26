@@ -11,7 +11,7 @@
 
 namespace Nox::Mcp
 {
-    // The MCP server in NoxEditor (docs/MCP_Plan_2026-11.md): everything the editor does with MCP, behind four calls from EditorLayer
+    // The MCP server in NoxEditor (docs/plans/MCP_Plan_2026-11.md): everything the editor does with MCP, behind four calls from EditorLayer
     // (construct, Update, DrawMenu, destroy) -- leaving it out of the build (CMake NOX_WITH_MCP=OFF) removes the Mcp folder and those.
     //
     // Off by default. Tools > MCP Server (or the console variables mcp.Enabled / mcp.Port / mcp.Access, which only the person at this
