@@ -63,6 +63,10 @@ namespace Nox
         void FollowSelection();
 
         Ref<Scene> m_Context;
+        Ref<Scene> m_ReviewScene;
+        Ref<Scene> m_ReturnScene;
+        UUID m_ReviewId = 0;
+        void ToggleComponentReview();
         const EditorSelection* m_SelectionSource = nullptr;
         uint64_t m_SeenSelectionVersion = 0;
         Entity m_Primary;                 // (resolved from the selection at its last change)

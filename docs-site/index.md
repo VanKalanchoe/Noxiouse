@@ -116,6 +116,7 @@ The newest entries of the [changelog](https://github.com/VanKalanchoe/Noxiouse/b
 
 <!-- news: written by scripts/docs.py from CHANGELOG.md -->
 
+- **Inspector review and Irradiance Volume A (2026-12-26).** Preview All Components shows one scrollable sample entity. The Inspector shows probe counts, capture progress and inactive volumes. Prefab actions wrap at narrow widths. Checked in NoxEditor, the CPU preview and NoxToolsTest.
 - **Hidden water and glass cost nothing in raster (2026-12-26).** See-through surfaces behind other things were fully lit before they were thrown away. The voxel world's water lies under the
   whole land: 2.8 ms a frame before, 0.1 ms now, 95 to 135 frames a second (RTX 3070, Vulkan, Raster High, 1920 x 1080, no upscaler). Tested with pictures of the water before and after; mesh glass was not compared.
 - **A project can choose its upscaler (2026-12-26).** NoxEditor, **Project Settings > Rendering > Saved on top of the preset > Upscaler**: Off, Native, Quality, Balanced, Performance or Ultra Performance; NoxRuntime starts
@@ -132,6 +133,5 @@ The newest entries of the [changelog](https://github.com/VanKalanchoe/Noxiouse/b
 - **Raster is faster again (2026-12-25).** The firing desk of a lab with 41 lamps (RTX 3070, Vulkan, Raster High, 2560 x 1392, no upscaler): 10.5 to about 9.4 ms on the graphics card, 95 to 104 - 108 frames a second, the picture within its own noise. The light probes' light and the ambient occlusion filter run at half resolution with **Half-Resolution Effects** on; TAA, the material pass and the depth copies the effects share take less time.
 - **Hot reload reaches every shader that shares a file (2026-12-25).** A file watched by two shaders (a shared include) told only the last of them about a change; now both are built again. `render.Feature` also switches `parallelrecording` and `asynccompute`.
 - **Import from the command line (2026-12-25).** `NoxEditor --import <project.nproj>` cooks every changed model and texture of a project and ends: no window, no graphics card (Godot's `--import`). `--import-new` also takes models that were never imported. A `.gltf` whose `.bin` alone changed is noticed now, in the editor too, and an asset registry that cannot be read is kept instead of written over.
-- **The same picture for less again: materials, lamps and glass (2026-12-25).** With raster on Vulkan (RTX 3070, Raster High, 2560 x 1392, no upscaler) the slowest place of a lab with 41 lamps went from 13.4 to 10.3 ms on the graphics card (74 to about 95 frames a second), a street view of the Bistro scene from 59 to 81; the picture is the same. Fixed: a scene could stay much too bright for up to half a minute after loading, because the light probes took glowing materials before their glow texture was there; switching to ray tracing with DirectX 12 ended the program.
 
 <!-- end of news -->

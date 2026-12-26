@@ -1,6 +1,6 @@
 # Inspector component review against Unreal Engine 5.8
 
-The reference column gives an installed Unreal header and a symbol to inspect. Paths are relative to the UE 5.8 Engine directory. Nox fields are examples from ComponentReflection.cpp. Custom controls can expose additional properties. Follow-ups are scoped comparisons and proposals, not claims that the engine lacks the underlying capability.
+The reference column gives an installed Unreal header and a symbol to inspect. Paths are relative to the UE 5.8 Engine directory. Nox fields are examples from ComponentReflection.cpp and ComponentReflection2D.cpp. Custom controls can expose additional properties. Follow-ups are scoped comparisons and proposals, not claims that the engine lacks the underlying capability.
 
 | Nox component | Example fields | Unreal reference | Follow-up |
 |---|---|---|---|
@@ -15,7 +15,7 @@ The reference column gives an installed Unreal header and a symbol to inspect. P
 | Local Fog Volume | Enabled, Shape, Extents | `Source/Runtime/Engine/Classes/Components/LocalFogVolumeComponent.h#29` · `HeightFogFalloff` | Evaluate separate radial and height extinction. |
 | Voxel World | Enabled, VoxelSize, Seed | `Source/Runtime/Landscape/Classes/LandscapeProxy.h#36` · `LayerInfoObj` | Terrain analogy only. Evaluate named surface layers for voxel terrain. |
 | Text Renderer | TextString, Font, Color | `Source/Runtime/Engine/Classes/Components/TextRenderComponent.h#54` · `TextMaterial` | Evaluate a text material override and alignment controls. |
-| Post Process Volume | Enabled, Unbound, HalfExtents | `Source/Runtime/Engine/Classes/Engine/PostProcessVolume.h#43` · `BlendWeight` | Check weighted priority and blend radius across overlapping volumes. |
+| Post Process Volume | Enabled, Unbound, HalfExtents | `Source/Runtime/Engine/Classes/Engine/PostProcessVolume.h#43` · `BlendWeight` | Weight and priority are present. Soft edges remain in M2. |
 | Rigidbody 3D | BodyType, MotionQuality, Mass | `Source/Runtime/Engine/Classes/PhysicsEngine/BodyInstance.h#364` · `PositionSolverIterationCount` | Evaluate per-body solver iteration overrides with the physics backend. |
 | Box Collider 3D | HalfExtents, Offset, Friction | `Source/Runtime/Engine/Classes/Components/BoxComponent.h#25` · `BoxExtent` | Keep half extents. Evaluate fitting the box to a mesh in local space. |
 | Sphere Collider 3D | Radius, Offset, Friction | `Source/Runtime/Engine/Classes/Components/SphereComponent.h#24` · `SphereRadius` | Check nonuniform scale and preview the effective radius. |
@@ -36,7 +36,7 @@ The reference column gives an installed Unreal header and a symbol to inspect. P
 | World Partition | Mode | `Source/Runtime/Engine/Public/WorldPartition/WorldPartition.h#72` · `ServerStreamingMode` | Review server-side streaming policy separately from per-root loading. |
 | World Streaming Source | Enabled, TargetState, LoadingRangeScale | `Source/Runtime/Engine/Classes/Components/WorldPartitionStreamingSourceComponent.h#55` · `TargetGrids` | Add target-grid filtering for streaming sources. |
 | Network Identity | ReplicateTransform, ReplicateAnimation, AlwaysRelevant | `Source/Runtime/Engine/Classes/GameFramework/Actor.h#335` · `bReplicateMovement` | Compare movement replication with physics ownership and relevancy. |
-| Camera | Primary, FixedAspectRatio, AutoExposure | `Source/Runtime/Engine/Classes/Camera/CameraComponent.h#51` · `FirstPersonFieldOfView` | Evaluate separate first-person projection. |
+| Camera | Primary, FixedAspectRatio, AutoExposure | `Source/Runtime/Engine/Classes/Camera/CameraComponent.h#51` · `FirstPersonFieldOfView` | First Person FOV and First Person Scale are available. Check the interaction with mesh flags. |
 | Particle Emitter | GpuSimulated, Emitting, Looping | `Plugins/FX/Niagara/Source/Niagara/Public/NiagaraComponent.h#103` · `RandomSeedOffset` | Expose deterministic emitter seed offsets where supported. |
 | VFX System | Vfx, Playing, Looping | `Plugins/FX/Niagara/Source/Niagara/Public/NiagaraComponent.h#113` · `TemplateParameterOverrides` | Evaluate typed per-instance parameter overrides. |
 | UI Document | Document, RenderSpace, Visible | `Source/Runtime/UMG/Public/Components/WidgetComponent.h#230` · `bManuallyRedraw` | Evaluate manual redraw and redraw intervals for world UI. |
@@ -59,3 +59,40 @@ The reference column gives an installed Unreal header and a symbol to inspect. P
 | NavMesh Link | StartOffset, EndOffset, RadiusMeters | `Source/Runtime/AIModule/Classes/Navigation/NavLinkProxy.h#27` · `SmartLinkComp` | Evaluate smart traversal events and runtime link enablement. |
 | NavMesh Obstacle | Shape, HalfExtents, Radius | `Source/Runtime/NavigationSystem/Public/NavModifierComponent.h#30` · `FailsafeExtent` | Evaluate fallback extents when obstacle geometry is missing. |
 | NavMesh Agent | ProfileIndex, RadiusMeters, HeightMeters | `Source/Runtime/AIModule/Classes/AIController.h#116` · `bAllowStrafe` | Evaluate facing and strafe behavior during path following. |
+
+## Additional registrations and previously approved cards
+
+This section uses the UE 5.8 header inventory from the earlier source review. It names the closest system for comparison. These follow-ups are proposals. In particular, Unreal 3D physics and lights do not establish feature requirements for Box2D or Nox 2D lighting. See [Epic Water](https://dev.epicgames.com/documentation/unreal-engine/water-body-actors-in-unreal-engine?lang=en-US) and [Epic 2D](https://dev.epicgames.com/documentation/unreal-engine/2d-in-unreal-engine?lang=en-US).
+
+| Nox component | Example fields | Unreal reference | Follow-up |
+|---|---|---|---|
+| Directional Light | Color, Intensity, UseTemperature | `Source/Runtime/Engine/Classes/Components/DirectionalLightComponent.h` | Review angular softness against the shadow method in use. |
+| Point Light | Color, Intensity, UseTemperature | `Source/Runtime/Engine/Classes/Components/PointLightComponent.h` | Compare physical intensity units and inverse-square falloff. |
+| Spot Light | Color, Intensity, UseTemperature | `Source/Runtime/Engine/Classes/Components/SpotLightComponent.h` | Check cone angle coupling and the viewport preview. |
+| Rect Light | Color, Intensity, UseTemperature | `Source/Runtime/Engine/Classes/Components/RectLightComponent.h` | Evaluate barn doors and source textures. |
+| Disc Light | Color, Intensity, UseTemperature | `Source/Runtime/Engine/Classes/Components/RectLightComponent.h` | Area light analogy only. Retain disc radius and emitter shape. |
+| Reflection Probe | Extents, BlendDistance, Intensity | `Source/Runtime/Engine/Classes/Components/ReflectionCaptureComponent.h` | Compare capture offset and supplied cube rotation. Keep the Nox HDR panorama input. |
+| Environment Light | Enabled, RadianceScale, Source | `Source/Runtime/Engine/Classes/Components/SkyLightComponent.h` | Sky capture analogy only. Nox combines procedural sky, clouds and fog here. |
+| Water | Enabled, Size, Depth | `Plugins/Experimental/Water/Source/Runtime/Public/WaterBodyComponent.h` | Compare shoreline depth and flow controls with Epic Water. Keep the existing planar size controls. |
+| Transform | Translation, Rotation, Scale | `Source/Runtime/Engine/Classes/Components/SceneComponent.h` | Keep inline XYZ and per-axis reset. Evaluate local and world space switching. |
+| Mesh | MeshHandle, SubmeshIndex, SubmeshCount | `Source/Runtime/Engine/Classes/Components/StaticMeshComponent.h` | First Person is present. Compare per-instance LOD overrides. |
+| Material | Custom assignments | `Source/Runtime/Engine/Classes/Components/MeshComponent.h` | Keep assignment separate from editing. Review named section overrides. |
+| Animated Sprite | Frames, Animation, PlayOnStart | `Plugins/2D/Paper2D/Source/Paper2D/Classes/PaperFlipbookComponent.h` | Compare clip selection and playback with Paper 2D flipbooks. |
+| Camera 2D | Enabled, Target, Offset | `Source/Runtime/Engine/Classes/Camera/CameraComponent.h` | Orthographic analogy. Compare zoom limits and follow damping. |
+| Parallax 2D | ScrollScale, AutoScroll, RepeatSize | `Plugins/2D/Paper2D/Source/Paper2D/Classes/PaperSpriteComponent.h` | No direct equivalent. Preserve per-layer repeat and scroll behavior. |
+| Light 2D | Enabled, Type, Blend | `Source/Runtime/Engine/Classes/Components/PointLightComponent.h` | Lighting analogy only. Preserve Nox blend modes and energy. |
+| Light Occluder 2D | Closed | `Source/Runtime/Engine/Classes/Components/LightComponent.h` | Shadow analogy only. Review invalid or open occluder outlines. |
+| Environment 2D | OverrideBackground, BackgroundColor, Lighting | `Source/Runtime/Engine/Classes/Components/SkyLightComponent.h` | Ambient light analogy only. Keep the per-scene background override. |
+| Line Renderer 2D | Width, EndWidth, Color | `Source/Runtime/Engine/Classes/Components/SplineComponent.h` | Path analogy only. Evaluate cap and join styles. |
+| Particles 2D | Emitting, OneShot, Amount | `Plugins/FX/Niagara/Source/Niagara/Public/NiagaraComponent.h` | Compare per-instance overrides and deterministic replay. |
+| Tilemap | TileSet, CellSize, PixelsPerUnit | `Plugins/2D/Paper2D/Source/Paper2D/Classes/PaperTileMapComponent.h` | Compare layer visibility and collision preview with Paper 2D. |
+| Capsule Collider 2D | Offset, Radius, Height | `Source/Runtime/Engine/Classes/Components/CapsuleComponent.h` | 3D shape analogy. Validate radius against total height on both orientations. |
+| Polygon Collider 2D | Chain, Density, Friction | `Source/Runtime/Engine/Classes/PhysicsEngine/BodySetup.h` | Geometry analogy only. Check winding and self-intersection warnings. |
+| Character Body 2D | Mode, MaxSlopeDegrees, SnapDistance | `Source/Runtime/Engine/Classes/GameFramework/CharacterMovementComponent.h` | Compare slope and step handling while retaining Box2D slide controls. |
+| Joint 2D | Type, ConnectedBody, Anchor | `Source/Runtime/Engine/Classes/PhysicsEngine/PhysicsConstraintComponent.h` | Compare limit and motor controls for each joint type. |
+
+## Godot cross-checks
+
+- [AnimatedSprite2D](https://docs.godotengine.org/en/stable/classes/class_animatedsprite2d.html) groups animation, frames and playback speed. Nox already exposes Frames, Animation and Speed Scale. Keep the existing clip picker.
+- [Generic6DOFJoint3D](https://docs.godotengine.org/en/stable/classes/class_generic6dofjoint3d.html) separates linear and angular limits by axis. Use those groups for the pending joint editor. Nox stores angular limits in radians. Show degrees when editing them.
+- [Epic linear limits](https://dev.epicgames.com/documentation/unreal-engine/BlueprintAPI/Physics/Constraints/SetLinearLimits?lang=en-US) distinguish locked, limited and free motion. Keep separate Nox minima and maxima so asymmetric limits survive an edit.

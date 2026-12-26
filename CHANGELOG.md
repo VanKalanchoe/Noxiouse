@@ -5,6 +5,8 @@ What was finished, newest first: one entry per feature or fix, in words for the 
 
 ## December 2026
 
+- **Inspector review and Irradiance Volume A (2026-12-26).** Preview All Components shows one scrollable sample entity. The Inspector shows probe counts, capture progress and inactive volumes. Prefab actions wrap at narrow widths. Checked in NoxEditor, the CPU preview and NoxToolsTest.
+
 - **Hidden water and glass cost nothing in raster (2026-12-26).** See-through surfaces behind other things were fully lit before they were thrown away. The voxel world's water lies under the
   whole land: 2.8 ms a frame before, 0.1 ms now, 95 to 135 frames a second (RTX 3070, Vulkan, Raster High, 1920 x 1080, no upscaler). Tested with pictures of the water before and after; mesh glass was not compared.
 - **A project can choose its upscaler (2026-12-26).** NoxEditor, **Project Settings > Rendering > Saved on top of the preset > Upscaler**: Off, Native, Quality, Balanced, Performance or Ultra Performance; NoxRuntime starts

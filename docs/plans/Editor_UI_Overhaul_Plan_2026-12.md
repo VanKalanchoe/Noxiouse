@@ -73,3 +73,7 @@ Each step: a screenshot to the user, then the docs (manual + technical page) in 
   modern sites do (neutral buttons, red only for destroying): all buttons neutral, red only in the "Are you sure?" box.
 - Note from the user on B: text and icons looked rough "from far". That was the 2x picture scaled down by the image viewer, not
   the design; check sharpness again on real editor screenshots.
+
+### Component review decision (2026-12-26)
+
+Use Irradiance Volume A. Defer multiple active volumes to GI-Multi. Apply approved patterns in batches and show new design decisions together. Review all component visuals on one scrollable preview entity with no duplicate cards. The [comparison](../archive/Inspector_Component_Review_UE58.md) records component follow-ups.

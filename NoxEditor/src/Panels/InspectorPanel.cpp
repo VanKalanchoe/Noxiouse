@@ -53,6 +53,7 @@
 #include <NoxUI/Widgets/UIButton.h>
 #include <NoxUI/Widgets/UIPopup.h>
 #include <NoxUI/Layout/UITabPanel.h>
+#include <NoxUI/Layout/UIWrapBox.h>
 #include <NoxUI/Widgets/UIModal.h>
 #include <NoxUI/Widgets/UICheckBox.h>
 #include <NoxUI/Widgets/UIColorPicker.h>
@@ -547,12 +548,6 @@ namespace Nox
                                     field.HasMax ? static_cast<float>(field.Max) : 0.0f,
                                     "/s^2", std::move(onChange), field.Tooltip);
                     }
-                    else if (field.HasFlag(FieldFlags::Slider) && field.HasMin && field.HasMax)
-                    {
-                        c.AddSlider(label, &field.Ref<float>(instance),
-                                    static_cast<float>(field.Min), static_cast<float>(field.Max),
-                                    std::move(onChange), field.Tooltip);
-                    }
                     else
                     {
                         const char* fmt = field.Format.empty() ? "{:.3f}" : field.Format.c_str();
@@ -1033,7 +1028,7 @@ namespace Nox
         if (bar && m_TabActions->GetParent() != bar)
             bar->AddChild(m_TabActions);
         m_TabActions->Visible = m_Root->Visible;
-        m_Pin->SetEnabled(bool(m_Primary));
+        m_Pin->SetEnabled(bool(m_Primary) && !m_ReturnScene);
         m_Pin->Icon = m_Pinned ? "lucide:lock" : "lucide:lock-open";
         m_Pin->Tooltip = m_Pinned ? "Unlock and follow selection" : "Lock Inspector to selection";
         SetMarked(*m_Pin, m_Pinned);
@@ -1091,7 +1086,9 @@ namespace Nox
             {"Show Advanced", "", [this]() { m_Options.Map["Advanced"] = !m_Options.Map["Advanced"]; m_Dirty = true; }, false, true, m_Options.Map["Advanced"]},
             {"Expand All", "", [expand]() { expand(true); }},
             {"Collapse All", "", [expand]() { expand(false); }},
-            {"Clear Filters", "", [this]() { InspectComponent(""); }}
+            {"Clear Filters", "", [this]() { InspectComponent(""); }},
+            {"", "", {}, true},
+            {"Preview All Components", "", [this]() { ToggleComponentReview(); }, false, bool(m_Context), bool(m_ReturnScene)}
         };
         NoxUI::UIMenuPopup::ShowPopupMenu(*ctx, m_TabActions->GetBounds(), std::move(choices), true);
     }
@@ -1148,7 +1145,7 @@ namespace Nox
         // The sizes and colours are the theme's: InspectorNameRow, InspectorHeader (gaps), InspectorMeta (the size line;
         // ".inactive" when the entity is off), InspectorSelection, InspectorEmptyTitle / InspectorEmptyHint, InspectorRoot.
         NoxUI::AppendSync(*addCompPtr, [this, addCompPtr]() {
-            addCompPtr->SetEnabled(m_Context && m_Primary && !m_Context->IsEntityLocked(m_Primary));
+            addCompPtr->SetEnabled(!m_ReturnScene && m_Context && m_Primary && !m_Context->IsEntityLocked(m_Primary));
             addCompPtr->Tooltip = m_Selection.size() > 1 ? "Add to the primary entity" : "Add a component to this entity";
         });
         auto nameRow = NoxUI::HStack(0.0f, { m_ActiveSwitch, m_NameInput, addCompBtn }).FillWidth();
@@ -1254,8 +1251,49 @@ namespace Nox
         return m_Root;
     }
 
+    void InspectorPanel::ToggleComponentReview()
+    {
+        if (m_ReturnScene)
+        {
+            auto scene = m_ReturnScene;
+            m_ReturnScene = nullptr;
+            SetContext(scene);
+            InspectComponent("");
+            return;
+        }
+        if (!m_Context) return;
+        EnsureCoreComponentReflectionRegistered();
+        // Keep this scene out of EditorLayer, simulation, serialization and selection history.
+        // Retain it until the panel dies so detached controls never reference freed storage.
+        if (!m_ReviewScene)
+        {
+            m_ReviewScene = CreateRef<Scene>();
+            auto sample = m_ReviewScene->CreateEntity("All Components (preview)");
+            m_ReviewId = sample.GetUUID();
+            for (const auto* desc : TypeRegistry::Get().AllComponents())
+                if (desc->EntityOps.Has && desc->EntityOps.Add && !desc->EntityOps.Has(sample))
+                    desc->EntityOps.Add(sample);
+            // These editor-only cards have no reflection registration.
+            sample.AddComponent<ModelInstanceComponent>();
+            sample.AddComponent<PrefabInstanceComponent>();
+            sample.AddComponent<PrefabNodeComponent>().Instance = sample.GetUUID();
+            auto& filters = sample.GetComponent<CollisionFilter3DComponent>();
+            filters.Systems = { "Player" };
+            filters.CollideWith = { "World", "Props" };
+            filters.NotCollideWith = { "Triggers" };
+            sample.GetComponent<MetadataComponent>().Values.emplace_back("Category", "Preview");
+        }
+        auto scene = m_Context;
+        SetContext(m_ReviewScene);
+        m_ReturnScene = scene;
+        m_Primary = m_ReviewScene->GetEntityByUUID(m_ReviewId);
+        m_Selection = { m_Primary };
+        InspectComponent("");
+    }
+
     void InspectorPanel::SetContext(const Ref<Scene>& context)
     {
+        if (m_ReturnScene == context && context) return;
         if (m_Context == context)
             return;
         m_Pinned = false;
@@ -1263,6 +1301,7 @@ namespace Nox
         m_OverridePage = 0;
         m_Clipboard.clear();
         m_ClipboardType.clear();
+        m_ReturnScene = nullptr;
         m_Context = context;
         m_Primary = {};
         m_CopiedMaterial = 0;
@@ -1276,6 +1315,7 @@ namespace Nox
 
     void InspectorPanel::FollowSelection()
     {
+        if (m_ReturnScene) return;
         // Any change of the editor's selection is a new set of rows: other entities, or the same ones with new handles (undo put
         // another copy of the scene back, Play started). Comparing only the primary and the count missed A,B -> A,C.
         if (m_Pinned && m_Primary && std::all_of(m_Selection.begin(), m_Selection.end(), [](Entity e) { return bool(e); }))
@@ -1495,6 +1535,8 @@ namespace Nox
         m_Navigator->Visible = m_Options.Map["Navigator"];
         m_ScrollView->ClearChildren();
         m_Sections->ClearChildren();
+        m_Sections->HitTestMode = m_ReturnScene ? NoxUI::UIHitTestMode::None : NoxUI::UIHitTestMode::PassThrough;
+        m_NameInput->GetParent()->HitTestMode = m_ReturnScene ? NoxUI::UIHitTestMode::None : NoxUI::UIHitTestMode::PassThrough;
         m_ScrollView->AddChild(m_Sections);
 
         if (!m_Primary || !m_Context)
@@ -1511,6 +1553,7 @@ namespace Nox
 
         if (m_ActiveSwitch)
         {
+            m_ActiveSwitch->SetEnabled(!m_ReturnScene);
             m_ActiveSwitch->SetChecked(!m_Primary.HasComponent<InactiveComponent>());
             m_ActiveSwitch->SnapAnimation();
         }
@@ -1528,7 +1571,7 @@ namespace Nox
         m_Mode->Visible = m_Selection.size() > 1;
         m_Mode->GetParent()->Visible = m_Mode->Visible;
         m_Mode->SetText(m_Options.Map["Offset"] ? "Offset" : "Set value");
-        m_NameInput->SetEnabled(m_Selection.size() <= 1 && !m_Context->IsEntityLocked(m_Primary));
+        m_NameInput->SetEnabled(!m_ReturnScene && m_Selection.size() <= 1 && !m_Context->IsEntityLocked(m_Primary));
         if (m_SelectionBadge)
         {
             if (m_Selection.size() > 1)
@@ -1554,6 +1597,7 @@ namespace Nox
                             const std::function<void(CardBuilder&)>& populate,
                             bool bypassTitleFilter = false)
         {
+            if (m_ReturnScene && std::find(m_Components.begin(), m_Components.end(), title) != m_Components.end()) return;
             m_Components.push_back(title);
             if (!m_Isolate.empty() && title != m_Isolate) return;
             const bool match = MatchesFilter(filterLower, title) || bypassTitleFilter;
@@ -1620,7 +1664,7 @@ namespace Nox
 
             if (!m_ExpandedCards.Map.contains(title))
                 m_ExpandedCards.Map[title] = true;
-            bool expanded = !filterLower.empty() || m_ExpandedCards.Map[title];
+            bool expanded = m_ReturnScene || !filterLower.empty() || m_ExpandedCards.Map[title];
 
             if (title == "Transform" && m_Selection.size() > 1)
                 onReset = [this]() {
@@ -1707,7 +1751,7 @@ namespace Nox
                 const FieldDesc* field = nullptr;
                 if (type && initial)
                     for (const auto& f : type->Fields)
-                        if (EditableField(f) && (base == f.Label() || base == f.Name ||
+                        if (EditableField(f) && (name == f.Label() || base == f.Label() || base == f.Name ||
                             (title == "Transform" && name == "Position" && f.Name == "Translation") ||
                             (title == "Mesh" && name == "Asset" && f.Name == "MeshHandle"))) { field = &f; break; }
                 auto changed = [this, field, initial, entity, type, part, index = part ? partIndices.at(name) : size_t(0)]() {
@@ -1839,11 +1883,11 @@ namespace Nox
             makeCard("Prefab Instance", false, {}, {}, [this, entity, filterLower](CardBuilder& c) mutable
             {
                 const AssetHandle prefabHandle = entity.GetComponent<PrefabInstanceComponent>().Prefab;
-                c.AddReadonly("Asset", AssetDisplayName(prefabHandle, "(missing asset)"));
+                c.AddReadonly("Asset", prefabHandle ? AssetDisplayName(prefabHandle, "(missing asset)") : "None");
                 if (const Prefab* prefabAsset = AssetManager::FindLoadedAsset<Prefab>(prefabHandle);
                     prefabAsset && prefabAsset->Base != 0 && AssetManager::IsAssetHandleValid(prefabAsset->Base))
                     c.AddReadonly("Variant of", AssetDisplayName(prefabAsset->Base));
-                auto actions = NoxUI::MakeUI<NoxUI::UIStackBox>(NoxUI::UIOrientation::Horizontal, 0.0f);
+                auto actions = NoxUI::MakeUI<NoxUI::UIWrapBox>();
                 actions->StyleClass = "FieldRow";
                 actions->WidthMode = NoxUI::UISizeMode::Fill;
                 if (m_OnOpenAsset && AssetManager::IsAssetHandleValid(prefabHandle))
@@ -1864,7 +1908,7 @@ namespace Nox
                     NotifyMutated(true);
                 }); }).Tooltip("Ordinary entities all the way down: the instances inside it are unpacked too.");
                 actions->AddChild(unpackAllBtn);
-                c.AddRow("Actions", actions);
+                c.Body->AddChild(actions);
 
                 // Overrides: what differs from the prefab (worked out from the spawned entities).
                 const std::vector<PrefabInstance::OverrideEntry> overrides = PrefabInstance::ListOverrides(*m_Context, entity);
@@ -2088,7 +2132,7 @@ namespace Nox
                      {
                          auto& comp = entity.GetComponent<ModelInstanceComponent>();
                          c.AddReadonly("Model", AssetDisplayName(comp.Model));
-                         c.AddReadonly("Status", comp.Spawned ? "Spawned" : "Loading");
+                         c.AddReadonly("Status", !comp.Model ? "No model assigned" : comp.Spawned ? "Spawned" : "Loading");
                          if (!comp.RemovedNodes.empty())
                          {
                              auto restoreBtn = NoxUI::Button("Restore Removed Nodes (" + std::to_string(comp.RemovedNodes.size()) + ")",
@@ -2411,6 +2455,8 @@ namespace Nox
                 line->WordWrap = true;
                 line->WidthMode = NoxUI::UISizeMode::Fill;
             }
+            status->StyleClass = "InspectorNote";
+            status->StyleVariant = "warning";
             auto recapBtn = NoxUI::Button("Recapture", [this, entity]() mutable
             {
                 auto* renderer = Application::Get().GetRenderer();
@@ -2974,6 +3020,22 @@ namespace Nox
             c.AddRow("Fit", fitBtn);
         };
 
+        if (m_ReturnScene)
+        {
+            makeReflectedCard(TypeRegistry::Get().Find<PhysicsJoint3DComponent>(), [](CardBuilder& c) {
+                c.AddReadonly("Translation", "X Free   Y Free   Z Free");
+                c.AddReadonly("Rotation", "X Free   Y Free   Z Free");
+            });
+            makeReflectedCard(TypeRegistry::Get().Find<CollisionFilter3DComponent>(), [entity](CardBuilder& c) mutable {
+                const auto& f = entity.GetComponent<CollisionFilter3DComponent>();
+                c.AddReadonly("Systems", f.Systems.front());
+                c.AddReadonly("Collide With", f.CollideWith.front() + ", " + f.CollideWith.back());
+                c.AddReadonly("Do Not Collide With", f.NotCollideWith.front());
+            });
+            makeReflectedCard(TypeRegistry::Get().Find<LevelStreamingVolumeComponent>(), [](CardBuilder& c) {
+                c.AddReadonly("Levels", "None");
+            });
+        }
         makeReflectedCard(TypeRegistry::Get().Find<RigidBody3DComponent>());
         makeReflectedCard(TypeRegistry::Get().Find<BoxCollider3DComponent>(), [&](CardBuilder& c) { addFitToMeshRow.template operator()<BoxCollider3DComponent>(c); });
         makeReflectedCard(TypeRegistry::Get().Find<SphereCollider3DComponent>(), [&](CardBuilder& c) { addFitToMeshRow.template operator()<SphereCollider3DComponent>(c); });
@@ -3979,6 +4041,17 @@ namespace Nox
             };
             add("");
             for (const auto& title : m_Components) add(title);
+        }
+        if (m_ReturnScene)
+        {
+            // The scroll surface, search and jump list stay interactive. Skip sample fields in tab traversal.
+            auto skipFocus = [](auto&& self, NoxUI::UIElement& control) -> void {
+                control.Focusable = false;
+                for (auto& child : control.GetChildren()) self(self, *child);
+            };
+            skipFocus(skipFocus, *m_Sections);
+            if (filterLower.empty() && m_Isolate.empty() && !m_ModifiedOnly && !m_FavoritesOnly)
+                NOX_CORE_INFO("Inspector preview: {} unique cards ({} registered types plus three instance cards)", m_Sections->GetChildren().size(), TypeRegistry::Get().AllComponents().size());
         }
         if (m_Sections->GetChildren().empty())
             m_Sections->AddChild(NoxUI::Button("Clear Filters", [this]() { InspectComponent(""); }));

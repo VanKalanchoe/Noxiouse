@@ -98,7 +98,7 @@ There is no separate render thread: the main thread owns the window, input, subm
 5. Positions are double precision. The world unit is a project setting (`WorldUnitsPerMeter`, 100 = centimetres by default); Jolt works in
    metres and `Physics3DScene` converts.
 6. A system never creates or removes entities while systems run: it records into an `EntityCommandBuffer`.
-7. A component's fields are described once in `ComponentReflection`; files, Inspector, undo and MCP read that description.
+7. A component's fields are described once in `ComponentReflection`; files, Inspector, undo and MCP read that description. Preview All Components uses an isolated scene for read-only inspection.
 8. The engine core takes only what other games can use too. Game rules stay in the game's scripts.
 
 ## 6. Things that have cost us days

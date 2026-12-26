@@ -38,6 +38,7 @@ Plan: `Raster_Performance_Plan_2026-12.md`. RTX 3070, 2560 x 1392, Raster High (
 
 | Name | What | Today |
 |---|---|---|
+| GI-Multi | Support multiple active irradiance volumes with priority, overlap blending and a shared capture budget. | The first submitted volume supplies raster GI. The Inspector identifies inactive volumes. |
 | M1 | Materials that add light (Additive) and Dithered ones | Opaque, Masked, Blend. Particles have an additive mode of their own |
 | M2 | Post Process Volumes: a soft edge around the box; the colour table (LUT) in a packaged game | Weight, priority and the C# class are built |
 | M3 | Material Shaders: parameters with names; Custom Lit together with order-independent transparency | Parameter 1-4 |
@@ -59,7 +60,7 @@ Plans: `Editor_UI_Overhaul_Plan_2026-12.md`, `Editor_Workspace_Iterations.md`. L
 
 | Name | What |
 |---|---|
-| E1 | Workspace round 3: the remaining component cards one after the other (Irradiance Volume is next; `archive/Inspector_Component_Review_UE58.md` has a note per component) |
+| E1 | Review the three proposed layouts for Physics Joint 3D, Collision Filter 3D and Level Streaming Volume. Their summaries appear only in Preview All Components. Track component-specific follow-ups in the [UE 5.8 review](archive/Inspector_Component_Review_UE58.md). |
 | E2 | Round 4: Timeline below the viewport, Animation Clip in its own document |
 | E3 | Round 5: prefab and UI Studio as tabs beside the level |
 | E4 | Round 6: a window for textures (sizes, channels, compression) and for sounds; a double-click on a texture has none today |
@@ -115,6 +116,7 @@ Say "works" or what is wrong; the row goes then. All of it passed the tests that
 
 | Since | What | Try it in |
 |---|---|---|
+| 12-26 | Preview All Components, axis resets and Irradiance Volume capture status | NoxEditor |
 | 12-25 | Brighter procedural sky; TAA; the lab's and Bistro's speed work | NoxRuntime / NoxEditor |
 | 12-24 | Volumetric Scattering on lights; First Person fields on Mesh and Camera; screen effects of UI documents; Particle Emitter flipbooks | NoxEditor, Inspector |
 | 12-24 | Instance batches in NoxEditor and on Direct3D 12 | NoxEditor |

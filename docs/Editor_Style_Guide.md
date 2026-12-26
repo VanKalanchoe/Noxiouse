@@ -297,3 +297,11 @@ Keep the influence box and capture marker in the viewport. Use inline Extents an
 ### World Generator map
 
 Picked by the user (2026-12-23, `docs/ui-concepts/world-generator-window.png` shows the layout; the shares are set on the map instead of the bar drawn there). Map in the middle, World panel left, Biome panel right. Over a border of two areas: a round grip of 18 px (text colour, 3 px WorkArea ring) with an arrow to each side, the resize cursor of the way across, and a 30 px label below with both biomes' colour chip (12 px, radius 3), name and whole per cent. Each biome is one row in a scrolling list: chip, name button, share slider. Buildings are a house icon of 16 px on a 28 px disc. Bars over the map are the viewport's (`ViewportBar`).
+
+### Irradiance Volume A and shared Inspector controls
+
+Use the same inline, equal-width axes as Reflection Probe. Follow Probe Spacing and Intensity with grid dimensions, total probes and a separate warm status line. Keep Recapture below the status and global budgets in Renderer Settings. Bounds and probe markers belong in the viewport. Dense grids sample the markers only.
+
+Use Color A for reflected colors. Use right-aligned draggable numbers for reflected scalar fields, including bounded values. Keep the trailing reset position stable. Vector badges restore the corresponding component default for that axis only. Put units in the tooltip. Reuse these controls across new cards. Only new layouts or interactions need a concept decision.
+
+Preview All Components uses a single continuous stack of unique expanded cards, without simulation. Keep sample fields read-only and preserve the original scene. Check both the full stack and narrow widths before approving new layouts.
