@@ -1492,6 +1492,14 @@ static void TestVoxelFallingPieces()
     LoosePieceLimits tightLimits;
     tightLimits.MaxVoxels = 100;
     const bool tooBigStays = FindLoosePieces(world, glm::ivec3(30, 5, 30), glm::ivec3(32, 6, 32), tightLimits).empty();
+    // How far a group may reach is a limit of its own; and the ground is proved attached without walking MaxVoxels of it (a million here).
+    LoosePieceLimits shortReach, large;
+    shortReach.MaxReach = 10;
+    large.MaxVoxels = 1000000;
+    large.MaxReach = 100000;
+    const bool farStays = FindLoosePieces(world, glm::ivec3(30, 5, 30), glm::ivec3(32, 6, 32), shortReach).empty();
+    const std::vector<LoosePiece> withLarge = FindLoosePieces(world, glm::ivec3(30, 5, 30), glm::ivec3(32, 6, 32), large);
+    const bool limitsRight = farStays && withLarge.size() == 1 && withLarge[0].Voxels.size() == towerVoxels;
     // The same twice: the same voxels in the same order.
     const std::vector<LoosePiece> again = FindLoosePieces(world, glm::ivec3(30, 5, 30), glm::ivec3(32, 6, 32));
     const bool repeatable = again.size() == pieces.size() && (pieces.empty() || again[0].Voxels == pieces[0].Voxels);
@@ -1566,7 +1574,7 @@ static void TestVoxelFallingPieces()
     const uint64_t scenePiece = cutA.Pieces.empty() ? 0 : cutA.Pieces[0].Voxels.size();
 
     const glm::ivec3 pieceLo = pieces.empty() ? glm::ivec3(0) : pieces[0].Min, pieceHi = pieces.empty() ? glm::ivec3(0) : pieces[0].Max;
-    CHECK(onePiece && tooBigStays && repeatable && boxesExact && cutA.Pieces.size() == 1 && scenePiece > 100 && pieceVoxelsLeft == 0 &&
+    CHECK(onePiece && tooBigStays && limitsRight && repeatable && boxesExact && cutA.Pieces.size() == 1 && scenePiece > 100 && pieceVoxelsLeft == 0 &&
               rayWrong == 0 && sameOnB && cutA.ChangedMax.y > ground + 30,
           "a pillar cut at its foot: {} piece(s), {} voxels ({} expected) from ({}, {}, {}) to ({}, {}, {}); with Max Voxels 100 it stays {}; the same again {}; "
           "{} boxes cover it exactly {}; in a scene world: {} piece(s) of {} voxels (about {} built above the cut), {} left in the world, "

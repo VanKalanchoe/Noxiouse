@@ -1708,6 +1708,7 @@ window.NOX_MANUAL_PAGES = [
             "| **Stamp On Terrain** | On: the Y of Stamp Position counts from the terrain's surface (0 = standing on the grass). |",
             "| **Falling Pieces** | In Play (since 2026-12-05): a dig takes out what it leaves unconnected to the ground and drops it as a physics body that can be dug further (see *Falling pieces* below). On by default. |",
             "| **Max Piece Voxels** | The largest group that can fall (default `20000`): a larger one counts as attached -- cave ceilings and the terrain itself never fall. |",
+            "| **Max Piece Reach (m)** | How far from the dig a group may reach and still fall (default `6.4`). A tree 10 m high, cut at its foot, needs about `11`. |",
             "| **Piece Lifetime (s)** | How long a fallen piece stays before it disappears (default `30`; `0`: until Play stops). A piece that settles (below) goes before that. |",
             "| **Pieces Settle** | Since 2026-12-10: a fallen piece that has come to rest on the world turns back into world voxels where it lies (a tumbled piece is filled into the grid as it lies). On by default; off: pieces stay physics bodies until **Piece Lifetime (s)**. |",
             "| **Settle After (s)** | How long a piece must lie still on the world before it settles (default `2`). |",
@@ -2102,7 +2103,7 @@ window.NOX_MANUAL_PAGES = [
             "",
             "Since 2026-12-05 (voxel plan **VX8**) what you dig free falls: cut a pillar at its foot, dig away what holds up an overhang or a bridge, and the part that no longer touches the ground drops as one piece -- a solid body with the voxels' look that tumbles, collides with the world, with other pieces and with characters. It happens only **in Play** (the editor's **Voxel Brush** shapes the level: what it leaves floating stays) and only after a **dig**.",
             "",
-            "How the engine decides: after each dig it floods outwards from the voxels around the hole through voxels that touch by a face. A group that grows past **Max Piece Voxels**, reaches more than 64 voxels beyond the dig, or touches land that is not loaded counts as attached to the ground and stays; a smaller closed group is a loose piece. Pieces are not saved.",
+            "How the engine decides: after each dig it floods outwards from the voxels around the hole through voxels that touch by a face. A group that grows past **Max Piece Voxels**, reaches farther from the dig than **Max Piece Reach (m)**, or touches land that is not loaded counts as attached to the ground and stays; a smaller closed group is a loose piece. Pieces are not saved.",
             "",
             "A piece lasts **Piece Lifetime (s)** (30 by default) from the moment it fell -- the parts dug off it keep that time, so they all go together; the Output Log says *Voxel World: a fallen piece's Piece Lifetime ended ...* when one goes. Set it to **0** on the **Voxel World** card to keep pieces until Play stops.",
             "",
@@ -2221,7 +2222,7 @@ window.NOX_MANUAL_PAGES = [
             "- **Multiplayer: in the player's window the piece disappears a few seconds after it falls, while the editor's keeps rolling** (reported 2026-12-10) -- the server sent its pieces only to players owning an entity within 150 m (Cull Distance), and in `Voxel.nox` the players own none: the player's own copy waited 3 s and went (*the server's copy of a fallen piece did not arrive in 3 s*). Fixed the same day: pieces are always relevant, like the voxel edits. Player 2's log now says *Voxel World: the server's piece arrived (N voxels) -- it replaces this client's copy*.",
             "- **A player's log (`NoxClient-Player2.log`) stops early** (reported 2026-12-10) -- lines were written only on a warning or at a clean exit, and Stop in the editor closes the player windows. Fixed the same day: the log is written at least once a second, and Stop ends the network session before it closes the windows.",
             "- **NoxRuntime looks darker (or otherwise different) than NoxEditor** (reported 2026-12-10) -- the editor's **Renderer Settings** panel (Tonemapping, Exposure Compensation, Auto Exposure, Gamma, IBL Ambient Scale, Diffuse GI, ...) changes only the editor, for this session: NoxRuntime starts from the project's quality preset and **Project Settings > Rendering > Saved on top of the preset**. Both programs now log *Renderer settings in effect (NoxEditor Play / NoxRuntime): ...* when Play starts -- compare the two lines (in the user's test of 2026-12-10 they were the same except the resolution: then it is **Auto Exposure**, on in both, which meters each window's own picture -- a view with more bright sky is exposed darker; compare the same view, or set the camera's exposure to manual) (NoxEditor's Output Log, `NoxClient-Player2.log` or NoxRuntime's log) to see which setting differs, then set it in Project Settings or in the scene (camera exposure, a **Post Process Volume**).",
-            "- **Falling pieces: a cut tower does not fall** -- it is only in Play and only after a dig (not the editor's Voxel Brush, not a build); check **Falling Pieces**; a group bigger than **Max Piece Voxels** stays (raise it), and so does one that still touches the ground by a single face.",
+            "- **Falling pieces: a cut tower does not fall** -- it is only in Play and only after a dig (not the editor's Voxel Brush, not a build); check **Falling Pieces**; a group bigger than **Max Piece Voxels** stays, and so does one that reaches farther than **Max Piece Reach (m)** (raise them), and so does one that still touches the ground by a single face.",
             "- **The Import Model window disappears when a dropdown in it (Import As, Combine, Pivot) is clicked** (reported 2026-12-05): a bug in the UI library -- a dropdown's list replaced every open window. Fixed the same day (NoxUI): the list opens on top of the window and picking an item closes only the list.",
             "- **glTF as voxels: *Not voxelized ... more than 256 along a side*** -- the model is too big for that voxel size: raise **Voxel Size (cm)** until the grey line shows at most 256.",
             "- **glTF as voxels: the model is all one colour** -- its texture could not be read (KTX2 / WebP, or a texture file missing beside a `.gltf`): the Output Log line *glTF to voxels: ... not readable (their factor used)* says so.",
@@ -3678,7 +3679,6 @@ window.NOX_MANUAL_PAGES = [
             "",
             "A preset never changes how bright the picture is: that is the camera's **Auto Exposure** / **Manual EV100** (**NoxEditor:** click the camera in the **Hierarchy**, then look under **Camera** in the **Inspector**; a lower Manual EV100 is brighter, one step doubles the light). Projects that looked right only because Raster High brightened them: lower Manual EV100, or switch the camera's Auto Exposure on.",
             "",
-            "Projects saved with the old names open with the matching new preset: **Low / Medium / High** -> **Ray Traced Low / Medium / High**, **Ray Traced (All)** -> **Ray Traced Ultra**, **Raster (All)** -> **Raster High**.",
             "**Auto Exposure** adapts the picture as eyes do when you walk from a dark corridor into a lit room. **NoxEditor:**",
             "1. Click the camera in the **Hierarchy**.",
             "2. In the **Inspector**, under **Camera**, tick **Auto Exposure**.",
@@ -3686,6 +3686,7 @@ window.NOX_MANUAL_PAGES = [
             "4. Set **Exposure Comp** above 0 for a brighter, below 0 for a darker picture everywhere.",
             "5. Press **Play** and walk between a bright and a dark place: the brightness follows within about a second.",
             "",
+            "Projects saved with the old names open with the matching new preset: **Low / Medium / High** -> **Ray Traced Low / Medium / High**, **Ray Traced (All)** -> **Ray Traced Ultra**, **Raster (All)** -> **Raster High**.",
             "",
             "**Compare settings while the game runs:**",
             "",
@@ -5383,7 +5384,6 @@ window.NOX_MANUAL_PAGES = [
     },
 
     {
-    {
         id: "import-command",
         section: "Tools & Automation",
         title: "Import from the Command Line",
@@ -5421,6 +5421,7 @@ window.NOX_MANUAL_PAGES = [
         ]
     },
 
+    {
         id: "packaging-shipping",
         section: "Packaging & Releasing",
         title: "1-Click Game Packaging & Shipping",

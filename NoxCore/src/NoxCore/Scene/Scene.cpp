@@ -4392,6 +4392,7 @@ namespace Nox
         const auto& component = owner.GetComponent<VoxelWorldComponent>();
         options.LoosePieces = component.FallingPieces;
         options.PieceLimits.MaxVoxels = static_cast<uint32_t>(std::max(component.MaxPieceVoxels, 1));
+        options.PieceLimits.MaxReach = static_cast<int32_t>(std::lround(std::max(component.MaxPieceReach, 0.0f) / std::max(component.VoxelSize, 0.001f)));
         return options;
     }
 

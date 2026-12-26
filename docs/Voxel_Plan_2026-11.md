@@ -550,6 +550,8 @@ attached past Max Piece Voxels, 64 voxels of reach, unloaded chunks) leave the w
 as rigid bodies (a compound of boxes: the exact shape; the chunk meshes' look). Not yet: per-object voxel grids that stay diggable,
 pieces turning back into voxels. Offline: 50 checks. Bodies not run here. All four of the user's list built: test them one by one.
 All four tested by the user (2026-12-05).
+**2026-12-25:** the reach is a setting (Max Piece Reach (m), was 64 voxels), and the flood walks down first: open ground is proved attached
+after about as many voxels as lie under it, so large limits cost nothing while digging. Needed for felling trees in VoxelWorld.
 
 **VX8 part 2 built (2026-12-05): diggable pieces** -- a fallen piece keeps its voxels in a grid of its own (VoxelPieceComponent::Grid);
 digs reach it however it lies (voxel centres mapped through its transform, tested with the brush's fixed point), its mesh and box

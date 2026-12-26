@@ -65,6 +65,7 @@ namespace Nox::Voxel
         // must agree on these: they come from the same Voxel World component).
         bool FallingPieces = false;
         uint32_t MaxPieceVoxels = 20000;
+        int32_t MaxPieceReach = 64; // voxels
     };
 
     // What the sync edits: the scene's world (its own copy), and where a client's entities are.

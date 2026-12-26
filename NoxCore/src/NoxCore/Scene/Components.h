@@ -1151,6 +1151,7 @@ namespace Nox
         // group counts as attached) and drops it as a physics body that lasts PieceLifetime seconds (0: until Play stops).
         bool FallingPieces = true;
         int32_t MaxPieceVoxels = 20000;
+        float MaxPieceReach = 6.4f; // metres: a group that reaches farther from the dig counts as attached too
         float PieceLifetime = 30.0f;
         // A piece that has rested (its body asleep) PieceSettleSeconds on the world's voxels turns back into world voxels where it lies
         // (2026-12-10; the server decides in multiplayer). Off: pieces stay bodies until PieceLifetime.

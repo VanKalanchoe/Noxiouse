@@ -113,6 +113,7 @@ namespace Nox::Voxel
         VoxelEditOptions options;
         options.LoosePieces = m_Limits.FallingPieces;
         options.PieceLimits.MaxVoxels = m_Limits.MaxPieceVoxels;
+        options.PieceLimits.MaxReach = m_Limits.MaxPieceReach;
         VoxelSceneWorld::EditResult result = world.Apply(brush, only, options);
         // The fallen pieces it reaches (not for a pending brush applied again on the server's chunks: it dug them when it was made).
         if (!only)

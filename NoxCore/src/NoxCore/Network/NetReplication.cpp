@@ -314,6 +314,7 @@ namespace Nox::Net
             limits.RevealDistanceMeters = std::max(component.NetRevealDistance, 0.0f);
             limits.FallingPieces = component.FallingPieces;
             limits.MaxPieceVoxels = static_cast<uint32_t>(std::max(component.MaxPieceVoxels, 1));
+            limits.MaxPieceReach = static_cast<int32_t>(std::lround(std::max(component.MaxPieceReach, 0.0f) / std::max(component.VoxelSize, 0.001f)));
             m_Voxel->SetLimits(limits);
             return;
         }

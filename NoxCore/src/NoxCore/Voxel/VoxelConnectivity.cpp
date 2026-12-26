@@ -19,7 +19,7 @@ namespace Nox::Voxel
                    ((static_cast<uint64_t>(v.z + offset) & 0x1FFFFFu) << 42);
         }
 
-        constexpr glm::ivec3 FaceSteps[6] = { { 1, 0, 0 }, { -1, 0, 0 }, { 0, 1, 0 }, { 0, -1, 0 }, { 0, 0, 1 }, { 0, 0, -1 } };
+        constexpr glm::ivec3 FaceSteps[6] = { { 0, 1, 0 }, { 1, 0, 0 }, { -1, 0, 0 }, { 0, 0, 1 }, { 0, 0, -1 }, { 0, -1, 0 } };
     }
 
     std::vector<LoosePiece> FindLoosePieces(const VoxelWorld& world, const glm::ivec3& editMin, const glm::ivec3& editMax, const LoosePieceLimits& limits)
@@ -49,7 +49,9 @@ namespace Nox::Voxel
 
         std::vector<glm::ivec3> group;
         std::vector<MaterialId> groupMaterials;
-        std::deque<glm::ivec3> frontier;
+        // Down first, then sideways, up last (the last pushed is walked first): what stands on the ground is proved attached after about as
+        // many voxels as lie between it and the world's bottom, whatever MaxVoxels is; only a loose group is walked as a whole.
+        std::vector<glm::ivec3> frontier;
         const glm::ivec3 seedMin = editMin - glm::ivec3(1), seedMax = editMax + glm::ivec3(1);
         for (int32_t y = seedMin.y; y <= seedMax.y; ++y)
             for (int32_t z = seedMin.z; z <= seedMax.z; ++z)
@@ -69,8 +71,8 @@ namespace Nox::Voxel
                     bool attached = false;
                     while (!frontier.empty())
                     {
-                        const glm::ivec3 v = frontier.front();
-                        frontier.pop_front();
+                        const glm::ivec3 v = frontier.back();
+                        frontier.pop_back();
                         bool vKnown = false;
                         group.push_back(v);
                         groupMaterials.push_back(sample(v, vKnown));

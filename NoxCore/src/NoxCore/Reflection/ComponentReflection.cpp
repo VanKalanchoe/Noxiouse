@@ -579,6 +579,10 @@ namespace Nox
                 .Field("MaxPieceVoxels",  &VoxelWorldComponent::MaxPieceVoxels)
                     .DisplayName("Max Piece Voxels").Range(1.0, 1000000.0)
                     .Tooltip("The largest group of voxels that can fall: a larger one counts as attached (cave ceilings, the terrain)")
+                .Field("MaxPieceReach",   &VoxelWorldComponent::MaxPieceReach)
+                    .DisplayName("Max Piece Reach (m)").Range(0.5, 200.0)
+                    .Tooltip("How far from the dig a group of voxels may reach and still fall, e.g. 12 for a tree 10 m high cut at its foot. "
+                             "One that reaches farther counts as attached")
                 .Field("PieceLifetime",   &VoxelWorldComponent::PieceLifetime)
                     .DisplayName("Piece Lifetime (s)").Speed(0.5f).Range(0.0, 3600.0).Format("{:.0f}")
                     .Tooltip("How long a fallen piece stays before it disappears, in seconds (0: until Play stops)")
