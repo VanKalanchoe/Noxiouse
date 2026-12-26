@@ -6,7 +6,7 @@
 
 ## Open
 
-Checked against the code on 2026-11-26 (`feature/custom-ui` at 93d37ce): every item below is missing in the code. What was built and
+Checked against the code on 2026-11-26 (`feature/custom-ui` at 5e91ce8): every item below is missing in the code. What was built and
 tested since 2026-11-15 moved to "Closed" (the 2026-11-26 entry).
 
 ### Open -- can be built
@@ -129,17 +129,17 @@ Built items many of which the user has not tested yet (marked "untested"); the p
     (Object Position / Bounds, Transform, matrices), 4f (Vertex Interpolators, Vertex Normal / Color), 4g (the 18 lobe pins), 4h
     (Pixel Normal, Scene / Pixel Depth, Depth Fade), R1 Subsurface shading model, R2 Pixel Depth Offset and AO Light Affect, step 5
     hand-written `surface()` in Material Shaders, step 6 Rendering Style (Physical / Stylized) with the non-physical materials list
-    (d4146b1, 9bcde41); the Custom Lit output (4c part 5), stage tooltips (4d) and 4e part 1 tested.
+    (506a814, 2bc372f); the Custom Lit output (4c part 5), stage tooltips (4d) and 4e part 1 tested.
   - **VFX and volumes, complete** (`VFX_And_Volumes_Plan_2026-11.md`): GPU compute particles with Niagara-style modules (V1 / V2),
     trails, beams, decals, mesh particles, screen-space distortion, the graph's VFX nodes (V3), the unified `.nvfx` system, C# API and
     `Vfx.Spawn`, the Niagara-style VFX editor, MCP `create_vfx` (V4); OpenVDB `.nvdb` cooker, heterogeneous volume ray-marcher,
-    local volumetric fog, half-resolution VRAM volumes, hardware Texture3D volumes and async prefetch (N1-N3) (4c5ea7f -- 93d37ce).
+    local volumetric fog, half-resolution VRAM volumes, hardware Texture3D volumes and async prefetch (N1-N3) (180b55d -- 5e91ce8).
   - **The editor on NoxUI, ImGui removed** (`Custom_GUI_System_Plan_2026-11.md`): NoxEditorV2's panels, graph editor (G1-G4),
     Material / Animation Clip / Timeline editors, Prefab Mode and variants, Levels and World Partition, Mixer, Profiler and Render Graph,
     Renderer / Project Settings, Content Browser, Output Log, command system and rebindable keys, MCP server, packaging dialogs, then
-    promoted to the editor (8a4c605); every colour a theme token.
+    promoted to the editor (fbdf25f); every colour a theme token.
   - **Standalone libraries** (`Standalone_Libraries_Integration_Plan_2026-11.md`): NoxTasks, NoxMCP, NoxNet, NoxAudio, NoxUI and NoxRHI
-    integrated and the in-tree copies removed (bc9af14); the full Direct3D 12 backend across the editor and runtime (ee7e9a7); Coral /
+    integrated and the in-tree copies removed (4aeb74b); the full Direct3D 12 backend across the editor and runtime (9e944fd); Coral /
     .NET 10 (enums, properties, events, live sync).
   - Earlier items now tested: **R10** AVBOIT, **E1** Output Log, **N5** template pictures, **R11** start-up time (parallel pipeline
     builds), **C4 / A5b** audio (physical surfaces, footsteps by surface, sequencer Audio track, graphs inside graphs, Curve node),
@@ -287,7 +287,7 @@ Built items many of which the user has not tested yet (marked "untested"); the p
   `FireParameter`, built-in chip instruments and drums, `RenderSong`, MIDI import / export, the NoxSongRender tool (removed the same day: NoxStudio replaces it) and the music
   tests (pass on Linux). See `Music_Studio_Plan_2026-12.md`.
 
-- 2026-11-26 (waiting for the user's test): **Path tracer black on Vulkan since the D3D12 backend commit (ee7e9a77)** -- that commit
+- 2026-11-26 (waiting for the user's test): **Path tracer black on Vulkan since the D3D12 backend commit (9e944fdd)** -- that commit
   moved the push constants of the path tracer's ray tracing stages (ray generation, miss, closest hit, any hit) from a global
   `[[vk::push_constant]] ConstantBuffer` to a `uniform` entry-point parameter, as it did for every compute / mesh / fragment shader;
   for ray tracing entry points Slang puts those in the shader record (`ShaderRecordBufferKHR`, checked in the SPIR-V), which the shader
@@ -425,7 +425,7 @@ Built items many of which the user has not tested yet (marked "untested"); the p
   it forced each SIMD level, and FastSIMD only checks the CPU for "Max"; a forced AVX-512 ran on a CPU without it (Zen 3). Fixed:
   `VoxelGenerator` is invalid (Error() names both levels) when the forced level is above `FastSIMD::DetectCpuMaxFeatureSet()`; the test
   lists such levels as "not built / not on this CPU". Four older checks also failed: the Opacity Mask clip lost its `saturate` in
-  d4146b1f (restored in `MaterialGraph.cpp`; the ray tracing passes read it as a coverage), and three checks had not followed the code
+  506a8142 (restored in `MaterialGraph.cpp`; the ray tracing passes read it as a coverage), and three checks had not followed the code
   (13 ray tracing mask variants / 8 with surfaces since the compute path tracer, 34 Material Output pins since R1 / R2's pins).
 
 - 2026-11-28 (not yet run on a GPU -- the user's test): **VX2 part 1, the voxel world on screen** (`Voxel_Plan_2026-11.md` §5 Built VX2):
@@ -439,7 +439,7 @@ Built items many of which the user has not tested yet (marked "untested"); the p
   User's first run (Vulkan): the world draws; Brick Boxes 0.55 ms against Compute Rays 1.01 ms (Window > Render Graph). Still to
   measure: 1440p and a grazing view along the ground.
   User's DX12 run: crash at the first frame ("RGPassContext::BufferWriteRef: buffer has no D3D12 UAV slot", the Emissive Triangles pass)
-  -- not VX2: since 05ef35d6 the emissive light passes run in the hybrid renderer too (ReSTIR DI's emissive lights), and they write
+  -- not VX2: since 168017f7 the emissive light passes run in the hybrid renderer too (ReSTIR DI's emissive lights), and they write
   imported buffers through BufferWriteRef, which on D3D12 needs a descriptor slot the import never named (Vulkan uses addresses). Fixed:
   the four emissive buffers are imported with their read / write slots on D3D12 (`importStorage` in Renderer.cpp); no other imported
   buffer is written that way (the reservoirs are graph history buffers with pool slots).
