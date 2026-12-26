@@ -1,4 +1,5 @@
 #include "shaderIO.h"
+#include "VoxelCommon.slang" // (voxel_made)
 
 // Screen-space global illumination (RS5b, Settings > Screen-Space GI; UE5's SSGI): per pixel `rayCount` rays, cosine-distributed
 // around the normal (turned per pixel and frame), marched through this frame's depth buffer as SSR.slang marches its mirror ray; a ray
@@ -208,6 +209,15 @@ float4 trace_light(MSOutput input, PushConstantSSGI pushConstant, out float4 sur
     return float4(radianceSum / float(rays), hits / float(rays));
 }
 
+// Voxels: small faces that hide each other all the time as the camera moves. The history keeps which way each texel's face looked beside
+// its frame count (frames + 64 x this; a mesh: 0), and a voxel face takes the history of its own kind of face only.
+float ssgi_face_code(float3 normal)
+{
+    const float3 a = abs(normal);
+    const int axis = a.x > a.y && a.x > a.z ? 0 : (a.y > a.z ? 1 : 2);
+    return float(1 + axis * 2 + (normal[axis] < 0.0 ? 1 : 0));
+}
+
 struct SSGIDenoiseOutput
 {
     float4 accumulated : SV_Target0;
@@ -235,6 +245,13 @@ SSGIDenoiseOutput denoiseMain(MSOutput input, uniform PushConstantSSGIDenoise pu
     const float3 normal = normalize(normalTex.Load(int3(pixelCoord, 0)).rgb + float3(0.0, 1e-6, 0.0));
     const float nearPlane = mul(ubo.proj, float4(0.0, 0.0, 1.0, 1.0)).z;
     const float viewZ = nearPlane / depth;
+    bool voxels = false;
+    if (pushConstant.visibilityTextureIndex != 0xFFFFFFFF)
+    {
+        const uint visibilityID = Texture2D<uint2>.Handle(uint2(ubo.imageHeapIndexOffset + pushConstant.visibilityTextureIndex, 0)).Load(int3(pixelCoord, 0)).x;
+        voxels = visibilityID != 0u && voxel_made(ubo, visibilityID);
+    }
+    const float faceCode = voxels ? ssgi_face_code(normal) : 0.0;
 
     // 5x5 neighbours on the same surface (view depth within 2%, normals alike), Gaussian falloff -- each also by its brightness on
     // screen, 1 / (1 + luminance x exposure) (Karis' average): one bright outlier among them counts as little as it deserves.
@@ -265,12 +282,13 @@ SSGIDenoiseOutput denoiseMain(MSOutput input, uniform PushConstantSSGIDenoise pu
             weightSum += w;
         }
     }
-    const float4 current = weightSum > 0.0 ? sum / weightSum : rawTex.Load(int3(texel, 0));
+    float4 current = weightSum > 0.0 ? sum / weightSum : rawTex.Load(int3(texel, 0));
 
     // Where this surface was last frame (the previous camera), kept only where last frame saw the same depth there (no history from
     // what was in front or behind: disocclusions start over).
     float frames = 1.0;
     float4 result = current;
+    float4 voxelHistory = float4(0.0); // (counts from the second frame)
     if (pushConstant.historyTextureIndex != 0xFFFFFFFF && pushConstant.historyDepthTextureIndex != 0xFFFFFFFF)
     {
         const float2 uv = (float2(pixelCoord) + 0.5) / viewportSize;
@@ -283,7 +301,38 @@ SSGIDenoiseOutput denoiseMain(MSOutput input, uniform PushConstantSSGIDenoise pu
             Texture2D<float2> historyDepth = Texture2D<float2>.Handle(uint2(ubo.imageHeapIndexOffset + pushConstant.historyDepthTextureIndex, 0));
             const float2 previous = historyDepth.Load(int3(int2(previousUV * viewportSize / float(pushConstant.denoiseStep)), 0));
             const float expectedZ = mul(ubo.prevView, float4(worldPos, 1.0)).z;
-            if (previous.x > 0.0 && abs(previous.x - expectedZ) < 0.05 * expectedZ)
+            if (voxels)
+            {
+                // The four texels around the place, each by where its pixel was, the same face's only.
+                const float2 place = (previousUV * viewportSize - 0.5 - float2(float(pushConstant.historyOffset & 0xFFFFu), float(pushConstant.historyOffset >> 16))) /
+                                     float(pushConstant.denoiseStep);
+                const int2 base = int2(floor(place));
+                const float2 f = place - float2(base);
+                const int2 lastHistory = (int2(viewportSize) - 1) / int(pushConstant.denoiseStep);
+                Texture2D historyTex = Texture2D.Handle(uint2(ubo.imageHeapIndexOffset + pushConstant.historyTextureIndex, 0));
+                float4 historySum = float4(0.0);
+                float framesSum = 0.0;
+                float historyWeight = 0.0;
+                for (int i = 0; i < 4; ++i)
+                {
+                    const int2 corner = int2(i & 1, i >> 1);
+                    const int2 historyTexel = clamp(base + corner, int2(0), lastHistory);
+                    const float2 kept = historyDepth.Load(int3(historyTexel, 0));
+                    const float code = floor(kept.y / 64.0);
+                    if (kept.x <= 0.0 || code != faceCode || abs(kept.x - expectedZ) >= 0.03 * expectedZ)
+                        continue;
+                    const float2 near = lerp(1.0 - f, f, float2(corner));
+                    const float w = near.x * near.y + 0.001;
+                    historySum += historyTex.Load(int3(historyTexel, 0)) * w;
+                    framesSum += (kept.y - 64.0 * code) * w;
+                    historyWeight += w;
+                }
+                if (historyWeight > 0.0)
+                    frames = min(framesSum / historyWeight + 1.0, max(pushConstant.maxHistory, 1.0));
+                if (historyWeight > 0.0)
+                    voxelHistory = historySum / historyWeight;
+            }
+            else if (previous.x > 0.0 && abs(previous.x - expectedZ) < 0.05 * expectedZ)
             {
                 Texture2D historyTex = Texture2D.Handle(uint2(ubo.imageHeapIndexOffset + pushConstant.historyTextureIndex, 0));
                 SamplerState linearClamp = SamplerState.Handle(uint2(SamplerIndex::SAMPLER_LINEAR_CLAMP, 0));
@@ -292,13 +341,40 @@ SSGIDenoiseOutput denoiseMain(MSOutput input, uniform PushConstantSSGIDenoise pu
                 historyTex.GetDimensions(historyWidth, historyHeight);
                 const float2 historyUV = pushConstant.denoiseStep > 1 ? previousUV * viewportSize / (float(pushConstant.denoiseStep) * float2(historyWidth, historyHeight))
                                                                       : previousUV;
-                frames = min(previous.y + 1.0, max(pushConstant.maxHistory, 1.0));
+                frames = min(fmod(previous.y, 64.0) + 1.0, max(pushConstant.maxHistory, 1.0));
                 result = lerp(historyTex.SampleLevel(linearClamp, historyUV, 0.0), current, 1.0 / frames);
             }
         }
     }
+    // A face that has just come into view: more rays from farther away on the same plane, until it has frames of its own.
+    if (voxels && frames < 8.0)
+    {
+        const float3 worldPos = ssgi_world_position(pushConstant.invViewProj, (float2(pixelCoord) + 0.5) / viewportSize, depth);
+        float4 wideSum = current;
+        float wideWeight = 1.0;
+        const float planeRoom = 0.004 * viewZ;
+        for (int i = 0; i < 16; ++i)
+        {
+            const float angle = 2.39996323 * float(i);
+            const int2 rayTexel = clamp(texel + int2(round(float2(cos(angle), sin(angle)) * (3.0 + 0.75 * float(i)))), int2(0), lastTexel);
+            const float4 surface = surfaceTex.Load(int3(rayTexel, 0));
+            if (surface.a <= 0.0 || dot(surface.rgb, normal) < 0.95)
+                continue;
+            const int2 p = ssgi_traced_pixel(rayTexel, pushConstant.traceStep, pushConstant.traceOffset, viewportSize);
+            const float3 there = ssgi_world_position(pushConstant.invViewProj, (float2(p) + 0.5) / viewportSize, surface.a);
+            if (abs(dot(there - worldPos, normal)) > planeRoom)
+                continue;
+            const float4 sample = rawTex.Load(int3(rayTexel, 0));
+            const float w = 0.25 / (1.0 + dot(sample.rgb, float3(0.2126, 0.7152, 0.0722)) * exposure);
+            wideSum += sample * w;
+            wideWeight += w;
+        }
+        current = lerp(wideSum / wideWeight, current, saturate((frames - 1.0) / 7.0));
+    }
+    if (voxels)
+        result = frames > 1.0 ? lerp(voxelHistory, current, 1.0 / frames) : current;
     output.accumulated = result;
-    output.depthHistory = float2(viewZ, frames);
+    output.depthHistory = float2(viewZ, frames + 64.0 * faceCode);
     return output;
 }
 

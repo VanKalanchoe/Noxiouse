@@ -315,6 +315,7 @@ namespace Nox
         const uint32_t traceStep = m_ssgiHalfResolution ? 2u : 1u;
         constexpr std::array<uint32_t, 4> kBlock{ 0u, 1u | 1u << 16, 1u, 1u << 16 };
         const uint32_t traceOffset = m_ssgiHalfResolution ? kBlock[m_sceneFrameCounter % 4] : 0u;
+        const uint32_t historyOffset = halfDenoise ? kBlock[(m_sceneFrameCounter + 3) % 4] : 0u; // (last frame's)
         const auto traced = TracedExtent(m_frame.renderExtent, traceStep);
         resources.SSGI = halfDenoise ? m_renderGraph.CreateTexture("SSGI", fullDesc) : historyWrite;
         resources.SSGIDepth = halfDenoise ? m_renderGraph.CreateTexture("SSGI Depth", fullDepthDesc) : depthWrite;
@@ -384,13 +385,15 @@ namespace Nox
                     builder.Read(historyRead);
                     builder.Read(depthRead);
                 }
+                if (uniformData.voxelWorldReference != 0) // (voxel faces keep a history of their own: SSGI.slang)
+                    builder.Read(resources.Visibility);
                 if (exposureTexture.IsValid())
                     builder.Read(exposureTexture);
                 builder.ColorTarget(historyWrite, NRI_LOAD_OP_CLEAR, NRI_STORE_OP_STORE, { 0.0f, 0.0f, 0.0f, 0.0f });
                 builder.ColorTarget(depthWrite, NRI_LOAD_OP_CLEAR, NRI_STORE_OP_STORE, { 0.0f, 0.0f, 0.0f, 0.0f });
                 builder.SetRenderArea(denoised);
             },
-            [this, res = &resources, raw, surface, historyRead, depthRead, historyValid, exposureTexture, traceStep, traceOffset, denoiseStep](RGPassContext& context)
+            [this, res = &resources, raw, surface, historyRead, depthRead, historyValid, exposureTexture, traceStep, traceOffset, historyOffset, denoiseStep](RGPassContext& context)
             {
                 nri::CommandBuffer& cmd = context.Cmd();
                 cmd.bindPipeline(NRI_PIPELINE_BIND_POINT_GRAPHICS, m_ssgiDenoisePipeline);
@@ -415,6 +418,8 @@ namespace Nox
                 push.traceStep = traceStep;
                 push.traceOffset = traceOffset;
                 push.denoiseStep = denoiseStep;
+                push.visibilityTextureIndex = uniformData.voxelWorldReference != 0 ? context.Slot(res->Visibility) : 0xFFFFFFFF;
+                push.historyOffset = historyOffset;
                 push.autoExposureTextureIndex = exposureTexture.IsValid() ? context.Slot(exposureTexture) : 0xFFFFFFFF;
                 push.exposureCompensation = m_exposureCompensation;
                 push.autoExposureMinEV = m_autoExposureMinEV;

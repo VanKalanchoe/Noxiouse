@@ -7,6 +7,10 @@ What was finished, newest first: one entry per feature or fix, in words for the 
 
 - **Inspector review and Irradiance Volume A (2026-12-26).** Preview All Components shows one scrollable sample entity. The Inspector shows probe counts, capture progress and inactive volumes. Prefab actions wrap at narrow widths. Checked in NoxEditor, the CPU preview and NoxToolsTest.
 
+- **Voxels flicker far less without an upscaler (2026-12-26).** TAA holds the edges of voxels about 50 frames instead of 20 while the picture stands still, and the screen-space GI
+  gives a block face only its own light from earlier frames: no ripples on faces that come into view while walking. Changing by more than 4 of 255 between pictures, standing still: leaves at 1.5 m
+  0.52 to 0.03 %, grass 0.21 to under 0.01 %, trees at 25 m 0.66 to 0.06 % (RTX 3070, Vulkan, Raster High, 1920 x 1080, no upscaler; the frame rate changed by less than two runs differ, up to 8 frames a second lower).
+  Meshes take the old path. Tested with pictures from NoxRuntime (standing, walking, a falling tree), a mesh scene before and after (with DLSS) and NoxToolsTest; the user has not judged it yet.
 - **Voxel shade that stays on the blocks (2026-12-26).** New on the **Voxel World** card: **Traced Occlusion** and **Occlusion Distance (m)**, deep shade in gaps and under leaves from short rays
   through the voxels, remembered per block corner and traced again only where voxels change. SSAO and GTAO now leave voxels out (**Screen-Space AO** brings them back); meshes keep them.
   Picture changing by more than a tenth when the camera moves 2 cm in front of leaves: 10.6 % with GTAO, 1.0 % now. It costs 0.2 ms (RTX 3070, Vulkan, Raster High, 1920 x 1080, no upscaler).

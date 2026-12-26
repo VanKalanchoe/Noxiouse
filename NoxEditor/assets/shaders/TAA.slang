@@ -1,4 +1,5 @@
 #include "shaderIO.h"
+#include "VoxelCommon.slang" // (voxel_made)
 
 // Temporal anti-aliasing (Renderer::setTAAEnabled; DLSS / DLAA replaces it where it runs). The camera is jittered by a sub-pixel
 // R2 sequence each frame; each pixel blends its new sample into the history reprojected with the motion vectors:
@@ -55,6 +56,12 @@ float3 sample_history_catmull_rom(Texture2D<float4> history, SamplerState linear
 
 // How far the clip box is widened by the samples' swing around the result (their mean distance).
 static const float SwingWidth = 3.0;
+
+// Voxels: hard edges a few pixels apart all over the picture, each a little flicker with twenty frames of history. While the picture
+// holds still they get fifty, a wider box and a longer memory of the swing; a change of light still clips the history at once.
+static const float VoxelBlend = 0.02;
+static const float VoxelSwingWidth = 6.0;
+static const float VoxelSwingRate = 0.03;
 
 // Pulls a color towards the box's centre until it is inside the box.
 float3 clip_to_box(float3 color, float3 boxMin, float3 boxMax)
@@ -162,19 +169,25 @@ void computeMain(uint3 tid : SV_DispatchThreadID, uint3 local : SV_GroupThreadID
     // history of the brightness as well.)
     Texture2D<float2> swingHistory = Texture2D<float2>.Handle(uint2(pc.swingHistoryIndex, 0));
     const float still = 1.0 - saturate(motion * 2.0);
+    bool voxels = false;
+    if (pc.visibilityIndex != 0xFFFFFFFF)
+    {
+        const uint visibilityID = Texture2D<uint2>.Handle(uint2(pc.visibilityIndex, 0)).Load(int3(nearestPixel, 0)).x;
+        voxels = visibilityID != 0u && voxel_made(loadUbo(pc.matrixReference), visibilityID);
+    }
     float2 swing = swingHistory.SampleLevel(linearClamp, previousUV, 0) * still;
     if (any(isnan(swing)))
         swing = float2(0.0);
-    const float3 extent = 1.25 * sigma + SwingWidth * max(swing.y - abs(swing.x), 0.0);
+    const float3 extent = 1.25 * sigma + (voxels ? VoxelSwingWidth : SwingWidth) * max(swing.y - abs(swing.x), 0.0);
     const float3 boxMin = mean - extent;
     const float3 boxMax = mean + extent;
     float3 previousMapped = previous / (1.0 + luma(previous));
     const float offset = luma(currentMapped) - luma(previousMapped); // (from the history as it was: the clip would hide the swing)
-    swingOutput[tid.xy] = lerp(swing, float2(offset, abs(offset)), 0.1);
+    swingOutput[tid.xy] = lerp(swing, float2(offset, abs(offset)), voxels ? VoxelSwingRate : 0.1);
     previousMapped = ycocg_to_rgb(clip_to_box(rgb_to_ycocg(previousMapped), boxMin, boxMax));
 
     // More of the new sample where the pixel moved a lot (the history is resampled, softer each time).
-    const float blend = lerp(lerp(saturate(pc.blend), 0.1, saturate(motion * 2.0)), 0.25, saturate(motion / 32.0));
+    const float blend = lerp(lerp(voxels ? VoxelBlend : saturate(pc.blend), 0.1, saturate(motion * 2.0)), 0.25, saturate(motion / 32.0));
     // The more a sample differs from the (clipped) history, the less it counts: the rest of the flicker, as Godot's TAA does it.
     const float alike = 1.0 - saturate(abs(luma(currentMapped) - luma(previousMapped)));
     const float3 resultMapped = lerp(previousMapped, currentMapped, blend * alike * alike);

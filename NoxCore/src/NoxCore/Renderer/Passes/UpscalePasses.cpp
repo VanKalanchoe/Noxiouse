@@ -227,6 +227,8 @@ namespace Nox
                 builder.Read(resources.GBufferVelocity);
                 builder.Read(resources.TAAHistory[readIndex]);
                 builder.Read(resources.TAASwing[readIndex]);
+                if (uniformData.voxelWorldReference != 0) // (voxels hold their edges longer: TAA.slang)
+                    builder.Read(resources.Visibility);
                 builder.Write(resources.TAAHistory[writeIndex], RGTextureAccess::StorageWrite);
                 builder.Write(resources.TAASwing[writeIndex], RGTextureAccess::StorageWrite);
             },
@@ -246,6 +248,8 @@ namespace Nox
                 push.jitterY = uniformData.jitterOffset.y;
                 push.swingHistoryIndex = uniformData.imageHeapIndexOffset + context.Slot(res->TAASwing[readIndex]);
                 push.swingOutputIndex = context.StorageSlot(res->TAASwing[writeIndex]);
+                push.visibilityIndex = uniformData.voxelWorldReference != 0 ? uniformData.imageHeapIndexOffset + context.Slot(res->Visibility) : 0xFFFFFFFF;
+                push.matrixReference = bufferReadRef(m_uniformBuffers[frameIndex]);
 
                 nri::CommandBuffer& cmd = context.Cmd();
                 cmd.bindPipeline(NRI_PIPELINE_BIND_POINT_COMPUTE, m_taaPipeline);

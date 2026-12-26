@@ -796,17 +796,22 @@ float voxel_view_depth(UniformBufferObject ubo, float3 renderPos, bool jitterFre
     return clip.w > 1e-6 ? clip.z / clip.w : 1.0;
 }
 
+// Whether a pixel (`visibilityID`: the visibility buffer's x, not 0) shows voxels or a mesh made of them (chunk meshes, the far land,
+// falling pieces).
+bool voxel_made(UniformBufferObject ubo, uint visibilityID)
+{
+    if ((visibilityID & VOXEL_VISIBILITY_TAG) != 0u)
+        return true;
+    const uint mesh = BufferRef<GpuInstance>(ubo.sceneInstancesReference)[visibilityID - 1u].meshIndex;
+    return (BufferRef<GpuMesh>(ubo.sceneMeshesReference)[mesh].flags & GpuMeshVertexOcclusion) != 0u;
+}
+
 // Whether the screen's ambient occlusion darkens what this pixel shows (`visibilityID`: the visibility buffer's x). Without Voxel World >
 // Screen-Space AO it leaves out the voxels and the meshes made of them (chunk meshes, the far land, falling pieces: their vertices
 // carry the corner occlusion); every other mesh keeps it.
 bool voxel_takes_screen_occlusion(UniformBufferObject ubo, uint visibilityID)
 {
-    if (voxel_world(ubo).screenOcclusion != 0u)
-        return true;
-    if ((visibilityID & VOXEL_VISIBILITY_TAG) != 0u)
-        return false;
-    const uint mesh = BufferRef<GpuInstance>(ubo.sceneInstancesReference)[visibilityID - 1u].meshIndex;
-    return (BufferRef<GpuMesh>(ubo.sceneMeshesReference)[mesh].flags & GpuMeshVertexOcclusion) == 0u;
+    return voxel_world(ubo).screenOcclusion != 0u || !voxel_made(ubo, visibilityID);
 }
 
 // --- Sky visibility (VX3; Gpu::ComputeSkyLight, the plan's "underground darkness in the raster preset") ----------------------------

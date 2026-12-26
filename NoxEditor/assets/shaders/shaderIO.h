@@ -2208,6 +2208,8 @@ struct PushConstantSSGIDenoise
     uint32_t traceOffset;
     uint32_t denoiseStep; // 2: only the pixels that sent rays, upsampleMain brings the result to the others; 1: every pixel
     uint32_t surfaceTextureIndex; // the traced pixels' normal and depth (traceMain's second target)
+    uint32_t visibilityTextureIndex; // the visibility buffer, to tell voxels from meshes (0xFFFFFFFF: no voxel world)
+    uint32_t historyOffset;       // last frame's traceOffset (0 where every pixel is denoised): the pixels the history's texels stand for
 };
 
 // Volumetric fog (RS6; VolumetricFog.slang): lightMain lights each froxel (the height fog's density, the sun and local lights with the
@@ -2481,9 +2483,8 @@ struct PushConstantTAA
     float jitterY;
     uint32_t swingHistoryIndex; // last frame's swing of the samples around the result (TAA.slang)
     uint32_t swingOutputIndex;  // storage slot of this frame's
-    uint32_t pad0;
-    uint32_t pad1;
-    uint32_t pad2;
+    uint32_t visibilityIndex;   // the visibility buffer, to tell voxels from meshes (0xFFFFFFFF: no voxel world)
+    uint64_t matrixReference;   // UniformBufferObject (read for the voxels only)
 };
 
 // Particles.slang (Hybrid_Renderer_Plan_2026-10.md §6 V1 / V2): one camera-facing quad per particle, written each frame by the CPU
