@@ -5,6 +5,8 @@ What was finished, newest first: one entry per feature or fix, in words for the 
 
 ## December 2026
 
+- **The Windows setup installs nlohmann-json (2026-12-27).** The MCP server needs it, but `install_windows_dependencies.bat` did not install it, so CMake stopped on a computer that never had it, such as
+  GitHub's. Checked that vcpkg finds the package with the new list; not tested on a fresh computer yet.
 - **Glass voxels (2026-12-26).** Colours with the **Glass** material in MagicaVoxel are see-through in a voxel world: light comes in, they are solid to walk against, can be dug and fall with
   what they stand on. A pane reflects nothing, as in Minecraft; its colour tints what is behind it. Meshes are drawn as before. Tested with pictures from NoxRuntime (a cabin's windows from
   both sides, a pane dug, a block of glass falling, a mesh scene before and after) and NoxToolsTest. Inside the cabin 145 frames a second in Raster High, 38 in Ray Traced High (RTX 3070, Vulkan,

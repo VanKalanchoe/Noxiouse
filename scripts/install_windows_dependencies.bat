@@ -60,7 +60,7 @@ set "VCPKG_BINARY_SOURCES=clear;files,%NOX_VCPKG_CACHE%,readwrite"
 
 :: Install all dependencies at once using vcpkg with parallel installation
 echo Installing all dependencies...
-vcpkg install sdl3[vulkan] glm entt spdlog xxhash yaml-cpp box2d freetype skia stb ktx[vulkan] tinyobjloader gamenetworkingsockets openvdb thorvg ffmpeg catch2 --triplet=x64-windows
+vcpkg install sdl3[vulkan] glm entt spdlog xxhash yaml-cpp nlohmann-json box2d freetype skia stb ktx[vulkan] tinyobjloader gamenetworkingsockets openvdb thorvg ffmpeg catch2 --triplet=x64-windows
 if errorlevel 1 (
     echo Installing the vcpkg packages failed.
     exit /b 1
