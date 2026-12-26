@@ -12,6 +12,7 @@ namespace Nox
         int32_t DiffuseGI = -1;            // 0 IBL, 1 DDGI, 2 ReSTIR GI, 3 screen probes, 4 raster probe volume
         int32_t ShadowedLights = -1;       // shadow rays a pixel: 0 every light, 1..8 the strongest
         int32_t OIT = -1;                  // order-independent transparency: 0 off, 1 weighted blended, 2 AVBOIT
+        int32_t Upscaler = -1;             // DLSS / MetalFX where the graphics card has it: 0 off, 1 native (anti-aliasing only), 2 quality, 3 balanced, 4 performance, 5 ultra performance
         int32_t TAA = -1;                  // the engine's TAA where DLSS does not run: 0 off, 1 on
         int32_t Shadows = -1;              // every shadow: 0 off, 1 on
         int32_t SunShadows = -1;           // 0 ray traced (the RT shadow mask; shadow maps without ray traced shadows), 1 cascaded shadow maps

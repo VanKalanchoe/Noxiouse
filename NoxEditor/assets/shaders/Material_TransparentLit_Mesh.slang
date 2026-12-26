@@ -355,8 +355,11 @@ FSOutput fragMainRasterLean(VSOutput vertIn, bool isFrontFace : SV_IsFrontFace, 
 // The other entry points are not in the Custom Lit build (its pipeline uses fragMain only): each one's code generation is time a
 // Material Shader edit would wait for.
 #ifndef NOX_CUSTOM_LIT
-// Order-independent transparency (Renderer::setOITEnabled): the same surface into the OIT targets (OITShared.slang).
+// Order-independent transparency (Renderer::setOITEnabled): the same surface into the OIT targets (OITShared.slang). Both draw without
+// writing depth, so the depth test comes first: the shader writes to buffers, and without this the graphics card shaded what is hidden
+// too (a sheet of water under a whole landscape: 2.8 ms, now 0.1).
 [shader("fragment")]
+[earlydepthstencil]
 FSOutputOIT fragMainOIT(VSOutput vertIn, bool isFrontFace : SV_IsFrontFace, uniform PushConstantMeshlets pushConstant)
 {
     return shadeOIT(vertIn, isFrontFace, pushConstant, true);
@@ -364,6 +367,7 @@ FSOutputOIT fragMainOIT(VSOutput vertIn, bool isFrontFace : SV_IsFrontFace, unif
 
 // The same without a ray query in it: what raster frames draw with (Renderer::forwardOITPipeline).
 [shader("fragment")]
+[earlydepthstencil]
 FSOutputOIT fragMainOITNoRT(VSOutput vertIn, bool isFrontFace : SV_IsFrontFace, uniform PushConstantMeshlets pushConstant)
 {
     return shadeOIT(vertIn, isFrontFace, pushConstant, false);

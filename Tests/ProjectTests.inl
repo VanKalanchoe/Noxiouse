@@ -297,6 +297,7 @@ static void TestProjectLibrary()
 
         const std::filesystem::path gs0File = root / "GS0/SimTest.nproj";
         std::filesystem::create_directories(gs0File.parent_path(), error);
+        cfg.Renderer.Upscaler = 0; // (0 is a choice, not "as the preset")
         ProjectSerializer writer(proj);
         CHECK(writer.Serialize(gs0File), "GS0 .nproj serializes cleanly");
 
@@ -310,6 +311,7 @@ static void TestProjectLibrary()
               "Plugins round-trip through .nproj");
         CHECK(rcfg.EditorScriptModulePath == std::filesystem::path("Scripts/Editor/bin/Debug/SimTest.Editor.dll"),
               "EditorScriptModulePath round-trips through .nproj");
+        CHECK(rcfg.Renderer.Upscaler == 0 && rcfg.Renderer.TAA == -1, "a project's upscaler choice is kept, the rest stays with the preset");
     }
 
     ProjectLibrary::SetSettingsFolderOverride({});

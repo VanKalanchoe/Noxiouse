@@ -5,6 +5,11 @@ What was finished, newest first: one entry per feature or fix, in words for the 
 
 ## December 2026
 
+- **Hidden water and glass cost nothing in raster (2026-12-26).** See-through surfaces behind other things were fully lit before they were thrown away. The voxel world's water lies under the
+  whole land: 2.8 ms a frame before, 0.1 ms now, 95 to 135 frames a second (RTX 3070, Vulkan, Raster High, 1920 x 1080, no upscaler). Tested with pictures of the water before and after; mesh glass was not compared.
+- **A project can choose its upscaler (2026-12-26).** NoxEditor, **Project Settings > Rendering > Saved on top of the preset > Upscaler**: Off, Native, Quality, Balanced, Performance or Ultra Performance; NoxRuntime starts
+  with it too. Projects that leave it at **Preset's** are unchanged. `render.Feature rayreconstruction` switches DLSS Ray Reconstruction for comparisons. Tested in NoxRuntime and with NoxToolsTest; the new row was not yet looked at in the editor.
+
 - **Documents in one order (2026-12-26).** Open work is in `docs/Backlog.md`, finished work in `CHANGELOG.md`, how the engine works in `docs/Architecture.md`, every plan in
   `docs/plans/` with its state in the map `docs/README.md`, old papers in `docs/archive/`. The technical pages name today's files again, 190 missing ones are in the file list, and
   its links open the file on GitHub. `scripts/docs.py` writes the generated pages and finds dead links and missing files.

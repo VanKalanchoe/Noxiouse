@@ -1699,6 +1699,12 @@ namespace Nox
             if (settings.OIT != 0)
                 setOITMethod(settings.OIT == 2 ? OITMethod::AVBOIT : OITMethod::WeightedBlended);
         }
+        if (settings.Upscaler >= 0 && settings.Upscaler <= 5 && isDLSSSupported()) // (as nri::UpscalerMode)
+        {
+            setDLSSEnabled(settings.Upscaler != 0);
+            if (settings.Upscaler != 0)
+                setUpscaleMode(static_cast<nri::UpscalerMode>(settings.Upscaler));
+        }
         if (settings.TAA >= 0)
             setTAAEnabled(settings.TAA != 0);
         if (settings.Shadows >= 0)

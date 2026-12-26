@@ -522,6 +522,7 @@ namespace Nox
             choice("Depth of Field", &ProjectRendererSettings::DepthOfField, { { 0, "Off" }, { 1, "On" } });
             choice("Motion Blur", &ProjectRendererSettings::MotionBlur, { { 0, "Off" }, { 1, "On" } });
             choice("Order-Independent Transparency", &ProjectRendererSettings::OIT, { { 0, "Off" }, { 1, "Weighted Blended" }, { 2, "AVBOIT" } });
+            choice("Upscaler", &ProjectRendererSettings::Upscaler, { { 0, "Off" }, { 1, "Native" }, { 2, "Quality" }, { 3, "Balanced" }, { 4, "Performance" }, { 5, "Ultra Performance" } });
             choice("Temporal Anti-Aliasing", &ProjectRendererSettings::TAA, { { 0, "Off" }, { 1, "On" } });
         }
 

@@ -116,6 +116,10 @@ The newest entries of the [changelog](https://github.com/VanKalanchoe/Noxiouse/b
 
 <!-- news: written by scripts/docs.py from CHANGELOG.md -->
 
+- **Hidden water and glass cost nothing in raster (2026-12-26).** See-through surfaces behind other things were fully lit before they were thrown away. The voxel world's water lies under the
+  whole land: 2.8 ms a frame before, 0.1 ms now, 95 to 135 frames a second (RTX 3070, Vulkan, Raster High, 1920 x 1080, no upscaler). Tested with pictures of the water before and after; mesh glass was not compared.
+- **A project can choose its upscaler (2026-12-26).** NoxEditor, **Project Settings > Rendering > Saved on top of the preset > Upscaler**: Off, Native, Quality, Balanced, Performance or Ultra Performance; NoxRuntime starts
+  with it too. Projects that leave it at **Preset's** are unchanged. `render.Feature rayreconstruction` switches DLSS Ray Reconstruction for comparisons. Tested in NoxRuntime and with NoxToolsTest; the new row was not yet looked at in the editor.
 - **Documents in one order (2026-12-26).** Open work is in `docs/Backlog.md`, finished work in `CHANGELOG.md`, how the engine works in `docs/Architecture.md`, every plan in
   `docs/plans/` with its state in the map `docs/README.md`, old papers in `docs/archive/`. The technical pages name today's files again, 190 missing ones are in the file list, and
   its links open the file on GitHub. `scripts/docs.py` writes the generated pages and finds dead links and missing files.
@@ -129,7 +133,5 @@ The newest entries of the [changelog](https://github.com/VanKalanchoe/Noxiouse/b
 - **Hot reload reaches every shader that shares a file (2026-12-25).** A file watched by two shaders (a shared include) told only the last of them about a change; now both are built again. `render.Feature` also switches `parallelrecording` and `asynccompute`.
 - **Import from the command line (2026-12-25).** `NoxEditor --import <project.nproj>` cooks every changed model and texture of a project and ends: no window, no graphics card (Godot's `--import`). `--import-new` also takes models that were never imported. A `.gltf` whose `.bin` alone changed is noticed now, in the editor too, and an asset registry that cannot be read is kept instead of written over.
 - **The same picture for less again: materials, lamps and glass (2026-12-25).** With raster on Vulkan (RTX 3070, Raster High, 2560 x 1392, no upscaler) the slowest place of a lab with 41 lamps went from 13.4 to 10.3 ms on the graphics card (74 to about 95 frames a second), a street view of the Bistro scene from 59 to 81; the picture is the same. Fixed: a scene could stay much too bright for up to half a minute after loading, because the light probes took glowing materials before their glow texture was there; switching to ray tracing with DirectX 12 ended the program.
-- **Auto exposure measures as Unreal does (2026-12-25).** The darkest and the brightest tenth of the picture no longer count: a dark room's black corners do not push the picture too bright, lamps do not pull it down. One pass instead of eight.
-- **Calmer edges with TAA (2026-12-25).** Thin bright lines (lamp strips, tile joints, metal trims) flickered without DLSS: 1.24 % of a still picture's pixels changed visibly from frame to frame, now 0.04 %.
 
 <!-- end of news -->

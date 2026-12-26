@@ -72,7 +72,7 @@ namespace Nox
                     out << YAML::EndSeq;
                 }
                 const ProjectRendererSettings& renderer = config.Renderer;
-                if (renderer.RayTracingResolution >= 0 || renderer.DiffuseGI >= 0 || renderer.ShadowedLights >= 0 || renderer.OIT >= 0 || renderer.TAA >= 0 ||
+                if (renderer.RayTracingResolution >= 0 || renderer.DiffuseGI >= 0 || renderer.ShadowedLights >= 0 || renderer.OIT >= 0 || renderer.Upscaler >= 0 || renderer.TAA >= 0 ||
                     renderer.Shadows >= 0 || renderer.SunShadows >= 0 || renderer.LocalShadows >= 0 || renderer.ContactShadows >= 0 ||
                     renderer.SSAOMethod >= 0 || renderer.SSR >= 0 || renderer.SSGI >= 0 || renderer.VolumetricFog >= 0 ||
                     renderer.Bloom >= 0 || renderer.DepthOfField >= 0 || renderer.MotionBlur >= 0)
@@ -82,6 +82,7 @@ namespace Nox
                     if (renderer.DiffuseGI >= 0) out << YAML::Key << "DiffuseGI" << YAML::Value << renderer.DiffuseGI;
                     if (renderer.ShadowedLights >= 0) out << YAML::Key << "ShadowedLights" << YAML::Value << renderer.ShadowedLights;
                     if (renderer.OIT >= 0) out << YAML::Key << "OIT" << YAML::Value << renderer.OIT;
+                    if (renderer.Upscaler >= 0) out << YAML::Key << "Upscaler" << YAML::Value << renderer.Upscaler;
                     if (renderer.TAA >= 0) out << YAML::Key << "TAA" << YAML::Value << renderer.TAA;
                     if (renderer.Shadows >= 0) out << YAML::Key << "Shadows" << YAML::Value << renderer.Shadows;
                     if (renderer.SunShadows >= 0) out << YAML::Key << "SunShadows" << YAML::Value << renderer.SunShadows;
@@ -215,6 +216,7 @@ namespace Nox
             read("DiffuseGI", config.Renderer.DiffuseGI);
             read("ShadowedLights", config.Renderer.ShadowedLights);
             read("OIT", config.Renderer.OIT);
+            read("Upscaler", config.Renderer.Upscaler);
             read("TAA", config.Renderer.TAA);
             read("Shadows", config.Renderer.Shadows);
             read("SunShadows", config.Renderer.SunShadows);
