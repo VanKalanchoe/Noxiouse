@@ -77,6 +77,9 @@ Rules only. What exists and how it works: `docs/Architecture.md`. What is open: 
 - **One program with a window at a time** (NoxEditor, NoxRuntime, NoxStudio, Godot, Unreal): the graphics card cannot take more. No
   measurements while something is being built.
 - Several sessions may work in this folder: commit by path (`git add <files>`), never `git add -A`, never touch files another session has open.
+- **No temporary project copies** (the user, 2026-12-26): work and test in the real project folder, never in a second copy or a folder of links to
+  it in Temp, `.codex` or anywhere else. They stay behind in NoxEditor's project list, and deleting a folder of links can delete the real
+  files. To be able to go back, commit in the project's own git first. A test that needs a scene of its own gets one in `Facerun/`.
 - Building NoxEditor does not build NoxRuntime. When the user tests something in the runtime, say to build **NoxRuntime** too.
 - Speed is always given with: raster or ray traced preset, resolution, upscaler, graphics card.
 - `Facerun/` is the user's test project (its `README.md` lists the characters, graphs and handles to test with). It and `GameProjects/` are on
