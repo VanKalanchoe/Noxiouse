@@ -1,5 +1,6 @@
 #pragma once
 #include "NoxCore/Renderer/Camera.h"
+#include "NoxCore/Core/WorldUnits.h"
 
 namespace Nox
 {
@@ -25,6 +26,17 @@ namespace Nox
 
         float GetOrthographicSize() const { return m_OrthographicSize; }
         void SetOrthographicSize(float size) { m_OrthographicSize = size; RecalculateProjection(); }
+        // A Camera 2D's zoom (2 shows half as much): on top of the size or field of view, which keep their values. Runtime, not saved.
+        float GetZoom() const { return m_Zoom; }
+        void SetZoom(float zoom)
+        {
+            zoom = zoom > 1e-4f ? zoom : 1e-4f;
+            if (zoom == m_Zoom)
+                return;
+            m_Zoom = zoom;
+            RecalculateProjection();
+        }
+        float GetAspectRatio() const { return m_AspectRatio; }
         float GetOrthographicNearClip() const { return m_OrthographicNear; }
         float GetOrthographicFarClip() const { return m_OrthographicFar; }
         void SetOrthographicNearClip(float nearClip) { m_OrthographicNear = nearClip; RecalculateProjection(); }
@@ -37,14 +49,19 @@ namespace Nox
         void RecalculateProjection();
 
     private:
-        ProjectionType m_ProjectionType = ProjectionType::Orthographic;
+        // A new camera is a 3D one (as in Unreal and Godot): perspective, 60 degrees vertical -- Unreal's 90 degrees horizontal at 16:9.
+        // Scenes store both, so cameras saved before keep theirs.
+        ProjectionType m_ProjectionType = ProjectionType::Perspective;
         
-        float m_PerspectiveFOV = glm::radians(45.0f);
-        float m_PerspectiveNear = 0.1f, m_PerspectiveFar = 1000.0f;
+        float m_PerspectiveFOV = glm::radians(60.0f);
+        // Real 3D lengths (U6): go through WorldUnits so a gameplay camera's clip planes stay the same real distance whatever the
+        // project's world unit is. The orthographic values below are 2D/sprite-camera conventions, not physical lengths -- untouched.
+        float m_PerspectiveNear = WorldUnits::FromMeters(0.1f), m_PerspectiveFar = WorldUnits::FromMeters(1000.0f);
         
         float m_OrthographicSize = 10.0f;
         float m_OrthographicNear = -1.0f, m_OrthographicFar = 1.0f;
         
         float m_AspectRatio = 0.0f;
+        float m_Zoom = 1.0f;
     };
 }

@@ -1,6 +1,0 @@
-Project:
-  Name: Facerun
-  StartScene: 15201526316078530078
-  AssetDirectory: "assets"
-  AssetRegistryPath: "AssetRegistry.nxr"
-  ScriptModulePath: "Scripts/Binaries/Facerun.dll"

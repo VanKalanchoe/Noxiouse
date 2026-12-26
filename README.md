@@ -1,232 +1,68 @@
 # Noxiouse
 
-name: Build
-
-on:
-  push:
-    branches: [ custom-engine ]
-  pull_request:
-    branches: [ custom-engine ]
-
-jobs:
-
-  build:
-
-    name: ${{ matrix.env.name }}
-
-    runs-on: ${{ matrix.env.os }}
-
-    strategy:
-      matrix:
-        env:
-
-          # MSVC + Visual Studio solution build
-          - name: MSVC VS2026
-            os: windows-2025-vs2026
-            c: cl
-            cxx: cl
-            arch: x64
-            gen: Visual Studio 18 2026
-
-
-          # clang-cl + Ninja build (Khronos style)
-          - name: ClangCL Ninja
-            os: windows-2025-vs2026
-            c: clang-cl
-            cxx: clang-cl
-            arch: x64
-            gen: Ninja
-
-
-    steps:
-
-
-    - name: Checkout
-      uses: actions/checkout@v7
-      with:
-        submodules: recursive
-
-
-
-    #
-    # Cache vcpkg
-    #
-    - name: Cache vcpkg
-      uses: actions/cache@v5
-      with:
-        path: |
-          NoxCore/vendors/vcpkg
-        key: windows-vcpkg-${{ hashFiles('NoxCore/**') }}
-        restore-keys: |
-          windows-vcpkg-
-
-
-
-    #
-    # Install dependencies
-    #
-    - name: Install dependencies
-      shell: cmd
-      run: |
-
-        if not exist NoxCore\vendors\vcpkg (
-            git clone https://github.com/microsoft/vcpkg.git NoxCore\vendors\vcpkg
-        )
-
-
-        cd NoxCore\vendors\vcpkg
-
-
-        if not exist vcpkg.exe (
-            call bootstrap-vcpkg.bat
-        )
-
-
-        cd ..\..\..
-
-        
-        NoxCore\vendors\vcpkg\vcpkg.exe install ^
-          sdl3[vulkan] ^
-          glm ^
-          entt ^
-          spdlog ^
-          xxhash ^
-          yaml-cpp ^
-          box2d ^
-          imguizmo ^
-          freetype ^
-          skia ^
-          stb ^
-          ktx[vulkan] ^
-          tinyobjloader ^
-          --triplet=x64-windows
-
-
-    #
-    # Install FileWatch
-    #
-    - name: Install FileWatch
-      shell: cmd
-      run: |
-
-        if not exist NoxCore\vendors\filewatch (
-          git clone https://github.com/ThomasMonkman/filewatch.git NoxCore\vendors\filewatch
-        )
-
-    #
-    # Install Ninja only for clang-cl job
-    #
-    - name: Install Ninja
-      if: matrix.env.gen == 'Ninja'
-      shell: cmd
-      run: |
-
-        winget install Ninja-build.Ninja ^
-          --accept-source-agreements ^
-          --accept-package-agreements
-
-
-
-    #
-    # Cache Vulkan SDK
-    #
-    - name: Cache Vulkan SDK
-      id: vulkan-cache
-      uses: actions/cache@v5
-      with:
-        path: C:\VulkanSDK\1.4.350.0
-        key: windows-vulkan-sdk-1.4.350.0
-
-
-
-    #
-    # Install Vulkan SDK
-    #
-    - name: Install Vulkan SDK
-      if: steps.vulkan-cache.outputs.cache-hit != 'true'
-      shell: pwsh
-      run: |
-
-        winget install `
-          --id KhronosGroup.VulkanSDK `
-          --exact `
-          --version 1.4.350.0 `
-          --accept-source-agreements `
-          --accept-package-agreements
-
-
-
-    #
-    # Setup Vulkan environment
-    #
-    - name: Setup Vulkan environment
-      shell: pwsh
-      run: |
-
-        $version = "1.4.350.0"
-
-        echo "VULKAN_SDK=C:\VulkanSDK\$version" >> $env:GITHUB_ENV
-        echo "Vulkan_INCLUDE_DIR=C:\VulkanSDK\$version\Include" >> $env:GITHUB_ENV
-        echo "Vulkan_LIBRARY=C:\VulkanSDK\$version\Lib\vulkan-1.lib" >> $env:GITHUB_ENV
-
-
-        echo "Vulkan SDK:"
-        dir C:\VulkanSDK\$version
-
-     #
-    # Install Slang
-    #
-    - name: Install Slang
-      shell: cmd
-      run: |
-
-        set SLANG_VERSION=2026.13
-
-        curl -L ^
-        https://github.com/shader-slang/slang/releases/download/v%SLANG_VERSION%/slang-%SLANG_VERSION%-windows-x86_64.zip ^
-        -o slang.zip
-
-
-        if exist NoxCore\vendors\slang (
-            rmdir /s /q NoxCore\vendors\slang
-        )
-
-
-        mkdir NoxCore\vendors\slang
-
-
-        tar -xf slang.zip -C NoxCore\vendors\slang
-
-
-        del slang.zip
-
-
-        echo ==== Slang contents ====
-        dir NoxCore\vendors\slang
-    
-    #
-    # Configure CMake
-    #
-    - name: Configure CMake
-      shell: cmd
-      run: |
-
-        cmake -S . -B build ^
-        -G "${{ matrix.env.gen }}" ^
-        -D CMAKE_C_COMPILER=${{ matrix.env.c }} ^
-        -D CMAKE_CXX_COMPILER=${{ matrix.env.cxx }} ^
-        -DCMAKE_TOOLCHAIN_FILE=NoxCore\vendors\vcpkg\scripts\buildsystems\vcpkg.cmake ^
-        -DVulkan_INCLUDE_DIR=%Vulkan_INCLUDE_DIR% ^
-        -DVulkan_LIBRARY=%Vulkan_LIBRARY% ^
-        -DCMAKE_BUILD_TYPE=Release
-
-
-
-    #
-    # Build
-    #
-    - name: Build
-      shell: cmd
-      run: |
-
-        cmake --build build --parallel --config Release
+A 3D game engine and editor written from scratch in C++20 on Vulkan 1.4.
+
+- **NoxCore** (engine library): NRI, a thin graphics layer over Vulkan (bindless through `VK_EXT_descriptor_heap`); a render
+  graph; a GPU scene with GPU culling and cluster LOD; a visibility-buffer + deferred renderer with ray-traced shadows,
+  reflections and AO, GI (DDGI, screen probes, ReSTIR GI), ReSTIR DI, a path tracer with ReSTIR PT, NRD denoising, DLSS /
+  DLSS-RR and TAA; EnTT scenes, prefabs, animation graphs and timelines; Jolt (3D) and Box2D (2D) physics; C# scripting
+  through Coral on .NET 9; a Taskflow job system.
+- **NoxEditor**: the editor.
+- **NoxRuntime**: the standalone player, also used by File > Package Game.
+- **NoxScriptCore**: the C# API for game scripts.
+
+## Documentation
+
+| File | What it covers |
+|---|---|
+| `PROJECT_CONTEXT.md` | Overview, directory map, frame flow, current features, design rules |
+| `architecture.md` | NRI, descriptor heaps, render graph, GPU scene, job system |
+| `GEMINI.md` | Rules for coding agents working in this repo |
+| `docs/Status_Audit_2026-10.md` | What is built and what is open, checked against the code |
+| `docs/Backlog_2026.md` | Index of open work |
+| `docs/Engine_Architecture_Plan_2026.md` | Threading, render graph, GPU scene, memory, streaming, profiling (with measurements) |
+| `docs/RayTracing_Architecture_Plan_2026.md` | Lighting, GI, denoising, DLSS, path tracer |
+| `docs/Hybrid_Renderer_Plan_2026-10.md` | Hybrid renderer quality levels, procedural sky, VFX |
+| `docs/Scripting_Architecture_and_Status.md` | C# scripting |
+| `docs/Animation_Graph_Architecture_Plan_2026.md`, `docs/Prefab_Architecture_Plan_2026.md`, `docs/Units_And_World_Tools_Plan_2026.md`, `docs/Runtime_And_Packaging_Plan_2026-10.md`, `docs/Editor_Features_Plan_2026-10.md` | Feature plans with status logs |
+
+## Building (Windows)
+
+The setup scripts target Windows with Visual Studio 2026 and ClangCL.
+
+1. Install the **Vulkan SDK 1.4.350 or newer** (CMake requires it) and the **.NET 9 SDK** (the editor build runs
+   `dotnet build` for `NoxScriptCore`).
+2. Fetch the git submodules in `NoxCore/vendors/` (taskflow, imgui, ImGuizmo, tinygltf, meshoptimizer, msdf-atlas-gen,
+   JoltPhysics, tracy, OffsetAllocator, bc7enc_rdo, VulkanMemoryAllocator-Hpp, xatlas, bcdec, miniaudio): `git submodule update --init`.
+3. Run `scripts/install_windows_dependencies.bat`. It installs vcpkg into `NoxCore/vendors/vcpkg` and the vcpkg packages
+   (SDL3, GLM, EnTT, spdlog, xxHash, yaml-cpp, Box2D, stb, KTX, tinyobjloader, ...), and downloads Slang, Steam Audio, NVIDIA Streamline,
+   NRD, the RTXDI library and filewatch into `NoxCore/vendors/`.
+4. Put [imgui-node-editor](https://github.com/thedmd/imgui-node-editor) (master) in `NoxCore/vendors/imgui-node-editor`. The
+   script does not fetch it; `NoxCore/CMakeLists.txt` lists the files it compiles, including `utilities/drawing.cpp` and
+   `utilities/widgets.cpp` from its blueprints example.
+5. Run `scripts/setup_windows_build.bat` to configure into `build/`, then build. Coral is fetched by CMake
+   (`NoxCore/CMake/Dependencies.cmake`).
+
+CMake options:
+
+| Option | Default | Effect |
+|---|---|---|
+| `NOX_BUILD_RUNTIME` | `OFF` | Also build `NoxRuntime` (needed for File > Package Game). |
+| `NOX_DIST` | `OFF` | Shipping runtime: no console, no profiler, log in the user's folder. Use with the Release configuration; turns `NOX_BUILD_RUNTIME` on. |
+| `NOX_PROFILE_STATS` | `ON` | The Nox Stats overlay (F3). |
+| `NOX_ENABLE_TRACY` | `OFF` | Tracy profiler client. |
+
+Run the editor from `NoxEditor/` as the working directory (Visual Studio is set up that way) and open
+a project (pass its `.nproj` on the command line, or make one in the Project Manager: **New Project > Basic**). `NoxRuntime <project.nproj>` plays a
+project's start scene. Timings are only compared in Release builds.
+
+Command-line switches start with `--` and can go anywhere on the line, before or after the project file: `--vk` / `--vulkan`
+(the default) or `--dx12` / `--d3d12` (Windows) pick the graphics API (the last one given wins), `--windowed` keeps the runtime in
+a window. The first argument that is not a switch is the project file; with none, the editor shows its project picker.
+
+## Third-Party Notices
+
+Portions of this software are copyright © 2026 The FreeType Project (https://www.freetype.org). All rights reserved.  
+This software contains source code provided by NVIDIA Corporation.
+
+See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for the complete list of third-party libraries, SDK licenses (including NVIDIA RTX SDKs, Steam Audio / Intel IPP, and optional LGPL FFmpeg), and distribution requirements.

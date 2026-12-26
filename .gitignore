@@ -1,18 +1,9 @@
-# my stuff
-NoxCore/vendors
-#
-
-### C
-# Object files
+# --- Compilers and build tools ---
 *.o
 *.obj
 *.elf
-
-# Precompiled Headers
 *.gch
 *.pch
-
-# Libraries
 *.lib
 *.a
 *.la
@@ -21,167 +12,18 @@ NoxCore/vendors
 *.so
 *.so.*
 *.dylib
-
-# Executables
 *.exe
 *.out
-
-# Linker output
 *.ilk
 *.map
 *.exp
-
-# Debug files
-*.dSYM/
 *.idb
 *.pdb
-
-### C++
-# Object files
-*.o
-*.obj
-
-# Precompiled Headers
-*.gch
-*.pch
-
-# Dynamic libraries
-*.so
-*.dylib
-*.dll
-
-# Static libraries
-*.a
-*.lib
-
-# Executables
-*.exe
-*.out
-
-# Linker output
-*.ilk
-*.map
-*.exp
-
-# Debug files
-*.dSYM/
-*.idb
-*.pdb
-
-### C#
-# Build results
+*.dSYM
+*.dSYM.zip
 [Bb]in/
 [Oo]bj/
-
-# Visual Studio cache/options directory
-.vs/
-
-# User-specific files
-*.suo
-*.user
-
-# Debug symbols
-*.pdb
-
-# NuGet Packages
-*.nupkg
-**/[Pp]ackages/*
-!**/[Pp]ackages/build/
-
-# .NET build artifacts
-artifacts/
-
-# Publish output
-publish/
-
-### Objective-C
-# Xcode user settings
-xcuserdata/
-
-# Xcode build data
-DerivedData/
-
-# Obj-C/Swift specific
-*.hmap
-
-# App packaging
-*.ipa
-*.dSYM.zip
-*.dSYM
-
-# Playgrounds
-timeline.xctimeline
-playground.xcworkspace
-
-### macOS
-# Finder metadata
-.DS_Store
-
-# Thumbnails
-._*
-
-# Custom folder icons
-Icon
-
-
-# Volume root files
-.DocumentRevisions-V100
-.fseventsd
-.Spotlight-V100
-.TemporaryItems
-.Trashes
-.VolumeIcon.icns
-.com.apple.timemachine.donotpresent
-
-### Windows
-# Windows thumbnail cache files
-Thumbs.db
-
-# Folder config file
-[Dd]esktop.ini
-
-# Recycle Bin used on file shares
-$RECYCLE.BIN/
-
-# Windows shortcuts
-*.lnk
-
-### Linux
-# Backup files
-*~
-
-# Temporary files from deleted open files
-.fuse_hidden*
-
-# KDE directory preferences
-.directory
-
-# Linux trash folder
-.Trash-*
-
-# NFS temporary files
-.nfs*
-
-### JetBrains
-# JetBrains IDE directory
-.idea/
-
-# CMake build directories
-cmake-build-*/
-
-# File-based project format
-*.iws
-*.iml
-
-# IntelliJ build output
-out/
-
-### VisualStudio
-# User-specific files
-*.suo
-*.user
-
-# Build results
+[Bb]uild/
 [Dd]ebug/
 [Rr]elease/
 x64/
@@ -189,70 +31,118 @@ x86/
 [Ww][Ii][Nn]32/
 [Aa][Rr][Mm]/
 [Aa][Rr][Mm]64/
-[Bb]in/
-[Oo]bj/
+out/
+artifacts/
+publish/
+cmake-build-*/
 
-# Visual Studio cache/options directory
-.vs/
-
-# MSTest test Results
-[Tt]est[Rr]esult*/
-[Bb]uild[Ll]og.*
-
-# NuGet
+# --- NuGet ---
 *.nupkg
-**/[Pp]ackages/*
-!**/[Pp]ackages/build/
 *.nuget.props
 *.nuget.targets
+**/[Pp]ackages/*
+!**/[Pp]ackages/build/
 
-# Publish Web Output
-*.[Pp]ublish.xml
-
-### VS Code
-# VSCode settings (keep shared configuration)
+# --- Editors (shared VS Code and .run settings are kept) ---
+.vs/
+*.suo
+*.user
+[Tt]est[Rr]esult*/
+[Bb]uild[Ll]og.*
+.idea/
+*.iws
+*.iml
 .vscode/*
 !.vscode/settings.json
 !.vscode/tasks.json
 !.vscode/launch.json
 !.vscode/extensions.json
-
-# Local History for Visual Studio Code
 .history/
-
-# Built Visual Studio Code Extensions
 *.vsix
-
-### Xcode
-# Xcode user settings
 xcuserdata/
-
-# Xcode build artifacts
-build/
 DerivedData/
-
-# Obj-C/Swift specific
-*.hmap
-*.ipa
-*.dSYM.zip
-*.dSYM
-
-# Playgrounds
-timeline.xctimeline
-playground.xcworkspace
-
-# Xcode state files
 *.xccheckout
-*.moved-aside
 *.xcuserstate
 *.xcscmblueprint
-Nox.log
-NoxEditor/assets/sound
-NoxEditor/assets/pixelart
-NoxEditor/assets/Neuer Ordner
-NoxEditor/assets/models/stanford_bunny
-NoxEditor/assets/models/Fox
-NoxEditor/assets/models/Biohazard_Crate
-NoxEditor/assets/models
-NoxEditor/assets/Crates_and_Barrels_Assets.zip
-NoxEditor/assets/Scanned_Road_Photogrammetry_Mat.zip
+*.moved-aside
+
+# --- Operating systems ---
+.DS_Store
+._*
+Thumbs.db
+[Dd]esktop.ini
+$RECYCLE.BIN/
+*.lnk
+*~
+.directory
+.Trash-*
+.fuse_hidden*
+.nfs*
+
+# --- This computer's own files: access tokens, settings of coding tools ---
+.nox/
+.codex/
+.claude/settings.local.json
+
+# --- Vendors: only the submodules listed here ---
+NoxCore/vendors/*
+!NoxCore/vendors/taskflow/
+!NoxCore/vendors/VulkanMemoryAllocator-Hpp/
+!NoxCore/vendors/msdf-atlas-gen/
+!NoxCore/vendors/ImGuizmo/
+!NoxCore/vendors/imgui/
+!NoxCore/vendors/tinygltf/
+!NoxCore/vendors/meshoptimizer/
+!NoxCore/vendors/tracy/
+!NoxCore/vendors/OffsetAllocator/
+!NoxCore/vendors/bc7enc_rdo/
+!NoxCore/vendors/JoltPhysics/
+!NoxCore/vendors/xatlas/
+!NoxCore/vendors/bcdec/
+!NoxCore/vendors/miniaudio/
+!NoxCore/vendors/cpp-httplib/
+!NoxCore/vendors/NoxTasks/
+!NoxCore/vendors/NoxMCP/
+!NoxCore/vendors/NoxNet/
+!NoxCore/vendors/NoxAudio/
+!NoxCore/vendors/NoxUI/
+!NoxCore/vendors/NoxRHI/
+!NoxCore/vendors/FastNoise2/
+!NoxCore/vendors/FastSIMD/
+!NoxCore/vendors/zstd/
+!NoxCore/vendors/unordered_dense/
+!NoxCore/vendors/recastnavigation/
+!NoxCore/vendors/Clipper2/
+
+# --- Projects: on the disk with a git of their own, never in the engine's repository ---
+# GameProjects/ holds the games, Facerun/ is the engine developer's test project (the build makes its scripts when it is there).
+/GameProjects/
+/Facerun/
+
+# --- What the engine cooks, caches and writes ---
+*.ntex
+*.nmesh
+*.nmat
+*.nskel
+*.nanim
+*.nthumb
+*.hash
+**/Saved/
+**/shader_cache/
+**/shader_cache_noxui/
+/NoxEditor/Profiles/
+NoxStats_*.txt
+*.noxprof
+*.dot
+*.log
+*.mp4
+
+# --- Engine assets kept on the disk only: large, or not ours to pass on ---
+/NoxEditor/assets/models/
+/NoxEditor/assets/modelsold/
+/NoxEditor/assets/sound/
+/NoxEditor/assets/pixelart/
+/NoxEditor/assets/Neuer Ordner/
+/NoxEditor/assets/vfx/TornadoLoopingVDB/
+/NoxEditor/assets/EnvironmentMaps/modern_buildings_2_4k.hdr
+/NoxEditor/assets/*.zip

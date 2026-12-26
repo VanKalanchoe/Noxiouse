@@ -16,10 +16,12 @@ void taskMain(uniform PushConstantText pushConstant)
 struct VSOutput
 {
     float4 pos : SV_Position;
-    float2 texCooord;
-    uint32_t materialIndex;
-    int entityID;
-    float4 color;
+    float2 texCooord : TEXCOORD0;
+    nointerpolation uint32_t materialIndex : TEXCOORD1;
+    nointerpolation int entityID : TEXCOORD2;
+    float4 color : TEXCOORD3;
+    float4 outlineColor : TEXCOORD4;
+    float outlineThickness : TEXCOORD5;
 };
 
 [shader("mesh")]
@@ -27,14 +29,15 @@ struct VSOutput
 [numthreads(1, 1, 1)]
 void meshMain
 (
+    in payload TextPayLoad _payload,
     out indices uint3 triangles[2], out vertices VSOutput vertices[4],
     uint3 DispatchThreadID : SV_DispatchThreadID,
     uniform PushConstantText pushConstant
 )
 {
-    uint textID = DispatchThreadID.x;
-    UniformBufferObject* ubo = (UniformBufferObject*)pushConstant.matrixReference;
-    TextData* textData = (TextData*)pushConstant.textDataReference;
+    uint textID = pushConstant.firstElement + DispatchThreadID.x;
+    UniformBufferObject ubo = loadUbo(pushConstant.matrixReference);
+    BufferRef<TextData> textData = BufferRef<TextData>(pushConstant.textDataReference);
     TextData text = textData[textID];
 
 	SetMeshOutputCounts(4, 2); // 4 vertices, 2 triangles
@@ -53,9 +56,11 @@ void meshMain
         else { pos = text.quadMin; uv = text.texMin; }                                                                    // bottom-left
 
         float4 worldPos = mul(text.transform, float4(pos, 0.0, 1.0));
-		vertices[i].pos = mul(ubo.proj, mul(ubo.view, worldPos));
+		vertices[i].pos = mul(ubo.nonJitteredProj, mul(ubo.view, worldPos));
         vertices[i].texCooord = uv;
         vertices[i].color = text.color;
+        vertices[i].outlineColor = text.outlineColor;
+        vertices[i].outlineThickness = text.outlineThickness;
         vertices[i].materialIndex =  text.materialIndex;
         vertices[i].entityID = text.entityID;
 	}
@@ -85,9 +90,9 @@ FSOutput fragMain(VSOutput vertIn, uniform PushConstantQuad pushConstant)
 {
     FSOutput output;
 
-    UniformBufferObject* ubo = (UniformBufferObject*)pushConstant.matrixReference;
+    UniformBufferObject ubo = loadUbo(pushConstant.matrixReference);
 
-    Texture2D texHandle = Texture2D.Handle(uint2(ubo->imageHeapIndexOffset + vertIn.materialIndex, 0));
+    Texture2D texHandle = Texture2D.Handle(uint2(ubo.imageHeapIndexOffset + vertIn.materialIndex, 0));
     SamplerState sampHandle = SamplerState.Handle(uint2(0, 0));
     float4 img = texHandle.Sample(sampHandle, vertIn.texCooord);
     
@@ -96,13 +101,19 @@ FSOutput fragMain(VSOutput vertIn, uniform PushConstantQuad pushConstant)
     float3 msd = img.rgb;
     float sd = median3(msd.r, msd.g, msd.b);
 
-    float screenPxDistance = screenPxRange(texHandle, vertIn.texCooord) * (sd - 0.5);
+    const float pxRange = screenPxRange(texHandle, vertIn.texCooord);
+    float screenPxDistance = pxRange * (sd - 0.5);
     float opacity = clamp(screenPxDistance + 0.5, 0.0, 1.0);
-    if(opacity == 0.0)
+
+    // The outline: the same distance field read further out (up to the edge of its range), the fill over it.
+    float outlineOpacity = 0.0;
+    if (vertIn.outlineThickness > 0.0)
+        outlineOpacity = clamp(pxRange * (sd - 0.5 + 0.5 * saturate(vertIn.outlineThickness)) + 0.5, 0.0, 1.0);
+    if (opacity == 0.0 && outlineOpacity == 0.0)
         discard;
 
-    float4 bgColor = float4(0.0);
-    output.color = lerp(bgColor, vertIn.color, opacity);
+    const float4 outline = float4(vertIn.outlineColor.rgb, vertIn.outlineColor.a * outlineOpacity);
+    output.color = lerp(outline, vertIn.color, opacity);
     if(output.color.a == 0.0)
         discard;
 

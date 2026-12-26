@@ -1,0 +1,22 @@
+Voxel visibility benchmark 2026-11-28 23:10:50
+Vulkan | build Release | output 1759x1259 | render 1173x839 | VSync off
+Camera -377.6 271.6 588.9 (world units) | 304 of 304 chunks | 32889 brick boxes | 19.4 MB
+GPU ms averaged over 120 frames per candidate
+
+Brick Boxes: 0.469 ms in the voxel passes | GPU frame 3.863 ms
+  Hi-Z Build                     0.032 avg   0.031 min   0.033 max
+  G-Buffer                       0.133 avg   0.131 min   0.137 max
+  Voxel Cull Clear               0.002 avg   0.001 min   0.003 max
+  Voxel Brick Culling            0.011 avg   0.010 min   0.012 max
+  Voxel Bricks                   0.441 avg   0.423 min   0.450 max
+  Voxel Brick Culling Late       0.009 avg   0.008 min   0.010 max
+  Voxel Counts Readback          0.002 avg   0.002 min   0.003 max
+  Voxel Bricks Late              0.004 avg   0.003 min   0.005 max
+
+Compute Rays: 0.633 ms in the voxel passes | GPU frame 4.022 ms
+  Hi-Z Build                     0.034 avg   0.033 min   0.034 max
+  G-Buffer                       0.133 avg   0.131 min   0.137 max
+  Voxel Rays                     0.604 avg   0.602 min   0.605 max
+  Voxel Ray Composite            0.029 avg   0.028 min   0.032 max
+
+Faster here: Brick Boxes (1.35x)

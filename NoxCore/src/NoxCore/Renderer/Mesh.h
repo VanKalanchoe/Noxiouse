@@ -1,38 +1,12 @@
 #pragma once
 #include <string>
-#include <glm/vec4.hpp>
+#include <utility>
 
 #include "NoxCore/Asset/Asset.h"
+#include "NoxCore/Renderer/DataTypes.h"
 
 namespace Nox
 {
-    struct BufferAllocation
-    {
-        uint32_t pageIndex = UINT32_MAX;
-        uint32_t offset = 0;
-        uint32_t count = 0;
-        
-        bool IsValid() const { return count > 0; };
-    };
-    
-    struct MeshHandle
-    {
-        BufferAllocation vertices;
-        BufferAllocation meshletDraws; // Also used for bounds (1:1 ratio)
-        BufferAllocation meshletVertices;
-        BufferAllocation meshletTriangles;
-        
-        uint32_t GetFirstMeshlet() const { return meshletDraws.offset; }
-        uint32_t GetMeshletCount() const { return meshletDraws.count; }
-        bool IsValid() const { return vertices.count > 0; }
-    };
-    
-    struct MaterialData
-    {
-        glm::vec4 AlbedoColor = glm::vec4(1.0f);
-        std::string AlbedoTexturePath;
-    };
-    
     class StaticMesh : public Asset
     {
     public:
@@ -54,15 +28,81 @@ namespace Nox
         
         // Material
         const std::vector<MaterialData>& GetMaterials() const { return m_Materials; }
-        const MaterialData& GetMaterial(size_t index) const { return m_Materials[index]; }
+        const MaterialData& GetMaterial(size_t index) const
+        {
+            static const MaterialData defaultMaterial;
+            return index < m_Materials.size() ? m_Materials[index] : defaultMaterial;
+        }
+        const std::vector<AssetHandle>& GetMaterialAssets() const { return m_MaterialAssets; }
+        // `imported`: the .nmat each submesh was imported with, when slots set on the asset (AssetMetadata::MaterialSlots) replaced
+        // some (empty: the same as the material assets).
+        void SetMaterialAssets(std::vector<AssetHandle> assets, std::vector<AssetHandle> imported = {})
+        {
+            m_MaterialAssets = std::move(assets);
+            m_ImportedMaterialAssets = std::move(imported);
+        }
+        // The .nmat a submesh was imported with (what the slot goes back to), whatever the asset's slots say.
+        const std::vector<AssetHandle>& GetImportedMaterialAssets() const
+        {
+            return m_ImportedMaterialAssets.empty() ? m_MaterialAssets : m_ImportedMaterialAssets;
+        }
+        // Material variants (KHR_materials_variants): per submesh its mappings (empty when the mesh has none), and the .nmat of each
+        // mapping (same shape, linked by the asset manager like the materials).
+        const std::vector<std::vector<MaterialVariantMapping>>& GetMaterialVariants() const { return m_MaterialVariants; }
+        const std::vector<std::vector<AssetHandle>>& GetVariantMaterialAssets() const { return m_VariantMaterialAssets; }
+        void SetVariantMaterialAssets(std::vector<std::vector<AssetHandle>> assets) { m_VariantMaterialAssets = std::move(assets); }
+
+        // Assets cooked from the same glTF (0 / empty when it has none): what a model instance's nodes animate with.
+        AssetHandle GetSkeletonAsset() const { return m_SkeletonAsset; }
+        const std::vector<AssetHandle>& GetAnimationAssets() const { return m_AnimationAssets; }
+        void SetImportedAssets(AssetHandle skeleton, std::vector<AssetHandle> animations)
+        {
+            m_SkeletonAsset = skeleton;
+            m_AnimationAssets = std::move(animations);
+        }
+        
+        // Lights
+        const std::vector<LightNodeData>& GetLights() const { return m_Lights; }
+
+        // Cameras
+        const std::vector<CameraNodeData>& GetCameras() const { return m_Cameras; }
+
+        // glTF scene hierarchy
+        const std::vector<MeshNodeData>& GetNodes() const { return m_Nodes; }
         
         static AssetType GetStaticType() { return AssetType::StaticMesh; }
         virtual AssetType GetAssetType() const { return GetStaticType(); }
-        
+
+        // Frees the GPU geometry now (its ranges are returned once frames in flight are done with them) and leaves the mesh
+        // empty: entities drawing it register again, with whatever replaced it (DynamicMeshes swapping in new geometry).
+        void ReleaseGeometry();
+        // A mesh made in memory, not loaded from a file (the asset windows' preview floor): one submesh (Renderer::UploadMesh's)
+        // with its material. The mesh owns the geometry from here (freed with it).
+        void SetGeometry(const MeshHandle& submesh, std::string name, MaterialData material)
+        {
+            ReleaseGeometry();
+            m_SubMeshes = { submesh };
+            m_SubmeshNames = { std::move(name) };
+            m_Materials = { std::move(material) };
+            m_MaterialAssets = { AssetHandle(0) };
+        }
+
     private:
         friend class MeshImporter;
+        friend class DynamicMeshes;
+        friend class VoxelChunkMeshes;
+        friend class VoxelFarLandMeshes;
         std::vector<MeshHandle> m_SubMeshes;
         std::vector<MaterialData> m_Materials;
+        std::vector<AssetHandle> m_MaterialAssets;
+        std::vector<AssetHandle> m_ImportedMaterialAssets;
+        std::vector<std::vector<MaterialVariantMapping>> m_MaterialVariants;
+        std::vector<std::vector<AssetHandle>> m_VariantMaterialAssets;
+        AssetHandle m_SkeletonAsset = 0;
+        std::vector<AssetHandle> m_AnimationAssets;
+        std::vector<LightNodeData> m_Lights;
+        std::vector<CameraNodeData> m_Cameras;
+        std::vector<MeshNodeData> m_Nodes;
         std::vector<std::string> m_SubmeshNames;
     };
     
@@ -87,7 +127,47 @@ namespace Nox
         
         // Material
         const std::vector<MaterialData>& GetMaterials() const { return m_Materials; }
-        const MaterialData& GetMaterial(size_t index) const { return m_Materials[index]; }
+        const MaterialData& GetMaterial(size_t index) const
+        {
+            static const MaterialData defaultMaterial;
+            return index < m_Materials.size() ? m_Materials[index] : defaultMaterial;
+        }
+        const std::vector<AssetHandle>& GetMaterialAssets() const { return m_MaterialAssets; }
+        // `imported`: the .nmat each submesh was imported with, when slots set on the asset (AssetMetadata::MaterialSlots) replaced
+        // some (empty: the same as the material assets).
+        void SetMaterialAssets(std::vector<AssetHandle> assets, std::vector<AssetHandle> imported = {})
+        {
+            m_MaterialAssets = std::move(assets);
+            m_ImportedMaterialAssets = std::move(imported);
+        }
+        // The .nmat a submesh was imported with (what the slot goes back to), whatever the asset's slots say.
+        const std::vector<AssetHandle>& GetImportedMaterialAssets() const
+        {
+            return m_ImportedMaterialAssets.empty() ? m_MaterialAssets : m_ImportedMaterialAssets;
+        }
+        // Material variants (KHR_materials_variants): per submesh its mappings (empty when the mesh has none), and the .nmat of each
+        // mapping (same shape, linked by the asset manager like the materials).
+        const std::vector<std::vector<MaterialVariantMapping>>& GetMaterialVariants() const { return m_MaterialVariants; }
+        const std::vector<std::vector<AssetHandle>>& GetVariantMaterialAssets() const { return m_VariantMaterialAssets; }
+        void SetVariantMaterialAssets(std::vector<std::vector<AssetHandle>> assets) { m_VariantMaterialAssets = std::move(assets); }
+
+        // Assets cooked from the same glTF (0 / empty when it has none): what a model instance's nodes animate with.
+        AssetHandle GetSkeletonAsset() const { return m_SkeletonAsset; }
+        const std::vector<AssetHandle>& GetAnimationAssets() const { return m_AnimationAssets; }
+        void SetImportedAssets(AssetHandle skeleton, std::vector<AssetHandle> animations)
+        {
+            m_SkeletonAsset = skeleton;
+            m_AnimationAssets = std::move(animations);
+        }
+        
+        // Lights
+        const std::vector<LightNodeData>& GetLights() const { return m_Lights; }
+
+        // Cameras
+        const std::vector<CameraNodeData>& GetCameras() const { return m_Cameras; }
+
+        // glTF scene hierarchy
+        const std::vector<MeshNodeData>& GetNodes() const { return m_Nodes; }
         
         static AssetType GetStaticType() { return AssetType::Mesh; }
         virtual AssetType GetAssetType() const { return GetStaticType(); }
@@ -96,6 +176,19 @@ namespace Nox
         friend class MeshImporter;
         std::vector<MeshHandle> m_SubMeshes;
         std::vector<MaterialData> m_Materials;
+        std::vector<AssetHandle> m_MaterialAssets;
+        std::vector<AssetHandle> m_ImportedMaterialAssets;
+        std::vector<std::vector<MaterialVariantMapping>> m_MaterialVariants;
+        std::vector<std::vector<AssetHandle>> m_VariantMaterialAssets;
+        AssetHandle m_SkeletonAsset = 0;
+        std::vector<AssetHandle> m_AnimationAssets;
+        std::vector<LightNodeData> m_Lights;
+        std::vector<CameraNodeData> m_Cameras;
+        std::vector<MeshNodeData> m_Nodes;
         std::vector<std::string> m_SubmeshNames;
     };
+
+    // The morph targets of a loaded mesh asset (skeletal or static) over its submeshes, by name, each once, with its default weight.
+    // Empty when it has none or is not loaded.
+    std::vector<std::pair<std::string, float>> GetMeshMorphTargets(AssetHandle mesh);
 }

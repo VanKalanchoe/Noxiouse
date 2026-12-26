@@ -1,0 +1,61 @@
+Voxel visibility benchmark 2026-11-29 01:03:08
+Vulkan | build Release | output 1759x1259 | render 1173x839 | VSync off | voxel size 10.00 world units
+Camera -5051.9 4636.9 6758.6 (world units) | 304 of 304 chunks | 32889 brick boxes | 19.4 MB
+GPU ms averaged over 120 frames per candidate; the GPU frame compares all three (chunk meshes are drawn by the mesh passes, not voxel passes)
+
+Brick Boxes: GPU frame 3.453 ms (0.385 ms in the voxel passes)
+  Visibility                     0.004 avg   0.003 min   0.004 max
+  Hi-Z Build                     0.031 avg   0.030 min   0.032 max
+  G-Buffer                       0.138 avg   0.136 min   0.141 max
+  Voxel Cull Clear               0.002 avg   0.001 min   0.002 max
+  Voxel Brick Culling            0.011 avg   0.011 min   0.012 max
+  Voxel Bricks                   0.349 avg   0.344 min   0.353 max
+  Voxel Brick Culling Late       0.009 avg   0.008 min   0.010 max
+  Voxel Counts Readback          0.002 avg   0.002 min   0.003 max
+  Voxel Bricks Late              0.011 avg   0.009 min   0.014 max
+
+Compute Rays: GPU frame 3.514 ms (0.447 ms in the voxel passes)
+  Visibility                     0.004 avg   0.003 min   0.004 max
+  Hi-Z Build                     0.031 avg   0.031 min   0.032 max
+  G-Buffer                       0.138 avg   0.136 min   0.140 max
+  Voxel Rays                     0.427 avg   0.424 min   0.431 max
+  Voxel Ray Composite            0.020 avg   0.019 min   0.022 max
+
+Chunk Meshes: GPU frame 9.126 ms (drawn in the mesh passes: 1398 parts, 495639 quads, 1466146 triangles)
+  Visibility                     0.293 avg   0.255 min   0.541 max
+  Hi-Z Build                     0.072 avg   0.031 min   0.305 max
+  Instance Culling               0.172 avg   0.130 min   0.451 max
+  Instance Culling Late          0.012 avg   0.009 min   0.285 max
+  Visibility Late                0.019 avg   0.008 min   0.293 max
+  G-Buffer                       0.315 avg   0.309 min   0.323 max
+
+Brick Boxes   GPU frame   3.453 ms  <- fastest here
+Compute Rays  GPU frame   3.514 ms
+Chunk Meshes  GPU frame   9.126 ms
+
+Passes whose time differs (ms; a pass a candidate does not run is 0)
+  Pass                               Brick Boxes Compute Rays Chunk Meshes
+    RT Reflections                         0.000        0.000        2.642
+    Irradiance Probe Capture               0.000        0.000        1.082
+    NRD Reflections                        0.000        0.000        0.798
+    Irradiance Probe 0 Culling             0.000        0.000        0.504
+    Voxel Rays                             0.000        0.427        0.000
+    Voxel Bricks                           0.349        0.000        0.000
+    Deferred Lighting                      0.257        0.257        0.578
+    Visibility                             0.004        0.004        0.293
+    Stable Entity/Depth                    0.000        0.000        0.258
+    SSGI                                   0.269        0.269        0.487
+    G-Buffer                               0.138        0.138        0.315
+    Instance Culling                       0.000        0.000        0.172
+    Irradiance Probe 1 Culling             0.000        0.000        0.120
+    Sun Shadow Map Resolve                 0.000        0.000        0.093
+    GTAO                                   0.091        0.091        0.176
+    Entity/Depth Blit                      0.044        0.044        0.000
+    SSR Filter                             0.042        0.043        0.000
+    Hi-Z Build                             0.031        0.031        0.072
+    Irradiance Probe Relight               0.000        0.000        0.035
+    SSR Hi-Z                               0.031        0.030        0.000
+    NRD Guides                             0.000        0.000        0.029
+    SSR                                    0.021        0.022        0.000
+    Occlusion Blur                         0.049        0.050        0.070
+    Voxel Ray Composite                    0.000        0.020        0.000

@@ -1,0 +1,107 @@
+---
+name: game-project
+description: Keeps a game project's Design.md and local git current, so anyone can see what was done, what works, what is broken and what comes next. Use it whenever a game made with Noxiouse is started, continued, changed, tested, fixed or shelved (anything in GameProjects/, such as Closing Time, the voxel world or the factory game), before the first change and again after every finished part. Also use it when the user asks where a game stands.
+---
+
+# Game project: Design.md and commits
+
+Every game has one `Design.md` in its own folder. Somebody who has never seen the project must be able to continue from
+that file alone. The user asked for this so that work is never lost, whether or not a session was reset.
+
+## When you start
+
+1. Read the game's `Design.md` completely, then `git log --oneline -15` and `git status --short` in the game's folder.
+2. If they disagree (a finished part missing in the file, uncommitted work nobody mentions), find out what is true from the
+   files and correct `Design.md` first.
+3. No `Design.md` yet: create it from the template below. Take the state from an existing README, handoff or plan and leave a
+   link there, so the state is written in one place only.
+4. No git in the game's folder yet: `git init -b main` there, with a `.gitignore` for `Binaries/`, `Cache/`, `Intermediate/`,
+   `Saved/`, `obj/`, cooked `*.nsmesh` / `*.ntex` and `.nox/` (it holds the access token of this computer).
+
+## While you work
+
+Update `Design.md` at each of these moments, not at the end of the session:
+
+| What happened | What to write |
+|---|---|
+| A part is finished | **Works**, with how it was checked; one line in **Progress** |
+| Something is broken, slow or looks wrong | **Problems**: what one sees, where, the cause if known, what was tried |
+| A problem is solved | Remove it from **Problems**; the fix goes into **Progress** |
+| The user decides or rejects something | **Decided** or **Rejected**, with the date |
+| The user gives feedback | **Problems** or **Next**, in the user's meaning |
+| You stop, or wait for the user | **Next**, and what waits for the user's answer |
+
+Then commit in the game's own git, `Design.md` in the same commit as the work it describes:
+
+- One commit per finished part. The title says what changed for the player or the maker, not "update".
+- Only files you changed: `git add <paths>`, never `git add .` or `-A`. Other sessions may work in the same folder.
+- Commit before a risky change, so the state before can be brought back. No copies, no `.bak` files, no second project.
+- The game's git is local: no remote and no push unless the user asks.
+- Game files never go into the engine's git. An engine change made for the game is committed there on its own, and
+  `Design.md` names it with its commit, or says that it is not committed yet.
+
+## Rules for the text
+
+- **Works** means seen or measured. Write how: played by the user, picture from NoxRuntime, test program. Anything else is
+  marked "not tested".
+- Frame rates come with graphics card, quality preset (raster or ray traced), resolution, upscaler and date.
+- Plain words and exact names: file paths, scene names, setting names as the editor shows them.
+- Replace outdated text, do not add a second version below it. Only **Progress** grows; when it has more than about 30 lines,
+  shorten the oldest ones.
+- Long material (a full plan, research, concept pictures) stays in files of its own, linked from `Design.md`.
+
+## Template
+
+```markdown
+# <Game>: design and progress
+
+<One or two sentences: what the game is.>
+
+## Where we are (<date>)
+
+**Works:** <what can be played or used today, and how it was checked>
+
+**Problems:** <what is broken, slow or ugly, with the cause if known; "none known" if so>
+
+**Not tested:** <...>
+
+**Next:** <the next step, and what waits for the user>
+
+## Run and build
+
+<Which program opens which file, controls, how scripts and assets are built, console commands for tests>
+
+## Decided
+
+| Date | Decision |
+|---|---|
+
+## Rejected
+
+<So nobody brings it back>
+
+## The game
+
+<Loop, rules, numbers, look, sound: whatever this game needs>
+
+## Where things are
+
+| What | Where |
+|---|---|
+
+## Engine changes for this game
+
+<What, and the engine commit, or "not committed yet">
+
+## Progress
+
+- <date>: <finished part> (<commit title or number>)
+```
+
+An older `Design.md` with more or other sections keeps them, as long as **Where we are** (with Works, Problems, Not tested and
+Next) is at the top and **Progress** exists.
+
+## Before you end
+
+Check: `Design.md` describes what is in the folder now, `git status` shows nothing of yours, and **Next** says what to do first.
+Tell the user in a few sentences what changed, what is broken and what comes next.

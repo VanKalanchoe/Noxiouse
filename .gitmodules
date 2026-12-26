@@ -7,15 +7,69 @@
 [submodule "NoxCore/vendors/msdf-atlas-gen"]
 	path = NoxCore/vendors/msdf-atlas-gen
 	url = https://github.com/Chlumsky/msdf-atlas-gen.git
-[submodule "NoxCore/vendors/ImGuizmo"]
-	path = NoxCore/vendors/ImGuizmo
-	url = https://github.com/CedricGuillemet/ImGuizmo.git
-[submodule "NoxCore/vendors/imgui"]
-	path = NoxCore/vendors/imgui
-	url = https://github.com/VanKalanchoe/imgui.git
 [submodule "NoxCore/vendors/tinygltf"]
 	path = NoxCore/vendors/tinygltf
 	url = https://github.com/syoyo/tinygltf.git
 [submodule "NoxCore/vendors/meshoptimizer"]
 	path = NoxCore/vendors/meshoptimizer
 	url = https://github.com/zeux/meshoptimizer.git
+[submodule "NoxCore/vendors/tracy"]
+	path = NoxCore/vendors/tracy
+	url = https://github.com/wolfpld/tracy.git
+[submodule "NoxCore/vendors/OffsetAllocator"]
+	path = NoxCore/vendors/OffsetAllocator
+	url = https://github.com/sebbbi/OffsetAllocator
+[submodule "NoxCore/vendors/bc7enc_rdo"]
+	path = NoxCore/vendors/bc7enc_rdo
+	url = https://github.com/richgel999/bc7enc_rdo
+[submodule "NoxCore/vendors/JoltPhysics"]
+	path = NoxCore/vendors/JoltPhysics
+	url = https://github.com/jrouwe/JoltPhysics.git
+[submodule "NoxCore/vendors/xatlas"]
+	path = NoxCore/vendors/xatlas
+	url = https://github.com/jpcy/xatlas.git
+[submodule "NoxCore/vendors/bcdec"]
+	path = NoxCore/vendors/bcdec
+	url = https://github.com/iOrange/bcdec.git
+[submodule "NoxCore/vendors/miniaudio"]
+	path = NoxCore/vendors/miniaudio
+	url = https://github.com/mackron/miniaudio
+[submodule "NoxCore/vendors/cpp-httplib"]
+	path = NoxCore/vendors/cpp-httplib
+	url = https://github.com/yhirose/cpp-httplib
+[submodule "external/NoxTasks"]
+	path = NoxCore/vendors/NoxTasks
+	url = https://github.com/VanKalanchoe/NoxTasks.git
+[submodule "external/NoxMCP"]
+	path = NoxCore/vendors/NoxMCP
+	url = https://github.com/VanKalanchoe/NoxMCP.git
+[submodule "NoxCore/vendors/NoxNet"]
+	path = NoxCore/vendors/NoxNet
+	url = https://github.com/VanKalanchoe/NoxNet.git
+[submodule "NoxCore/vendors/NoxAudio"]
+	path = NoxCore/vendors/NoxAudio
+	url = https://github.com/VanKalanchoe/NoxAudio.git
+[submodule "NoxCore/vendors/NoxRHI"]
+	path = NoxCore/vendors/NoxRHI
+	url = https://github.com/VanKalanchoe/NoxRHI.git
+[submodule "NoxCore/vendors/NoxUI"]
+	path = NoxCore/vendors/NoxUI
+	url = https://github.com/VanKalanchoe/NoxUI.git
+[submodule "NoxCore/vendors/FastNoise2"]
+	path = NoxCore/vendors/FastNoise2
+	url = https://github.com/Auburn/FastNoise2.git
+[submodule "NoxCore/vendors/zstd"]
+	path = NoxCore/vendors/zstd
+	url = https://github.com/facebook/zstd.git
+[submodule "NoxCore/vendors/unordered_dense"]
+	path = NoxCore/vendors/unordered_dense
+	url = https://github.com/martinus/unordered_dense.git
+[submodule "NoxCore/vendors/FastSIMD"]
+	path = NoxCore/vendors/FastSIMD
+	url = https://github.com/Auburn/FastSIMD.git
+[submodule "NoxCore/vendors/recastnavigation"]
+	path = NoxCore/vendors/recastnavigation
+	url = https://github.com/recastnavigation/recastnavigation.git
+[submodule "NoxCore/vendors/Clipper2"]
+	path = NoxCore/vendors/Clipper2
+	url = https://github.com/PolyClipping/Clipper2.git

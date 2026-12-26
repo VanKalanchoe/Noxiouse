@@ -1,6 +1,15 @@
 #pragma once
 #include <atomic>
 #include <cstdint>
+#include <type_traits>
+
+namespace NoxUI
+{
+    template <typename T>
+    class Ref;
+    template <typename T>
+    class UIWidget;
+}
 
 namespace Nox
 {
@@ -30,6 +39,7 @@ namespace Nox
     public:
         // Constructors
         Ref() : m_ptr(nullptr) {}
+        Ref(std::nullptr_t) : m_ptr(nullptr) {}
         explicit Ref(T* ptr) : m_ptr(ptr) { if (m_ptr) m_ptr->IncRefCount(); }
         Ref(const Ref& other) : m_ptr(other.m_ptr) { if (m_ptr) m_ptr->IncRefCount(); }
         Ref(Ref&& other) noexcept : m_ptr(other.m_ptr) { other.m_ptr = nullptr; }
@@ -72,6 +82,28 @@ namespace Nox
                 m_ptr->IncRefCount();
         }
 
+        template<typename U> requires (std::is_base_of_v<U, T> || std::is_base_of_v<T, U>)
+        Ref(const ::NoxUI::Ref<U>& other)
+        {
+            m_ptr = static_cast<T*>(other.get());
+            if (m_ptr)
+                m_ptr->IncRefCount();
+        }
+
+        template<typename U> requires (std::is_base_of_v<U, T> || std::is_base_of_v<T, U>)
+        Ref(const ::NoxUI::UIWidget<U>& widget)
+        {
+            m_ptr = static_cast<T*>(widget.Get().get());
+            if (m_ptr)
+                m_ptr->IncRefCount();
+        }
+
+        template<typename U> requires (std::is_base_of_v<U, T> || std::is_base_of_v<T, U>)
+        operator ::NoxUI::Ref<U>() const
+        {
+            return ::NoxUI::Ref<U>(static_cast<U*>(m_ptr));
+        }
+
         // Accessors
         T* get() const { return m_ptr; }
         T& operator*() const { return *m_ptr; }
@@ -81,6 +113,8 @@ namespace Nox
         // Comparison
         bool operator==(const Ref& other) const { return m_ptr == other.m_ptr; }
         bool operator!=(const Ref& other) const { return m_ptr != other.m_ptr; }
+        bool operator==(std::nullptr_t) const { return m_ptr == nullptr; }
+        bool operator!=(std::nullptr_t) const { return m_ptr != nullptr; }
 
     private:
         T* m_ptr;

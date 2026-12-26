@@ -21,9 +21,12 @@ namespace Nox
         Entity currentParent = GetParent();
         if (currentParent == parent)
             return;
+        // Sub-levels (L1): a tree is saved into its root's level; an entity taken off its parent stays in the level it was in.
+        const bool keepLevel = !parent && currentParent && m_Scene->m_SubLevelEditing;
+        const AssetHandle keptLevel = keepLevel ? m_Scene->GetEntityLevel(*this) : AssetHandle(0);
 
         // 1. Calculate and preserve current World Transform before changing hierarchy
-        glm::mat4 worldTransform(1.0f);
+        glm::dmat4 worldTransform(1.0);
         if (HasComponent<WorldTransformComponent>())
         {
             worldTransform = GetComponent<WorldTransformComponent>().WorldMatrix;
@@ -51,29 +54,38 @@ namespace Nox
             if (!parent.HasComponent<RelationshipComponent>())
                 parent.AddComponent<RelationshipComponent>();
             parent.GetComponent<RelationshipComponent>().Children.push_back(GetUUID());
+            // Sub-levels (L1): the tree now goes with its new root's level.
+            if (m_Scene->m_SubLevelEditing)
+                m_Scene->TagLevelTree(*this, m_Scene->GetEntityLevel(parent));
         }
         else
         {
             rel.Parent = 0;
+            if (keepLevel)
+                m_Scene->TagLevelTree(*this, keptLevel);
         }
+
+        // Active in the hierarchy follows the new parent (a tree moved under a switched-off entity is switched off with it).
+        m_Scene->m_PendingActiveChanges.push_back(m_EntityHandle);
 
         // 4. Convert the preserved World Transform into the *new* local space
         if (HasComponent<TransformComponent>())
         {
-            glm::mat4 localTransform = worldTransform;
+            glm::dmat4 localTransform = worldTransform;
 
             if (parent)
             {
                 // If the new parent has a world matrix, invert it to find relative local space
                 if (parent.HasComponent<WorldTransformComponent>())
                 {
-                    glm::mat4 parentWorld = parent.GetComponent<WorldTransformComponent>().WorldMatrix;
+                    const glm::dmat4& parentWorld = parent.GetComponent<WorldTransformComponent>().WorldMatrix;
                     localTransform = glm::inverse(parentWorld) * worldTransform;
                 }
             }
 
             // Decompose the matrix back into Translation, Rotation, and Scale components
-            glm::vec3 translation, rotation, scale;
+            glm::dvec3 translation;
+            glm::vec3 rotation, scale;
             Math::DecomposeTransform(localTransform, translation, rotation, scale);
 
             auto& tc = GetComponent<TransformComponent>();
@@ -82,10 +94,7 @@ namespace Nox
             tc.Scale = scale;
 
             // Mark transform as dirty so the SceneGraph updates immediately
-            if (!HasComponent<DirtyTransformComponent>())
-            {
-                AddComponent<DirtyTransformComponent>();
-            }
+            MarkTransformDirty();
         }
     }
         Entity GetParent()
@@ -96,10 +105,10 @@ namespace Nox
             return m_Scene->GetEntityByUUID(parentUUID);
         }
         
-        void SetWorldTransform(const glm::mat4& newWorldTransform)
+        void SetWorldTransform(const glm::dmat4& newWorldTransform)
         {
             auto& tc = GetComponent<TransformComponent>();
-            glm::mat4 localTransform = newWorldTransform;
+            glm::dmat4 localTransform = newWorldTransform;
 
             // 1. If we have a parent, convert the World transform to a Local transform
             if (HasComponent<RelationshipComponent>())
@@ -111,14 +120,15 @@ namespace Nox
                     Entity parent = m_Scene->GetEntityByUUID(parentUUID);
                     if (parent)
                     {
-                        glm::mat4 parentWorld = parent.GetComponent<WorldTransformComponent>().WorldMatrix;
+                        const glm::dmat4& parentWorld = parent.GetComponent<WorldTransformComponent>().WorldMatrix;
                         localTransform = glm::inverse(parentWorld) * newWorldTransform;
                     }
                 }
             }
 
             // 2. Decompose the final local transform
-            glm::vec3 translation, rotation, scale;
+            glm::dvec3 translation;
+            glm::vec3 rotation, scale;
             Math::DecomposeTransform(localTransform, translation, rotation, scale);
 
             // 3. Apply it to the component (Handle rotation wrap-around smoothly)
@@ -128,10 +138,13 @@ namespace Nox
             tc.Scale = scale;
 
             // 4. Mark dirty for the SceneGraph!
-            if (!HasComponent<DirtyTransformComponent>())
-            {
-                AddComponent<DirtyTransformComponent>();
-            }
+            MarkTransformDirty();
+        }
+
+        // The next transform propagation recomputes this entity's world transform and its children's (main thread).
+        void MarkTransformDirty() const
+        {
+            m_Scene->m_Registry.get_or_emplace<DirtyTransformComponent>(m_EntityHandle).isDirty = true;
         }
 
         // Add a component: player.AddComponent<TransformComponent>();
@@ -152,6 +165,14 @@ namespace Nox
             return component;
         }
         
+        // After editing a component's fields in place: notifies whatever tracks that component (EnTT on_update, e.g. the
+        // GPU scene for meshes and materials). Main thread.
+        template<typename T>
+        void PatchComponent() const
+        {
+            m_Scene->m_Registry.patch<T>(m_EntityHandle);
+        }
+
         // Get a component: auto& transform = player.GetComponent<TransformComponent>();
         template<typename T>
         T& GetComponent()
@@ -185,6 +206,7 @@ namespace Nox
                 m_Scene != nullptr && // added myself
             m_Scene->m_Registry.valid(m_EntityHandle);// added myself
         }
+        bool IsValid() const { return (bool)*this; }
         operator entt::entity() const { return m_EntityHandle; }
         operator uint32_t() const { return (uint32_t)m_EntityHandle; }
         
