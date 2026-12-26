@@ -116,6 +116,8 @@ The newest entries of the [changelog](https://github.com/VanKalanchoe/Noxiouse/b
 
 <!-- news: written by scripts/docs.py from CHANGELOG.md -->
 
+- **The Windows setup installs nlohmann-json (2026-12-27).** The MCP server needs it, but `install_windows_dependencies.bat` did not install it, so CMake stopped on a computer that never had it, such as
+  GitHub's. Checked that vcpkg finds the package with the new list; not tested on a fresh computer yet.
 - **Glass voxels (2026-12-26).** Colours with the **Glass** material in MagicaVoxel are see-through in a voxel world: light comes in, they are solid to walk against, can be dug and fall with
   what they stand on. A pane reflects nothing, as in Minecraft; its colour tints what is behind it. Meshes are drawn as before. Tested with pictures from NoxRuntime (a cabin's windows from
   both sides, a pane dug, a block of glass falling, a mesh scene before and after) and NoxToolsTest. Inside the cabin 145 frames a second in Raster High, 38 in Ray Traced High (RTX 3070, Vulkan,
@@ -141,6 +143,5 @@ The newest entries of the [changelog](https://github.com/VanKalanchoe/Noxiouse/b
   `main` GitHub checks the documents, builds the engine on Windows and runs the tests. No pictures and no speed there: its computers have no graphics card.
 - **Test projects out of the repository (2026-12-26).** Facerun and the games are on the developer's disk only, each with its own local git; the engine builds, tests and installs without them. A first project comes from **New Project > Basic**. `main` is the only branch, and its history no longer holds the sounds that may not be passed on.
 - **The mouse stays with the game in NoxEditor (2026-12-25).** While a game holds the mouse (`Input.CursorLocked`) or the editor camera flies, the editor's panels no longer see its movement and clicks: before, the hidden cursor wandered off the viewport and the game stopped turning. **Shift+F1** gives the mouse back while playing, a click in the viewport returns it to the game.
-- **Variable Rate Lighting (2026-12-25).** A setting of its own in the Renderer Settings, on with the raster presets: smooth areas light one pixel of two or four, edges, bumps, gloss and shadow borders light them all. RTX 3070, Vulkan, Raster High, 2560 x 1392, no upscaler, the lab's firing desk: lighting 0.96 to about 0.67 ms, 113 to 118 frames a second on average; the picture differs by 0.8 of 255, two pictures without it by 0.6.
 
 <!-- end of news -->
