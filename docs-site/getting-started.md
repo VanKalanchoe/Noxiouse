@@ -32,7 +32,7 @@ This page explains how Noxiouse is configured, built, and structured on disk in 
 | [`architecture.md`](file:///E:/dev/noxiouse/architecture.md) | Deep-dive specification of the `NRI` abstraction layer and the frame-compiled `RenderGraph` design decisions (`D1–D15`). |
 | [`GEMINI.md`](file:///E:/dev/noxiouse/GEMINI.md) | Repository engineering rules (Zero Graphics Leak, Bindless, Reverse-Z, Render Graph passes, and Rendering Pipeline invariants). |
 | [`NoxCore/CMakeLists.txt`](file:///E:/dev/noxiouse/NoxCore/CMakeLists.txt) | Builds the `NoxCore` static library with precompiled header `src/NoxPCH.h`, linking `NoxRHI` (Vulkan 1.4 + D3D12), `NoxUI`, `NoxTasks`, `NoxAudio`, `NoxNet`, `Coral.Native`, SDL3, GLM, EnTT, Slang `2026.22.1`, Streamline `2.14.16`, NRD `v4.18.0`, RTXDI, `meshoptimizer v1.3`, `OffsetAllocator`, `bc7enc`/`rgbcx`, `xatlas`, `bcdec`, `yaml-cpp`, `spdlog`, `xxHash`, `box2d v3.1`, `msdf-atlas-gen`, `KTX`, and `Jolt v5.7`. |
-| [`NoxEditor/CMakeLists.txt`](file:///E:/dev/noxiouse/NoxEditor/CMakeLists.txt) | Builds the `NoxEditor` executable (`NoxUI`), runs `dotnet build` on `NoxScriptCore/Nox.ScriptCore.csproj` and `Facerun/Scripts/Facerun.csproj` (`net10.0`), and copies required runtime DLLs (`nethost.dll`, `Coral.Managed.dll`, SDL3, Slang, Streamline/DLSS/NGX, NRD, DirectX 12 Agility SDK `1.620.2`, Steam Audio, KTX) next to `NoxEditor.exe`. |
+| [`NoxEditor/CMakeLists.txt`](file:///E:/dev/noxiouse/NoxEditor/CMakeLists.txt) | Builds the `NoxEditor` executable (`NoxUI`), runs `dotnet build` on `NoxScriptCore/Nox.ScriptCore.csproj` (and on `Facerun/Scripts/Facerun.csproj` when that test project is there) (`net10.0`), and copies required runtime DLLs (`nethost.dll`, `Coral.Managed.dll`, SDL3, Slang, Streamline/DLSS/NGX, NRD, DirectX 12 Agility SDK `1.620.2`, Steam Audio, KTX) next to `NoxEditor.exe`. |
 | [`NoxRuntime/CMakeLists.txt`](file:///E:/dev/noxiouse/NoxRuntime/CMakeLists.txt) | Builds the lightweight `NoxRuntime` shipping game executable (`WIN32` windowed subsystem when `NOX_DIST=ON`) and copies runtime DLLs so **File > Package Game** can bundle it directly. |
 
 ### Key CMake Options
@@ -61,16 +61,16 @@ Noxiouse uses a right-handed coordinate system with **+Y Up**, **-Z Forward**, a
 
 ## 4. Anatomy of a Noxiouse Project (`.nproj`)
 
-A Noxiouse project (such as [`Facerun/Facerun.nproj`](file:///E:/dev/noxiouse/Facerun/Facerun.nproj)) is a YAML file pointing to an `Assets/` folder:
+A Noxiouse project (here one called `MyGame`) is a YAML file pointing to an `Assets/` folder:
 
 ```yaml
 Project:
-  Name: Facerun
+  Name: MyGame
   StartScene: Scenes/SampleScene.nox
   AssetDirectory: Assets
   AssetRegistryPath: Assets/AssetRegistry.nxr
   ScriptsDirectory: Scripts
-  ScriptModulePath: Binaries/Scripts/Facerun.dll
+  ScriptModulePath: Binaries/Scripts/MyGame.dll
   UnitsPerMeter: 100.0
 ```
 

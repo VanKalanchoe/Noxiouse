@@ -20,7 +20,8 @@
 | `NoxRuntime` | executable | The standalone player: the engine without the editor, the scene drawn straight to the window. Built with `-DNOX_BUILD_RUNTIME=ON`. |
 | `NoxScriptCore` | C# project (`net10.0`) | `Nox.ScriptCore.dll`, the C# API game scripts use. |
 
-The sample project is `Facerun/` (`Facerun.nproj`, C# scripts in `Facerun/Scripts`). The world unit is a project
+A new project comes from the editor's templates (Basic, Blank, 2D). `Facerun/` is the developer's own test project: it is on
+their disk only (a git of its own), and the build makes its scripts when the folder is there. The world unit is a project
 setting, `WorldUnitsPerMeter` (`Project/Project.h`), default **100: one unit is one centimeter**, like Unreal
 (`Core/WorldUnits.h`, `docs/Units_And_World_Tools_Plan_2026.md`).
 
@@ -53,7 +54,7 @@ illumination methods on top, plus a reference path tracer. Every frame is built 
 | `NoxEditor/assets/shaders/` | All Slang shaders and `shaderIO.h` (the structs shared by C++ and Slang). Subfolders: `PathTracer/` (the ray tracing pipeline path tracer), `RTXDI/{DI,GI,PT,Presampling}/` (ReSTIR passes). |
 | `NoxRuntime/src/` | `Main.cpp`, `RuntimeLayer` (load the project, play its start scene). |
 | `NoxScriptCore/Source/` | The C# API (`Entity`, components, `Input`, `Physics`, `Scene`, `Jobs`, `Mesh`, `WorldUnits`, ...). |
-| `Facerun/` | Sample project (`Facerun.nproj`, `Assets/`). |
+| `Facerun/`, `GameProjects/` | The developer's test project and games: on the disk only, each with its own local git. |
 | `scripts/` | Windows setup: `install_windows_dependencies.bat`, `setup_windows_build.bat`, Tracy helpers. |
 | `docs/` | Plans and status documents (see `README.md`). |
 

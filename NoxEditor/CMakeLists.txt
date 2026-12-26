@@ -39,7 +39,19 @@ if(NOT NOX_DOTNET_EXECUTABLE)
 endif()
 
 set(NOX_SCRIPT_CORE_OUTPUT "${CMAKE_BINARY_DIR}/managed/Nox.ScriptCore")
+# Facerun, the engine developer's test project: not part of the repository, its scripts are built when the folder is there.
 set(NOX_FACERUN_SCRIPT_OUTPUT "${CMAKE_BINARY_DIR}/managed/Facerun")
+set(NOX_FACERUN_COMMANDS)
+if(EXISTS "${CMAKE_SOURCE_DIR}/Facerun/Scripts/Facerun.csproj")
+    set(NOX_FACERUN_COMMANDS
+        COMMAND ${CMAKE_COMMAND} -E env --unset=TARGETNAME --unset=TARGET_NAME --unset=PRODUCT_NAME
+            "${NOX_DOTNET_EXECUTABLE}" build "${CMAKE_SOURCE_DIR}/Facerun/Scripts/Facerun.csproj"
+            --configuration $<CONFIG>
+            --output "${NOX_FACERUN_SCRIPT_OUTPUT}"
+        COMMAND ${CMAKE_COMMAND} -E copy_directory_if_different
+            "${NOX_FACERUN_SCRIPT_OUTPUT}"
+            "$<TARGET_FILE_DIR:${PROJECT_NAME}>/Scripts/Facerun")
+endif()
 add_custom_target(NoxManagedScripts ALL
     COMMAND ${CMAKE_COMMAND} -E make_directory
         "$<TARGET_FILE_DIR:${PROJECT_NAME}>"
@@ -47,10 +59,6 @@ add_custom_target(NoxManagedScripts ALL
         "${NOX_DOTNET_EXECUTABLE}" build "${CMAKE_SOURCE_DIR}/NoxScriptCore/Nox.ScriptCore.csproj"
         --configuration $<CONFIG>
         --output "${NOX_SCRIPT_CORE_OUTPUT}"
-    COMMAND ${CMAKE_COMMAND} -E env --unset=TARGETNAME --unset=TARGET_NAME --unset=PRODUCT_NAME
-        "${NOX_DOTNET_EXECUTABLE}" build "${CMAKE_SOURCE_DIR}/Facerun/Scripts/Facerun.csproj"
-        --configuration $<CONFIG>
-        --output "${NOX_FACERUN_SCRIPT_OUTPUT}"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
         "${NOX_CORAL_RUNTIME_DIR}/Coral.Managed.dll"
         "${NOX_CORAL_RUNTIME_DIR}/Coral.Managed.deps.json"
@@ -59,11 +67,9 @@ add_custom_target(NoxManagedScripts ALL
     COMMAND ${CMAKE_COMMAND} -E copy_directory_if_different
         "${NOX_SCRIPT_CORE_OUTPUT}"
         "$<TARGET_FILE_DIR:${PROJECT_NAME}>/Scripts/Core"
-    COMMAND ${CMAKE_COMMAND} -E copy_directory_if_different
-        "${NOX_FACERUN_SCRIPT_OUTPUT}"
-        "$<TARGET_FILE_DIR:${PROJECT_NAME}>/Scripts/Facerun"
+    ${NOX_FACERUN_COMMANDS}
     DEPENDS Coral.Managed
-    COMMENT "Building Nox managed scripting API and Facerun scripts"
+    COMMENT "Building the Nox managed scripting API (and Facerun's scripts when the test project is there)"
     VERBATIM
 )
 add_dependencies(${PROJECT_NAME} NoxManagedScripts)

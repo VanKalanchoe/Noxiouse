@@ -1,6 +1,6 @@
-# NoxEditor, NoxRuntime, Facerun Sample, Scripts & Architecture Docs (`66` Files)
+# NoxEditor, NoxRuntime, Scripts & Architecture Docs (`66` Files)
 
-This page documents every file in **`NoxEditor/src/`** (31 files), **`NoxRuntime/src/`** (3 files), **`Facerun/`** (18 files), **`scripts/`** (2 files), and **`docs/`** (12 files).
+This page documents every file in **`NoxEditor/src/`** (31 files), **`NoxRuntime/src/`** (3 files), **`scripts/`** (2 files), and **`docs/`** (12 files).
 
 ---
 
@@ -56,24 +56,13 @@ This page documents every file in **`NoxEditor/src/`** (31 files), **`NoxRuntime
 
 ---
 
-## 3. `Facerun` — Sample Game Project (`Facerun/` — 18 Files)
+## 3. Projects on the developer's disk (`Facerun/`, `GameProjects/`)
 
-| File | Plain-English Summary & Gameplay Role |
-| :--- | :--- |
-| [`Facerun.nproj`](file:///E:/dev/noxiouse/Facerun/Facerun.nproj) | Sample project file (`UnitsPerMeter: 100.0`, `StartScene: Scenes/SampleScene.nox`). |
-| [`Assets/AssetRegistry.nxr`](file:///E:/dev/noxiouse/Facerun/Assets/AssetRegistry.nxr) | YAML asset registry mapping UUIDs to cooked assets in `Facerun/Assets/`. |
-| [`Scripts/Facerun.csproj`](file:///E:/dev/noxiouse/Facerun/Scripts/Facerun.csproj) | .NET 10 C# project referencing `Nox.ScriptCore.csproj`; obj in `Facerun/Intermediate/Scripts/`, the dll in `Facerun/Binaries/Scripts/` (since 2026-12-18 the scripts live beside `Assets/`). |
-| [`Scripts/config/config-win.bat`](file:///E:/dev/noxiouse/Facerun/Scripts/config/config-win.bat) | Makes `Facerun.sln` (Facerun + Nox.ScriptCore) in `Scripts/build/win` for Visual Studio or Rider. |
-| [`Scripts/Source/CharacterMovement.cs`](file:///E:/dev/noxiouse/Facerun/Scripts/Source/CharacterMovement.cs) | Third-person character controller driving `CharacterControllerComponent` (`SetMoveVelocity`, `Jump`), smooth yaw rotation toward movement direction, and `AnimatorComponent` blend parameters (`Speed`, `Grounded`, `Jump` montage, and `OnAnimationEvent` footstep handling). |
-| [`Scripts/Source/CameraFollow.cs`](file:///E:/dev/noxiouse/Facerun/Scripts/Source/CameraFollow.cs) | Third-person orbit camera (`OnLateUpdate`) with mouse-look (`Input.MouseDelta`), scroll-wheel zoom, and exponential spring smoothing. |
-| [`Scripts/Source/WASDMovement.cs`](file:///E:/dev/noxiouse/Facerun/Scripts/Source/WASDMovement.cs) | Physics-based movement script driving `RigidBody3DComponent.LinearVelocity` and spacebar jump impulses, plus `MorphDemo` and `TimelineTrigger` keys. |
-| [`Scripts/Source/Shooter.cs`](file:///E:/dev/noxiouse/Facerun/Scripts/Source/Shooter.cs) | Spawns projectile prefabs (`Scene.Instantiate`) on LMB and fires 3D physics raycasts (`Physics.Raycast`) with `AddImpulse` on RMB. |
-| [`Scripts/Source/Projectile.cs`](file:///E:/dev/noxiouse/Facerun/Scripts/Source/Projectile.cs) | Applies launch velocity to a spawned projectile rigid body and self-destructs (`Scene.Destroy(Self)`) after `Lifetime` seconds. |
-| [`Scripts/Source/VoxelTerrain.cs`](file:///E:/dev/noxiouse/Facerun/Scripts/Source/VoxelTerrain.cs) | Multi-threaded procedural voxel terrain generator: builds 16×16×16 chunk meshes in parallel on background `.NET` threads (`Jobs.Run<MeshBuilder>`) and uploads them to `Entity.SetMesh` & `Entity.SetMeshCollider`, with LMB/RMB raycast block digging and building! |
-| [`Scripts/Source/FlyCamera.cs`](file:///E:/dev/noxiouse/Facerun/Scripts/Source/FlyCamera.cs) | Free-flying WASD/QE + RMB mouse-look camera for flying across large worlds. |
-| [`Scripts/Source/LevelStreamingTest.cs`](file:///E:/dev/noxiouse/Facerun/Scripts/Source/LevelStreamingTest.cs) & [`LevelStreamingTestBox.cs`](file:///E:/dev/noxiouse/Facerun/Scripts/Source/LevelStreamingTestBox.cs) | Demonstrates manual (`F6`) and volume-triggered additive level streaming (`Scene.LoadLevel` / `UnloadLevel`) with rotating indicator cubes. |
-| [`Scripts/Source/WorldPartitionTest.cs`](file:///E:/dev/noxiouse/Facerun/Scripts/Source/WorldPartitionTest.cs) & [`StreamingWorldTest.cs`](file:///E:/dev/noxiouse/Facerun/Scripts/Source/StreamingWorldTest.cs) | Automated stress-test scripts for the 1 km² World Partition city: flies waypoints or teleports across the map (`F8`), queries `Scene.IsWorldStreamingCompleted`, and logs cell activation latency and RAM/VRAM stats (`F7` / `F9`). |
-| [`Assets/Scenes/SampleScene.nox`](file:///E:/dev/noxiouse/Facerun/Assets/Scenes/SampleScene.nox), [`StreamingSubLevel.nox`](file:///E:/dev/noxiouse/Facerun/Assets/Scenes/StreamingSubLevel.nox), [`StreamingTestWorld.nox`](file:///E:/dev/noxiouse/Facerun/Assets/Scenes/StreamingTestWorld.nox), [`WorldPartitionDemo.nox`](file:///E:/dev/noxiouse/Facerun/Assets/Scenes/WorldPartitionDemo.nox) | Sample YAML scene files demonstrating PBR/RT lighting, additive sub-levels, and partitioned worlds. |
+Not in the repository since 2026-12-26, each with its own local git:
+
+- **`Facerun/`** is the test project for engine features (animation, IK, world partition, audio, voxels, lighting). `NoxEditor/CMakeLists.txt` builds its scripts into `Scripts/Facerun` only when `Facerun/Scripts/Facerun.csproj` exists; NoxRuntime's debugger starts it when it is there.
+- **`GameProjects/`** holds the games.
+- The camera script the Basic template writes is compared with `Tests/Data/FlyCamera.cs` by NoxToolsTest.
 
 ---
 

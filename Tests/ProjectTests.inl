@@ -94,14 +94,12 @@ static void TestProjectLibrary()
           "the example behaviours Rotator and FlyCamera are written in the project's namespace");
 #ifdef NOX_TESTS_SOURCE_DIR
     {
-        // The template's FlyCamera is the sample project's, word for word but the namespace (the user's camera: the editor's feel).
-        std::string sample = ReadAll(std::filesystem::path(NOX_TESTS_SOURCE_DIR) / "Facerun/Scripts/Source/FlyCamera.cs");
+        // The template's FlyCamera is the checked-in one, word for word (the user's camera: the editor's feel).
+        std::string sample = ReadAll(std::filesystem::path(NOX_TESTS_SOURCE_DIR) / "Tests/Data/FlyCamera.cs");
         sample.erase(std::remove(sample.begin(), sample.end(), '\r'), sample.end());
         std::string generated = flyCamera;
         generated.erase(std::remove(generated.begin(), generated.end(), '\r'), generated.end());
-        if (const size_t at = sample.find("namespace Facerun;"); at != std::string::npos)
-            sample.replace(at, std::string("namespace Facerun;").size(), "namespace MyGame;");
-        CHECK(!sample.empty() && generated == sample, "the template's FlyCamera.cs is Facerun's FlyCamera.cs with the project's namespace");
+        CHECK(!sample.empty() && generated == sample, "the template's FlyCamera.cs is Tests/Data/FlyCamera.cs");
     }
 #endif
     const std::string gitignore = ReadAll(directory / ".gitignore");

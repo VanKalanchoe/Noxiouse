@@ -28,7 +28,7 @@ target_link_libraries(${PROJECT_NAME} PRIVATE NoxCore)
 target_precompile_headers(${PROJECT_NAME} PRIVATE "${CMAKE_SOURCE_DIR}/NoxCore/src/NoxPCH.h")
 target_include_directories(${PROJECT_NAME} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
 
-# Next to NoxEditor.exe: its build puts the managed scripts (Scripts/Core, Scripts/Facerun), Coral, slang,
+# Next to NoxEditor.exe: its build puts the managed scripts (Scripts/Core), Coral, slang,
 # Streamline, NRD and AgilitySDK binaries there, and the runtime loads the same ones.
 set_target_properties(${PROJECT_NAME} PROPERTIES RUNTIME_OUTPUT_DIRECTORY "$<TARGET_FILE_DIR:NoxEditor>")
 add_dependencies(${PROJECT_NAME} NoxEditor)
@@ -50,11 +50,16 @@ if(WIN32)
     )
 endif()
 
+set(NOX_DEBUG_PROJECT "")
+if(EXISTS "${CMAKE_SOURCE_DIR}/Facerun/Facerun.nproj")
+    set(NOX_DEBUG_PROJECT "${CMAKE_SOURCE_DIR}/Facerun/Facerun.nproj")
+endif()
+
 if(WIN32 AND (MSVC OR ${CMAKE_GENERATOR} MATCHES "Visual Studio.*"))
-    # Engine assets (shaders, fonts) are found relative to NoxEditor/ like for the editor; the sample project is played by default.
+    # Engine assets (shaders, fonts) are found relative to NoxEditor/ like for the editor; the debugger plays the test project when it is there.
     set_target_properties(${PROJECT_NAME} PROPERTIES
         VS_DEBUGGER_WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}/NoxEditor"
-        VS_DEBUGGER_COMMAND_ARGUMENTS "${CMAKE_SOURCE_DIR}/Facerun/Facerun.nproj"
+        VS_DEBUGGER_COMMAND_ARGUMENTS "${NOX_DEBUG_PROJECT}"
     )
 elseif(APPLE)
     set_target_properties(${PROJECT_NAME} PROPERTIES
@@ -62,6 +67,6 @@ elseif(APPLE)
         INSTALL_RPATH "@loader_path"
         XCODE_GENERATE_SCHEME ON
         XCODE_SCHEME_WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}/NoxEditor"
-        XCODE_SCHEME_ARGUMENTS "${CMAKE_SOURCE_DIR}/Facerun/Facerun.nproj"
+        XCODE_SCHEME_ARGUMENTS "${NOX_DEBUG_PROJECT}"
     )
 endif()

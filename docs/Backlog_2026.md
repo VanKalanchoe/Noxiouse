@@ -255,6 +255,10 @@ Built items many of which the user has not tested yet (marked "untested"); the p
   voxel shadow maps (`SunVoxelLayer`): 62 -> 95 fps with a character in view.
 - 2026-12-23: 3D sound with hundreds of moving meshes: Embree ray tracing, narrow meshes only while they stand still (`Audio_Architecture_Plan_2026.md`, A4a); `Audio Engine Update` in Nox Stats.
 - 2026-12-23: 2D systems (sprites, tilemaps, lights, camera, particles, physics), Tween / Timer / Rng, game audio with handles and music layers, 3D events for scripts, FPS counter; merged with the Inspector overhaul. Games made with the engine live in `GameProjects/`, ignored by git.
+- 2026-12-25: **Taller things fall in voxel worlds**: Voxel World > Max Piece Reach (m) instead of the fixed 6.4 m; the search for
+  loose parts walks down first, so what stands on the ground is settled early (`Voxel_Plan_2026-11.md`).
+- 2026-12-26: **Repository cleaned**: Facerun, the games and unused old models are on the disk only; the engine builds and tests
+  without them (`NoxEditor/CMakeLists.txt`, `Tests/Data/FlyCamera.cs`); `main` is the only branch.
 
 - 2026-12-18 (waiting for the user's test): **Music step 2c, polyphony (option A)** -- a Notes wire from the Note Clip to the new
   Instrument node: one voice per sounding note, Voices (8, 1 .. 32), Mode Poly / Mono / Legato, oldest-note stealing with a 5 ms fade

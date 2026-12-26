@@ -1,6 +1,6 @@
 ---
 name: game-project
-description: Keeps a game project's Design.md and local git current, so anyone can see what was done, what works, what is broken and what comes next. Use it whenever a game made with Noxiouse is started, continued, changed, tested, fixed or shelved (anything in GameProjects/ such as Closing Time or the voxel world, and factory-game/), before the first change and again after every finished part. Also use it when the user asks where a game stands.
+description: Keeps a game project's Design.md and local git current, so anyone can see what was done, what works, what is broken and what comes next. Use it whenever a game made with Noxiouse is started, continued, changed, tested, fixed or shelved (anything in GameProjects/, such as Closing Time, the voxel world or the factory game), before the first change and again after every finished part. Also use it when the user asks where a game stands.
 ---
 
 # Game project: Design.md and commits

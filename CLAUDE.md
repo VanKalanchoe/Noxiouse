@@ -26,7 +26,7 @@
   source files in `docs-site/assets/file-db.js`. Only what is built and say what is not yet. Check it renders (open the page in
   Chromium; table cells cannot contain `|`, even escaped).
 - **Every game project keeps a `Design.md` and commits in its own local git** (the user, 2026-12-25; Closing Time, the voxel world, the
-  factory game and every new one): what was done, what works, what is broken, what comes next, updated with each finished part and
+  factory game and every new one; all in `GameProjects/`): what was done, what works, what is broken, what comes next, updated with each finished part and
   committed together with it. Before starting or continuing work on a game, use the skill `game-project`
   (`.claude/skills/game-project/SKILL.md`); an agent without skills reads that file. Agents started for a game are told the same.
 - **Checklist before every commit of a feature or fix** (the user asked for this in every session -- do not skip it):
@@ -35,8 +35,8 @@
   3. new / moved source files in `file-db.js`;
   4. the plan doc (`docs/*_Plan_*.md`) status and `docs/Backlog_2026.md` updated, with fixes after the user's tests noted;
   5. pages opened in Chromium (no script errors, no raw `|` rows), then commit, push, and a test guide naming every program.
-- Branch: develop on `claude/read-future-md-6zyo6c`, push with `git push -u origin claude/read-future-md-6zyo6c`. No pull requests
-  unless asked. No model ids in commits, code or docs.
+- Branch: **`main` is the only branch** (the user, 2026-12-26). Its history was rewritten that day (sounds removed): never merge or
+  push a branch or clone from before. No pull requests unless asked. No model ids in commits, code or docs.
 - **NoxRHI (`NoxCore/vendors/NoxRHI`, github.com/VanKalanchoe/NoxRHI) is the user's own library, and the user has given standing
   permission to fix it and push to its `main`** (said again 2026-12-03: "its my library so you can push in it"). Attach it with the
   add_repo tool (push access), commit there, push, then point the Noxiouse submodule at the new commit in the same change. Do not
@@ -58,8 +58,9 @@
 - File dialogs: SDL's (`Utility::OpenFileAsync` / `SaveFileAsync`, like the importer), never `IFileOpenDialog`.
 
 ## The user's local test assets (on their machine, NOT in git -- never assume they are missing)
-`.gitignore` excludes `Facerun/Assets/Models` and `*.nanim`, and some test scenes are not committed, so a fresh clone (this cloud
-container) does not have them. The user has, under `Facerun/Assets`:
+`Facerun/` (the user's test project for engine features: animation, IK, world partition, audio, Bistro lighting) is not in the engine's
+repository since 2026-12-26: it is ignored here and has its own local git without a remote, so a fresh clone (a cloud container)
+does not have it; the engine builds and tests without it. Commit changes to it in its own git. The user has, under `Facerun/Assets`:
 - **Animated character UAL1_Standard** (a skinned mesh with a skeleton) and **UAL1_Standard_RM** (its root-motion variant), set up in
   the scene **`AnimationTest2.nox`** with the scripts `CharacterMovement` (WASD/Shift/Space, feeds the graph `Speed` m/s,
   `VerticalSpeed` m/s, `IsGrounded`), `IKTargetTest` and `CameraFollow`, stairs, a ramp and IK targets (`LookTarget`, `HandTarget`).

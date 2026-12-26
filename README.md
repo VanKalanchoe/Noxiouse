@@ -10,7 +10,6 @@ A 3D game engine and editor written from scratch in C++20 on Vulkan 1.4.
 - **NoxEditor**: the editor.
 - **NoxRuntime**: the standalone player, also used by File > Package Game.
 - **NoxScriptCore**: the C# API for game scripts.
-- **Facerun**: the sample project (world unit = 1 cm).
 
 ## Documentation
 
@@ -32,7 +31,7 @@ A 3D game engine and editor written from scratch in C++20 on Vulkan 1.4.
 The setup scripts target Windows with Visual Studio 2026 and ClangCL.
 
 1. Install the **Vulkan SDK 1.4.350 or newer** (CMake requires it) and the **.NET 9 SDK** (the editor build runs
-   `dotnet build` for `NoxScriptCore` and the Facerun scripts).
+   `dotnet build` for `NoxScriptCore`).
 2. Fetch the git submodules in `NoxCore/vendors/` (taskflow, imgui, ImGuizmo, tinygltf, meshoptimizer, msdf-atlas-gen,
    JoltPhysics, tracy, OffsetAllocator, bc7enc_rdo, VulkanMemoryAllocator-Hpp, xatlas, bcdec, miniaudio): `git submodule update --init`.
 3. Run `scripts/install_windows_dependencies.bat`. It installs vcpkg into `NoxCore/vendors/vcpkg` and the vcpkg packages
@@ -54,7 +53,7 @@ CMake options:
 | `NOX_ENABLE_TRACY` | `OFF` | Tracy profiler client. |
 
 Run the editor from `NoxEditor/` as the working directory (Visual Studio is set up that way) and open
-`Facerun/Facerun.nproj` (pass it on the command line or open it from the editor). `NoxRuntime <project.nproj>` plays a
+a project (pass its `.nproj` on the command line, or make one in the Project Manager: **New Project > Basic**). `NoxRuntime <project.nproj>` plays a
 project's start scene. Timings are only compared in Release builds.
 
 Command-line switches start with `--` and can go anywhere on the line, before or after the project file: `--vk` / `--vulkan`

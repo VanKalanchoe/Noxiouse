@@ -1,7 +1,7 @@
 using System;
 using Nox;
 
-namespace Facerun;
+namespace MyGame;
 
 /// <summary>
 /// The editor camera's fly mode, in Play: put it on the camera entity. Hold the right mouse button to look around (the cursor is

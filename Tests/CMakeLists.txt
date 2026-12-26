@@ -24,7 +24,7 @@ target_sources(NoxToolsTest PRIVATE "${CMAKE_SOURCE_DIR}/NoxEditor/src/Packaging
 # Which editor sections are open, saved per project (EditorUIState): files only.
 target_sources(NoxToolsTest PRIVATE "${CMAKE_SOURCE_DIR}/NoxEditor/src/EditorUIState.cpp")
 target_include_directories(NoxToolsTest PRIVATE "${CMAKE_SOURCE_DIR}/NoxEditor/src" "${CMAKE_SOURCE_DIR}/Tests")
-# The repository, for tests that compare generated files with checked-in ones (the Basic template's FlyCamera.cs with Facerun's).
+# The repository, for tests that compare generated files with checked-in ones (the Basic template's FlyCamera.cs with Tests/Data's).
 target_compile_definitions(NoxToolsTest PRIVATE NOX_TESTS_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
 # (with the editor's MCP protocol layer when it is built: NOX_WITH_MCP)
 if(APPLE)
