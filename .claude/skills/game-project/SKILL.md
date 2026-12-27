@@ -40,6 +40,18 @@ Then commit in the game's own git, `Design.md` in the same commit as the work it
 - Game files never go into the engine's git. An engine change made for the game is committed there on its own, and
   `Design.md` names it with its commit, or says that it is not committed yet.
 
+## Concepts stay cheap until the user has picked one
+
+The user, 2026-12-27: building models in Blender for an idea that is then dropped uses up a session's context for nothing.
+
+- While a look, a level, a character or a rule is still an idea, show it in the cheapest form that lets the user decide: a few
+  sentences, a sketch or simple drawing (SVG, HTML), pictures of existing games as a reference, or simple blocks in a scene that already exists.
+- Two or three directions side by side, small. Then ask which one, and wait for the answer.
+- No Blender, Aseprite or NoxStudio work, no scripts and no new scenes for a direction that is not picked. Leaving it out of the game
+  does not make it cheap: the work itself is what costs.
+- After the pick: one piece first (one wall, one creature), shown to the user, then the rest.
+- Pick and rejected directions go into `Design.md` (**Decided**, **Rejected**), so nobody makes them again.
+
 ## Before building or changing a system
 
 The user's rule (2026-12-27): never build a system just to have it done. It is built the way that is proven to work well in other engines.
