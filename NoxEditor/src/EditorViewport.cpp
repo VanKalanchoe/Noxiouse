@@ -1191,6 +1191,11 @@ namespace Nox
             return true;
         }
 
+        // While playing the left button is the game's (Unreal's Play In Editor): it neither selects nor drags a box, and the selection
+        // stays as it was. The Scene Hierarchy still selects.
+        if (m_Ctx.IsPlayModeFn && m_Ctx.IsPlayModeFn())
+            return true;
+
         if (const int axisIdx = HitTestAxisIndicator(e.Position); axisIdx >= 0 && m_Ctx.Camera)
         {
             static const glm::vec3 kWorldAxes[3] = { { 1, 0, 0 }, { 0, 1, 0 }, { 0, 0, 1 } };
