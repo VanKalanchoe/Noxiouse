@@ -273,7 +273,7 @@ output in `obj/NoxBuild.log`). A reload:
 
 ## API version
 
-`Nox.ScriptApi.Version` (`ScriptApi.cs`) must equal `DotNetBackend::kScriptApiVersion` (35 on 2026-12-26).
+`Nox.ScriptApi.Version` (`ScriptApi.cs`) must equal `DotNetBackend::kScriptApiVersion` (36 on 2026-12-27).
 Raise both whenever the internal calls change: the engine refuses a Nox.ScriptCore of
 another version (logged) instead of calling functions that moved.
 

@@ -118,8 +118,7 @@ Noxiouse supports multiple combinable real-time ray-tracing and global illuminat
 
 ## Raster Pipeline, Quality Presets & Async Compute (November 2026)
 
-Ray tracing stays required, but every ray-traced effect now has a **raster version** next to it, built to be measured against
-it in the same scene. Each one is selectable on its own in **Settings**, and the quality presets switch them together.
+Every ray-traced effect has a **raster version** next to it, built to be measured against it in the same scene. Each one is selectable on its own in **Settings**, and the quality presets switch them together.
 
 ### Quality presets (Window > Project Settings > Rendering > Render Quality, saved in the `.nproj`)
 
@@ -135,6 +134,24 @@ it in the same scene. Each one is selectable on its own in **Settings**, and the
 | **Custom** | Keeps the settings as they are (no preset at start) |
 
 Two families, as games offer them: the **Raster** rungs trace no rays at all, the **Ray Traced** rungs are the hybrid renderer's. Until 2026-12-03 the presets were Low / Medium / High (all three ray traced) / Ray Traced (All) / Raster (All); a project saved with those names opens with Ray Traced Low / Medium / High / Ultra and Raster High. Raster High is the old Raster (All) without its ray-traced reflections: it uses SSR, which reflects only what is on screen (reflections move and vanish at the screen edges); turning **Ray Traced Reflections** on in Renderer Settings brings them back (the preset then shows Custom).
+
+### Ray tracing on or off: project, graphics card, player (December 2026)
+
+Three questions, asked in this order, as Unreal does (`RenderUtilsInit` in `RenderUtils.cpp`: `r.RayTracing` of the project, platform and `GRHISupportsRayTracing`; `r.RayTracing.Enable` is the
+player's switch):
+
+| Question | Where | Answer no |
+| :--- | :--- | :--- |
+| Has the game ray tracing? | `ProjectConfig::RayTracing` (Project Settings > Rendering > Ray Tracing) | its shaders, NRD and Ray Reconstruction are not in the package (`ShaderCookRequest::RayTracing`) |
+| Can the card do it? | NoxRHI's `DeviceFeatures::rayQuery`, asked from the card | nothing of it is prepared; a card without it runs the game |
+| Does the player want it? | the quality preset (or the switches in Renderer Settings) | not prepared until it is wanted |
+
+- **Available** (`Renderer::isRayTracingAvailable`) is the first two; `getRayTracingUnavailableReason` says which one failed, for the editor's rows and the log. `GetAvailableQuality` turns a ray traced preset into its raster one where it is not available.
+- **Wanted and ready:** `getRayTracingEnabled` is what was asked for, `isRayTracingActive` what the frame does. Both differ only while it is prepared.
+- **At the start:** a game whose quality is ray traced prepares it with the rest, the editor always does (it switches often). Otherwise `prepareRayTracing` compiles the pipelines on worker threads when it is first wanted. The picture stays as it was, then changes once. Unreal needs a restart when ray tracing was not prepared at start; here the pass pipelines are separate objects, so none is needed.
+- **Two versions of four shaders:** a shader with a ray query anywhere in it needs a card with ray tracing, even where the query never runs. `DeferredLighting`, `Material_TransparentLit_Mesh`, `Particles` and `VolumetricFog` therefore have a `...Raster.slang`, the same file with `NOX_NO_RAYS`. A frame that traces nothing uses that one.
+- **Acceleration structures** are built only while something can trace.
+- **To test a card without ray tracing on one with it:** start with the environment variable `NOXRHI_NO_RAY_TRACING=1`.
 
 ### The raster features
 

@@ -75,6 +75,10 @@ namespace Nox
         };
         std::filesystem::path DeferredSourcePath(); // DeferredLightingCustomLit.slang
         std::filesystem::path ForwardSourcePath();  // TransparentLitCustomLit.slang
+        // The same two without ray tracing (NOX_NO_RAYS): what a frame that traces nothing runs, and the only ones of a game or a
+        // graphics card without it.
+        std::filesystem::path DeferredRasterSourcePath(); // DeferredLightingCustomLitRaster.slang
+        std::filesystem::path ForwardRasterSourcePath();  // TransparentLitCustomLitRaster.slang
         // A small file of the Material Shaders alone (with an entry point that calls them): compiled first, in a fraction of the
         // pipelines' time, so an error is reported as one -- a hot reload that failed would otherwise keep the last working binary.
         std::filesystem::path CheckSourcePath();    // CustomLitCheck.slang

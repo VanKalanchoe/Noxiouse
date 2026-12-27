@@ -58,6 +58,7 @@ internal static unsafe class InternalCalls
     private static delegate*<void> Settings_Reload;
     private static delegate*<uint, void> Settings_Reset;
     private static delegate*<byte*, int, int> Settings_GetQualityLevels;
+    private static delegate*<uint> Settings_IsPreparingRayTracing;
     private static delegate*<byte*, int, int> Display_GetResolutions;
     private static delegate*<Vector2*, void> Camera_GetViewSize;
     private static delegate*<float, float, Vector3d*, Vector3*, uint> Camera_ScreenPointToRay;
@@ -501,6 +502,8 @@ internal static unsafe class InternalCalls
     internal static bool SaveSettings() => Settings_Save() != 0;
     internal static void ReloadSettings() => Settings_Reload();
     internal static void ResetSettings(bool values) => Settings_Reset(values ? 1u : 0u);
+
+    internal static bool IsPreparingRayTracing() => Settings_IsPreparingRayTracing() != 0;
 
     internal static string[] GetQualityLevels() =>
         ReadText((buffer, capacity) => Settings_GetQualityLevels((byte*)buffer, capacity)).Split('\n', System.StringSplitOptions.RemoveEmptyEntries);

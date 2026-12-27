@@ -76,6 +76,10 @@ namespace Nox
         // The renderer's quality preset the project opens with (Renderer::RenderQuality by name): "Auto" picks the one this GPU
         // should run (Renderer::GetRecommendedQuality); "Custom" leaves the renderer's own defaults.
         std::string RenderQuality = "Auto";
+        // Whether the game has ray tracing (Unreal's Support Hardware Ray Tracing). On: its shaders are in the package beside the raster ones,
+        // and each player's graphics card and quality decide at the start which are prepared. Off: they are not in the package, and the ray
+        // traced presets run as raster ones.
+        bool RayTracing = true;
         // Rendering style (docs/plans/Stylized_Rendering_And_Material_Graph_Plan_2026-11.md step 6): "Physical" (PBR default, flags Toon /
         // Custom Lit materials in Project Settings and the Material Editor) or "Stylized".
         std::string RenderingStyle = "Physical";

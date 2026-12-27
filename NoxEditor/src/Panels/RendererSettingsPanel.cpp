@@ -432,9 +432,10 @@ namespace Nox
         // ---- Path Tracing ----
         {
             NoxUI::UIPropertyRows pt = page("pt", "Path Tracing", "The whole image path traced: the reference to compare against.", {});
-            pt.Check("Path Tracing", [r]() { return r->isPathTracingEnabled(); }, [r](bool v) { r->setPathTracingEnabled(v); },
+            Ref<NoxUI::UIElement> pathTracing = pt.Check("Path Tracing", [r]() { return r->isPathTracingEnabled(); }, [r](bool v) { r->setPathTracingEnabled(v); },
                      "Unified light transport: the whole image path traced (the ground truth to compare against). Its shaders load the first "
                      "time it is switched on after a start: the normal image stays until they are ready.");
+            pt.EnableWhen(pathTracing, [r]() { return r->isRayTracingAvailable(); }, [r]() { return std::string(r->getRayTracingUnavailableReason()); });
             RefInt(pt, "Max Bounces", &r->getPathTracerMaxBounces(), 1, 32,
                    "Surfaces a path may reach (1: direct light only). 18 is RTXPT's Balanced preset.");
             RefInt(pt, "Light Samples", &r->getPathTracerLightSamples(), 0, 4,
@@ -600,7 +601,8 @@ namespace Nox
         {
             NoxUI::UIPropertyRows rt = page("rt", "Hybrid Ray Tracing", "Ray traced shadows, reflections, occlusion and global illumination.", {});
             m_View->EnablePageWhen("rt", notPathTracing, "Not used while Path Tracing is on (Path Tracing page).");
-            rt.Check("Hybrid Ray Tracing", [r]() { return r->getRayTracingEnabled(); }, [r](bool v) { r->setRayTracingEnabled(v); });
+            Ref<NoxUI::UIElement> hybridRows = rt.Check("Hybrid Ray Tracing", [r]() { return r->getRayTracingEnabled(); }, [r](bool v) { r->setRayTracingEnabled(v); });
+            rt.EnableWhen(hybridRows, [r]() { return r->isRayTracingAvailable(); }, [r]() { return std::string(r->getRayTracingUnavailableReason()); });
             NoxUI::UIPropertyRows on = rt.Group();
             rt.EnableWhen(on.GetBody(), [r]() { return r->getRayTracingEnabled(); });
             const auto rrActive = [r]() { return r->isUpscalerDenoiserActive(); };

@@ -839,7 +839,7 @@ namespace Nox
                             cmd.setColorWriteMask(0, nri::ColorComponent::All);
                             cmd.setColorBlendEnable(1, false);
                             cmd.setColorWriteMask(1, nri::ColorComponent::All);
-                            drawVoxelPointBricks(context, faceVoxels, uniforms, center, 0.0f, 0.0f, m_voxelForwardNearPipeline, m_voxelForwardPipeline);
+                            drawVoxelPointBricks(context, faceVoxels, uniforms, center, 0.0f, 0.0f, voxelForwardPipeline(true), voxelForwardPipeline(false));
                             MeshletDrawCursor cursor = meshes ? beginMeshletDraws(context, draws) : MeshletDrawCursor{};
                             cursor.references.matrixReference = uniforms;
                             cursor.references.ssaoTextureIndex = 0xFFFFFFFF;

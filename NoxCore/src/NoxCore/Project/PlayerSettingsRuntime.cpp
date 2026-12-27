@@ -128,6 +128,7 @@ namespace Nox
         {
             if (renderer->getVSync() != resolved.VSync)
                 renderer->setVSync(resolved.VSync);
+            renderer->setRayTracingAllowed(config.RayTracing);
             if (resolved.RenderQuality != s_AppliedQuality)
             {
                 s_AppliedQuality = resolved.RenderQuality;

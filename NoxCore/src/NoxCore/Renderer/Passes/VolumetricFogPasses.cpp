@@ -15,8 +15,9 @@ namespace Nox
         nri::PipelineDesc desc{};
         desc.type = NRI_PIPELINE_COMPUTE;
         desc.forceCompile = forceCompile;
-        desc.shaders.push_back({ .stage = NRI_SHADER_STAGE_COMPUTE, .entryPoint = "lightMain", .sourcePath = "assets/shaders/VolumetricFog.slang" });
-        m_volumetricFogLightPipeline = m_device.createPipeline(rayTracingPassDesc(RayTracingPass::VolumetricFogLight, false, m_rayTracingVoxels, forceCompile), m_shaderCompiler.handle());
+        desc.shaders.push_back({ .stage = NRI_SHADER_STAGE_COMPUTE, .entryPoint = "lightMain", .sourcePath = "assets/shaders/VolumetricFogRaster.slang" });
+        m_volumetricFogLightPipeline = m_device.createPipeline(desc, m_shaderCompiler.handle());
+        createRayTracingPass(RayTracingPass::VolumetricFogLight, forceCompile);
         desc.shaders.back().entryPoint = "integrateMain";
         m_volumetricFogIntegratePipeline = m_device.createPipeline(desc, m_shaderCompiler.handle());
     }
@@ -156,7 +157,7 @@ namespace Nox
             [this, push, grid](RGPassContext& context)
             {
                 nri::CommandBuffer& cmd = context.Cmd();
-                cmd.bindPipeline(NRI_PIPELINE_BIND_POINT_COMPUTE, m_volumetricFogLightPipeline);
+                cmd.bindPipeline(NRI_PIPELINE_BIND_POINT_COMPUTE, tracedOr(shadowsTraceRays(), m_volumetricFogLightTracedPipeline, m_volumetricFogLightPipeline));
                 cmd.pushData(&push, sizeof(push));
                 cmd.dispatch((grid.x + 7) / 8, (grid.y + 7) / 8, grid.z);
                 cmd.executionBarrier();

@@ -442,9 +442,17 @@ namespace Nox
         int32_t SettingsGetQualityLevels(uint8_t* buffer, int32_t capacity)
         {
             std::string text = "Auto\n";
+            const Renderer* renderer = Application::Get().GetRenderer();
             for (Renderer::RenderQuality quality : Renderer::QualityPresets)
-                text += std::string(Renderer::GetQualityName(quality)) + "\n";
+                if (!renderer || renderer->GetAvailableQuality(quality) == quality) // (a ray traced one only where the game can)
+                    text += std::string(Renderer::GetQualityName(quality)) + "\n";
             return CopyOut(text, buffer, capacity);
+        }
+
+        uint32_t SettingsIsPreparingRayTracing()
+        {
+            const Renderer* renderer = Application::Get().GetRenderer();
+            return renderer && renderer->isRayTracingPreparing() ? 1u : 0u;
         }
 
         // The full screen modes of the display the game's window is on, distinct sizes, largest first ("1920x1080\n...").
@@ -3636,6 +3644,7 @@ namespace Nox
         assembly.AddInternalCall("Nox.InternalCalls", "Settings_Reload", reinterpret_cast<void*>(&SettingsReload));
         assembly.AddInternalCall("Nox.InternalCalls", "Settings_Reset", reinterpret_cast<void*>(&SettingsReset));
         assembly.AddInternalCall("Nox.InternalCalls", "Settings_GetQualityLevels", reinterpret_cast<void*>(&SettingsGetQualityLevels));
+        assembly.AddInternalCall("Nox.InternalCalls", "Settings_IsPreparingRayTracing", reinterpret_cast<void*>(&SettingsIsPreparingRayTracing));
         assembly.AddInternalCall("Nox.InternalCalls", "Display_GetResolutions", reinterpret_cast<void*>(&DisplayGetResolutions));
         assembly.AddInternalCall("Nox.InternalCalls", "Camera_GetViewSize", reinterpret_cast<void*>(&CameraGetViewSize));
         assembly.AddInternalCall("Nox.InternalCalls", "Camera_ScreenPointToRay", reinterpret_cast<void*>(&CameraScreenPointToRay));

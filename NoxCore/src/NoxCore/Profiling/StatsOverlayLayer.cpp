@@ -68,6 +68,8 @@ namespace Nox
                         return;
                     }
                     m_Renderer.ApplyQualityPreset(quality);
+                    if (m_Renderer.isRayTracingAvailable() && Renderer::IsRayTracedQuality(quality) && m_Renderer.GetCurrentQuality() != quality)
+                        output.Info("Ray tracing is being prepared; the picture changes when it is ready");
                 }
                 output.Info(std::string("Render quality: ") + Renderer::GetQualityName(m_Renderer.GetCurrentQuality()));
             } }));

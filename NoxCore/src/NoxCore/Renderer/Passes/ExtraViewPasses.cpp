@@ -260,8 +260,8 @@ namespace Nox
                     cmd.setColorWriteMask(0, nri::ColorComponent::All);
                     cmd.setColorBlendEnable(1, false);
                     cmd.setColorWriteMask(1, nri::ColorComponent::All);
-                    drawVoxelPointBricks(context, viewVoxels, uniforms, eye, 0.0f, 0.0f, unlit ? m_voxelUnlitNearPipeline : m_voxelForwardNearPipeline,
-                                         unlit ? m_voxelUnlitPipeline : m_voxelForwardPipeline);
+                    drawVoxelPointBricks(context, viewVoxels, uniforms, eye, 0.0f, 0.0f, unlit ? m_voxelUnlitNearPipeline : voxelForwardPipeline(true),
+                                         unlit ? m_voxelUnlitPipeline : voxelForwardPipeline(false));
                     const bool hasDraws = draws.Commands.IsValid();
                     MeshletDrawCursor cursor = hasDraws ? beginMeshletDraws(context, draws) : MeshletDrawCursor{};
                     cursor.references.matrixReference = uniforms;
@@ -411,7 +411,7 @@ namespace Nox
                     [this, uniformBuffer, depth, particleShadows, cpuParticlesRef](RGPassContext& context)
                     {
                         nri::CommandBuffer& cmd = context.Cmd();
-                        cmd.bindPipeline(NRI_PIPELINE_BIND_POINT_GRAPHICS, m_particlePipeline);
+                        cmd.bindPipeline(NRI_PIPELINE_BIND_POINT_GRAPHICS, particlePipeline());
                         cmd.setCullMode(NRI_CULL_MODE_NONE);
                         cmd.setDepthTestEnable(false);
                         cmd.setDepthWriteEnable(false);

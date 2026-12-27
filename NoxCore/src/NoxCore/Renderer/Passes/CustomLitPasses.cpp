@@ -40,12 +40,12 @@ namespace Nox
         return pipeline;
     }
 
-    nri::Pipeline Renderer::buildCustomLitDeferredPipeline(bool forceCompile, bool voxels)
+    nri::Pipeline Renderer::buildCustomLitDeferredPipeline(bool forceCompile, bool rays, bool voxels)
     {
-        return createBuiltPipeline(customLitDeferredDesc(forceCompile, voxels));
+        return createBuiltPipeline(customLitDeferredDesc(forceCompile, rays, voxels));
     }
 
-    nri::PipelineDesc Renderer::customLitDeferredDesc(bool forceCompile, bool voxels)
+    nri::PipelineDesc Renderer::customLitDeferredDesc(bool forceCompile, bool rays, bool voxels)
     {
         // Built on the calling thread, a compile error thrown at once (nri::PipelineDesc::buildNow): a Material Shader is the project's
         // code and may not compile, and nothing may bind a pipeline that failed.
@@ -53,20 +53,20 @@ namespace Nox
         desc.forceCompile = forceCompile;
         desc.buildNow = true;
         desc.colorFormats = { NRI_FORMAT_R16G16B16A16_SFLOAT };
-        const std::string plain = CustomLitShaders::DeferredSourcePath().generic_string();
-        const std::string source = voxels ? CustomLitShaders::VoxelRayVariant(plain) : plain;
+        const std::string plain = (rays ? CustomLitShaders::DeferredSourcePath() : CustomLitShaders::DeferredRasterSourcePath()).generic_string();
+        const std::string source = rays && voxels ? CustomLitShaders::VoxelRayVariant(plain) : plain;
         desc.shaders.push_back({ .stage = NRI_SHADER_STAGE_TASK, .entryPoint = "taskMain", .sourcePath = source });
         desc.shaders.push_back({ .stage = NRI_SHADER_STAGE_MESH, .entryPoint = "meshMain", .sourcePath = source });
         desc.shaders.push_back({ .stage = NRI_SHADER_STAGE_FRAGMENT, .entryPoint = "fragMain", .sourcePath = source });
         return desc;
     }
 
-    nri::Pipeline Renderer::buildCustomLitForwardPipeline(bool forceCompile, bool withGraphs, const char* fragEntry, bool voxels)
+    nri::Pipeline Renderer::buildCustomLitForwardPipeline(bool forceCompile, bool withGraphs, const char* fragEntry, bool rays, bool voxels)
     {
-        return createBuiltPipeline(customLitForwardDesc(forceCompile, withGraphs, fragEntry, voxels));
+        return createBuiltPipeline(customLitForwardDesc(forceCompile, withGraphs, fragEntry, rays, voxels));
     }
 
-    nri::PipelineDesc Renderer::customLitForwardDesc(bool forceCompile, bool withGraphs, const char* fragEntry, bool voxels)
+    nri::PipelineDesc Renderer::customLitForwardDesc(bool forceCompile, bool withGraphs, const char* fragEntry, bool rays, bool voxels)
     {
         // The forward shader's variant: as createTransparentLitPipeline's plain one (the meshlet stages are the same files).
         nri::PipelineDesc desc{};
@@ -79,8 +79,8 @@ namespace Nox
         const std::filesystem::path graphMesh = CustomLitShaders::ForwardMeshSourcePath();
         const std::string meshSource = withGraphs && ShaderSourceAvailable(graphMesh) ? graphMesh.generic_string() : std::string("assets/shaders/Material_PBR_Mesh.slang");
         desc.shaders.push_back({ .stage = NRI_SHADER_STAGE_MESH, .entryPoint = "meshMain", .sourcePath = meshSource });
-        const std::string plain = CustomLitShaders::ForwardSourcePath().generic_string();
-        desc.shaders.push_back({ .stage = NRI_SHADER_STAGE_FRAGMENT, .entryPoint = fragEntry, .sourcePath = voxels ? CustomLitShaders::VoxelRayVariant(plain) : plain });
+        const std::string plain = (rays ? CustomLitShaders::ForwardSourcePath() : CustomLitShaders::ForwardRasterSourcePath()).generic_string();
+        desc.shaders.push_back({ .stage = NRI_SHADER_STAGE_FRAGMENT, .entryPoint = fragEntry, .sourcePath = rays && voxels ? CustomLitShaders::VoxelRayVariant(plain) : plain });
         return desc;
     }
 
@@ -162,8 +162,9 @@ namespace Nox
             });
         };
 
-        std::array<std::future<nri::Pipeline>, 14> tasks = {
-            launch(shaders, [this, forceCompile]() { return buildCustomLitDeferredPipeline(forceCompile, m_rayTracingVoxels); }),
+        const bool rays = m_rayTracingReady; // (prepared later, they come with it: createRayTracingPipelines)
+        std::array<std::future<nri::Pipeline>, 16> tasks = {
+            launch(shaders, [this, forceCompile]() { return buildCustomLitDeferredPipeline(forceCompile, false, false); }),
             launch(graphs, [this, forceCompile]() { return buildMaterialGraphGBufferPipeline(forceCompile, true, true); }),
             launch(graphs, [this, forceCompile]() { return buildMaterialGraphGBufferPipeline(forceCompile, false, true); }),
             launch(graphs, [this, forceCompile]() { return buildMaterialGraphGBufferPipeline(forceCompile, true, false); }),
@@ -174,12 +175,14 @@ namespace Nox
             launch(graphs && m_isEditor, [this]() { return buildMaterialGraphEditorPipeline(false); }),
             launch(graphs && m_isEditor, [this]() { return buildMaterialGraphEditorPipeline(true); }),
             launch(graphs, [this, forceCompile]() { return buildMaterialGraphRayTracingOffsetPipeline(forceCompile); }),
-            launch(shaders || graphs, [this, forceCompile, graphs]() { return buildCustomLitForwardPipeline(forceCompile, graphs, "fragMain", m_rayTracingVoxels); }),
-            launch(shaders || graphs, [this, forceCompile, graphs]() { return buildCustomLitForwardPipeline(forceCompile, graphs, "fragMainNoRT", false); }),
-            launch(shaders || graphs, [this, forceCompile, graphs]() { return buildCustomLitForwardPipeline(forceCompile, graphs, "fragMainRasterLean", false); })
+            launch(shaders || graphs, [this, forceCompile, graphs]() { return buildCustomLitForwardPipeline(forceCompile, graphs, "fragMain", false, false); }),
+            launch(shaders || graphs, [this, forceCompile, graphs]() { return buildCustomLitForwardPipeline(forceCompile, graphs, "fragMainNoRT", false, false); }),
+            launch(shaders || graphs, [this, forceCompile, graphs]() { return buildCustomLitForwardPipeline(forceCompile, graphs, "fragMainRasterLean", false, false); }),
+            launch(rays && shaders, [this, forceCompile]() { return buildCustomLitDeferredPipeline(forceCompile, true, m_rayTracingVoxels); }),
+            launch(rays && (shaders || graphs), [this, forceCompile, graphs]() { return buildCustomLitForwardPipeline(forceCompile, graphs, "fragMain", true, m_rayTracingVoxels); })
         };
 
-        std::array<nri::Pipeline, 14> built;
+        std::array<nri::Pipeline, 16> built;
         std::exception_ptr firstError;
         for (size_t i = 0; i < tasks.size(); ++i)
         {
@@ -212,6 +215,8 @@ namespace Nox
             m_transparentLitCustomPipeline = std::move(built[11]);
             m_transparentLitCustomNoRTPipeline = std::move(built[12]);
             m_transparentLitCustomRasterLeanPipeline = std::move(built[13]);
+            m_customLitTracedPipeline = std::move(built[14]);
+            m_transparentLitCustomTracedPipeline = std::move(built[15]);
         }
         catch (const std::exception& error)
         {
@@ -229,6 +234,8 @@ namespace Nox
             m_transparentLitCustomPipeline.reset();
             m_transparentLitCustomNoRTPipeline.reset();
             m_transparentLitCustomRasterLeanPipeline.reset();
+            m_customLitTracedPipeline.reset();
+            m_transparentLitCustomTracedPipeline.reset();
             m_customLitStatus.Ready = false;
             m_customLitStatus.GraphsReady = false;
             return false;
@@ -279,6 +286,8 @@ namespace Nox
                 m_transparentLitCustomPipeline.reset();
                 m_transparentLitCustomNoRTPipeline.reset();
                 m_transparentLitCustomRasterLeanPipeline.reset();
+                m_customLitTracedPipeline.reset();
+                m_transparentLitCustomTracedPipeline.reset();
                 m_gbufferGraphPipelines.reset();
                 m_visibilityGraphPipeline.reset();
                 m_shadowDepthMaskGraphPipeline.reset();
@@ -328,14 +337,15 @@ namespace Nox
         build->GraphPrograms = std::move(programs);
         build->GraphCount = graphCount;
         build->RayMasksOn = GraphsUseRayTracing(build->GraphPrograms);
-        if (build->RayMasksOn)
+        if (build->RayMasksOn && m_rayTracingReady)
         {
             // (the generated files are written: the masks' text this build compiles)
             build->RayMasksHash = rayTracingGraphsHash();
             build->RayPipelinesNeeded = !m_rayTracingGraphMasks || build->RayMasksHash != m_rayTracingGraphMasksHash;
         }
         // The forward variant (the slowest) compiles on a thread of its own beside the others; both above the editor's priority.
-        build->Task = std::async(std::launch::async, [this, build, compile, shaderCount, graphCount]()
+        const bool rays = m_rayTracingReady; // (prepared meanwhile: prepareRayTracing builds the traced ones for what this build makes)
+        build->Task = std::async(std::launch::async, [this, build, compile, shaderCount, graphCount, rays]()
         {
             // The renderer's shutdown (or a newer request) stops the build between its stages: it waits for one compile, not all of them.
             auto cancelled = [&]()
@@ -350,14 +360,15 @@ namespace Nox
             std::future<bool> rayMaskTask;
             auto phase = [&]() -> bool
             {
-                struct ForwardPipelines { nri::Pipeline full, noRT, rasterLean; };
-                std::future<ForwardPipelines> forwardTask = std::async(std::launch::async, [this, graphCount]()
+                struct ForwardPipelines { nri::Pipeline full, noRT, rasterLean, traced; };
+                std::future<ForwardPipelines> forwardTask = std::async(std::launch::async, [this, graphCount, rays]()
                 {
                     const BuildThreadPriority priority;
                     return ForwardPipelines{
-                        buildCustomLitForwardPipeline(false, graphCount > 0, "fragMain", m_rayTracingVoxels),
-                        buildCustomLitForwardPipeline(false, graphCount > 0, "fragMainNoRT", false),
-                        buildCustomLitForwardPipeline(false, graphCount > 0, "fragMainRasterLean", false)
+                        buildCustomLitForwardPipeline(false, graphCount > 0, "fragMain", false, false),
+                        buildCustomLitForwardPipeline(false, graphCount > 0, "fragMainNoRT", false, false),
+                        buildCustomLitForwardPipeline(false, graphCount > 0, "fragMainRasterLean", false, false),
+                        rays ? buildCustomLitForwardPipeline(false, graphCount > 0, "fragMain", true, m_rayTracingVoxels) : nri::Pipeline{}
                     };
                 });
                 // The graph variants' shaders at once, one thread each (they were compiled one after another as their pipelines were
@@ -431,18 +442,21 @@ namespace Nox
                 }
                 if (shaderCount > 0 && !cancelled())
                 {
-                    nri::Pipeline deferred = buildCustomLitDeferredPipeline(false, m_rayTracingVoxels);
+                    nri::Pipeline deferred = buildCustomLitDeferredPipeline(false, false, false);
+                    nri::Pipeline deferredTraced = rays ? buildCustomLitDeferredPipeline(false, true, m_rayTracingVoxels) : nri::Pipeline{};
                     std::lock_guard lock(build->Mutex);
                     build->Deferred = std::move(deferred);
+                    build->DeferredTraced = std::move(deferredTraced);
                     build->DeferredDone = true;
                 }
-                auto [forward, forwardNoRT, forwardRasterLean] = forwardTask.get(); // (rethrows its compile error)
+                auto [forward, forwardNoRT, forwardRasterLean, forwardTraced] = forwardTask.get(); // (rethrows its compile error)
                 if (cancelled())
                     return false;
                 std::lock_guard lock(build->Mutex);
                 build->Forward = std::move(forward);
                 build->ForwardNoRT = std::move(forwardNoRT);
                 build->ForwardRasterLean = std::move(forwardRasterLean);
+                build->ForwardTraced = std::move(forwardTraced);
                 return true;
             };
             try
@@ -480,13 +494,15 @@ namespace Nox
         if (!m_customLitBuild)
             return;
         CustomLitBuild& build = *m_customLitBuild;
-        nri::Pipeline deferred, forward, forwardNoRT, forwardRasterLean, visibility, shadowDepthMask, stableDepth, selectionMask, rayTracingOffset;
+        nri::Pipeline deferred, deferredTraced, forward, forwardNoRT, forwardRasterLean, forwardTraced, visibility, shadowDepthMask, stableDepth, selectionMask, rayTracingOffset;
         GBufferResolvePipelines gbuffer;
         bool failed, finished;
         std::string error;
         {
             std::lock_guard lock(build.Mutex);
             deferred = std::move(build.Deferred);
+            deferredTraced = std::move(build.DeferredTraced);
+            forwardTraced = std::move(build.ForwardTraced);
             forward = std::move(build.Forward);
             forwardNoRT = std::move(build.ForwardNoRT);
             forwardRasterLean = std::move(build.ForwardRasterLean);
@@ -528,6 +544,7 @@ namespace Nox
                 // The slots go with the pass's pipeline (the forward variant still running the old one lights an unknown slot as
                 // Default Lit until its own build is done).
                 m_customLitPipeline = std::move(deferred);
+                m_customLitTracedPipeline = std::move(deferredTraced);
                 m_customLitPaths = build.Paths;
                 m_customLitStatus.ShaderCount = build.ShaderCount;
                 m_customLitStatus.Ready = true;
@@ -540,6 +557,7 @@ namespace Nox
                 m_transparentLitCustomPipeline = std::move(forward);
                 m_transparentLitCustomNoRTPipeline = std::move(forwardNoRT);
                 m_transparentLitCustomRasterLeanPipeline = std::move(forwardRasterLean);
+                m_transparentLitCustomTracedPipeline = std::move(forwardTraced);
                 NOX_CORE_INFO("Custom Lit: the forward variant is ready (translucent surfaces, previews)");
             }
             ++m_customLitStatus.Version;
@@ -574,6 +592,7 @@ namespace Nox
             {
                 m_device.waitIdle();
                 m_customLitPipeline.reset();
+                m_customLitTracedPipeline.reset();
                 m_customLitPaths = build.Paths;
                 m_customLitStatus.ShaderCount = 0;
                 m_customLitStatus.Ready = false;
@@ -666,7 +685,6 @@ namespace Nox
         };
         constexpr const char* MeshStage = "assets/shaders/Material_PBR_Mesh.slang";
         constexpr const char* ForwardShader = "assets/shaders/Material_TransparentLit_Mesh.slang";
-        constexpr const char* ParticleShader = "assets/shaders/Particles.slang";
         switch (pass)
         {
         case RayTracingPass::ShadowMask:
@@ -744,24 +762,14 @@ namespace Nox
             desc.type = NRI_PIPELINE_COMPUTE;
             desc.shaders.push_back({ .stage = NRI_SHADER_STAGE_COMPUTE, .entryPoint = "lightMain", .sourcePath = shader("assets/shaders/VolumetricFog.slang") });
             break;
-        // (the particles' mesh stage traces nothing: the plain shader's)
         case RayTracingPass::Particles:
-            forward(nullptr, ParticleShader, ParticleShader, "fragMain", { RGBA16F });
-            break;
-        case RayTracingPass::ParticlesOIT:
-            forward(nullptr, ParticleShader, ParticleShader, "fragMainOIT", { RGBA16F, RGBA16F });
-            break;
-        case RayTracingPass::ParticlesAVBOITSplat:
-            forward(nullptr, ParticleShader, ParticleShader, "fragMainAVBOITSplat", { NRI_FORMAT_RGBA8 });
+            // (their mesh stage lights them, with the shadow ray)
+            desc.colorFormats = { RGBA16F };
+            desc.shaders.push_back({ .stage = NRI_SHADER_STAGE_MESH, .entryPoint = "meshMain", .sourcePath = shader("assets/shaders/Particles.slang") });
+            desc.shaders.push_back({ .stage = NRI_SHADER_STAGE_FRAGMENT, .entryPoint = "fragMain", .sourcePath = "assets/shaders/ParticlesRaster.slang" });
             break;
         case RayTracingPass::TransparentLit:
             forward("taskMain", MeshStage, ForwardShader, "fragMain", { RGBA16F, NRI_FORMAT_R32_SINT });
-            break;
-        case RayTracingPass::TransparentLitOIT:
-            forward("taskMain", MeshStage, ForwardShader, "fragMainOIT", { RGBA16F, RGBA16F, NRI_FORMAT_R32_SINT });
-            break;
-        case RayTracingPass::TransparentLitAVBOITSplat:
-            forward("taskMain", MeshStage, ForwardShader, "fragMainAVBOITSplat", { NRI_FORMAT_RGBA8 });
             break;
         case RayTracingPass::VoxelForward:
             forward("brickTaskMain", nullptr, ForwardShader, "voxelForwardFragMain", { RGBA16F, NRI_FORMAT_R32_SINT });
@@ -775,12 +783,22 @@ namespace Nox
         return desc;
     }
 
+    nri::PipelineDesc Renderer::rasterPassDesc(RayTracingPass pass, bool forceCompile)
+    {
+        nri::PipelineDesc desc = rayTracingPassDesc(pass, false, false, forceCompile);
+        for (nri::ShaderStageDesc& stage : desc.shaders)
+            for (const char* name : { "DeferredLighting", "Material_TransparentLit_Mesh", "Particles", "VolumetricFog" })
+                if (stage.sourcePath == std::string("assets/shaders/") + name + ".slang")
+                    stage.sourcePath = std::string("assets/shaders/") + name + "Raster.slang";
+        return desc;
+    }
+
     nri::Pipeline& Renderer::rayTracingPassPipeline(RayTracingPass pass)
     {
         switch (pass)
         {
         case RayTracingPass::ShadowMask: return m_shadowMaskPipeline;
-        case RayTracingPass::DeferredLighting: return m_deferredLightingPipeline;
+        case RayTracingPass::DeferredLighting: return m_deferredLightingTracedPipeline;
         case RayTracingPass::RTAO: return m_rtaoPipeline;
         case RayTracingPass::Reflection: return m_reflectionPipeline;
         case RayTracingPass::ScreenProbeTrace: return m_screenProbeTracePipeline;
@@ -792,22 +810,18 @@ namespace Nox
         case RayTracingPass::PathTracerCompute: return m_pathTracerComputePipeline;
         case RayTracingPass::ReSTIRGISpatial: return m_restirGISpatialPipeline;
         case RayTracingPass::EditorRaycast: return m_editorRaycastPipeline;
-        case RayTracingPass::VolumetricFogLight: return m_volumetricFogLightPipeline;
-        case RayTracingPass::Particles: return m_particlePipeline;
-        case RayTracingPass::ParticlesOIT: return m_particleOITPipeline;
-        case RayTracingPass::ParticlesAVBOITSplat: return m_particleAVBOITSplatPipeline;
-        case RayTracingPass::TransparentLit: return m_transparentLitPipeline;
-        case RayTracingPass::TransparentLitOIT: return m_transparentLitOITPipeline;
-        case RayTracingPass::TransparentLitAVBOITSplat: return m_transparentLitAVBOITSplatPipeline;
-        case RayTracingPass::VoxelForward: return m_voxelForwardPipeline;
-        case RayTracingPass::VoxelForwardNear: return m_voxelForwardNearPipeline;
+        case RayTracingPass::VolumetricFogLight: return m_volumetricFogLightTracedPipeline;
+        case RayTracingPass::Particles: return m_particleTracedPipeline;
+        case RayTracingPass::TransparentLit: return m_transparentLitTracedPipeline;
+        case RayTracingPass::VoxelForward: return m_voxelForwardTracedPipeline;
+        case RayTracingPass::VoxelForwardNear: return m_voxelForwardNearTracedPipeline;
         case RayTracingPass::PathTracer:
         case RayTracingPass::Count: break;
         }
         return m_pathTracerPipeline;
     }
 
-    Renderer::RayTracingPassPipelines Renderer::buildRayTracingPassPipelines(bool graphMasks, bool voxels, bool all)
+    Renderer::RayTracingPassPipelines Renderer::buildRayTracingPassPipelines(bool graphMasks, bool voxels, bool all, bool voxelWorld)
     {
         // One thread each (the GPU driver compiles each variant for 0.5 - 2.5 s: the user's log), built now (nri::PipelineDesc::buildNow:
         // a pipeline built later on the pool would make the first frame that binds it wait).
@@ -815,10 +829,14 @@ namespace Nox
         std::counting_semaphore<64> places(all ? 5 : 64);
         std::array<std::future<nri::Pipeline>, static_cast<size_t>(RayTracingPass::Count)> builds;
         for (size_t i = 0; i < builds.size(); ++i)
-            builds[i] = std::async(std::launch::async, [this, i, graphMasks, voxels, all, &places]()
+            builds[i] = std::async(std::launch::async, [this, i, graphMasks, voxels, all, voxelWorld, &places]()
             {
                 const RayTracingPass pass = static_cast<RayTracingPass>(i);
                 if (!all && !hasGraphVariant(pass))
+                    return nri::Pipeline{};
+                // (made with the first voxel world; the editor's own)
+                if (((pass == RayTracingPass::VoxelForward || pass == RayTracingPass::VoxelForwardNear) && !voxelWorld) ||
+                    (pass == RayTracingPass::EditorRaycast && !m_isEditor))
                     return nri::Pipeline{};
                 // (the path tracer only once it is used: preparePathTracerPipeline)
                 if ((pass == RayTracingPass::PathTracer && !m_pathTracerBuilds[0].Used) || (pass == RayTracingPass::PathTracerCompute && !m_pathTracerBuilds[1].Used))
@@ -870,8 +888,121 @@ namespace Nox
                                  : "Material graphs: the ray tracing passes use the materials' own values again (no graph built)");
     }
 
+    void Renderer::createRayTracingPass(RayTracingPass pass, bool forceCompile)
+    {
+        if (!m_rayTracingReady)
+            return;
+        rayTracingPassPipeline(pass) =
+            m_device.createPipeline(rayTracingPassDesc(pass, hasGraphVariant(pass) && m_rayTracingGraphMasks, m_rayTracingVoxels, forceCompile), m_shaderCompiler.handle());
+    }
+
+    nri::Pipeline Renderer::createRayTracingHelper(nri::PipelineDesc desc)
+    {
+        if (m_rayTracingReady)
+            return m_device.createPipeline(desc, m_shaderCompiler.handle());
+        // On prepareRayTracing's thread: built here, so that nothing waits for it once it is used.
+        desc.buildNow = true;
+        return createBuiltPipeline(desc);
+    }
+
+    void Renderer::createRayTracingHelpers()
+    {
+        createNRDGuidesPipeline(false);
+        createPathTracerPipeline(false);
+        createDDGIPipelines(false);
+        createScreenProbePipelines(false);
+        createRTUpsamplePipelines(false);
+        createReSTIRGIPipelines(false);
+        createReSTIRDIPipelines(false);
+        createReSTIRPTPipelines(false);
+        createEmissiveGridPipelines();
+    }
+
+    void Renderer::prepareRayTracing()
+    {
+        if (m_rayTracingReady || m_rayTracingFailed || !isRayTracingAvailable())
+            return;
+        if (m_customLitBuild) // (its pipelines first: the traced versions of what it makes are built below)
+            return;
+        // What the scene and the project need of it now.
+        const bool graphMasks = m_gbufferGraphPipelines && GraphsUseRayTracing(m_materialGraphPrograms) &&
+                                std::all_of(CustomLitShaders::RayTracingMaskVariants().begin(), CustomLitShaders::RayTracingMaskVariants().end(),
+                                            [](const CustomLitShaders::RayTracingMaskVariant& variant) { return ShaderSourceAvailable(variant.Variant); });
+        const uint64_t masksHash = graphMasks ? rayTracingGraphsHash() : 0;
+        const bool voxels = m_voxelRayTracing && m_voxelVisibility != VoxelVisibility::ChunkMeshes && m_voxelSubmission.World;
+        const bool voxelWorld = m_voxelPipelinesCreated;
+        if (m_rayTracingPreparation)
+        {
+            RayTracingPreparation& done = *m_rayTracingPreparation;
+            if (done.Task.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
+                return;
+            try
+            {
+                done.Task.get();
+            }
+            catch (const std::exception& error)
+            {
+                NOX_CORE_ERROR("Ray tracing: its shaders could not be built, the picture stays without it ({})", error.what());
+                m_rayTracingFailed = true;
+                m_rayTracingPreparation.reset();
+                m_qualityWhenReady = RenderQuality::Custom;
+                applyRayTracingState();
+                return;
+            }
+            // (Another scene or other materials meanwhile: again for those. What is the same comes from the cache.)
+            if (done.GraphMasks == graphMasks && done.GraphMasksHash == masksHash && done.Voxels == voxels && done.VoxelWorld == voxelWorld &&
+                done.CustomLitVersion == m_customLitStatus.Version)
+            {
+                m_rayTracingReady = true;
+                m_rayTracingVoxels = voxels;
+                installRayTracingPassPipelines(std::move(done.Passes), graphMasks, masksHash);
+                m_customLitTracedPipeline = std::move(done.CustomLit);
+                m_transparentLitCustomTracedPipeline = std::move(done.TransparentLitCustom);
+                NOX_CORE_INFO("Ray tracing: ready after {:.1f} s", std::chrono::duration<double>(std::chrono::steady_clock::now() - done.Began).count());
+                m_rayTracingPreparation.reset();
+                createDenoiser();
+                applyRayTracingState();
+                if (m_qualityWhenReady != RenderQuality::Custom)
+                {
+                    const ProjectRendererSettings settings = m_settingsWhenReady;
+                    ApplyQualityPreset(std::exchange(m_qualityWhenReady, RenderQuality::Custom));
+                    ApplyProjectRendererSettings(settings);
+                }
+                return;
+            }
+        }
+        auto preparation = std::make_unique<RayTracingPreparation>();
+        preparation->Began = m_rayTracingPreparation ? m_rayTracingPreparation->Began : std::chrono::steady_clock::now();
+        preparation->GraphMasks = graphMasks;
+        preparation->GraphMasksHash = masksHash;
+        preparation->Voxels = voxels;
+        preparation->VoxelWorld = voxelWorld;
+        preparation->CustomLitVersion = m_customLitStatus.Version;
+        const bool customLit = static_cast<bool>(m_customLitPipeline);
+        const bool customForward = static_cast<bool>(m_transparentLitCustomPipeline);
+        const bool forwardGraphs = m_customLitStatus.GraphCount > 0;
+        if (voxels && !m_shadersInPack) // (a packaged game's are in its pack)
+            CustomLitShaders::WriteVoxelRayVariants();
+        if (!m_rayTracingPreparation)
+            NOX_CORE_INFO("Ray tracing: preparing it (switched on for the first time); the picture stays as it is until it is ready");
+        preparation->Task = std::async(std::launch::async, [this, target = preparation.get(), graphMasks, voxels, voxelWorld, customLit, customForward, forwardGraphs]()
+        {
+            // (Every member these write is read by the frames only once ray tracing is ready.)
+            std::future<void> helpers = std::async(std::launch::async, [this]() { createRayTracingHelpers(); });
+            target->Passes = buildRayTracingPassPipelines(graphMasks, voxels, true, voxelWorld);
+            if (customLit)
+                target->CustomLit = buildCustomLitDeferredPipeline(false, true, voxels);
+            if (customForward)
+                target->TransparentLitCustom = buildCustomLitForwardPipeline(false, forwardGraphs, "fragMain", true, voxels);
+            helpers.get();
+        });
+        m_rayTracingPreparation = std::move(preparation);
+    }
+
     void Renderer::updateRayTracingGraphMasks(bool wanted)
     {
+        if (!m_rayTracingReady) // (prepareRayTracing builds the passes for the graphs there are then)
+            return;
         // Created again only when something they compile from changed: whether the masks are on, or the masks' text.
         const uint64_t hash = wanted ? rayTracingGraphsHash() : 0;
         if (wanted == m_rayTracingGraphMasks && hash == m_rayTracingGraphMasksHash)
@@ -913,7 +1044,7 @@ namespace Nox
         // without one runs the plain passes.
         const bool voxelScene = m_voxelRayTracing && m_voxelVisibility != VoxelVisibility::ChunkMeshes && m_voxelSubmission.World;
         const bool wanted = wantVoxelRays() || (m_rayTracingVoxels && voxelScene);
-        if (m_customLitBuild) // (it builds some of the same passes for the version in use: one after the other)
+        if (!m_rayTracingReady || m_customLitBuild) // (it builds some of the same passes for the version in use: one after the other)
             return;
         if (m_voxelVariantBuild)
         {
@@ -925,16 +1056,16 @@ namespace Nox
                 VoxelVariantBuild::Result result = build.Task.get();
                 // (Material graphs built or removed, or another scene meanwhile: not what is wanted now, begun again below if it still is.)
                 const bool current = build.Voxels == wanted && build.GraphMasks == m_rayTracingGraphMasks && build.GraphMasksHash == m_rayTracingGraphMasksHash &&
-                                     static_cast<bool>(result.CustomLit) == static_cast<bool>(m_customLitPipeline) &&
-                                     static_cast<bool>(result.TransparentLitCustom) == static_cast<bool>(m_transparentLitCustomPipeline);
+                                     static_cast<bool>(result.CustomLit) == static_cast<bool>(m_customLitTracedPipeline) &&
+                                     static_cast<bool>(result.TransparentLitCustom) == static_cast<bool>(m_transparentLitCustomTracedPipeline);
                 if (current)
                 {
                     m_rayTracingVoxels = build.Voxels;
                     installRayTracingPassPipelines(std::move(result.Passes), build.GraphMasks, build.GraphMasksHash);
                     if (result.CustomLit)
-                        m_customLitPipeline = std::move(result.CustomLit);
+                        m_customLitTracedPipeline = std::move(result.CustomLit);
                     if (result.TransparentLitCustom)
-                        m_transparentLitCustomPipeline = std::move(result.TransparentLitCustom);
+                        m_transparentLitCustomTracedPipeline = std::move(result.TransparentLitCustom);
                     NOX_CORE_INFO("Voxel World: the ray tracing passes run their {} versions (ready after {:.1f} s)", m_rayTracingVoxels ? "voxel" : "plain",
                                   std::chrono::duration<double>(std::chrono::steady_clock::now() - build.Began).count());
                 }
@@ -956,16 +1087,16 @@ namespace Nox
         build.Voxels = wanted;
         build.GraphMasks = m_rayTracingGraphMasks;
         build.GraphMasksHash = m_rayTracingGraphMasksHash;
-        build.Task = std::async(std::launch::async, [this, voxels = wanted, graphs = m_rayTracingGraphMasks, customLit = static_cast<bool>(m_customLitPipeline),
-                                                     customForward = static_cast<bool>(m_transparentLitCustomPipeline), forwardGraphs = m_customLitStatus.GraphCount > 0]()
+        build.Task = std::async(std::launch::async, [this, voxels = wanted, graphs = m_rayTracingGraphMasks, customLit = static_cast<bool>(m_customLitTracedPipeline),
+                                                     customForward = static_cast<bool>(m_transparentLitCustomTracedPipeline), forwardGraphs = m_customLitStatus.GraphCount > 0]()
         {
             const BuildThreadPriority priority;
             VoxelVariantBuild::Result result;
-            result.Passes = buildRayTracingPassPipelines(graphs, voxels, true);
+            result.Passes = buildRayTracingPassPipelines(graphs, voxels, true, true);
             if (customLit)
-                result.CustomLit = buildCustomLitDeferredPipeline(false, voxels);
+                result.CustomLit = buildCustomLitDeferredPipeline(false, true, voxels);
             if (customForward)
-                result.TransparentLitCustom = buildCustomLitForwardPipeline(false, forwardGraphs, "fragMain", voxels);
+                result.TransparentLitCustom = buildCustomLitForwardPipeline(false, forwardGraphs, "fragMain", true, voxels);
             return result;
         });
     }
@@ -1008,8 +1139,8 @@ namespace Nox
                 m_materialGraphPrograms.emplace(path, std::move(program));
         }
         m_customLitStatus.GraphCount = m_materialGraphPrograms.size();
-        const bool sourcesShipped = ShaderSourceAvailable(CustomLitShaders::ForwardSourcePath()) &&
-                                    (shaderCount == 0 || ShaderSourceAvailable(CustomLitShaders::DeferredSourcePath())) &&
+        const bool sourcesShipped = ShaderSourceAvailable(CustomLitShaders::ForwardRasterSourcePath()) &&
+                                    (shaderCount == 0 || ShaderSourceAvailable(CustomLitShaders::DeferredRasterSourcePath())) &&
                                     (m_customLitStatus.GraphCount == 0 || (ShaderSourceAvailable(CustomLitShaders::GBufferSourcePath()) &&
                                                                            ShaderSourceAvailable(CustomLitShaders::VisibilitySourcePath())));
         if ((shaderCount > 0 || m_customLitStatus.GraphCount > 0) && sourcesShipped)
@@ -1020,7 +1151,7 @@ namespace Nox
                                                      [](const CustomLitShaders::RayTracingMaskVariant& variant) { return ShaderSourceAvailable(variant.Variant); });
             const bool wantsRayMasks = m_customLitStatus.GraphCount > 0 && variantsShipped && GraphsUseRayTracing(m_materialGraphPrograms);
             const uint64_t masksHash = wantsRayMasks ? rayTracingGraphsHash() : 0;
-            const bool needRayBuild = wantsRayMasks && (!m_rayTracingGraphMasks || masksHash != m_rayTracingGraphMasksHash);
+            const bool needRayBuild = m_rayTracingReady && wantsRayMasks && (!m_rayTracingGraphMasks || masksHash != m_rayTracingGraphMasksHash);
 
             // Overlap the ray-tracing GraphMask builds with createCustomLitPipelines so they compile in parallel on first run.
             std::future<RayTracingPassPipelines> rayTask;

@@ -66,6 +66,9 @@ float3 ray_occluder_transmittance(UniformBufferObject ubo, GpuRayTracingInstance
 // passed lets through (ray_occluder_transmittance), as the path tracer's shadow rays (PathTracerNEE.slang visibleNEECandidate).
 float3 ray_transmittance(UniformBufferObject ubo, float3 origin, float3 direction, float tMin, float maxDistance)
 {
+#ifdef NOX_NO_RAYS
+    return float3(1.0);
+#else
     RayDesc shadowRay;
     shadowRay.Origin = origin;
     shadowRay.Direction = direction;
@@ -87,6 +90,7 @@ float3 ray_transmittance(UniformBufferObject ubo, float3 origin, float3 directio
             shadowRq.CommitNonOpaqueTriangleHit();
     }
     return NOX_RAY_HIT(shadowRq) ? float3(0.0) : transmittance;
+#endif
 }
 
 // A ray hit's diffuse albedo, specular F0 and perceptual roughness, as the path tracer reads its material (PathTracerBridge.slang):

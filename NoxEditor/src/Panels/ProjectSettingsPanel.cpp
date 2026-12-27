@@ -415,6 +415,26 @@ namespace Nox
                 r->getUpscalerDenoiserToggleName() + ", Auto Exposure, OIT. The project opens with it; changing a setting in Renderer Settings makes it Custom for "
                 "this session.");
 
+            quality.Check("Ray Tracing", []() { const ProjectConfig* c = Config(); return c && c->RayTracing; },
+                [r, hooks](bool on)
+                {
+                    ProjectConfig* c = Config();
+                    if (!c)
+                        return;
+                    c->RayTracing = on;
+                    r->setRayTracingAllowed(on);
+                    if (c->RenderQuality != "Custom" && hooks.ApplyQuality)
+                    {
+                        hooks.ApplyQuality(static_cast<int>(c->RenderQuality == "Auto" ? r->GetRecommendedQuality()
+                                                                                         : Renderer::ParseQualityName(c->RenderQuality, Renderer::RenderQuality::Custom)));
+                        r->ApplyProjectRendererSettings(c->Renderer);
+                    }
+                    Project::SaveActive();
+                },
+                "On: the game can trace rays. Players whose graphics card can do it pick a ray traced quality; everyone else plays with raster "
+                "lighting, and the game prepares only what it uses. Off: the ray traced presets run as raster ones and the packaged game leaves "
+                "their shaders out: smaller, for 2D games and games that never trace rays.");
+
             // How 2D pictures are read when neither the texture (Pixel Art) nor the component (Filter) says.
             NoxUI::UIPropertyRows sprites = rendering.Card("2D", "lucide:image");
             sprites.Choice("2D Texture Filter", { "Linear (smooth)", "Nearest (hard pixels)" },

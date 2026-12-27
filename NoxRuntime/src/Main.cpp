@@ -61,6 +61,8 @@ namespace Nox
                     const ResolvedPlayerSettings resolved = ResolvePlayerSettings(player, config.WindowMode, config.ResolutionWidth,
                                                                                   config.ResolutionHeight, config.RenderQuality);
                     specification.Name = config.GetDisplayName();
+                    specification.RayTracing = config.RayTracing;
+                    specification.RenderQuality = resolved.RenderQuality;
                     specification.WindowSpec.Width = resolved.Width;
                     specification.WindowSpec.Height = resolved.Height;
                     specification.WindowSpec.ScaleByDisplay = false; // (pixels, as the player picked them)

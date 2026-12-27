@@ -939,6 +939,7 @@ CATCH_TEST_CASE("Gameplay 3D", "[gameplay]") { TestGameplay3D(); }
 CATCH_TEST_CASE("File watcher", "[asset]") { TestFileWatcher(); }
 CATCH_TEST_CASE("Shader cache prune", "[renderer]") { TestShaderCachePrune(); }
 CATCH_TEST_CASE("Shader cook", "[renderer]") { TestShaderCook(); }
+CATCH_TEST_CASE("Ray tracing shaders", "[renderer]") { TestRayTracingShaders(); }
 CATCH_TEST_CASE("Model cook", "[asset]") { TestModelCook(); }
 CATCH_TEST_CASE("Game UI documents", "[gameui]") { GameUITest::Run(); }
 #ifdef NOX_TOOLS_TEST_MCP

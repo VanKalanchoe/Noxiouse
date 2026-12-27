@@ -82,6 +82,8 @@ There is no separate render thread: the main thread owns the window, input, subm
   shared light code in `PBRLighting.slang`. Transparent and unlit surfaces are drawn forward.
 - **Quality presets**: Raster Low / Medium / High (no ray tracing: shadow maps, GTAO, SSR, SSGI or a raster probe volume, reflection probes) and
   Ray Traced Low / Medium / High / Ultra (ray traced shadows, reflections and AO, DDGI, screen probes, ReSTIR). A path tracer is the reference.
+- **Ray tracing is optional**: used when the project has it (`ProjectConfig::RayTracing`), the card can do it and the quality asks for it; prepared only then
+  (`docs-site/renderer.md`, *Ray tracing on or off*). A shader without `...Raster` in its name may trace; never bind one on a path a card without ray tracing takes.
 - **Lights**: directional, point, spot, rect, disc; a light grid picks the ones that reach a pixel; shadow maps of local lights are kept
   while nothing moves in them; Variable Rate Lighting is an optional setting.
 - **Materials**: Default Lit, Unlit, Toon, Custom Lit (own `light()` in Slang) and node graphs (`.nmatgraph`) that become Slang code.

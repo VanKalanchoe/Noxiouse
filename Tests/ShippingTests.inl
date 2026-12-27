@@ -316,11 +316,14 @@ void TestPackagingSettings()
     Nox::Ref<Nox::Project> loaded = Nox::CreateRef<Nox::Project>();
     Check(Nox::ProjectSerializer(loaded).Deserialize(file) && loaded->GetConfig().Packaging == Nox::ProjectPackagingSettings{} && loaded->GetConfig().Packaging.DLSS,
           "a project without the setting offers everything, DLSS included");
+    Check(loaded->GetConfig().RayTracing, "a project without the setting has ray tracing");
+    project->GetConfig().RayTracing = false;
     project->GetConfig().Packaging.DLSS = false;
     project->GetConfig().Packaging.DirectX12 = true;
     Nox::ProjectSerializer(project).Serialize(file);
     loaded = Nox::CreateRef<Nox::Project>();
-    Check(Nox::ProjectSerializer(loaded).Deserialize(file) && loaded->GetConfig().Packaging == project->GetConfig().Packaging, "what was switched is read back");
+    Check(Nox::ProjectSerializer(loaded).Deserialize(file) && loaded->GetConfig().Packaging == project->GetConfig().Packaging && !loaded->GetConfig().RayTracing,
+          "what was switched is read back");
     std::error_code error;
     fs::remove(file, error);
 }
@@ -434,6 +437,7 @@ void TestReleaseDuties()
     offers.SelfContainedDotNet = false;
     const std::vector<Nox::ReleaseDuty> lean = Nox::ReleaseDuties(offers, true);
     Check(!names(lean, "DLSS") && !names(lean, "Reflex") && !names(lean, ".NET") && names(lean, "RTXDI"), "without DLSS and .NET nothing about them");
+    Check(!names(Nox::ReleaseDuties(offers, false), "RTXDI"), "nor about RTXDI in a game without ray tracing");
     const std::string text = Nox::ReleaseDutiesText(all, "Test Game");
     Check(text.find("Test Game") != std::string::npos && text.find("https://developer.nvidia.com/sw-notification") != std::string::npos, "the list beside the game names the game and the page");
 }

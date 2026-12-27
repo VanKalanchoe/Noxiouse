@@ -136,11 +136,13 @@ namespace Nox
         rows.EnableWhen(dlss, [server]() { return !server; }, []() { return std::string("a server draws nothing"); });
         Ref<NoxUI::UIElement> dlssRR = offer("DLSS Ray Reconstruction (46 MB)", &ProjectPackagingSettings::RayReconstruction,
                                              "NVIDIA's denoiser for ray tracing. Needs DLSS. Not needed by a game without ray tracing.");
-        rows.EnableWhen(dlssRR, [server, offers]() { return !server && offers(&ProjectPackagingSettings::DLSS); },
-                        [server]() { return server ? std::string("a server draws nothing") : std::string("needs NVIDIA DLSS"); });
+        const auto rayTracing = []() { const Ref<Project> p = Project::GetActive(); return p && p->GetConfig().RayTracing; };
+        rows.EnableWhen(dlssRR, [server, offers, rayTracing]() { return !server && rayTracing() && offers(&ProjectPackagingSettings::DLSS); },
+                        [server, rayTracing]() { return std::string(server ? "a server draws nothing" : !rayTracing() ? "Ray Tracing is off in Project Settings" : "needs NVIDIA DLSS"); });
         Ref<NoxUI::UIElement> nrd = offer("Ray Tracing Denoiser (14 MB)", &ProjectPackagingSettings::RayTracingDenoiser,
                                           "NRD, for ray-traced shadows, reflections and GI on every card. Not needed by a game without ray tracing.");
-        rows.EnableWhen(nrd, [server]() { return !server; }, []() { return std::string("a server draws nothing"); });
+        rows.EnableWhen(nrd, [server, rayTracing]() { return !server && rayTracing(); },
+                        [server]() { return std::string(server ? "a server draws nothing" : "Ray Tracing is off in Project Settings"); });
         Ref<NoxUI::UIElement> spatial = offer("Steam Audio (50 MB)", &ProjectPackagingSettings::SpatialAudio,
                                               "Sounds muffled by walls, reverb and 3D sound for headphones. Off: 3D sounds are only panned left and right and get quieter with distance.");
         rows.EnableWhen(spatial, [server]() { return !server; }, []() { return std::string("a server plays no sound"); });

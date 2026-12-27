@@ -109,8 +109,10 @@ namespace Nox
             m_voxelUnlitPipeline = m_device.createPipeline(desc, m_shaderCompiler.handle());
             desc.shaders.back().entryPoint = "brickUnlitNearFragMain";
             m_voxelUnlitNearPipeline = m_device.createPipeline(desc, m_shaderCompiler.handle());
-            m_voxelForwardPipeline = m_device.createPipeline(rayTracingPassDesc(RayTracingPass::VoxelForward, false, m_rayTracingVoxels, forceCompile), m_shaderCompiler.handle());
-            m_voxelForwardNearPipeline = m_device.createPipeline(rayTracingPassDesc(RayTracingPass::VoxelForwardNear, false, m_rayTracingVoxels, forceCompile), m_shaderCompiler.handle());
+            m_voxelForwardPipeline = m_device.createPipeline(rasterPassDesc(RayTracingPass::VoxelForward, forceCompile), m_shaderCompiler.handle());
+            m_voxelForwardNearPipeline = m_device.createPipeline(rasterPassDesc(RayTracingPass::VoxelForwardNear, forceCompile), m_shaderCompiler.handle());
+            createRayTracingPass(RayTracingPass::VoxelForward, forceCompile);
+            createRayTracingPass(RayTracingPass::VoxelForwardNear, forceCompile);
         }
         m_voxelPipelinesCreated = true;
     }

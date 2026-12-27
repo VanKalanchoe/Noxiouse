@@ -702,13 +702,13 @@ namespace Nox
                         name == "reflex.license.txt" || name == "nis.license.txt")
                         return true;
                 }
-                else if (!offers.RayReconstruction)
+                else if (!offers.RayReconstruction || !config.RayTracing)
                 {
                     if (name == "nvngx_dlssd.dll" || name == "sl.dlss_d.dll")
                         return true;
                 }
                 // Optional NRD denoiser binaries (delay-loaded via NRD.dll / NRI.dll).
-                if ((!offers.RayTracingDenoiser || settings.Server) && (name == "nrd.dll" || name == "nri.dll"))
+                if ((!offers.RayTracingDenoiser || !config.RayTracing || settings.Server) && (name == "nrd.dll" || name == "nri.dll"))
                     return true;
                 // Optional GameNetworkingSockets binaries (delay-loaded in NoxRuntime; always kept for dedicated servers).
                 if (!offers.Networking && !settings.Server)
@@ -831,6 +831,7 @@ namespace Nox
                 SetStep("Compiling shaders");
                 const CustomLitShaders::GeneratedFolderScope generated(plan.GeneratedShaders);
                 ShaderCookRequest request = plan.Shaders;
+                request.RayTracing = config.RayTracing;
                 request.Cancel = &m_Cancel;
                 request.Progress = [this](size_t done, size_t total)
                 {
@@ -1216,7 +1217,7 @@ namespace Nox
             // What the licences ask of whoever releases it, as a list beside the game.
             if (!settings.Server)
             {
-                report.BeforeRelease = ReleaseDuties(offers, true);
+                report.BeforeRelease = ReleaseDuties(offers, config.RayTracing);
                 std::ofstream list(plan.Top / kReleaseList, std::ios::binary | std::ios::trunc);
                 list << ReleaseDutiesText(report.BeforeRelease, config.GetDisplayName());
                 if (!list)

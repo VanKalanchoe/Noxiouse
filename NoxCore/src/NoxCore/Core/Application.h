@@ -162,6 +162,10 @@ namespace Nox
         uint32_t TickRate = 60; // updates a second while headless
         // A game: this player's folder for it (Project::GetPlayerDataDirectory): saves, settings, log, the driver's shader binaries.
         std::filesystem::path PlayerFolder;
+        // A game: whether its project has ray tracing at all (ProjectConfig::RayTracing), and the quality it starts with (the player's, else
+        // the project's; a preset's name or "Auto"): the renderer prepares ray tracing with its start when that quality is ray traced.
+        bool RayTracing = true;
+        std::string RenderQuality;
 
         using EventCallbackFn = std::function<void(Event&)>;
         EventCallbackFn EventCallback;

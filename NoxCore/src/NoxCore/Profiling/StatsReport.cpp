@@ -132,7 +132,7 @@ namespace Nox
                 AppendSetting(out, "Denoiser: {}", upscalerDenoiser ? std::string_view(denoiserShortName)
                                                                     : (nrdAvailable ? DenoiserName(static_cast<uint8_t>(renderer.getNRDPTDenoiser())) : std::string_view("Off")));
             }
-            else if (renderer.getRayTracingEnabled())
+            else if (renderer.isRayTracingActive())
             {
                 AppendSetting(out, "Pipeline: Hybrid Ray Tracing");
 
@@ -221,7 +221,7 @@ namespace Nox
                                   renderer.getShadowMaxFilterTexels(), OnOff(renderer.getShadowCascadeCaching()),
                                   renderer.getShadowCascadesDrawn());
                 else
-                    AppendSetting(out, "Sun shadows: Ray Traced{}", renderer.getRayTracingEnabled() && renderer.getRayTracingShadows() ? "" : " (off: Ray Tracing Shadows is off)");
+                    AppendSetting(out, "Sun shadows: Ray Traced{}", renderer.isRayTracingActive() && renderer.getRayTracingShadows() ? "" : " (off: Ray Tracing Shadows is off)");
                 if (const Renderer::SceneChange& change = renderer.getLastSceneChange(); change.Count > 0)
                     AppendSetting(out, "Last scene change: {} frames ago | {} regions | first at {:.2f}, {:.2f}, {:.2f} m, radius {:.2f} m", change.FramesAgo, change.Count,
                                   WorldUnits::ToMeters(change.Position.x), WorldUnits::ToMeters(change.Position.y), WorldUnits::ToMeters(change.Position.z),
@@ -233,7 +233,7 @@ namespace Nox
                 else
                     AppendSetting(out, "Local light shadows: Ray Traced");
                 // Ambient occlusion: which one runs (they are exclusive; the same radius / power).
-                if (renderer.getRTAOEnabled() && renderer.getRayTracingEnabled())
+                if (renderer.getRTAOEnabled() && renderer.isRayTracingActive())
                     AppendSetting(out, "Ambient occlusion: RTAO | radius {:.0f} cm", WorldUnits::ToCentimeters(renderer.getSSAORadius()));
                 else if (renderer.getSSAOEnabled() && renderer.getSSAOMethod() == Renderer::SSAOMethod::GTAO)
                     AppendSetting(out, "Ambient occlusion: GTAO | {} slices x {} steps per side | radius {:.0f} cm", renderer.getGTAOSlices(),
@@ -244,7 +244,7 @@ namespace Nox
                     AppendSetting(out, "Ambient occlusion: off");
                 if (renderer.getSSREnabled())
                     AppendSetting(out, "Screen-space reflections: ON{} | {:.0f} m | {} iterations (Hi-Z) | roughness < {:.2f}",
-                                  renderer.getRayTracingEnabled() && renderer.getRayTracingReflections() ? " (RT reflections take precedence)" : "",
+                                  renderer.isRayTracingActive() && renderer.getRayTracingReflections() ? " (RT reflections take precedence)" : "",
                                   WorldUnits::ToMeters(renderer.getSSRMaxDistance()), renderer.getSSRMaxSteps(), renderer.getSSRMaxRoughness());
                 if (renderer.getSSGIEnabled())
                     AppendSetting(out, "Screen-space GI: ON | {} rays x {} steps | {:.1f} m{}", renderer.getSSGIRays(), renderer.getSSGISteps(),

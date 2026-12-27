@@ -116,14 +116,30 @@ namespace Nox
 
         // Shaders no game uses: the editor's own (their pipelines are made with Renderer::m_isEditor only) and those no pipeline names. One
         // missing here only makes a package a little larger.
-        constexpr std::array<std::string_view, 12> kNotInGames = {
+        constexpr std::array<std::string_view, 13> kNotInGames = {
             "Wireframe.slang", "SelectionMask.slang", "EditorProxy.slang", "CircleMesh.slang", "QuadMesh.slang", "TextMesh.slang",
-            "VisibilityDebug.slang", "PathTracer.slang", "quad.slang", "shader.slang", "UI/UIPrimitives.slang",
+            "VisibilityDebug.slang", "PathTracer.slang", "quad.slang", "shader.slang", "UI/UIPrimitives.slang", "EditorRaycast.slang",
             "RayTracingOffset.slang" // (only a template: its variant with the project's material graphs is the one that runs)
         };
 
+        // What only ray tracing runs (Renderer::isRayTracingAvailable): the passes that trace, and those around them that do not (resampling,
+        // probes, denoiser guides). DeferredLighting, Material_TransparentLit_Mesh, Particles and VolumetricFog are the versions with rays;
+        // their ...Raster.slang light without.
+        bool IsRayTracingShader(std::string_view relative)
+        {
+            constexpr std::array<std::string_view, 15> kFiles = {
+                "ShadowMask.slang", "Reflection.slang", "RTAO.slang", "RTUpsample.slang", "NRDGuides.slang", "RRGuides.slang", "YCoCgDecodeInPlace.slang",
+                "PTComposite.slang", "EmissiveLightGrid.slang", "DeferredLighting.slang", "Material_TransparentLit_Mesh.slang", "Particles.slang",
+                "VolumetricFog.slang", "PathTracerSignals.slang", "EditorRaycast.slang"
+            };
+            return relative.starts_with("RTXDI/") || relative.starts_with("PathTracer/") || relative.starts_with("DDGI") || relative.starts_with("ScreenProbe") ||
+                   std::find(kFiles.begin(), kFiles.end(), relative) != kFiles.end();
+        }
+
         bool HasEntryPoint(const std::filesystem::path& source)
         {
+            if (source.stem().string().ends_with("Raster")) // (NOX_NO_RAYS and the include of the file with the entry points)
+                return true;
             std::ifstream file(source, std::ios::binary);
             for (std::string line; std::getline(file, line);)
             {
@@ -193,7 +209,7 @@ namespace Nox
         std::filesystem::create_directories(CustomLitShaders::GeneratedFolder(), error);
         if (request.MaterialShaders || request.MaterialGraphs)
             CustomLitShaders::WriteGenerated(set.ShaderPaths, set.ShaderSources, set.GraphPaths, set.GraphSources);
-        if (request.VoxelWorlds && !CustomLitShaders::WriteVoxelRayVariants())
+        if (request.VoxelWorlds && request.RayTracing && !CustomLitShaders::WriteVoxelRayVariants())
             return false;
         std::vector<std::filesystem::path> generated;
         const std::vector<std::string> sources = GameShaderSources(request, &generated);
@@ -209,7 +225,8 @@ namespace Nox
             if (!it->is_regular_file(error) || it->path().extension() != ".slang")
                 continue;
             const std::string relative = it->path().lexically_relative(kShaderFolder).generic_string();
-            if (relative.starts_with("ThirdParty/") || std::find(kNotInGames.begin(), kNotInGames.end(), relative) != kNotInGames.end())
+            if (relative.starts_with("ThirdParty/") || std::find(kNotInGames.begin(), kNotInGames.end(), relative) != kNotInGames.end() ||
+                (!request.RayTracing && IsRayTracingShader(relative)))
                 continue;
             if (HasEntryPoint(it->path()))
                 sources.push_back(it->path().generic_string());
@@ -219,20 +236,24 @@ namespace Nox
         std::vector<std::string> made;
         const bool materials = request.MaterialShaders || request.MaterialGraphs;
         if (request.MaterialShaders)
-            made.push_back(Lit::DeferredSourcePath().generic_string());
+            made.push_back(Lit::DeferredRasterSourcePath().generic_string());
         if (materials)
+            made.push_back(Lit::ForwardRasterSourcePath().generic_string());
+        if (request.MaterialShaders && request.RayTracing)
+            made.push_back(Lit::DeferredSourcePath().generic_string());
+        if (materials && request.RayTracing)
             made.push_back(Lit::ForwardSourcePath().generic_string());
         if (request.MaterialGraphs)
             for (const std::filesystem::path& path : { Lit::ForwardMeshSourcePath(), Lit::GBufferSourcePath(), Lit::VisibilitySourcePath(),
                                                        Lit::RayTracingOffsetSourcePath() })
                 made.push_back(path.generic_string());
-        if (request.RayTracedGraphs)
+        if (request.RayTracedGraphs && request.RayTracing)
             for (const Lit::RayTracingMaskVariant& variant : Lit::RayTracingMaskVariants())
                 made.push_back(variant.Variant);
-        if (request.VoxelWorlds)
+        if (request.VoxelWorlds && request.RayTracing)
         {
             std::vector<std::string> voxel;
-            for (const char* source : { "assets/shaders/RTXDI/GI/ReSTIRGISpatial.slang", "assets/shaders/EditorRaycast.slang", "assets/shaders/VolumetricFog.slang",
+            for (const char* source : { "assets/shaders/RTXDI/GI/ReSTIRGISpatial.slang", "assets/shaders/VolumetricFog.slang",
                                         "assets/shaders/Particles.slang", "assets/shaders/Material_TransparentLit_Mesh.slang" })
                 voxel.push_back(Lit::VoxelRayVariant(source));
             for (const Lit::RayTracingMaskVariant& variant : Lit::RayTracingMaskVariants())

@@ -11,7 +11,7 @@ namespace Nox
     void Renderer::addEmissiveLightGridPass()
     {
         const FrameGraphResources& resources = m_renderGraph.GetBlackboard().Get<FrameGraphResources>();
-        if (!m_emissiveGridPipeline || !m_emissiveTrianglesPipeline || !m_emissiveScanPipeline || !resources.EmissiveLightGrid.IsValid() ||
+        if (!m_rayTracingReady || !m_emissiveGridPipeline || !m_emissiveTrianglesPipeline || !m_emissiveScanPipeline || !resources.EmissiveLightGrid.IsValid() ||
             !resources.EmissiveTriangles.IsValid() || !resources.EmissiveTriangleCdf.IsValid() || uniformData.emissiveGridReference == 0 ||
             uniformData.emissiveTriangleCount == 0)
         {
@@ -627,7 +627,7 @@ namespace Nox
 
     void Renderer::addDeferredLightingPass()
     {
-        if (m_frame.restirPTActive || m_frame.pathTracerActive || !m_deferredLightingPipeline)
+        if (m_frame.restirPTActive || m_frame.pathTracerActive || !m_deferredLightingNoRTPipeline)
             return;
 
         const FrameGraphResources& resources = m_renderGraph.GetBlackboard().Get<FrameGraphResources>();
@@ -897,8 +897,7 @@ namespace Nox
                                                                                     : m_deferredLightingRasterPlainPipeline;
                     const nri::Pipeline& lightingPipe = split         ? plainPipe
                                                       : useRasterLean ? m_deferredLightingRasterLeanPipeline
-                                                      : (!needsRayQuery && m_deferredLightingNoRTPipeline) ? m_deferredLightingNoRTPipeline
-                                                                                                            : m_deferredLightingPipeline;
+                                                                      : tracedOr(needsRayQuery, m_deferredLightingTracedPipeline, m_deferredLightingNoRTPipeline);
                     cmd.setCullMode(NRI_CULL_MODE_NONE);
                     cmd.setDepthTestEnable(false);
                     cmd.setDepthWriteEnable(false);
@@ -931,10 +930,10 @@ namespace Nox
                     builder.ColorTarget(resources.HDRScene, NRI_LOAD_OP_LOAD, NRI_STORE_OP_STORE);
                     builder.SetRenderArea(frame.renderExtent);
                 },
-                [this, makePush](RGPassContext& context)
+                [this, makePush, needsRays](RGPassContext& context)
                 {
                     nri::CommandBuffer& cmd = context.Cmd();
-                    cmd.bindPipeline(NRI_PIPELINE_BIND_POINT_GRAPHICS, m_customLitPipeline);
+                    cmd.bindPipeline(NRI_PIPELINE_BIND_POINT_GRAPHICS, tracedOr(needsRays(), m_customLitTracedPipeline, m_customLitPipeline));
                     cmd.setCullMode(NRI_CULL_MODE_NONE);
                     cmd.setDepthTestEnable(false);
                     cmd.setDepthWriteEnable(false);

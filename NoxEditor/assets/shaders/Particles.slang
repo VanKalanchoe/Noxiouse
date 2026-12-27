@@ -4,7 +4,7 @@
 //
 // Lit particles are shaded once per particle, here in the mesh stage: the environment (DDGI where it runs, else the irradiance
 // cubemap) and every light as if the particle were a small diffuse puff facing it, the first directional light behind a shadow
-// ray (ray query) when RT shadows are on. Unlit particles are their color (HDR: above 1 glows).
+// ray (ray query) when RT shadows are on (ParticlesRaster.slang, NOX_NO_RAYS: without). Unlit particles are their color (HDR: above 1 glows).
 //
 // No depth attachment: each fragment compares itself with the scene depth (it is behind geometry: discarded) and, soft, fades
 // out over the last softDistance before it, so a puff of smoke meets the ground without a hard line.
@@ -34,6 +34,9 @@ struct ParticleVertex
 // Material_TransparentLit_Mesh.slang decides the same way; alpha-masked ones count as solid here).
 bool particleShadowed(UniformBufferObject ubo, float3 origin, float3 direction)
 {
+#ifdef NOX_NO_RAYS
+    return false;
+#else
     RayDesc ray;
     ray.Origin = origin;
     ray.Direction = direction;
@@ -55,6 +58,7 @@ bool particleShadowed(UniformBufferObject ubo, float3 origin, float3 direction)
         query.CommitNonOpaqueTriangleHit();
     }
     return NOX_RAY_HIT(query);
+#endif
 }
 
 // What a particle of this color reflects towards the camera.
@@ -197,6 +201,7 @@ void meshMain(
     triangles[threadID * 2 + 1] = uint3(threadID * 4 + 0, threadID * 4 + 2, threadID * 4 + 3);
 }
 
+#ifdef NOX_NO_RAYS // (the light is per vertex, from meshMain: the fragments trace nothing, a traced particle's come from ParticlesRaster.slang)
 float4 shadeParticle(ParticleVertex input, PushConstantParticles pushConstant);
 
 [shader("fragment")]
@@ -263,6 +268,7 @@ float2 fragMainMotion(ParticleVertex input, uniform PushConstantParticles pushCo
     const float2 previousNDC = input.previousClip.xy / input.previousClip.w;
     return (previousNDC - currentNDC) * float2(0.5, -0.5);
 }
+#endif
 
 // Behind the scene's geometry at `pixel` (full resolution): hidden (false). Soft: `fade` over the last softDistance in front of it.
 bool particleDepthFade(UniformBufferObject ubo, ParticleVertex input, PushConstantParticles pushConstant, float2 pixel, out float fade)

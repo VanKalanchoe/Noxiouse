@@ -102,3 +102,68 @@ void TestShaderCook()
     }
     fs::remove_all(folder, error);
 }
+
+// Which shaders a game gets with ray tracing (Project Settings > Rendering) on and off, and that the ones without rays really have none: a
+// graphics card without ray tracing refuses a shader with a ray query anywhere in it.
+void TestRayTracingShaders()
+{
+    std::printf("Ray tracing shaders\n");
+    namespace fs = std::filesystem;
+    std::error_code error;
+    const fs::path before = fs::current_path();
+    const Nox::EngineFolderSearch engine = Nox::FindEngineFolder({}, before, before);
+    if (engine.Folder.empty())
+    {
+        std::printf("  (no engine folder: skipped)\n");
+        return;
+    }
+    fs::current_path(engine.Folder, error);
+    const auto has = [](const std::vector<std::string>& sources, std::string_view name)
+    {
+        return std::any_of(sources.begin(), sources.end(), [&](const std::string& source) { return source.ends_with(name); });
+    };
+    Nox::ShaderCookRequest request;
+    request.MaterialShaders = request.MaterialGraphs = request.RayTracedGraphs = request.VoxelWorlds = true;
+    const std::vector<std::string> on = Nox::GameShaderSources(request);
+    request.RayTracing = false;
+    const std::vector<std::string> off = Nox::GameShaderSources(request);
+    Check(std::includes(on.begin(), on.end(), off.begin(), off.end()) && off.size() < on.size(), "a game without ray tracing gets a part of the shaders of one with it");
+    for (const char* name : { "/ShadowMask.slang", "/Reflection.slang", "/PathTracerCompute.slang", "/ReSTIRDIInitial.slang", "/DDGIRadiance.slang",
+                              "/ScreenProbeTrace.slang", "/DeferredLighting.slang", "/Material_TransparentLit_Mesh.slang", "/DeferredLightingCustomLit.slang" })
+        Check(has(on, name) && !has(off, name), "{}", name);
+    for (const char* name : { "/DeferredLightingRaster.slang", "/Material_TransparentLit_MeshRaster.slang", "/ParticlesRaster.slang", "/VolumetricFogRaster.slang",
+                              "/DeferredLightingCustomLitRaster.slang", "/TransparentLitCustomLitRaster.slang", "/PostProcess.slang", "/Voxel.slang" })
+        Check(has(on, name) && has(off, name), "{}", name);
+
+    // Two of them compiled (the smallest; an export compiles them all): their SPIR-V needs no ray tracing capability (4472 RayQueryKHR,
+    // 4479 RayTracingKHR), the version with rays does.
+    const fs::path cache = fs::temp_directory_path() / "NoxRayTracingShaderTest";
+    fs::remove_all(cache, error);
+    nri::ShaderCompiler compiler = nri::createSlangCompiler();
+    compiler.setTargetAPI(NRI_GRAPHICS_API_VULKAN);
+    Nox::SetEngineShaderSearchPaths(compiler);
+    const auto traces = [&](const char* source)
+    {
+        bool found = false;
+        for (const std::string& file : compiler.cook(source, cache.string()))
+        {
+            std::ifstream in(cache / file, std::ios::binary);
+            std::vector<uint32_t> words(static_cast<size_t>(fs::file_size(cache / file) / 4));
+            in.read(reinterpret_cast<char*>(words.data()), static_cast<std::streamsize>(words.size() * 4));
+            for (size_t at = 5; at < words.size() && (words[at] & 0xFFFF) == 17 /* OpCapability */; at += words[at] >> 16)
+                found |= words[at + 1] == 4472 || words[at + 1] == 4479;
+        }
+        return found;
+    };
+    try
+    {
+        Check(!traces("assets/shaders/ParticlesRaster.slang") && traces("assets/shaders/Particles.slang"), "particles: rays only in the version for ray tracing");
+        Check(!traces("assets/shaders/VolumetricFogRaster.slang") && traces("assets/shaders/VolumetricFog.slang"), "fog: rays only in the version for ray tracing");
+    }
+    catch (const std::exception& e)
+    {
+        Check(false, "{}", e.what());
+    }
+    fs::remove_all(cache, error);
+    fs::current_path(before, error);
+}

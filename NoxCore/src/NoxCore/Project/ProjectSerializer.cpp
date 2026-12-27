@@ -48,6 +48,8 @@ namespace Nox
                 out << YAML::Key << "WorldUnitsPerMeter" << YAML::Value << config.WorldUnitsPerMeter;
                 out << YAML::Key << "DisplayUnit" << YAML::Value << config.DisplayUnit;
                 out << YAML::Key << "RenderQuality" << YAML::Value << config.RenderQuality;
+                if (!config.RayTracing)
+                    out << YAML::Key << "RayTracing" << YAML::Value << false;
                 out << YAML::Key << "RenderingStyle" << YAML::Value << config.RenderingStyle;
                 out << YAML::Key << "SpriteFilter" << YAML::Value << config.SpriteFilter;
                 out << YAML::Key << "WindowMode" << YAML::Value << config.WindowMode;
@@ -223,6 +225,7 @@ namespace Nox
             std::erase(config.PhysicalSurfaces, std::string("Default"));
             config.PhysicalSurfaces.insert(config.PhysicalSurfaces.begin(), "Default");
         }
+        config.RayTracing = projectNode["RayTracing"] ? projectNode["RayTracing"].as<bool>(true) : true;
         config.Renderer = {};
         if (const YAML::Node renderer = projectNode["Renderer"]; renderer && renderer.IsMap())
         {

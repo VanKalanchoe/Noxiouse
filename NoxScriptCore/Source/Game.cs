@@ -112,8 +112,15 @@ public static class GameSettings
         }
     }
 
-    /// <summary>The names <see cref="Quality"/> takes, in menu order ("Auto" first).</summary>
+    /// <summary>The names <see cref="Quality"/> takes, in menu order ("Auto" first). The ray traced ones only where this game and this graphics card can.</summary>
     public static string[] QualityLevels => InternalCalls.GetQualityLevels();
+
+    /// <summary>Whether this game and this graphics card can trace rays: the project has Ray Tracing on, and the card and its driver support it.</summary>
+    public static bool SupportsRayTracing => Array.Exists(QualityLevels, level => level.StartsWith("Ray Traced", StringComparison.Ordinal));
+
+    /// <summary>True while a ray traced quality picked in the running game is being prepared. The picture stays as it was and changes when it is
+    /// ready: show a line such as "Preparing ray tracing" meanwhile.</summary>
+    public static bool IsPreparingRayTracing => InternalCalls.IsPreparingRayTracing();
 
     /// <summary>The sizes the game's display can show (its full screen modes), largest first, for a resolution list.</summary>
     public static Resolution[] GetDisplayResolutions() => InternalCalls.GetDisplayResolutions();

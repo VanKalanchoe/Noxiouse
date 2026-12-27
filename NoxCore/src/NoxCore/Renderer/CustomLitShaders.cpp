@@ -278,6 +278,16 @@ float3 ambient(CustomLitSurface s, CustomLitAmbient a)
         return GeneratedFolder() / "TransparentLitCustomLit.slang";
     }
 
+    std::filesystem::path DeferredRasterSourcePath()
+    {
+        return GeneratedFolder() / "DeferredLightingCustomLitRaster.slang";
+    }
+
+    std::filesystem::path ForwardRasterSourcePath()
+    {
+        return GeneratedFolder() / "TransparentLitCustomLitRaster.slang";
+    }
+
     std::filesystem::path CheckSourcePath()
     {
         return GeneratedFolder() / "CustomLitCheck.slang";
@@ -688,10 +698,14 @@ float3 ambient(CustomLitSurface s, CustomLitAmbient a)
         // (its ray-traced shadows read the graphs' masks too: MaterialGraphMasks.slang, which changes only when a mask does)
         defines = "#define NOX_CUSTOM_LIT 1\n#define NOX_MATERIAL_GRAPH_MASK 1\n#include \"MaterialGraphMasks.slang\"\n#include \"CustomLitShaders.slang\"\n";
         changed |= WriteIfChanged(DeferredSourcePath(), wrapper("deferred lighting (the Custom Lit pass)", "#include \"DeferredLighting.slang\""), failed);
+        defines = "#define NOX_NO_RAYS 1\n#define NOX_CUSTOM_LIT 1\n#include \"CustomLitShaders.slang\"\n";
+        changed |= WriteIfChanged(DeferredRasterSourcePath(), wrapper("deferred lighting without ray tracing (the Custom Lit pass)", "#include \"DeferredLighting.slang\""), failed);
         // (its rays' hits -- refraction, reflections -- read the graphs' surfaces too: NOX_MATERIAL_GRAPH_SURFACE, from the whole graphs)
         defines = "#define NOX_CUSTOM_LIT 1\n#define NOX_MATERIAL_GRAPH 1\n#define NOX_MATERIAL_GRAPH_MASK 1\n#define NOX_MATERIAL_GRAPH_SURFACE 1\n"
                   "#include \"MaterialGraphs.slang\"\n#include \"CustomLitShaders.slang\"\n";
         changed |= WriteIfChanged(ForwardSourcePath(), wrapper("forward shader (its Custom Lit and material graph variant)", "#include \"Material_TransparentLit_Mesh.slang\""), failed);
+        defines = "#define NOX_NO_RAYS 1\n#define NOX_CUSTOM_LIT 1\n#define NOX_MATERIAL_GRAPH 1\n#include \"MaterialGraphs.slang\"\n#include \"CustomLitShaders.slang\"\n";
+        changed |= WriteIfChanged(ForwardRasterSourcePath(), wrapper("forward shader without ray tracing (its Custom Lit and material graph variant)", "#include \"Material_TransparentLit_Mesh.slang\""), failed);
         // The forward shader's mesh stage with the graphs: a graph's World Position Offset for translucent surfaces.
         defines = "#define NOX_MATERIAL_GRAPH 1\n#include \"MaterialGraphs.slang\"\n";
         changed |= WriteIfChanged(ForwardMeshSourcePath(), wrapper("forward shader's mesh stage (its material graph variant: World Position Offset)",

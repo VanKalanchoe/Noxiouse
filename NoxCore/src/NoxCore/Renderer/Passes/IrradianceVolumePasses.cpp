@@ -75,7 +75,7 @@ namespace Nox
         capture.colorFormats = { NRI_FORMAT_R16G16B16A16_SFLOAT, NRI_FORMAT_R16G16B16A16_SFLOAT };
         capture.shaders.push_back({ .stage = NRI_SHADER_STAGE_TASK, .entryPoint = "taskMain", .sourcePath = "assets/shaders/Material_PBR_MeshTask.slang" });
         capture.shaders.push_back({ .stage = NRI_SHADER_STAGE_MESH, .entryPoint = "meshMain", .sourcePath = "assets/shaders/Material_PBR_Mesh.slang" });
-        capture.shaders.push_back({ .stage = NRI_SHADER_STAGE_FRAGMENT, .entryPoint = "captureFragMain", .sourcePath = "assets/shaders/Material_TransparentLit_Mesh.slang" });
+        capture.shaders.push_back({ .stage = NRI_SHADER_STAGE_FRAGMENT, .entryPoint = "captureFragMain", .sourcePath = "assets/shaders/Material_TransparentLit_MeshRaster.slang" });
         m_irradianceCapturePipeline = m_device.createPipeline(capture, m_shaderCompiler.handle());
         capture.shaders.back().entryPoint = "captureFragMainNoVT";
         m_irradianceCaptureNoVTPipeline = m_device.createPipeline(capture, m_shaderCompiler.handle());

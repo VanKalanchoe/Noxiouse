@@ -175,6 +175,9 @@
 
     bool trace_shadow_ray(UniformBufferObject ubo, float3 rayOrigin, float3 rayDir, float maxDist, bool allowRayQuery)
     {
+#ifdef NOX_NO_RAYS
+        return false;
+#else
         if (!allowRayQuery || ubo.enableRTShadows == 0 || ubo.tlasDeviceAddress == 0)
             return false;
 
@@ -222,6 +225,7 @@
         }
 
         return NOX_RAY_HIT(sq);
+#endif
     }
 
     // What the lit pixel's neighbours need to take its light (Variable Rate Lighting).
@@ -1179,16 +1183,23 @@
                                         allowDebugViews, pixelClass, allowShadowLookups, allowRareInputs, lit);
     }
 
+    // Two files are compiled from this one: this file for the frames with rays, DeferredLightingRaster.slang (NOX_NO_RAYS) for the others.
+#if !defined(NOX_NO_RAYS) || defined(NOX_CUSTOM_LIT)
     [shader("fragment")]
     float4 fragMain(
         MSOutput input,
         uniform PushConstantDeferredLighting pushConstant
     ) : SV_Target0
     {
+#ifdef NOX_NO_RAYS
+        return evaluateDeferredLighting(input, pushConstant, false);
+#else
         return evaluateDeferredLighting(input, pushConstant, true);
+#endif
     }
+#endif
 
-#ifndef NOX_CUSTOM_LIT
+#if !defined(NOX_CUSTOM_LIT) && defined(NOX_NO_RAYS)
     [shader("fragment")]
     float4 fragMainNoRT(
         MSOutput input,

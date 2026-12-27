@@ -30,6 +30,9 @@ float fog_phase_hg(float cosTheta, float g)
 // The sun's visibility by a ray (RT shadows without the shadow maps): opaque hits only (fog shafts need no alpha detail).
 float fog_sun_ray(UniformBufferObject ubo, float3 origin, float3 direction)
 {
+#ifdef NOX_NO_RAYS
+    return 1.0;
+#else
     if (ubo.enableRTShadows == 0 || ubo.tlasDeviceAddress == 0)
         return 1.0;
     RayDesc ray;
@@ -43,6 +46,7 @@ float fog_sun_ray(UniformBufferObject ubo, float3 origin, float3 direction)
     NOX_RAY_BOXES(query, ray.TMax)
     NOX_RAY_PROCEED_OPAQUE(ubo, query)
     return NOX_RAY_HIT(query) ? 0.0 : 1.0;
+#endif
 }
 
 float3 fog_view_direction(float4x4 invViewProj, float3 cameraPos, float2 uv)
@@ -235,6 +239,7 @@ void lightMain(uint3 id : SV_DispatchThreadID, uniform PushConstantVolumetricFog
     output[id] = result;
 }
 
+#ifdef NOX_NO_RAYS // (it traces nothing: VolumetricFogRaster.slang's)
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void integrateMain(uint3 id : SV_DispatchThreadID, uniform PushConstantVolumetricFog pushConstant)
@@ -262,3 +267,4 @@ void integrateMain(uint3 id : SV_DispatchThreadID, uniform PushConstantVolumetri
         integrated[uint3(id.xy, z)] = float4(accumulated, transmittance);
     }
 }
+#endif

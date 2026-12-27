@@ -78,6 +78,9 @@ static const uint ShadowedLightCount = 4;
 NOX_NOINLINE
 bool forwardShadowed(UniformBufferObject ubo, float3 origin, float3 direction, float maxDistance)
 {
+#ifdef NOX_NO_RAYS
+    return false;
+#else
     RayDesc ray;
     ray.Origin = origin;
     ray.Direction = direction;
@@ -108,6 +111,7 @@ bool forwardShadowed(UniformBufferObject ubo, float3 origin, float3 direction, f
         query.CommitNonOpaqueTriangleHit();
     }
     return NOX_RAY_HIT(query);
+#endif
 }
 
 // Ray traced refraction (Hybrid_Renderer_Plan_2026-10.md §4 H3) for glass up to this roughness, fading into the screen-space one
@@ -127,6 +131,9 @@ bool traceRefractionRay(UniformBufferObject ubo, float3 origin, float3 direction
     primitive = 0;
     barycentrics = float2(0.0);
     hitT = 0.0;
+#ifdef NOX_NO_RAYS
+    return false;
+#else
 
     RayDesc ray;
     ray.Origin = origin;
@@ -171,6 +178,7 @@ bool traceRefractionRay(UniformBufferObject ubo, float3 origin, float3 direction
     barycentrics = NOX_RAY_HIT_BARYCENTRICS(query);
     hitT = query.CommittedRayT();
     return true;
+#endif
 }
 
 // The world-space normal of a hit, interpolated from its vertices.
@@ -338,6 +346,7 @@ FSOutput fragMain(VSOutput vertIn, bool isFrontFace : SV_IsFrontFace, uniform Pu
     return shadeTransparent(vertIn, isFrontFace, pushConstant, transmittance, false, true, true);
 }
 
+#ifdef NOX_NO_RAYS
 [shader("fragment")]
 FSOutput fragMainNoRT(VSOutput vertIn, bool isFrontFace : SV_IsFrontFace, uniform PushConstantMeshlets pushConstant)
 {
@@ -351,10 +360,11 @@ FSOutput fragMainRasterLean(VSOutput vertIn, bool isFrontFace : SV_IsFrontFace, 
     float3 transmittance;
     return shadeTransparent(vertIn, isFrontFace, pushConstant, transmittance, false, false, false, false, false, false, false);
 }
+#endif
 
-// The other entry points are not in the Custom Lit build (its pipeline uses fragMain only): each one's code generation is time a
-// Material Shader edit would wait for.
-#ifndef NOX_CUSTOM_LIT
+// The other entry points are not in the Custom Lit build (its pipelines do not use them): each one's code generation is time a
+// Material Shader edit would wait for. Order-independent transparency runs without ray tracing only (Renderer::isOITActive).
+#if !defined(NOX_CUSTOM_LIT) && defined(NOX_NO_RAYS)
 // Order-independent transparency (Renderer::setOITEnabled): the same surface into the OIT targets (OITShared.slang). Both draw without
 // writing depth, so the depth test comes first: the shader writes to buffers, and without this the graphics card shaded what is hidden
 // too (a sheet of water under a whole landscape: 2.8 ms, now 0.1).
@@ -362,21 +372,8 @@ FSOutput fragMainRasterLean(VSOutput vertIn, bool isFrontFace : SV_IsFrontFace, 
 [earlydepthstencil]
 FSOutputOIT fragMainOIT(VSOutput vertIn, bool isFrontFace : SV_IsFrontFace, uniform PushConstantMeshlets pushConstant)
 {
-    return shadeOIT(vertIn, isFrontFace, pushConstant, true);
-}
-
-// The same without a ray query in it: what raster frames draw with (Renderer::forwardOITPipeline).
-[shader("fragment")]
-[earlydepthstencil]
-FSOutputOIT fragMainOITNoRT(VSOutput vertIn, bool isFrontFace : SV_IsFrontFace, uniform PushConstantMeshlets pushConstant)
-{
-    return shadeOIT(vertIn, isFrontFace, pushConstant, false);
-}
-
-FSOutputOIT shadeOIT(VSOutput vertIn, bool isFrontFace, PushConstantMeshlets pushConstant, bool allowRayQuery)
-{
     float3 transmittance;
-    const FSOutput shaded = shadeTransparent(vertIn, isFrontFace, pushConstant, transmittance, false, allowRayQuery);
+    const FSOutput shaded = shadeTransparent(vertIn, isFrontFace, pushConstant, transmittance, false, false);
     UniformBufferObject ubo = loadUbo(pushConstant.matrixReference);
     const OITOutput oit = oit_output(ubo, shaded.color.rgb, transmittance, vertIn.worldPos, vertIn.pos.xy);
     FSOutputOIT output;
@@ -425,6 +422,9 @@ FSOutput shadeSurface<I : IInstance>(VSOutput vertIn, bool isFrontFace, PushCons
 {
     FSOutput output;
     transmittance = float3(1.0);
+#ifdef NOX_NO_RAYS
+    allowRayQuery = false; // (what only rays need is left out of the compiled shader)
+#endif
     // GpuMeshVertexOcclusion: the vertex colour's alpha is ambient occlusion, not opacity (the voxel chunk meshes' and pieces' corner
     // shading; the voxel forward path's too) -- as the G-buffer reads it (GBufferMaterial.slang), multiplied into the occlusion below.
     const bool colorIsOcclusion = (instance.vertexColors & GpuMeshVertexOcclusion) != 0u;
@@ -1388,7 +1388,7 @@ FSOutput shadeSurface<I : IInstance>(VSOutput vertIn, bool isFrontFace, PushCons
     return output;
 }
 
-#ifndef NOX_CUSTOM_LIT // (not in the Custom Lit build: above)
+#if !defined(NOX_CUSTOM_LIT) && defined(NOX_NO_RAYS) // (not in the Custom Lit build: above; it traces nothing)
 // --- The irradiance volume's probe capture (Renderer::addIrradianceVolumePasses) -------------------------------------------------
 // What each texel of a capture face sees, unlit: the surface's diffuse albedo, its emission and its normal. IrradianceProbeSH.slang
 // keeps them per probe (packMain) and lights them again every frame (relightMain), so the light can change without drawing the

@@ -116,6 +116,13 @@ The newest entries of the [changelog](https://github.com/VanKalanchoe/Noxiouse/b
 
 <!-- news: written by scripts/docs.py from CHANGELOG.md -->
 
+- **Ray tracing is a choice of the project, the graphics card and the player (2026-12-27).** New: **Project Settings > Rendering > Ray Tracing**. Off: the packaged game leaves its shaders out, and ray traced
+  presets run as raster ones. On: the game asks the graphics card at the start and prepares ray tracing only when the quality needs it; a player who switches it on later keeps the old picture until it is
+  ready. A graphics card without ray tracing now runs the engine; before, it was refused. Scripts: `GameSettings.SupportsRayTracing`, `GameSettings.IsPreparingRayTracing`, and `QualityLevels` lists only what can run.
+  Flappy Bird (Raster Low, 1280 x 720, no upscaler, RTX 3070): shaders 16.1 MB before, 7.8 MB with it off; pipelines at the start 169 before, 128 now; memory 2,480 MB before, 2,030 MB now.
+  Nightfall (3D) is 438 MB exported with it, 370 MB without. Switching it on in the running game took 0.4 s on Vulkan and 3.3 s on DirectX 12 with a first compile, with one longer frame (0.15 s in Closing Time).
+  Tested with NoxToolsTest, NoxNetTest, both games exported, and Nightfall on Vulkan (validation: no message) and DirectX 12, also as a card without ray tracing (`NOXRHI_NO_RAY_TRACING=1`).
+  Not tested: a real card without ray tracing, an AMD card, the new row on screen.
 - **Package Game makes a real release build (2026-12-27).** A game is now one `.exe` and a `Data` folder. The program is built for players (no console, no test statistics); shaders are compiled from
   their sources without a graphics card and read straight from the pack; `.wav` and `.flac` become Ogg Vorbis; what the game offers (DLSS, Steam Audio, multiplayer, DirectX 12, .NET) is a project
   setting, no longer what the packaging computer can do. New command: `NoxEditor --package <project.nproj> --output=<folder>`. After packaging, **Before You Release** lists what the licences ask,
@@ -124,31 +131,26 @@ The newest entries of the [changelog](https://github.com/VanKalanchoe/Noxiouse/b
   Tested with NoxToolsTest, NoxNetTest, NoxUITests and by playing the exported Flappy Bird. The test project Facerun (DLSS, material graphs, particles) was exported and played too, Flappy Bird also with DirectX 12 (145.8 MB) and as a server. Not tested: an AMD card, a computer without .NET, the dialog's new rows on screen.
 - **Clicks in the viewport belong to the game during Play (2026-12-27).** While playing in NoxEditor, a left click or drag in the viewport no longer selects entities or draws a selection
   box, as in Unreal's Play In Editor. What was selected before stays selected, and the Scene Hierarchy still selects.
+- **A muzzle flash no longer lights up what is behind it (2026-12-27).** Flames, smoke and other see-through surfaces glowed on figures, walls and floors behind them for a moment, because screen-space reflections and
+  screen-space GI read them out of the last picture. Both now read the picture before anything see-through is drawn. Tested with 30 pictures each with DLSS and with TAA while firing and strafing
+  in Closing Time (RTX 3070, Vulkan, Raster High, 1920 x 1080). Not compared: scenes with refracting glass or order-independent transparency, whose order of drawing is the old one.
+- **See-through surfaces stay invisible until their texture is loaded (2026-12-27).** A Blend material was drawn as a solid card for the first frames. Tested with the same pictures: no card left.
+- **No stutter when a game needs more video memory while it runs (2026-12-27).** Windows holds the graphics card up for 20 to 50 ms while it hands out a new block. Once everything a started scene loads is there, the renderer
+  now keeps 384 MB ready for later (`Renderer::ReserveMemory`, NoxRHI's `Device::reserveMemory`). In Closing Time the game asked for no new block during 40 s of play that needed three before (RTX 3070, Vulkan). Direct3D 12 does
+  not do this yet (R38). The reserve goes back when the card is full, before anything lands in the computer's slower memory, and when Windows lowers the budget: NoxRHI's `MemoryReserveTest` shows it on a
+  card made small (`NOXRHI_VK_MEMORY_LIMIT_MB=2048`: 255 textures of 8 MB and 11 of 160 MB fit, with and without the reserve). How VMA, Godot and Unreal do it is in NoxRHI's README.
+- **Direct3D 12 no longer ends after a minute in a moving scene (2026-12-27).** *Descriptor heap exhausted!*: lists with an entry for each drawn thing change their size almost every frame, and the render
+  graph's pool only used a buffer again that had exactly the same size. So it made new ones all the time, two descriptors each, on Vulkan too (without the crash). Sizes now go up in steps, and at most
+  512 unused textures and buffers are kept (NoxRHI, `ResourcePoolTest`: 12 buffers in 3000 frames on Vulkan and Direct3D 12).
+- **Sound effects can use recordings (2026-12-27).** A layer in an `.nsfx` file may be a sound file: a part of it, slower or faster, with the same envelope, filters and variants as the made sounds. Tested with NoxAudioTest and Closing
+  Time's 41 fight sounds.
+- **Sound no longer makes the picture stutter (2026-12-27).** The scene that sound rays run through is now built on a thread of its own. While things move or appear, the game waited up to 48 ms for it before; now a frame
+  spends 0.06 ms on it with 3000 meshes (longest 0.21 ms), and a wall that moved is heard after 62 ms. Nox Stats and the profiler show NoxAudio's own parts. Tested with NoxAudioTest and in Closing Time.
+- **`Camera.ToFirstPerson` follows a camera moved in the same frame (2026-12-27).** A muzzle flash or tracer placed with it from a script no longer lies one frame behind the weapon while turning or strafing. Tested with pictures in Closing Time.
 - **Reflecting glass in a voxel world no longer crashes ray tracing (2026-12-27).** With glass that reflects (a mesh with transmission) in a scene with a voxel world, Ray Traced High lost the graphics
   device a few seconds after start. The voxel ray code now picks x, y and z without branches; raster and meshes keep their code. Tested in NoxRuntime (RTX 3070, driver 610.88, Vulkan, Ray Traced High,
   1920 x 1080): four glass panes around the player crashed after 5 s before and run 60 s now, and five test versions of the shader that crashed run 40 s each. The picture is the same within its noise.
 - **The Windows setup installs nlohmann-json (2026-12-27).** The MCP server needs it, but `install_windows_dependencies.bat` did not install it, so CMake stopped on a computer that never had it, such as
   GitHub's. Checked that vcpkg finds the package with the new list; not tested on a fresh computer yet.
-- **Glass voxels (2026-12-26).** Colours with the **Glass** material in MagicaVoxel are see-through in a voxel world: light comes in, they are solid to walk against, can be dug and fall with
-  what they stand on. A pane reflects nothing, as in Minecraft; its colour tints what is behind it. Meshes are drawn as before. Tested with pictures from NoxRuntime (a cabin's windows from
-  both sides, a pane dug, a block of glass falling, a mesh scene before and after) and NoxToolsTest. Inside the cabin 145 frames a second in Raster High, 38 in Ray Traced High (RTX 3070, Vulkan,
-  1920 x 1080, no upscaler in raster). Not tested: the Chunk Meshes way of drawing.
-- **Inspector review and Irradiance Volume A (2026-12-26).** Preview All Components shows one scrollable sample entity. The Inspector shows probe counts, capture progress and inactive volumes. Prefab actions wrap at narrow widths. Checked in NoxEditor, the CPU preview and NoxToolsTest.
-- **Voxels flicker far less without an upscaler (2026-12-26).** TAA holds the edges of voxels about 50 frames instead of 20 while the picture stands still, and the screen-space GI
-  gives a block face only its own light from earlier frames: no ripples on faces that come into view while walking. Changing by more than 4 of 255 between pictures, standing still: leaves at 1.5 m
-  0.52 to 0.03 %, grass 0.21 to under 0.01 %, trees at 25 m 0.66 to 0.06 % (RTX 3070, Vulkan, Raster High, 1920 x 1080, no upscaler; the frame rate changed by less than two runs differ, up to 8 frames a second lower).
-  Meshes take the old path. Tested with pictures from NoxRuntime (standing, walking, a falling tree), a mesh scene before and after (with DLSS) and NoxToolsTest; the user has not judged it yet.
-- **Voxel shade that stays on the blocks (2026-12-26).** New on the **Voxel World** card: **Traced Occlusion** and **Occlusion Distance (m)**, deep shade in gaps and under leaves from short rays
-  through the voxels, remembered per block corner and traced again only where voxels change. SSAO and GTAO now leave voxels out (**Screen-Space AO** brings them back); meshes keep them.
-  Picture changing by more than a tenth when the camera moves 2 cm in front of leaves: 10.6 % with GTAO, 1.0 % now. It costs 0.2 ms (RTX 3070, Vulkan, Raster High, 1920 x 1080, no upscaler).
-  Tested with pictures from NoxRuntime, a check of every remembered value while digging, a mesh scene before and after (the same within two runs' difference) and NoxToolsTest; the user has not judged it yet.
-- **A project can switch Variable Rate Lighting (2026-12-26).** NoxEditor, **Project Settings > Rendering > Saved on top of the preset**. Tested in NoxRuntime and with NoxToolsTest; the row was not looked at in the editor.
-- **Hidden water and glass cost nothing in raster (2026-12-26).** See-through surfaces behind other things were fully lit before they were thrown away. The voxel world's water lies under the
-  whole land: 2.8 ms a frame before, 0.1 ms now, 95 to 135 frames a second (RTX 3070, Vulkan, Raster High, 1920 x 1080, no upscaler). Tested with pictures of the water before and after; mesh glass was not compared.
-- **A project can choose its upscaler (2026-12-26).** NoxEditor, **Project Settings > Rendering > Saved on top of the preset > Upscaler**: Off, Native, Quality, Balanced, Performance or Ultra Performance; NoxRuntime starts
-  with it too. Projects that leave it at **Preset's** are unchanged. `render.Feature rayreconstruction` switches DLSS Ray Reconstruction for comparisons. Tested in NoxRuntime and with NoxToolsTest; the new row was not yet looked at in the editor.
-- **Documents in one order (2026-12-26).** Open work is in `docs/Backlog.md`, finished work in `CHANGELOG.md`, how the engine works in `docs/Architecture.md`, every plan in
-  `docs/plans/` with its state in the map `docs/README.md`, old papers in `docs/archive/`. The technical pages name today's files again, 190 missing ones are in the file list, and
-  its links open the file on GitHub. `scripts/docs.py` writes the generated pages and finds dead links and missing files.
 
 <!-- end of news -->

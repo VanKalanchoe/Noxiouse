@@ -210,7 +210,7 @@ namespace Nox
 
     void Renderer::addRTReflectionPasses()
     {
-        if (m_frame.runPathTracer || !m_reflectionPipeline || uniformData.enableRTReflections == 0)
+        if (m_frame.runPathTracer || uniformData.enableRTReflections == 0 || !m_reflectionPipeline)
             return;
 
         const FrameGraphResources& resources = m_renderGraph.GetBlackboard().Get<FrameGraphResources>();

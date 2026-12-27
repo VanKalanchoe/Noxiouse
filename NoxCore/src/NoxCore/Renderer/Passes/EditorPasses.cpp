@@ -194,7 +194,7 @@ namespace Nox
             m_raycastsInFlight[frameIndex].push_back(std::move(m_raycastQueue[index].Callback));
         }
         m_raycastQueue.erase(m_raycastQueue.begin(), m_raycastQueue.begin() + count);
-        const bool traced = m_editorRaycastPipeline && resources.TLAS.IsValid();
+        const bool traced = resources.TLAS.IsValid() && m_editorRaycastPipeline;
         if (!traced)
         {
             std::vector<RaycastCallback> callbacks = std::move(m_raycastsInFlight[frameIndex]);

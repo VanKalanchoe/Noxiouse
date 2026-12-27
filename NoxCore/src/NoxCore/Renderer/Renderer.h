@@ -27,6 +27,7 @@
 #include "VirtualTextureStreamer.h"
 #include "NoxCore/Core/WorldUnits.h"
 #include "PostProcessSettings.h"
+#include "NoxCore/Project/ProjectRendererSettings.h"
 #include "CustomLitShaders.h"
 #include "StartupScreen.h"
 #include "MaterialGraph.h"
@@ -835,8 +836,8 @@ namespace Nox
         uint32_t getDrawnClusterCount() const { return m_clusterStats.drawnClusters; }
         uint32_t getDrawnTriangleCount() const { return m_clusterStats.drawnTriangles; }
         // EditorLayer Settings
-        void setDebugMode(uint32_t mode) { m_debugMode = mode; }
-        uint32_t getDebugMode() const { return m_debugMode; }
+        void setDebugMode(uint32_t mode); // (16-19 show ray tracing: none where it is not available)
+        uint32_t getDebugMode() const { return m_debugModeWanted; }
         void setTonemapMode(uint32_t mode) { m_tonemapMode = mode; }
         uint32_t getTonemapMode() const { return m_tonemapMode; }
         // The editor viewport's exposure compensation (stops), on top of the scene camera's.
@@ -871,15 +872,18 @@ namespace Nox
         // This master toggle changes the EFFECTIVE state of shadows/reflections too (both are
         // m_rayTracingEnabled && their own flag), even though it doesn't touch m_rayTracingShadows/
         // m_rayTracingReflections themselves -- so it needs the same history reset those do.
-        void setRayTracingEnabled(bool enabled)
-        {
-            if (m_rayTracingEnabled != enabled)
-            {
-                m_rayTracingEnabled = enabled;
-                m_renderGraph.ResetHistory(NRDHistoryKey);
-            }
-        }
-        bool getRayTracingEnabled() const { return m_rayTracingEnabled; }
+        // Asked for: it runs from the next frame when it is prepared, else once it is (prepareRayTracing). Never where it is not
+        // available.
+        void setRayTracingEnabled(bool enabled);
+        bool getRayTracingEnabled() const { return m_rayTracingWanted; }
+        bool isRayTracingActive() const { return m_rayTracingEnabled; } // this frame is ray traced
+        // Ray tracing in three steps, as in Unreal (RenderUtils.cpp, RenderUtilsInit): the project has it (Project Settings > Ray Tracing;
+        // off: its shaders are not even in the game), the graphics card can do it, and the player switches it on or off.
+        bool isRayTracingAvailable() const { return m_rayTracingSupported && m_rayTracingAllowed && !m_rayTracingFailed; }
+        bool isRayTracingSupported() const { return m_rayTracingSupported; } // by the graphics card
+        const char* getRayTracingUnavailableReason() const; // for the player and the maker; empty when it is available
+        void setRayTracingAllowed(bool allowed);            // the project's (ProjectConfig::RayTracing)
+        bool isRayTracingPreparing() const { return m_rayTracingPreparation != nullptr; }
         // Toggling this changes what the NRD shadow denoiser pass sees frame-to-frame (it's gated on
         // this flag -- see its call site in Renderer.cpp), so its temporal history needs a clean reset
         // on every transition, the same way every other denoiser-affecting setter in this file already
@@ -1163,8 +1167,8 @@ namespace Nox
         uint32_t getTlasInstanceCount() const { return m_gpuScene.GetTlasBuildCount(); }
         uint32_t getTlasCulledCount() const { return m_gpuScene.GetTlasCulledCount(); }
         uint32_t getEvictedBlasCount() const { return m_evictedBlasCount; }
-        void setPathTracingEnabled(bool enabled) { m_pathTracingEnabled = enabled; }
-        bool isPathTracingEnabled() const { return m_pathTracingEnabled; }
+        void setPathTracingEnabled(bool enabled);
+        bool isPathTracingEnabled() const { return m_pathTracingWanted; }
         // Path tracing is on (or its debug views) and its shaders are there: what the passes ask that path tracing replaces. While they
         // load, or when they could not be built, the hybrid renderer draws the whole image, shadows and all.
         bool isPathTracingShown() const
@@ -1359,6 +1363,9 @@ namespace Nox
         RenderQuality GetRecommendedQuality() const; // from this GPU's memory budget, its output resolution and DLSS
         static const char* GetQualityName(RenderQuality quality);
         static RenderQuality ParseQualityName(const std::string& name, RenderQuality fallback);
+        static bool IsRayTracedQuality(RenderQuality quality) { return quality >= RenderQuality::RayTracedLow && quality <= RenderQuality::RayTracedUltra; }
+        // The preset, or the raster one in its place where ray tracing is not available.
+        RenderQuality GetAvailableQuality(RenderQuality quality) const;
         // A project's setting (ProjectConfig::RenderQuality): "Auto" applies the recommended preset, a preset's name that preset,
         // anything else (Custom) leaves the settings as they are.
         void ApplyQualitySetting(const std::string& setting);
@@ -1658,6 +1665,7 @@ namespace Nox
         void createSwapChain();
         void createCompiler();
         void watchShader(const std::filesystem::path& path, const std::string& pipelineKey, std::function<void()> reloadFn);
+        void watchRayTracingShader(const std::filesystem::path& path, const std::string& pipelineKey, std::function<void()> reloadFn); // (once it is prepared)
 
         void createUnlitPipeline(bool forceCompile);
         void createTransparentLitPipeline(bool forceCompile);
@@ -1873,12 +1881,13 @@ namespace Nox
         // largest shaders created, about 1 GB for these on an 8 GB card, whether they ever run or not.
         void preparePathTracerPipeline();
         bool isPathTracingWanted() const { return m_pathTracingEnabled || m_debugMode == 18 || m_debugMode == 19; }
-        nri::Pipeline buildCustomLitDeferredPipeline(bool forceCompile, bool voxels); // (any thread; throws when it does not compile)
+        // `rays`: with ray tracing in it, or the version without (which never has the voxel world's boxes).
+        nri::Pipeline buildCustomLitDeferredPipeline(bool forceCompile, bool rays, bool voxels); // (any thread; throws when it does not compile)
         // `withGraphs`: its mesh stage with the material graphs too (a graph's World Position Offset: CustomLitShaders::ForwardMeshSourcePath).
-        static nri::PipelineDesc customLitDeferredDesc(bool forceCompile, bool voxels);
-        static nri::PipelineDesc customLitForwardDesc(bool forceCompile, bool withGraphs, const char* fragEntry, bool voxels);
+        static nri::PipelineDesc customLitDeferredDesc(bool forceCompile, bool rays, bool voxels);
+        static nri::PipelineDesc customLitForwardDesc(bool forceCompile, bool withGraphs, const char* fragEntry, bool rays, bool voxels);
         // `voxels` (all four): with the voxel world's boxes in their rays.
-        nri::Pipeline buildCustomLitForwardPipeline(bool forceCompile, bool withGraphs, const char* fragEntry, bool voxels);
+        nri::Pipeline buildCustomLitForwardPipeline(bool forceCompile, bool withGraphs, const char* fragEntry, bool rays, bool voxels);
         // The ray tracing passes with the material graphs' Opacity Mask in their alpha tests (material graph step 4c part 2): `wanted`
         // while a graph connects Opacity Mask and the variants are ready; their pipelines are created again whenever it or the graphs'
         // masks (MaterialGraphMasks.slang) changed. Main thread, waits for them (a graph build hands them over ready instead:
@@ -1890,18 +1899,32 @@ namespace Nox
             ShadowMask, DeferredLighting, RTAO, Reflection, ScreenProbeTrace, DDGIRadiance, ReSTIRDIFinalShading, ReSTIRGIInitial,
             ReSTIRPTInitial, ReSTIRPTTemporal, PathTracer, PathTracerCompute,
             // Their shaders trace too, without an alpha test a graph changes: in their voxel version or not.
-            ReSTIRGISpatial, EditorRaycast, VolumetricFogLight, Particles, ParticlesOIT, ParticlesAVBOITSplat, TransparentLit, TransparentLitOIT,
-            TransparentLitAVBOITSplat, VoxelForward, VoxelForwardNear, Count
+            ReSTIRGISpatial, EditorRaycast, VolumetricFogLight, Particles, TransparentLit, VoxelForward, VoxelForwardNear, Count
         };
         using RayTracingPassPipelines = std::array<nri::Pipeline, static_cast<size_t>(RayTracingPass::Count)>;
         static bool hasGraphVariant(RayTracingPass pass) { return pass < RayTracingPass::ReSTIRGISpatial; }
         // Its pipeline's description, with the graph variant of its shaders when `graphMasks` and their voxel version when `voxels` (the
         // create functions and the builds share it).
         static nri::PipelineDesc rayTracingPassDesc(RayTracingPass pass, bool graphMasks, bool voxels, bool forceCompile);
+        // The passes that light with rays or without (DeferredLighting, VolumetricFogLight, Particles, TransparentLit, VoxelForward[Near]):
+        // the same pass from the shaders without a ray query (assets/shaders/...Raster.slang) -- a shader with one anywhere in it needs a
+        // graphics card with ray tracing, whether the query runs or not.
+        static nri::PipelineDesc rasterPassDesc(RayTracingPass pass, bool forceCompile);
         nri::Pipeline& rayTracingPassPipeline(RayTracingPass pass);
+        void createRayTracingPass(RayTracingPass pass, bool forceCompile); // its pipeline (nothing while ray tracing is not prepared)
+        // A pipeline only ray tracing needs whose shader traces nothing itself (resampling, blending, denoiser guides).
+        nri::Pipeline createRayTracingHelper(nri::PipelineDesc desc);
+        void createRayTracingHelpers();
+        void createEmissiveGridPipelines();
+        // Ray tracing switched on in a program that started without it: everything it needs is built on worker threads, the picture stays as
+        // it is until then. Main thread, once a frame while it is wanted.
+        void prepareRayTracing();
+        // What is asked for (m_rayTracingWanted, m_pathTracingWanted, m_debugModeWanted) into what the frames do.
+        void applyRayTracingState();
+        void createDenoiser(); // NRD at the render size (once ray tracing is prepared)
         // All of them built and ready to bind (in parallel; any thread; throws when one does not build): those with a graph variant, and
         // with `all` the others too (they change with the voxel version only).
-        RayTracingPassPipelines buildRayTracingPassPipelines(bool graphMasks, bool voxels, bool all);
+        RayTracingPassPipelines buildRayTracingPassPipelines(bool graphMasks, bool voxels, bool all, bool voxelWorld = false);
         // Swapped in (main thread): what the GPU may still run waited for, the path tracer's shader table baked for its new pipeline.
         void installRayTracingPassPipelines(RayTracingPassPipelines pipelines, bool graphMasks, uint64_t masksHash);
         // The voxel world in the ray tracing scene (VX11): every pass that traces runs its voxel version while the scene has voxel boxes and
@@ -1937,17 +1960,32 @@ namespace Nox
         {
             return std::any_of(m_lightBufferObjects.begin(), m_lightBufferObjects.end(), [](const shaderio::LightData& light) { return light.position.w >= 2.5f; });
         }
-        // The forward shader into the order-independent transparency's targets: the variant without ray queries while nothing traces.
-        const nri::Pipeline* forwardOITPipeline() const
+        // Whether this frame's shadows of the sun and the lights are rays (the particles', the fog's).
+        bool shadowsTraceRays() const { return uniformData.enableRTShadows != 0 && uniformData.tlasDeviceAddress != 0; }
+        // The version with rays while the frame traces (`traces`) and it is there, else the one without. (`traces` first: while ray tracing is
+        // being prepared on another thread, the traced pipelines are that thread's.)
+        static const nri::Pipeline& tracedOr(bool traces, const nri::Pipeline& traced, const nri::Pipeline& raster)
         {
-            return (!forwardTracesRays() && m_transparentLitOITNoRTPipeline) ? &m_transparentLitOITNoRTPipeline : &m_transparentLitOITPipeline;
+            return traces && traced ? traced : raster;
+        }
+        const nri::Pipeline& particlePipeline() const { return tracedOr(shadowsTraceRays(), m_particleTracedPipeline, m_particlePipeline); }
+        const nri::Pipeline& voxelForwardPipeline(bool nearBricks) const
+        {
+            return nearBricks ? tracedOr(forwardTracesRays(), m_voxelForwardNearTracedPipeline, m_voxelForwardNearPipeline)
+                              : tracedOr(forwardTracesRays(), m_voxelForwardTracedPipeline, m_voxelForwardPipeline);
         }
         // The forward shader for lit surfaces: its Custom Lit variant while the project has Material Shaders (it shades every other
         // material as the plain one does), else the plain one.
         const nri::Pipeline* forwardLitPipeline() const
         {
-            const bool needsRT = forwardTracesRays();
-            const bool fastPath = !needsRT && !m_virtualTextures.HasRegisteredTextures();
+            if (forwardTracesRays())
+            {
+                if (m_transparentLitCustomTracedPipeline)
+                    return &m_transparentLitCustomTracedPipeline;
+                if (m_transparentLitTracedPipeline && !m_transparentLitCustomPipeline)
+                    return &m_transparentLitTracedPipeline;
+            }
+            const bool fastPath = !m_virtualTextures.HasRegisteredTextures();
             const bool needsAreaLights = frameHasAreaLights();
             const bool needsSceneGI = uniformData.screenGITextureIndex != 0xFFFFFFFF || uniformData.enableDDGI != 0;
             const bool needsLocalShadows = uniformData.localShadowsReference != 0 && uniformData.localShadowLightViewsReference != 0;
@@ -2181,13 +2219,13 @@ namespace Nox
         std::unordered_map<std::string, std::function<void()>> m_pendingReloads;
         nri::ShaderCompiler m_shaderCompiler{};
         nri::Pipeline m_unlitPipeline{};
-        nri::Pipeline m_transparentLitPipeline{};
+        nri::Pipeline m_transparentLitPipeline{};       // (without rays, as every one not named Traced)
+        nri::Pipeline m_transparentLitTracedPipeline{}; // ray traced shadows, reflections and refraction
         nri::Pipeline m_transparentLitNoRTPipeline{};
         nri::Pipeline m_transparentLitRasterLeanPipeline{};
         // The same fragments into the order-independent transparency targets (accumulation, revealage, entity IDs).
         nri::Pipeline m_unlitOITPipeline{};
         nri::Pipeline m_transparentLitOITPipeline{};
-        nri::Pipeline m_transparentLitOITNoRTPipeline{};
         nri::Pipeline m_oitCompositePipeline{};
         nri::Pipeline m_presentPipeline{};
         nri::Pipeline m_computePipeline{};
@@ -2198,7 +2236,7 @@ namespace Nox
         // G-Buffer
         GBufferResolvePipelines m_gbufferPipelines;
         // PBR
-        nri::Pipeline m_deferredLightingPipeline{};
+        nri::Pipeline m_deferredLightingTracedPipeline{}; // a frame with ray traced shadows of the other lights
         nri::Pipeline m_deferredLightingNoRTPipeline{};
         nri::Pipeline m_deferredLightingRasterLeanPipeline{};
         nri::Pipeline m_deferredLightingRasterPlainPipeline{};    // without rays: the pixels of the plain model ...
@@ -2490,6 +2528,7 @@ namespace Nox
         nri::Pipeline m_voxelMaskPipeline;        // the selection mask while the voxel world is selected
         nri::Pipeline m_voxelForwardPipeline;     // the forward views (extra viewports, reflection probe faces): lit as meshes are
         nri::Pipeline m_voxelForwardNearPipeline;
+        nri::Pipeline m_voxelForwardTracedPipeline, m_voxelForwardNearTracedPipeline;
         nri::Pipeline m_voxelUnlitPipeline;       // an unlit extra view: the base colours
         nri::Pipeline m_voxelUnlitNearPipeline;
         // The surface bricks seen from points -- a local light's position, a probe's centre (VX3): per point, its culling (Voxel.slang
@@ -2620,6 +2659,7 @@ namespace Nox
         std::vector<void*> m_particleBuffersMapped;
         uint64_t m_particleBufferCapacity = 0;
         nri::Pipeline m_particlePipeline;
+        nri::Pipeline m_particleTracedPipeline; // lit particles with a shadow ray to the sun
         nri::Pipeline m_particleOITPipeline; // alpha-blended particles into the OIT targets
         // AVBOIT (Passes/AVBOITPasses.cpp): the prepasses' fragment stages (occupancy, splat) of the transparent lit / unlit meshes and
         // the particles, the depth warp and the integration; its buffers and volume (sized for the render size and slices).
@@ -2833,7 +2873,9 @@ namespace Nox
         nri::Pipeline m_sceneOutlinePipeline;
         // Custom Lit (CustomLitShaders.h): the deferred lighting and the forward shader compiled with the project's Material Shaders.
         nri::Pipeline m_customLitPipeline;
+        nri::Pipeline m_customLitTracedPipeline; // (with ray tracing only, as the next)
         nri::Pipeline m_transparentLitCustomPipeline;
+        nri::Pipeline m_transparentLitCustomTracedPipeline;
         nri::Pipeline m_transparentLitCustomNoRTPipeline;
         nri::Pipeline m_transparentLitCustomRasterLeanPipeline;
         std::vector<std::string> m_customLitPaths; // slot -> Material Shader path ("" : none), as the pass's pipeline in use has them
@@ -2845,9 +2887,11 @@ namespace Nox
             std::future<void> Task;
             std::mutex Mutex;
             nri::Pipeline Deferred;
+            nri::Pipeline DeferredTraced; // (this and ForwardTraced with ray tracing only)
             nri::Pipeline Forward;
             nri::Pipeline ForwardNoRT;
             nri::Pipeline ForwardRasterLean;
+            nri::Pipeline ForwardTraced;
             bool DeferredDone = false;
             bool ForwardDone = false;
             bool Failed = false;
@@ -2903,6 +2947,7 @@ namespace Nox
         // Volumetric fog: the froxel lighting (two, last frame's read while this frame's is written), the integrated volume, their
         // storage slots, the grid they were made for.
         nri::Pipeline m_volumetricFogLightPipeline;
+        nri::Pipeline m_volumetricFogLightTracedPipeline;
         nri::Pipeline m_volumetricFogIntegratePipeline;
         std::array<Ref<Texture2D>, 2> m_fogLighting;
         std::array<uint32_t, 2> m_fogLightingStorage{ ~0u, ~0u };
@@ -3203,7 +3248,8 @@ namespace Nox
         bool m_frozenDone = false;
 
         // EditorLayer Settings
-        uint32_t m_debugMode = 0;
+        uint32_t m_debugMode = 0;       // what the frames show
+        uint32_t m_debugModeWanted = 0; // (a ray tracing view waits until ray tracing is prepared)
         uint32_t m_tonemapMode = 3; // ACES Filmic with exposure boost (ACES_Hill_ExposureBoost, matching UE 5.8 brightness)
         float m_viewportExposureCompensation = 0.0f;
         float m_manualEV100 = 2.0f; // DefaultManualEV100 (Components.h)
@@ -3685,7 +3731,31 @@ namespace Nox
         void updateSceneAccelerationStructure(uint32_t currentFrameIndex);
         void BuildSceneAccelerationStructure(nri::CommandBuffer& cmd);
 
-        bool m_rayTracingEnabled = false;
+        bool m_rayTracingEnabled = false; // this frame: asked for, available and prepared (applyRayTracingState)
+        bool m_rayTracingWanted = false;
+        bool m_pathTracingWanted = false;
+        bool m_rayTracingSupported = false; // the graphics card's ray queries
+        bool m_rayTracingAllowed = true;    // the project's setting
+        bool m_rayTracingReady = false;     // every pipeline it needs is there; until then only prepareRayTracing's threads touch them
+        bool m_rayTracingFailed = false;    // they could not be built: not tried again
+        struct RayTracingPreparation // prepareRayTracing: what it was begun for, and what it built
+        {
+            std::future<void> Task;
+            std::chrono::steady_clock::time_point Began;
+            bool GraphMasks = false;
+            uint64_t GraphMasksHash = 0;
+            bool Voxels = false;
+            bool VoxelWorld = false;
+            uint64_t CustomLitVersion = 0;
+            RayTracingPassPipelines Passes;
+            nri::Pipeline CustomLit;
+            nri::Pipeline TransparentLitCustom;
+        };
+        std::unique_ptr<RayTracingPreparation> m_rayTracingPreparation;
+        // A ray traced quality preset picked before ray tracing is prepared: the picture keeps the one it has and changes once, complete.
+        RenderQuality m_appliedQuality = RenderQuality::Custom; // the preset picked last (GetCurrentQuality)
+        RenderQuality m_qualityWhenReady = RenderQuality::Custom;
+        ProjectRendererSettings m_settingsWhenReady;
         bool m_rayTracingShadows = false;
         bool m_rayTracingReflections = false;
         bool m_pathTracingEnabled = false;

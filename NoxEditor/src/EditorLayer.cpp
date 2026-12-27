@@ -657,6 +657,7 @@ namespace Nox
         m_EditorCamera.ApplyWorldUnitDefaults();
         if (m_Renderer && project)
         {
+            m_Renderer->setRayTracingAllowed(project->GetConfig().RayTracing);
             m_Renderer->ApplyQualitySetting(project->GetConfig().RenderQuality);
             m_Renderer->ApplyProjectRendererSettings(project->GetConfig().Renderer);
         }

@@ -56,6 +56,7 @@ namespace Nox
         std::filesystem::path CacheFolder; // the shader cache the files go into (those already there are kept)
         bool Vulkan = true;
         bool D3D12 = false;
+        bool RayTracing = true;            // the project has ray tracing (ProjectConfig::RayTracing); off: none of the shaders only it needs
         bool MaterialShaders = false;      // the project has Material Shaders ...
         bool MaterialGraphs = false;       // ... material graphs (their generated sources are written: CustomLitShaders::WriteGenerated) ...
         bool RayTracedGraphs = false;      // ... that rays see

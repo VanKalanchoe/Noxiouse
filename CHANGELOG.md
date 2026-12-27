@@ -5,6 +5,14 @@ What was finished, newest first: one entry per feature or fix, in words for the 
 
 ## December 2026
 
+- **Ray tracing is a choice of the project, the graphics card and the player (2026-12-27).** New: **Project Settings > Rendering > Ray Tracing**. Off: the packaged game leaves its shaders out, and ray traced
+  presets run as raster ones. On: the game asks the graphics card at the start and prepares ray tracing only when the quality needs it; a player who switches it on later keeps the old picture until it is
+  ready. A graphics card without ray tracing now runs the engine; before, it was refused. Scripts: `GameSettings.SupportsRayTracing`, `GameSettings.IsPreparingRayTracing`, and `QualityLevels` lists only what can run.
+  Flappy Bird (Raster Low, 1280 x 720, no upscaler, RTX 3070): shaders 16.1 MB before, 7.8 MB with it off; pipelines at the start 169 before, 128 now; memory 2,480 MB before, 2,030 MB now.
+  Nightfall (3D) is 438 MB exported with it, 370 MB without. Switching it on in the running game took 0.4 s on Vulkan and 3.3 s on DirectX 12 with a first compile, with one longer frame (0.15 s in Closing Time).
+  Tested with NoxToolsTest, NoxNetTest, both games exported, and Nightfall on Vulkan (validation: no message) and DirectX 12, also as a card without ray tracing (`NOXRHI_NO_RAY_TRACING=1`).
+  Not tested: a real card without ray tracing, an AMD card, the new row on screen.
+
 - **Package Game makes a real release build (2026-12-27).** A game is now one `.exe` and a `Data` folder. The program is built for players (no console, no test statistics); shaders are compiled from
   their sources without a graphics card and read straight from the pack; `.wav` and `.flac` become Ogg Vorbis; what the game offers (DLSS, Steam Audio, multiplayer, DirectX 12, .NET) is a project
   setting, no longer what the packaging computer can do. New command: `NoxEditor --package <project.nproj> --output=<folder>`. After packaging, **Before You Release** lists what the licences ask,

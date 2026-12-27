@@ -1098,7 +1098,7 @@ namespace Nox
     {
         const bool litOnly = blend != TransparentBlend::Over;
         // (Order-independent transparency: a Custom Lit surface is lit as Default Lit there -- the OIT variant has no Custom Lit build.)
-        const nri::Pipeline* litPipeline = oit ? forwardOITPipeline() : forwardLitPipeline();
+        const nri::Pipeline* litPipeline = oit ? &m_transparentLitOITPipeline : forwardLitPipeline();
         const nri::Pipeline* unlitPipeline = oit ? &m_unlitOITPipeline : &m_unlitPipeline;
         if (!unlitPipeline || !litPipeline || !hasTransparentDraws())
             return;
@@ -1370,7 +1370,7 @@ namespace Nox
                 [this, res = &resources, batches = std::move(batches), drawBatch](RGPassContext& context)
                 {
                     nri::CommandBuffer& cmd = context.Cmd();
-                    cmd.bindPipeline(NRI_PIPELINE_BIND_POINT_GRAPHICS, m_particlePipeline);
+                    cmd.bindPipeline(NRI_PIPELINE_BIND_POINT_GRAPHICS, particlePipeline());
                     cmd.setCullMode(NRI_CULL_MODE_NONE);
                     cmd.setDepthTestEnable(false);
                     cmd.setDepthWriteEnable(false);
@@ -1440,7 +1440,7 @@ namespace Nox
     {
         FrameGraphResources& resources = m_renderGraph.GetBlackboard().Get<FrameGraphResources>();
         // Debug mode 17 draws the DDGI irradiance atlas written this frame on the probe spheres.
-        const bool drawProbes = m_ddgiDebugSpheresPipeline && m_debugMode == 17 && m_frame.ddgiAdded;
+        const bool drawProbes = m_debugMode == 17 && m_frame.ddgiAdded && m_ddgiDebugSpheresPipeline;
         const bool hasDraws = resources.CameraDraws.Commands.IsValid();
 
         const shaderio::PushConstantSkybox skyboxSun = makeSkyboxSunPush();
