@@ -48,6 +48,9 @@ Rules only. What exists and how it works: `docs/Architecture.md`. What is open: 
   user: "push to main directly" -- no side branches in the libraries; this session's proxy cannot delete remote branches), then
   commit the engine's new submodule pointer together with the engine change (stage that submodule on purpose, nothing else under
   `NoxCore/vendors`).
+- **Systems are built the proven way, never for the sake of being done** (the user, 2026-12-27): before building or changing one, look up how Unreal, Godot
+  or the library's own documentation do it, write down the source and the choice, and prove the result with a test and measured numbers. The steps are in both
+  skills, section *Before building or changing a system*.
 - **Never half-baked.** When something does not work the right way, or the right fix is unclear, **ask the user** instead of shipping a
   partial fix or a workaround.
 - Do not change `Renderer::createTextureImage` / `TEXTURE_PATH_FOX` (loads `assets/models/Fox/Texture.png` at every start) unless the

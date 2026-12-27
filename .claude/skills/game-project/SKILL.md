@@ -40,6 +40,16 @@ Then commit in the game's own git, `Design.md` in the same commit as the work it
 - Game files never go into the engine's git. An engine change made for the game is committed there on its own, and
   `Design.md` names it with its commit, or says that it is not committed yet.
 
+## Before building or changing a system
+
+The user's rule (2026-12-27): never build a system just to have it done. It is built the way that is proven to work well in other engines.
+
+1. **Look it up first:** how Unreal, Godot and, where it fits, Unity, id Tech or the library's own documentation solve it. Read the source, the documentation or a talk; do not go from memory.
+2. **Write down** in the plan or `Design.md`: who does it how, with the link, which way was chosen and why it fits here, and what is different from theirs.
+3. **Build the whole thing**, no "works for now". When the right way is much bigger or changes a decision, ask the user before building less.
+4. **Prove it:** a test that would fail if it were wrong, and numbers measured before and after. For memory: the budget, the peak and what happens when it runs out. For speed: the slow frames, not only the average.
+5. What is not proven is named as not proven.
+
 ## Every asset keeps its editable project file
 
 The user opens and changes the assets themselves later. So whatever program makes an asset, its own project file is saved in the game's
