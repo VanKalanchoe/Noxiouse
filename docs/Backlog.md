@@ -82,7 +82,7 @@ without NoxUI). UI Studio has no fields yet for a picture's region, nine-slice, 
 | Name | What | Today |
 |---|---|---|
 | C1 | A `Console.ini` per project and the `~` console in NoxRuntime | Console in the editor, `--exec`, MCP, C# `[ConsoleCommand]` |
-| C3 | More work without a window. Suggested order: package a game, build scripts, load every scene and report missing assets, run a scene for N frames and save pictures and times | Built: `--import`, `--import-new`. **The user picks which come next** |
+| C3 | More work without a window. **Next, the user's choice (2026-12-27): package a game from the command line.** After it: build scripts, load every scene and report missing assets, run a scene for N frames and save pictures and times | Built: `--import`, `--import-new`. Packaging starts only from **File > Package Game** or MCP; `PackageJob::Start` asks the renderer which compiled shaders are current, so without a window it needs that answer another way |
 | C4 | Script-built meshes: a colour per vertex | one colour per mesh |
 | S2 | Script fields that name an asset (`[Expose] Texture`), and scripts found by an ID instead of the class name | exposed fields: numbers, text, vectors, entities, enums |
 | S1 | A C# class generated per material graph, so a wrong parameter name is a compile error | by name. On hold until the material system settles |
@@ -98,6 +98,7 @@ without NoxUI). UI Studio has no fields yet for a picture's region, nine-slice, 
 | N6-L | A dedicated server without renderer, also on Linux | the server is NoxRuntime without a window and links everything |
 | N6-S | Steam: relay, lobbies, invites, server login | needs the Steamworks SDK (your login) and two Steam accounts |
 | R12 | Scenes and prefabs as binary files in a packaged game | text, only world cells are binary. Measure first |
+| R36 | A smaller packaged game. Flappy Bird is about 285 MB, about 12 MB of it the game itself (counted from the packager's rules, 2026-12-27) | Everything ships unless switched off by hand (DLSS, Ray Reconstruction, NRD, networking: about 140 MB); Steam Audio (50 MB) always; the shaders of every render path, also for a 2D game (about 37 MB packed); sounds as they are (WAV, FLAC); cooked textures uncompressed in the pack; the engine's `.slang` sources |
 | T1 | Tests on macOS in GitHub's builds; tests that draw pictures there | Windows only, no graphics card |
 | R31 | An installer for the editor | `cmake --install` makes a folder |
 | R34 | The cabin of VoxelWorld is very dark and red inside in Ray Traced High | Seen 2026-12-26 once the voxel versions of the ray tracing passes run; the same with open windows, so not from the glass. Raster High is much lighter. Not looked into |
