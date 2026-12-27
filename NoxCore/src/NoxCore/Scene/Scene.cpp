@@ -1762,6 +1762,7 @@ namespace Nox
         }
         // The player's settings (Settings.yaml in the player's folder): read once per Play; the master volume set on the new mix.
         PlayerSettings::BeginPlay();
+        Renderer::ReserveMemoryAfterLoading();
         // The player's input actions: the project's default contexts and saved key bindings, before scripts start (they add
         // contexts in OnCreate). Started once per Play: a scene change keeps the contexts (EditorLayer / RuntimeLayer end it).
         InputSystem::BeginPlay();
@@ -2282,7 +2283,8 @@ namespace Nox
         const CameraComponent& component = m_Registry.get<CameraComponent>(camera);
         if (component.Camera.GetProjectionType() != SceneCamera::ProjectionType::Perspective || (component.FirstPersonFOV <= 0.0f && component.FirstPersonScale == 1.0f))
             return glm::dmat4(1.0);
-        return FirstPersonTransform(m_Registry.get<WorldTransformComponent>(camera).WorldMatrix, component.Camera.GetPerspectiveVerticalFOV(),
+        // (as it is now: a script that moved the camera this frame asks where the muzzle of its weapon is drawn)
+        return FirstPersonTransform(CurrentWorldMatrix(camera), component.Camera.GetPerspectiveVerticalFOV(),
                                     glm::radians(component.FirstPersonFOV), component.FirstPersonScale);
     }
 

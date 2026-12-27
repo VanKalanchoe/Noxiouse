@@ -499,6 +499,10 @@ namespace Nox
         // moment -- and what captures that moment (the light probes) keeps it.
         if (IsTextureStillLoading(material.EmissiveTexturePath, packed.emissiveTextureIndex))
             packed.emissiveFactor = glm::vec3(0.0f);
+        // A blended surface's base color texture says where it is see-through: nothing of it until it is there, or a flame's or a glass's
+        // whole card stands in the picture as a solid sheet for a moment.
+        if (material.Mode == AlphaMode::Blend && IsTextureStillLoading(material.BaseColorTexturePath, packed.baseColorTextureIndex))
+            packed.baseColorFactor.a = 0.0f;
         packed.emissiveTextureSet = material.EmissiveTextureSet;
         packed.emissiveStrength = material.emissiveStrength;
         packed.transmissionFactor = material.TransmissionFactor;
@@ -6396,13 +6400,12 @@ namespace Nox
                 addDeferredLightingPass();
                 addVfxDecalPass(); // Projected VFX decals (step V3a) onto opaque surfaces before transparents & particles
                 addVfxSimulatePass(); // GPU compute particles (step V1): simulates and appends indirect batches before AVBOIT / Forward 3D / Particles
-                addForward3DPass();
+                addForward3DPass(); // (with addSSRHistoryPass between the solid scene and the transparent surfaces)
                 addParticlePass(); // the alpha-blended ones into the OIT targets (with OIT), then their resolve, then the rest
                 addVfxMeshParticlePass(); // GPU-instanced 3D mesh particles (step V3b)
                 addVfxRibbonPass(); // Camera-facing VFX ribbons, trails & lightning beams (step V3a)
                 addHeterogeneousVolumePass(); // Heterogeneous .nvdb / OpenVDB volume ray-marcher (step N2)
                 addVfxDistortionPass(); // Screen-space shockwaves, heat haze & portal warping (step V3b)
-                addSSRHistoryPass(); // the lit scene the SSR reflect next frame
                 addSceneOutlinePass(); // outlines (Post Process Volume) into the lit scene, before TAA / DLSS smooth them
                 addDLSSPass();
                 addTAAPass();
@@ -7522,6 +7525,18 @@ namespace Nox
         m_memoryBudget.SetCommitted(MemoryCategory::Textures,
                                     textures > pool.GetTextureMemory() ? textures - pool.GetTextureMemory() : 0,
                                     textures > pool.GetTextureMemory() ? textures - pool.GetTextureMemory() : 0);
+    }
+
+    void Renderer::ReserveMemory(bool loading)
+    {
+        m_framesWithoutLoads = loading ? 0 : m_framesWithoutLoads + 1;
+        if (!s_reserveMemory || m_framesWithoutLoads < 60)
+            return;
+        s_reserveMemory = false;
+        const auto blocks = [&] { uint64_t bytes = 0; for (const nri::MemoryHeapStats& heap : m_device.getMemoryStats()) bytes += heap.deviceLocal ? heap.blockBytes : 0; return bytes >> 20; };
+        const uint64_t before = blocks();
+        m_device.reserveMemory();
+        NOX_CORE_INFO("Video memory after loading: {} MB, with a reserve for later {} MB", before, blocks());
     }
 
     void Renderer::sampleMemoryStats()

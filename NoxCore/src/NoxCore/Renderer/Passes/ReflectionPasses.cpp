@@ -472,7 +472,10 @@ namespace Nox
         if (!resources.SSRHistory[0].IsValid() || m_frame.restirPTActive || m_frame.pathTracerActive || !resources.HDRScene.IsValid())
             return;
 
-        // This frame's lit scene (opaque, sky, transparent, particles) and its 2x2-average mips into the other slot, for next frame.
+        // This frame's lit scene (opaque, unlit, sky) and its 2x2-average mips into the other slot, for next frame. Without transparent
+        // surfaces and particles: a reflection's or a bounce's ray hits the solid surface in the depth buffer, and what floats before that
+        // pixel is not its light -- a muzzle flash made the walls and figures behind it glow, and the floor under them. (The ray traced
+        // reflections pass blended surfaces too.)
         const uint32_t writeIndex = 1 - m_ssrHistoryIndex;
         const RGTexture target = resources.SSRHistory[writeIndex];
         const RGTexture source = resources.HDRScene;

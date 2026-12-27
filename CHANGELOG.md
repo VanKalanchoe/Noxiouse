@@ -15,6 +15,22 @@ What was finished, newest first: one entry per feature or fix, in words for the 
 - **Clicks in the viewport belong to the game during Play (2026-12-27).** While playing in NoxEditor, a left click or drag in the viewport no longer selects entities or draws a selection
   box, as in Unreal's Play In Editor. What was selected before stays selected, and the Scene Hierarchy still selects.
 
+- **A muzzle flash no longer lights up what is behind it (2026-12-27).** Flames, smoke and other see-through surfaces glowed on figures, walls and floors behind them for a moment, because screen-space reflections and
+  screen-space GI read them out of the last picture. Both now read the picture before anything see-through is drawn. Tested with 30 pictures each with DLSS and with TAA while firing and strafing
+  in Closing Time (RTX 3070, Vulkan, Raster High, 1920 x 1080). Not compared: scenes with refracting glass or order-independent transparency, whose order of drawing is the old one.
+- **See-through surfaces stay invisible until their texture is loaded (2026-12-27).** A Blend material was drawn as a solid card for the first frames. Tested with the same pictures: no card left.
+- **No stutter when a game needs more video memory while it runs (2026-12-27).** Windows holds the graphics card up for 20 to 50 ms while it hands out a new block. Once everything a started scene loads is there, the renderer
+  now keeps 384 MB ready for later (`Renderer::ReserveMemory`, NoxRHI's `Device::reserveMemory`). In Closing Time the game asked for no new block during 40 s of play that needed three before (RTX 3070, Vulkan). Direct3D 12 does
+  not do this yet (R38). The reserve goes back when the card is full, before anything lands in the computer's slower memory, and when Windows lowers the budget: NoxRHI's `MemoryReserveTest` shows it on a
+  card made small (`NOXRHI_VK_MEMORY_LIMIT_MB=2048`: 255 textures of 8 MB and 11 of 160 MB fit, with and without the reserve). How VMA, Godot and Unreal do it is in NoxRHI's README.
+- **Direct3D 12 no longer ends after a minute in a moving scene (2026-12-27).** *Descriptor heap exhausted!*: lists with an entry for each drawn thing change their size almost every frame, and the render
+  graph's pool only used a buffer again that had exactly the same size. So it made new ones all the time, two descriptors each, on Vulkan too (without the crash). Sizes now go up in steps, and at most
+  512 unused textures and buffers are kept (NoxRHI, `ResourcePoolTest`: 12 buffers in 3000 frames on Vulkan and Direct3D 12).
+- **Sound effects can use recordings (2026-12-27).** A layer in an `.nsfx` file may be a sound file: a part of it, slower or faster, with the same envelope, filters and variants as the made sounds. Tested with NoxAudioTest and Closing
+  Time's 41 fight sounds.
+- **Sound no longer makes the picture stutter (2026-12-27).** The scene that sound rays run through is now built on a thread of its own. While things move or appear, the game waited up to 48 ms for it before; now a frame
+  spends 0.06 ms on it with 3000 meshes (longest 0.21 ms), and a wall that moved is heard after 62 ms. Nox Stats and the profiler show NoxAudio's own parts. Tested with NoxAudioTest and in Closing Time.
+- **`Camera.ToFirstPerson` follows a camera moved in the same frame (2026-12-27).** A muzzle flash or tracer placed with it from a script no longer lies one frame behind the weapon while turning or strafing. Tested with pictures in Closing Time.
 - **Reflecting glass in a voxel world no longer crashes ray tracing (2026-12-27).** With glass that reflects (a mesh with transmission) in a scene with a voxel world, Ray Traced High lost the graphics
   device a few seconds after start. The voxel ray code now picks x, y and z without branches; raster and meshes keep their code. Tested in NoxRuntime (RTX 3070, driver 610.88, Vulkan, Ray Traced High,
   1920 x 1080): four glass panes around the player crashed after 5 s before and run 60 s now, and five test versions of the shader that crashed run 40 s each. The picture is the same within its noise.

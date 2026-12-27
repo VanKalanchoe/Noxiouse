@@ -1466,6 +1466,11 @@ namespace Nox
         const bool rrBeforeTransparency = refraction && !oit && uniformData.rayReconstructionActive != 0 && m_rrGuidesPipeline;
         m_frame.rrColorBeforeTransparency = rrBeforeTransparency;
 
+        // The transparent surfaces in a pass of their own where next frame's screen-space reflections and bounce light keep the scene without
+        // them (addSSRHistoryPass). The editor's overlays are drawn after them in the same pass: with those on, all stay in one.
+        const bool transparentsApart = !pathTraced && !refraction && !oit && !m_wireframeOverlay && !drawProbes && hasDraws && hasTransparentDraws() &&
+                                       resources.SSRHistory[0].IsValid();
+
         // Shared setup of the passes that draw over the lit scene.
         auto declareForward = [this](RGBuilder& builder, bool lit) { declareForwardInputs(builder, lit); };
 
@@ -1493,7 +1498,7 @@ namespace Nox
                 if (backgroundExposure.IsValid())
                     builder.Read(backgroundExposure);
             },
-            [this, backgroundExposure, res = &resources, drawProbes, skyboxSun, hasDraws, refraction, oit, pathTraced](RGPassContext& context)
+            [this, backgroundExposure, res = &resources, drawProbes, skyboxSun, hasDraws, refraction, oit, pathTraced, transparentsApart](RGPassContext& context)
             {
                 nri::CommandBuffer& cmd = context.Cmd();
                 const uint32_t totalDDGIProbes = m_frame.totalDDGIProbes;
@@ -1565,7 +1570,7 @@ namespace Nox
                 }
 
                 // C. TRANSPARENT FORWARD PASS (Back-to-front sorted, Alpha Blending), here unless glass needs the scene first.
-                if (hasDraws && !refraction && !oit && !pathTraced)
+                if (hasDraws && !refraction && !oit && !pathTraced && !transparentsApart)
                 {
                     // Whichever of SSAO/RTAO ran this frame (never both -- see Renderer::m_ssaoEnabled), for the
                     // specular occlusion approximation in Material_TransparentLit_Mesh.slang; every other consumer
@@ -1630,6 +1635,23 @@ namespace Nox
                     nri::drawMeshTasks(cmd, totalDDGIProbes, 1, 1);
                 }
             });
+
+        addSSRHistoryPass();
+        if (transparentsApart)
+            m_renderGraph.AddPass("Forward Transparent", RGPassFlags::Raster,
+                [&](RGBuilder& builder)
+                {
+                    builder.ColorTarget(resources.HDRScene, NRI_LOAD_OP_LOAD, NRI_STORE_OP_STORE);
+                    declareForward(builder, true);
+                    if (resources.TransparentSceneDepth.IsValid())
+                        builder.Read(resources.TransparentSceneDepth);
+                },
+                [this, res = &resources](RGPassContext& context)
+                {
+                    MeshletDrawCursor cursor = beginMeshletDraws(context, res->CameraDraws);
+                    cursor.references.ssaoTextureIndex = m_frame.ssaoAdded ? context.Slot(res->SSAO) : 0xFFFFFFFF;
+                    drawForwardTransparent(context.Cmd(), context, res->CameraDraws, cursor);
+                });
 
         if (!refraction && !oit)
             return;

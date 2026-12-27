@@ -1434,6 +1434,10 @@ namespace Nox
         // Whether a published mesh is in the ray tracing scene yet (its BLAS built in a frame: until then its instances draw but rays
         // miss them). VX7: a voxel part's old mesh stays traced until its new one is.
         bool IsMeshRayTraced(const MeshHandle& handle) const;
+        // Once everything that a started scene loads is there, a block of video memory is kept ready: what the game needs later does not
+        // wait for the system (a frame of 20 to 50 ms).
+        static void ReserveMemoryAfterLoading() { s_reserveMemory = true; }
+        void ReserveMemory(bool loading);
         uint64_t GetCompletedUploadValue() const { return m_uploads.GetCompletedValue(); }
         // Meshes that draw but are not ray traced yet (their BLAS waits for a frame's build budget).
         size_t GetPendingBlasBuilds() const { return m_blasBuilds.size(); }
@@ -2145,6 +2149,8 @@ namespace Nox
         void createLightBuffer(uint64_t bufferSize);
         void updateLightBuffer(uint32_t currentImage);
         void sampleMemoryStats();
+        static inline bool s_reserveMemory = false;
+        uint32_t m_framesWithoutLoads = 0;
         // What each category holds of the device budget, from the systems that own the memory (§5.8.3).
         void updateMemoryBudget();
 

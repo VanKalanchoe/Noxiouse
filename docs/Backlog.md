@@ -31,6 +31,7 @@ Plan: `Raster_Performance_Plan_2026-12.md`. RTX 3070, 2560 x 1392, Raster High (
 | R16 | Shaders compile in order of need: first the one most others wait for | One file is named by hand on Vulkan and Metal; Direct3D 12 ignores it |
 | R17 | Direct3D 12 as fast as Vulkan (64 against 104-108 FPS) | **On hold** by the user until Microsoft's shader model takes SPIR-V; it only has to run and look the same |
 | R24 | More passes on the async compute queue: sky tables, particles, skinning, light grid | On it today: DDGI blending, emissive light lists, shadow denoising |
+| R38 | Direct3D 12 keeps video memory ready after loading, as Vulkan does (no frame of 20 to 50 ms when a game needs more) | `Device::reserveMemory` does nothing there |
 | R25 | Slang's `ImmutablePtr` for buffers a shader only reads | A tip from Vulkan developers, not tried or measured |
 | R26 | Even frame times with `VK_EXT_present_timing` | `FramePacer` works without it |
 

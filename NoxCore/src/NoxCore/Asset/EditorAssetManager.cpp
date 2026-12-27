@@ -408,6 +408,7 @@ namespace Nox
         // Geometry pages (§5.7.2) and virtual texture tiles (§5.12.2) within what the loads and textures left of the upload budget.
         renderer->UpdateGeometryStreaming(uploadBudget);
         renderer->UpdateVirtualTextures(uploadBudget);
+        renderer->ReserveMemory(!m_Loader.IsIdle() || !m_Streamer.IsIdle());
         std::vector<uint32_t> replacedSlots;
         for (auto& [handle, texture] : streamed)
         {

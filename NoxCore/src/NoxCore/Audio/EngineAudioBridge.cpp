@@ -10,6 +10,8 @@
 #include <cmath>
 #include <format>
 #include <mutex>
+#include <unordered_map>
+#include <vector>
 
 #include <NoxAudio/AudioHooks.h>
 #include <NoxAudio/AudioLog.h>
@@ -148,6 +150,27 @@ namespace Nox
             return dst;
         }
 
+#if NOX_PROFILING_ENABLED
+        // NoxAudio's own scopes (Audio Occlusion, Acoustic Scene Commit ...) in the profiler. Their names are literals: known by their address.
+        thread_local std::vector<uint32_t> t_AudioZones;
+
+        void BeginAudioZone(const char* name)
+        {
+            thread_local std::unordered_map<const char*, uint32_t> known;
+            auto [zone, added] = known.try_emplace(name, 0u);
+            if (added)
+                zone->second = Profiler::Get().RegisterNamedScope(name);
+            t_AudioZones.push_back(zone->second);
+            Profiler::Get().BeginCpuScope(zone->second);
+        }
+
+        void EndAudioZone()
+        {
+            Profiler::Get().EndCpuScope(t_AudioZones.back());
+            t_AudioZones.pop_back();
+        }
+#endif
+
         void InstallAudioHooksOnce()
         {
             static std::once_flag s_Once;
@@ -162,6 +185,9 @@ namespace Nox
                     case NoxAudio::LogLevel::Error: NOX_CORE_ERROR("{}", message); break;
                     }
                 });
+#if NOX_PROFILING_ENABLED
+                NoxAudio::SetProfilerCallbacks({ [](const char* thread) { Profiler::Get().SetThreadName(thread); }, BeginAudioZone, EndAudioZone });
+#endif
                 NoxAudio::SetFileReadCallback([](const std::filesystem::path& path, std::vector<uint8_t>& outBytes) -> bool
                 {
                     std::vector<char> chars;

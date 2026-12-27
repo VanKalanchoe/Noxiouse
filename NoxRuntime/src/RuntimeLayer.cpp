@@ -373,7 +373,10 @@ namespace Nox
                                                           : m_FramesPerSecond + (1.0f / static_cast<float>(ts) - m_FramesPerSecond) * 0.05f;
 #if NOX_RUNTIME_MCP
         if (m_Mcp)
+        {
+            NOX_PROFILE_SCOPE("MCP Calls"); // (a tool's work, not the game's)
             m_Mcp->Update();
+        }
 #endif
         // Receive first (Unreal's TickDispatch): joins, leaves and the game's messages land before the simulation; a client that
         // joined switches to the server's scene here.
