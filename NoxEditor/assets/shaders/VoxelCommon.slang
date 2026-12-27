@@ -182,11 +182,31 @@ GpuVoxelMaterial voxel_material(GpuVoxelWorld world, uint id)
     return BufferRef<GpuVoxelMaterial>(world.materialsReference)[min(id, world.materialCount - 1u)];
 }
 
+#ifdef NOX_VOXEL_RAYS
+// Axis 0, 1 or 2 as a mask: components are picked and written through it, with select() and never by a computed index (v[axis]) or a chain
+// of branches (axis == 0 ? ... : axis == 1 ? ...). In the ray traced glass (Material_TransparentLit_Mesh's voxel version) such three-way
+// choices lost the graphics device on NVIDIA (driver 610.88): every crash report ("Shader Instruction Error") that could be mapped to the
+// source ended at one, and rewriting only some of them moved the crash to another. Keep the ray code free of them.
+bool3 voxel_axis_mask(int axis)
+{
+    return bool3(axis == 0, axis == 1, axis == 2);
+}
+
+float voxel_axis_value(float3 v, int axis)
+{
+    return select(axis == 0, v.x, select(axis == 1, v.y, v.z));
+}
+#endif
+
 // The outward normal of a face (0..5: +X, -X, +Y, -Y, +Z, -Z).
 float3 voxel_face_normal(uint face)
 {
     const float sign = (face & 1u) != 0u ? -1.0 : 1.0;
+#ifdef NOX_VOXEL_RAYS
+    return sign * select(voxel_axis_mask(int(face >> 1u)), float3(1.0), float3(0.0));
+#else
     return face < 2u ? float3(sign, 0.0, 0.0) : (face < 4u ? float3(0.0, sign, 0.0) : float3(0.0, 0.0, sign));
+#endif
 }
 
 // --- Block textures (VoxelMaterial Top / Side / Bottom; the chunk meshes' UVs: VoxelChunkMesher.cpp FaceTexture / FaceUV) ---
@@ -195,7 +215,11 @@ float3 voxel_face_normal(uint face)
 // 0xFFFFFFFF: none -- the base colour).
 uint voxel_face_texture(GpuVoxelMaterial material, uint face)
 {
+#ifdef NOX_VOXEL_RAYS
+    return select(face == 2u, material.topTexture, select(face == 3u, material.bottomTexture, material.sideTexture));
+#else
     return face == 2u ? material.topTexture : (face == 3u ? material.bottomTexture : material.sideTexture);
+#endif
 }
 
 // A face's texture coordinates at a point (voxel units): the face's two axes, a side texture upright and not mirrored seen from outside;
@@ -484,15 +508,24 @@ VoxelBoxSpan voxel_intersect_box(float3 o, float3 invD, float3 boxMin, float3 bo
     const float3 tn = min(t0, t1);
     const float3 tf = max(t0, t1);
     VoxelBoxSpan span;
+#ifdef NOX_VOXEL_RAYS
+    span.axis = select(tn.x >= tn.y, select(tn.x >= tn.z, 0, 2), select(tn.y >= tn.z, 1, 2));
+    span.enter = voxel_axis_value(tn, span.axis);
+#else
     span.axis = tn.x >= tn.y ? (tn.x >= tn.z ? 0 : 2) : (tn.y >= tn.z ? 1 : 2);
     span.enter = tn[span.axis];
+#endif
     span.exit = min(tf.x, min(tf.y, tf.z));
     return span;
 }
 
 int voxel_entered_face(int axis, float direction)
 {
+#ifdef NOX_VOXEL_RAYS
+    return axis * 2 + select(direction > 0.0, 1, 0);
+#else
     return axis * 2 + (direction > 0.0 ? 1 : 0);
+#endif
 }
 
 // Cells of `size` voxels; cell k covers [base + k size, base + (k + 1) size), k in [kMin, kMax].
@@ -510,7 +543,11 @@ VoxelWalk voxel_begin_walk(float3 o, float3 d, float3 invD, float t, int entered
 {
     VoxelWalk walk;
     walk.t = t;
+#ifdef NOX_VOXEL_RAYS
+    walk.face = enteredAxis >= 0 ? voxel_entered_face(enteredAxis, voxel_axis_value(d, enteredAxis)) : -1;
+#else
     walk.face = enteredAxis >= 0 ? voxel_entered_face(enteredAxis, d[enteredAxis]) : -1;
+#endif
     const float3 p = o + d * t;
     [unroll]
     for (int a = 0; a < 3; ++a)
@@ -530,12 +567,22 @@ VoxelWalk voxel_begin_walk(float3 o, float3 d, float3 invD, float t, int entered
 // Into the next cell (ties: x, then y, then z); false once it leaves [kMin, kMax].
 bool voxel_step_walk(inout VoxelWalk walk, float3 d, int3 kMin, int3 kMax)
 {
+#ifdef NOX_VOXEL_RAYS
+    const int axis = select(walk.tMax.x <= walk.tMax.y, select(walk.tMax.x <= walk.tMax.z, 0, 2), select(walk.tMax.y <= walk.tMax.z, 1, 2));
+    const bool3 along = voxel_axis_mask(axis);
+    walk.t = voxel_axis_value(walk.tMax, axis);
+    walk.cell = select(along, walk.cell + walk.stepDir, walk.cell);
+    walk.tMax = select(along, walk.tMax + walk.tDelta, walk.tMax);
+    walk.face = voxel_entered_face(axis, voxel_axis_value(d, axis));
+    return all(select(along, walk.cell >= kMin && walk.cell <= kMax, bool3(true)));
+#else
     const int axis = walk.tMax.x <= walk.tMax.y ? (walk.tMax.x <= walk.tMax.z ? 0 : 2) : (walk.tMax.y <= walk.tMax.z ? 1 : 2);
     walk.t = walk.tMax[axis];
     walk.cell[axis] += walk.stepDir[axis];
     walk.tMax[axis] += walk.tDelta[axis];
     walk.face = voxel_entered_face(axis, d[axis]);
     return walk.cell[axis] >= kMin[axis] && walk.cell[axis] <= kMax[axis];
+#endif
 }
 
 float voxel_walk_exit(VoxelWalk walk)

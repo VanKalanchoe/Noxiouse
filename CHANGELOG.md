@@ -5,12 +5,15 @@ What was finished, newest first: one entry per feature or fix, in words for the 
 
 ## December 2026
 
+- **Reflecting glass in a voxel world no longer crashes ray tracing (2026-12-27).** With glass that reflects (a mesh with transmission) in a scene with a voxel world, Ray Traced High lost the graphics
+  device a few seconds after start. The voxel ray code now picks x, y and z without branches; raster and meshes keep their code. Tested in NoxRuntime (RTX 3070, driver 610.88, Vulkan, Ray Traced High,
+  1920 x 1080): four glass panes around the player crashed after 5 s before and run 60 s now, and five test versions of the shader that crashed run 40 s each. The picture is the same within its noise.
 - **The Windows setup installs nlohmann-json (2026-12-27).** The MCP server needs it, but `install_windows_dependencies.bat` did not install it, so CMake stopped on a computer that never had it, such as
   GitHub's. Checked that vcpkg finds the package with the new list; not tested on a fresh computer yet.
 - **Glass voxels (2026-12-26).** Colours with the **Glass** material in MagicaVoxel are see-through in a voxel world: light comes in, they are solid to walk against, can be dug and fall with
   what they stand on. A pane reflects nothing, as in Minecraft; its colour tints what is behind it. Meshes are drawn as before. Tested with pictures from NoxRuntime (a cabin's windows from
   both sides, a pane dug, a block of glass falling, a mesh scene before and after) and NoxToolsTest. Inside the cabin 145 frames a second in Raster High, 38 in Ray Traced High (RTX 3070, Vulkan,
-  1920 x 1080, no upscaler in raster). Not tested: the Chunk Meshes way of drawing. Reflecting glass on meshes beside a voxel world can lose the graphics device in ray tracing (R33 in the backlog).
+  1920 x 1080, no upscaler in raster). Not tested: the Chunk Meshes way of drawing.
 - **Inspector review and Irradiance Volume A (2026-12-26).** Preview All Components shows one scrollable sample entity. The Inspector shows probe counts, capture progress and inactive volumes. Prefab actions wrap at narrow widths. Checked in NoxEditor, the CPU preview and NoxToolsTest.
 
 - **Voxels flicker far less without an upscaler (2026-12-26).** TAA holds the edges of voxels about 50 frames instead of 20 while the picture stands still, and the screen-space GI

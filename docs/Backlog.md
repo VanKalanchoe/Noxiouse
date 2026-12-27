@@ -101,7 +101,7 @@ without NoxUI). UI Studio has no fields yet for a picture's region, nine-slice, 
 | T1 | Tests on macOS in GitHub's builds; tests that draw pictures there | Windows only, no graphics card |
 | R31 | An installer for the editor | `cmake --install` makes a folder |
 | R34 | The cabin of VoxelWorld is very dark and red inside in Ray Traced High | Seen 2026-12-26 once the voxel versions of the ray tracing passes run; the same with open windows, so not from the glass. Raster High is much lighter. Not looked into |
-| R33 | Ray traced, a scene with a voxel world and reflecting glass (transmission) loses the graphics device (Vulkan, RTX 3070) | Found 2026-12-26 with VoxelWorld's cabin windows, Ray Traced High, three of three starts; Windows logs LiveKernelEvent 141. Open windows and glass without reflection (Specular Strength 0, what glass voxels have now) run. So it is the reflection ray of `Material_TransparentLit_Mesh.slang` (`tracedRefraction`, `traceRefractionRay`) in its voxel version. Glass meshes in a voxel world are not tested, expected to do the same. Cause not found |
+| R35 | Shadow rays at a ray hit next to a lamp or a glowing surface can end before they start | `ray_transmittance` (`RayHitShading.slang`) and `forwardShadowed` (`Material_TransparentLit_Mesh.slang`) start at 5 mm and end at the light's distance less 2 cm (1 cm), at least 0: Vulkan does not allow an end before the start. No fault seen from it (it was not the cause of the glass crash, tested 2026-12-27). Skip such a ray; the code is shared with meshes, so compare their pictures |
 
 ## 7. Voxels, audio, animation
 

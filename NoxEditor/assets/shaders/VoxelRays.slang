@@ -149,6 +149,7 @@ bool voxel_ray_candidate(uint64_t worldReference, uint instanceID, uint primitiv
         // A ray that starts on a face (a path's next ray) may begin a rounding error behind it: its first cell is the one it goes into.
         walk.cell = clamp(int3(floor((o + sign(d) * 1e-3 - float3(base)) / cellSize)), int3(0), int3(7));
         const float3 cellMin = float3(base) + float3(walk.cell) * cellSize;
+        [unroll]
         for (int a = 0; a < 3; ++a)
             walk.tMax[a] = d[a] == 0.0 ? walk.tMax[a] : (cellMin[a] + (d[a] > 0.0 ? cellSize : 0.0) - o[a]) * invD[a];
     }
@@ -160,7 +161,7 @@ bool voxel_ray_candidate(uint64_t worldReference, uint instanceID, uint primitiv
         {
             const int3 chunk = BufferRef<GpuVoxelChunk>(world.chunksReference)[slot].chunk;
             int3 before = ((chunk * 64 + base) >> int(lod)) + walk.cell;
-            before[walk.face >> 1] += (walk.face & 1) != 0 ? -1 : 1;
+            before = select(voxel_axis_mask(walk.face >> 1), before + ((walk.face & 1) != 0 ? -1 : 1), before);
             buried = voxel_occupied_lod(world, before, lod);
         }
     }
@@ -203,17 +204,24 @@ bool voxel_ray_box_hit(float3 o, float3 d, float3 base, float cellSize, int3 cel
     const int axis = face >> 1;
     box.t = t;
     box.cellAndFace = (uint(cell.x + cell.y * 8 + cell.z * 64) << VoxelRayCellShift) | (uint(face) << VoxelRayFaceShift);
-    box.onFace = float2(inCell[(axis + 1) % 3], inCell[(axis + 2) % 3]);
+    box.onFace = select(axis == 0, inCell.yz, select(axis == 1, inCell.zx, inCell.xy)); // (axis + 1, axis + 2)
     return true;
 }
 
-// The instance record of a hit: the GPU scene's, or for a voxel one made from its material. Its vertices are the voxel's face
-// (voxel_ray_vertex), in the chunk's own space: the TLAS instance's transform places them.
-NOX_NOINLINE
-GpuRayTracingInstance voxel_ray_instance(uint64_t worldReference, BufferRef<GpuRayTracingInstance> instances, uint instanceID, uint primitive)
+// What a voxel hit's instance record is made from.
+struct VoxelRaySurface
 {
-    if ((instanceID & VoxelRayInstance) == 0u)
-        return instances[instanceID];
+    float3 baseColor;
+    float roughness;
+    float3 emission;
+    float metallic;
+    uint texture; // it replaces the base colour (0xFFFFFFFF: none)
+    uint corner;  // the face, for voxel_ray_vertex: its voxel's corner (7 bits an axis), the cell's size and the face
+};
+
+NOX_NOINLINE
+VoxelRaySurface voxel_ray_surface(uint64_t worldReference, uint instanceID, uint primitive)
+{
     const GpuVoxelWorld world = BufferRef<GpuVoxelWorld>(worldReference).Load(0);
     const uint surface = voxel_ray_entry(world, instanceID, primitive & ((1u << VoxelRayCellShift) - 1u));
     const uint brick = voxel_entry_brick(surface);
@@ -223,22 +231,39 @@ GpuRayTracingInstance voxel_ray_instance(uint64_t worldReference, BufferRef<GpuR
     const int3 local = voxel_brick_origin(brick) + (int3(int(cell & 7u), int((cell >> 3u) & 7u), int(cell >> 6u)) << int(lod));
     const GpuVoxelMaterial material = voxel_material(world, voxel_material_id_lod(world, voxel_entry_slot(surface), local, lod));
 
+    VoxelRaySurface result;
+    result.texture = voxel_face_texture(material, face);
+    result.baseColor = result.texture != 0xFFFFFFFFu ? float3(1.0) : material.baseColor.rgb;
+    result.roughness = material.roughness;
+    result.emission = material.emission.rgb;
+    result.metallic = material.metallic;
+    result.corner = uint(local.x) | (uint(local.y) << 7u) | (uint(local.z) << 14u) | (lod << 21u) | (face << 23u);
+    return result;
+}
+
+// The instance record of a hit: the GPU scene's, or for a voxel one made from its material. Its vertices are the voxel's face
+// (voxel_ray_vertex), in the chunk's own space: the TLAS instance's transform places them.
+// (Inlined on purpose, with only the small VoxelRaySurface going through a call: the record is about 300 bytes.)
+GpuRayTracingInstance voxel_ray_instance(uint64_t worldReference, BufferRef<GpuRayTracingInstance> instances, uint instanceID, uint primitive)
+{
+    if ((instanceID & VoxelRayInstance) == 0u)
+        return instances[instanceID];
+    const VoxelRaySurface surface = voxel_ray_surface(worldReference, instanceID, primitive);
+
     GpuRayTracingInstance instance = (GpuRayTracingInstance)0;
     instance.vertexBufferAddress = 1; // (never read: LoadRayTracingVertex makes the corners; "no geometry" is 0)
-    // The face, for voxel_ray_vertex: its voxel's corner (7 bits an axis), the cell's size and the face.
-    instance.skinnedVertexBufferAddress = uint64_t(uint(local.x) | (uint(local.y) << 7u) | (uint(local.z) << 14u) | (lod << 21u) | (face << 23u));
+    instance.skinnedVertexBufferAddress = uint64_t(surface.corner);
     instance.normalMatrix = float4x4(1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0);
-    const uint texture = voxel_face_texture(material, face); // (it replaces the base colour)
-    instance.baseColorFactor = texture != 0xFFFFFFFFu ? float4(1.0) : float4(material.baseColor.rgb, 1.0);
+    instance.baseColorFactor = float4(surface.baseColor, 1.0);
     instance.diffuseFactor = instance.baseColorFactor;
-    instance.emissiveFactor = float4(material.emission.rgb, 1.0);
-    instance.baseColorTextureIndex = texture;
+    instance.emissiveFactor = float4(surface.emission, 1.0);
+    instance.baseColorTextureIndex = surface.texture;
     instance.emissiveTextureIndex = 0xFFFFFFFFu;
     instance.metallicRoughnessTextureIndex = 0xFFFFFFFFu;
     instance.normalTextureIndex = 0xFFFFFFFFu;
     instance.transmissionTextureIndex = 0xFFFFFFFFu;
-    instance.roughnessFactor = material.roughness;
-    instance.metallicFactor = material.metallic;
+    instance.roughnessFactor = surface.roughness;
+    instance.metallicFactor = surface.metallic;
     instance.ior = 1.5;
     instance.normalScale = 1.0;
     instance.uvRow0 = float3(1.0, 0.0, 0.0);
@@ -264,14 +289,9 @@ Vertex voxel_ray_vertex(GpuRayTracingInstance instance, uint vertexIndex)
     const int axis = int(face >> 1u);
     const uint corner = vertexIndex % 3u;
     float3 p = float3(float(packed & 127u), float((packed >> 7u) & 127u), float((packed >> 14u) & 127u));
-    float3 tangent = float3(0.0);
-    tangent[(axis + 1) % 3] = 1.0;
-    if ((face & 1u) == 0u)
-        p[axis] += size;
-    if (corner == 1u)
-        p[(axis + 1) % 3] += size;
-    if (corner == 2u)
-        p[(axis + 2) % 3] += size;
+    const float3 along = select(voxel_axis_mask(axis), float3(1.0), float3(0.0));
+    const float3 tangent = along.zxy; // axis + 1
+    p += (along * select((face & 1u) == 0u, 1.0, 0.0) + tangent * select(corner == 1u, 1.0, 0.0) + along.yzx * select(corner == 2u, 1.0, 0.0)) * size; // axis + 2
     Vertex vertex = (Vertex)0;
     vertex.pos = p;
     vertex.normal = voxel_face_normal(face);

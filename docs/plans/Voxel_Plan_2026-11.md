@@ -723,7 +723,12 @@ game), and walking on through the brick behind the first hit (a second layer in 
 Look, judged by the user from pictures: reflections were tried (the environment's, then rays through the voxels) and taken out, they read as a white veil and as things that
 are not outside. Compared with the textures of the installed games: Minecraft's glass is fully clear with a one pixel edge and two shine marks and reflects nothing; Hytale's windows are
 frames with nothing or solid colour in them. An edge of 10 cm voxels looked like a picture frame, so a pane is clear with a light tint. Ray traced, a pane with reflections lost the
-graphics device about 3 s after the voxel versions of the passes were ready, three times out of three; with open windows and with panes that reflect nothing it ran on (R33 in the backlog).
+graphics device about 3 s after the voxel versions of the passes were ready, three times out of three; with open windows and with panes that reflect nothing it ran on.
+The cause (2026-12-27, NVIDIA Nsight Aftermath crash reports, RTX 3070, driver 610.88): "Shader Instruction Error" in the glass shader's voxel version. Every report that could be
+mapped to the source ended at a choice between three values by the axis or the corner (0, 1, 2), a computed index or a chain of branches, in the hit shading or in the sun's shadow ray;
+the numbers themselves were valid, and rewriting some of them moved the crash to another. Without any of them in the voxel ray code (`voxel_axis_mask`, `select`) nothing crashed any more.
+Probably the driver compiles them wrongly in so large a shader; that is a conclusion, the driver cannot be looked into. Not the cause, each tested alone: how deep functions call each
+other, shadow rays that end before they start (R35 in the backlog). Making the shader smaller (855 KB instead of 1.21 MB) did not help either.
 
 ## 8. Tests
 
