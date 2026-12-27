@@ -55,7 +55,9 @@ namespace Nox
                 {
                     const ProjectConfig& config = project->GetConfig();
                     PlayerSettingsData player;
-                    PlayerSettings::LoadFrom(Project::GetPlayerDataDirectory(config, projectFile.parent_path(), true) / "Settings.yaml", player);
+                    specification.PlayerFolder = Project::GetPlayerDataDirectory(config, projectFile.parent_path(), true);
+                    Log::OpenPlayerLog(specification.PlayerFolder);
+                    PlayerSettings::LoadFrom(specification.PlayerFolder / "Settings.yaml", player);
                     const ResolvedPlayerSettings resolved = ResolvePlayerSettings(player, config.WindowMode, config.ResolutionWidth,
                                                                                   config.ResolutionHeight, config.RenderQuality);
                     specification.Name = config.GetDisplayName();

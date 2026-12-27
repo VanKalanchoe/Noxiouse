@@ -3,11 +3,17 @@
 // info compared byte for byte with what the resource compiler (windres) makes of the same VERSIONINFO, the icon's sizes, bitmaps,
 // PNG and directory. Files only (a temporary folder for the .nproj); the resources are written into an executable on Windows only.
 #include "NoxCore/Core/Version.h"
+#include "NoxCore/Core/VirtualFileSystem.h"
 #include "NoxCore/Project/PlayerSettings.h"
 #include "NoxCore/Project/Project.h"
 #include "NoxCore/Project/ProjectSerializer.h"
+#include "Packaging/AudioCook.h"
 #include "Packaging/ExecutableResources.h"
+#include "Packaging/ReleaseDuties.h"
 
+#include <NoxAudio/AudioClip.h>
+
+#include <cmath>
 #include <cstring>
 #include <fstream>
 
@@ -238,4 +244,196 @@ static void TestShipping()
         CHECK(!Packaging::WriteExecutableResources("game", &icon, nullptr, writeError) && !writeError.empty(), "writing into an executable: Windows only ({})", writeError);
 #endif
     }
+}
+
+// Packs (VirtualFileSystem): files read in pieces while the game runs are compressed in blocks of 64 KB, so a piece is read without the rest.
+void TestPackBlocks()
+{
+    std::printf("Pack blocks\n");
+    namespace fs = std::filesystem;
+    const fs::path folder = fs::temp_directory_path() / "NoxPackBlocksTest";
+    std::error_code error;
+    fs::remove_all(folder, error);
+    fs::create_directories(folder / "source/Textures");
+    std::vector<char> texture(5 * 64 * 1024 + 1234), noise(3 * 64 * 1024);
+    for (size_t i = 0; i < texture.size(); ++i)
+        texture[i] = static_cast<char>((i / 97) & 0x3f); // (compresses; every block is another)
+    uint32_t random = 1;
+    for (char& byte : noise)
+        byte = static_cast<char>((random = random * 1664525u + 1013904223u) >> 24);
+    std::vector<char> mixed = texture; // blocks that compress beside some that do not
+    std::copy(noise.begin(), noise.begin() + 64 * 1024, mixed.begin() + 64 * 1024);
+    const auto write = [&](const char* name, const std::vector<char>& bytes) { std::ofstream(folder / "source" / name, std::ios::binary).write(bytes.data(), static_cast<std::streamsize>(bytes.size())); };
+    write("Textures/A.ntex", texture);
+    write("Textures/Noise.ntex", noise);
+    write("Mixed.nsmesh", mixed);
+    write("Small.ntex", std::vector<char>(texture.begin(), texture.begin() + 500));
+    write("Empty.txt", {});
+    write("Scene.nscene", texture);
+    const std::vector<fs::path> files = { "Empty.txt", "Mixed.nsmesh", "Scene.nscene", "Small.ntex", "Textures/A.ntex", "Textures/Noise.ntex" };
+    std::string problem;
+    uint64_t bytes = 0;
+    const fs::path pack = folder / "Content.npak";
+    Check(Nox::VFS::WritePack(pack, folder / "source", files, problem, &bytes) && bytes == fs::file_size(pack), "the pack is written, its size told");
+    Check(bytes < noise.size() + 64 * 1024 + 60000, "textures and meshes are compressed in it");
+    const auto read = [](const fs::path& file) { std::ifstream in(file, std::ios::binary); return std::vector<char>(std::istreambuf_iterator<char>(in), {}); };
+    const std::vector<char> first = read(pack);
+    Check(Nox::VFS::WritePack(pack, folder / "source", files, problem) && read(pack) == first, "the same files give the same pack");
+
+    const fs::path root = folder / "mounted";
+    Check(Nox::VFS::MountPack(pack, root), "it mounts");
+    std::vector<char> all;
+    Check(Nox::VFS::ReadBytes(root / "Mixed.nsmesh", all) && all == mixed && Nox::VFS::ReadBytes(root / "Textures/Noise.ntex", all) && all == noise &&
+              Nox::VFS::ReadBytes(root / "Scene.nscene", all) && all == texture && Nox::VFS::ReadBytes(root / "Empty.txt", all) && all.empty(),
+          "whole files come back as they were");
+    bool same = true;
+    const uint64_t block = 64 * 1024, size = mixed.size();
+    const std::pair<uint64_t, uint64_t> ranges[] = { { 0, 1 }, { 0, block }, { block - 1, 2 }, { block, block }, { block + 5, 3 * block }, { size - 1, 1 }, { size - 1234, 1234 }, { 0, size }, { 7, 0 } };
+    for (const auto& [offset, count] : ranges)
+    {
+        std::vector<char> piece(static_cast<size_t>(count) + 1, 'x');
+        same = same && Nox::VFS::ReadRange(root / "Mixed.nsmesh", offset, count, piece.data()) &&
+               std::equal(piece.begin(), piece.end() - 1, mixed.begin() + static_cast<std::ptrdiff_t>(offset)) && piece.back() == 'x';
+    }
+    Check(same, "pieces inside, across and at the ends of blocks are right, and nothing is written behind them");
+    char byte = 0;
+    Check(!Nox::VFS::ReadRange(root / "Mixed.nsmesh", size, 1, &byte), "a piece behind the end is refused");
+    Nox::VFS::UnmountAll();
+    Check(Nox::VFS::ExtractPack(pack, folder / "extracted", problem) && read(folder / "extracted/Mixed.nsmesh") == mixed && read(folder / "extracted/Scene.nscene") == texture,
+          "unpacking to a folder gives the files");
+    fs::remove_all(folder, error);
+}
+
+// What a packaged game offers is saved in the project (never what the computer that packages it can do).
+void TestPackagingSettings()
+{
+    std::printf("Packaging settings\n");
+    namespace fs = std::filesystem;
+    const fs::path file = fs::temp_directory_path() / "NoxPackagingSettingsTest.nproj";
+    Nox::Ref<Nox::Project> project = Nox::CreateRef<Nox::Project>();
+    project->GetConfig().Name = "Test";
+    Nox::ProjectSerializer(project).Serialize(file);
+    Nox::Ref<Nox::Project> loaded = Nox::CreateRef<Nox::Project>();
+    Check(Nox::ProjectSerializer(loaded).Deserialize(file) && loaded->GetConfig().Packaging == Nox::ProjectPackagingSettings{} && loaded->GetConfig().Packaging.DLSS,
+          "a project without the setting offers everything, DLSS included");
+    project->GetConfig().Packaging.DLSS = false;
+    project->GetConfig().Packaging.DirectX12 = true;
+    Nox::ProjectSerializer(project).Serialize(file);
+    loaded = Nox::CreateRef<Nox::Project>();
+    Check(Nox::ProjectSerializer(loaded).Deserialize(file) && loaded->GetConfig().Packaging == project->GetConfig().Packaging, "what was switched is read back");
+    std::error_code error;
+    fs::remove(file, error);
+}
+
+// A packaged game's sounds: Ogg Vorbis under the names the project gave them, with exactly as many frames, so loops stay loops.
+void TestAudioCook()
+{
+    std::printf("Audio cook\n");
+#ifndef NOX_HAS_VORBIS
+    std::printf("  (built without libvorbis: skipped)\n");
+#else
+    namespace fs = std::filesystem;
+    using NoxAudio::AudioClip;
+    using NoxAudio::AudioLoadType;
+    const fs::path folder = fs::temp_directory_path() / "NoxAudioCookTest";
+    std::error_code error;
+    fs::remove_all(folder, error);
+    fs::create_directories(folder / "cache", error);
+    const auto writeWav = [](const fs::path& path, const std::vector<float>& samples, uint32_t channels, uint32_t rate)
+    {
+        std::ofstream out(path, std::ios::binary);
+        const auto u32 = [&](uint32_t v) { out.write(reinterpret_cast<const char*>(&v), 4); };
+        const auto u16 = [&](uint16_t v) { out.write(reinterpret_cast<const char*>(&v), 2); };
+        const uint32_t bytes = static_cast<uint32_t>(samples.size() * 2);
+        out.write("RIFF", 4); u32(36 + bytes); out.write("WAVEfmt ", 8); u32(16); u16(1); u16(static_cast<uint16_t>(channels)); u32(rate);
+        u32(rate * channels * 2); u16(static_cast<uint16_t>(channels * 2)); u16(16); out.write("data", 4); u32(bytes);
+        for (float s : samples)
+            u16(static_cast<uint16_t>(static_cast<int16_t>(std::lround(s * 32767.0f))));
+    };
+    const auto tone = [](size_t frames, uint32_t channels, uint32_t rate, double hertz)
+    {
+        std::vector<float> samples(frames * channels);
+        for (size_t i = 0; i < frames; ++i)
+            for (uint32_t c = 0; c < channels; ++c)
+                samples[i * channels + c] = 0.5f * static_cast<float>(std::sin(6.283185307179586 * hertz * static_cast<double>(i) / rate));
+        return samples;
+    };
+
+    bool lengths = true, close = true;
+    float worst = 0.0f;
+    for (const uint32_t rate : { 22050u, 44100u, 48000u })
+        for (const uint32_t channels : { 1u, 2u })
+            for (const size_t frames : { size_t(1), size_t(500), size_t(1024), size_t(2048), size_t(30011), size_t(rate) })
+            {
+                const std::vector<float> samples = tone(frames, channels, rate, 441.0);
+                std::vector<char> bytes;
+                const fs::path file = folder / "tone.wav"; // (Ogg bytes under a .wav name, as in the package)
+                lengths &= Nox::EncodeVorbis(samples, channels, rate, Nox::kPackageAudioQuality, bytes);
+                std::ofstream(file, std::ios::binary).write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+                const auto clip = AudioClip::Load(file, AudioLoadType::DecompressOnLoad);
+                const bool same = clip && clip->GetChannels() == channels && clip->GetSampleRate() == rate && clip->GetFrameCount() == frames && clip->GetSamples().size() == samples.size();
+                if (!same)
+                    std::printf("  %u Hz, %u channels, %zu frames: got %llu\n", rate, channels, frames, clip ? static_cast<unsigned long long>(clip->GetFrameCount()) : 0ull);
+                lengths &= same;
+                if (same && frames == rate)
+                    for (size_t i = 0; i < samples.size(); ++i)
+                        worst = std::max(worst, std::abs(samples[i] - clip->GetSamples()[i]));
+            }
+    close = worst < 0.03f;
+    std::printf("  largest difference of a sample: %.4f\n", worst);
+    Check(lengths, "as many frames as went in, at 22, 44.1 and 48 kHz, mono and stereo, from 1 frame to a second");
+    Check(close, "a tone comes back at the same place and level (a sample is off by less than 0.03)");
+
+    // 44100 frames of 441 Hz end where they begin: the step from the last frame to the first is no larger than the steps inside.
+    {
+        std::vector<char> bytes;
+        Nox::EncodeVorbis(tone(44100, 1, 44100, 441.0), 1, 44100, Nox::kPackageAudioQuality, bytes);
+        std::ofstream(folder / "loop.flac", std::ios::binary).write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+        const auto clip = AudioClip::Load(folder / "loop.flac", AudioLoadType::DecompressOnLoad);
+        float inside = 0.0f;
+        for (size_t i = 1; clip && i < clip->GetSamples().size(); ++i)
+            inside = std::max(inside, std::abs(clip->GetSamples()[i] - clip->GetSamples()[i - 1]));
+        const float seam = clip ? std::abs(clip->GetSamples().front() - clip->GetSamples().back()) : 1.0f;
+        std::printf("  step at the loop's seam %.4f, largest step inside %.4f\n", seam, inside);
+        Check(clip && seam <= inside * 1.25f, "a loop has no click at its seam");
+        const auto stream = AudioClip::Load(folder / "loop.flac", AudioLoadType::Streaming);
+        NoxAudio::AudioClipDecoder decoder;
+        std::vector<float> read(2000);
+        Check(stream && stream->GetFrameCount() == 44100 && decoder.Open(stream) && decoder.Seek(43100) && decoder.Read(read.data(), 2000) == 1000,
+              "played from the file it has the same length and jumps to the right frame");
+    }
+
+    writeWav(folder / "Music.wav", tone(48000 * 3, 2, 48000, 330.0), 2, 48000);
+    std::ofstream(folder / "Broken.wav", std::ios::binary) << "not a sound";
+    std::ofstream(folder / "Voice.mp3", std::ios::binary) << "stays";
+    const std::vector<fs::path> sources{ folder / "Music.wav", folder / "Broken.wav", folder / "Voice.mp3" };
+    const Nox::AudioCookResult first = Nox::CookAudio(sources, folder / "cache");
+    Check(first.Files.size() == 1 && first.Files.contains(folder / "Music.wav") && first.CookedBytes * 3 < first.SourceBytes, "a .wav becomes a smaller file");
+    Check(first.Problems.size() == 1 && first.Problems[0].find("Broken.wav") != std::string::npos, "a file that is no sound ships as it is, and is named");
+    Check(fs::file_size(folder / "Music.wav") == 44 + 48000 * 3 * 4, "the project's file is untouched");
+    const auto written = fs::last_write_time(first.Files.at(folder / "Music.wav"));
+    const Nox::AudioCookResult second = Nox::CookAudio(sources, folder / "cache");
+    Check(second.Files == first.Files && fs::last_write_time(second.Files.at(folder / "Music.wav")) == written, "a second time it comes from the cache");
+    fs::remove_all(folder, error);
+#endif
+}
+
+void TestReleaseDuties()
+{
+    std::printf("Release duties\n");
+    Nox::ProjectPackagingSettings offers;
+    const auto names = [](const std::vector<Nox::ReleaseDuty>& duties, const char* library)
+    {
+        return std::any_of(duties.begin(), duties.end(), [&](const Nox::ReleaseDuty& duty) { return duty.Library.find(library) != std::string::npos; });
+    };
+    const std::vector<Nox::ReleaseDuty> all = Nox::ReleaseDuties(offers, true);
+    Check(names(all, "DLSS") && names(all, "Reflex") && names(all, "RTXDI") && names(all, "FreeType"), "a game with everything lists DLSS, Reflex, RTXDI and FreeType");
+    Check(std::count_if(all.begin(), all.end(), [](const Nox::ReleaseDuty& duty) { return duty.CommercialOnly && !duty.Link.empty(); }) == 1, "one of them is to tell NVIDIA before it is sold, with the page");
+    Check(names(all, ".NET"), "the .NET runtime in the package asks for terms of use");
+    offers.DLSS = false;
+    offers.SelfContainedDotNet = false;
+    const std::vector<Nox::ReleaseDuty> lean = Nox::ReleaseDuties(offers, true);
+    Check(!names(lean, "DLSS") && !names(lean, "Reflex") && !names(lean, ".NET") && names(lean, "RTXDI"), "without DLSS and .NET nothing about them");
+    const std::string text = Nox::ReleaseDutiesText(all, "Test Game");
+    Check(text.find("Test Game") != std::string::npos && text.find("https://developer.nvidia.com/sw-notification") != std::string::npos, "the list beside the game names the game and the page");
 }

@@ -416,7 +416,11 @@ namespace Nox
         // Called by the frame loop before the first frame's layers: the pipelines still building on the pool (made after the
         // start's wait, built while the layers attached) are waited for with the screen drawn, then the screen goes. Without it the
         // first frame's binds waited for them with a frozen window.
-        void finishStartup();
+        // Called before anything starts that wants its end (a game's scripts and network, the editor's project): from here a closed window is
+        // for finishStartup and the frame loop. Before, it ends the process at once.
+        void programLayersStart();
+        // False: the player closed the window meanwhile. The program ends then, without a first frame.
+        bool finishStartup();
 
         void BeginScene(const Camera& camera, const glm::dmat4& cameraWorldMatrix);
         // Large world coordinates (Engine_Architecture_Plan_2026.md §5.14a): the GPU's world space is centred on this point, which
@@ -1115,7 +1119,8 @@ namespace Nox
             std::map<std::string, std::string> GraphErrors; // a graph that does not compile: its path -> why (which node)
         };
         const CustomLitStatus& GetCustomLitStatus() const { return m_customLitStatus; }
-        // File > Package Game: a game without the shader compiler can only path trace with these shaders' portable binaries, and the editor
+        // File > Package Game on Metal, whose shader files only the device makes (elsewhere: ShaderCook.h, without a renderer): a game without the
+        // shader compiler can only path trace with these shaders' portable binaries, and the editor
         // makes them when path tracing is first used. What compiles those missing from the shader cache, to run on any thread while the
         // renderer lives (throws when one does not compile); empty: all are there. `voxelWorlds`: a packaged scene has a voxel world -- the
         // ray tracing passes' voxel versions too (they are made when one is first ray traced).
@@ -1901,8 +1906,6 @@ namespace Nox
         void updateVoxelRayVariants();
         bool wantVoxelRays() const;
         void bakePathTracerShaderTable();
-        // Whether these graphs reach the ray tracing passes: a mask (cuts hits) or a surface output (colours hits).
-        static bool GraphsUseRayTracing(const std::unordered_map<std::string, MaterialGraphProgram>& programs);
         // The hash of what the ray tracing variants compile from (MaterialGraphMasks.slang, MaterialGraphSurfaces.slang).
         uint64_t rayTracingGraphsHash() const;
         void startCustomLitBuild(const std::vector<CustomLitSource>& sources, const std::vector<ProjectMaterialGraph>& graphs);
@@ -3043,6 +3046,8 @@ namespace Nox
             std::atomic<bool> Used{ false }; // asked for once: rebuilt with the other ray tracing passes from then on
         };
         std::array<PathTracerBuild, 2> m_pathTracerBuilds;
+        std::filesystem::path m_playerShaderCache; // a packaged game's folder for what the driver makes of its shaders; else empty
+        bool m_shadersInPack = false; // a packaged game's shaders are read from Shaders.npak
         std::filesystem::path m_shaderCacheDirectory;
         std::future<void> m_shaderCachePrune; // deletes the cache's old versions beside the start (the destructor waits for it)
         nri::Pipeline m_ptEnvironmentBuildPipeline;

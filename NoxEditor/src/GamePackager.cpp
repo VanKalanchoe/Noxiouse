@@ -30,8 +30,10 @@
 #include "NoxCore/Project/Project.h"
 #include "NoxCore/Project/ProjectSerializer.h"
 #include "NoxCore/Renderer/Renderer.h"
+#include "NoxCore/Renderer/ShaderCook.h"
 #include "NoxCore/Scripting/ScriptEngine.h"
 #include "NoxCore/Voxel/VoxelWorldGen.h"
+#include "Packaging/AudioCook.h"
 #include "Packaging/ExecutableResources.h"
 
 namespace Nox
@@ -100,6 +102,7 @@ namespace Nox
             return text;
         }
 
+#ifdef __APPLE__
         // Parses a portable precompiled shader filename inside shader_cache/<stem>/:
         //   <stem>.<stage>.<entry>.<uint64_hash>.spv        (Vulkan SPIR-V)
         //   <stem>.<stage>.<entry>.<uint64_hash>.dxil.bin   (D3D12 DXIL)
@@ -132,12 +135,29 @@ namespace Nox
             outHash = parsed;
             return true;
         }
+#endif
 
         bool IsWithin(const std::filesystem::path& path, const std::filesystem::path& directory)
         {
             std::error_code error;
             const std::filesystem::path relative = std::filesystem::weakly_canonical(path, error).lexically_relative(std::filesystem::weakly_canonical(directory, error));
             return !relative.empty() && *relative.begin() != "..";
+        }
+
+        // In a package's folder while it is being written (one that was cancelled keeps it).
+        constexpr const char* kUnfinishedMark = "PackageUnfinished.txt";
+        constexpr const char* kReleaseList = "Before you release.txt"; // beside the game, for its maker
+
+        // Whether `folder` was written by the packager: only then is it emptied for the next package.
+        bool IsPackage(const std::filesystem::path& folder)
+        {
+            std::error_code error;
+            if (std::filesystem::exists(folder / kUnfinishedMark, error))
+                return true;
+            for (const auto& entry : std::filesystem::directory_iterator(folder / "Game", error))
+                if (entry.path().extension() == ".nproj")
+                    return true;
+            return false;
         }
 
         std::vector<std::string> GltfUris(const std::filesystem::path& gltf)
@@ -214,7 +234,9 @@ namespace Nox
         std::filesystem::path AssetDirectory;
         std::filesystem::path BinaryDirectory;
         std::filesystem::path EngineFolder;
-        std::filesystem::path Output;
+        std::filesystem::path Top;    // the folder the user chose ...
+        std::filesystem::path Output; // ... and the one in it with the game's files (Windows: Data, beside the program that starts it)
+        std::filesystem::path Launcher;
         std::filesystem::path Runtime;
         std::string BaseName;
         std::string ExecutableName;
@@ -224,10 +246,15 @@ namespace Nox
         std::vector<std::filesystem::path> CellFiles;
         std::string RegistryText;
         std::string ProjectText;
-        // Lowercased shader stem -> current valid source hashes (computed on the main thread via Renderer's ShaderCompiler).
-        // Used to strip stale historical shader hashes and GPU-specific .bin caches when packaging shaders.
+        bool CookShaders = false;
+        ShaderCookRequest Shaders;
+        std::filesystem::path GeneratedShaders; // this package's generated shader sources (CustomLitShaders::GeneratedFolderScope)
+#ifdef __APPLE__
+        // Metal's shader files are made by the device only: those the editor's renderer has compiled are shipped. Lowercased shader stem ->
+        // the hashes of the current sources, which leave out old versions.
         std::unordered_map<std::string, std::unordered_set<uint64_t>> CurrentShaderHashes;
         std::function<void()> PathTracerShaders; // compiles what the shader cache lacks (Renderer::GetPathTracerPackagingBuild)
+#endif
     };
 
     std::shared_ptr<PackageJob> PackageJob::Start(const PackageSettings& settings)
@@ -255,24 +282,45 @@ namespace Nox
         plan->AssetDirectory = Project::GetActiveAssetDirectory();
         plan->BinaryDirectory = SDL_GetBasePath() ? std::filesystem::path(SDL_GetBasePath()) : std::filesystem::current_path();
         plan->EngineFolder = std::filesystem::current_path();
-        plan->Output = settings.OutputDirectory;
+        plan->Top = plan->Output = settings.OutputDirectory;
         plan->BaseName = settings.Server ? config.Name + "Server" : config.Name;
+        const bool shipping = !settings.Server && !settings.Development;
 #ifdef _WIN32
-        plan->Runtime = plan->BinaryDirectory / "NoxRuntime.exe";
+        plan->Runtime = plan->BinaryDirectory / (shipping ? "NoxRuntimeShipping.exe" : "NoxRuntime.exe");
         plan->ExecutableName = plan->BaseName + ".exe";
+        if (!settings.Server) // (a server is started in a console, which its own program needs)
+        {
+            plan->Launcher = plan->BinaryDirectory / "NoxGameLauncher.exe";
+            if (!plan->Output.empty())
+                plan->Output /= "Data";
+        }
 #else
-        plan->Runtime = plan->BinaryDirectory / "NoxRuntime";
+        plan->Runtime = plan->BinaryDirectory / (shipping ? "NoxRuntimeShipping" : "NoxRuntime");
         plan->ExecutableName = plan->BaseName;
 #endif
         if (!settings.Server && Lower(config.Name).ends_with("server"))
             report.Warnings.push_back("The project's name ends with \"Server\": its game executable would start as a dedicated server "
                                       "(an executable named <Name>Server always does) -- rename the project");
         if (!std::filesystem::exists(plan->Runtime))
-            return refuse("NoxRuntime is not built next to the editor (" + plan->Runtime.generic_string() +
-                          "). Configure CMake with -DNOX_BUILD_RUNTIME=ON and build it first.");
+            return refuse(shipping ? "The released game's program is not built (" + plan->Runtime.generic_string() + "). Build the CMake target NoxRuntimeShipping "
+                                     "(cmake --build build --config Release --target NoxRuntimeShipping), or package a Development build."
+                                   : "NoxRuntime is not built next to the editor (" + plan->Runtime.generic_string() +
+                                     "). Configure CMake with -DNOX_BUILD_RUNTIME=ON and build it first.");
+        if (!plan->Launcher.empty() && !std::filesystem::exists(plan->Launcher))
+            return refuse("The game's starter program is not built next to the editor (" + plan->Launcher.generic_string() + "). Build the CMake target NoxRuntime.");
+        if (shipping)
+        {
+            std::error_code timeError;
+            const std::filesystem::path development = plan->BinaryDirectory / plan->Runtime.filename().replace_filename("NoxRuntime").replace_extension(plan->Runtime.extension());
+            const auto shippingTime = std::filesystem::last_write_time(plan->Runtime, timeError);
+            const auto developmentTime = std::filesystem::last_write_time(development, timeError);
+            if (!timeError && shippingTime + std::chrono::minutes(1) < developmentTime)
+                report.Warnings.push_back("The released game's program is older than NoxRuntime: build the CMake target NoxRuntimeShipping again to have the engine's "
+                                          "latest changes in the game");
+        }
         if (plan->Output.empty())
             return refuse("Choose an output folder.");
-        if (IsWithin(plan->AssetDirectory, plan->Output) || IsWithin(plan->Output, plan->AssetDirectory))
+        if (IsWithin(plan->AssetDirectory, plan->Top) || IsWithin(plan->Top, plan->AssetDirectory))
             return refuse("The output folder cannot be inside the project's assets (or contain them).");
         if (config.StartScene == 0)
             return refuse("The project has no start scene (set one by saving a scene as the start scene).");
@@ -297,6 +345,21 @@ namespace Nox
 
         if (!settings.Server)
         {
+            // A scene (or prefab) with a voxel world: the game needs the ray tracing shaders' voxel versions.
+            const auto hasVoxelWorld = [&]()
+            {
+                for (const auto& [_, metadata] : assetManager->GetAssetRegistry())
+                {
+                    if (metadata.Type != AssetType::Scene && metadata.Type != AssetType::Prefab)
+                        continue;
+                    std::ifstream file(plan->AssetDirectory / metadata.FilePath, std::ios::binary);
+                    for (std::string line; std::getline(file, line);)
+                        if (line.find("VoxelWorldComponent") != std::string::npos)
+                            return true;
+                }
+                return false;
+            };
+#ifdef __APPLE__
             if (Renderer* renderer = Application::Get().GetRenderer(); renderer)
             {
                 const Renderer::CustomLitStatus& status = renderer->GetCustomLitStatus();
@@ -330,26 +393,30 @@ namespace Nox
                             plan->CurrentShaderHashes[Lower(it->path().stem().string())].insert(hash);
                     }
                 };
-                // A scene (or prefab) with a voxel world: the game needs the ray tracing shaders' voxel versions. Before the hashes: it
-                // writes their sources.
-                const auto hasVoxelWorld = [&]()
-                {
-                    for (const auto& [_, metadata] : assetManager->GetAssetRegistry())
-                    {
-                        if (metadata.Type != AssetType::Scene && metadata.Type != AssetType::Prefab)
-                            continue;
-                        std::ifstream file(plan->AssetDirectory / metadata.FilePath, std::ios::binary);
-                        for (std::string line; std::getline(file, line);)
-                            if (line.find("VoxelWorldComponent") != std::string::npos)
-                                return true;
-                    }
-                    return false;
-                };
                 plan->PathTracerShaders = renderer->GetPathTracerPackagingBuild(hasVoxelWorld());
                 collectShaderHashes(plan->EngineFolder / "assets" / "shaders");
                 collectShaderHashes(plan->BinaryDirectory / "shaders");
                 collectShaderHashes(plan->BinaryDirectory / "shader_cache_noxui");
-            }
+#else
+            // Everything the game may draw with, compiled from the sources (ShaderCook.h): what this computer's editor has drawn so far, or can
+            // draw with its graphics card, has no part in it. The project's own shaders are written for this package alone.
+            plan->CookShaders = true;
+            plan->GeneratedShaders = plan->ProjectDirectory / "Intermediate" / "PackageShaders" / "Generated";
+            const CustomLitShaders::GeneratedFolderScope generated(plan->GeneratedShaders);
+            bool shadersComplete = true, graphsComplete = true;
+            const std::vector<CustomLitSource> materialShaders = CustomLitShaders::GatherProjectSources(shadersComplete);
+            const std::vector<ProjectMaterialGraph> graphs = GatherProjectMaterialGraphs(graphsComplete);
+            if (!shadersComplete || !graphsComplete)
+                report.Warnings.push_back("A Material Shader or material graph of the project could not be read: its materials show their own values in the game");
+            const ProjectShaderSet set = BuildProjectShaderSet(materialShaders, graphs);
+            for (const auto& [path, problem] : set.GraphErrors)
+                report.Warnings.push_back("Material graph " + path + " does not compile (" + problem + "): its materials show their own values");
+            plan->Shaders.CacheFolder = plan->BinaryDirectory / "shader_cache";
+            plan->Shaders.D3D12 = config.Packaging.DirectX12;
+            plan->Shaders.VoxelWorlds = hasVoxelWorld();
+            if (!WriteProjectShaders(set, plan->Shaders))
+                return refuse("The project's generated shaders could not be written to " + plan->GeneratedShaders.generic_string());
+#endif
         }
 
         // The assets the game needs (the asset manager belongs to the main thread).
@@ -414,7 +481,8 @@ namespace Nox
             }
             error.clear();
         }
-        std::unordered_set<AssetHandle> assets = assetManager->CollectDependencies(roots, scripts);
+        std::unordered_set<AssetHandle> unnamed; // (AssetManager: taken to be safe)
+        std::unordered_set<AssetHandle> assets = assetManager->CollectDependencies(roots, scripts, &unnamed);
         for (size_t found = 0;;)
         {
             plan->CellFiles.clear();
@@ -447,7 +515,7 @@ namespace Nox
             found = plan->CellFiles.size();
             std::vector<std::filesystem::path> tokenFiles = scripts;
             tokenFiles.insert(tokenFiles.end(), plan->CellFiles.begin(), plan->CellFiles.end());
-            assets = assetManager->CollectDependencies(roots, tokenFiles);
+            assets = assetManager->CollectDependencies(roots, tokenFiles, &unnamed);
         }
         if (settings.Server)
         {
@@ -462,6 +530,12 @@ namespace Nox
         plan->Assets.reserve(assets.size());
         for (AssetHandle handle : assets)
             plan->Assets.push_back(assetManager->GetMetadata(handle));
+        for (AssetHandle handle : assets)
+        {
+            const AssetMetadata& metadata = assetManager->GetMetadata(handle);
+            if (!unnamed.contains(handle) && std::find(settings.NotImported.begin(), settings.NotImported.end(), metadata.FilePath) != settings.NotImported.end())
+                return refuse("The game uses " + metadata.FilePath.generic_string() + ", which could not be imported from " + metadata.SourceFilePath.generic_string() + " (the log says why).");
+        }
         plan->RegistryText = assetManager->AssetRegistryText(assets);
         plan->ProjectText = ProjectSerializer(project).SerializeToString();
 
@@ -519,6 +593,7 @@ namespace Nox
         const ProjectConfig& config = plan.Config;
         PackageReport& report = m_Report;
         const std::filesystem::path& output = plan.Output;
+        const ProjectPackagingSettings& offers = config.Packaging;
         const std::filesystem::path& assetDirectory = plan.AssetDirectory;
         const std::filesystem::path& binaryDirectory = plan.BinaryDirectory;
         const std::filesystem::path engineAssets = plan.EngineFolder / "assets";
@@ -536,7 +611,19 @@ namespace Nox
         try
         {
             SetStep("Preparing the output folder");
+            // An earlier package's files go first: a library the game no longer offers must not stay behind. Only a folder that is one.
+            if (output != plan.Top && std::filesystem::exists(output, error))
+            {
+                if (!IsPackage(output) && !std::filesystem::is_empty(output, error))
+                    throw std::runtime_error("the folder " + output.generic_string() + " is not from an earlier package (no project file in its Game folder): choose another "
+                                             "output folder, or move it away");
+                std::filesystem::remove_all(output, error);
+            }
+            if (output != plan.Top && std::filesystem::exists(plan.Top / "Game", error))
+                report.Warnings.push_back("The output folder also holds a package of an older kind (its Game folder and libraries lie beside the Data folder now used): "
+                                          "delete everything in it but " + plan.ExecutableName + " and Data before giving it to players");
             std::filesystem::create_directories(output, error);
+            std::ofstream(output / kUnfinishedMark) << "Written by NoxEditor while it packages; a finished package has no such file.\n";
             std::filesystem::remove_all(output / "Game", error);
             std::filesystem::remove_all(output / "shader_cache", error);
             std::filesystem::remove(output / "Shaders.npak", error);
@@ -579,11 +666,13 @@ namespace Nox
                     if (relative.parent_path().empty())
                     {
                         const std::string dirName = Lower(relative.filename().string());
-                        if (dirName == "assets" || dirName == "shader_cache")
+                        if (dirName == "assets" || dirName == "shader_cache" || dirName == "shaders" || dirName == "vcruntime")
                             return true;
                         if ((settings.PrecompiledShadersOnly || settings.Server) && dirName.rfind("slang-standard-module", 0) == 0)
                             return true;
-                        if (settings.Server && (dirName == "shaders" || dirName == "agilitysdk" || dirName == "shader_cache_noxui"))
+                        if (dirName == "agilitysdk" && (settings.Server || !offers.DirectX12))
+                            return true;
+                        if (settings.Server && dirName == "shader_cache_noxui")
                             return true;
                     }
                     return false;
@@ -600,11 +689,12 @@ namespace Nox
                 // Never ship debug layers, profiler hooks, test binaries, or editor-only volume-cooking DLLs (OpenVDB is delay-loaded in NoxRuntime).
                 if (name == "d3d12sdklayers.dll" || name == "sl.nvperf.dll" ||
                     name.rfind("noxtoolstest", 0) == 0 || name.rfind("noxnettest", 0) == 0 ||
+                    name == "vorbis.dll" || name == "vorbisenc.dll" || name == "ogg.dll" || // (the encoder of AudioCook)
                     name == "openvdb.dll" || name == "tbb12.dll" || name == "blosc.dll" || name == "lz4.dll" ||
                     (name.rfind("imath-", 0) == 0 && extension == ".dll"))
                     return true;
                 // Optional DLSS / Streamline runtime binaries (delay-loaded via sl.interposer.dll).
-                if (!settings.IncludeDLSS || settings.Server)
+                if (!offers.DLSS || settings.Server)
                 {
                     if ((name.rfind("sl.", 0) == 0 && extension == ".dll") ||
                         name == "nvngx_dlss.dll" || name == "nvngx_dlssd.dll" || name == "nvlowlatencyvk.dll" ||
@@ -612,31 +702,43 @@ namespace Nox
                         name == "reflex.license.txt" || name == "nis.license.txt")
                         return true;
                 }
-                else if (!settings.IncludeDLSSRayReconstruction)
+                else if (!offers.RayReconstruction)
                 {
                     if (name == "nvngx_dlssd.dll" || name == "sl.dlss_d.dll")
                         return true;
                 }
                 // Optional NRD denoiser binaries (delay-loaded via NRD.dll / NRI.dll).
-                if ((!settings.IncludeNRD || settings.Server) && (name == "nrd.dll" || name == "nri.dll"))
+                if ((!offers.RayTracingDenoiser || settings.Server) && (name == "nrd.dll" || name == "nri.dll"))
                     return true;
                 // Optional GameNetworkingSockets binaries (delay-loaded in NoxRuntime; always kept for dedicated servers).
-                if (!settings.IncludeNetworking && !settings.Server)
+                if (!offers.Networking && !settings.Server)
                 {
                     if (name == "gamenetworkingsockets.dll" || name == "libprotobuf.dll" || name == "abseil_dll.dll" ||
                         (name.rfind("libcrypto-", 0) == 0 && extension == ".dll"))
                         return true;
                 }
-                return name.rfind("noxeditor", 0) == 0 || name.rfind("noxruntime", 0) == 0 || extension == ".pdb" || extension == ".ilk" ||
+                // Steam Audio (delay-loaded; a server plays no sound).
+                if ((!offers.SpatialAudio || settings.Server) && name == "phonon.dll")
+                    return true;
+                return name.rfind("noxeditor", 0) == 0 || name.rfind("noxgamelauncher", 0) == 0 || name.rfind("noxruntime", 0) == 0 || extension == ".pdb" || extension == ".ilk" ||
                        extension == ".exp" || extension == ".lib" || extension == ".log" || name == "imgui.ini";
             });
             const size_t binaryItems = items.size();
-            report.Executable = output / plan.ExecutableName;
-            list.File(plan.Runtime, report.Executable);
+            const std::filesystem::path program = output / plan.ExecutableName;
+            report.Executable = plan.Launcher.empty() ? program : plan.Top / plan.ExecutableName;
+            list.File(plan.Runtime, program);
+            if (!plan.Launcher.empty())
+                list.File(plan.Launcher, report.Executable);
+#ifdef _WIN32
+            if (std::filesystem::exists(binaryDirectory / "VCRuntime", error))
+                list.Tree(binaryDirectory / "VCRuntime", output, [](const std::filesystem::path&, bool) { return false; });
+            else
+                report.Warnings.push_back("Visual C++'s runtime libraries are not next to the editor (VCRuntime): players need the Visual C++ Redistributable installed");
+#endif
             for (const std::filesystem::path& source : plan.AssemblyFiles)
                 list.File(source, output / "Scripts" / plan.AssemblyName / source.filename());
 
-            if (settings.SelfContainedDotNet)
+            if (offers.SelfContainedDotNet)
             {
                 std::vector<std::filesystem::path> roots;
                 if (const char* dotnetRoot = std::getenv("DOTNET_ROOT"))
@@ -668,6 +770,13 @@ namespace Nox
                     auto all = [](const std::filesystem::path&, bool) { return false; };
                     list.Tree(fxr, output / "dotnet/host/fxr" / fxr.filename(), all);
                     list.Tree(framework, output / "dotnet/shared/Microsoft.NETCore.App" / framework.filename(), all);
+                    for (const char* text : { "LICENSE.txt", "ThirdPartyNotices.txt" }) // (its licence asks for them in every copy)
+                    {
+                        if (std::filesystem::exists(root / text, error))
+                            list.File(root / text, output / "dotnet" / text);
+                        else
+                            report.Warnings.push_back(".NET's " + std::string(text) + " was not found in " + root.generic_string() + ": the game must come with it, add it to the package's dotnet folder");
+                    }
                     copied = true;
                     break;
                 }
@@ -675,10 +784,16 @@ namespace Nox
                     report.Warnings.push_back("Self-contained .NET: no .NET 10 runtime found (DOTNET_ROOT, Program Files/dotnet): the game needs one installed");
             }
 
+            // The shaders' sources stay home, the game's own among them, unless the game compiles or its shaders are loose files.
+            const bool shaderSources = !plan.CookShaders || !settings.PackFiles || !settings.PrecompiledShadersOnly;
             for (const char* folder : { "shaders", "fonts", "Icons/lucide" })
             {
                 if (settings.Server)
                     break;
+                if (std::string_view(folder) == "shaders" && !shaderSources)
+                    continue;
+                if (std::string_view(folder) == "Icons/lucide" && settings.PackFiles)
+                    continue; // (in a pack of their own, below)
                 if (std::filesystem::exists(engineAssets / folder))
                 {
                     if (std::string_view(folder) == "fonts")
@@ -709,6 +824,42 @@ namespace Nox
                 }
             }
 
+            const std::filesystem::path shaderCacheRoot = binaryDirectory / "shader_cache";
+            std::vector<std::filesystem::path> portableShaderFiles;
+            if (plan.CookShaders)
+            {
+                SetStep("Compiling shaders");
+                const CustomLitShaders::GeneratedFolderScope generated(plan.GeneratedShaders);
+                ShaderCookRequest request = plan.Shaders;
+                request.Cancel = &m_Cancel;
+                request.Progress = [this](size_t done, size_t total)
+                {
+                    m_FilesTotal.store(total, std::memory_order_relaxed);
+                    m_FilesDone.store(done, std::memory_order_relaxed);
+                };
+                const double began = Now();
+                ShaderCookResult cooked = CookGameShaders(request);
+                if (stopped())
+                    return Finish();
+                if (!cooked.Errors.empty())
+                {
+                    std::string text = std::format("{} of the engine's shaders do not compile, the game could not draw everything:", cooked.Errors.size());
+                    for (const std::string& problem : cooked.Errors)
+                        text += "\n" + problem;
+                    throw std::runtime_error(text);
+                }
+                for (const std::string& problem : cooked.ProjectErrors)
+                    report.Warnings.push_back("A shader of the project does not compile, its materials are lit as Default Lit or show their own values: " + problem);
+                portableShaderFiles = std::move(cooked.Files);
+                for (const std::filesystem::path& source : cooked.Generated)
+                    if (shaderSources || source.extension() == ".txt") // (the list of which material has which slot)
+                    list.File(source, output / "shaders" / "Generated" / source.lexically_relative(plan.GeneratedShaders));
+                NOX_CORE_INFO("Package Game: {} shader files of {} sources, compiled or checked in {:.1f} s", portableShaderFiles.size(), cooked.Sources, Now() - began);
+                if (!settings.PackFiles)
+                    for (const std::filesystem::path& rel : portableShaderFiles)
+                        list.File(shaderCacheRoot / rel, output / "shader_cache" / rel);
+            }
+#ifdef __APPLE__
             // The path tracer's shaders are compiled when path tracing is first used: here when that never happened in this editor.
             if (plan.PathTracerShaders)
             {
@@ -723,11 +874,8 @@ namespace Nox
                                               "): in the game Path Tracing shows the normal image, or rays pass through voxel worlds");
                 }
             }
-
-            // Portable precompiled shaders (.spv / .dxil.bin / .nrmtl) matching the current shader sources -- never ship stale
-            // historical hashes or GPU-driver-specific .bin files (players' drivers compile portable bytecode to local .bin on first run).
-            const std::filesystem::path shaderCacheRoot = binaryDirectory / "shader_cache";
-            std::vector<std::filesystem::path> portableShaderFiles;
+            if (!settings.Server && std::filesystem::exists(binaryDirectory / "shaders", error))
+                list.Tree(binaryDirectory / "shaders", output / "shaders", [](const std::filesystem::path&, bool) { return false; });
             if (!settings.Server && std::filesystem::exists(shaderCacheRoot, error))
             {
                 for (auto it = std::filesystem::recursive_directory_iterator(shaderCacheRoot, error);
@@ -756,12 +904,23 @@ namespace Nox
                         list.File(shaderCacheRoot / rel, output / "shader_cache" / rel);
                 }
             }
+#endif
+
+            if (!settings.Server)
+            {
+                const std::filesystem::path licence = plan.EngineFolder / "../NoxCore/vendors/RTXDI/LICENSE.txt";
+                const std::filesystem::path installed = engineAssets / "shaders/ThirdParty/RTXDI/LICENSE.txt";
+                if (std::filesystem::exists(licence, error) || std::filesystem::exists(installed, error))
+                    list.File(std::filesystem::exists(licence, error) ? licence : installed, output / "RTXDI.license.txt");
+                else
+                    report.Warnings.push_back("RTXDI's licence (NoxCore/vendors/RTXDI/LICENSE.txt) was not found: a game with the engine's ray tracing shaders must come with it");
+            }
 
             // RTXDI's headers (ReSTIR DI / GI / PT and their material graph variants include them). A shader's cache key hashes the files
             // it includes, so a game that cannot find them computes other keys than the editor and finds no binary -- the packaged game's
             // "No precompiled binary for 'assets/shaders/RTXDI/...'" on 2026-12-11. The editor reads them from the source tree; an
             // installed editor has them in assets/shaders/ThirdParty (listed above). The game finds them there (Renderer::createCompiler).
-            if (!settings.Server && !std::filesystem::exists(engineAssets / "shaders/ThirdParty/RTXDI/Include"))
+            if (!settings.Server && shaderSources && !std::filesystem::exists(engineAssets / "shaders/ThirdParty/RTXDI/Include"))
             {
                 bool found = false;
                 for (const char* candidate : { "../NoxCore/vendors/RTXDI/Include", "../../NoxCore/vendors/RTXDI/Include", "../../../NoxCore/vendors/RTXDI/Include" })
@@ -875,6 +1034,31 @@ namespace Nox
                 }
             }
 
+            // Sounds as Ogg Vorbis, under their own names (AudioCook.h).
+            if (settings.PackFiles && offers.CompressSounds && !settings.Server)
+            {
+                std::vector<std::filesystem::path> sounds;
+                for (const CopyItem& item : items)
+                    if (IsWithin(item.Destination, gameAssets))
+                        sounds.push_back(item.Source);
+                SetStep("Converting sounds");
+                const AudioCookResult cooked = CookAudio(sounds, plan.ProjectDirectory / "Intermediate" / "PackageAudio", &m_Cancel, [this](size_t done, size_t count)
+                {
+                    m_FilesTotal.store(count, std::memory_order_relaxed);
+                    m_FilesDone.store(done, std::memory_order_relaxed);
+                });
+                if (stopped())
+                    return Finish();
+                for (CopyItem& item : items)
+                    if (const auto found = cooked.Files.find(item.Source); found != cooked.Files.end())
+                        item.Source = found->second;
+                for (const std::string& problem : cooked.Problems)
+                    report.Warnings.push_back(problem);
+                if (!cooked.Files.empty())
+                    NOX_CORE_INFO("Package Game: {} sounds as Ogg Vorbis, {:.2f} MB instead of {:.2f} MB", cooked.Files.size(),
+                                  static_cast<double>(cooked.CookedBytes) / (1024.0 * 1024.0), static_cast<double>(cooked.SourceBytes) / (1024.0 * 1024.0));
+            }
+
             // Sizes, and where the editor's folder's bytes come from (the user's package was 2.6 GB: the log says what makes it up).
             uint64_t total = 0;
             std::map<std::string, uint64_t> binaryShare;
@@ -918,7 +1102,12 @@ namespace Nox
 
             // 4. The executable's icon and details (Project Settings > Description).
             SetStep("Writing the executable's icon and details");
-            WriteExecutableDetails(config, plan.ProjectDirectory, report.Executable, output / "Game", settings.Server, report);
+            WriteExecutableDetails(config, plan.ProjectDirectory, program, output / "Game", settings.Server, report);
+            if (!plan.Launcher.empty())
+            {
+                PackageReport launcher; // (the same details: what they warn of is said once)
+                WriteExecutableDetails(config, plan.ProjectDirectory, report.Executable, output / "Game", settings.Server, launcher);
+            }
 
             // 5. UI documents, cooked into the game.
             for (size_t i = 0; i < uiDocuments.size() && !stopped(); ++i)
@@ -958,9 +1147,24 @@ namespace Nox
                     report.Warnings.push_back("Could not write the project file");
             }
 
-            // 7. The packs (Content.npak + Shaders.npak, Zstd-compressed).
+            // 7. The packs (Content.npak, Shaders.npak and the UI icons, Zstd-compressed).
             if (settings.PackFiles)
             {
+                if (!settings.Server && std::filesystem::exists(engineAssets / "Icons/lucide", error))
+                {
+                    std::vector<std::filesystem::path> icons;
+                    for (const auto& icon : std::filesystem::directory_iterator(engineAssets / "Icons/lucide", error))
+                        if (icon.path().extension() == ".svg")
+                            icons.push_back(icon.path().filename());
+                    CopyOne(engineAssets / "Icons/lucide/LICENSE.txt", output / "assets/Icons/lucide-LICENSE.txt", report); // (stays readable)
+                    std::sort(icons.begin(), icons.end());
+                    std::string iconError;
+                    uint64_t iconBytes = 0;
+                    if (!VFS::WritePack(output / "assets/Icons/lucide.npak", engineAssets / "Icons/lucide", icons, iconError, &iconBytes, true, settings.Development ? 6 : 19))
+                        throw std::runtime_error("the UI icons could not be packed: " + iconError);
+                    ++report.Files;
+                    report.Bytes += iconBytes;
+                }
                 SetStep("Writing Content.npak");
                 std::vector<std::filesystem::path> files;
                 uint64_t looseContentBytes = 0;
@@ -975,7 +1179,7 @@ namespace Nox
                 std::sort(files.begin(), files.end());
                 std::string packError;
                 uint64_t packBytes = 0;
-                if (VFS::WritePack(output / "Game" / "Content.npak", gameAssets, files, packError, &packBytes, true))
+                if (VFS::WritePack(output / "Game" / "Content.npak", gameAssets, files, packError, &packBytes, true, settings.Development ? 6 : 19))
                 {
                     std::filesystem::remove_all(gameAssets, error);
                     report.Files = report.Files - std::min(report.Files, files.size()) + 1;
@@ -990,22 +1194,36 @@ namespace Nox
                     SetStep("Writing Shaders.npak");
                     std::string shaderPackError;
                     uint64_t shaderPackBytes = 0;
-                    if (VFS::WritePack(output / "Shaders.npak", shaderCacheRoot, portableShaderFiles, shaderPackError, &shaderPackBytes, true))
+                    if (VFS::WritePack(output / "Shaders.npak", shaderCacheRoot, portableShaderFiles, shaderPackError, &shaderPackBytes, true, settings.Development ? 6 : 19,
+                                       ShaderPackHashes(portableShaderFiles)))
                     {
                         ++report.Files;
                         report.Bytes += shaderPackBytes;
                         NOX_CORE_INFO("Packed {} portable shaders into Shaders.npak ({:.1f} MB)", portableShaderFiles.size(),
                                       static_cast<double>(shaderPackBytes) / (1024.0 * 1024.0));
                     }
+                    else if (!shaderSources)
+                        throw std::runtime_error("Shaders.npak could not be written: " + shaderPackError);
                     else
                     {
-                        report.Warnings.push_back("Could not write Shaders.npak (" + shaderPackError + "): copying shaders loose");
+                        report.Warnings.push_back("Could not write Shaders.npak ("+ shaderPackError + "): copying shaders loose");
                         for (const std::filesystem::path& rel : portableShaderFiles)
                             CopyOne(shaderCacheRoot / rel, output / "shader_cache" / rel, report);
                     }
                 }
             }
 
+            // What the licences ask of whoever releases it, as a list beside the game.
+            if (!settings.Server)
+            {
+                report.BeforeRelease = ReleaseDuties(offers, true);
+                std::ofstream list(plan.Top / kReleaseList, std::ios::binary | std::ios::trunc);
+                list << ReleaseDutiesText(report.BeforeRelease, config.GetDisplayName());
+                if (!list)
+                    report.Warnings.push_back(std::string("Could not write ") + kReleaseList);
+            }
+
+            std::filesystem::remove(output / kUnfinishedMark, error);
             report.Success = true;
         }
         catch (const std::exception& exception)
@@ -1025,7 +1243,7 @@ namespace Nox
             if (report.Cooked > 0)
                 NOX_CORE_INFO("Package Game: cooked {} textures / UI documents that were not cooked yet", report.Cooked);
             NOX_CORE_INFO("Packaged {}: {} assets, {} files, {:.1f} MB in {:.1f} s -> {}", m_Plan->BaseName, report.Assets, report.Files,
-                          static_cast<double>(report.Bytes) / (1024.0 * 1024.0), report.Seconds, m_Plan->Output.generic_string());
+                          static_cast<double>(report.Bytes) / (1024.0 * 1024.0), report.Seconds, m_Plan->Top.generic_string());
         }
         else if (report.Cancelled)
             NOX_CORE_WARN("Package Game: {}", report.Error);

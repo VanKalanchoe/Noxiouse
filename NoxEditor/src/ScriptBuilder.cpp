@@ -21,6 +21,75 @@ namespace Nox
 #else
         constexpr const char* kConfiguration = "Debug";
 #endif
+
+        std::string BuildCommand(const std::filesystem::path& project, const std::filesystem::path& editorProject, const std::filesystem::path& log)
+        {
+            std::error_code ignored;
+            std::string dotnetExe = "dotnet";
+#ifdef __APPLE__
+            // GUI launches (e.g. Xcode) omit /usr/local/share/dotnet and /opt/homebrew/bin from PATH.
+            {
+                std::vector<std::filesystem::path> candidates;
+                if (const char* dotnetRoot = std::getenv("DOTNET_ROOT"); dotnetRoot && dotnetRoot[0] != '\0')
+                    candidates.push_back(std::filesystem::path(dotnetRoot) / "dotnet");
+                candidates.emplace_back("/usr/local/share/dotnet/dotnet");
+                candidates.emplace_back("/opt/homebrew/bin/dotnet");
+                candidates.emplace_back("/usr/local/bin/dotnet");
+                for (const auto& candidate : candidates)
+                {
+                    if (std::filesystem::exists(candidate, ignored))
+                    {
+                        dotnetExe = "\"" + candidate.string() + "\"";
+                        break;
+                    }
+                }
+            }
+#endif
+            std::string command = dotnetExe + " build \"" + project.string() + "\" --configuration " + kConfiguration +
+                                  " -nologo -verbosity:quiet > \"" + log.string() + "\" 2>&1";
+            if (!editorProject.empty())
+            {
+                command += " && " + dotnetExe + " build \"" + editorProject.string() + "\" --configuration " + kConfiguration +
+                           " -nologo -verbosity:quiet >> \"" + log.string() + "\" 2>&1";
+            }
+#ifdef _WIN32
+            command = "\"" + command + "\"";
+#endif
+            return command;
+        }
+
+        void LogErrors(const std::vector<ScriptDiagnostic>& diagnostics)
+        {
+            for (const ScriptDiagnostic& diagnostic : diagnostics)
+            {
+                if (diagnostic.Severity != "error")
+                    continue;
+                const std::string place = diagnostic.File.empty() ? std::string()
+                                        : std::format("{}({},{}): ", diagnostic.File, diagnostic.Line, diagnostic.Column);
+                NOX_CORE_ERROR("[C# build] {}{} {}", place, diagnostic.Code, diagnostic.Message);
+            }
+        }
+    }
+
+    bool ScriptBuilder::BuildNow()
+    {
+        const std::filesystem::path project = ScriptEngine::GetProjectScriptsProject();
+        if (project.empty())
+            return true;
+        const std::filesystem::path log = project.parent_path() / "obj" / "NoxBuild.log";
+        std::error_code ignored;
+        std::filesystem::create_directories(log.parent_path(), ignored);
+        const auto began = std::chrono::steady_clock::now();
+        const int result = std::system(BuildCommand(project, {}, log).c_str());
+        if (result == 0)
+        {
+            NOX_CORE_INFO("Scripts: built {} ({:.1f} s)", project.filename().string(), std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count());
+            return true;
+        }
+        std::ifstream file(log, std::ios::binary);
+        LogErrors(ParseScriptBuildOutput(std::string(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>())));
+        NOX_CORE_ERROR("Scripts: the build failed; its full output is in {}", log.generic_string());
+        return false;
     }
 
     ScriptBuilder::ScriptBuilder() = default;
@@ -71,40 +140,10 @@ namespace Nox
         }
         std::error_code ignored;
         std::filesystem::create_directories(m_Log.parent_path(), ignored);
-        std::string dotnetExe = "dotnet";
-#ifdef __APPLE__
-        // GUI launches (e.g. Xcode) omit /usr/local/share/dotnet and /opt/homebrew/bin from PATH.
-        {
-            std::vector<std::filesystem::path> candidates;
-            if (const char* dotnetRoot = std::getenv("DOTNET_ROOT"); dotnetRoot && dotnetRoot[0] != '\0')
-                candidates.push_back(std::filesystem::path(dotnetRoot) / "dotnet");
-            candidates.emplace_back("/usr/local/share/dotnet/dotnet");
-            candidates.emplace_back("/opt/homebrew/bin/dotnet");
-            candidates.emplace_back("/usr/local/bin/dotnet");
-            for (const auto& candidate : candidates)
-            {
-                if (std::filesystem::exists(candidate, ignored))
-                {
-                    dotnetExe = "\"" + candidate.string() + "\"";
-                    break;
-                }
-            }
-        }
-#endif
         // Refresh editor project discovery in case <scripts folder>/Editor/*.csproj was added while the editor was open.
         if (m_EditorProject.empty() || !std::filesystem::exists(m_EditorProject, ignored))
             m_EditorProject = ScriptEngine::GetProjectEditorScriptsProject();
-
-        std::string command = dotnetExe + " build \"" + m_Project.string() + "\" --configuration " + kConfiguration +
-                              " -nologo -verbosity:quiet > \"" + m_Log.string() + "\" 2>&1";
-        if (!m_EditorProject.empty())
-        {
-            command += " && " + dotnetExe + " build \"" + m_EditorProject.string() + "\" --configuration " + kConfiguration +
-                       " -nologo -verbosity:quiet >> \"" + m_Log.string() + "\" 2>&1";
-        }
-#ifdef _WIN32
-        command = "\"" + command + "\"";
-#endif
+        const std::string command = BuildCommand(m_Project, m_EditorProject, m_Log);
         m_Status = "Building " + m_Project.filename().string() + (m_EditorProject.empty() ? "..." : " + Editor...");
         NOX_CORE_INFO("Scripts: building {}{}", m_Project.generic_string(),
                       m_EditorProject.empty() ? std::string() : " + " + m_EditorProject.generic_string());
@@ -141,14 +180,7 @@ namespace Nox
             }
             else
             {
-                for (const ScriptDiagnostic& diagnostic : built.Diagnostics)
-                {
-                    if (diagnostic.Severity != "error")
-                        continue;
-                    const std::string place = diagnostic.File.empty() ? std::string()
-                                            : std::format("{}({},{}): ", diagnostic.File, diagnostic.Line, diagnostic.Column);
-                    NOX_CORE_ERROR("[C# build] {}{} {}", place, diagnostic.Code, diagnostic.Message);
-                }
+                LogErrors(built.Diagnostics);
                 if (errors == 0)
                     NOX_CORE_ERROR("[C# build] the build failed without a compiler error; see {}", m_Log.generic_string());
                 m_Status = "Script build failed (" + std::to_string(errors) + " errors)";

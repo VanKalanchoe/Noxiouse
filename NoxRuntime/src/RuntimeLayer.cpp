@@ -132,6 +132,8 @@ namespace Nox
         if (!m_Headless)
             SetWindowIcon();
 
+        if (m_Renderer)
+            m_Renderer->programLayersStart(); // (a window closed from here on ends the game with its scripts' OnDestroy)
         // The RuntimeAssetManager (Project::Load(path, true)): the cooked assets as they are, nothing on disk is ever written.
         if (!ScriptEngine::Initialize(SDL_GetBasePath()))
         {

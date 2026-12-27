@@ -174,6 +174,8 @@ namespace Nox
         // Nox Stats (F3) screen-space overlay for both editor and runtime.
         PushLayer<StatsOverlayLayer>(*renderer);
 #endif
+        if (renderer && m_Specification.isEditor)
+            renderer->programLayersStart(); // (a game: RuntimeLayer, before its scripts)
     }
 
     Application::~Application()
@@ -222,7 +224,11 @@ namespace Nox
             bool startupFrame = false;
             if (renderer && renderer->isStarting())
             {
-                renderer->finishStartup();
+                if (!renderer->finishStartup())
+                {
+                    Shutdown();
+                    return;
+                }
                 startupFrame = true;
             }
 

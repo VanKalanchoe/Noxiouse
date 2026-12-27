@@ -4,6 +4,7 @@
 
 #include <cstdlib>
 #include <exception>
+#include <format>
 #if defined(__APPLE__) && !NOX_DIST
 #include <thread>
 #include <unistd.h>
@@ -19,18 +20,50 @@ namespace Nox
     std::shared_ptr<spdlog::logger> Log::s_CoreLogger;
     std::shared_ptr<spdlog::logger> Log::s_ClientLogger;
 
+    void Log::OpenPlayerLog(const std::filesystem::path& folder)
+    {
+#if NOX_DIST
+        static bool s_Open = false;
+        if (s_Open)
+            return;
+        s_Open = true;
+        std::filesystem::path target = folder;
+        if (target.empty())
+        {
+            if (char* prefPath = SDL_GetPrefPath("Nox", "Game"))
+            {
+                target = std::filesystem::path(reinterpret_cast<const char8_t*>(prefPath));
+                SDL_free(prefPath);
+            }
+        }
+        try
+        {
+            auto sink = std::make_shared<spdlog::sinks::basic_file_sink_mt>((target / "Game.log").string(), true);
+            sink->set_pattern("%v");
+            std::vector<LogEntry> earlier;
+            LogBuffer::Get().CopySince(0, earlier);
+            for (const LogEntry& entry : earlier)
+                sink->log(spdlog::details::log_msg(entry.Logger, entry.Level, std::format("[{}] {}: {}", entry.Clock, entry.Logger, entry.Text)));
+            sink->set_pattern("%^[%T.%e] %n: %v%$");
+            s_CoreLogger->sinks().push_back(sink); // (the program's start: no other thread writes yet)
+            s_ClientLogger->sinks().push_back(sink);
+        }
+        catch (const std::exception&)
+        {
+            // (a folder that cannot be written: the game runs without a log)
+        }
+#else
+        (void)folder;
+#endif
+    }
+
     void Log::Init(const std::string& fileName)
     {
         std::vector<spdlog::sink_ptr> logSinks;
 #if NOX_DIST
-        // A shipped game: no console, and its folder may be read-only (Program Files): the log goes to the user's folder.
-        std::string logPath = "Nox.log";
-        if (char* prefPath = SDL_GetPrefPath("Nox", "Game"))
-        {
-            logPath = std::string(prefPath) + "Game.log";
-            SDL_free(prefPath);
-        }
-        logSinks.emplace_back(std::make_shared<spdlog::sinks::basic_file_sink_mt>(logPath, true));
+        // A shipped game: no console, and its folder may be read-only (Program Files): the log goes to the player's folder of the game
+        // (OpenPlayerLog, once its project was read). Until then the lines are in memory (LogBuffer below).
+        (void)fileName;
 #else
         logSinks.emplace_back(std::make_shared<spdlog::sinks::stdout_color_sink_mt>());
         logSinks.emplace_back(std::make_shared<spdlog::sinks::basic_file_sink_mt>(fileName, true));

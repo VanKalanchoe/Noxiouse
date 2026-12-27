@@ -41,8 +41,17 @@ namespace Nox
         // Stops counting pipelines: what the next start's 100 % is (written by the destructor).
         void EndPipelineCount();
         void Draw(bool force);
+        // The player closes the window while the start is still drawn: `close` is called then (again at each later frame of it). The
+        // close itself stays in SDL's queue for the frame loop.
+        void SetOnClose(std::function<void()> close) { m_OnClose = std::move(close); }
+
+        // Ends the process at once: for a window closed while the engine starts. No project, script or save game is open then, and the
+        // pipelines in the driver's hands cannot be stopped (seconds each on a first start). Unreal's forced exit does the same; the
+        // shader cache's files are whole or not there (written beside, then renamed).
+        [[noreturn]] static void EndProgram(SDL_Window* window);
 
     private:
+        bool CloseRequested() const;
         void OnCompile(const std::string& source);
         void OnPipelineCreated();
         void OnIdle();
@@ -55,6 +64,7 @@ namespace Nox
         SDL_Window* m_Window = nullptr;
         std::function<void()> m_RecreateSwapchain;
         std::filesystem::path m_CountFile;
+        std::function<void()> m_OnClose;
         std::vector<nri::CommandAllocator> m_Allocators;
         std::vector<nri::CommandBuffer> m_CommandBuffers;
         NriShaderProgressCallbacks m_Progress{};
@@ -62,6 +72,7 @@ namespace Nox
         std::thread::id m_MainThread;
         std::atomic<uint32_t> m_Pipelines{ 0 };
         uint32_t m_Expected = 120; // until a start has been counted
+        bool m_FirstStart = true;  // no start has been counted here
         bool m_Counting = true;
         std::mutex m_Mutex;         // m_Compiles, m_Current (written by the pool's threads)
         uint32_t m_Compiles = 0;

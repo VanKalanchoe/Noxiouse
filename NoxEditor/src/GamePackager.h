@@ -8,6 +8,8 @@
 #include <thread>
 #include <vector>
 
+#include "Packaging/ReleaseDuties.h"
+
 namespace Nox
 {
     struct PackageSettings
@@ -16,12 +18,13 @@ namespace Nox
         bool AllScenes = false;
         bool PackFiles = true;
         bool PrecompiledShadersOnly = true;
-        bool SelfContainedDotNet = false;
         bool Server = false;
-        bool IncludeDLSS = true;
-        bool IncludeDLSSRayReconstruction = true;
-        bool IncludeNRD = true;
-        bool IncludeNetworking = true;
+        // The runtime without the released game's program (NoxRuntimeShipping): with console, F3 statistics and log lines, for testing.
+        // A server is always one, as its console takes the server's commands.
+        bool Development = false;
+        // Files that could not be imported just now (relative to the asset directory): the package is refused when the game uses one of them.
+        std::vector<std::filesystem::path> NotImported;
+        // (What the game offers its players -- DLSS, multiplayer, ... -- is the project's: ProjectPackagingSettings.)
     };
 
     struct PackageReport
@@ -36,6 +39,7 @@ namespace Nox
         double Seconds = 0.0;
         std::filesystem::path Executable;
         std::vector<std::string> Warnings;
+        std::vector<ReleaseDuty> BeforeRelease; // what the libraries' licences ask of the user (also written beside the game)
     };
 
     // What a running package does now (PackageJob::GetProgress).

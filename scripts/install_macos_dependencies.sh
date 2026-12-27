@@ -89,6 +89,7 @@ VCPKG_PKGS=(
     tinyobjloader
     gamenetworkingsockets
     nlohmann-json
+    libvorbis
     catch2
 )
 if [[ "${MINIMAL}" -eq 0 ]]; then

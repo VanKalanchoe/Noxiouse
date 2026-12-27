@@ -166,7 +166,8 @@ namespace Nox
         // Every asset the roots need, transitively, by the same rules read forwards (what their files name, what a mesh owns by name),
         // plus the assets cooked from the same model as a mesh (a model instance spawns its siblings) and extra path / handle tokens
         // (scripts naming prefabs). For packaging a game (Build > Package Game).
-        std::unordered_set<AssetHandle> CollectDependencies(const std::vector<AssetHandle>& roots, const std::vector<std::filesystem::path>& extraTokenFiles) const;
+        // `unnamed`: those that nothing names, taken only because they come from the same model as one that is used.
+        std::unordered_set<AssetHandle> CollectDependencies(const std::vector<AssetHandle>& roots, const std::vector<std::filesystem::path>& extraTokenFiles, std::unordered_set<AssetHandle>* unnamed = nullptr) const;
         // The registry with only these assets, written to `path` (a packaged game's registry).
         void SerializeAssetRegistry(const std::filesystem::path& path, const std::unordered_set<AssetHandle>& handles) const;
         // Its text (Package Game reads it on the main thread and writes it from its worker).

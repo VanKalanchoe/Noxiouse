@@ -1,5 +1,6 @@
 #include "Renderer.h"
 #include "NoxCore/Voxel/VoxelSceneWorld.h"
+#include "NoxCore/Renderer/ShaderCook.h"
 #include "NoxCore/Renderer/Font.h"
 #include "NoxCore/Core/Application.h"
 #include "NoxCore/Math/Math.h"
@@ -664,7 +665,16 @@ namespace Nox
         nri::GraphicsAPI api = NRI_GRAPHICS_API_VULKAN;
 #ifdef _WIN32
         if (Application::Get().GetSpecification().CommandLineArgs.WantsD3D12())
-            api = NRI_GRAPHICS_API_D3D12;
+        {
+            // (a packaged game has DirectX 12's shaders only when its project says so: ProjectPackagingSettings::DirectX12)
+            const char* base = SDL_GetBasePath();
+            const std::filesystem::path program(base ? base : "");
+            std::error_code error;
+            if (IsPackagedGameFolder(program) && !std::filesystem::exists(program / "AgilitySDK", error))
+                NOX_CORE_WARN("--dx12: this game was packaged without DirectX 12 (Project Settings); it runs on Vulkan");
+            else
+                api = NRI_GRAPHICS_API_D3D12;
+        }
 #endif
 #endif
         // The path tracer as a compute shader on D3D12 (its ray tracing pipeline hung the GPU there; docs/archive/Progress_2026.md)
@@ -680,31 +690,29 @@ namespace Nox
         const std::filesystem::path exeDir = basePath ? std::filesystem::path(basePath) : std::filesystem::current_path();
         std::filesystem::path shaderCachePath = exeDir / "shader_cache";
 
-        // Packaged games ship portable precompiled shaders (.spv / .dxil.bin / .nrmtl) compressed in Shaders.npak next to the
-        // executable. Extract once into a writable per-user cache folder (and re-extract whenever Shaders.npak updates) so
-        // NoxRHI can read portable bytecode and cache GPU-specific driver binaries locally without requiring write access to
-        // the install directory (e.g. Program Files or a macOS app bundle).
+        // A packaged game's shaders (Shaders.npak beside the program) are read out of the pack when a pipeline is made (NoxRHI's shader
+        // archive); what the graphics driver makes of them goes into the player's folder, as the game's own may be write-protected
+        // (Program Files, a macOS app).
         if (!m_isEditor)
         {
             std::error_code packEc;
             const std::filesystem::path shaderPack = exeDir / "Shaders.npak";
-            if (std::filesystem::exists(shaderPack, packEc) && std::filesystem::is_regular_file(shaderPack, packEc))
+            if (std::filesystem::is_regular_file(shaderPack, packEc))
             {
-                std::string appName = Application::Get().GetSpecification().Name;
-                std::string safeName;
-                safeName.reserve(appName.size());
-                for (unsigned char ch : appName)
-                    safeName.push_back((std::isalnum(ch) || ch == '-' || ch == '_') ? static_cast<char>(ch) : '_');
-                if (safeName.empty())
-                    safeName = "NoxGame";
-
-                std::filesystem::path extractedRoot = shaderCachePath;
-                if (char* prefPath = SDL_GetPrefPath("Nox", safeName.c_str()))
+                std::filesystem::path player = Application::Get().GetSpecification().PlayerFolder; // (this game's own, with its saves and log)
+                if (player.empty())
                 {
-                    extractedRoot = std::filesystem::path(prefPath) / "shader_cache";
-                    SDL_free(prefPath);
+                    if (char* prefPath = SDL_GetPrefPath("Nox", "Game"))
+                    {
+                        player = std::filesystem::path(reinterpret_cast<const char8_t*>(prefPath));
+                        SDL_free(prefPath);
+                    }
                 }
-
+                if (!player.empty())
+                    shaderCachePath = m_playerShaderCache = player / "shader_cache";
+#ifdef __APPLE__
+                // (Metal opens a .nrmtl by its path: they are unpacked once, and again when the pack changes)
+                const std::filesystem::path extractedRoot = shaderCachePath;
                 const uint64_t packSize = std::filesystem::file_size(shaderPack, packEc);
                 const auto packMtime = std::filesystem::last_write_time(shaderPack, packEc).time_since_epoch().count();
                 const std::string stamp = std::to_string(packSize) + ":" + std::to_string(packMtime);
@@ -731,7 +739,11 @@ namespace Nox
                         NOX_CORE_ERROR("Failed to extract Shaders.npak: {}", extractErr);
                     }
                 }
-                shaderCachePath = extractedRoot;
+#else
+                m_shadersInPack = MountShaderPack(shaderPack);
+                if (!m_shadersInPack)
+                    NOX_CORE_ERROR("The game's shaders cannot be read: {}", shaderPack.generic_string());
+#endif
             }
         }
 
@@ -1144,16 +1156,33 @@ namespace Nox
             m_startupScreen->SetStep(step, detail);
     }
 
-    void Renderer::finishStartup()
+    void Renderer::programLayersStart()
+    {
+        if (m_startupScreen)
+            m_startupScreen->SetOnClose({});
+    }
+
+    bool Renderer::finishStartup()
     {
         if (!m_startupScreen)
-            return;
+            return true;
         const auto started = std::chrono::steady_clock::now();
+        // A game closed now ends the usual way (its scripts and layers get their end), without the pipelines nobody will see. The editor
+        // decides about a close itself, once it runs (EditorLayer: unsaved changes).
+        bool closed = false;
+        if (!m_isEditor)
+            m_startupScreen->SetOnClose([this, &closed]()
+            {
+                if (!std::exchange(closed, true))
+                    m_device.cancelPipelineBuilds();
+            });
         m_startupScreen->SetStep("Finishing the pipelines", "The last ones were built while the project loaded.");
         m_device.finishPipelineBuilds();
         m_startupScreen.reset(); // (waits for its last frames on the GPU)
-        NOX_CORE_INFO("Start-up: waited {:.0f} ms for the last pipelines before the first frame",
-                      std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count());
+        NOX_CORE_INFO("Start-up: waited {:.0f} ms for the last pipelines before the first frame{}",
+                      std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count(),
+                      closed ? "; the window was closed meanwhile" : "");
+        return !closed;
     }
 
     void Renderer::initRenderer()
@@ -1181,13 +1210,16 @@ namespace Nox
                     m_swapChain.reset();
                     createSwapChain();
                 },
-                std::filesystem::path(basePath ? basePath : "") / "shaders" / (m_isEditor ? "pipeline_count_editor.txt" : "pipeline_count.txt"));
+                (m_playerShaderCache.empty() ? std::filesystem::path(basePath ? basePath : "") / "shaders" : m_playerShaderCache) /
+                    (m_isEditor ? "pipeline_count_editor.txt" : "pipeline_count.txt"));
+            // (until programLayersStart)
+            m_startupScreen->SetOnClose([this]() { StartupScreen::EndProgram(m_window ? m_window->getHandle() : nullptr); });
             m_startupScreen->Draw(true);
         }
         createCompiler();
-        // Every change of a shader leaves its former binaries in the cache: those not loaded for two weeks go, beside the start. Never a
-        // packaged game's: what it shipped is all it has.
-        if (m_shaderCompiler.canCompile() && !VFS::HasMounts())
+        // Every change of a shader leaves its former binaries in the cache: those not loaded for two weeks go, beside the start. A packaged
+        // game's too when its own are in its pack (the folder then holds the driver's only); never one with loose shaders: they are all it has.
+        if (m_shadersInPack || (m_shaderCompiler.canCompile() && !VFS::HasMounts()))
         {
             m_shaderCachePrune = std::async(std::launch::async, [cache = m_shaderCacheDirectory.string()]()
             {
@@ -2672,34 +2704,13 @@ namespace Nox
         m_shaderCompiler = nri::createSlangCompiler();
         if (m_device)
             m_shaderCompiler.setTargetAPI(m_device.getAPI());
-        // RTXDI's headers: from the source tree next to the editor, else from assets/shaders/ThirdParty/RTXDI (a packaged game and an
-        // installed editor get them there -- GamePackager / the install rules). Last on the list, so the editor's own resolution and
-        // with it the shader cache's keys stay the same: the key hashes the included files' contents, which are the same files.
-        static constexpr std::array<std::string_view, 18> kSearchPaths = {
-            "../NoxCore/src/NoxCore/Renderer",
-            "shaders",
-            "../shaders",
-            "../../shaders",
-            "assets/shaders",
-            "../assets/shaders",
-            "../../assets/shaders",
-            "../NoxCore/vendors/RTXDI/Include",
-            "../../NoxCore/vendors/RTXDI/Include",
-            "../../../NoxCore/vendors/RTXDI/Include",
-            "../NoxCore/vendors/RTXDI/Include/Rtxdi",
-            "../../NoxCore/vendors/RTXDI/Include/Rtxdi",
-            "../../../NoxCore/vendors/RTXDI/Include/Rtxdi",
-            "../NoxCore/vendors/RTXDI/shaders",
-            "../../NoxCore/vendors/RTXDI/shaders",
-            "../../../NoxCore/vendors/RTXDI/shaders",
-            "assets/shaders/ThirdParty/RTXDI/Include",
-            "assets/shaders/ThirdParty/RTXDI/Include/Rtxdi"
-        };
-        m_shaderCompiler.setSearchPaths(kSearchPaths);
+        SetEngineShaderSearchPaths(m_shaderCompiler);
     }
 
     void Renderer::watchShader(const std::filesystem::path& path, const std::string& pipelineKey, std::function<void()> reloadFn)
     {
+        if (m_shadersInPack)
+            return; // (a packaged game has no shader sources that could change)
         m_fileWatcher.watch(path, [this, pipelineKey, reloadFn](const auto& modifiedPath)
         {
             std::scoped_lock lock(m_reloadMutex);

@@ -25,6 +25,14 @@ include("${CMAKE_SOURCE_DIR}/cmake/NoxVersionInfo.cmake")
 nox_add_version_info(${PROJECT_NAME} "Nox Editor")
 target_link_libraries(${PROJECT_NAME} PRIVATE NoxCore NoxUI::EditorTools)
 target_precompile_headers(${PROJECT_NAME} PRIVATE "${CMAKE_SOURCE_DIR}/NoxCore/src/NoxPCH.h")
+# Package Game turns .wav and .flac into Ogg Vorbis (Packaging/AudioCook.cpp). Games play it with NoxAudio's own decoder and get no library of it.
+find_package(Vorbis CONFIG QUIET)
+if(TARGET Vorbis::vorbisenc)
+    target_link_libraries(${PROJECT_NAME} PRIVATE Vorbis::vorbisenc)
+    target_compile_definitions(${PROJECT_NAME} PRIVATE NOX_HAS_VORBIS=1)
+else()
+    message(WARNING "libvorbis is not installed (vcpkg install libvorbis): Package Game leaves sounds as large as they are.")
+endif()
 
 target_include_directories(${PROJECT_NAME} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src" "${CMAKE_CURRENT_SOURCE_DIR}")
 

@@ -19,6 +19,8 @@ namespace Nox
         // stageAssemblies (the editor): load copies of the assemblies, so a build can overwrite its output while they are loaded.
         static bool Initialize(const std::filesystem::path& executableDirectory, bool stageAssemblies = false);
         static bool IsInitialized() { return s_Backend != nullptr; }
+        // Where FindAssemblies looks, for a program that finds and builds scripts but runs none (NoxEditor --package).
+        static void SetExecutableDirectory(const std::filesystem::path& directory) { s_ExecutableDirectory = directory; }
         static void Shutdown();
         // The project's assembly goes, the .NET runtime stays (the editor going back to the Project Manager; the next project's
         // OpenProject loads its own with LoadProjectAssembly). Shutdown ends the runtime for good (the program ends).

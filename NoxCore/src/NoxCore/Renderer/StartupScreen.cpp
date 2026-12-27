@@ -4,9 +4,20 @@
 #include <array>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <fstream>
 
 #include <SDL3/SDL.h>
+
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#endif
 
 #include "NoxCore/Core/Log.h"
 
@@ -33,7 +44,10 @@ namespace Nox
         {
             uint32_t expected = 0;
             if (file >> expected && expected > 0)
+            {
                 m_Expected = expected;
+                m_FirstStart = false;
+            }
         }
         for (uint32_t i = 0; i < m_FramesInFlight; ++i)
         {
@@ -157,24 +171,48 @@ namespace Nox
         else
         {
             state.Step = "Starting the renderer";
-            state.Detail = "Loading the shaders from the cache.";
+            state.Detail = m_FirstStart ? "First start: the graphics driver prepares the shaders. Later starts are faster." : "Loading the shaders from the cache.";
             std::snprintf(line, sizeof(line), "%u%%   pipeline %u of ~%u", static_cast<uint32_t>(fraction * 100.0f), pipelines, m_Expected);
             state.ProgressText = line;
         }
         return state;
     }
 
+    void StartupScreen::EndProgram(SDL_Window* window)
+    {
+        NOX_CORE_INFO("The window was closed while the engine starts: the program ends");
+        if (Log::GetCoreLogger())
+            Log::GetCoreLogger()->flush();
+        if (window)
+            SDL_HideWindow(window);
+#ifdef _WIN32
+        TerminateProcess(GetCurrentProcess(), 0);
+#endif
+        std::_Exit(0);
+    }
+
+    bool StartupScreen::CloseRequested() const
+    {
+        if (SDL_HasEvent(SDL_EVENT_QUIT))
+            return true;
+        SDL_Event events[8];
+        const int count = SDL_PeepEvents(events, 8, SDL_PEEKEVENT, SDL_EVENT_WINDOW_CLOSE_REQUESTED, SDL_EVENT_WINDOW_CLOSE_REQUESTED);
+        for (int i = 0; i < count; ++i)
+            if (m_Window && events[i].window.windowID == SDL_GetWindowID(m_Window))
+                return true;
+        return false;
+    }
+
     void StartupScreen::Draw(bool force)
     {
         if (std::this_thread::get_id() != m_MainThread || m_Drawing)
             return;
-        if (m_Failed)
-        {
-            SDL_PumpEvents();
-            return;
-        }
         // The OS sees the program answer even when no frame is drawn (the events wait in SDL's queue for the frame loop).
         SDL_PumpEvents();
+        if (m_OnClose && CloseRequested())
+            m_OnClose();
+        if (m_Failed)
+            return;
         const uint64_t now = SDL_GetTicks();
         if (!force && now - m_LastDrawTicks < 16)
             return;

@@ -5,7 +5,7 @@ namespace Nox
     bool IsEngineFolder(const std::filesystem::path& folder)
     {
         std::error_code error;
-        return !folder.empty() && std::filesystem::is_directory(folder / "assets" / "shaders", error);
+        return !folder.empty() && (std::filesystem::is_directory(folder / "assets" / "shaders", error) || std::filesystem::is_regular_file(folder / "Shaders.npak", error));
     }
 
     EngineFolderSearch FindEngineFolder(const std::filesystem::path& requested, const std::filesystem::path& workingDirectory,

@@ -148,6 +148,9 @@ namespace Nox::Mcp
                 json["texturesCooked"] = report.Cooked;
             }
             json["warnings"] = report.Warnings;
+            if (report.Success)
+                for (const ReleaseDuty& duty : report.BeforeRelease)
+                    json["beforeRelease"].push_back({ { "library", duty.Library }, { "task", duty.Task }, { "licence", duty.Licence }, { "link", duty.Link }, { "commercialOnly", duty.CommercialOnly } });
             return json;
         }
     }
@@ -437,7 +440,7 @@ namespace Nox::Mcp
                                    .Boolean("all_scenes", "Every scene, not only the start scene (default false)")
                                    .Boolean("pack_files", "The assets in one Content.npak (default true)")
                                    .Boolean("precompiled_shaders_only", "Without the shader compiler (default true)")
-                                   .Boolean("self_contained_dotnet", "Copy the .NET runtime in (about 70 MB; default false)")
+                                   .Boolean("development", "The program with console, statistics and log lines instead of the one players get (default false)")
                                    .Number("timeout", "Seconds to wait for the result before answering with the progress (default 45)", false, 1.0, MaxWaitSeconds);
             tool.Access = NoxMcp::ToolAccess::Execute;
             tool.Handler = [context](const Json& arguments, ToolDone done)
@@ -473,7 +476,7 @@ namespace Nox::Mcp
                 settings.AllScenes = arguments.value("all_scenes", false);
                 settings.PackFiles = arguments.value("pack_files", true);
                 settings.PrecompiledShadersOnly = arguments.value("precompiled_shaders_only", true);
-                settings.SelfContainedDotNet = arguments.value("self_contained_dotnet", false);
+                settings.Development = arguments.value("development", false);
                 NOX_CORE_INFO("MCP: packaging the {} into {}", settings.Server ? "dedicated server" : "game", output.generic_string());
                 std::string refused;
                 std::shared_ptr<PackageJob> job = context.Package(settings, refused);

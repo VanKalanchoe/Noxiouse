@@ -24,6 +24,21 @@ namespace Nox
         bool operator==(const ProjectInputContext&) const = default;
     };
 
+    // What the packaged game offers its players (File > Package Game, NoxEditor --package): it belongs to the project, never to the computer
+    // that packages it -- a game made on a computer without an NVIDIA card still has DLSS for the players who have one.
+    struct ProjectPackagingSettings
+    {
+        bool DLSS = true;                // NVIDIA DLSS and Reflex; on other cards the game runs without them
+        bool RayReconstruction = true;   // DLSS Ray Reconstruction (needs DLSS)
+        bool RayTracingDenoiser = true;  // NRD: ray-traced shadows, reflections and GI without Ray Reconstruction
+        bool Networking = true;          // multiplayer (a dedicated server always has it)
+        bool SpatialAudio = true;        // Steam Audio: sounds behind walls, reverb, headphone 3D; without it 3D sounds are panned
+        bool DirectX12 = false;          // --dx12 works in the game: its shaders are there twice, for Vulkan and DirectX 12
+        bool CompressSounds = true;      // .wav and .flac are Ogg Vorbis in the game
+        bool SelfContainedDotNet = true; // the .NET runtime comes with the game; off: players must have installed .NET 10
+        bool operator==(const ProjectPackagingSettings&) const = default;
+    };
+
     struct ProjectConfig
     {
         std::string Name = "Untitled";
@@ -70,6 +85,7 @@ namespace Nox
         // Settings kept on top of the preset (ray tracing resolution, GI, ...), and the packaged game's window mode.
         ProjectRendererSettings Renderer;
         std::string WindowMode = kDefaultWindowMode;
+        ProjectPackagingSettings Packaging;
         // The mixer every sound plays through (.nmixer, relative to AssetDirectory): its buses, effects and snapshots.
         std::filesystem::path AudioMixer = kDefaultAudioMixerPath;
         // Unreal's Physical Surface types (Project Settings > Physics): the names materials and bodies pick from; "Default" is

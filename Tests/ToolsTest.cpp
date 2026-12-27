@@ -8,6 +8,7 @@
 #include "NoxCore/Core/Log.h"
 #include "NoxCore/Renderer/CustomLitShaders.h"
 #include "NoxCore/Renderer/MaterialGraph.h"
+#include "NoxCore/Renderer/ShaderCook.h"
 #include "NoxCore/Scene/Components.h"
 #include "NoxCore/NodeGraph/NodeType.h"
 #include <algorithm>
@@ -926,6 +927,10 @@ CATCH_TEST_CASE("Startup screen", "[editor]") { TestStartupScreen(); }
 CATCH_TEST_CASE("Engine folder", "[editor]") { TestEngineFolder(); }
 CATCH_TEST_CASE("Input", "[core]") { TestInput(); }
 CATCH_TEST_CASE("Shipping settings and packages", "[editor]") { TestShipping(); }
+CATCH_TEST_CASE("Pack blocks", "[core]") { TestPackBlocks(); }
+CATCH_TEST_CASE("Packaging settings", "[editor]") { TestPackagingSettings(); }
+CATCH_TEST_CASE("Audio cook", "[editor]") { TestAudioCook(); }
+CATCH_TEST_CASE("Release duties", "[editor]") { TestReleaseDuties(); }
 CATCH_TEST_CASE("Editor sections remembered", "[editor]") { TestEditorUIState(); }
 CATCH_TEST_CASE("Simulation scheduler", "[simulation]") { TestSimScheduler(); }
 CATCH_TEST_CASE("Generic systems (data tags placement distribution plugins)", "[simulation]") { TestGenericSystemsGS2ToGS8(); }
@@ -933,6 +938,7 @@ CATCH_TEST_CASE("Model node world transforms", "[asset]") { TestModelNodeWorldTr
 CATCH_TEST_CASE("Gameplay 3D", "[gameplay]") { TestGameplay3D(); }
 CATCH_TEST_CASE("File watcher", "[asset]") { TestFileWatcher(); }
 CATCH_TEST_CASE("Shader cache prune", "[renderer]") { TestShaderCachePrune(); }
+CATCH_TEST_CASE("Shader cook", "[renderer]") { TestShaderCook(); }
 CATCH_TEST_CASE("Model cook", "[asset]") { TestModelCook(); }
 CATCH_TEST_CASE("Game UI documents", "[gameui]") { GameUITest::Run(); }
 #ifdef NOX_TOOLS_TEST_MCP

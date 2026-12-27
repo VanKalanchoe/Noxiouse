@@ -1,6 +1,7 @@
 #include "NoxCore/Renderer/CustomLitShaders.h"
 
 #include <algorithm>
+#include <utility>
 #include <cctype>
 #include <fstream>
 #include <sstream>
@@ -251,8 +252,18 @@ float3 ambient(CustomLitSurface s, CustomLitAmbient a)
         return out;
     }
 
+    namespace
+    {
+        thread_local std::filesystem::path t_generatedFolder;
+    }
+
+    GeneratedFolderScope::GeneratedFolderScope(std::filesystem::path folder) : m_previous(std::exchange(t_generatedFolder, std::move(folder))) {}
+    GeneratedFolderScope::~GeneratedFolderScope() { t_generatedFolder = std::move(m_previous); }
+
     std::filesystem::path GeneratedFolder()
     {
+        if (!t_generatedFolder.empty())
+            return t_generatedFolder;
         const char* base = SDL_GetBasePath();
         return std::filesystem::path(base ? base : "") / "shaders" / "Generated";
     }
@@ -319,7 +330,12 @@ float3 ambient(CustomLitSurface s, CustomLitAmbient a)
         // path tracer's hit shaders. Those that shade their hits (the hit's colour, roughness, emission: reflections, screen-probe GI, DDGI,
         // ReSTIR GI / PT, the path tracer's closest hit) read the graphs' surfaces too. (The forward shader's own rays: its graph
         // variant, TransparentLitCustomLit.slang, which has the whole graphs.)
-        static const std::vector<RayTracingMaskVariant> variants = []
+        static thread_local std::filesystem::path folder; // (the variants' paths are in it)
+        static thread_local std::vector<RayTracingMaskVariant> variants;
+        if (!variants.empty() && folder == GeneratedFolder())
+            return variants;
+        folder = GeneratedFolder();
+        variants = []
         {
             const std::pair<const char*, bool> sources[] = {
                 { "ShadowMask.slang", false }, { "DeferredLighting.slang", false }, { "RTAO.slang", false }, { "Reflection.slang", true },

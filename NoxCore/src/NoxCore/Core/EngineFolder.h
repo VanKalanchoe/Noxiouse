@@ -17,7 +17,7 @@ namespace Nox
         std::vector<std::filesystem::path> Looked; // every folder checked, in order (for the error)
     };
 
-    // A folder with assets/shaders in it (what every program with a window needs).
+    // A folder with assets/shaders in it (what every program with a window needs), or a packaged game's with its Shaders.npak.
     bool IsEngineFolder(const std::filesystem::path& folder);
 
     // In order: `requested` (--engine-folder=<path>), the working directory, the executable's folder, then the executable's parents

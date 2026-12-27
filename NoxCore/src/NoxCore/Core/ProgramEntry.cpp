@@ -97,6 +97,8 @@ SDL_AppResult SDL_AppInit(void** appstate, int argc, char* argv[])
         logFile = "NoxListen.log";
     else if (args.HasSwitch("--import") || args.HasSwitch("--import-new"))
         logFile = "NoxImport.log"; // (the editor may be open: Nox.log is its)
+    else if (args.HasSwitch("--package"))
+        logFile = "NoxPackage.log";
     else if (args.Value("--connect"))
     {
         std::string name;
@@ -138,6 +140,7 @@ SDL_AppResult SDL_AppInit(void** appstate, int argc, char* argv[])
 
     auto applicationState = new Nox::AppState();
     applicationState->app = Nox::CreateApplication(args);
+    Nox::Log::OpenPlayerLog({}); // (nothing when the game opened its own)
     *appstate = applicationState;
 
     return SDL_APP_CONTINUE; /* carry on with the program! */

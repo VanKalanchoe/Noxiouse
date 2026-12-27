@@ -4,6 +4,7 @@
 // the Material Editor's preview). The slots materials are packed with (GpuMaterial::customLitSlot) come from here. So do the material
 // graphs' (MaterialGraph.h; GpuMaterial::graphSlot): the same generated file, with the G-buffer resolve's variant (GBufferMaterial.slang
 // with NOX_MATERIAL_GRAPH, used by addGBufferPass while a material has a graph) and the same forward variant.
+#include "NoxCore/Renderer/ShaderCook.h"
 #include "NoxCore/Renderer/Renderer.h"
 
 #include <algorithm>
@@ -76,7 +77,7 @@ namespace Nox
         // With graphs, the mesh stage moves the vertices by a graph's World Position Offset (a game packaged before it has no such file: the
         // plain mesh stage).
         const std::filesystem::path graphMesh = CustomLitShaders::ForwardMeshSourcePath();
-        const std::string meshSource = withGraphs && std::filesystem::exists(graphMesh) ? graphMesh.generic_string() : std::string("assets/shaders/Material_PBR_Mesh.slang");
+        const std::string meshSource = withGraphs && ShaderSourceAvailable(graphMesh) ? graphMesh.generic_string() : std::string("assets/shaders/Material_PBR_Mesh.slang");
         desc.shaders.push_back({ .stage = NRI_SHADER_STAGE_MESH, .entryPoint = "meshMain", .sourcePath = meshSource });
         const std::string plain = CustomLitShaders::ForwardSourcePath().generic_string();
         desc.shaders.push_back({ .stage = NRI_SHADER_STAGE_FRAGMENT, .entryPoint = fragEntry, .sourcePath = voxels ? CustomLitShaders::VoxelRayVariant(plain) : plain });
@@ -255,59 +256,18 @@ namespace Nox
 
     void Renderer::startCustomLitBuild(const std::vector<CustomLitSource>& shaderSources, const std::vector<ProjectMaterialGraph>& graphs)
     {
-        // The Material Shaders (those defining light()/ambient()), and the material graphs whose Custom Light / Custom Ambient light a
-        // Custom Lit material (step 4c part 5): each takes a slot of the same dispatcher.
-        std::vector<CustomLitSource> sources;
-        sources.reserve(shaderSources.size());
-        for (const CustomLitSource& shader : shaderSources)
-            if (shader.Graph || CustomLitShaders::HasLightFunctions(shader.Code) || !CustomLitShaders::HasSurfaceFunction(shader.Code))
-                sources.push_back(shader);
-        for (const ProjectMaterialGraph& graph : graphs)
-            if (graph.Program.Valid && !graph.Program.LightCode.empty())
-                sources.push_back({ graph.Path, graph.Program.LightCode, std::string(), true });
-        const std::vector<std::string> paths = CustomLitShaders::AssignSlots(m_customLitRequestedPaths, sources);
-        const size_t shaderCount = static_cast<size_t>(std::count_if(paths.begin(), paths.end(), [](const std::string& path) { return !path.empty(); }));
-        // Every graph has a slot, compiling or not (a graph fixed later keeps it); one that does not compile has no case in the shader.
-        std::vector<std::string> graphNames;
-        std::vector<MaterialGraphSource> graphSources;
-        std::unordered_map<std::string, MaterialGraphProgram> programs;
-        std::map<std::string, std::string> graphErrors;
-        for (const ProjectMaterialGraph& graph : graphs)
-        {
-            graphNames.push_back(graph.Path);
-            // A graph that connects no Material Output pin changes nothing: no case, no build (a new graph is one -- creating it
-            // compiled every variant again, the user's test).
-            if (graph.Program.Valid && graph.Program.Outputs == 0 && graph.Program.Outputs2 == 0)
-                continue;
-            if (graph.Program.Valid)
-            {
-                graphSources.push_back({ graph.Path, graph.Program.Code, graph.Program.MaskCode, graph.Program.SurfaceCode, graph.Program.VertexCode });
-                programs.emplace(graph.Path, graph.Program);
-            }
-            else
-                graphErrors.emplace(graph.Path, graph.Program.Error);
-        }
-        // Step 5: hand-written surface() in Material Shaders (.slang) takes a slot in the same surface dispatcher.
-        for (const CustomLitSource& shader : shaderSources)
-        {
-            if (shader.Graph || !CustomLitShaders::HasSurfaceFunction(shader.Code))
-                continue;
-            uint32_t out1 = 0, out2 = 0;
-            CustomLitShaders::DetectSurfaceOutputs(shader.Code, out1, out2);
-            graphNames.push_back(shader.Path);
-            graphSources.push_back(CustomLitShaders::BuildShaderSurfaceSource(shader, out1));
-            MaterialGraphProgram prog;
-            prog.Valid = true;
-            prog.Outputs = out1;
-            prog.Outputs2 = out2;
-            programs.emplace(shader.Path, std::move(prog));
-        }
-        const std::vector<std::string> graphPaths = CustomLitShaders::AssignPathSlots(m_materialGraphRequestedPaths, graphNames);
+        ProjectShaderSet set = BuildProjectShaderSet(shaderSources, graphs, m_customLitRequestedPaths, m_materialGraphRequestedPaths);
+        const std::vector<CustomLitSource>& sources = set.ShaderSources;
+        const std::vector<std::string>& paths = set.ShaderPaths;
+        const std::vector<MaterialGraphSource>& graphSources = set.GraphSources;
+        const std::vector<std::string>& graphPaths = set.GraphPaths;
+        std::unordered_map<std::string, MaterialGraphProgram>& programs = set.Programs;
+        const size_t shaderCount = set.ShaderCount();
         const size_t graphCount = programs.size();
         const bool slotsChanged = paths != m_customLitRequestedPaths || graphPaths != m_materialGraphRequestedPaths;
         m_customLitRequestedPaths = paths;
         m_materialGraphRequestedPaths = graphPaths;
-        m_customLitStatus.GraphErrors = std::move(graphErrors);
+        m_customLitStatus.GraphErrors = std::move(set.GraphErrors);
         if (shaderCount == 0 && graphCount == 0)
         {
             // No Material Shader and no material graph that compiles: no pipeline of theirs (nothing to compile, no pass); materials
@@ -664,15 +624,6 @@ namespace Nox
         }
     }
 
-    bool Renderer::GraphsUseRayTracing(const std::unordered_map<std::string, MaterialGraphProgram>& programs)
-    {
-        // A graph's mask cuts ray hits, its surface colours them (reflections, the path tracer, GI): any graph built.
-        return std::any_of(programs.begin(), programs.end(), [](const auto& entry)
-        {
-            return !entry.second.MaskCode.empty() || (entry.second.Outputs & ~(MaterialGraphOutputOpacityMask | MaterialGraphOutputWorldPositionOffset)) != 0u;
-        });
-    }
-
     uint64_t Renderer::rayTracingGraphsHash() const
     {
         // What the variants compile from: the masks (every variant) and the surfaces (those that shade their hits) with what they include.
@@ -998,7 +949,7 @@ namespace Nox
         }
         if (wanted == m_rayTracingVoxels || m_voxelVariantsFailed)
             return;
-        if (wanted)
+        if (wanted && !m_shadersInPack) // (a packaged game's are in its pack)
             CustomLitShaders::WriteVoxelRayVariants();
         VoxelVariantBuild& build = m_voxelVariantBuild.emplace();
         build.Began = std::chrono::steady_clock::now();
@@ -1057,16 +1008,16 @@ namespace Nox
                 m_materialGraphPrograms.emplace(path, std::move(program));
         }
         m_customLitStatus.GraphCount = m_materialGraphPrograms.size();
-        const bool sourcesShipped = std::filesystem::exists(CustomLitShaders::ForwardSourcePath()) &&
-                                    (shaderCount == 0 || std::filesystem::exists(CustomLitShaders::DeferredSourcePath())) &&
-                                    (m_customLitStatus.GraphCount == 0 || (std::filesystem::exists(CustomLitShaders::GBufferSourcePath()) &&
-                                                                           std::filesystem::exists(CustomLitShaders::VisibilitySourcePath())));
+        const bool sourcesShipped = ShaderSourceAvailable(CustomLitShaders::ForwardSourcePath()) &&
+                                    (shaderCount == 0 || ShaderSourceAvailable(CustomLitShaders::DeferredSourcePath())) &&
+                                    (m_customLitStatus.GraphCount == 0 || (ShaderSourceAvailable(CustomLitShaders::GBufferSourcePath()) &&
+                                                                           ShaderSourceAvailable(CustomLitShaders::VisibilitySourcePath())));
         if ((shaderCount > 0 || m_customLitStatus.GraphCount > 0) && sourcesShipped)
         {
             m_device.waitIdle();
             // (the ray tracing passes' mask variants shipped with their binaries when the editor had built them)
             const bool variantsShipped = std::all_of(CustomLitShaders::RayTracingMaskVariants().begin(), CustomLitShaders::RayTracingMaskVariants().end(),
-                                                     [](const CustomLitShaders::RayTracingMaskVariant& variant) { return std::filesystem::exists(variant.Variant); });
+                                                     [](const CustomLitShaders::RayTracingMaskVariant& variant) { return ShaderSourceAvailable(variant.Variant); });
             const bool wantsRayMasks = m_customLitStatus.GraphCount > 0 && variantsShipped && GraphsUseRayTracing(m_materialGraphPrograms);
             const uint64_t masksHash = wantsRayMasks ? rayTracingGraphsHash() : 0;
             const bool needRayBuild = wantsRayMasks && (!m_rayTracingGraphMasks || masksHash != m_rayTracingGraphMasksHash);

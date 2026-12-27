@@ -1,6 +1,7 @@
 // EditorLayer: File > Package Game / Package Server and Create > Streaming Test World (D1).
 #include "EditorLayer.h"
 
+#include <algorithm>
 #include <format>
 
 #include <NoxUI/Widgets/UIPropertyRows.h>
@@ -105,7 +106,7 @@ namespace Nox
         rows.Note(server ? "A dedicated server (Unreal's server target): the runtime named <Project>Server -- it starts as a dedicated server, no "
                            "window, GPU or sound, its console takes the server's commands -- with the scenes' cooked assets but no textures, fonts, "
                            "sound clips, baked acoustics or shaders. Clients join it with --connect=<its address>."
-                         : "A folder that runs the game on its own: the runtime (NoxRuntime, renamed after the project), the engine's libraries, "
+                         : "A folder that runs the game on its own: the project's program, a Data folder with the engine's libraries, "
                            "scripts and shaders, and only the assets the scenes need, cooked, without their sources.");
         rows.String("Output Folder", &m_PackageOutputText, "a folder (made if missing)");
         PackageSettings* settings = &m_PackageSettings;
@@ -117,27 +118,45 @@ namespace Nox
                    [settings](bool v) { settings->PrecompiledShadersOnly = v; },
                    "Ships only current portable shader bytecode (.spv / .dxil.bin / .nrmtl) without the Slang compiler (~38 MB saved). The player's GPU driver compiles local .bin caches on first run.");
         rows.EnableWhen(shaders, [server]() { return !server; }, []() { return std::string("a server has no shaders"); });
-        rows.Check("Self-Contained .NET", [settings]() { return settings->SelfContainedDotNet; }, [settings](bool v) { settings->SelfContainedDotNet = v; },
-                   "Copies the .NET 10 runtime into the game (~77 MB): it runs where .NET 10 is not installed. Off: players need .NET 10 Runtime installed.");
+        rows.Check("Development Build", [settings, server]() { return server || settings->Development; }, [settings](bool v) { settings->Development = v; },
+                   "For testing: the game's program with a console, F3 statistics and log lines. Off: the program players get (the CMake target NoxRuntimeShipping).");
+
+        // What the game offers its players: the project's, saved with it.
+        rows.Header("The Game Offers", "Saved in the project, so every computer that packages it makes the same game: DLSS stays in it also when this computer has "
+                                       "no NVIDIA card. What is off is left out of the package.");
+        const auto offer = [&rows](const char* label, bool ProjectPackagingSettings::*field, const char* tooltip)
+        {
+            return rows.Check(label, [field]() { const Ref<Project> p = Project::GetActive(); return p && p->GetConfig().Packaging.*field; },
+                              [field](bool v) { if (const Ref<Project> p = Project::GetActive()) { p->GetConfig().Packaging.*field = v; Project::SaveActive(); } }, tooltip);
+        };
+        const auto offers = [](bool ProjectPackagingSettings::*field) { const Ref<Project> p = Project::GetActive(); return p && p->GetConfig().Packaging.*field; };
 #ifdef _WIN32
-        Ref<NoxUI::UIElement> dlss = rows.Check("Include DLSS / Streamline (~59 MB)", [settings]() { return settings->IncludeDLSS; },
-                   [settings](bool v) { settings->IncludeDLSS = v; },
-                   "Ships NVIDIA Streamline and DLSS Super Resolution DLLs. Uncheck to reduce package size if your game does not use DLSS.");
-        rows.EnableWhen(dlss, [server]() { return !server; }, []() { return std::string("a server has no upscaler"); });
-        Ref<NoxUI::UIElement> dlssRR = rows.Check("Include DLSS Ray Reconstruction (~46 MB)", [settings]() { return settings->IncludeDLSSRayReconstruction; },
-                   [settings](bool v) { settings->IncludeDLSSRayReconstruction = v; },
-                   "Ships NVIDIA DLSS Ray Reconstruction (nvngx_dlssd.dll). Requires DLSS / Streamline.");
-        rows.EnableWhen(dlssRR, [server, settings]() { return !server && settings->IncludeDLSS; },
-                        [server]() { return server ? std::string("a server has no denoiser") : std::string("requires DLSS / Streamline"); });
-        Ref<NoxUI::UIElement> nrd = rows.Check("Include NRD Denoiser (~14 MB)", [settings]() { return settings->IncludeNRD; },
-                   [settings](bool v) { settings->IncludeNRD = v; },
-                   "Ships NVIDIA Real-Time Denoisers (NRD.dll / NRI.dll) for ray-traced shadows, reflections, and GI.");
-        rows.EnableWhen(nrd, [server]() { return !server; }, []() { return std::string("a server has no denoiser"); });
-        Ref<NoxUI::UIElement> networking = rows.Check("Include Networking (~19 MB)", [settings, server]() { return server ? true : settings->IncludeNetworking; },
-                   [settings](bool v) { settings->IncludeNetworking = v; },
-                   "Ships GameNetworkingSockets and its crypto/protobuf dependencies. Uncheck for single-player games to save ~19 MB.");
-        rows.EnableWhen(networking, [server]() { return !server; }, []() { return std::string("a dedicated server always requires networking"); });
+        Ref<NoxUI::UIElement> dlss = offer("NVIDIA DLSS and Reflex (59 MB)", &ProjectPackagingSettings::DLSS,
+                                           "DLSS Super Resolution and Reflex for players with an NVIDIA card; on other cards the game runs without them.");
+        rows.EnableWhen(dlss, [server]() { return !server; }, []() { return std::string("a server draws nothing"); });
+        Ref<NoxUI::UIElement> dlssRR = offer("DLSS Ray Reconstruction (46 MB)", &ProjectPackagingSettings::RayReconstruction,
+                                             "NVIDIA's denoiser for ray tracing. Needs DLSS. Not needed by a game without ray tracing.");
+        rows.EnableWhen(dlssRR, [server, offers]() { return !server && offers(&ProjectPackagingSettings::DLSS); },
+                        [server]() { return server ? std::string("a server draws nothing") : std::string("needs NVIDIA DLSS"); });
+        Ref<NoxUI::UIElement> nrd = offer("Ray Tracing Denoiser (14 MB)", &ProjectPackagingSettings::RayTracingDenoiser,
+                                          "NRD, for ray-traced shadows, reflections and GI on every card. Not needed by a game without ray tracing.");
+        rows.EnableWhen(nrd, [server]() { return !server; }, []() { return std::string("a server draws nothing"); });
+        Ref<NoxUI::UIElement> spatial = offer("Steam Audio (50 MB)", &ProjectPackagingSettings::SpatialAudio,
+                                              "Sounds muffled by walls, reverb and 3D sound for headphones. Off: 3D sounds are only panned left and right and get quieter with distance.");
+        rows.EnableWhen(spatial, [server]() { return !server; }, []() { return std::string("a server plays no sound"); });
+        Ref<NoxUI::UIElement> networking = offer("Multiplayer (19 MB)", &ProjectPackagingSettings::Networking,
+                                                 "The networking library, for hosting and joining games. Not needed by a single-player game.");
+        rows.EnableWhen(networking, [server]() { return !server; }, []() { return std::string("a server always has it"); });
+        Ref<NoxUI::UIElement> dx12 = offer("DirectX 12", &ProjectPackagingSettings::DirectX12,
+                                           "Players can start the game with --dx12. Its shaders are then in the package twice. Off: the game always draws with Vulkan.");
+        rows.EnableWhen(dx12, [server]() { return !server; }, []() { return std::string("a server draws nothing"); });
 #endif
+        Ref<NoxUI::UIElement> sounds = offer("Compress Sounds", &ProjectPackagingSettings::CompressSounds,
+                                             "Sounds and music in .wav and .flac are Ogg Vorbis in the game, about a tenth to a third of the size. The project keeps its files. Needs Pack Files.");
+        rows.EnableWhen(sounds, [server, settings]() { return !server && settings->PackFiles; },
+                        [server]() { return server ? std::string("a server plays no sound") : std::string("needs Pack Files"); });
+        offer(".NET Runtime (77 MB)", &ProjectPackagingSettings::SelfContainedDotNet,
+              "What runs the C# scripts comes with the game. Off: every player must have installed .NET 10 first.");
 
         // What the game takes from Window > Project Settings (kept there, as Unreal and Godot do: the editor's Play uses them too).
         rows.Header("From Project Settings", "Set in Window > Project Settings > Description and Packaged Game (the Project Settings... button below).");
@@ -264,6 +283,29 @@ namespace Nox
             return text;
         }, { 0.95f, 0.75f, 0.35f, 1.0f });
         rows.ShowWhen(warnings, finished([](const PackageReport& report) { return !report.Warnings.empty(); }));
+        const auto hasDuties = finished([](const PackageReport& report) { return report.Success && !report.BeforeRelease.empty(); });
+        rows.ShowWhen(rows.Header("Before You Release", "What the licences of the libraries in this game ask of you. The same list lies beside the game: Before you release.txt."), hasDuties);
+        Ref<NoxUI::UIElement> duties = rows.Text([done]()
+        {
+            const PackageReport* report = done();
+            std::string text;
+            if (report)
+                for (const ReleaseDuty& duty : report->BeforeRelease)
+                    text += (text.empty() ? "" : "\n") + duty.Library + (duty.CommercialOnly ? " (when you sell it): " : ": ") + duty.Task;
+            return text;
+        }, { 0.95f, 0.75f, 0.35f, 1.0f });
+        rows.ShowWhen(duties, hasDuties);
+        Ref<NoxUI::UIElement> notify = rows.Button("Notify NVIDIA", [done]()
+        {
+            if (const PackageReport* report = done())
+                for (const ReleaseDuty& duty : report->BeforeRelease)
+                    if (!duty.Link.empty())
+                        SDL_OpenURL(duty.Link.c_str());
+        }, "Opens NVIDIA's notification page in your browser. Nothing is sent by the editor.");
+        rows.ShowWhen(notify, finished([](const PackageReport& report)
+        {
+            return report.Success && std::any_of(report.BeforeRelease.begin(), report.BeforeRelease.end(), [](const ReleaseDuty& duty) { return !duty.Link.empty(); });
+        }));
 
         NoxUI::UIModal::ShowCustom(*context, server ? "Package Server" : "Package Game", content,
                                    { { "Project Settings", [this, uiLayer]()

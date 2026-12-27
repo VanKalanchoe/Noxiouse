@@ -1,4 +1,5 @@
 #pragma once
+#include <filesystem>
 #include <memory>
 #include <string>
 
@@ -23,6 +24,9 @@ namespace Nox
     public:
         // fileName: the log file in the working directory (development builds; a shipped game logs into the user's folder).
         static void Init(const std::string& fileName = "Nox.log");
+        // A shipped game: its log is Game.log in this player's folder of the game, once the program knows which game it is. The lines written
+        // before that are put into it first. Empty, or never called: %APPDATA%/Nox/Game (a program that found no game). Else nothing.
+        static void OpenPlayerLog(const std::filesystem::path& folder);
         
         static std::shared_ptr<spdlog::logger>& GetCoreLogger() { return s_CoreLogger; }
         static std::shared_ptr<spdlog::logger>& GetClientLogger() { return s_ClientLogger; }

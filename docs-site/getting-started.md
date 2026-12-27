@@ -41,7 +41,7 @@ This page explains how Noxiouse is configured, built, and structured on disk in 
 | `NOX_BUILD_RUNTIME` | `ON` | Builds NoxRuntime, the player (File > Package Game needs it). |
 | `NOX_BUILD_TESTS` | `OFF` | Builds the tests (Catch2): NoxToolsTest, NoxNetTest, NoxAudioTest. `ctest --test-dir build -C Release` runs them all. |
 | `NOX_WITH_MCP` | `ON` | Builds the MCP server (off at run time until switched on). |
-| `NOX_DIST` | `OFF` | Enables distribution/shipping mode: strips developer overlays, hides the console window on `NoxRuntime`, and locks runtime configurations. |
+| `NOX_DIST` | `OFF` | The program of a released game: no console, no statistics, no profiler, no MCP; NoxEditor is not built. Set by the target `NoxRuntimeShipping`, which File > Package Game needs: `cmake --build build --config Release --target NoxRuntimeShipping`. |
 | `NOX_PROFILE_STATS` | `ON` | Compiles the built-in CPU/GPU/Memory/Streaming telemetry collector and **F3** in-game stats overlay. |
 | `NOX_ENABLE_TRACY` | `OFF` | Compiles the on-demand **Tracy v0.14.1** profiler client into `NoxCore`. |
 
@@ -90,4 +90,4 @@ Project:
 | **`.nanimgraph`** | YAML | Animation Graph | Visual node graph asset with state machines, blend spaces, montage slots, and parameters. |
 | **`.nmat`** | YAML / Binary (`NMA3`) | Material | PBR + OpenPBR/glTF multi-lobe material definition. |
 | **`.ntimeline`** | YAML | Sequencer Timeline | Cutscene/sequence asset with 11 track types (transforms, lights, FOV, camera cuts, sub-timelines, morphs, materials, events). |
-| **`.npak`** | Binary (`NOXPAK02`, Zstandard) | Packaged Archive | Contiguous read-only archive produced by **File > Package Game**, mounted at runtime via `VirtualFileSystem`. |
+| **`.npak`** | Binary (`NOXPAK03`, Zstandard) | Packaged Archive | Contiguous read-only archive produced by **File > Package Game**, mounted at runtime via `VirtualFileSystem`. |

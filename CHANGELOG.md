@@ -5,6 +5,13 @@ What was finished, newest first: one entry per feature or fix, in words for the 
 
 ## December 2026
 
+- **Package Game makes a real release build (2026-12-27).** A game is now one `.exe` and a `Data` folder. The program is built for players (no console, no test statistics); shaders are compiled from
+  their sources without a graphics card and read straight from the pack; `.wav` and `.flac` become Ogg Vorbis; what the game offers (DLSS, Steam Audio, multiplayer, DirectX 12, .NET) is a project
+  setting, no longer what the packaging computer can do. New command: `NoxEditor --package <project.nproj> --output=<folder>`. After packaging, **Before You Release** lists what the licences ask,
+  e.g. telling NVIDIA before a game with DLSS is sold. Each game has its own log and shader folder. A game's window closes at once while its first start
+  prepares the shaders (before: only when all were ready, up to a minute). Flappy Bird: about 285 MB before, 135.9 MB now, 70 MB as a `.zip`; its sounds 9.4 MB before, 2.3 MB now.
+  Tested with NoxToolsTest, NoxNetTest, NoxUITests and by playing the exported Flappy Bird. The test project Facerun (DLSS, material graphs, particles) was exported and played too, Flappy Bird also with DirectX 12 (145.8 MB) and as a server. Not tested: an AMD card, a computer without .NET, the dialog's new rows on screen.
+
 - **Clicks in the viewport belong to the game during Play (2026-12-27).** While playing in NoxEditor, a left click or drag in the viewport no longer selects entities or draws a selection
   box, as in Unreal's Play In Editor. What was selected before stays selected, and the Scene Hierarchy still selects.
 

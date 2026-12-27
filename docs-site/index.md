@@ -116,6 +116,14 @@ The newest entries of the [changelog](https://github.com/VanKalanchoe/Noxiouse/b
 
 <!-- news: written by scripts/docs.py from CHANGELOG.md -->
 
+- **Package Game makes a real release build (2026-12-27).** A game is now one `.exe` and a `Data` folder. The program is built for players (no console, no test statistics); shaders are compiled from
+  their sources without a graphics card and read straight from the pack; `.wav` and `.flac` become Ogg Vorbis; what the game offers (DLSS, Steam Audio, multiplayer, DirectX 12, .NET) is a project
+  setting, no longer what the packaging computer can do. New command: `NoxEditor --package <project.nproj> --output=<folder>`. After packaging, **Before You Release** lists what the licences ask,
+  e.g. telling NVIDIA before a game with DLSS is sold. Each game has its own log and shader folder. A game's window closes at once while its first start
+  prepares the shaders (before: only when all were ready, up to a minute). Flappy Bird: about 285 MB before, 135.9 MB now, 70 MB as a `.zip`; its sounds 9.4 MB before, 2.3 MB now.
+  Tested with NoxToolsTest, NoxNetTest, NoxUITests and by playing the exported Flappy Bird. The test project Facerun (DLSS, material graphs, particles) was exported and played too, Flappy Bird also with DirectX 12 (145.8 MB) and as a server. Not tested: an AMD card, a computer without .NET, the dialog's new rows on screen.
+- **Clicks in the viewport belong to the game during Play (2026-12-27).** While playing in NoxEditor, a left click or drag in the viewport no longer selects entities or draws a selection
+  box, as in Unreal's Play In Editor. What was selected before stays selected, and the Scene Hierarchy still selects.
 - **Reflecting glass in a voxel world no longer crashes ray tracing (2026-12-27).** With glass that reflects (a mesh with transmission) in a scene with a voxel world, Ray Traced High lost the graphics
   device a few seconds after start. The voxel ray code now picks x, y and z without branches; raster and meshes keep their code. Tested in NoxRuntime (RTX 3070, driver 610.88, Vulkan, Ray Traced High,
   1920 x 1080): four glass panes around the player crashed after 5 s before and run 60 s now, and five test versions of the shader that crashed run 40 s each. The picture is the same within its noise.
@@ -142,8 +150,5 @@ The newest entries of the [changelog](https://github.com/VanKalanchoe/Noxiouse/b
 - **Documents in one order (2026-12-26).** Open work is in `docs/Backlog.md`, finished work in `CHANGELOG.md`, how the engine works in `docs/Architecture.md`, every plan in
   `docs/plans/` with its state in the map `docs/README.md`, old papers in `docs/archive/`. The technical pages name today's files again, 190 missing ones are in the file list, and
   its links open the file on GitHub. `scripts/docs.py` writes the generated pages and finds dead links and missing files.
-- **Tests with Catch2, and builds on GitHub (2026-12-26).** `ctest --test-dir build -C Release` runs every test; one topic: `NoxToolsTest [voxel]`, the list: `--list-tests`. After a push to
-  `main` GitHub checks the documents, builds the engine on Windows and runs the tests. No pictures and no speed there: its computers have no graphics card.
-- **Test projects out of the repository (2026-12-26).** Facerun and the games are on the developer's disk only, each with its own local git; the engine builds, tests and installs without them. A first project comes from **New Project > Basic**. `main` is the only branch, and its history no longer holds the sounds that may not be passed on.
 
 <!-- end of news -->

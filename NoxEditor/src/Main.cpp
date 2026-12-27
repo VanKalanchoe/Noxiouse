@@ -15,6 +15,7 @@ extern "C" {
 #include "EditorButtonIcons.h"
 #include "EditorLayer.h"
 #include "ImportCommand.h"
+#include "PackageCommand.h"
 #include "ProjectManager/ProjectLibrary.h"
 #include "ProjectManager/ProjectManagerLayer.h"
 
@@ -24,6 +25,8 @@ namespace Nox
     {
         if (args.HasSwitch("--import") || args.HasSwitch("--import-new"))
             return RunImportCommand(args);
+        if (args.HasSwitch("--package"))
+            return RunPackageCommand(args);
         return std::nullopt;
     }
 

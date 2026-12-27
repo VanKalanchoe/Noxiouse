@@ -19,8 +19,10 @@ namespace Nox
     //   v1 ("NOXPAK01", version 1): uncompressed entries; TOC record = path + uint64 offset + uint64 size.
     //   v2 ("NOXPAK02", version 2): per-entry optional Zstd compression; TOC record = path + uint64 offset +
     //                               uint64 uncompressedSize + uint64 storedSize + uint32 flags (bit 0 = Zstd).
-    // Already-compressed / range-streamed assets (.ntex, .ktx2, .png, .jpg, .ogg, .mp4, ...) stay uncompressed so
-    // ReadRange keeps O(1) zero-copy seeking; compressible files (.spv, .dxil.bin, .nscene, .ttf, ...) compress with Zstd.
+    //   v3 ("NOXPAK03", version 3): v2's TOC; flags bit 1 = the entry is compressed in blocks of 64 KB, each on its own (a table of where
+    //                               they end, uint64 each, then the blocks), as Unreal's containers are.
+    // Files read in pieces while the game runs (.ntex, .ktx2, .nsmesh, .nmesh) are stored in blocks, so ReadRange unpacks only those it needs;
+    // the others are compressed whole, and formats that are compressed already (.png, .ogg, .mp4, ...) are stored as they are.
     namespace VFS
     {
         // Mounts a pack: its entries appear as files under `root`. False when it is not a readable pack.
@@ -42,10 +44,11 @@ namespace Nox
         std::unique_ptr<std::istream> Open(const std::filesystem::path& path);
 
         // Writes a pack of `files` (paths relative to `root`); false and `error` when it could not be written.
-        // When `compress` is true (default), compressible entries are stored with Zstd (NOXPAK02) while already-compressed
-        // or range-streamed formats stay uncompressed.
+        // `compress`: with Zstd at `level` (1-22: a higher one takes longer to write and makes a smaller file; reading is as fast).
+        // `texts`: files that are only in the pack (path -> content).
         bool WritePack(const std::filesystem::path& pack, const std::filesystem::path& root, const std::vector<std::filesystem::path>& files,
-                       std::string& error, uint64_t* bytesWritten = nullptr, bool compress = true);
+                       std::string& error, uint64_t* bytesWritten = nullptr, bool compress = true, int level = 6,
+                       const std::map<std::string, std::string>& texts = {});
 
         // Unpacks every entry of `pack` into `destinationRoot` (used for Shaders.npak -> player local cache).
         bool ExtractPack(const std::filesystem::path& pack, const std::filesystem::path& destinationRoot,

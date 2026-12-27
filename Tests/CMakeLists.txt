@@ -23,6 +23,13 @@ target_sources(NoxToolsTest PRIVATE "${CMAKE_SOURCE_DIR}/NoxEditor/src/Editor2D.
                                     "${CMAKE_SOURCE_DIR}/NoxEditor/src/Entities2D.cpp" "${CMAKE_SOURCE_DIR}/NoxEditor/src/Assets2D.cpp")
 # The packaged executable's Windows resources (icon, version info): built as plain data, compared with the resource compiler's bytes.
 target_sources(NoxToolsTest PRIVATE "${CMAKE_SOURCE_DIR}/NoxEditor/src/Packaging/ExecutableResources.cpp")
+# A packaged game's sounds (Ogg Vorbis) and what the licences ask before a release.
+target_sources(NoxToolsTest PRIVATE "${CMAKE_SOURCE_DIR}/NoxEditor/src/Packaging/AudioCook.cpp" "${CMAKE_SOURCE_DIR}/NoxEditor/src/Packaging/ReleaseDuties.cpp")
+find_package(Vorbis CONFIG QUIET)
+if(TARGET Vorbis::vorbisenc)
+    target_link_libraries(NoxToolsTest PRIVATE Vorbis::vorbisenc)
+    target_compile_definitions(NoxToolsTest PRIVATE NOX_HAS_VORBIS=1)
+endif()
 # Which editor sections are open, saved per project (EditorUIState): files only.
 target_sources(NoxToolsTest PRIVATE "${CMAKE_SOURCE_DIR}/NoxEditor/src/EditorUIState.cpp")
 target_include_directories(NoxToolsTest PRIVATE "${CMAKE_SOURCE_DIR}/NoxEditor/src" "${CMAKE_SOURCE_DIR}/Tests")

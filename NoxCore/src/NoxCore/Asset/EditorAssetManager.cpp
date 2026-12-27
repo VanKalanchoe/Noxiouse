@@ -2061,7 +2061,8 @@ namespace Nox
     }
 
     std::unordered_set<AssetHandle> EditorAssetManager::CollectDependencies(const std::vector<AssetHandle>& roots,
-                                                                         const std::vector<std::filesystem::path>& extraTokenFiles) const
+                                                                         const std::vector<std::filesystem::path>& extraTokenFiles,
+                                                                         std::unordered_set<AssetHandle>* unnamed) const
     {
         const std::filesystem::path assetDirectory = Project::GetActiveAssetDirectory();
 
@@ -2102,8 +2103,10 @@ namespace Nox
 
         std::unordered_set<AssetHandle> result;
         std::vector<AssetHandle> pending;
+        std::unordered_set<AssetHandle> siblings;
         auto add = [&](AssetHandle handle)
         {
+            siblings.erase(handle);
             if (handle != 0 && m_AssetRegistry.contains(handle) && result.insert(handle).second)
                 pending.push_back(handle);
         };
@@ -2192,9 +2195,15 @@ namespace Nox
             if (auto found = bySource.find(NormalizeReferencePath(source.lexically_normal().generic_string())); found != bySource.end())
             {
                 for (AssetHandle sibling : found->second)
-                    add(sibling);
+                    if (!result.contains(sibling))
+                    {
+                        add(sibling);
+                        siblings.insert(sibling);
+                    }
             }
         }
+        if (unnamed)
+            *unnamed = std::move(siblings);
         return result;
     }
 

@@ -60,6 +60,19 @@ namespace Nox
 
         // <executable folder>/shaders/Generated, and the two pipelines' sources in it.
         std::filesystem::path GeneratedFolder();
+        // Another folder for the generated files, on this thread while it lives: packaging writes the game's into the project, so those of the
+        // running renderer (whose shaders have other slots, or are being built) stay as they are.
+        class GeneratedFolderScope
+        {
+        public:
+            explicit GeneratedFolderScope(std::filesystem::path folder);
+            ~GeneratedFolderScope();
+            GeneratedFolderScope(const GeneratedFolderScope&) = delete;
+            GeneratedFolderScope& operator=(const GeneratedFolderScope&) = delete;
+
+        private:
+            std::filesystem::path m_previous;
+        };
         std::filesystem::path DeferredSourcePath(); // DeferredLightingCustomLit.slang
         std::filesystem::path ForwardSourcePath();  // TransparentLitCustomLit.slang
         // A small file of the Material Shaders alone (with an entry point that calls them): compiled first, in a fraction of the

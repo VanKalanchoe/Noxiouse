@@ -65,7 +65,9 @@ add_subdirectory(NoxCore/vendors/unordered_dense NoxCore/vendors/unordered_dense
 
 # The shipping build of a game (docs/plans/Runtime_And_Packaging_Plan_2026-10.md R7): build the Release configuration with it on.
 # NoxRuntime then has no console window, no stats overlay / profiler, and logs into the user's folder (SDL_GetPrefPath)
-# instead of the working directory; asserts are already off outside Debug. It builds NoxRuntime.
+# instead of the working directory; asserts are already off outside Debug. It builds NoxRuntime alone, without the editor -- as Unreal's
+# UnrealGame-Win64-Shipping and Godot's export templates are programs of their own beside the editor. The target NoxRuntimeShipping of an
+# ordinary build configures and builds it in <build>/shipping and puts it next to the editor, where Package Game takes it.
 option(NOX_DIST "Shipping build of the runtime: no console, no profiler, log in the user's folder" OFF)
 if(NOX_DIST)
     set(NOX_PROFILE_STATS OFF CACHE BOOL "" FORCE)
@@ -133,7 +135,7 @@ set(NOXRHI_DIR "${CMAKE_SOURCE_DIR}/NoxCore/vendors/NoxRHI" CACHE PATH "" FORCE)
 add_subdirectory(NoxCore/vendors/NoxUI)
 
 add_subdirectory(NoxCore)
-if(NOX_WITH_MCP)
+if(NOX_WITH_MCP AND NOT NOX_DIST)
     find_package(yaml-cpp REQUIRED)
     set(NOXMCP_BUILD_TESTS OFF CACHE BOOL "" FORCE)
     set(NOXMCP_HTTPLIB_DIR "${CMAKE_SOURCE_DIR}/NoxCore/vendors/cpp-httplib" CACHE PATH "" FORCE)
@@ -153,7 +155,9 @@ if(NOX_WITH_MCP)
     target_link_libraries(NoxMcp PUBLIC yaml-cpp::yaml-cpp)
     add_subdirectory(NoxMcp)
 endif()
-add_subdirectory(NoxEditor)
+if(NOT NOX_DIST)
+    add_subdirectory(NoxEditor)
+endif()
 
 # The standalone player (docs/plans/Runtime_And_Packaging_Plan_2026-10.md, R1). Off by default until it has been built and tried.
 option(NOX_BUILD_RUNTIME "Build NoxRuntime, the standalone player (no editor)" ON)

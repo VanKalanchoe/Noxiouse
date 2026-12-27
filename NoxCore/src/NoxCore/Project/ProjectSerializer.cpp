@@ -98,6 +98,20 @@ namespace Nox
                     if (renderer.MotionBlur >= 0) out << YAML::Key << "MotionBlur" << YAML::Value << renderer.MotionBlur;
                     out << YAML::EndMap;
                 }
+                if (config.Packaging != ProjectPackagingSettings{})
+                {
+                    const ProjectPackagingSettings& packaging = config.Packaging;
+                    out << YAML::Key << "Packaging" << YAML::Value << YAML::BeginMap;
+                    out << YAML::Key << "DLSS" << YAML::Value << packaging.DLSS;
+                    out << YAML::Key << "RayReconstruction" << YAML::Value << packaging.RayReconstruction;
+                    out << YAML::Key << "RayTracingDenoiser" << YAML::Value << packaging.RayTracingDenoiser;
+                    out << YAML::Key << "Networking" << YAML::Value << packaging.Networking;
+                    out << YAML::Key << "SpatialAudio" << YAML::Value << packaging.SpatialAudio;
+                    out << YAML::Key << "DirectX12" << YAML::Value << packaging.DirectX12;
+                    out << YAML::Key << "CompressSounds" << YAML::Value << packaging.CompressSounds;
+                    out << YAML::Key << "SelfContainedDotNet" << YAML::Value << packaging.SelfContainedDotNet;
+                    out << YAML::EndMap;
+                }
                 out << YAML::EndMap; // Project
             }
             out << YAML::EndMap; // Root
@@ -231,6 +245,19 @@ namespace Nox
             read("Bloom", config.Renderer.Bloom);
             read("DepthOfField", config.Renderer.DepthOfField);
             read("MotionBlur", config.Renderer.MotionBlur);
+        }
+        config.Packaging = {};
+        if (const YAML::Node packaging = projectNode["Packaging"]; packaging && packaging.IsMap())
+        {
+            auto read = [&](const char* key, bool& value) { if (packaging[key]) value = packaging[key].as<bool>(value); };
+            read("DLSS", config.Packaging.DLSS);
+            read("RayReconstruction", config.Packaging.RayReconstruction);
+            read("RayTracingDenoiser", config.Packaging.RayTracingDenoiser);
+            read("Networking", config.Packaging.Networking);
+            read("SpatialAudio", config.Packaging.SpatialAudio);
+            read("DirectX12", config.Packaging.DirectX12);
+            read("CompressSounds", config.Packaging.CompressSounds);
+            read("SelfContainedDotNet", config.Packaging.SelfContainedDotNet);
         }
 
         return true;

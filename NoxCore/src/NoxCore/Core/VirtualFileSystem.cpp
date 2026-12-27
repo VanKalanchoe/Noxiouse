@@ -1,11 +1,13 @@
 #include "VirtualFileSystem.h"
 
 #include <algorithm>
+#include <condition_variable>
 #include <cstring>
 #include <fstream>
 #include <mutex>
 #include <shared_mutex>
 #include <streambuf>
+#include <thread>
 #include <unordered_map>
 
 #include "NoxCore/Core/Log.h"
@@ -22,9 +24,15 @@ namespace Nox::VFS
     {
         constexpr char kMagicV1[8] = { 'N', 'O', 'X', 'P', 'A', 'K', '0', '1' };
         constexpr char kMagicV2[8] = { 'N', 'O', 'X', 'P', 'A', 'K', '0', '2' };
+        constexpr char kMagicV3[8] = { 'N', 'O', 'X', 'P', 'A', 'K', '0', '3' };
         constexpr uint32_t kVersionV1 = 1;
         constexpr uint32_t kVersionV2 = 2;
+        constexpr uint32_t kVersionV3 = 3;
         constexpr uint32_t kFlagZstd = 1u << 0;
+        constexpr uint32_t kFlagBlocks = 1u << 1;
+        // Unreal's containers compress in blocks of the same size: large enough to compress well, small enough that a streamed mip or mesh
+        // cluster page reads little more than itself.
+        constexpr uint64_t kBlockSize = 64 * 1024;
 
         struct Entry
         {
@@ -34,17 +42,30 @@ namespace Nox::VFS
             uint32_t Flags = 0;
 
             bool IsCompressed() const { return (Flags & kFlagZstd) != 0; }
+            // Blocks of kBlockSize compressed each on its own. Stored: one uint64 a block (where it ends, from the table's end), then them.
+            // One as long as its content is stored as it is.
+            bool HasBlocks() const { return (Flags & kFlagBlocks) != 0; }
+            uint64_t BlockCount() const { return (UncompressedSize + kBlockSize - 1) / kBlockSize; }
         };
 
-        bool ShouldCompressExtension(const std::filesystem::path& path)
+        std::string LowerExtension(const std::filesystem::path& path)
         {
             std::string ext = path.extension().string();
             std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-            // Keep range-streamed / already-compressed formats uncompressed so ReadRange stays O(1) direct seek.
-            return ext != ".ntex" && ext != ".ktx2" && ext != ".png" && ext != ".jpg" && ext != ".jpeg" &&
-                   ext != ".webp" && ext != ".ogg" && ext != ".mp3" && ext != ".mp4" && ext != ".mkv" &&
-                   ext != ".webm" && ext != ".flac" && ext != ".aac" && ext != ".zst" && ext != ".zip" &&
-                   ext != ".gz" && ext != ".7z";
+            return ext;
+        }
+
+        bool ShouldCompressExtension(const std::string& ext)
+        {
+            // Compressed already.
+            return ext != ".png" && ext != ".jpg" && ext != ".jpeg" && ext != ".webp" && ext != ".ogg" && ext != ".mp3" && ext != ".mp4" &&
+                   ext != ".mkv" && ext != ".webm" && ext != ".flac" && ext != ".aac" && ext != ".zst" && ext != ".zip" && ext != ".gz" && ext != ".7z";
+        }
+
+        // Read in pieces while the game runs (ReadRange).
+        bool IsRangeStreamed(const std::string& ext)
+        {
+            return ext == ".ntex" || ext == ".ktx2" || ext == ".nsmesh" || ext == ".nmesh";
         }
 
         struct Pack
@@ -84,30 +105,158 @@ namespace Nox::VFS
             return { nullptr, nullptr };
         }
 
-        bool ReadEntry(Pack& pack, const Entry& entry, std::vector<char>& out)
+        bool ReadStored(std::istream& stream, uint64_t offset, void* destination, uint64_t size)
         {
+            if (size == 0)
+                return true;
+            stream.clear();
+            stream.seekg(static_cast<std::streamoff>(offset));
+            stream.read(static_cast<char*>(destination), static_cast<std::streamsize>(size));
+            return static_cast<uint64_t>(stream.gcount()) == size;
+        }
+
+        // `size` bytes from `offset` of an entry stored in blocks: reads and unpacks the blocks they lie in. `streamMutex` (optional) is held
+        // only while the file is read.
+        bool ReadBlocks(std::istream& stream, std::mutex* streamMutex, const Entry& entry, uint64_t offset, uint64_t size, char* destination)
+        {
+            if (size == 0)
+                return true;
+            const uint64_t first = offset / kBlockSize, last = (offset + size - 1) / kBlockSize;
+            std::vector<uint64_t> ends(static_cast<size_t>(last - first + 2), 0); // [0]: where the first block begins
             std::vector<char> stored;
-            std::vector<char>& dst = entry.IsCompressed() ? stored : out;
-            dst.resize(static_cast<size_t>(entry.StoredSize));
             {
-                std::scoped_lock lock(pack.StreamMutex);
-                pack.Stream.clear();
-                pack.Stream.seekg(static_cast<std::streamoff>(entry.Offset));
-                pack.Stream.read(dst.data(), static_cast<std::streamsize>(entry.StoredSize));
-                if (static_cast<uint64_t>(pack.Stream.gcount()) != entry.StoredSize)
+                std::unique_lock<std::mutex> lock;
+                if (streamMutex)
+                    lock = std::unique_lock(*streamMutex);
+                const uint64_t tableBegin = first > 0 ? first - 1 : 0;
+                if (!ReadStored(stream, entry.Offset + tableBegin * sizeof(uint64_t), ends.data() + (first > 0 ? 0 : 1), (last - tableBegin + 1) * sizeof(uint64_t)))
+                    return false;
+                const uint64_t data = entry.BlockCount() * sizeof(uint64_t);
+                for (size_t i = 1; i < ends.size(); ++i)
+                    if (ends[i] < ends[i - 1] || ends[i] - ends[i - 1] > kBlockSize || data + ends[i] > entry.StoredSize)
+                        return false; // damaged
+                stored.resize(static_cast<size_t>(ends.back() - ends.front()));
+                if (!ReadStored(stream, entry.Offset + data + ends.front(), stored.data(), stored.size()))
                     return false;
             }
-            if (!entry.IsCompressed())
-                return true;
-            out.resize(static_cast<size_t>(entry.UncompressedSize));
-            const size_t result = ZSTD_decompress(out.data(), out.size(), stored.data(), stored.size());
-            if (ZSTD_isError(result) || result != out.size())
+            std::vector<char> unpacked;
+            for (uint64_t block = first; block <= last; ++block)
             {
-                NOX_CORE_ERROR("VFS: Zstd decompression failed in '{}': {}", pack.Path.generic_string(), ZSTD_getErrorName(result));
-                out.clear();
-                return false;
+                const size_t index = static_cast<size_t>(block - first);
+                const char* source = stored.data() + (ends[index] - ends.front());
+                const size_t storedSize = static_cast<size_t>(ends[index + 1] - ends[index]);
+                const uint64_t begin = block * kBlockSize;
+                const size_t blockSize = static_cast<size_t>(std::min(kBlockSize, entry.UncompressedSize - begin));
+                const uint64_t from = std::max(begin, offset), to = std::min(begin + blockSize, offset + size);
+                char* target = destination + (from - offset);
+                const bool whole = to - from == blockSize;
+                if (storedSize == blockSize)
+                {
+                    std::memcpy(target, source + (from - begin), static_cast<size_t>(to - from));
+                    continue;
+                }
+                if (!whole)
+                    unpacked.resize(blockSize);
+                if (ZSTD_decompress(whole ? target : unpacked.data(), blockSize, source, storedSize) != blockSize)
+                    return false;
+                if (!whole)
+                    std::memcpy(target, unpacked.data() + (from - begin), static_cast<size_t>(to - from));
             }
             return true;
+        }
+
+        bool ReadEntry(std::istream& stream, std::mutex* streamMutex, const Entry& entry, std::vector<char>& out)
+        {
+            out.resize(static_cast<size_t>(entry.UncompressedSize));
+            if (entry.HasBlocks())
+                return ReadBlocks(stream, streamMutex, entry, 0, entry.UncompressedSize, out.data());
+            std::vector<char> stored;
+            if (entry.IsCompressed())
+                stored.resize(static_cast<size_t>(entry.StoredSize));
+            {
+                std::unique_lock<std::mutex> lock;
+                if (streamMutex)
+                    lock = std::unique_lock(*streamMutex);
+                if (!ReadStored(stream, entry.Offset, entry.IsCompressed() ? stored.data() : out.data(), entry.StoredSize))
+                    return false;
+            }
+            return !entry.IsCompressed() || ZSTD_decompress(out.data(), out.size(), stored.data(), stored.size()) == out.size();
+        }
+
+        bool ReadEntry(Pack& pack, const Entry& entry, std::vector<char>& out)
+        {
+            if (ReadEntry(pack.Stream, &pack.StreamMutex, entry, out))
+                return true;
+            NOX_CORE_ERROR("VFS: an entry of '{}' could not be read or unpacked", pack.Path.generic_string());
+            out.clear();
+            return false;
+        }
+
+        // A file as the pack stores it.
+        struct StoredFile
+        {
+            std::vector<char> Bytes;
+            uint64_t UncompressedSize = 0;
+            uint32_t Flags = 0;
+            bool Read = false;
+        };
+
+        StoredFile StoreFile(const std::filesystem::path& path, bool compress, int level)
+        {
+            StoredFile file;
+            std::vector<char> raw;
+            {
+                std::ifstream in(path, std::ios::binary | std::ios::ate);
+                if (!in)
+                    return file;
+                raw.resize(static_cast<size_t>(std::max<std::streamoff>(in.tellg(), 0)));
+                in.seekg(0);
+                in.read(raw.data(), static_cast<std::streamsize>(raw.size()));
+                if (static_cast<size_t>(in.gcount()) != raw.size())
+                    return file;
+            }
+            file.Read = true;
+            file.UncompressedSize = raw.size();
+            const std::string extension = LowerExtension(path);
+            if (compress && raw.size() >= 64 && ShouldCompressExtension(extension))
+            {
+                std::vector<char> packed;
+                const bool blocks = raw.size() > kBlockSize && IsRangeStreamed(extension);
+                bool good = true;
+                if (blocks)
+                {
+                    const size_t count = static_cast<size_t>((raw.size() + kBlockSize - 1) / kBlockSize), table = count * sizeof(uint64_t);
+                    packed.resize(table);
+                    std::vector<char> block(ZSTD_compressBound(kBlockSize));
+                    for (size_t i = 0; i < count; ++i)
+                    {
+                        const char* source = raw.data() + i * kBlockSize;
+                        const size_t size = std::min<size_t>(kBlockSize, raw.size() - i * kBlockSize);
+                        const size_t result = ZSTD_compress(block.data(), block.size(), source, size, level);
+                        if (ZSTD_isError(result) || result >= size)
+                            packed.insert(packed.end(), source, source + size);
+                        else
+                            packed.insert(packed.end(), block.begin(), block.begin() + static_cast<std::ptrdiff_t>(result));
+                        const uint64_t end = packed.size() - table;
+                        std::memcpy(packed.data() + i * sizeof(uint64_t), &end, sizeof(end));
+                    }
+                }
+                else
+                {
+                    packed.resize(ZSTD_compressBound(raw.size()));
+                    const size_t result = ZSTD_compress(packed.data(), packed.size(), raw.data(), raw.size(), level);
+                    good = !ZSTD_isError(result);
+                    packed.resize(good ? result : 0);
+                }
+                if (good && packed.size() < raw.size() * 95 / 100)
+                {
+                    file.Bytes = std::move(packed);
+                    file.Flags = blocks ? kFlagZstd | kFlagBlocks : kFlagZstd;
+                    return file;
+                }
+            }
+            file.Bytes = std::move(raw);
+            return file;
         }
 
         // An istream over bytes it owns, seekable (the importers seek within their files).
@@ -183,11 +332,12 @@ namespace Nox::VFS
         pack->Stream.read(magic, sizeof(magic));
         const bool isV1 = std::memcmp(magic, kMagicV1, sizeof(magic)) == 0;
         const bool isV2 = std::memcmp(magic, kMagicV2, sizeof(magic)) == 0;
-        if (!pack->Stream || (!isV1 && !isV2) || !ReadValue(pack->Stream, version) ||
-            (isV1 && version != kVersionV1) || (isV2 && version != kVersionV2) ||
+        const bool isV3 = std::memcmp(magic, kMagicV3, sizeof(magic)) == 0;
+        if (!pack->Stream || (!isV1 && !isV2 && !isV3) || !ReadValue(pack->Stream, version) ||
+            (isV1 && version != kVersionV1) || (isV2 && version != kVersionV2) || (isV3 && version != kVersionV3) ||
             !ReadValue(pack->Stream, count) || !ReadValue(pack->Stream, tocOffset))
         {
-            NOX_CORE_ERROR("VFS: '{}' is not a readable pack (expected NOXPAK01 or NOXPAK02)", packPath.string());
+            NOX_CORE_ERROR("VFS: '{}' is not a readable pack (expected NOXPAK01 to NOXPAK03)", packPath.string());
             return false;
         }
         pack->Stream.seekg(static_cast<std::streamoff>(tocOffset));
@@ -330,19 +480,18 @@ namespace Nox::VFS
         auto [pack, entry] = Find(path);
         if (!pack || offset + size > entry->UncompressedSize)
             return false;
+        if (entry->HasBlocks())
+            return ReadBlocks(pack->Stream, &pack->StreamMutex, *entry, offset, size, static_cast<char*>(destination));
         if (entry->IsCompressed())
         {
             std::vector<char> full;
-            if (!ReadEntry(*pack, *entry, full) || offset + size > full.size())
+            if (!ReadEntry(*pack, *entry, full))
                 return false;
             std::memcpy(destination, full.data() + offset, static_cast<size_t>(size));
             return true;
         }
         std::scoped_lock streamLock(pack->StreamMutex);
-        pack->Stream.clear();
-        pack->Stream.seekg(static_cast<std::streamoff>(entry->Offset + offset));
-        pack->Stream.read(static_cast<char*>(destination), static_cast<std::streamsize>(size));
-        return static_cast<uint64_t>(pack->Stream.gcount()) == size;
+        return ReadStored(pack->Stream, entry->Offset + offset, destination, size);
     }
 
     std::unique_ptr<std::istream> Open(const std::filesystem::path& path)
@@ -366,8 +515,9 @@ namespace Nox::VFS
     }
 
     bool WritePack(const std::filesystem::path& packPath, const std::filesystem::path& root, const std::vector<std::filesystem::path>& files,
-                   std::string& error, uint64_t* bytesWritten, bool compress)
+                   std::string& error, uint64_t* bytesWritten, bool compress, int level, const std::map<std::string, std::string>& texts)
     {
+        error.clear();
         std::error_code fsError;
         std::filesystem::create_directories(packPath.parent_path(), fsError);
         std::ofstream out(packPath, std::ios::binary | std::ios::trunc);
@@ -376,9 +526,9 @@ namespace Nox::VFS
             error = "cannot write " + packPath.generic_string();
             return false;
         }
-        out.write(kMagicV2, sizeof(kMagicV2));
-        WriteValue(out, kVersionV2);
-        WriteValue(out, static_cast<uint32_t>(files.size()));
+        out.write(kMagicV3, sizeof(kMagicV3));
+        WriteValue(out, kVersionV3);
+        WriteValue(out, static_cast<uint32_t>(files.size() + texts.size()));
         WriteValue(out, uint64_t(0)); // the table of contents' offset, written at the end
 
         struct Written
@@ -391,47 +541,77 @@ namespace Nox::VFS
         };
         std::vector<Written> written;
         written.reserve(files.size());
-        std::vector<char> buffer;
-        std::vector<char> compressed;
-        for (const std::filesystem::path& relative : files)
-        {
-            std::ifstream in(root / relative, std::ios::binary | std::ios::ate);
-            if (!in)
+        // Compressed on several threads, written in the files' order: the same files give the same pack. The threads stay at most `window`
+        // files ahead of the writer, so the memory used stays small.
+        std::vector<StoredFile> stored(files.size());
+        std::vector<char> ready(files.size(), 0);
+        std::mutex mutex;
+        std::condition_variable changed;
+        size_t next = 0, writtenCount = 0;
+        bool stop = false;
+        const size_t threadCount = std::min<size_t>(std::max(1u, std::thread::hardware_concurrency() / 2u), std::max<size_t>(files.size(), 1));
+        const size_t window = threadCount * 4;
+        std::vector<std::thread> threads;
+        for (size_t t = 0; t < threadCount; ++t)
+            threads.emplace_back([&]()
             {
-                error = "cannot read " + (root / relative).generic_string();
-                return false;
-            }
-            const std::streamsize rawSizeSigned = in.tellg();
-            const uint64_t rawSize = static_cast<uint64_t>(std::max<std::streamsize>(rawSizeSigned, 0));
-            buffer.resize(static_cast<size_t>(rawSize));
-            in.seekg(0);
-            if (rawSize > 0)
-                in.read(buffer.data(), static_cast<std::streamsize>(rawSize));
-
-            const char* payload = buffer.data();
-            uint64_t storedSize = rawSize;
-            uint32_t flags = 0;
-            if (compress && rawSize >= 64 && ShouldCompressExtension(relative))
-            {
-                const size_t bound = ZSTD_compressBound(static_cast<size_t>(rawSize));
-                compressed.resize(bound);
-                const size_t cSize = ZSTD_compress(compressed.data(), bound, buffer.data(), static_cast<size_t>(rawSize), 6);
-                if (!ZSTD_isError(cSize) && cSize < (rawSize * 95) / 100)
+                std::unique_lock lock(mutex);
+                while (true)
                 {
-                    payload = compressed.data();
-                    storedSize = static_cast<uint64_t>(cSize);
-                    flags = kFlagZstd;
+                    changed.wait(lock, [&]() { return stop || next >= files.size() || next < writtenCount + window; });
+                    if (stop || next >= files.size())
+                        return;
+                    const size_t index = next++;
+                    lock.unlock();
+                    StoredFile file = StoreFile(root / files[index], compress, level);
+                    lock.lock();
+                    stored[index] = std::move(file);
+                    ready[index] = 1;
+                    changed.notify_all();
                 }
+            });
+        for (size_t index = 0; index < files.size() && error.empty(); ++index)
+        {
+            StoredFile file;
+            {
+                std::unique_lock lock(mutex);
+                changed.wait(lock, [&]() { return ready[index] != 0; });
+                file = std::move(stored[index]);
+                writtenCount = index + 1;
             }
-
+            changed.notify_all();
+            if (!file.Read)
+            {
+                error = "cannot read " + (root / files[index]).generic_string();
+                break;
+            }
             uint64_t offset = static_cast<uint64_t>(out.tellp());
             const uint64_t padding = (16 - offset % 16) % 16;
             static const char zeros[16] = {};
             out.write(zeros, static_cast<std::streamsize>(padding));
             offset += padding;
-            if (storedSize > 0)
-                out.write(payload, static_cast<std::streamsize>(storedSize));
-            written.push_back({ relative.lexically_normal().generic_string(), offset, rawSize, storedSize, flags });
+            out.write(file.Bytes.data(), static_cast<std::streamsize>(file.Bytes.size()));
+            if (!out)
+            {
+                error = "writing " + packPath.generic_string() + " failed (is the disk full?)";
+                break;
+            }
+            written.push_back({ files[index].lexically_normal().generic_string(), offset, file.UncompressedSize, file.Bytes.size(), file.Flags });
+        }
+        {
+            std::lock_guard lock(mutex);
+            stop = true;
+        }
+        changed.notify_all();
+        for (std::thread& thread : threads)
+            thread.join();
+        if (!error.empty())
+            return false;
+
+        for (const auto& [path, text] : texts)
+        {
+            written.push_back({ path, static_cast<uint64_t>(out.tellp()), text.size(), text.size(), 0 });
+            out.write(text.data(), static_cast<std::streamsize>(text.size()));
         }
 
         const uint64_t tocOffset = static_cast<uint64_t>(out.tellp());
@@ -445,7 +625,7 @@ namespace Nox::VFS
             WriteValue(out, entry.Flags);
         }
         const uint64_t total = static_cast<uint64_t>(out.tellp());
-        out.seekp(sizeof(kMagicV2) + sizeof(uint32_t) * 2);
+        out.seekp(sizeof(kMagicV3) + sizeof(uint32_t) * 2);
         WriteValue(out, tocOffset);
         out.close();
         if (!out)
@@ -473,8 +653,9 @@ namespace Nox::VFS
         in.read(magic, sizeof(magic));
         const bool isV1 = std::memcmp(magic, kMagicV1, sizeof(magic)) == 0;
         const bool isV2 = std::memcmp(magic, kMagicV2, sizeof(magic)) == 0;
-        if (!in || (!isV1 && !isV2) || !ReadValue(in, version) ||
-            (isV1 && version != kVersionV1) || (isV2 && version != kVersionV2) ||
+        const bool isV3 = std::memcmp(magic, kMagicV3, sizeof(magic)) == 0;
+        if (!in || (!isV1 && !isV2 && !isV3) || !ReadValue(in, version) ||
+            (isV1 && version != kVersionV1) || (isV2 && version != kVersionV2) || (isV3 && version != kVersionV3) ||
             !ReadValue(in, count) || !ReadValue(in, tocOffset))
         {
             error = "invalid pack header: " + packPath.generic_string();
@@ -524,7 +705,6 @@ namespace Nox::VFS
 
         std::error_code fsError;
         std::filesystem::create_directories(destinationRoot, fsError);
-        std::vector<char> stored;
         std::vector<char> raw;
         size_t extractedCount = 0;
         uint64_t extractedBytes = 0;
@@ -536,33 +716,13 @@ namespace Nox::VFS
             const std::filesystem::path dstPath = destinationRoot / rel;
             std::filesystem::create_directories(dstPath.parent_path(), fsError);
 
-            stored.resize(static_cast<size_t>(item.Meta.StoredSize));
-            in.clear();
-            in.seekg(static_cast<std::streamoff>(item.Meta.Offset));
-            if (item.Meta.StoredSize > 0)
+            if (!ReadEntry(in, nullptr, item.Meta, raw))
             {
-                in.read(stored.data(), static_cast<std::streamsize>(item.Meta.StoredSize));
-                if (static_cast<uint64_t>(in.gcount()) != item.Meta.StoredSize)
-                {
-                    error = "failed reading entry " + item.Path;
-                    return false;
-                }
+                error = "failed reading or unpacking the entry " + item.Path;
+                return false;
             }
-
-            const char* outPtr = stored.data();
-            size_t outSize = stored.size();
-            if (item.Meta.IsCompressed())
-            {
-                raw.resize(static_cast<size_t>(item.Meta.UncompressedSize));
-                const size_t res = ZSTD_decompress(raw.data(), raw.size(), stored.data(), stored.size());
-                if (ZSTD_isError(res) || res != raw.size())
-                {
-                    error = "Zstd decompress failed for " + item.Path + ": " + ZSTD_getErrorName(res);
-                    return false;
-                }
-                outPtr = raw.data();
-                outSize = raw.size();
-            }
+            const char* outPtr = raw.data();
+            const size_t outSize = raw.size();
 
             std::ofstream outFile(dstPath, std::ios::binary | std::ios::trunc);
             if (!outFile)

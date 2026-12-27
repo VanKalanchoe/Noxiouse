@@ -80,15 +80,22 @@ Copyright (c) 2026 VanKalanchoe. Each module includes its own `LICENSE` and `THI
 - **bcdec** — Copyright (c) Sergii Kudlai (MIT / Public Domain)
 - **bc7enc_rdo (`bc7enc.cpp`, `rgbcx.cpp`)** — Public Domain / MIT (Binomial LLC / Richard Geldreich)
 - **miniaudio** — Public Domain (Unlicense) / MIT-0 (David Reid)
+- **Expat** (via Skia) — Copyright (c) 1998-2000 Thai Open Source Software Center Ltd and Clark Cooper, (c) 2001-2025 Expat maintainers
+- **HarfBuzz** ("Old MIT" License) — Copyright © 2010-2022 Google, Inc. and the HarfBuzz contributors
+- **NoxML** — Copyright (c) 2026 VanKalanchoe
 
 ### BSD-3-Clause / BSD-2-Clause Licenses
 - **Tracy Profiler** (optional, disabled in `NOX_DIST`) — BSD-3-Clause — Copyright (c) 2017-2026 Bartosz Taudul
 - **Zstandard (`zstd`)** — BSD-3-Clause — Copyright (c) Meta Platforms, Inc. and affiliates
+- **Skia** — BSD-3-Clause — Copyright (c) 2011 Google Inc.
+- **libwebp** — BSD-3-Clause — Copyright (c) 2010 Google Inc.
+- **libjpeg-turbo** — IJG License and BSD-3-Clause — Copyright (C) 2009-2026 D. R. Commander. This software is based in part on the work of the Independent JPEG Group.
 - **GameNetworkingSockets** — BSD-3-Clause — Copyright (c) 2018 Valve Corporation
 - **Protocol Buffers (Protobuf)** — BSD-3-Clause — Copyright 2008 Google Inc.
 - **OpenEXR / Imath** (via OpenVDB) — BSD-3-Clause — Copyright Contributors to the OpenEXR Project
 - **Blosc** (via OpenVDB) — BSD-3-Clause — Copyright The Blosc Development Team
 - **Snappy** (via OpenVDB) — BSD-3-Clause — Copyright 2011 Google Inc.
+- **libvorbis, libogg** (only NoxEditor: Package Game's sounds) — BSD-3-Clause — Copyright (c) 2002-2020 Xiph.org Foundation
 - **xxHash** — BSD-2-Clause — Copyright (c) 2012-2021 Yann Collet
 - **LZ4** (via OpenVDB) — BSD-2-Clause — Copyright (c) 2011-2020 Yann Collet
 - **dav1d** (via optional FFmpeg) — BSD-2-Clause — Copyright © 2018-2026 VideoLAN and dav1d authors
@@ -103,12 +110,22 @@ Copyright (c) 2026 VanKalanchoe. Each module includes its own `LICENSE` and `THI
 
 ### zlib / PNG / bzip2 Licenses
 - **SDL3** — zlib License — Copyright (C) 1997-2026 Sam Lantinga
+- **Recast & Detour** — zlib License — Copyright (c) 2009 Mikko Mononen
 - **zlib** — zlib License — Copyright (C) 1995-2026 Jean-loup Gailly and Mark Adler
 - **libpng** — PNG Reference Library License v2 — The PNG Reference Library Authors
 - **bzip2** — bzip2 License — Copyright (C) 1996-2019 Julian R Seward
 
 ### Bundled Fonts (SIL Open Font License 1.1)
+- **Inter** — Copyright 2016 The Inter Project Authors (`NoxEditor/assets/fonts/inter/OFL.txt`)
 - **Open Sans** — Copyright 2020 The Open Sans Project Authors (`NoxEditor/assets/fonts/opensans/OFL.txt`)
+
+### Icons (ISC License)
+- **Lucide** — Copyright (c) 2022 Lucide Contributors, portions (c) 2013-2022 Cole Bemis (Feather, MIT) (`assets/Icons/lucide-LICENSE.txt` in a game)
+
+### Other Licenses
+- **Clipper2** — Boost Software License 1.0 — Copyright Angus Johnson 2010-2025 (https://www.boost.org/LICENSE_1_0.txt)
+- **.NET runtime** (in games with **.NET Runtime** on) — Microsoft .NET Library License — Copyright (c) Microsoft Corporation (`dotnet/LICENSE.txt` and `dotnet/ThirdPartyNotices.txt` in a game)
+- **Visual C++ runtime** — Microsoft Visual Studio redistributable code — Copyright (c) Microsoft Corporation
 
 ---
 

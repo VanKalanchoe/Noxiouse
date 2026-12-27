@@ -41,6 +41,10 @@ namespace Nox
         };
         const BuildResult& GetLastResult() const { return m_LastResult; }
 
+        // Builds the active project's scripts and waits (NoxEditor --package): no watcher, nothing is loaded. True when there are none.
+        // Compiler errors are logged.
+        static bool BuildNow();
+
     private:
         void StartBuild();
 

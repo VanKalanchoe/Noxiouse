@@ -47,6 +47,10 @@ static void TestEngineFolder()
     CHECK(IsEngineFolder(repository / "NoxEditor"), "a folder with assets/shaders is an engine folder");
     CHECK(!IsEngineFolder(buildOutput), "a folder with only assets/Templates is not");
     CHECK(!IsEngineFolder(std::filesystem::path()), "an empty path is not");
+    // A packaged game has its shaders in a pack, and no sources.
+    std::filesystem::create_directories(root / "Game");
+    std::ofstream(root / "Game" / "Shaders.npak") << "pack";
+    CHECK(IsEngineFolder(root / "Game"), "a packaged game's folder with Shaders.npak is one");
 
     // Started from the engine folder (Visual Studio's debugger: NoxEditor/): the working directory wins.
     EngineFolderSearch search = FindEngineFolder({}, repository / "NoxEditor", buildOutput);

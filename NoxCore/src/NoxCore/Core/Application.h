@@ -82,7 +82,7 @@ namespace Nox
             constexpr std::string_view names[] = { "--project", "--connect", "--port", "--name", "--server-name", "--max-clients",
                                                    "--tickrate", "--net-emulation", "--net-lag", "--net-jitter", "--net-loss",
                                                    "--net-rate", "--scene", "--net-client-rate", "--connect-retry", "--window-pos",
-                                                   "--window-size", "--exec", "--mcp-port", "--mcp-access", "--engine-folder", "--user-settings" };
+                                                   "--window-size", "--exec", "--mcp-port", "--mcp-access", "--engine-folder", "--user-settings", "--output" };
             for (std::string_view known : names)
                 if (name == known)
                     return true;
@@ -160,6 +160,8 @@ namespace Nox
         // runs at TickRate and sleeps in between (nothing paces it otherwise). Assets load without the GPU (Application::IsHeadless).
         bool Headless = false;
         uint32_t TickRate = 60; // updates a second while headless
+        // A game: this player's folder for it (Project::GetPlayerDataDirectory): saves, settings, log, the driver's shader binaries.
+        std::filesystem::path PlayerFolder;
 
         using EventCallbackFn = std::function<void(Event&)>;
         EventCallbackFn EventCallback;

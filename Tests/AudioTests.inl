@@ -272,6 +272,23 @@ namespace AudioTest
         expect("Audio.Play(\"Audio/\" + name);", all, "package: \"Audio/\" + name too");
         expect("Log.Info(\"a \\\" b\"); Audio.Play(\"Audio/Ni\" + rest);", night, "package: \"Audio/Ni\" + rest takes what begins so");
         Expect(takes("Log.Info($\"{hp}/{max} HP\"); Log.Info(\"and/or\");").empty(), "package: other text takes nothing");
+
+        // Two meshes of one model: the one that is named brings the other along, marked as named by nothing.
+        const auto manager = Project::GetActive()->GetEditorAssetManager();
+        std::filesystem::create_directories(root / "Assets/Models/Crate"); // (an entry without its files is dropped when the registry is read)
+        for (const char* file : { "Crate.glb", "Crate/Box.nsmesh", "Crate/Lid.nsmesh" })
+            std::ofstream(root / "Assets/Models" / file) << "x";
+        std::ofstream(root / "Assets/AssetRegistry.nxr", std::ios::binary | std::ios::trunc)
+            << "AssetRegistry:\n"
+               "  - Handle: 901\n    FilePath: Models/Crate/Box.nsmesh\n    SourceFilePath: Models/Crate.glb\n    Type: AssetType::StaticMesh\n"
+               "  - Handle: 902\n    FilePath: Models/Crate/Lid.nsmesh\n    SourceFilePath: Models/Crate.glb\n    Type: AssetType::StaticMesh\n";
+        Expect(manager->DeserializeAssetRegistry(), "package: a registry with two meshes of one model is read");
+        std::unordered_set<AssetHandle> unnamed;
+        std::ofstream(script, std::ios::binary | std::ios::trunc) << "Load(\"Models/Crate/Box.nsmesh\");";
+        Expect(manager->CollectDependencies({}, { script }, &unnamed).size() == 2 && unnamed.size() == 1 && unnamed.contains(AssetHandle(902)),
+               "package: a model's other mesh comes along, known as named by nothing");
+        std::ofstream(script, std::ios::binary | std::ios::trunc) << "Load(\"Models/Crate/Box.nsmesh\"); Load(\"Models/Crate/Lid.nsmesh\");";
+        Expect(manager->CollectDependencies({}, { script }, &unnamed).size() == 2 && unnamed.empty(), "package: both named, none is");
     }
 
     void All()
